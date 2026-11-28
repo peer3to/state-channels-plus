@@ -75,3 +75,4 @@ Intake gates, lifetime and drain scheduling
 - [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P63` — a queue timeout's disputed-fork check fails: the block goes back to the queue and the timeout runs again after the recheck delay, whose check passes
 - [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P64` — the queue executor's drain check passes and the block validation's disputed-fork check fails: the dequeued block goes back to the queue under its queue timeout, and the executor does not throw
 - [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P65` — a queue timeout's stale-fork check fails after its disputed-fork check passed: the block goes back to the queue and the timeout runs again after the recheck delay, whose check passes
+- [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P66` — the queue executor's block confirmation fails with an error that is no failed chain read of the ingest gate: the dequeued block stays out of the queue and the executor throws, as before

@@ -101,6 +101,7 @@ once the chain is past genesis, does not abort and stores no proof.
 - `stray confirmation signatures on an otherwise valid block → ignored, still SUCCESS`: REQ-BLOCK-PIPE-11-DCHAJ2.T1.P7
 - `a valid next block from the expected leader → SUCCESS, no dispute`: none
 - `an undisputed fork (and an unknown forkId) → false, no throw`: none
+- `a failed chain read of the gate → rejects with an IngestGateReadError that keeps the chain's error as its cause`: UNIT-TEST-VALIDATION-SERVICE-1-3EJ7YV.P46, REQ-MIRROR-6-0WSB4V.T2.P12
 - `a block on the current fork while it is disputed → blockForkIsDisputed → NOT_READY, discarded`: UNIT-TEST-SPECTATINGVALIDATION-STRATEGY-1-CTD8AH.P27
 - `local dispute marker set while the contract still reports false → true, no on-chain query`: none
 - `no local marker but the contract reports disputed → true from the contract branch`: none

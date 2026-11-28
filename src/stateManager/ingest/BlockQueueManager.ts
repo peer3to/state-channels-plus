@@ -3,6 +3,7 @@ import type AValidationStrategy from "../validationStrategy/AValidationStrategy"
 import Clock from "@/Clock";
 import { Block } from "@/models";
 import { TIMEOUT_RECHECK_DELAY_MS } from "@/stateManager/chainFallback/ParticipantTimeoutService";
+import { IngestGateReadError } from "@/stateManager/ingest/ValidationService";
 import { SourceEligibility } from "@/stateManager/membership/MembershipService";
 import {
     BlockOrigin,
@@ -729,6 +730,8 @@ export default class BlockQueueManager {
                         entry
                     );
             } catch (error) {
+                // any other error is not ours to handle here
+                if (!(error instanceof IngestGateReadError)) throw error;
                 // a failed chain read (the ingest gate's second read) is no
                 // verdict: the entry goes back to the queue, as at the first
                 // gate read in `tryExecuteFromQueue`
