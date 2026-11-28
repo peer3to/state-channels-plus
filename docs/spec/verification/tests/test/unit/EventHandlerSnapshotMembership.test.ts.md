@@ -24,5 +24,5 @@ then publishes the snapshot the chain holds.
 - `a snapshot event whose snapshot the chain still holds is published to membership`: UNIT-TEST-EVENT-HANDLER-1-RZ2C7W.P33, REQ-GOSSIP-4-J5Z4DF.T1.P52
 - `a snapshot event announced after a newer snapshot landed is not published to membership`: UNIT-TEST-EVENT-HANDLER-1-RZ2C7W.P34, REQ-GOSSIP-4-J5Z4DF.T1.P53
 - `an older snapshot event handled after a newer one is not published to membership`: UNIT-TEST-EVENT-HANDLER-1-RZ2C7W.P35, REQ-GOSSIP-4-J5Z4DF.T1.P54
-- `a closing snapshot, which has no participants, is published to membership although the chain holds a different snapshot`: REQ-GOSSIP-4-J5Z4DF.T1.P55
-- `a snapshot event of a block the read node has not reached waits for the node, then publishes the snapshot the chain holds`: REQ-GOSSIP-4-J5Z4DF.T1.P56
+- `a closing snapshot, which has no participants, is published to membership although the chain holds a different snapshot`: UNIT-TEST-EVENT-HANDLER-1-RZ2C7W.P36, REQ-GOSSIP-4-J5Z4DF.T1.P55
+- `a snapshot event of a block the read node has not reached waits for the node, then publishes the snapshot the chain holds`: UNIT-TEST-EVENT-HANDLER-1-RZ2C7W.P37, REQ-GOSSIP-4-J5Z4DF.T1.P56
