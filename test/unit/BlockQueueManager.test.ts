@@ -402,6 +402,12 @@ describe("Unit: BlockQueueManager", () => {
                 name.startsWith("BlockQueueManager.queueTimeout -")
             )
         ).to.have.length(1);
+        // no drain at once: it would retry the failed read with no pause
+        expect(
+            r.scheduledAfter.filter((name) =>
+                name.startsWith("BlockQueueManager.tryExecuteFromQueue")
+            )
+        ).to.have.length(0);
     });
 
     it("a block confirmation that fails with an error that is no chain read leaves the dequeued block out of the queue and the executor throws", async () => {
@@ -414,6 +420,12 @@ describe("Unit: BlockQueueManager", () => {
                 name.startsWith("BlockQueueManager.queueTimeout -")
             )
         ).to.have.length(0);
+        // the next height still drains at once
+        expect(
+            r.scheduledAfter.filter((name) =>
+                name.startsWith("BlockQueueManager.tryExecuteFromQueue")
+            )
+        ).to.have.length(1);
     });
 
     it("a stale-fork check that fails in a queue timeout after the disputed-fork check passed puts the block back and runs the timeout again after the recheck delay", async () => {

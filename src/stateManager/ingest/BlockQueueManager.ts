@@ -710,6 +710,7 @@ export default class BlockQueueManager {
     }
 
     private async executeQueuedEntry(entry: QueuedBlockEntry): Promise<void> {
+        let restoredAfterFailedRead = false;
         try {
             if (this.isBlockStored(entry.block)) {
                 await this.handleStoredBlockConfirmationMerge(
@@ -736,6 +737,7 @@ export default class BlockQueueManager {
                 // verdict: the entry goes back to the queue, as at the first
                 // gate read in `tryExecuteFromQueue`
                 this.restoreQueuedEntry(entry);
+                restoredAfterFailedRead = true;
                 this.logger.warn(
                     "executeQueuedEntry - block confirmation failed; queued block restored",
                     {
@@ -763,8 +765,12 @@ export default class BlockQueueManager {
             }
         } finally {
             // a drain takes one height: whatever this entry did, the next
-            // queued height drains now, not at its queue timeout
-            this.scheduleQueueExecution(entry.block.forkId);
+            // queued height drains now, not at its queue timeout. A block put
+            // back after a failed chain read waits for its queue timeout, as at
+            // the first gate read: draining it again now would retry the read
+            // with no pause.
+            if (!restoredAfterFailedRead)
+                this.scheduleQueueExecution(entry.block.forkId);
         }
     }
 
