@@ -102,7 +102,7 @@ Specification cases tested: 4/6. Untested: T1.P5, T1.P6.
 Specification cases tested: 11/14. Untested: T1.P2, T1.P3, T1.P4.
 
 [`INV-MEMBERSHIP-PENDING-1-2H1T75` (Submitted joins are locally pending before acknowledgement)](../specification/peer-communication/join-authorization.md#inv-membership-pending-1-2h1t75)
-Specification cases tested: 10/11. Untested: T1.P6.
+Specification cases tested: 11/12. Untested: T1.P6.
 
 [`INV-MIRROR-1-VAF778` (Single implementation)](../specification/enforcement/local-mirror.md#inv-mirror-1-vaf778)
 Specification cases tested: 4/10. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1.P6.

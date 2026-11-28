@@ -352,6 +352,53 @@ describe("Unit: MembershipService", function () {
         });
     });
 
+    it("a failed pinned pending-set read is not observed: the lookup resolves false and warns, and the join check does not reject", async () => {
+        const h = TestSession.getHarness();
+        const { joiner } = await stagePendingJoinMissedByJoinerHandler(h);
+        const [joinLog] = (
+            await h.channelManager.queryFilter(
+                h.channelManager.filters.InboundMessagesProcessed(h.channelId)
+            )
+        ).slice(-1);
+        const observed = await h.execOnHost(
+            joiner,
+            async (sm, args) => {
+                const membership = sm.membershipService;
+                membership.observePendingSetChangedAt(args.joinBlock);
+                const contract = sm.stateChannelManagerContract;
+                const read = contract.getPendingParticipants;
+                const logger = Reflect.get(membership, "logger");
+                const warn = logger.warn.bind(logger);
+                let warnings = 0;
+                logger.warn = (...warnArgs: unknown[]) => {
+                    warnings++;
+                    return Reflect.apply(warn, logger, warnArgs);
+                };
+                Reflect.set(contract, "getPendingParticipants", () =>
+                    Promise.reject(new Error("state at the pin is pruned"))
+                );
+                try {
+                    const isPending =
+                        await membership.isSignerPendingAtLastPendingSetChange();
+                    const warnedByLookup = warnings;
+                    // the join check runs the same lookup and must not reject
+                    const service = sm.channelJoinService;
+                    const checkJoin = Reflect.get(service, "checkJoin");
+                    await Reflect.apply(checkJoin, service, []);
+                    return { isPending, warnedByLookup };
+                } finally {
+                    Reflect.set(contract, "getPendingParticipants", read);
+                    logger.warn = warn;
+                }
+            },
+            { joinBlock: joinLog.blockNumber }
+        );
+        expect(observed).to.deep.equal({
+            isPending: false,
+            warnedByLookup: 1
+        });
+    });
+
     it("a JOIN that a later handled snapshot consumed is no longer pending at the pin", async () => {
         const h = TestSession.getHarness();
         const joiner = await stagePendingJoinHandledByJoiner(h);
