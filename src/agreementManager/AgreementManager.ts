@@ -459,13 +459,7 @@ class AgreementManager {
         start: ProofStart,
         hops: StoredProofHop[]
     ): Promise<BuiltStateProof> {
-        const milestones = hops.map(({ milestone }) => milestone);
-        const stateProof: StateProofStruct = { milestones };
-        const evidence: StateProofEvidence = {
-            genesisStateSnapshotData:
-                this.getGenesisSnapshot(forkId).snapshotData,
-            milestoneSnapshots: hops.map(({ snapshot }) => snapshot)
-        };
+        const { stateProof, evidence } = this.toProofInput(forkId, hops);
         const walk = await this.walkFromStart(
             forkId,
             stateProof,
@@ -492,7 +486,7 @@ class AgreementManager {
             // an empty proof walks as the genesis; above an anchor its final
             // point is the anchor
             finalizedSnapshot:
-                milestones.length === 0
+                hops.length === 0
                     ? start.snapshot
                     : StateSnapshot.from(walk.finalizedSnapshot)
         };
@@ -530,10 +524,8 @@ class AgreementManager {
         forkId: ForkId
     ): Promise<StateSnapshot[]> {
         const start = await this.getConstructionStart(forkId);
-        return (await this.readStoredProofPoints(forkId)).filter(
-            (point) =>
-                !start.canUseOnChainSnapshot ||
-                point.blockHeight > start.snapshot.blockHeight
+        return (await this.readStoredProofPoints(forkId)).filter((point) =>
+            this.isAboveStart(start, point.blockHeight)
         );
     }
 
@@ -557,9 +549,7 @@ class AgreementManager {
                 (point) =>
                     !own.some(
                         (ownPoint) => ownPoint.blockHeight === point.blockHeight
-                    ) &&
-                    (!start.canUseOnChainSnapshot ||
-                        point.blockHeight > start.snapshot.blockHeight)
+                    ) && this.isAboveStart(start, point.blockHeight)
             );
     }
 
@@ -580,11 +570,7 @@ class AgreementManager {
         finalHeight: BlockHeight
     ): Promise<ProofWalkInputStruct | undefined> {
         const start = await this.getConstructionStart(forkId);
-        if (
-            start.canUseOnChainSnapshot &&
-            finalHeight <= start.snapshot.blockHeight
-        )
-            return undefined;
+        if (!this.isAboveStart(start, finalHeight)) return undefined;
         const stored = await this.readStoredProof(forkId);
         if (stored && this.findHopAt(stored.hops, finalHeight) !== -1)
             return this.tryProveHopPrefix(
@@ -646,11 +632,7 @@ class AgreementManager {
         const start = await this.getConstructionStart(forkId);
         const points = hops
             .map(({ snapshot }) => StateSnapshot.from(snapshot))
-            .filter(
-                (point) =>
-                    !start.canUseOnChainSnapshot ||
-                    point.blockHeight > start.snapshot.blockHeight
-            );
+            .filter((point) => this.isAboveStart(start, point.blockHeight));
         return {
             conflictPoints: points,
             regressionPoints: points,
@@ -1291,12 +1273,8 @@ class AgreementManager {
         // trusted only when the walk itself proves it from the anchor
         const walk = await this.walkFromStart(
             forkId,
-            { milestones: hops.map(({ milestone }) => milestone) },
-            {
-                genesisStateSnapshotData:
-                    this.getGenesisSnapshot(forkId).snapshotData,
-                milestoneSnapshots: hops.map(({ snapshot }) => snapshot)
-            },
+            stateProof,
+            evidence,
             StateSnapshot.from(stored.anchorSnapshot)
         );
         const isProven =
@@ -1332,12 +1310,8 @@ class AgreementManager {
         if (hops.length > 0) {
             const walk = await this.walkFromStart(
                 forkId,
-                { milestones: hops.map(({ milestone }) => milestone) },
-                {
-                    genesisStateSnapshotData:
-                        this.getGenesisSnapshot(forkId).snapshotData,
-                    milestoneSnapshots: hops.map(({ snapshot }) => snapshot)
-                },
+                stateProof,
+                evidence,
                 anchor
             );
             if (
@@ -1410,6 +1384,7 @@ class AgreementManager {
             )
         )
             this.leftForks.delete(forkId);
+        const { stateProof, evidence } = this.toProofInput(forkId, hops);
     }
 
     /**
@@ -1452,6 +1427,7 @@ class AgreementManager {
     }
 
     private startStoredProof(
+            const { stateProof, evidence } = this.toProofInput(forkId, hops);
         start: StateSnapshot,
         encodedState: Bytes
     ): StoredProof {
@@ -1605,12 +1581,7 @@ class AgreementManager {
             hops.slice(0, this.findHopAt(hops, finalHeight) + 1),
             start
         );
-        const stateProof = { milestones: prefix.map((hop) => hop.milestone) };
-        const evidence: StateProofEvidence = {
-            genesisStateSnapshotData:
-                this.getGenesisSnapshot(forkId).snapshotData,
-            milestoneSnapshots: prefix.map((hop) => hop.snapshot)
-        };
+        const { stateProof, evidence } = this.toProofInput(forkId, prefix);
         const walk = await this.walkFromStart(
             forkId,
             stateProof,
@@ -1746,6 +1717,21 @@ class AgreementManager {
 
     private toTierWalk(
         tier: ProofTier,
+    /** The proof and walk evidence of `hops`: their milestones and snapshots over `forkId`'s genesis. */
+    private toProofInput(
+        forkId: ForkId,
+        hops: StoredProofHop[]
+    ): { stateProof: StateProofStruct; evidence: StateProofEvidence } {
+        return {
+            stateProof: { milestones: hops.map(({ milestone }) => milestone) },
+            evidence: {
+                genesisStateSnapshotData:
+                    this.getGenesisSnapshot(forkId).snapshotData,
+                milestoneSnapshots: hops.map(({ snapshot }) => snapshot)
+            }
+        };
+    }
+
         result: ProofWalkResultStructOutput
     ): ProofTierWalk {
         return {
@@ -1787,10 +1773,7 @@ class AgreementManager {
         const first = Block.fromBlockConfirmation(
             milestone.blockConfirmations[0]
         );
-        if (
-            start.canUseOnChainSnapshot &&
-            first.height <= start.snapshot.blockHeight
-        )
+        if (!this.isAboveStart(start, first.height))
             return start.snapshot.toStruct();
         throw new Error(
             `Cannot build a state proof for fork ${forkId}: missing the snapshot of the milestone block at height ${first.height}`
@@ -1924,11 +1907,17 @@ class AgreementManager {
             misses.delete(misses.values().next().value!);
     }
 
-    /** The start's block height (0 at the genesis); `offset` above it when it is an anchor. */
-    private getStartHeight(start: ProofStart, offset = 0): BlockHeight {
-        return start.canUseOnChainSnapshot
-            ? start.snapshot.blockHeight + offset
-            : 0;
+    /** Whether `blockHeight` is above the anchor of `start`; always true when `start` is the fork genesis. */
+    private isAboveStart(start: ProofStart, blockHeight: BlockHeight): boolean {
+        return (
+            !start.canUseOnChainSnapshot ||
+            blockHeight > start.snapshot.blockHeight
+        );
+    }
+
+    /** The start's block height (0 at the genesis). */
+    private getStartHeight(start: ProofStart): BlockHeight {
+        return start.canUseOnChainSnapshot ? start.snapshot.blockHeight : 0;
     }
 
     private getGenesisSnapshot(forkId: ForkId): StateSnapshot {
