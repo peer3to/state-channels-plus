@@ -474,7 +474,7 @@ describe("Unit: DisputeValidationService replay persistence", function () {
             expect(again.storedProof).to.equal(undefined);
         });
 
-        it("U143: a dispute carrying a block forged by the honest tail block's own author is audited, then the honest dispute → the honest dispute is valid with no dispute counter, history holds the real block, no double-sign proof comes from unexecuted support", async function () {
+        it("U143: a dispute carrying a block forged by the honest tail block's own author is audited, then the honest dispute → the honest dispute is valid with no dispute counter and history holds the real block", async function () {
             const h = TestSession.getHarness();
             const staged = await stageForgedSupportBelowHonestTail(h, {
                 forger: "shadowedAuthor"

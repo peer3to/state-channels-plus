@@ -37,6 +37,7 @@ combined stop with own dispute markers set and rolled back.
 - `accepts sync evidence of a dropped fork again up to the bound`: UNIT-TEST-PROOF-EVIDENCE-STORAGE-1-ARHJ8D.P13
 - `keeps stored evidence unchanged when the caller mutates the value it set or read`: UNIT-TEST-PROOF-EVIDENCE-STORAGE-1-ARHJ8D.P14
 - `finds each snapshot a record holds by its hash: the anchor, every hop's, the final point and the latest point`: UNIT-TEST-PROOF-EVIDENCE-STORAGE-1-ARHJ8D.P15
+- `finds each snapshot a sync record holds by its hash: the anchor, every hop's, the final point and the latest point`: UNIT-TEST-PROOF-EVIDENCE-STORAGE-1-ARHJ8D.P26
 - `finds no snapshot for a hash no record holds, nor one of a dropped fork`: UNIT-TEST-PROOF-EVIDENCE-STORAGE-1-ARHJ8D.P16
 - `finds the final and the latest state a record holds by their hashes`: UNIT-TEST-PROOF-EVIDENCE-STORAGE-1-ARHJ8D.P17
 - `never returns a state a record does not hold (0x), also for the hash of 0x`: UNIT-TEST-PROOF-EVIDENCE-STORAGE-1-ARHJ8D.P18, REQ-PROOFSTORE-7-B5PW2P.T1.P4

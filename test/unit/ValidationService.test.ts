@@ -896,7 +896,7 @@ describe("Unit: ValidationService", function () {
                     channelId: h.channelId,
                     forkId,
                     transactionCnt: 1,
-                    participant: other.address as Address
+                    participant: other.address
                 },
                 previousBlockHash: prevBlock!.hash
             });
@@ -932,7 +932,7 @@ describe("Unit: ValidationService", function () {
                     channelId: h.channelId,
                     forkId,
                     transactionCnt: 1,
-                    participant: other.address as Address
+                    participant: other.address
                 },
                 previousBlockHash: prevBlock!.hash
             });
@@ -969,7 +969,7 @@ describe("Unit: ValidationService", function () {
                     channelId: h.channelId,
                     forkId,
                     transactionCnt: startHeight,
-                    participant: sideAuthor.address as Address
+                    participant: sideAuthor.address
                 },
                 previousBlockHash: head!.hash
             });
@@ -1063,7 +1063,7 @@ describe("Unit: ValidationService", function () {
                     channelId: h.channelId,
                     forkId,
                     transactionCnt: 0,
-                    participant: other.address as Address
+                    participant: other.address
                 },
                 previousBlockHash: factory.hash()
             });
@@ -1133,7 +1133,7 @@ describe("Unit: ValidationService", function () {
                     channelId: h.channelId,
                     forkId,
                     transactionCnt: 1,
-                    participant: other.address as Address
+                    participant: other.address
                 },
                 previousBlockHash: factory.hash()
             });
@@ -1272,7 +1272,7 @@ describe("Unit: ValidationService", function () {
             ).to.deep.equal({ [observer.address]: [] });
         });
 
-        it("dispute replay meets a block at a taken height confirmed by another signer of the stored block → both signers' double-sign proofs are stored and the peer's own dispute, which a kill rides with, lists both as slashed", async function () {
+        it("dispute replay meets a block at a taken height confirmed by another signer of the stored block → both signers' double-sign proofs are stored and the peer's own dispute lists both as slashed", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 2);
             const observer = h.getPeer(0);

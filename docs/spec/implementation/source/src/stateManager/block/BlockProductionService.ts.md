@@ -39,4 +39,4 @@ Local block authoring
 - [x] `UNIT-TEST-BLOCK-PRODUCTION-1-5ED0EB.P18` — an aborted runtime: the app's next transaction rejects with RootDisposedError and no peer receives a block
 - [x] `UNIT-TEST-BLOCK-PRODUCTION-1-5ED0EB.P19` — a post-commit step throws once after the block is stored: the candidate throws, the block stays stored, and the live VM state equals the stored state, not the pre-assembly state
 - [x] `UNIT-TEST-BLOCK-PRODUCTION-1-5ED0EB.P20` — a candidate parked on the state mutex when the runtime is disposed: no block leaves the runtime once the mutex frees and the nonce is unchanged
-- [x] `UNIT-TEST-BLOCK-PRODUCTION-1-5ED0EB.P21` — the next writer on a fork where a synced proof showed its own history to be the side chain authors nothing and does not throw; no peer's height moves
+- [x] `UNIT-TEST-BLOCK-PRODUCTION-1-5ED0EB.P21` — the next writer on a fork where a synced proof showed its own history to be the side chain authors nothing and does not throw; its next block height does not move

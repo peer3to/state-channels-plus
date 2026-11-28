@@ -195,6 +195,10 @@ describe("Unit: CalldataPostingService", function () {
                 (await h.quiesceHosts()).map((error) => error.message)
             ).to.deep.equal([]);
             h.assert.calldata.noCalldataPosted();
+            // no post was started: the synchronous hook never fired
+            expect(
+                h.event.getEventCallCount(author.index, "onPostingCalldata")
+            ).to.equal(0);
             expect(
                 await h
                     .control(author)
@@ -252,6 +256,10 @@ describe("Unit: CalldataPostingService", function () {
                 (await h.quiesceHosts()).map((error) => error.message)
             ).to.deep.equal([]);
             h.assert.calldata.noCalldataPosted();
+            // no post was started: the synchronous hook never fired
+            expect(
+                h.event.getEventCallCount(author.index, "onPostingCalldata")
+            ).to.equal(0);
             expect(
                 await h
                     .control(author)

@@ -321,6 +321,24 @@ describe("ProofEvidenceStorage", () => {
             ).to.deep.equal(snapshot.toStruct());
     });
 
+    it("finds each snapshot a sync record holds by its hash: the anchor, every hop's, the final point and the latest point", () => {
+        const proofEvidence = new Storage().proofEvidence;
+        const evidence = factory.proofEvidence(factory.hash(), 2);
+        const held = [
+            evidence.proof.anchorSnapshot,
+            ...evidence.proof.hops.map((hop) => hop.snapshot),
+            evidence.proof.finalizedSnapshot,
+            evidence.latestSnapshot
+        ].map((struct) => StateSnapshot.from(struct));
+
+        proofEvidence.setSyncEvidence(evidence);
+
+        for (const snapshot of held)
+            expect(
+                proofEvidence.getSnapshot(snapshot.hash)?.toStruct()
+            ).to.deep.equal(snapshot.toStruct());
+    });
+
     it("finds no snapshot for a hash no record holds, nor one of a dropped fork", () => {
         const proofEvidence = new Storage().proofEvidence;
         const forkId = factory.hash();
@@ -401,7 +419,10 @@ describe("ProofEvidenceStorage", () => {
         proofEvidence.stopSigning(forkId);
 
         // a refused sync record at the bound, an audit record and a drop of another fork
-        proofEvidence.setSyncEvidence(factory.proofEvidence(forkId, 2));
+        expect(
+            proofEvidence.setSyncEvidence(factory.proofEvidence(forkId, 2)),
+            "the fork is at the bound"
+        ).to.equal(undefined);
         proofEvidence.setAuditEvidence(
             factory.hash(),
             factory.proofEvidence(forkId, 3)

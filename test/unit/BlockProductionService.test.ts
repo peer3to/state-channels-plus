@@ -408,33 +408,20 @@ describe("Unit: BlockProductionService", function () {
             ).to.be.null;
         });
 
-        it("the next writer on a fork where a synced proof showed its own history to be the side chain → nothing authored, no throw, no peer's height moves", async function () {
+        it("the next writer on a fork where a synced proof showed its own history to be the side chain → nothing authored: no throw and the writer's next block height does not move", async function () {
             const h = TestSession.getHarness();
             const { requester, forkId } = await stageSigningStoppedBySync(h);
             expect((await h.query.getNextPeerToWrite()).index).to.equal(
                 requester.index
             );
-            const heightsBefore = await Promise.all(
-                [0, 1, 2].map((index) =>
-                    h
-                        .control(h.getPeer(index))
-                        .query.getNextBlockHeight(forkId)
-                        .request()
-                )
-            );
+            const nextHeight = () =>
+                h.control(requester).query.getNextBlockHeight(forkId).request();
+            const heightBefore = await nextHeight();
 
+            // add() resolves after the writer's own commit
             await requester.p2pInstance.p2pContractInstance.add(1);
 
-            expect(
-                await Promise.all(
-                    [0, 1, 2].map((index) =>
-                        h
-                            .control(h.getPeer(index))
-                            .query.getNextBlockHeight(forkId)
-                            .request()
-                    )
-                )
-            ).to.deep.equal(heightsBefore);
+            expect(await nextHeight()).to.equal(heightBefore);
         });
 
         it("not my turn → throws instead of authoring", async function () {

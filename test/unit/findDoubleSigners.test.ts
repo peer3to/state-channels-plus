@@ -8,16 +8,19 @@ import type { ethers } from "ethers";
 
 const FORK_ID = factory.hash();
 
-/** A block at `height` of FORK_ID by `author` with `previousBlockHash`, confirmed by `coSigners`. */
+/** A block at `height` of `forkId` (FORK_ID when omitted) by `author` with `previousBlockHash`, confirmed by `coSigners`. */
 async function signedBlock(
     author: ethers.Signer,
     coSigners: ethers.Signer[],
-    options: { height: number; previousBlockHash: string }
+    options: { height: number; previousBlockHash: string; forkId?: string }
 ): Promise<Block> {
     const block = Block.fromBlockConfirmation(
         Codec.decode(
             await factory.buildAndEncodeBlock(author, {
-                header: { forkId: FORK_ID, transactionCnt: options.height },
+                header: {
+                    forkId: options.forkId ?? FORK_ID,
+                    transactionCnt: options.height
+                },
                 previousBlockHash: options.previousBlockHash
             }),
             Type.BlockConfirmation
@@ -81,6 +84,25 @@ describe("Unit: findDoubleSigners", function () {
         const second = await signedBlock(alice, [bob], {
             height: 6,
             previousBlockHash
+        });
+
+        expect(
+            findDoubleSigners(first, second, addressOf(factory.randomWallet()))
+                .size
+        ).to.equal(0);
+    });
+
+    it("the same signers on blocks at one height of two forks → none", async function () {
+        const [alice, bob] = [1, 2].map(() => factory.randomWallet());
+        const previousBlockHash = factory.hash();
+        const first = await signedBlock(alice, [bob], {
+            height: 5,
+            previousBlockHash
+        });
+        const second = await signedBlock(alice, [bob], {
+            height: 5,
+            previousBlockHash,
+            forkId: factory.hash()
         });
 
         expect(

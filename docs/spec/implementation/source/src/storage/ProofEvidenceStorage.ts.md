@@ -39,3 +39,4 @@ Audit and sync proof evidence, with a per-fork bound on sync evidence only
 - [x] `UNIT-TEST-PROOF-EVIDENCE-STORAGE-1-ARHJ8D.P23` — dropping a fork removes its signing stop with its records and keeps another fork's stop
 - [x] `UNIT-TEST-PROOF-EVIDENCE-STORAGE-1-ARHJ8D.P24` — the storage facade stops signing on a fork with an own dispute marker or a signing stop, and on no other fork
 - [x] `UNIT-TEST-PROOF-EVIDENCE-STORAGE-1-ARHJ8D.P25` — a rolled-back own dispute marker lets the facade sign again, unless a signing stop holds on that fork
+- [x] `UNIT-TEST-PROOF-EVIDENCE-STORAGE-1-ARHJ8D.P26` — each snapshot a sync record holds (anchor, hops, final, latest) is found by its hash

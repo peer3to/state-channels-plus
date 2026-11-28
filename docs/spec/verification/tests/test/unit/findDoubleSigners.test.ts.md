@@ -14,3 +14,4 @@ Builds real blocks signed by random wallets and calls `findDoubleSigners` on pai
 - `the same signers on blocks at two heights → none`: UNIT-TEST-FIND-DOUBLE-SIGNERS-1-0C2TWH.P3
 - `one block met twice, with more confirmations on one copy → none`: UNIT-TEST-FIND-DOUBLE-SIGNERS-1-0C2TWH.P4
 - `a confirmation that recovers no signer on one block → it names nobody and the real signers of both are still found`: UNIT-TEST-FIND-DOUBLE-SIGNERS-1-0C2TWH.P5
+- `the same signers on blocks at one height of two forks → none`: UNIT-TEST-FIND-DOUBLE-SIGNERS-1-0C2TWH.P6
