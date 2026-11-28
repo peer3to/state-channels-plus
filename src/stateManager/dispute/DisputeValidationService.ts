@@ -717,18 +717,7 @@ export default class DisputeValidationService {
     ): boolean {
         const { forkId, stateProof } = dispute.input;
         const finalized = walk.finalizedSnapshot;
-        // the posted finalized state is used only when it is the walk's
-        const posted = data?.latestFinalizedStateStateMachineState as
-            | Bytes
-            | undefined;
-        const encodedFinalizedState =
-            this.storage.getStateIncludingEvidence(
-                finalized.stateMachineStateHash
-            ) ??
-            (posted !== undefined &&
-            hash(posted) === finalized.stateMachineStateHash
-                ? posted
-                : undefined);
+        const encodedFinalizedState = this.getFinalizedState(walk, data);
         // the latest point: the replayed tail's end, else the final point
         const tail = stateProof.milestones.at(-1)?.blockConfirmations ?? [];
         const latest =
@@ -892,16 +881,26 @@ export default class DisputeValidationService {
             tail.blockConfirmations[walk.replayBlockIndex - 1]
         );
         const snapshot = walk.finalizedSnapshot;
-        const stateHash = snapshot.stateMachineStateHash;
+        const state = this.getFinalizedState(walk, data);
+        return state === undefined ? undefined : { block, snapshot, state };
+    }
+
+    /** The full state at the walk's final snapshot: held (or kept as evidence), else the posted one when it is that state. */
+    private getFinalizedState(
+        walk: ProofTierWalk,
+        data?: DisputeAuditingDataStruct
+    ): Bytes | undefined {
+        const stateHash = walk.finalizedSnapshot.stateMachineStateHash;
+        // the posted finalized state is used only when it is the walk's
         const posted = data?.latestFinalizedStateStateMachineState as
             | Bytes
             | undefined;
-        const state =
+        return (
             this.storage.getStateIncludingEvidence(stateHash) ??
             (posted !== undefined && hash(posted) === stateHash
                 ? posted
-                : undefined);
-        return state === undefined ? undefined : { block, snapshot, state };
+                : undefined)
+        );
     }
 
     /**
