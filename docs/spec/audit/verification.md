@@ -35,7 +35,7 @@ checked, the asked keys kept instead of the taken ones, the contract dropped at 
 the reader ignoring the watch. Three of them first survived: the refusal declarations answered with an
 empty proof, which fails anyway, and the new subscription's first message reached the participant
 before the watch could; the declarations now answer with the node's own proof and hold the first
-message, and catch them. Gaps: `P11` and `P12` (more than 1,024 keys) and
+message, and catch them. `P11` and `P12` (more than 1,024 keys) are covered by two `LightClientWatchedKeys` declarations (a read of more keys than one watch takes, and more kept keys than one watch takes on a new subscription). Gap:
 [`REQ-LC-8-BBYC51.T1.P5`](../specification/runtime/light-client.md#req-lc-8-bbyc51.t1.p5), the start-up follow, which
 needs a participant on a peer3 node as `T1.P1`-`P4` do; the local channel flows show it. The light client
 suites passed 116 of 116 locally (run-193) and the canonical distributed gate 4324 of 4324. Local
