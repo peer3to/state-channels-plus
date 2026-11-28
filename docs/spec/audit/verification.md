@@ -261,10 +261,7 @@ exception ([`REQ-JOINSIG-1-8X1A4V.T1.P34`](../specification/peer-communication/j
 the whole Mocha suite passed 3615 of 3615 on the distributed runner and the light client suites 83
 of 83 against the node built from peer3-parachain PR #3. A first full run found a circular import (`@/utils` re-exports the local diamond module,
 which had imported the chain provider) that failed `InternalTransport.test.ts` 11 of 11; the helpers
-moved to `provenChainReads.ts` and the file passed 11 of 11. Not run: participants on a peer3 node
-with the light client on and the reads compared
-(the flows on a peer3 node, a gap that stays open as the last permutation of the third chain-reads plan item of [`REQ-MIRROR-6-0WSB4V` (Replicated channel state is read from the chain, proven when the light client…)](../specification/enforcement/local-mirror.md#req-mirror-6-0wsb4v)), because the test harness runs participants on Hardhat nodes only; running them on a peer3 node with
-the channel contracts deployed is planned with the farm workers step. The engineer's two exceptions
+moved to `provenChainReads.ts` and the file passed 11 of 11. Run on a peer3 node: [`REQ-MIRROR-6-0WSB4V.T3.P11`](../specification/enforcement/local-mirror.md#req-mirror-6-0wsb4v.t3.p11), the dispute flow with participants on a peer3 slot node with the light client on and the reads compared (`test/lightClient/LightClientReplicatedReads.test.ts`). It passed on the farm gate (4419 of 4419 with `--parachain --lc-tests`) and locally with `--parachain`. CI does not run it yet: the runner image pins a node without the light client, the slot nodes start without `--light-client`, and the gate lacks `--lc-tests`. The engineer's two exceptions
 stay local while proven, the join countersigner's membership check and the ingest gate's disputed
 flag, and neither goes to the chain while proven. Revised 2026-11-22, when the engineer removed both
 exceptions: the countersigner declaration now shows the threshold read on the chain and none on the
