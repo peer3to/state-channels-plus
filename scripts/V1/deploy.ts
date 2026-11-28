@@ -119,7 +119,8 @@ async function deployedAddress(
     return address;
 }
 
-async function deployArtifactLocal(
+/** Deploys `artifact` on a local network, with no contract size preflight. */
+export async function deployArtifactLocal(
     artifact: Artifact,
     signer: Signer,
     options?: {

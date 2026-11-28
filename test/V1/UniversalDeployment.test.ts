@@ -4,12 +4,14 @@ import MathStateMachineArtifact from "../../artifacts/contracts/V1/examples/Math
 import { DEFAULT_MAX_CHANNEL_PARTICIPANTS } from "../../scripts/V1/deploy";
 import {
     deploy,
-    deployLocalDiamond,
-    deployArtifact
+    deployArtifact,
+    deployArtifactLocal,
+    deployLocalDiamond
 } from "../../scripts/V1/deploy";
 import LocalContractExecutorSigner from "@/evm/signer/LocalContractExecutorSigner";
-import { ContractSizeLimitError } from "@/index";
+import { ContractSizeLimitError, EIP170_RUNTIME_LIMIT_BYTES } from "@/index";
 import { Codec, SignatureUtils, Type } from "@/utils";
+import { bytecodeLength } from "@/utils/contractSize";
 import { connectLocalDiamond } from "@/utils/localDiamond";
 import { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
 import * as factory from "@test/factory";
@@ -23,7 +25,7 @@ import {
 } from "@test/test_utils/testHelpers";
 import { OpenChannelConfirmationStruct } from "@typechain-types/contracts/V1/StateChannelManagerInterface";
 import { expect } from "chai";
-import { ContractFactory, type Signer } from "ethers";
+import { Contract, ContractFactory, type Signer, ZeroHash } from "ethers";
 import { ethers } from "hardhat";
 
 describe("Universal Deployment", () => {
@@ -91,7 +93,29 @@ describe("Universal Deployment", () => {
             expect(await deployer.getNonce()).to.equal(nonceBefore);
         });
 
-        it("deploys LocalDiamond through the exempt local path", async () => {
+        it("deploys LocalDiamond and an oversized artifact through the exempt local path", async () => {
+            // premise: the production path rejects this artifact's runtime
+            expect(
+                bytecodeLength(OversizedFacetUnionArtifact.deployedBytecode)
+            ).to.be.greaterThan(EIP170_RUNTIME_LIMIT_BYTES);
+            // the local path runs no size preflight, so it deploys here
+            const oversizedAddress = await deployArtifactLocal(
+                OversizedFacetUnionArtifact,
+                localSigner
+            );
+            // a call decodes only if the code is there: an address with no
+            // code answers 0x, which ethers cannot decode
+            const oversized = new Contract(
+                oversizedAddress,
+                OversizedFacetUnionArtifact.abi,
+                localSigner
+            );
+            const answer = await oversized.getAnchorSnapshot(
+                ZeroHash,
+                ZeroHash
+            );
+            expect(answer).to.have.length(2);
+
             const { address: diamondAddress } = await deployLocalDiamond(
                 deployMathStateMachineLocally,
                 localSigner,
