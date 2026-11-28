@@ -49,7 +49,8 @@ case moves the observed block by hand: the lookup lists nothing before the JOIN'
 at it, and an older block observed later does not move it back. In the consumption case a handled
 snapshot consumes a handled JOIN, and the lookup stops listing it. A seated participant that no
 pending set lists is not pending on chain but is on chain. The joiner that never handled its JOIN's
-inbound event is on chain from the chain's pending set alone.
+inbound event is on chain from the chain's pending set alone. A joiner whose pinned pending-set read rejects
+is not observed: the lookup answers false with a warning and its join check does not reject.
 
 One pushed-snapshot case loses one inbound log on a peer, so a new participant's JOIN lands above
 the hole. After a cache reset, `publishOnChainSnapshot` with the chain snapshot makes that
@@ -81,6 +82,7 @@ dispute it constructs declares no self-removal.
 - `a pending JOIN the chain lists but the joiner has not handled is not observed and starts no force-join counters`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P70, REQ-SDK-ARCH-1-7H14H6.T1.P7, INV-TJOIN-2-H7JSQM.T2.P12, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P12
 - `the pending lookup follows the last handled inbound block: before the JOIN's block it lists nothing, at it the JOIN, and an older event handled later does not move it back`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P82, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P10
 - `a JOIN that a later handled snapshot consumed is no longer pending at the pin`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P83, UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P26, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P11
+- `a failed pinned pending-set read is not observed: the lookup resolves false and warns, and the join check does not reject`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P84, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P13
 - `a seated participant absent from the pinned and the head pending sets is not pending on chain`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P74
 - `a participant seated on chain with no pending entry is on chain`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P75
 - `a joiner pending on chain whose inbound event it has not handled is on chain`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P76

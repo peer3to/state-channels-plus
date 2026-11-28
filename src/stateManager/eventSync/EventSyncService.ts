@@ -445,10 +445,9 @@ export default class EventSyncService {
     }
 
     /**
-     * `read` pinned to the chain's head block, with that block. Applied to the
-     * local diamond as the block's last log (`END_OF_BLOCK_LOG_INDEX`), an
-     * answer from an RPC node behind a log already applied loses the event
-     * ordering: logs arrive from every node, a read goes to one.
+     * `read` pinned to the chain's head block, with that block. Logs come from
+     * every node, a read goes to one: the read is pinned to the head block it
+     * reports, so a caller can compare it with an event's block.
      */
     public async readAtHead<T>(
         read: (blockTag: number) => Promise<T>

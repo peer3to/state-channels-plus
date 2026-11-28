@@ -36,7 +36,8 @@ import type { FlowBenchPeer } from "../../test/fixtures/lightClient/node/flowBen
 import {
     startDiscoveryRegistry,
     startHardhatNode,
-    teardownInfra
+    teardownInfra,
+    type Infra
 } from "../../test/utils/nodeInfra";
 
 type Mode = "off" | "on" | "compared" | "warm" | "warmCompared";
@@ -249,10 +250,7 @@ async function runWarmFlow(
     process.env.PEER3_NODE_LIGHT_CLIENT = "1";
     const slotDir = file.replace(/\.json$/, ".slot");
     mkdirSync(path.join(slotDir, "cache"), { recursive: true });
-    const infra: Parameters<typeof teardownInfra>[0] = {
-        nodes: [],
-        discoveries: []
-    };
+    const infra: Infra = { nodes: [], discoveries: [] };
     try {
         infra.nodes.push(
             await startHardhatNode({

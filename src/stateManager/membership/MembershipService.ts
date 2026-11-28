@@ -12,6 +12,7 @@ import {
     Codec,
     Type
 } from "@/utils";
+import { errorMessage } from "@/utils/errorMessage";
 import type {
     MessageBlockStruct,
     StateSnapshotStruct
@@ -200,15 +201,24 @@ export default class MembershipService {
     ): Promise<boolean> {
         const blockNumber = this.lastPendingSetChangeBlock;
         if (blockNumber === undefined) return false;
-        const pending = await this.stateManager.eventHandler.readAtBlock(
-            blockNumber,
-            (blockTag) =>
-                this.stateManager.stateChannelManagerContract.getPendingParticipants(
-                    channelId,
-                    { blockTag }
-                )
-        );
-        return !!pending && this.includesSigner(pending as Address[]);
+        try {
+            const pending = await this.stateManager.eventHandler.readAtBlock(
+                blockNumber,
+                (blockTag) =>
+                    this.stateManager.stateChannelManagerContract.getPendingParticipants(
+                        channelId,
+                        { blockTag }
+                    )
+            );
+            return !!pending && this.includesSigner(pending as Address[]);
+        } catch (error) {
+            // e.g. a node that no longer holds the state at the pin: not observed there
+            this.logger.warn(
+                "The pending set could not be read at the last pending-set change; the join is not observed yet",
+                { blockNumber, error: errorMessage(error) }
+            );
+            return false;
+        }
     }
 
     /**
