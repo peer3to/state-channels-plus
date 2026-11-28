@@ -450,15 +450,26 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         this.startedLightClient = new LightClient({
             reader: this.chain.createReader(
                 (method, params) => this.requestNode(method, params),
-                async (keys, block) => {
-                    const node = this.servingNode();
-                    if (!node || !(await this.servesWatch(node)))
-                        return undefined;
-                    return await this.subscriptions.watchKeys(
-                        node,
-                        keys,
-                        block
-                    );
+                {
+                    repeated: async (keys, block) => {
+                        const repeated = this.subscriptions.repeatedKeys(
+                            keys,
+                            block
+                        );
+                        const node = this.servingNode();
+                        if (!node || !(await this.servesWatch(node))) return [];
+                        return repeated;
+                    },
+                    watch: async (keys, block) => {
+                        const node = this.servingNode();
+                        if (!node || !(await this.servesWatch(node)))
+                            return undefined;
+                        return await this.subscriptions.watchKeys(
+                            node,
+                            keys,
+                            block
+                        );
+                    }
                 }
             ),
             createPartition: () => this.chain.createPartition(),

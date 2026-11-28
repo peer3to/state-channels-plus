@@ -180,17 +180,29 @@ export default class FrontierProvenStateReader extends AProvenStateReader {
     }
 
     /**
-     * One proof of all of `keys` at `block`: through a watch, which the node
-     * answers like a read proof and from then on keeps the keys current, or a
-     * plain read proof where no subscription takes them.
+     * One proof of all of `keys` at `block`: the keys read before at an
+     * earlier block through a watch, which the node answers like a read proof
+     * and from then on keeps current, and the others, or all where no
+     * subscription takes the keys, by a plain read proof. Both requests are
+     * sent together.
      */
     private async watchedProof(
         block: ProvenBlock,
         keys: string[]
     ): Promise<string[]> {
-        const watched = await this.watch?.(keys, block);
-        if (!watched) return await this.readProof(block, keys);
-        return this.proofNodes(watched.proof, "watch proof");
+        const { watch } = this;
+        if (!watch) return await this.readProof(block, keys);
+        const repeated = new Set(await watch.repeated(keys, block));
+        if (repeated.size === 0) return await this.readProof(block, keys);
+        const first = keys.filter((key) => !repeated.has(key));
+        const [watched, firstNodes] = await Promise.all([
+            watch.watch([...repeated], block),
+            first.length > 0 ? this.readProof(block, first) : []
+        ]);
+        const repeatedNodes = watched
+            ? this.proofNodes(watched.proof, "watch proof")
+            : await this.readProof(block, [...repeated]);
+        return [...repeatedNodes, ...firstNodes];
     }
 
     /** One proof of all of `keys` at `block`, as the node gave it. */

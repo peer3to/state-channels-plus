@@ -29,10 +29,47 @@ const PROOF_REQUESTS = ["chain_getHeader", "state_getReadProof"];
 const FAILED_READ = "Light client failed a read; asking the nodes";
 /** Long enough for a request the provider sends on to reach the endpoint's proxy. */
 const UNSENT_REQUEST_WAIT_MS = 200;
+/** Blocks the per-height read runs: each reads a key no block read before. */
+const PER_HEIGHT_BLOCKS = 8;
+/** The first of the slots the per-height read run reads. */
+const PER_HEIGHT_FIRST_SLOT = 20;
+/** A slot the partition contract writes to make a block, which no test reads. */
+const FILLER_SLOT = 99;
 /** Enough for the light client probe's deployment. */
 const PROBE_DEPLOY_GAS = 9_000_000n;
 /** Slots one `sumOf` read of the probe's list takes, few enough for one watch. */
 const SLOTS_PER_WATCHED_READ = 1000;
+
+/** Reads `slot` of `contract`, proven by a read proof, and waits for a later block. */
+async function readThenAdvance(
+    fixture: LightClientProviderFixture,
+    contract: string,
+    slot: number
+): Promise<void> {
+    await fixture.provider.getStorage(contract, slot);
+    const between = await fixture.node.readWriteLog(
+        contract,
+        CHANNEL_A,
+        5,
+        FILLER_SLOT,
+        0
+    );
+    await fixture.pushedThrough(between.blockNumber);
+}
+
+/**
+ * Reads `slot` of `contract` twice with a block between: the first read is
+ * proven by a read proof, and the repeat at a later block is watched. Returns
+ * the repeat's answer.
+ */
+async function readTwice(
+    fixture: LightClientProviderFixture,
+    contract: string,
+    slot: number
+): Promise<string> {
+    await readThenAdvance(fixture, contract, slot);
+    return await fixture.provider.getStorage(contract, slot);
+}
 
 describe("Light client watched keys", function () {
     let fixture: LightClientProviderFixture | undefined;
@@ -42,17 +79,30 @@ describe("Light client watched keys", function () {
         fixture = undefined;
     });
 
-    it("proves a read of a key no push holds through a watch on the followed contract's subscription and reads it from the pushes after", async function () {
+    it("proves the first read of a key no push holds by a read proof, watches it when read again at a later block and reads it from the pushes after", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider, proxy } = fixture;
         const contract = await node.deploy(PARTITION_CONTRACT);
         const first = await node.readWriteLog(contract, CHANNEL_A, 5, 10, 7);
         await fixture.followContract(contract);
         await fixture.pushedThrough(first.blockNumber);
-        const proofsBefore = fixture.forwardedCount(...PROOF_REQUESTS);
+        const proofsBefore = fixture.forwardedCount("state_getReadProof");
 
         expect(await provider.getStorage(contract, 10)).to.equal(
             toBeHex(7, 32)
+        );
+
+        // the first read is proven by a read proof, with no watch
+        expect(proxy.forwardedCount(WATCH)).to.equal(0);
+        expect(fixture.forwardedCount("state_getReadProof")).to.equal(
+            proofsBefore + 1
+        );
+        const second = await node.readWriteLog(contract, CHANNEL_A, 10, 10, 1);
+        await fixture.pushedThrough(second.blockNumber);
+        const proofsAfterFirst = fixture.forwardedCount("state_getReadProof");
+
+        expect(await provider.getStorage(contract, 10)).to.equal(
+            toBeHex(8, 32)
         );
 
         const watches = requestsOf(proxy.forwardedRequests, WATCH);
@@ -60,15 +110,15 @@ describe("Light client watched keys", function () {
         expect(watchedKeysOf(watches[0].params)).to.deep.equal([
             slotKey(contract, 10)
         ]);
-        expect(fixture.forwardedCount(...PROOF_REQUESTS)).to.equal(
-            proofsBefore
+        expect(fixture.forwardedCount("state_getReadProof")).to.equal(
+            proofsAfterFirst
         );
         // the pushes after the watch carry the key: a read of a later value asks nothing
-        const second = await node.readWriteLog(contract, CHANNEL_A, 10, 10, 1);
-        await fixture.pushedThrough(second.blockNumber);
+        const third = await node.readWriteLog(contract, CHANNEL_A, 10, 10, 1);
+        await fixture.pushedThrough(third.blockNumber);
         const requestsBefore = fixture.forwardedCount(WATCH, ...PROOF_REQUESTS);
         expect(await provider.getStorage(contract, 10)).to.equal(
-            toBeHex(8, 32)
+            toBeHex(9, 32)
         );
         expect(fixture.forwardedCount(WATCH, ...PROOF_REQUESTS)).to.equal(
             requestsBefore
@@ -76,9 +126,82 @@ describe("Light client watched keys", function () {
         expect(fixture.forwardedReadCount()).to.equal(0);
         expect(provider.lightClientCounters).to.deep.include({
             fromPushedState: 1,
-            withFallbackRead: 1,
+            withFallbackRead: 2,
             failed: 0
         });
+        expect(fixture.loggedErrors()).to.deep.equal([]);
+    });
+
+    it("keeps no watch for keys new at every block, however many blocks are read", async function () {
+        fixture = await LightClientProviderFixture.start();
+        const { node, provider, proxy } = fixture;
+        const contract = await node.deploy(PARTITION_CONTRACT);
+        await fixture.followContract(contract);
+
+        for (let height = 0; height < PER_HEIGHT_BLOCKS; height++) {
+            const slot = PER_HEIGHT_FIRST_SLOT + height;
+            const written = await node.readWriteLog(
+                contract,
+                CHANNEL_A,
+                5,
+                slot,
+                height + 1
+            );
+            await fixture.pushedThrough(written.blockNumber);
+            expect(await provider.getStorage(contract, slot)).to.equal(
+                toBeHex(height + 1, 32)
+            );
+        }
+        // a new subscription watches the kept keys again: it has none
+        await fixture.follow(contract, CHANNEL_B);
+        await sleep(UNSENT_REQUEST_WAIT_MS);
+
+        expect(proxy.forwardedCount(WATCH)).to.equal(0);
+        expect(provider.lightClientCounters).to.deep.include({
+            withFallbackRead: PER_HEIGHT_BLOCKS,
+            failed: 0
+        });
+        expect(fixture.loggedErrors()).to.deep.equal([]);
+    });
+
+    it("proves a read of a repeated key and a first-read key by a watch and a read proof", async function () {
+        fixture = await LightClientProviderFixture.start();
+        const { node, provider, proxy } = fixture;
+        const factory = await ethers.getContractFactory("LightClientProbe");
+        const probe = await node.deploy(factory.bytecode, PROBE_DEPLOY_GAS);
+        await fixture.followContract(probe);
+        const reader = new Contract(probe, factory.interface, provider);
+        const proofsOf = (from: number) =>
+            requestsOf(
+                proxy.forwardedRequests.slice(from),
+                "state_getReadProof"
+            )
+                .flatMap(({ params }) => params[0] as string[])
+                .map((key) => key.toLowerCase());
+        const watchedOf = (from: number) =>
+            requestsOf(proxy.forwardedRequests.slice(from), WATCH).flatMap(
+                ({ params }) => watchedKeysOf(params)
+            );
+        const sentFirst = proxy.forwardedRequests.length;
+        await reader.sumOf([1n, 2n]);
+        const firstKeys = new Set(proofsOf(sentFirst));
+        expect(watchedOf(sentFirst)).to.deep.equal([]);
+        const between = await node.transact(
+            probe,
+            factory.interface.encodeFunctionData("setValue", [1])
+        );
+        await fixture.pushedThrough(between.blockNumber);
+        const sentAgain = proxy.forwardedRequests.length;
+
+        await reader.sumOf([2n, 3n]);
+
+        const watched = watchedOf(sentAgain);
+        const proven = proofsOf(sentAgain);
+        expect(watched.length).to.be.greaterThan(0);
+        expect(proven.length).to.be.greaterThan(0);
+        // the keys read before are watched, the new ones proven by a read proof
+        expect(watched.every((key) => firstKeys.has(key))).to.equal(true);
+        expect(proven.some((key) => firstKeys.has(key))).to.equal(false);
         expect(fixture.loggedErrors()).to.deep.equal([]);
     });
 
@@ -120,9 +243,7 @@ describe("Light client watched keys", function () {
         await fixture.followContract(contract);
         const first = await node.readWriteLog(contract, CHANNEL_A, 5, 10, 7);
         await fixture.pushedThrough(first.blockNumber);
-        expect(await provider.getStorage(contract, 10)).to.equal(
-            toBeHex(7, 32)
-        );
+        expect(await readTwice(fixture, contract, 10)).to.equal(toBeHex(7, 32));
 
         // a followed channel changes the contract's topics: a new subscription
         // syncs, and its keys are watched again only once its first message arrived
@@ -171,9 +292,7 @@ describe("Light client watched keys", function () {
         await fixture.followContract(contract);
         const first = await node.readWriteLog(contract, CHANNEL_A, 5, 10, 7);
         await fixture.pushedThrough(first.blockNumber);
-        expect(await provider.getStorage(contract, 10)).to.equal(
-            toBeHex(7, 32)
-        );
+        expect(await readTwice(fixture, contract, 10)).to.equal(toBeHex(7, 32));
         proxy.failNextRequest(WATCH);
 
         await fixture.follow(contract, CHANNEL_B);
@@ -190,7 +309,7 @@ describe("Light client watched keys", function () {
         );
         expect(proxy.forwardedCount(WATCH)).to.equal(3);
         expect(provider.lightClientCounters).to.deep.include({
-            withFallbackRead: 2,
+            withFallbackRead: 3,
             failed: 0
         });
     });
@@ -227,6 +346,8 @@ describe("Light client watched keys", function () {
         await fixture.followContract(contract);
         const first = await node.readWriteLog(contract, CHANNEL_A, 5, 10, 7);
         await fixture.pushedThrough(first.blockNumber);
+        // read once before: the next read of the key is a repeat, which is watched
+        await readThenAdvance(fixture, contract, 10);
         // a proof that decides the key, said to be of another block
         const { proof } = await readProofAt(fixture, contract, 10);
         proxy.answerNextRequest(WATCH, {
@@ -250,7 +371,7 @@ describe("Light client watched keys", function () {
         );
         expect(proxy.forwardedCount(WATCH)).to.equal(2);
         expect(provider.lightClientCounters).to.deep.include({
-            withFallbackRead: 1,
+            withFallbackRead: 2,
             failed: 1
         });
     });
@@ -262,6 +383,8 @@ describe("Light client watched keys", function () {
         await fixture.followContract(contract);
         const first = await node.readWriteLog(contract, CHANNEL_A, 5, 10, 7);
         await fixture.pushedThrough(first.blockNumber);
+        // read once before: the next read of the key is a repeat, which is watched
+        await readThenAdvance(fixture, contract, 10);
         // a proof that decides the key, naming a key not asked as taken
         const { at, proof } = await readProofAt(fixture, contract, 10);
         proxy.answerNextRequest(WATCH, {
@@ -288,6 +411,8 @@ describe("Light client watched keys", function () {
         await fixture.followContract(contract);
         const first = await node.readWriteLog(contract, CHANNEL_A, 5, 10, 7);
         await fixture.pushedThrough(first.blockNumber);
+        // read once before: the next read of the key is a repeat, which is watched
+        await readThenAdvance(fixture, contract, 10);
         proxy.answerNextRequest(WATCH, {
             at: newestPushedHash(fixture),
             proof: [],
@@ -351,9 +476,10 @@ describe("Light client watched keys", function () {
             differed: 0,
             notCompared: 0
         });
+        // the first block's reads are first reads, the second's repeats are watched, the third's are pushed
         expect(provider.lightClientCounters).to.deep.include({
-            withFallbackRead: 2,
-            fromPushedState: 4,
+            withFallbackRead: 4,
+            fromPushedState: 2,
             failed: 0
         });
         expect(fixture.loggedErrors()).to.deep.equal([]);
@@ -366,17 +492,13 @@ describe("Light client watched keys", function () {
         await fixture.followContract(contract);
         const first = await node.readWriteLog(contract, CHANNEL_A, 5, 10, 7);
         await fixture.pushedThrough(first.blockNumber);
-        expect(await provider.getStorage(contract, 10)).to.equal(
-            toBeHex(7, 32)
-        );
+        expect(await readTwice(fixture, contract, 10)).to.equal(toBeHex(7, 32));
         const watchedBy = await node.provider.getBlockNumber();
         await fixture.pushedThrough(watchedBy + 3);
         // the node keeps a watched key until the subscription ends
         const second = await node.readWriteLog(contract, CHANNEL_A, 5, 11, 4);
         await fixture.pushedThrough(second.blockNumber);
-        expect(await provider.getStorage(contract, 11)).to.equal(
-            toBeHex(4, 32)
-        );
+        expect(await readTwice(fixture, contract, 11)).to.equal(toBeHex(4, 32));
         expect(proxy.forwardedCount(WATCH)).to.equal(2);
 
         await fixture.follow(contract, CHANNEL_B);
@@ -389,7 +511,7 @@ describe("Light client watched keys", function () {
         expect(fixture.loggedErrors()).to.deep.equal([]);
     });
 
-    it("proves a read of more keys than one watch takes with a read proof", async function () {
+    it("proves a repeated read of more keys than one watch takes with a read proof", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider, proxy } = fixture;
         const factory = await ethers.getContractFactory("LightClientProbe");
@@ -399,11 +521,17 @@ describe("Light client watched keys", function () {
             { length: MAX_WATCHED_KEYS_PER_CALL + 1 },
             (_, slot) => BigInt(slot)
         );
+        const probeReader = new Contract(probe, factory.interface, provider);
+        // the first read of the keys, and a later block that makes the next one a repeat
+        await probeReader.sumOf(slots);
+        const between = await node.transact(
+            probe,
+            factory.interface.encodeFunctionData("setValue", [1])
+        );
+        await fixture.pushedThrough(between.blockNumber);
         const sent = proxy.forwardedRequests.length;
 
-        expect(
-            await new Contract(probe, factory.interface, provider).sumOf(slots)
-        ).to.equal(
+        expect(await probeReader.sumOf(slots)).to.equal(
             await new Contract(probe, factory.interface, node.provider).sumOf(
                 slots
             )
@@ -438,6 +566,18 @@ describe("Light client watched keys", function () {
                 BigInt(SLOTS_PER_WATCHED_READ + slot)
             )
         );
+        // a later block makes the next reads of the same keys repeats, which are watched
+        const between = await node.transact(
+            probe,
+            factory.interface.encodeFunctionData("setValue", [1])
+        );
+        await fixture.pushedThrough(between.blockNumber);
+        for (const first of [0, SLOTS_PER_WATCHED_READ])
+            await reader.sumOf(
+                Array.from({ length: SLOTS_PER_WATCHED_READ }, (_, slot) =>
+                    BigInt(first + slot)
+                )
+            );
         const kept = [
             ...new Set(
                 requestsOf(proxy.forwardedRequests, WATCH).flatMap(

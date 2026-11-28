@@ -13,7 +13,9 @@ and their order, the counters and the log. It runs only with `--lc-tests`.
 
 ## Tests
 
-- `proves a read of a key no push holds through a watch on the followed contract's subscription and reads it from the pushes after`: REQ-LC-12-VPAAP0.T1.P1
+- `proves the first read of a key no push holds by a read proof, watches it when read again at a later block and reads it from the pushes after`: REQ-LC-12-VPAAP0.T1.P1
+- `keeps no watch for keys new at every block, however many blocks are read`: REQ-LC-12-VPAAP0.T1.P19
+- `proves a read of a repeated key and a first-read key by a watch and a read proof`: REQ-LC-12-VPAAP0.T1.P20
 - `proves a read with a plain read proof at every block where the endpoint does not list the watch`: REQ-LC-12-VPAAP0.T1.P2
 - `watches the held keys again on the contract's new subscription once its first message arrived, and reads them from its pushes`: REQ-LC-12-VPAAP0.T1.P3
 - `warns when a new subscription cannot be asked to watch the kept keys, and the next read watches them again`: REQ-LC-12-VPAAP0.T1.P13
@@ -24,5 +26,5 @@ and their order, the counters and the log. It runs only with `--lc-tests`.
 - `keeps the followed contract's subscription without topics before a channel is followed and after the last one is unfollowed`: REQ-LC-5-MM0BM9.T1.P19, REQ-LC-12-VPAAP0.T1.P10
 - `answers watched reads as the endpoint does at their blocks, with the reads compared`: REQ-LC-12-VPAAP0.T1.P9
 - `watches the kept keys again on a new subscription however many blocks passed since their watch`: REQ-LC-12-VPAAP0.T1.P17
-- `proves a read of more keys than one watch takes with a read proof`: REQ-LC-12-VPAAP0.T1.P11
+- `proves a repeated read of more keys than one watch takes with a read proof`: REQ-LC-12-VPAAP0.T1.P11
 - `watches more kept keys than one watch takes on a new subscription in several requests`: REQ-LC-12-VPAAP0.T1.P12
