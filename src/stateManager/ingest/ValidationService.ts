@@ -454,7 +454,7 @@ export default class ValidationService {
         const doubleSigners = findDoubleSigners(
             conflictingBlock,
             block,
-            this.stateManager.checksumSignerAddress as Address
+            this.stateManager.checksumSignerAddress
         );
         if (conflictingBlock.author === block.author) {
             this.logger.warn("checkConflictingBlock - double sign detected", {

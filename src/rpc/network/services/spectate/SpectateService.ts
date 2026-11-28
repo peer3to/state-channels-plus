@@ -1725,7 +1725,7 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
                 for (const signer of findDoubleSigners(
                     stored,
                     block,
-                    stateManager.checksumSignerAddress as Address
+                    stateManager.checksumSignerAddress
                 )) {
                     fraudProofService.createDoubleSignProof(
                         stored,
