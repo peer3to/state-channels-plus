@@ -1163,6 +1163,128 @@ class AgreementManager {
         };
     }
 
+    /**
+     * The latest locally finalized state: the stored proof's final point.
+     * None when the stored proof holds no hop (its final point is its
+     * anchor) or none is stored for `forkId`.
+     */
+    public async getLocalFinalizedSnapshot(
+        forkId: ForkId
+    ): Promise<StateSnapshot | undefined> {
+        const stored = await this.readStoredProof(forkId);
+        return stored && stored.hops.length > 0
+            ? StateSnapshot.from(stored.finalizedSnapshot)
+            : undefined;
+    }
+
+    /**
+     * Signer admission: the block's `signatures` the chain does not count
+     * for its finality from this node's view. A signer is admitted when it is
+     * a previous or resulting participant, a joiner the block consumes, or in
+     * the hop from this node's final point to the block (a leaver whose
+     * departure is not final yet, a joiner that exits within the hop). A
+     * signer outside that union but inside the hop from the fork's genesis,
+     * which no node's view changes, is view-dependent: another honest node
+     * can admit it. The author must be a previous or resulting participant.
+     * Without the resulting snapshot only the block's own union is known.
+     * Both hops end at the previous snapshot: the block's own run adds only
+     * its joiners and the resulting participants, already in its own union,
+     * so the run it carries is never read. Without the previous snapshot the
+     * hops end at the resulting one. A run missing on this node's hop defers
+     * the signer (unresolved); one missing only on the hop from the genesis
+     * cannot arrive by waiting, so the signer is view-dependent. That miss is
+     * remembered per fork and hop end, so a later signer on the same hop is
+     * stripped without another chain log scan.
+     */
+    public async getSignerAdmission(
+        block: Block,
+        signatures: Set<Signature>,
+        previous?: StateSnapshot,
+        resulting?: StateSnapshot
+    ): Promise<SignerAdmission> {
+        const admission: SignerAdmission = {
+            foreign: new Set(),
+            viewDependent: new Set(),
+            unresolved: new Set()
+        };
+        const members = new Set<Address>(
+            this.storage.getParticipantsUnionFromSnapshots(previous, resulting)
+        );
+        const blockUnion = new Set<Address>([
+            ...members,
+            ...this.getJoiners(block.messageBlocks)
+        ]);
+        let outside = new Set<Signature>();
+        for (const signature of signatures) {
+            const signer = block.signatureToAddress(signature);
+            if (signature === block.originalSignature) {
+                if (!members.has(signer)) admission.foreign.add(signature);
+            } else if (!blockUnion.has(signer)) outside.add(signature);
+        }
+        if (outside.size === 0) return admission;
+        const genesis = this.storage.stateSnapshots.getGenesisSnapshotByForkId(
+            block.forkId
+        );
+        if (!resulting || !genesis) {
+            for (const signature of outside) admission.foreign.add(signature);
+            return admission;
+        }
+
+        const hopEnd = previous ?? resulting;
+
+        // this node's union: the hop from its final point to the block
+        const finalPoint =
+            (await this.getLocalFinalizedSnapshot(block.forkId)) ??
+            (await this.getConstructionStart(block.forkId)).snapshot;
+        if (finalPoint.blockHeight < block.height) {
+            const nodeUnion = await this.getHopSigners(finalPoint, hopEnd);
+            if (!nodeUnion) {
+                admission.unresolved = outside;
+                return admission;
+            }
+            outside = new Set(
+                [...outside].filter(
+                    (signature) =>
+                        !nodeUnion.has(block.signatureToAddress(signature))
+                )
+            );
+            if (outside.size === 0) return admission;
+        }
+
+        // the node-independent union: the hop from the fork's genesis
+        const forkUnion = this.isGenesisHopMiss(block.forkId, hopEnd)
+            ? undefined
+            : await this.getHopSigners(genesis, hopEnd);
+        if (!forkUnion) {
+            // waiting cannot supply a run this hop needs and recovery cannot
+            // return: stripped like a view-dependent signer
+            this.recordGenesisHopMiss(block.forkId, hopEnd);
+            admission.viewDependent = outside;
+            return admission;
+        }
+        for (const signature of outside) {
+            if (forkUnion.has(block.signatureToAddress(signature)))
+                admission.viewDependent.add(signature);
+            else admission.foreign.add(signature);
+        }
+        return admission;
+    }
+
+    /** The participants of the JOIN messages in `inboundMessageBlocks`. */
+    public getJoiners(inboundMessageBlocks: MessageBlockStruct[]): Address[] {
+        const joiners: Address[] = [];
+        for (const messageBlock of inboundMessageBlocks)
+            for (const message of messageBlock.messages) {
+                if (message.messageType !== MESSAGE_TYPE_JOIN) continue;
+                const join = Codec.decode(
+                    message.data as Bytes,
+                    Type.JoinChannel
+                );
+                joiners.push(getAddress(String(join.participant)) as Address);
+            }
+        return joiners;
+    }
+
     // PRIVATE
 
     /** The stored proof of `forkId` once the writes queued before this read are done. */
@@ -1270,6 +1392,7 @@ class AgreementManager {
             this.storage.stateMachineStates.getStateMachineState(
                 finalized.stateMachineStateHash
             );
+        const { stateProof, evidence } = this.toProofInput(forkId, hops);
         // trusted only when the walk itself proves it from the anchor
         const walk = await this.walkFromStart(
             forkId,
@@ -1308,6 +1431,7 @@ class AgreementManager {
         let reRooted: StoredProof | undefined;
         let isRestart = false;
         if (hops.length > 0) {
+            const { stateProof, evidence } = this.toProofInput(forkId, hops);
             const walk = await this.walkFromStart(
                 forkId,
                 stateProof,
@@ -1384,7 +1508,6 @@ class AgreementManager {
             )
         )
             this.leftForks.delete(forkId);
-        const { stateProof, evidence } = this.toProofInput(forkId, hops);
     }
 
     /**
@@ -1427,7 +1550,6 @@ class AgreementManager {
     }
 
     private startStoredProof(
-            const { stateProof, evidence } = this.toProofInput(forkId, hops);
         start: StateSnapshot,
         encodedState: Bytes
     ): StoredProof {
@@ -1595,6 +1717,21 @@ class AgreementManager {
             : undefined;
     }
 
+    /** The proof and walk evidence of `hops`: their milestones and snapshots over `forkId`'s genesis. */
+    private toProofInput(
+        forkId: ForkId,
+        hops: StoredProofHop[]
+    ): { stateProof: StateProofStruct; evidence: StateProofEvidence } {
+        return {
+            stateProof: { milestones: hops.map(({ milestone }) => milestone) },
+            evidence: {
+                genesisStateSnapshotData:
+                    this.getGenesisSnapshot(forkId).snapshotData,
+                milestoneSnapshots: hops.map(({ snapshot }) => snapshot)
+            }
+        };
+    }
+
     /** The stored `hops` a walk from `start` reads: a hop wholly below its anchor is left out. */
     private getHopsFromStart(
         hops: StoredProofHop[],
@@ -1717,21 +1854,6 @@ class AgreementManager {
 
     private toTierWalk(
         tier: ProofTier,
-    /** The proof and walk evidence of `hops`: their milestones and snapshots over `forkId`'s genesis. */
-    private toProofInput(
-        forkId: ForkId,
-        hops: StoredProofHop[]
-    ): { stateProof: StateProofStruct; evidence: StateProofEvidence } {
-        return {
-            stateProof: { milestones: hops.map(({ milestone }) => milestone) },
-            evidence: {
-                genesisStateSnapshotData:
-                    this.getGenesisSnapshot(forkId).snapshotData,
-                milestoneSnapshots: hops.map(({ snapshot }) => snapshot)
-            }
-        };
-    }
-
         result: ProofWalkResultStructOutput
     ): ProofTierWalk {
         return {
@@ -1778,113 +1900,6 @@ class AgreementManager {
         throw new Error(
             `Cannot build a state proof for fork ${forkId}: missing the snapshot of the milestone block at height ${first.height}`
         );
-    }
-
-    /**
-     * The latest locally finalized state: the stored proof's final point.
-     * None when the stored proof holds no hop (its final point is its
-     * anchor) or none is stored for `forkId`.
-     */
-    public async getLocalFinalizedSnapshot(
-        forkId: ForkId
-    ): Promise<StateSnapshot | undefined> {
-        const stored = await this.readStoredProof(forkId);
-        return stored && stored.hops.length > 0
-            ? StateSnapshot.from(stored.finalizedSnapshot)
-            : undefined;
-    }
-
-    /**
-     * Signer admission: the block's `signatures` the chain does not count
-     * for its finality from this node's view. A signer is admitted when it is
-     * a previous or resulting participant, a joiner the block consumes, or in
-     * the hop from this node's final point to the block (a leaver whose
-     * departure is not final yet, a joiner that exits within the hop). A
-     * signer outside that union but inside the hop from the fork's genesis,
-     * which no node's view changes, is view-dependent: another honest node
-     * can admit it. The author must be a previous or resulting participant.
-     * Without the resulting snapshot only the block's own union is known.
-     * Both hops end at the previous snapshot: the block's own run adds only
-     * its joiners and the resulting participants, already in its own union,
-     * so the run it carries is never read. Without the previous snapshot the
-     * hops end at the resulting one. A run missing on this node's hop defers
-     * the signer (unresolved); one missing only on the hop from the genesis
-     * cannot arrive by waiting, so the signer is view-dependent. That miss is
-     * remembered per fork and hop end, so a later signer on the same hop is
-     * stripped without another chain log scan.
-     */
-    public async getSignerAdmission(
-        block: Block,
-        signatures: Set<Signature>,
-        previous?: StateSnapshot,
-        resulting?: StateSnapshot
-    ): Promise<SignerAdmission> {
-        const admission: SignerAdmission = {
-            foreign: new Set(),
-            viewDependent: new Set(),
-            unresolved: new Set()
-        };
-        const members = new Set<Address>(
-            this.storage.getParticipantsUnionFromSnapshots(previous, resulting)
-        );
-        const blockUnion = new Set<Address>([
-            ...members,
-            ...this.getJoiners(block.messageBlocks)
-        ]);
-        let outside = new Set<Signature>();
-        for (const signature of signatures) {
-            const signer = block.signatureToAddress(signature);
-            if (signature === block.originalSignature) {
-                if (!members.has(signer)) admission.foreign.add(signature);
-            } else if (!blockUnion.has(signer)) outside.add(signature);
-        }
-        if (outside.size === 0) return admission;
-        const genesis = this.storage.stateSnapshots.getGenesisSnapshotByForkId(
-            block.forkId
-        );
-        if (!resulting || !genesis) {
-            for (const signature of outside) admission.foreign.add(signature);
-            return admission;
-        }
-
-        const hopEnd = previous ?? resulting;
-
-        // this node's union: the hop from its final point to the block
-        const finalPoint =
-            (await this.getLocalFinalizedSnapshot(block.forkId)) ??
-            (await this.getConstructionStart(block.forkId)).snapshot;
-        if (finalPoint.blockHeight < block.height) {
-            const nodeUnion = await this.getHopSigners(finalPoint, hopEnd);
-            if (!nodeUnion) {
-                admission.unresolved = outside;
-                return admission;
-            }
-            outside = new Set(
-                [...outside].filter(
-                    (signature) =>
-                        !nodeUnion.has(block.signatureToAddress(signature))
-                )
-            );
-            if (outside.size === 0) return admission;
-        }
-
-        // the node-independent union: the hop from the fork's genesis
-        const forkUnion = this.isGenesisHopMiss(block.forkId, hopEnd)
-            ? undefined
-            : await this.getHopSigners(genesis, hopEnd);
-        if (!forkUnion) {
-            // waiting cannot supply a run this hop needs and recovery cannot
-            // return: stripped like a view-dependent signer
-            this.recordGenesisHopMiss(block.forkId, hopEnd);
-            admission.viewDependent = outside;
-            return admission;
-        }
-        for (const signature of outside) {
-            if (forkUnion.has(block.signatureToAddress(signature)))
-                admission.viewDependent.add(signature);
-            else admission.foreign.add(signature);
-        }
-        return admission;
     }
 
     /** Whether event recovery already failed the hop from `forkId`'s genesis to `hopEnd`. */
@@ -2178,21 +2193,6 @@ class AgreementManager {
             ...(end.snapshotData.participants as Address[]),
             ...this.getJoiners(consumedRun)
         ]);
-    }
-
-    /** The participants of the JOIN messages in `inboundMessageBlocks`. */
-    public getJoiners(inboundMessageBlocks: MessageBlockStruct[]): Address[] {
-        const joiners: Address[] = [];
-        for (const messageBlock of inboundMessageBlocks)
-            for (const message of messageBlock.messages) {
-                if (message.messageType !== MESSAGE_TYPE_JOIN) continue;
-                const join = Codec.decode(
-                    message.data as Bytes,
-                    Type.JoinChannel
-                );
-                joiners.push(getAddress(String(join.participant)) as Address);
-            }
-        return joiners;
     }
 
     /** Ascending `blocks` with only the needed signatures, up to the last contributing block. */
