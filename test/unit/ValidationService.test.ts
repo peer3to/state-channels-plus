@@ -1627,6 +1627,46 @@ describe("Unit: ValidationService", function () {
             expect(r.bogus).to.equal(false);
         });
 
+        it("a failed chain read of the gate → rejects with an IngestGateReadError that keeps the chain's error as its cause", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 1);
+
+            const r = await h.execOnHost(
+                h.getPeer(0),
+                async (sm, args) => {
+                    const chain = sm.stateChannelManagerContract;
+                    const original = chain.isForkDisputed.bind(chain);
+                    chain.isForkDisputed = (async (
+                        ...parameters
+                    ): Promise<boolean> => {
+                        await original(...parameters);
+                        throw new Error("chain read failed");
+                    }) as typeof chain.isForkDisputed;
+                    try {
+                        await sm.validationService.isDisputedFork(
+                            args.forkId,
+                            sm.channelId
+                        );
+                        return undefined;
+                    } catch (error) {
+                        return {
+                            name: (error as Error).name,
+                            cause: (error as Error & { cause: Error }).cause
+                                .message
+                        };
+                    } finally {
+                        chain.isForkDisputed = original;
+                    }
+                },
+                { forkId: h.activeForkId! }
+            );
+
+            expect(r).to.deep.equal({
+                name: "IngestGateReadError",
+                cause: "chain read failed"
+            });
+        });
+
         it("a block on the current fork while it is disputed → blockForkIsDisputed → NOT_READY, discarded", async function () {
             const h = TestSession.getHarness();
             const observerIndex = 0;

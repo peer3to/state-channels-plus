@@ -34,6 +34,99 @@ import { id, ZeroHash } from "ethers";
 // with the calldata strategy: the participant strategy plus the chain-only
 // deviations. Both tests read that routing off its two observable effects.
 
+// The executor runs once by hand for a dequeued block whose confirmation
+// then fails: "chain" fails the validation's chain read (the drain's own
+// read passed), "other" throws an error that is no chain read.
+async function runExecutorWithFailingConfirmation(failure: "chain" | "other") {
+    const f = new QueueIntakeFixture();
+    await f.start();
+    const observer = f.h.getPeer(0);
+    const nextHeight = await f.h
+        .control(observer)
+        .query.getNextBlockHeight(f.h.activeForkId!)
+        .request();
+    const { encoded, hash } = await f.encodeFutureBlock(nextHeight);
+    return await f.h.execOnHost(
+        observer,
+        async (sm, args, { ethers }) => {
+            const queue = sm.blockQueueManager;
+            const chain = sm.stateChannelManagerContract;
+            const isForkDisputed = chain.isForkDisputed.bind(chain);
+            const ingest = sm.blockIngestService;
+            const onBlockConfirmation = ingest.onBlockConfirmation.bind(ingest);
+            const schedule = sm.timeoutManager.scheduleTask.bind(
+                sm.timeoutManager
+            );
+            const scheduled: string[] = [];
+            let execute: (() => void | Promise<void>) | undefined;
+            // the drain and the executor run once, by hand, below
+            sm.timeoutManager.scheduleTask = (task, delay, name) => {
+                scheduled.push(name ?? "");
+                if (name?.startsWith("BlockQueueManager.executeQueuedEntry")) {
+                    execute ??= task;
+                    return schedule(() => undefined, delay, name);
+                }
+                return name?.startsWith("BlockQueueManager.tryExecuteFromQueue")
+                    ? schedule(() => undefined, delay, name)
+                    : schedule(task, delay, name);
+            };
+            let checks = 0;
+            try {
+                const block = ethers.AbiCoder.defaultAbiCoder().decode(
+                    [args.blockType],
+                    args.encoded
+                )[0];
+                await queue.ingestBlockConfirmation(block, {
+                    origin: args.origin,
+                    senderAddress: args.source
+                });
+                if (args.failure === "chain") {
+                    chain.isForkDisputed = (async (...parameters) => {
+                        checks += 1;
+                        if (checks > 1) throw new Error("chain read failed");
+                        return await isForkDisputed(...parameters);
+                    }) as typeof chain.isForkDisputed;
+                } else {
+                    ingest.onBlockConfirmation = async () => {
+                        throw new Error("not a chain read");
+                    };
+                }
+                // the drain's own check passes and hands the block over
+                await queue.tryExecuteFromQueue();
+                const dequeued = !sm.storage.queues.getQueuedEntry(args.hash);
+                if (!execute)
+                    throw new Error("the drain scheduled no executor");
+                const scheduledBefore = scheduled.length;
+                let threw = false;
+                try {
+                    await execute();
+                } catch {
+                    threw = true;
+                }
+                return {
+                    dequeued,
+                    checks,
+                    threw,
+                    queuedAfter: !!sm.storage.queues.getQueuedEntry(args.hash),
+                    scheduledAfter: scheduled.slice(scheduledBefore)
+                };
+            } finally {
+                chain.isForkDisputed = isForkDisputed;
+                ingest.onBlockConfirmation = onBlockConfirmation;
+                sm.timeoutManager.scheduleTask = schedule;
+            }
+        },
+        {
+            blockType: BlockConfirmationEthersType,
+            encoded,
+            hash,
+            origin: BlockOrigin.NETWORK as const,
+            source: f.h.getPeer(1).address,
+            failure
+        }
+    );
+}
+
 describe("Unit: BlockQueueManager", () => {
     it("a queue timeout firing after the runtime aborted sends its source no probe", async () => {
         const f = new QueueIntakeFixture();
@@ -298,92 +391,7 @@ describe("Unit: BlockQueueManager", () => {
     });
 
     it("a disputed-fork check that passes in the queue executor and fails in the block's validation puts the dequeued block back under its queue timeout", async () => {
-        const f = new QueueIntakeFixture();
-        await f.start();
-        const observer = f.h.getPeer(0);
-        const nextHeight = await f.h
-            .control(observer)
-            .query.getNextBlockHeight(f.h.activeForkId!)
-            .request();
-        const { encoded, hash } = await f.encodeFutureBlock(nextHeight);
-        const r = await f.h.execOnHost(
-            observer,
-            async (sm, args, { ethers }) => {
-                const queue = sm.blockQueueManager;
-                const validation = sm.validationService;
-                const isDisputedFork =
-                    validation.isDisputedFork.bind(validation);
-                const schedule = sm.timeoutManager.scheduleTask.bind(
-                    sm.timeoutManager
-                );
-                const scheduled: string[] = [];
-                let execute: (() => void | Promise<void>) | undefined;
-                // the drain and the executor run once, by hand, below
-                sm.timeoutManager.scheduleTask = (task, delay, name) => {
-                    scheduled.push(name ?? "");
-                    if (
-                        name?.startsWith("BlockQueueManager.executeQueuedEntry")
-                    ) {
-                        execute ??= task;
-                        return schedule(() => undefined, delay, name);
-                    }
-                    return name?.startsWith(
-                        "BlockQueueManager.tryExecuteFromQueue"
-                    )
-                        ? schedule(() => undefined, delay, name)
-                        : schedule(task, delay, name);
-                };
-                let checks = 0;
-                try {
-                    const block = ethers.AbiCoder.defaultAbiCoder().decode(
-                        [args.blockType],
-                        args.encoded
-                    )[0];
-                    await queue.ingestBlockConfirmation(block, {
-                        origin: args.origin,
-                        senderAddress: args.source
-                    });
-                    validation.isDisputedFork = async (...parameters) => {
-                        checks += 1;
-                        if (checks > 1) throw new Error("chain read failed");
-                        return await isDisputedFork(...parameters);
-                    };
-                    // the drain's own check passes and hands the block over
-                    await queue.tryExecuteFromQueue();
-                    const dequeued = !sm.storage.queues.getQueuedEntry(
-                        args.hash
-                    );
-                    if (!execute)
-                        throw new Error("the drain scheduled no executor");
-                    const scheduledBefore = scheduled.length;
-                    let threw = false;
-                    try {
-                        await execute();
-                    } catch {
-                        threw = true;
-                    }
-                    return {
-                        dequeued,
-                        checks,
-                        threw,
-                        queuedAfter: !!sm.storage.queues.getQueuedEntry(
-                            args.hash
-                        ),
-                        scheduledAfter: scheduled.slice(scheduledBefore)
-                    };
-                } finally {
-                    validation.isDisputedFork = isDisputedFork;
-                    sm.timeoutManager.scheduleTask = schedule;
-                }
-            },
-            {
-                blockType: BlockConfirmationEthersType,
-                encoded,
-                hash,
-                origin: BlockOrigin.NETWORK as const,
-                source: f.h.getPeer(1).address
-            }
-        );
+        const r = await runExecutorWithFailingConfirmation("chain");
         // premise: the drain's check passed, and the validation's check failed
         expect(r.dequeued).to.equal(true);
         expect(r.checks).to.equal(2);
@@ -394,6 +402,18 @@ describe("Unit: BlockQueueManager", () => {
                 name.startsWith("BlockQueueManager.queueTimeout -")
             )
         ).to.have.length(1);
+    });
+
+    it("a block confirmation that fails with an error that is no chain read leaves the dequeued block out of the queue and the executor throws", async () => {
+        const r = await runExecutorWithFailingConfirmation("other");
+        expect(r.dequeued).to.equal(true);
+        expect(r.threw).to.equal(true);
+        expect(r.queuedAfter).to.equal(false);
+        expect(
+            r.scheduledAfter.filter((name) =>
+                name.startsWith("BlockQueueManager.queueTimeout -")
+            )
+        ).to.have.length(0);
     });
 
     it("a stale-fork check that fails in a queue timeout after the disputed-fork check passed puts the block back and runs the timeout again after the recheck delay", async () => {

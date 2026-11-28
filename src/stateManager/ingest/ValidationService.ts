@@ -22,6 +22,7 @@ import {
     Signature
 } from "@/types/types";
 import { Codec, hash, Logger, Type } from "@/utils";
+import { errorMessage } from "@/utils/errorMessage";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import { StateChannelManagerInterface } from "@typechain-types";
 import type { MessageBlockStruct } from "@typechain-types/contracts/V1/types/DataTypes";
@@ -32,6 +33,20 @@ export enum OnChainPostTiming {
     NOT_POSTED,
     ON_TIME,
     TOO_LATE
+}
+
+/**
+ * The chain read of the per-block ingest gate failed. It is no verdict on the
+ * block, so the caller puts the block back instead of dropping it.
+ */
+export class IngestGateReadError extends Error {
+    readonly cause: unknown;
+
+    constructor(cause: unknown) {
+        super(`ingest gate chain read failed: ${errorMessage(cause)}`);
+        this.name = "IngestGateReadError";
+        this.cause = cause;
+    }
 }
 
 export default class ValidationService {
@@ -218,17 +233,21 @@ export default class ValidationService {
      * The per-block ingest gate: this peer disputed the fork, or the chain
      * holds its dispute. That chain read runs under the state mutex, so it can
      * wait for the light client's block, and its failure propagates to the
-     * caller.
+     * caller as an `IngestGateReadError`.
      */
     public async isDisputedFork(
         forkId: ForkId,
         channelId: ChannelId
     ): Promise<boolean> {
         if (this.storage.disputes.didIDispute(forkId)) return true;
-        return await this.stateChannelManagerContract.isForkDisputed(
-            channelId,
-            forkId
-        );
+        try {
+            return await this.stateChannelManagerContract.isForkDisputed(
+                channelId,
+                forkId
+            );
+        } catch (error) {
+            throw new IngestGateReadError(error);
+        }
     }
 
     /**

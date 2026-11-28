@@ -80,6 +80,7 @@ the still-absent spectator is blacklisted.
 - `a disputed-fork check that fails in the queue executor puts the dequeued blocks back, each under its queue timeout`: UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P62
 - `a disputed-fork check that fails in a queue timeout puts the block back and runs the timeout again after the recheck delay`: UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P63
 - `a disputed-fork check that passes in the queue executor and fails in the block's validation puts the dequeued block back under its queue timeout`: UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P64, REQ-MIRROR-6-0WSB4V.T2.P12
+- `a block confirmation that fails with an error that is no chain read leaves the dequeued block out of the queue and the executor throws`: UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P66
 - `a stale-fork check that fails in a queue timeout after the disputed-fork check passed puts the block back and runs the timeout again after the recheck delay`: UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P65, REQ-MIRROR-6-0WSB4V.T2.P13
 - `a drain that dequeues a stored copy still drains the queued next block`: UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P47
 - `an oversized verified eligibility cache does not expand the N-source allowance`: REQ-QSTORE-2-VYWJAQ.T1.P39, UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P14
