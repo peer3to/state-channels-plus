@@ -8,6 +8,7 @@ import { recoverSigner } from "@/cache";
 import Clock from "@/Clock";
 import type DisputeBuilder from "@/disputeManager/DisputeBuilder";
 import MultiRpcProvider from "@/evm/p2pRuntime/rpcNodes/MultiRpcProvider";
+import type { NodeSocket } from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
 import { Block } from "@/models";
 import StateSnapshot from "@/models/StateSnapshot";
 import type P2PManager from "@/P2PManager";
@@ -202,11 +203,13 @@ export type StubKey =
     | "networkConfirmations"
     | "spectateSyncApplication"
     | "onChainSlashesQuery"
-    | "localDiamondInboundMessages"
     | "eventLogs"
     | "chainLogQueries"
     | "onChainSlashesRead"
     | "disputeCommittedHandler"
+    | "inboundMessagesProcessedHandler"
+    | "chainSlashedHandler"
+    | "disputeKilledHandler"
     | "disputeCommittedHandling"
     | "disputeLogQueries"
     | "lobbyCreateRpcMethods"
@@ -721,6 +724,7 @@ export class StubService extends ANetworkRpcService<
     };
     private slashRecoveryCount = 0;
     private restoreSlashRecovery?: () => void;
+    private restoreOnChainSlashesRecovery?: () => void;
     readonly stubOriginals = new Map<StubKey, unknown>();
     /** Set by the record-dispute-ack stub when its method fires. */
     disputeAckRequestCalled = false;
@@ -763,6 +767,12 @@ export class StubService extends ANetworkRpcService<
     private restoreSyncApplication?: () => void;
     // reads of the stubbed chain method: rejected, then passed through
     private chainReadObservation = { failed: 0, passed: 0 };
+    private restoreChainCallBlockRecording?: () => void;
+    // [function name, the block tag of the eth_call] of each recorded chain call
+    private chainCallBlocks: [string, unknown][] = [];
+    private restoreReductionCallFailures?: () => void;
+    // reduceAndFinalize calls the node answered with its internal error
+    private reductionCallObservation = { failed: 0 };
     private timeoutStoreCalls = 0;
     private heldHandshakeTransports: NetworkTransport[] = [];
     private releaseHandshakes?: () => void;
@@ -910,6 +920,8 @@ export class StubService extends ANetworkRpcService<
     private failedDisputeCommittedCalls = 0;
     /** Dispute-log handlings held in flight until a dispute log query answered. */
     disputeCommittedHandlingGate?: StubGate;
+    // the held dispute handlings fail instead of running the real handler
+    private failHeldDisputeCommitted = false;
     /** Resolvers waiting for the first held calldata log. */
     private readonly heldCalldataPostedWaiters: (() => void)[] = [];
     /** Every contract log held by `holdContractLogs`, first delivery each, in arrival order. */
@@ -2361,17 +2373,14 @@ export class StubService extends ANetworkRpcService<
     }
 
     public holdSyncReductionResult(): void {
-        const diamondStateMachine = this.sm.diamondStateMachine;
-        const original =
-            diamondStateMachine.reduceAndFinalizeLocally.bind(
-                diamondStateMachine
-            );
+        const service = this.p2pManager.localRpc.spectateService;
+        const original = service.simulateReduceAndFinalize.bind(service);
         const hold = this.createRpcHold("spectate");
         this.syncReductionHold = hold;
         this.restoreSyncReduction = () => {
-            diamondStateMachine.reduceAndFinalizeLocally = original;
+            service.simulateReduceAndFinalize = original;
         };
-        diamondStateMachine.reduceAndFinalizeLocally = async (...args) => {
+        service.simulateReduceAndFinalize = async (...args) => {
             const result = await original(...args);
             this.restoreSyncReduction?.();
             hold.entered += 1;
@@ -2668,36 +2677,28 @@ export class StubService extends ANetworkRpcService<
         return this.heldParticipantChecks?.entered ?? 0;
     }
 
-    // `beforeFetch` parks after the finality read; `afterPersist` after the local window write
-    public holdSyncWindowPersistence(at: "beforeFetch" | "afterPersist"): void {
+    /** Parks the next on-chain dispute window fetch after the finality read, until released. */
+    public holdSyncWindowFetch(): void {
         const service = this.p2pManager.localRpc.spectateService;
-        const original =
-            service.fetchAndPersistOnChainDisputeWindows.bind(service);
+        const original = service.fetchOnChainDisputeWindows.bind(service);
         const hold = this.createRpcHold("spectate");
         this.syncWindowHold = hold;
         this.restoreSyncWindow = () => {
-            service.fetchAndPersistOnChainDisputeWindows = original;
+            service.fetchOnChainDisputeWindows = original;
         };
-        service.fetchAndPersistOnChainDisputeWindows = async (...args) => {
-            if (at === "beforeFetch") {
-                this.restoreSyncWindow?.();
-                hold.entered += 1;
-                await hold.gate;
-                return await original(...args);
-            }
-            const windows = await original(...args);
+        service.fetchOnChainDisputeWindows = async (...args) => {
             this.restoreSyncWindow?.();
             hold.entered += 1;
             await hold.gate;
-            return windows;
+            return await original(...args);
         };
     }
 
-    public getSyncWindowPersistenceEntered(): number {
+    public getSyncWindowFetchEntered(): number {
         return this.syncWindowHold?.entered ?? 0;
     }
 
-    public releaseSyncWindowPersistence(): void {
+    public releaseSyncWindowFetch(): void {
         this.restoreSyncWindow?.();
         this.restoreSyncWindow = undefined;
         this.syncWindowHold?.release();
@@ -2839,16 +2840,18 @@ export class StubService extends ANetworkRpcService<
         return true;
     }
 
-    public holdTimeoutBuild(seam: "chain" | "mirror" = "chain"): void {
+    public holdTimeoutBuild(
+        seam: "predecessor" | "slot" = "predecessor"
+    ): void {
         const sm = this.p2pManager.stateManager;
-        // "chain": the read createTimeOutDispute performs for the predecessor;
-        // "mirror": the check's own slot read, after its deadline is computed.
-        // One-shot, because block-calldata recovery shares the chain read and
-        // must keep flowing while the construction is parked.
-        const contract =
-            seam === "mirror"
-                ? sm.diamondStateMachine.localDiamondContract
-                : sm.stateChannelManagerContract;
+        // "predecessor": the read createTimeOutDispute performs for the
+        // predecessor; "slot": the check's own slot read, after its deadline
+        // is computed. Both read the chain contract; the predecessor read is
+        // the one for a block that is stored here under that author, the slot
+        // read is for a block that is not. One-shot, because block-calldata
+        // recovery shares the chain read and must keep flowing while the
+        // construction is parked.
+        const contract = sm.stateChannelManagerContract;
         const original = contract.getBlockCallDataCommitment;
         const store = sm.storage.timeout.storeTimeout.bind(sm.storage.timeout);
         const hold = this.createRpcHold("timeoutBuild");
@@ -2859,6 +2862,17 @@ export class StubService extends ANetworkRpcService<
             "getBlockCallDataCommitment",
             async (...args: Parameters<typeof original>) => {
                 const result = await original(...args);
+                const [, forkId, height, author] = args;
+                const stored = sm.storage.blocks.getBlock(
+                    String(forkId),
+                    Number(height)
+                );
+                const isPredecessorRead =
+                    stored !== undefined &&
+                    String(stored.author).toLowerCase() ===
+                        String(author).toLowerCase();
+                if ((seam === "predecessor") !== isPredecessorRead)
+                    return result;
                 if (hold.entered > 0) return result;
                 hold.entered += 1;
                 await hold.gate;
@@ -2944,6 +2958,117 @@ export class StubService extends ANetworkRpcService<
     public restoreChainReadFailures(): void {
         this.restoreChainReads?.();
         this.restoreChainReads = undefined;
+    }
+
+    // every reduceAndFinalize eth_call the requester sends is answered by its
+    // node socket with JSON-RPC's internal error and no revert data (Besu at
+    // a head block it has not stored), until restore; the runtime's own
+    // provider turns that answer into its read error
+    public stubNodeInternalErrorOnReductionCalls(): void {
+        const provider = this.chainProvider;
+        if (!(provider instanceof MultiRpcProvider))
+            throw new Error("Expected the runtime RPC node provider");
+        const selector = this.sm.stateChannelManagerContract.interface
+            .getFunction("reduceAndFinalize")!
+            .selector.slice(2);
+        const observation = { failed: 0 };
+        this.reductionCallObservation = observation;
+        const restores: (() => void)[] = [];
+        for (const node of provider.nodes) {
+            // the node's open socket is private to its provider
+            const connection: { socket: NodeSocket } | undefined = Reflect.get(
+                node,
+                "connection"
+            );
+            if (!connection) continue;
+            const { socket } = connection;
+            const original = socket._send.bind(socket);
+            socket._send = async (payload) => {
+                const requests = Array.isArray(payload) ? payload : [payload];
+                if (
+                    !requests.some(
+                        ({ method, params }) =>
+                            method === "eth_call" &&
+                            JSON.stringify(params).includes(selector)
+                    )
+                )
+                    return original(payload);
+                observation.failed += 1;
+                return requests.map(({ id }) => ({
+                    id,
+                    error: { code: -32603, message: "Internal error" }
+                }));
+            };
+            restores.push(() => Reflect.deleteProperty(socket, "_send"));
+        }
+        this.restoreReductionCallFailures = () => {
+            for (const restore of restores) restore();
+        };
+    }
+
+    // records the block tag of each eth_call of `functionNames` the requester's
+    // node socket sends, forwarding them unchanged, until restore
+    public stubRecordChainCallBlocks(
+        functionNames: ("getBlockCallDataCommitment" | "hasInvalidTimestamp")[]
+    ): void {
+        const provider = this.chainProvider;
+        if (!(provider instanceof MultiRpcProvider))
+            throw new Error("Expected the runtime RPC node provider");
+        const iface = this.sm.stateChannelManagerContract.interface;
+        const selectors = new Map(
+            functionNames.map((name) => [
+                iface.getFunction(name)!.selector.slice(2),
+                name
+            ])
+        );
+        const records: [string, unknown][] = [];
+        this.chainCallBlocks = records;
+        const restores: (() => void)[] = [];
+        for (const node of provider.nodes) {
+            // the node's open socket is private to its provider
+            const connection: { socket: NodeSocket } | undefined = Reflect.get(
+                node,
+                "connection"
+            );
+            if (!connection) continue;
+            const { socket } = connection;
+            const original = socket._send.bind(socket);
+            socket._send = async (payload) => {
+                for (const { method, params } of Array.isArray(payload)
+                    ? payload
+                    : [payload]) {
+                    if (method !== "eth_call" || !Array.isArray(params))
+                        continue;
+                    const data: unknown = params[0]?.data ?? params[0]?.input;
+                    if (typeof data !== "string") continue;
+                    const name = selectors.get(data.slice(2, 10));
+                    if (name) records.push([name, params[1]]);
+                }
+                return original(payload);
+            };
+            restores.push(() => Reflect.deleteProperty(socket, "_send"));
+        }
+        this.restoreChainCallBlockRecording = () => {
+            for (const restore of restores) restore();
+        };
+    }
+
+    public getChainCallBlocks(): [string, unknown][] {
+        return [...this.chainCallBlocks];
+    }
+
+    public restoreChainCallBlocks(): void {
+        this.restoreChainCallBlockRecording?.();
+        this.restoreChainCallBlockRecording = undefined;
+    }
+
+    public getReductionCallObservation(): { failed: number } {
+        return { ...this.reductionCallObservation };
+    }
+
+    public restoreNodeInternalErrorOnReductionCalls(): void {
+        this.restoreReductionCallFailures?.();
+        this.restoreReductionCallFailures = undefined;
     }
 
     // the next `times` disputed-fork checks reject (a local-diamond read
@@ -4260,23 +4385,23 @@ export class StubService extends ANetworkRpcService<
     }
 
     /**
-     * Park `localDiamondContract.getOnChainSlashedParticipants` callers until
+     * Park `stateChannelManagerContract.getOnChainSlashedParticipants` callers until
      * released - the dispute audit's first await after it captured auditing
      * data, so a test can mutate real state mid-audit deterministically. Both
      * live call sites invoke the method plainly, so a plain async replacement
      * is faithful.
      */
     public installOnChainSlashesQueryHold(): void {
-        const localDiamond = this.sm.diamondStateMachine.localDiamondContract;
+        const chain = this.sm.stateChannelManagerContract;
         if (!this.stubOriginals.has("onChainSlashesQuery")) {
             this.stubOriginals.set(
                 "onChainSlashesQuery",
-                localDiamond.getOnChainSlashedParticipants
+                chain.getOnChainSlashedParticipants
             );
         }
         const original = this.stubOriginals.get(
             "onChainSlashesQuery"
-        ) as typeof localDiamond.getOnChainSlashedParticipants;
+        ) as typeof chain.getOnChainSlashedParticipants;
         let releaseGate!: () => void;
         const gate = new Promise<void>((resolve) => {
             releaseGate = resolve;
@@ -4291,7 +4416,7 @@ export class StubService extends ANetworkRpcService<
             }
         };
         this.heldOnChainSlashesQuery = held;
-        localDiamond.getOnChainSlashedParticipants = (async (
+        chain.getOnChainSlashedParticipants = (async (
             ...args: Parameters<typeof original>
         ) => {
             held.entered += 1;
@@ -4300,7 +4425,7 @@ export class StubService extends ANetworkRpcService<
                 .forEach((resolve) => resolve());
             await gate;
             return original(...args);
-        }) as typeof localDiamond.getOnChainSlashedParticipants;
+        }) as typeof chain.getOnChainSlashedParticipants;
     }
 
     /**
@@ -5184,9 +5309,9 @@ export class StubService extends ANetworkRpcService<
         this.heldOnChainSlashesQuery = undefined;
         const original = this.stubOriginals.get("onChainSlashesQuery");
         if (original === undefined) return false;
-        const localDiamond = this.sm.diamondStateMachine.localDiamondContract;
-        localDiamond.getOnChainSlashedParticipants =
-            original as typeof localDiamond.getOnChainSlashedParticipants;
+        const chain = this.sm.stateChannelManagerContract;
+        chain.getOnChainSlashedParticipants =
+            original as typeof chain.getOnChainSlashedParticipants;
         this.stubOriginals.delete("onChainSlashesQuery");
         return true;
     }
@@ -5267,8 +5392,26 @@ export class StubService extends ANetworkRpcService<
         this.patchChainLogQueries(false);
     }
 
+    /**
+     * Fail the chain's slash reads made by `recoverOnChainSlashes`; the
+     * reads outside a recovery (a dispute's construction) are untouched.
+     */
     failOnChainSlashesRead(): void {
         const contract = this.sm.stateChannelManagerContract;
+        const service = this.sm.eventSyncService;
+        const recover = service.recoverOnChainSlashes;
+        let isRecovering = false;
+        service.recoverOnChainSlashes = async (...parameters) => {
+            isRecovering = true;
+            try {
+                return await recover.apply(service, parameters);
+            } finally {
+                isRecovering = false;
+            }
+        };
+        this.restoreOnChainSlashesRecovery = () => {
+            service.recoverOnChainSlashes = recover;
+        };
         if (!this.stubOriginals.has("onChainSlashesRead")) {
             this.stubOriginals.set(
                 "onChainSlashesRead",
@@ -5282,13 +5425,15 @@ export class StubService extends ANetworkRpcService<
             .getFunction("getOnChainSlashedParticipants")!
             .selector.slice(2);
         this.chainProvider.call = async (transaction) => {
-            if (String(transaction.data).includes(selector))
+            if (isRecovering && String(transaction.data).includes(selector))
                 throw new Error("authoritative slash read failed");
             return original(transaction);
         };
     }
 
     restoreOnChainSlashesRead(): boolean {
+        this.restoreOnChainSlashesRecovery?.();
+        this.restoreOnChainSlashesRecovery = undefined;
         const original = this.stubOriginals.get("onChainSlashesRead");
         if (original === undefined) return false;
         this.chainProvider.call = original as typeof this.chainProvider.call;
@@ -5339,6 +5484,71 @@ export class StubService extends ANetworkRpcService<
         };
     }
 
+    /**
+     * Make `onInboundMessagesProcessed` throw for every dispatched inbound log,
+     * a recovery's dispatch included.
+     */
+    failInboundMessagesProcessedHandler(): void {
+        const eventHandler = this.sm.eventHandler;
+        if (!this.stubOriginals.has("inboundMessagesProcessedHandler")) {
+            this.stubOriginals.set(
+                "inboundMessagesProcessedHandler",
+                eventHandler.onInboundMessagesProcessed.bind(eventHandler)
+            );
+        }
+        eventHandler.onInboundMessagesProcessed = async () => {
+            throw new Error("stubbed onInboundMessagesProcessed failure");
+        };
+    }
+
+    /**
+     * Make `onChainSlashed` and `onDisputeKilled` throw for every dispatched
+     * slash or kill log, a recovery's dispatch included.
+     */
+    failSlashHandlers(): void {
+        const eventHandler = this.sm.eventHandler;
+        if (!this.stubOriginals.has("chainSlashedHandler")) {
+            this.stubOriginals.set(
+                "chainSlashedHandler",
+                eventHandler.onChainSlashed.bind(eventHandler)
+            );
+            this.stubOriginals.set(
+                "disputeKilledHandler",
+                eventHandler.onDisputeKilled.bind(eventHandler)
+            );
+        }
+        eventHandler.onChainSlashed = async () => {
+            throw new Error("stubbed slash handler failure");
+        };
+        eventHandler.onDisputeKilled = async () => {
+            throw new Error("stubbed slash handler failure");
+        };
+    }
+
+    restoreSlashHandlers(): boolean {
+        const slashed = this.stubOriginals.get("chainSlashedHandler");
+        const killed = this.stubOriginals.get("disputeKilledHandler");
+        if (slashed === undefined || killed === undefined) return false;
+        this.sm.eventHandler.onChainSlashed =
+            slashed as typeof this.sm.eventHandler.onChainSlashed;
+        this.sm.eventHandler.onDisputeKilled =
+            killed as typeof this.sm.eventHandler.onDisputeKilled;
+        this.stubOriginals.delete("chainSlashedHandler");
+        this.stubOriginals.delete("disputeKilledHandler");
+        return true;
+    }
+
+    restoreInboundMessagesProcessedHandler(): boolean {
+        const original = this.stubOriginals.get(
+            "inboundMessagesProcessedHandler"
+        );
+        if (original === undefined) return false;
+        this.sm.eventHandler.onInboundMessagesProcessed =
+            original as typeof this.sm.eventHandler.onInboundMessagesProcessed;
+        this.stubOriginals.delete("inboundMessagesProcessedHandler");
+        return true;
+    }
+
     restoreDisputeCommittedHandler(): boolean {
         const original = this.stubOriginals.get("disputeCommittedHandler");
         if (original === undefined) return false;
@@ -5379,9 +5589,12 @@ export class StubService extends ANetworkRpcService<
             ).topicHash;
         const gate = this.createGate();
         this.disputeCommittedHandlingGate = gate;
+        this.failHeldDisputeCommitted = false;
         eventHandler.onDisputeCommitted = async (...args) => {
             gate.entered += 1;
             await gate.gate;
+            if (this.failHeldDisputeCommitted)
+                throw new Error("stubbed in-flight onDisputeCommitted failure");
             return handle(...args);
         };
         provider.getLogs = (async (filter) => {
@@ -5393,6 +5606,16 @@ export class StubService extends ANetworkRpcService<
             }
             return logs;
         }) as typeof provider.getLogs;
+    }
+
+    /**
+     * The handlings held by {@link holdDisputeCommittedHandlingUntilLogQuery}
+     * fail when they run, before the real handler stores the dispute. Only
+     * the handlings already in flight fail; a later dispatch runs the real
+     * handler.
+     */
+    failHeldDisputeCommittedHandling(): void {
+        this.failHeldDisputeCommitted = true;
     }
 
     /** Restore the handler and the log queries, and run the held handlings. */

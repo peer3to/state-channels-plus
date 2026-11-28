@@ -8,6 +8,28 @@ export type NodeRequest = (
     params: unknown[]
 ) => Promise<unknown>;
 
+/**
+ * What a read asks of the serving node's subscriptions: which of its keys are
+ * worth keeping current, and a read proof of those that also asks the node to
+ * keep them current for the participant.
+ */
+export type WatchRequest = {
+    /**
+     * The keys of `keys` to watch at `block`: those read before at an
+     * earlier block, or already watched. A first read is only proven.
+     */
+    repeated(keys: string[], block: ProvenBlock): Promise<string[]>;
+    /**
+     * A read proof of `keys` at `block` that also asks the node to keep them
+     * current; undefined when no subscription can take them, and the keys are
+     * then proven by a plain request.
+     */
+    watch(
+        keys: string[],
+        block: ProvenBlock
+    ): Promise<{ proof: unknown } | undefined>;
+};
+
 /** A block whose state root proofs are checked against. */
 export type ProvenBlock = {
     number: number;

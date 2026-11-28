@@ -1112,15 +1112,61 @@ describe("Unit: ValidationService", function () {
 
             expect(r.resultName).to.equal("SUCCESS");
             expect(r.disputedForkIds).to.deep.equal([]);
-            // one recovery for the parent, then the recursive pass looks up the
-            // candidate's own (unposted) calldata
-            expect(r.calldataRecoveryQueries).to.equal(2);
+            // one recovery for the parent; the candidate, received in time, is
+            // not looked up on chain in the recursive pass
+            expect(r.calldataRecoveryQueries).to.equal(1);
 
             const cached = await h
                 .control(observer)
                 .query.getBlockByHeight(forkId, previous.height)
                 .request();
             expect(cached!.onChainTimestamp).to.equal(parentPostTimestamp);
+        });
+
+        it("the previous block's commitment read and the chain's timestamp check run at the same block", async function () {
+            const h = TestSession.getHarness();
+            const staged = await h.scenario.previousBlockUnsignedByNextWriter({
+                timeConfig: RECOVERY_TIME_CONFIG
+            });
+            const { observer, author, previous, forkId, parentPostTimestamp } =
+                staged;
+            const encoded = await factory.buildAndEncodeBlock(author.signer, {
+                header: {
+                    channelId: h.channelId,
+                    forkId,
+                    transactionCnt: previous.height + 1,
+                    timestamp: parentPostTimestamp
+                },
+                previousBlockHash: previous.hash
+            });
+            const stub = h.control(observer).stub;
+            await stub
+                .stubRecordChainCallBlocks([
+                    "getBlockCallDataCommitment",
+                    "hasInvalidTimestamp"
+                ])
+                .request();
+            let calls: [string, unknown][];
+            try {
+                await h
+                    .control(observer)
+                    .validation.runBlockValidation(encoded)
+                    .request();
+                calls = await stub.getChainCallBlocks().request();
+            } finally {
+                await stub.restoreChainCallBlocks().request();
+            }
+            const commitmentBlocks = calls
+                .filter(([name]) => name === "getBlockCallDataCommitment")
+                .map(([, block]) => block);
+            const timestampBlocks = calls
+                .filter(([name]) => name === "hasInvalidTimestamp")
+                .map(([, block]) => block);
+            expect(commitmentBlocks.length).to.be.greaterThan(0);
+            expect(timestampBlocks.length).to.be.greaterThan(0);
+            // a number: a pinned block, not a tag the node resolves per call
+            expect(commitmentBlocks[0]).to.match(/^0x[0-9a-f]+$/);
+            expect(timestampBlocks[0]).to.equal(commitmentBlocks[0]);
         });
 
         it("previous-block calldata recovered but the candidate is still invalid → objectiveInvalidTimestampDetected", async function () {
@@ -1290,7 +1336,7 @@ describe("Unit: ValidationService", function () {
             );
         });
 
-        it("no cached timestamp, calldata recoverable on-chain → recovered, persisted, ON_TIME → SUCCESS", async function () {
+        it("no cached timestamp, received outside agreementTime, calldata recoverable on-chain → recovered, persisted, ON_TIME → SUCCESS", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 0, {
                 timeConfig: TIMESTAMP_TIME_CONFIG
@@ -1320,6 +1366,11 @@ describe("Unit: ValidationService", function () {
                 .request();
             expect(before, "the observer must not hold the block yet").to.be
                 .null;
+            // a block received in time is never read on chain
+            await h.event.waitPastAgreementTime(
+                observer.index,
+                authored.timestamp
+            );
 
             const r = await h
                 .control(observer)
@@ -1344,6 +1395,36 @@ describe("Unit: ValidationService", function () {
                 .request();
             expect(recovered, "recovered timestamp must be persisted").to.not.be
                 .null;
+        });
+
+        it("no cached timestamp, received within agreementTime → no on-chain read → SUCCESS", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 0, {
+                timeConfig: TIMESTAMP_TIME_CONFIG
+            });
+            const { observer, authored, forkId } =
+                await h.transition.authorNextBlockOffWireWait();
+
+            const r = await h
+                .control(observer)
+                .validation.runBlockValidation(
+                    authored.encodedBlockConfirmation
+                )
+                .request();
+
+            // a post found now could not be too late: validation reads nothing
+            expect(r.calldataRecoveryQueries).to.equal(0);
+            expect(r.resultName).to.equal("SUCCESS");
+            expect(r.disputedForkIds).to.deep.equal([]);
+            const timestamp = await h
+                .control(observer)
+                .query.getBlockCalldataTimestamp(
+                    forkId,
+                    authored.height,
+                    authored.author as Address
+                )
+                .request();
+            expect(timestamp).to.be.null;
         });
 
         it("height 1 posted one second past the no-grace deadline → TOO_LATE → DISPUTE", async function () {
@@ -1546,6 +1627,46 @@ describe("Unit: ValidationService", function () {
             expect(r.bogus).to.equal(false);
         });
 
+        it("a failed chain read of the gate → rejects with an IngestGateReadError that keeps the chain's error as its cause", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 1);
+
+            const r = await h.execOnHost(
+                h.getPeer(0),
+                async (sm, args) => {
+                    const chain = sm.stateChannelManagerContract;
+                    const original = chain.isForkDisputed.bind(chain);
+                    chain.isForkDisputed = (async (
+                        ...parameters
+                    ): Promise<boolean> => {
+                        await original(...parameters);
+                        throw new Error("chain read failed");
+                    }) as typeof chain.isForkDisputed;
+                    try {
+                        await sm.validationService.isDisputedFork(
+                            args.forkId,
+                            sm.channelId
+                        );
+                        return undefined;
+                    } catch (error) {
+                        return {
+                            name: (error as Error).name,
+                            cause: (error as Error & { cause: Error }).cause
+                                .message
+                        };
+                    } finally {
+                        chain.isForkDisputed = original;
+                    }
+                },
+                { forkId: h.activeForkId! }
+            );
+
+            expect(r).to.deep.equal({
+                name: "IngestGateReadError",
+                cause: "chain read failed"
+            });
+        });
+
         it("a block on the current fork while it is disputed → blockForkIsDisputed → NOT_READY, discarded", async function () {
             const h = TestSession.getHarness();
             const observerIndex = 0;
@@ -1659,6 +1780,55 @@ describe("Unit: ValidationService", function () {
             expect(r.disputed).to.equal(true);
             // no local marker -> the verdict can only have come on-chain
             expect(r.onChainQueries).to.equal(1);
+        });
+
+        it("chain reads proven, no local marker, the chain holds the fork's dispute → true from the chain, not the local diamond", async function () {
+            const h = TestSession.getHarness();
+            const observerIndex = 0;
+            const byzantineIndex = 1;
+
+            await h.lifecycle.start(3, 2);
+            await h.dispute.suppressDisputeInitiation([
+                h.getPeer(observerIndex).index
+            ]);
+            await h.byzantine.submitDoubleSignBlock(byzantineIndex);
+            await h.assert.dispute.committedWait({
+                expectedCount: 1,
+                mode: "atLeast"
+            });
+
+            const forkId = h.activeForkId!;
+            const observer = h.getPeer(observerIndex);
+            const proven = h.control(observer);
+            await proven.stub.stubProvenChainReads().request();
+            const reads = await h.mirror.observe(
+                observer.index,
+                "isForkDisputed"
+            );
+            try {
+                const r = await h.execOnHost(
+                    observer,
+                    async (sm, args) => ({
+                        markedLocally: sm.storage.disputes.didIDispute(
+                            args.forkId
+                        ),
+                        disputed: await sm.validationService.isDisputedFork(
+                            args.forkId,
+                            sm.channelId
+                        )
+                    }),
+                    { forkId }
+                );
+                const { local, chain } = await reads.observation();
+
+                expect(r.markedLocally).to.equal(false);
+                expect(r.disputed).to.equal(true);
+                expect(local.reads).to.equal(0);
+                expect(chain.answers).to.include(true);
+            } finally {
+                await reads.restore();
+                await proven.stub.restoreProvenChainReads().request();
+            }
         });
 
         it("a disputed-fork block supplied by a peer that acknowledged the dispute → supplier disconnected, DISCONNECT", async function () {
