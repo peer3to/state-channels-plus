@@ -3,6 +3,8 @@ import {
     LIGHT_CLIENT_METHODS,
     MAX_WATCHED_KEYS_PER_CALL
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/lightClientWire";
+import { contractStorageKey } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/frontierStateKeys";
+import type { ChecksumAddress } from "@/types/types";
 import { sleep } from "@/utils";
 import { PARTITION_CONTRACT } from "@test/fixtures/lightClient/LightClientNodeFixture";
 import { LightClientProviderFixture } from "@test/fixtures/lightClient/LightClientProviderFixture";
@@ -16,7 +18,14 @@ import {
 } from "@test/fixtures/lightClient/LightClientProxyRecords";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
-import { Contract, toBeHex, ZeroHash } from "ethers";
+import {
+    AbiCoder,
+    Contract,
+    getAddress,
+    keccak256,
+    toBeHex,
+    ZeroHash
+} from "ethers";
 import { ethers } from "hardhat";
 
 /** Channel ids, which the partition contract logs as its second topic. */
@@ -203,6 +212,92 @@ describe("Light client watched keys", function () {
         expect(watched.every((key) => firstKeys.has(key))).to.equal(true);
         expect(proven.some((key) => firstKeys.has(key))).to.equal(false);
         expect(fixture.loggedErrors()).to.deep.equal([]);
+    });
+
+    it("proves a key the node did not take again at the next read, from no push, and does not keep it for a new subscription", async function () {
+        fixture = await LightClientProviderFixture.start();
+        const { node, provider, proxy } = fixture;
+        const factory = await ethers.getContractFactory("LightClientProbe");
+        const probe = await node.deploy(factory.bytecode, PROBE_DEPLOY_GAS);
+        await fixture.followContract(probe);
+        const touch = async (slot: number, value: number) => {
+            const touched = await node.transact(
+                probe,
+                factory.interface.encodeFunctionData("touch", [
+                    CHANNEL_A,
+                    slot,
+                    value
+                ])
+            );
+            await fixture!.pushedThrough(touched.blockNumber);
+        };
+        // the probe's `next` mapping is at storage slot 1
+        const untaken = contractStorageKey(
+            getAddress(probe) as ChecksumAddress,
+            keccak256(
+                AbiCoder.defaultAbiCoder().encode(
+                    ["uint256", "uint256"],
+                    [2, 1]
+                )
+            )
+        ).toLowerCase();
+        const reader = new Contract(probe, factory.interface, provider);
+        await touch(1, 5);
+        await touch(2, 7);
+        // the first read of the keys is a read proof; a later block makes the next read a repeat
+        expect(await reader.sumOf([1n, 2n])).to.equal(12n);
+        await touch(3, 1);
+        const stopLimiting = proxy.limitWatchedKeys((keys) =>
+            keys.filter((key) => key.toLowerCase() !== untaken)
+        );
+        const sentRepeat = proxy.forwardedRequests.length;
+
+        expect(await reader.sumOf([1n, 2n])).to.equal(12n);
+
+        // the repeat asked the node to watch both slots, which took all but one
+        const asks = requestsOf(
+            proxy.forwardedRequests.slice(sentRepeat),
+            WATCH
+        ).map(({ params }) => watchedKeysOf(params));
+        const asksUntaken = asks.filter((keys) => keys.includes(untaken));
+        expect(asksUntaken).to.have.length(1);
+        expect(asksUntaken[0]).to.have.length(2);
+        expect(
+            proxy.limitedWatches.map((keys) => watchedKeysOf([0, keys]))
+        ).to.deep.equal(
+            asks.map((keys) => keys.filter((key) => key !== untaken))
+        );
+        await touch(2, 100);
+        const sentAfter = proxy.forwardedRequests.length;
+
+        expect(await reader.sumOf([1n, 2n])).to.equal(105n);
+
+        // the key is asked of the node again, and no other key is: the taken ones come from the pushes
+        const asksAfter = proxy.forwardedRequests
+            .slice(sentAfter)
+            .filter(({ method }) =>
+                [WATCH, "state_getReadProof"].includes(method)
+            )
+            .flatMap(({ method, params }) =>
+                method === WATCH
+                    ? watchedKeysOf(params as unknown[])
+                    : ((params as unknown[])[0] as string[]).map((key) =>
+                          key.toLowerCase()
+                      )
+            );
+        expect(asksAfter).to.deep.equal([untaken]);
+        // a new subscription watches the kept keys again, and the key not taken is not one of them
+        const watchesBefore = proxy.forwardedCount(WATCH);
+        await fixture.follow(probe, CHANNEL_B);
+        await waitFor(() => proxy.forwardedCount(WATCH) > watchesBefore);
+        const kept = requestsOf(proxy.forwardedRequests.slice(sentAfter), WATCH)
+            .slice(asksAfter.length)
+            .flatMap(({ params }) => watchedKeysOf(params));
+        expect(kept.length).to.be.greaterThan(0);
+        expect(kept).to.not.include(untaken);
+        stopLimiting();
+        expect(fixture.loggedErrors()).to.deep.equal([]);
+        expect(provider.lightClientCounters).to.deep.include({ failed: 0 });
     });
 
     it("proves a read with a plain read proof at every block where the endpoint does not list the watch", async function () {

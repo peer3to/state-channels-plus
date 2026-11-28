@@ -7,7 +7,7 @@ Exercises: [LightClientRpcProvider.ts](../../../../implementation/source/src/evm
 
 The suite has the SDK's chain access follow a contract for itself on a peer3 node of its own with
 `--light-client`, behind a proxy that records what the endpoint was asked and can leave the watch out
-of the method list, answer or fail a watch in the node's place, or drop the node's messages. Transactions write slots no followed channel holds, so
+of the method list, answer or fail a watch in the node's place, drop the node's messages, or ask the node to watch only some of the keys of a watch while the client still gets a proof of all of them. Transactions write slots no followed channel holds, so
 every read of them needs a proof. The oracles are the node's own answers, the requests the proxy saw
 and their order, the counters and the log. It runs only with `--lc-tests`.
 
@@ -16,6 +16,7 @@ and their order, the counters and the log. It runs only with `--lc-tests`.
 - `proves the first read of a key no push holds by a read proof, watches it when read again at a later block and reads it from the pushes after`: REQ-LC-12-VPAAP0.T1.P1
 - `keeps no watch for keys new at every block, however many blocks are read`: REQ-LC-12-VPAAP0.T1.P19
 - `proves a read of a repeated key and a first-read key by a watch and a read proof`: REQ-LC-12-VPAAP0.T1.P20
+- `proves a key the node did not take again at the next read, from no push, and does not keep it for a new subscription`: REQ-LC-12-VPAAP0.T1.P21
 - `proves a read with a plain read proof at every block where the endpoint does not list the watch`: REQ-LC-12-VPAAP0.T1.P2
 - `watches the held keys again on the contract's new subscription once its first message arrived, and reads them from its pushes`: REQ-LC-12-VPAAP0.T1.P3
 - `warns when a new subscription cannot be asked to watch the kept keys, and the next read watches them again`: REQ-LC-12-VPAAP0.T1.P13
