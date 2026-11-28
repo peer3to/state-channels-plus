@@ -1,5 +1,6 @@
 // @spec-test-coverage-ignore: double-sign block crafting and proof projections exercised by explicit ValidationService, SpectateSyncProofStart and block fraud proof declarations
 import Block from "@/models/Block";
+import { FraudProofType, toSolidityFraudProofType } from "@/types/sol-enums";
 import type { Address, ForkId, Hash } from "@/types/types";
 import { Codec, Type } from "@/utils";
 import { buildAndEncodeBlock, hash as randomHash } from "@test/factory";
@@ -49,7 +50,7 @@ export async function craftCoSignedBlock(
             channelId: h.channelId,
             forkId: options.forkId,
             transactionCnt: options.height,
-            participant: author.address as Address
+            participant: author.address
         },
         previousBlockHash: options.previousBlockHash ?? randomHash()
     });
@@ -64,13 +65,12 @@ export async function craftCoSignedBlock(
 
 /**
  * A copy of `original` with `change` applied, signed by its author and
- * re-confirmed by every other signer of `original` that `keep` accepts.
+ * re-confirmed by every other signer of `original`.
  */
 export async function resignedCopy(
     h: MathPeerTestHarness,
     original: Block,
-    change: { previousBlockHash?: Hash; timestampOffset?: bigint },
-    keep: (signer: string) => boolean = () => true
+    change: { previousBlockHash?: Hash; timestampOffset?: bigint }
 ): Promise<Block> {
     const header = original.blockStruct.transaction.header;
     const copy = await Block.fromBlockStruct(
@@ -88,16 +88,14 @@ export async function resignedCopy(
             previousBlockHash:
                 change.previousBlockHash ?? original.previousBlockHash
         },
-        peerOf(h, String(original.author)).signer
+        peerOf(h, original.author).signer
     );
     return coSign(
         h,
         copy,
-        [...original.confirmationSignerAddresses]
-            .map(String)
-            .filter(
-                (signer) => signer !== String(original.author) && keep(signer)
-            )
+        [...original.confirmationSignerAddresses].filter(
+            (signer) => signer !== original.author
+        )
     );
 }
 
@@ -178,17 +176,42 @@ export async function craftCoSignedConflict(
 }
 
 /**
- * The chain's slashes include `expected`, and every other slashed address
- * is a harness participant: a double signer whose proof an honest peer's
- * dispute may carry as well.
+ * The chain's slashes are exactly `expected` plus every address the chain
+ * slashed in a transaction that applied a BlockDoubleSign fraud proof
+ * against that address: an honest peer's dispute or kill may carry the
+ * double-sign proofs of a block every participant signed twice. A slash
+ * for any other reason fails, and so does a missing one of `expected`.
  */
-export async function expectSlashedAtLeast(
+export async function expectSlashedExactlyBesidesDoubleSigns(
     h: MathPeerTestHarness,
     expected: string[]
 ): Promise<void> {
-    const slashed = await h.channelManager.getOnChainSlashedParticipants(
-        h.channelId
+    const manager = h.channelManager;
+    const doubleSign = toSolidityFraudProofType(FraudProofType.BlockDoubleSign);
+    const provenDoubleSigners = new Set<string>();
+    for (const log of await manager.queryFilter(
+        manager.filters.ChainSlashed(h.channelId)
+    )) {
+        const { data } = await log.getTransaction();
+        const parsed = manager.interface.parseTransaction({ data });
+        const calls: string[] =
+            parsed?.name === "multicall" ||
+            parsed?.name === "multicallBestEffortLast"
+                ? [...parsed.args[0]]
+                : [data];
+        for (const call of calls) {
+            const inner = manager.interface.parseTransaction({ data: call });
+            if (inner?.name !== "applyFraudProofs") continue;
+            for (const proof of inner.args[0])
+                if (
+                    Number(proof.proofType) === doubleSign &&
+                    proof.participant === log.args.participant
+                )
+                    provenDoubleSigners.add(log.args.participant);
+        }
+    }
+    const slashed = await manager.getOnChainSlashedParticipants(h.channelId);
+    expect([...slashed].sort()).to.deep.equal(
+        [...new Set([...expected, ...provenDoubleSigners])].sort()
     );
-    expect(slashed).to.include.members(expected);
-    expect(h.peers.map((peer) => peer.address)).to.include.members(slashed);
 }

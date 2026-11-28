@@ -313,9 +313,9 @@ export async function applyAfterMissedTopUp(
  * held), in one host call; `"served"` is the responder's answer to a real
  * spectate request pinned to `forkId`. Returns per payload the verdict or
  * the thrown message and the head after it; then the rejection reasons, the
- * responder blacklist, the head, the hash of the state the machine holds,
- * the inspected storage, the participant-set change heights, the observed
- * walks and the rebuilt proof.
+ * fork id of each `requestDispute` call, the responder blacklist, the head,
+ * the hash of the state the machine holds, the inspected storage, the
+ * participant-set change heights, the observed walks and the rebuilt proof.
  */
 export async function applyPayloads(
     h: MathPeerTestHarness,
@@ -332,6 +332,7 @@ export async function applyPayloads(
     } = options.inspect ?? {};
     const control = h.control(requester);
     await control.stub.recordSyncRejections().request();
+    await control.stub.recordDisputeRequests().request();
     const observeWalks = options.observeWalks || !!options.walkFault;
     const walks = observeWalks
         ? {
@@ -499,6 +500,9 @@ export async function applyPayloads(
             rejections: await control.stub
                 .restoreRecordedSyncRejections()
                 .request(),
+            disputeRequests: await control.stub
+                .restoreRecordedDisputeRequests()
+                .request(),
             blacklisted: await control.query
                 .isBlacklisted(responder.address)
                 .request(),
@@ -523,6 +527,7 @@ export async function applyPayloads(
         await walks?.trustedStart.restore();
         await walks?.storage.restore();
         await control.stub.restoreRecordedSyncRejections().request();
+        await control.stub.restoreRecordedDisputeRequests().request();
     }
 }
 
@@ -1483,13 +1488,19 @@ export async function holdCanonicalProofWalk(
  * With `belowOwnFinalPoint` the served final point is one below peer 2's
  * own: the proof ends below that final point, and with the served point
  * as F peer 2's later final point regresses its inbound (peer 2 holds the
- * JOIN).
+ * JOIN). `maxDisputeUploadBytes` sets the deployed dispute upload cap.
  */
 export async function stageOwnHistoryBehindServedInbound(
     h: MathPeerTestHarness,
-    options: { belowOwnFinalPoint?: boolean } = {}
+    options: {
+        belowOwnFinalPoint?: boolean;
+        maxDisputeUploadBytes?: number;
+    } = {}
 ) {
-    const staged = await stageAnchoredHistory(h, { blocksAfter: 2 });
+    const staged = await stageAnchoredHistory(h, {
+        blocksAfter: 2,
+        maxDisputeUploadBytes: options.maxDisputeUploadBytes
+    });
     for (const index of [0, 1, 2]) await h.rpcStub.suppressTimeoutCheck(index);
     const requester = h.getPeer(2);
     const localFinalized = (await localFinalizedView(h, requester.index))!;
@@ -1582,6 +1593,52 @@ export async function stageSigningStoppedBySync(h: MathPeerTestHarness) {
 }
 
 /**
+ * Participant peer 2 of {@link stageAnchoredHistory} (two final blocks
+ * after the anchor, every timeout check suppressed) and peer 0's served
+ * proof ending one below peer 2's own final point: one milestone from the
+ * anchor block whose last block is a copy of the stored block there,
+ * re-signed one second later by every one of its signers and committing
+ * the same snapshot. No final point conflicts in either direction, and the
+ * copy is a second block, signed by every participant, at a height peer 2
+ * holds. Returns the stored block (hash and signers) and the copy's hash.
+ */
+export async function stageDoubleSignedCopyBelowOwnFinalPoint(
+    h: MathPeerTestHarness
+) {
+    const staged = await stageAnchoredHistory(h, { blocksAfter: 2 });
+    for (const index of [0, 1, 2]) await h.rpcStub.suppressTimeoutCheck(index);
+    const requester = h.getPeer(2);
+    const localFinalized = (await localFinalizedView(h, requester.index))!;
+    const height = localFinalized.height - 1;
+    expect(height).to.be.greaterThan(staged.anchor.blockHeight);
+    const { run, stored } = await servedRunTo(h, staged.anchor, height);
+    const copy = await resignedCopy(
+        h,
+        Block.fromBlockConfirmation(stored.confirmation),
+        { timestampOffset: 1n }
+    );
+    expect(copy.hash).to.not.equal(stored.hash);
+    return {
+        ...staged,
+        requester,
+        localFinalized,
+        stored,
+        copyHash: String(copy.hash),
+        payload: servingProof(
+            staged.payload,
+            [
+                [
+                    ...run.map((served) => served.confirmation),
+                    copy.blockConfirmationStruct
+                ]
+            ],
+            [staged.anchor.toStruct()],
+            await servedState(h, stored.snapshot)
+        )
+    };
+}
+
+/**
  * Alice of {@link stageSeatedJoinerHistory} after two more final blocks:
  * her stored proof keeps the hop that seated Charlie (it changes
  * membership) below her own final point. A spectator relays her payload
@@ -1649,17 +1706,12 @@ export async function readSigningOn(
     forkId: string
 ) {
     const query = h.control(peer).query;
+    const stop = await query.getSigningStop(forkId).request();
+    const signsLatestBlock = await query.wouldSignLatestBlock(forkId).request();
+    expect(signsLatestBlock, "a stored block on the fork").to.not.equal(null);
     return {
-        ...(await query.getSigningStop(forkId).request()),
-        signsLatestBlock: await h.execOnHost(
-            peer,
-            async (sm, args) => {
-                const block = sm.storage.blocks.getLatestBlock(args.forkId);
-                if (!block) throw new Error("no stored block");
-                return await sm.blockCommitService["shouldSignBlock"](block);
-            },
-            { forkId }
-        ),
+        ...stop,
+        signsLatestBlock,
         disputing: await query.didIDispute(forkId).request()
     };
 }

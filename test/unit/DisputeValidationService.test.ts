@@ -14,10 +14,12 @@ import {
     holdReplayOnPredecessorState,
     localFinalizedHeight,
     makeProofUnjudgeable,
+    makeReplayBaseUnheld,
     postTimelyNextWriterTimeout,
     stageBlindPendingAuditor
 } from "@test/fixtures/DisputeAuditStaging";
 import { stageTailConflictAboveBypassHop } from "@test/fixtures/FinalHistoryCounterStaging";
+import { stageMissingParticipantSignature } from "@test/fixtures/LateSignatureStaging";
 import {
     constructJoinerBypassDispute,
     readLocalFinalSnapshot,
@@ -1416,7 +1418,7 @@ describe("Unit: DisputeValidationService", function () {
             ).to.equal(true);
         });
 
-        it("G at Charlie's latest final height, where he cannot prove the conflict, and two final points of his stored proof below G past his JOIN (his JOIN's and Dave's) -> both regressions kill with the same slash set: false + the DisputeFinalPointRegression over the point with fewer hops", async function () {
+        it("G at Charlie's latest final height, where he cannot prove the conflict, and two final points of his stored proof below G past his JOIN (his JOIN's and Dave's) -> both regressions kill: false + the DisputeFinalPointRegression over the point with fewer hops", async function () {
             const h = TestSession.getHarness();
             const history = await stageSeatedJoinerHistory(h);
             const charlie = h.getPeer(history.charlieIndex);
@@ -2425,6 +2427,42 @@ describe("Unit: DisputeValidationService", function () {
                 Number(dispute.input.timeout.blockHeight) + 1;
 
             const run = await h.dispute.auditDispute(1, dispute);
+
+            expect(run).to.include({ outcome: "returned", isValid: false });
+            expect(run.disputeFraudProofCount).to.equal(1);
+            expect(run.storedProof?.disputeFraudProofType).to.equal(
+                DisputeFraudProofType.TimeoutNotLinkedToLatestState
+            );
+        });
+
+        it("dispute.input.timeout.blockHeight += 1 over a tail above the auditor's final point whose replay base state the auditor does not hold -> the tail is not judged: false + TimeoutNotLinkedToLatestState", async function () {
+            const h = TestSession.getHarness();
+            // the writer's block lacks one signature at the writer and at
+            // the third peer: both keep their final point below it
+            const { writer, silenced, height } =
+                await stageMissingParticipantSignature(h);
+            const auditor = h.peers.find(
+                (peer) =>
+                    peer.index !== writer.index && peer.index !== silenced.index
+            )!;
+            await h.tamper.plantFreshTimeoutForNextWriter(writer.index);
+            const { dispute } = await h.dispute.fetchConstructedDispute(
+                writer.index
+            );
+            // premise: the tail above the auditor's final point is replayed
+            const tail =
+                dispute.input.stateProof.milestones.at(-1)!.blockConfirmations;
+            expect(Block.fromBlockConfirmation(tail.at(-1)!).height).to.equal(
+                height
+            );
+            expect(await localFinalizedHeight(h, auditor.index)).to.equal(
+                Block.fromBlockConfirmation(tail[0]).height
+            );
+            await makeReplayBaseUnheld(h, auditor.index, dispute);
+            dispute.input.timeout.blockHeight =
+                Number(dispute.input.timeout.blockHeight) + 1;
+
+            const run = await h.dispute.auditDispute(auditor.index, dispute);
 
             expect(run).to.include({ outcome: "returned", isValid: false });
             expect(run.disputeFraudProofCount).to.equal(1);

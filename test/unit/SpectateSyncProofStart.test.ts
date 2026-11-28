@@ -38,6 +38,7 @@ import {
     stageLowerHopConflictServedByRelay,
     stageOwnFinalPointBehindMissedTopUp,
     stageOwnHistoryBehindServedInbound,
+    stageDoubleSignedCopyBelowOwnFinalPoint,
     stageRelinkedHistoryOverMissedTopUp,
     stageSigningStoppedBySync,
     syncAboveHeldQueuedBlock,
@@ -568,8 +569,41 @@ describe("Unit: SpectateService sync proof verification order", function () {
                 [h.getPeer(0).address]: [pair],
                 [h.getPeer(1).address]: [pair]
             });
-            expect(await readSigningOn(h, requester, forkId)).to.deep.include({
+            expect(staged.outcome.disputeRequests).to.deep.equal([]);
+            expect(
+                (await readSigningOn(h, requester, forkId)).stoppedBySync
+            ).to.equal(true);
+        });
+
+        it("a participant whose own history only the served final history kills, with a sync evidence record that does not fit a dispute upload → the record is refused, and it still stops signing on the fork: no rejection, no blacklist", async function () {
+            const h = TestSession.getHarness();
+            const staged = await stageOwnHistoryBehindServedInbound(h, {
+                maxDisputeUploadBytes: 256
+            });
+            const { requester, forkId } = staged;
+
+            const outcome = await applyPayloads(h, requester, forkId, [
+                staged.served.payload
+            ]);
+
+            expect(outcome.outcomes[0]).to.deep.include({
+                accepted: false,
+                threw: ""
+            });
+            expect(
+                await syncEvidenceView(
+                    h,
+                    requester,
+                    staged.served.finalSnapshot
+                )
+            ).to.equal(null);
+            expect(outcome.rejections).to.deep.equal([]);
+            expect(outcome.blacklisted).to.equal(false);
+            expect(outcome.disputeRequests).to.deep.equal([]);
+            expect(await readSigningOn(h, requester, forkId)).to.deep.equal({
+                stopped: true,
                 stoppedBySync: true,
+                signsLatestBlock: false,
                 disputing: false
             });
         });
@@ -772,13 +806,55 @@ describe("Unit: SpectateService sync proof verification order", function () {
                 expect(
                     await doubleSignProofHashes(h, requester, participants)
                 ).to.deep.equal(expected);
-                expect(
-                    (await readSigningOn(h, requester, forkId)).disputing
-                ).to.equal(false);
+                expect(outcome.disputeRequests).to.deep.equal([]);
             } finally {
                 await staged.hold.release();
                 await staged.restoreGossip();
             }
+        });
+
+        it("a participant served a proof that ends one below its own final point, whose last block is a copy of its stored block there signed again by every participant with the same snapshot → walked from the anchor, no kill in either direction: each other signer of both blocks gets a double-sign proof, the participant's own dispute is committed and the chain slashes those signers", async function () {
+            const h = TestSession.getHarness();
+            const staged = await stageDoubleSignedCopyBelowOwnFinalPoint(h);
+            const { requester, forkId, stored } = staged;
+            const doubleSigners = [0, 1].map(
+                (index) => h.getPeer(index).address
+            );
+            // premise: both other participants signed the stored block
+            expect(stored.signers).to.include.members(doubleSigners);
+
+            const outcome = await applyPayloads(
+                h,
+                requester,
+                forkId,
+                [staged.payload],
+                { readLocalFinality: true }
+            );
+
+            expect(outcome.outcomes[0]).to.deep.include({
+                accepted: false,
+                threw: ""
+            });
+            expect(outcome.stateWrites).to.deep.equal([0]);
+            expect(outcome.localFinalizedHeights).to.deep.equal([
+                staged.localFinalized.height
+            ]);
+            expect(
+                await doubleSignProofHashes(h, requester, doubleSigners)
+            ).to.deep.equal(
+                Object.fromEntries(
+                    doubleSigners.map((address) => [
+                        address,
+                        [[stored.hash, staged.copyHash]]
+                    ])
+                )
+            );
+            expect(outcome.disputeRequests).to.deep.equal([forkId]);
+            await h.assert.dispute.committedWait({
+                peersIndices: [requester.index],
+                expectedCount: 1
+            });
+            await h.assert.dispute.slashedOnChainExactly(doubleSigners);
         });
 
         it("a participant whose signing a synced proof stopped is then served its responder's honest proof, which verifies from its own final point → the stop is never lifted on that fork", async function () {
@@ -789,9 +865,19 @@ describe("Unit: SpectateService sync proof verification order", function () {
                 (await readSigningOn(h, requester, forkId)).stoppedBySync
             ).to.equal(true);
 
-            const again = await applyPayloads(h, requester, forkId, ["served"]);
+            const again = await applyPayloads(
+                h,
+                requester,
+                forkId,
+                ["served"],
+                { observeWalks: true }
+            );
 
-            expect(again.outcomes[0].threw).to.equal("");
+            expect(again.outcomes[0]).to.deep.include({
+                accepted: true,
+                threw: ""
+            });
+            expect(again.walks!.trustedStart.local.answers).to.include(true);
             expect(again.rejections).to.deep.equal([]);
             expect(await readSigningOn(h, requester, forkId)).to.deep.equal({
                 stopped: true,

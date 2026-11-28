@@ -1363,6 +1363,8 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-9-rnxp56.t7.p18"></a>`REQ-SP-9-RNXP56.T7.P18` — A departed disputer's proof the audit does not judge, with a linked timeout at a height the auditor's final state reaches, stores exactly TimeoutSupersededByFinalState, which the chain accepts; the dispute is invalid.
 
+<a id="req-sp-9-rnxp56.t7.p19"></a>`REQ-SP-9-RNXP56.T7.P19` — A proof the audit does not judge because the auditor does not hold its replay base state (its tail starts at the auditor's final point and ends above it), with a timeout one height above the tail, stores exactly TimeoutNotLinkedToLatestState; the dispute is invalid.
+
 #### <a id="req-sp-7-70emat.t5"></a>`REQ-SP-7-70EMAT.T5`
 
 **Requirements / invariants:**

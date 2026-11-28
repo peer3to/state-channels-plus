@@ -35,7 +35,7 @@ import {
     withForgedBody
 } from "@test/fixtures/ChallengeBoundaryStaging";
 import { commitmentOf } from "@test/fixtures/DisputeWindowWorkflowStaging";
-import { expectSlashedAtLeast } from "@test/fixtures/DoubleSignStaging";
+import { expectSlashedExactlyBesidesDoubleSigns } from "@test/fixtures/DoubleSignStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { expect } from "chai";
 
@@ -467,9 +467,11 @@ describe("E2E: dispute validation / anchor counters and block-challenge boundary
             });
             // the forged zero is a second block zero signed by every
             // participant: an auditor's own dispute also carries the
-            // double-sign proofs of the others, so any participant may be
-            // slashed for that as well
-            await expectSlashedAtLeast(h, [h.getPeer(1).address]);
+            // double-sign proofs of the others, so a participant may be
+            // slashed for that as well, and only through such a proof
+            await expectSlashedExactlyBesidesDoubleSigns(h, [
+                h.getPeer(1).address
+            ]);
             expect(
                 await h.channelManager.getWindowCommitments(h.channelId, forkId)
             ).to.include(commitmentOf(dispute));
@@ -485,7 +487,7 @@ describe("E2E: dispute validation / anchor counters and block-challenge boundary
             await h.event.waitForPeers("onDisputeKilled", [0], 1, {
                 mode: "atLeast"
             });
-            await expectSlashedAtLeast(h, [
+            await expectSlashedExactlyBesidesDoubleSigns(h, [
                 h.getPeer(1).address,
                 h.getPeer(SUBMITTER).address
             ]);
