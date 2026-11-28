@@ -70,6 +70,42 @@ describe("Light client read comparison", function () {
         expect(fixture.loggedErrors()).to.deep.equal([]);
     });
 
+    it("compares a read at the number of the block that proved it with the node's answer at that block", async function () {
+        fixture = await LightClientProviderFixture.start({
+            comparesReads: true
+        });
+        const { node, provider, proxy } = fixture;
+        const abi = await numberStorageInterface();
+        const address = await fixture.deployNumberStorage();
+        const latest = await node.transact(
+            address,
+            abi.encodeFunctionData("setValue", [42n])
+        );
+
+        expect(
+            await provider.call({
+                to: address,
+                data: abi.encodeFunctionData("getValue"),
+                blockTag: latest.blockNumber
+            })
+        ).to.equal(toBeHex(42n, 32));
+
+        expect(provider.readComparisons).to.deep.equal({
+            matched: 1,
+            differed: 0,
+            notCompared: 0
+        });
+        // the node was asked once, at the proving block's hash, not its number
+        const asked = proxy.forwardedRequests.filter(
+            ({ method }) => method === "eth_call"
+        );
+        expect(asked).to.have.length(1);
+        expect((asked[0].params as unknown[]).at(-1)).to.have.property(
+            "blockHash"
+        );
+        expect(fixture.loggedErrors()).to.deep.equal([]);
+    });
+
     it("logs an error and counts a read the node answers otherwise at the same block, and keeps the proven answer", async function () {
         fixture = await LightClientProviderFixture.start({
             comparesReads: true

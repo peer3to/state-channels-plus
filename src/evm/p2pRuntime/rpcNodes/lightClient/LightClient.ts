@@ -291,7 +291,10 @@ export class LightClient {
         }
     }
 
-    async call(request: LocalCall): Promise<ProvenAnswer<LocalCallOutcome>> {
+    async call(
+        request: LocalCall,
+        blockNumber?: number
+    ): Promise<ProvenAnswer<LocalCallOutcome>> {
         // the chain keeps its existential deposit back from the balance it
         // reports for an account the value makes; the local EVM does not
         if (request.value)
@@ -325,45 +328,68 @@ export class LightClient {
                     evm.transientStorage.clear();
                 }
             },
-            isCallAnswer
+            isCallAnswer,
+            blockNumber
         );
     }
 
     /** The 32-byte word of `slot`. */
     async getStorageAt(
         address: string,
-        slot: string
+        slot: string,
+        blockNumber?: number
     ): Promise<ProvenAnswer<string>> {
         const key = getBytes(zeroPadValue(toBeHex(BigInt(slot)), 32));
-        return await this.run(false, async () =>
-            hexlify(
-                await this.state.getContractStorage(
-                    Address.fromString(address),
-                    key
-                )
-            )
-        );
-    }
-
-    async getBalance(address: string): Promise<ProvenAnswer<bigint>> {
         return await this.run(
             false,
             async () =>
-                this.state.readAccountOf(Address.fromString(address)).balance
+                hexlify(
+                    await this.state.getContractStorage(
+                        Address.fromString(address),
+                        key
+                    )
+                ),
+            undefined,
+            blockNumber
         );
     }
 
-    async getTransactionCount(address: string): Promise<ProvenAnswer<bigint>> {
+    async getBalance(
+        address: string,
+        blockNumber?: number
+    ): Promise<ProvenAnswer<bigint>> {
         return await this.run(
             false,
             async () =>
-                this.state.readAccountOf(Address.fromString(address)).nonce
+                this.state.readAccountOf(Address.fromString(address)).balance,
+            undefined,
+            blockNumber
         );
     }
 
-    async getCode(address: string): Promise<ProvenAnswer<string>> {
-        return await this.run(false, async () =>
-            hexlify(this.state.readCodeOf(Address.fromString(address)))
+    async getTransactionCount(
+        address: string,
+        blockNumber?: number
+    ): Promise<ProvenAnswer<bigint>> {
+        return await this.run(
+            false,
+            async () =>
+                this.state.readAccountOf(Address.fromString(address)).nonce,
+            undefined,
+            blockNumber
+        );
+    }
+
+    async getCode(
+        address: string,
+        blockNumber?: number
+    ): Promise<ProvenAnswer<string>> {
+        return await this.run(
+            false,
+            async () =>
+                hexlify(this.state.readCodeOf(Address.fromString(address))),
+            undefined,
+            blockNumber
         );
     }
 
@@ -374,14 +400,21 @@ export class LightClient {
      * at that block, and the read runs again from the start, so one read sees
      * one block. `isAnswer` says whether the value answers the read; one that
      * does not, a call that failed locally, is not counted as answered.
+     * A read of the block numbered `blockNumber` is answered only when that
+     * is the block it would read at; any other is left to the node.
      */
     private async run<T>(
         needsEnvironment: boolean,
         read: (environment: BlockEnvironment) => Promise<T>,
-        isAnswer: (value: T) => boolean = () => true
+        isAnswer: (value: T) => boolean = () => true,
+        blockNumber?: number
     ): Promise<ProvenAnswer<T>> {
         const pushed = await this.pushedBlockAtFloor();
         const block = pushed?.block ?? (await this.headAtFloor());
+        if (blockNumber !== undefined && block.number !== blockNumber)
+            throw new NotLocalError(
+                `The read asks for block ${blockNumber}, not the proven block ${block.number}`
+            );
         const proofs = this.proofsAt(block);
         proofs.readers++;
         try {

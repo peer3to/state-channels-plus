@@ -21,6 +21,14 @@ describe("Light client replicated reads on a peer3 node", function () {
             configOverrides: { LIGHT_CLIENT_COMPARE_READS: true }
         });
         const forkId = h.activeForkId!;
+        for (const peer of h.peers)
+            await h
+                .control(peer)
+                .stub.stubRecordChainCallBlocks([
+                    "getBlockCallDataCommitment",
+                    "hasInvalidTimestamp"
+                ])
+                .request();
         const nextPeer = await h.query.getNextPeerToWrite();
         await h.byzantine.submitInvalidStateTransitionBlock(nextPeer.index);
         await h.assert.dispute.initiatedAndCommitedWait({
@@ -33,6 +41,28 @@ describe("Light client replicated reads on a peer3 node", function () {
         expect(await h.query.onChainSlashedParticipants()).to.include(
             nextPeer.address
         );
+        const calls = (
+            await Promise.all(
+                h.peers.map(async (peer) => {
+                    const stub = h.control(peer).stub;
+                    const recorded = await stub.getChainCallBlocks().request();
+                    await stub.restoreChainCallBlocks().request();
+                    return recorded;
+                })
+            )
+        ).flat();
+        for (const name of [
+            "getBlockCallDataCommitment",
+            "hasInvalidTimestamp"
+        ])
+            expect(
+                calls.filter(([called]) => called === name).length,
+                name
+            ).to.be.greaterThan(0);
+        // the node was asked only to compare, at the block's hash: none was
+        // forwarded at a block number, which would be the endpoint's word
+        for (const [name, block] of calls)
+            expect(block, name).to.have.property("blockHash");
         const counts = await Promise.all(
             h.peers.map((peer) =>
                 h.control(peer).lightClient.getCounts().request()

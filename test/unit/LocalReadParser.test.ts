@@ -131,7 +131,6 @@ describe("LocalReadParser", function () {
             "earliest",
             "safe",
             "finalized",
-            "0x10",
             { blockNumber: "0x10" },
             { blockHash: `0x${"ab".repeat(32)}` }
         ];
@@ -164,6 +163,39 @@ describe("LocalReadParser", function () {
                 `balance at ${JSON.stringify(tag)}`
             ).to.equal(undefined);
         }
+    });
+
+    it("answers a read at a block named by a hex quantity locally, and leaves a malformed or unsafe number to the node", function () {
+        const reads = [
+            { method: "eth_call", params: [{ to: CONTRACT }, "0x10"] },
+            { method: "eth_getStorageAt", params: [CONTRACT, SLOT, "0x0"] },
+            { method: "eth_getBalance", params: [SENDER, "0x1f"] },
+            { method: "eth_getCode", params: [CONTRACT, "0x10"] },
+            { method: "eth_getTransactionCount", params: [SENDER, "0x10"] }
+        ];
+        for (const { method, params } of reads)
+            expect(
+                parseLocalRead({ jsonrpc: "2.0", id: 1, method, params }),
+                method
+            ).to.be.a("function");
+        const unanswered = [
+            "0x",
+            "0x010",
+            "16",
+            16,
+            "0xzz",
+            `0x${"f".repeat(16)}`
+        ];
+        for (const tag of unanswered)
+            expect(
+                parseLocalRead({
+                    jsonrpc: "2.0",
+                    id: 1,
+                    method: "eth_getBalance",
+                    params: [SENDER, tag]
+                }),
+                `balance at ${JSON.stringify(tag)}`
+            ).to.equal(undefined);
     });
 
     it("leaves a call with a gas limit to the node", function () {

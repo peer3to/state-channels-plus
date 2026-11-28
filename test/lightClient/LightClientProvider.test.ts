@@ -472,9 +472,91 @@ describe("Light client provider", function () {
         expect(provider.lightClientCounters).to.deep.equal({
             fromPushedState: 0,
             withFallbackRead: 0,
-            ...NO_NODE_ANSWER
+            // the two reads at an earlier block started locally
+            leftToNodes: 2,
+            failed: 0,
+            unsupported: 0
         });
         expect(fixture.loggedErrors()).to.deep.equal([]);
+    });
+
+    it("answers a read at the number of the block it proves at from proven state, as it answers the latest", async function () {
+        fixture = await LightClientProviderFixture.start();
+        const { node, provider } = fixture;
+        const abi = await numberStorageInterface();
+        const address = await fixture.deployNumberStorage();
+        await node.transact(address, abi.encodeFunctionData("setValue", [1n]));
+        const latest = await node.transact(
+            address,
+            abi.encodeFunctionData("setValue", [2n])
+        );
+        const at = latest.blockNumber;
+
+        expect(
+            await provider.call({
+                to: address,
+                data: abi.encodeFunctionData("getValue"),
+                blockTag: at
+            })
+        ).to.equal(toBeHex(2n, 32));
+        expect(await provider.getStorage(address, 0, at)).to.equal(
+            toBeHex(2n, 32)
+        );
+        expect(await provider.getCode(address, at)).to.not.equal("0x");
+        expect(await provider.getBalance(node.senderAddress, at)).to.not.equal(
+            0n
+        );
+        expect(
+            await provider.getTransactionCount(node.senderAddress, at)
+        ).to.equal(3);
+
+        expect(fixture.forwardedReadCount()).to.equal(0);
+        expect(
+            provider.lightClientCounters.withFallbackRead +
+                provider.lightClientCounters.fromPushedState
+        ).to.equal(5);
+        expect(provider.lightClientCounters).to.include(NO_NODE_ANSWER);
+        expect(fixture.loggedErrors()).to.deep.equal([]);
+    });
+
+    it("sends the node a read at a number other than the block it proves at, an older one or one ahead of it", async function () {
+        fixture = await LightClientProviderFixture.start();
+        const { node, provider } = fixture;
+        const abi = await numberStorageInterface();
+        const address = await fixture.deployNumberStorage();
+        const first = await node.transact(
+            address,
+            abi.encodeFunctionData("setValue", [1n])
+        );
+        const latest = await node.transact(
+            address,
+            abi.encodeFunctionData("setValue", [2n])
+        );
+        const getValue = abi.encodeFunctionData("getValue");
+
+        expect(
+            await provider.call({
+                to: address,
+                data: getValue,
+                blockTag: first.blockNumber
+            })
+        ).to.equal(toBeHex(1n, 32));
+        expect(
+            await provider.getStorage(address, 0, first.blockNumber)
+        ).to.equal(toBeHex(1n, 32));
+        // the node has no such block and says so
+        await provider
+            .getBalance(node.senderAddress, latest.blockNumber + 1000)
+            .catch(() => undefined);
+
+        expect(fixture.forwardedReadCount()).to.equal(3);
+        expect(provider.lightClientCounters).to.deep.equal({
+            fromPushedState: 0,
+            withFallbackRead: 0,
+            leftToNodes: 3,
+            failed: 0,
+            unsupported: 0
+        });
     });
 
     it("leaves to the node a call that reaches the chain's own precompile or reads an earlier block's hash", async function () {

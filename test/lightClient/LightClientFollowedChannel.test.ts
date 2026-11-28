@@ -817,8 +817,10 @@ describe("Light client followed channel", function () {
         ]);
     });
 
-    it("replays a transaction mined with no revert data at its receipt's block, past the pushed block, and sends nothing again", async function () {
-        fixture = await LightClientProviderFixture.start();
+    it("replays a transaction mined with no revert data at its receipt's block, past the pushed block, from the state proven there, and sends nothing again", async function () {
+        fixture = await LightClientProviderFixture.start({
+            comparesReads: true
+        });
         const { node, provider, proxy } = fixture;
         const contract = await node.deploy(PARTITION_CONTRACT);
         const probe = await ethers.getContractFactory("LightClientProbe");
@@ -842,17 +844,21 @@ describe("Light client followed channel", function () {
         if (!isError(failure, "CALL_EXCEPTION") || !failure.receipt)
             throw new Error("Expected the transaction to be mined and fail");
         const requestsBefore = proxy.forwardedRequests.length;
+        const matchedBefore = provider.readComparisons.matched;
 
         expect(await tryHandleEvmError(failure, { tx: sent, signer })).to.equal(
             false
         );
 
         const requests = proxy.forwardedRequests.slice(requestsBefore);
+        // the receipt's block is the one the light client proves at, so it
+        // answers the replay; the only call to the endpoint compares it there
         expect(
             requests
                 .filter(({ method }) => method === "eth_call")
                 .map(({ params }) => (params as unknown[])[1])
-        ).to.deep.equal([toQuantity(failure.receipt.blockNumber)]);
+        ).to.deep.equal([{ blockHash: failure.receipt.blockHash }]);
+        expect(provider.readComparisons.matched - matchedBefore).to.equal(1);
         const methods = requests.map(({ method }) => method);
         expect(methods).to.not.include("eth_estimateGas");
         expect(methods).to.not.include("eth_sendRawTransaction");
