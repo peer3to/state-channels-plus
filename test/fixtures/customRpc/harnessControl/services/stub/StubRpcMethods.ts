@@ -4153,6 +4153,22 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return true;
     }
 
+    public stubRecordChainCallBlocks(
+        functionNames: ("getBlockCallDataCommitment" | "hasInvalidTimestamp")[]
+    ): boolean {
+        this.service.stubRecordChainCallBlocks(functionNames);
+        return true;
+    }
+
+    public getChainCallBlocks(): [string, unknown][] {
+        return this.service.getChainCallBlocks();
+    }
+
+    public restoreChainCallBlocks(): boolean {
+        this.service.restoreChainCallBlocks();
+        return true;
+    }
+
     public getReductionCallObservation(): { failed: number } {
         return this.service.getReductionCallObservation();
     }
