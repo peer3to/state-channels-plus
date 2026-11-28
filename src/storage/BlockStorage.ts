@@ -270,10 +270,7 @@ export class BlockStorage {
         const snapshotHashes: Hash[] = [];
         for (const [blockHash, block] of this.hashToBlockMap) {
             if (block.forkId !== forkId) continue;
-            this.hashToBlockMap.delete(blockHash);
-            this.coordinatesToBlockMap.delete(
-                this.coordinatesToKey(block.coordinates)
-            );
+            this.deleteBlock(blockHash);
             snapshotHashes.push(block.stateSnapshotHash);
         }
         this.forkIdToMaxHeightMap.delete(forkId);
