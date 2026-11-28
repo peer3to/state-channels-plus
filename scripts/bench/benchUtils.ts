@@ -114,3 +114,15 @@ export function hostDescription() {
         loadAverage: os.loadavg()
     };
 }
+
+/** `promise`, or a rejection once `ms` passed without it settling. */
+export function withinTime<T>(promise: Promise<T>, ms: number): Promise<T> {
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(
+            () => reject(new Error(`no answer within ${ms} ms`)),
+            ms
+        );
+    });
+    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
+}

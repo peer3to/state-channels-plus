@@ -17,7 +17,8 @@ export class JsonRpcSocket {
     >();
     private readonly notificationListeners: ((
         method: string,
-        params: unknown
+        params: unknown,
+        frameBytes: number
     ) => void)[] = [];
     private nextId = 1;
     /** Why the socket ended; every later request fails with it. */
@@ -35,15 +36,23 @@ export class JsonRpcSocket {
         );
     }
 
-    static async open(url: string): Promise<JsonRpcSocket> {
+    /** Opens the socket; with `handshakeTimeoutMs`, the connection is dropped when the handshake takes longer. */
+    static async open(
+        url: string,
+        handshakeTimeoutMs?: number
+    ): Promise<JsonRpcSocket> {
         const webSocketUrl = resolveWebSocketProviderUrl(url);
-        const socket = new WebSocket(webSocketUrl);
+        const socket = new WebSocket(webSocketUrl, {
+            handshakeTimeout: handshakeTimeoutMs
+        });
         await once(socket, "open");
         return new JsonRpcSocket(socket, webSocketUrl);
     }
 
-    /** Calls `listener` with every message that answers no request. */
-    onNotification(listener: (method: string, params: unknown) => void): void {
+    /** Calls `listener` with every message that answers no request, and its length as received. */
+    onNotification(
+        listener: (method: string, params: unknown, frameBytes: number) => void
+    ): void {
         this.notificationListeners.push(listener);
     }
 
@@ -83,7 +92,7 @@ export class JsonRpcSocket {
         const message = JSON.parse(data.toString());
         if (message.id === undefined) {
             for (const listener of this.notificationListeners)
-                listener(message.method, message.params);
+                listener(message.method, message.params, frameBytes(data));
             return;
         }
         const answer = this.answers.get(message.id);
@@ -93,4 +102,11 @@ export class JsonRpcSocket {
             answer.reject(new Error(JSON.stringify(message.error)));
         else answer.resolve(message.result);
     }
+}
+
+/** Bytes of a received frame's payload. */
+function frameBytes(data: RawData): number {
+    if (Array.isArray(data))
+        return data.reduce((n, chunk) => n + chunk.byteLength, 0);
+    return data.byteLength;
 }

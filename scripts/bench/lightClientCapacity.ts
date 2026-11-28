@@ -80,6 +80,7 @@ import {
     percentile,
     processUsage,
     sleep,
+    withinTime,
     spread
 } from "./benchUtils";
 
@@ -97,6 +98,8 @@ const WORKERS = Number(
 const BLOCK_TIME_MS = PEER3_LIGHT_CLIENT_CHAIN.blockTimeMs;
 /** Channel writes sent at once while the partitions are set up. */
 const SETUP_BATCH = 200;
+/** How long a batch of writes may take to be mined before the writer stops. */
+const WRITE_TIMEOUT_MS = 60_000;
 const PEER_HOSTS =
     process.env.BENCH_PEER_HOSTS?.split(",").filter(Boolean) ?? [];
 const PARTITION_KEYS = Number(process.env.BENCH_PARTITION_KEYS ?? 1);
@@ -186,7 +189,11 @@ function stepResult(
     /** The step's blocks: after the first, up to and including the last. */
     { firstBlock, lastBlock }: { firstBlock: number; lastBlock: number },
     reports: PeerReport[],
-    nodeSamples: { cpuSeconds: number; rssKb: number; at: number }[]
+    nodeSamples: { cpuSeconds: number; rssKb: number; at: number }[],
+    /** Peers the node refused so far, over every step: none is retried. */
+    unopenedTotal: number,
+    /** The blocks of the step that carried a write, and why the writer stopped, if it did. */
+    writer: { blocksWritten: number; failure?: string }
 ) {
     const blocks = lastBlock - firstBlock;
     const pushes = reports
@@ -236,14 +243,15 @@ function stepResult(
         newProofNodesPerPush: spread(part.map((p) => p.newNodes)),
         acceptMs: spread(part.map((p) => p.acceptMs))
     });
-    const hostedPeers = reports.reduce((n, r) => n + r.peers, 0);
     const firstThirdLag = percentile(lags(byTime.slice(0, third)), 0.5);
     const lastThirdLag = percentile(lags(byTime.slice(-third)), 0.5);
     const lagGrew =
         firstThirdLag !== null &&
         lastThirdLag !== null &&
         lastThirdLag - firstThirdLag >= BLOCK_TIME_MS;
-    const expectedPushes = subscribers * blocks;
+    const hostedPeers = reports.reduce((n, r) => n + r.peers, 0);
+    // only the peers that opened are owed a push
+    const expectedPushes = hostedPeers * blocks;
     // blocks of the step with fewer pushes than subscribers: where a miss happened
     const perBlock = new Map<number, number>();
     for (const push of pushes)
@@ -256,14 +264,14 @@ function stepResult(
             number,
             pushes: perBlock.get(number) ?? 0
         }))
-        .filter(({ pushes: count }) => count < subscribers);
+        .filter(({ pushes: count }) => count < hostedPeers);
     const inStep = (push: PushSample) =>
         !push.sync && push.number > firstBlock && push.number <= lastBlock;
     const watch =
         WATCHED_KEYS > 0
             ? {
                   pushes: reports.flatMap((r) => r.watchPushes).filter(inStep),
-                  expected: subscribers * blocks,
+                  expected: hostedPeers * blocks,
                   skippedBlocks: reports.reduce(
                       (n, r) => n + r.watchSkippedBlocks,
                       0
@@ -300,8 +308,11 @@ function stepResult(
               });
     return {
         subscribers,
+        openPeers: hostedPeers,
         durationSeconds: durationMs / 1000,
         blocks,
+        blocksWritten: writer.blocksWritten,
+        writerFailure: writer.failure ?? null,
         pushes: {
             delivered: pushes.length,
             expected: expectedPushes,
@@ -309,6 +320,7 @@ function stepResult(
             refused,
             ended,
             unopened,
+            unopenedTotal,
             blocksShort
         },
         stagesMs: stages(pushes),
@@ -380,7 +392,8 @@ function stepResult(
             skippedBlocks === 0 &&
             refused === 0 &&
             ended === 0 &&
-            unopened === 0 &&
+            unopenedTotal === 0 &&
+            writer.failure === undefined &&
             !lagGrew &&
             (watch === undefined ||
                 (watch.pushes.length >= watch.expected &&
@@ -500,6 +513,8 @@ async function main(): Promise<void> {
         // the workload: each block, a random share of the channels is written
         // numbers of the blocks that carried a write
         const writtenBlocks = new Set<number>();
+        // why the writer stopped, if it did: a step then reports it
+        let writerFailure: string | undefined;
         writer = (async () => {
             while (writing) {
                 // BUSY_CHANNELS of the ready channels in use, or each with BUSY_FRACTION
@@ -510,9 +525,30 @@ async function main(): Promise<void> {
                               () => Math.random() < BUSY_FRACTION
                           )
                         : distinctRandom(Math.min(BUSY_CHANNELS, ready), ready);
-                const receipts = await Promise.all(busy.map(writeChannel));
-                for (const receipt of receipts)
-                    writtenBlocks.add(receipt.blockNumber);
+                // sent in chunks, since the node's pool drops what one
+                // sender queues past its limits
+                try {
+                    for (
+                        let from = 0;
+                        from < busy.length;
+                        from += SETUP_BATCH
+                    ) {
+                        const receipts = await withinTime(
+                            Promise.all(
+                                busy
+                                    .slice(from, from + SETUP_BATCH)
+                                    .map(writeChannel)
+                            ),
+                            WRITE_TIMEOUT_MS
+                        );
+                        for (const receipt of receipts)
+                            writtenBlocks.add(receipt.blockNumber);
+                    }
+                } catch (error) {
+                    writerFailure = String(error);
+                    console.error(`the writer stopped: ${writerFailure}`);
+                    return;
+                }
                 if (busy.length === 0) await sleep(BLOCK_TIME_MS);
             }
         })();
@@ -536,6 +572,7 @@ async function main(): Promise<void> {
         /** The peer threads' heap at the previous step. */
         let previousHeap: { peers: number; bytes: number } | undefined;
         let opened = 0;
+        let unopenedTotal = 0;
         for (const subscribers of STEPS) {
             await setUpChannels(
                 Math.min(
@@ -632,12 +669,20 @@ async function main(): Promise<void> {
                 report.failedWatchRegistrations +=
                     warmup[index].report.failedWatchRegistrations;
             });
+            unopenedTotal += reports.reduce((n, r) => n + r.unopened, 0);
             const result = stepResult(
                 subscribers,
                 Date.now() - started,
                 { firstBlock, lastBlock },
                 reports,
-                nodeSamples
+                nodeSamples,
+                unopenedTotal,
+                {
+                    blocksWritten: [...writtenBlocks].filter(
+                        (number) => number > firstBlock && number <= lastBlock
+                    ).length,
+                    failure: writerFailure
+                }
             );
             // what each peer added since the previous step costs the peer threads
             steps.push({
@@ -718,14 +763,13 @@ async function main(): Promise<void> {
         writing = false;
         // a write in flight finishes before the node stops; one the node
         // never includes must not hide the error that ended the run
-        await Promise.race([
+        await withinTime(
             writer.catch(() => undefined),
-            sleep(30_000).then(() =>
-                console.error("the writer's last writes did not finish")
-            )
-        ]);
-        await Promise.all(workers.map((worker) => worker.close()));
-        await Promise.all(peerHosts.map((peerHost) => peerHost.close()));
+            30_000
+        ).catch(() => console.error("the writer's last writes did not finish"));
+        // a host that died rejects its close; the node still stops
+        await Promise.allSettled(workers.map((worker) => worker.close()));
+        await Promise.allSettled(peerHosts.map((peerHost) => peerHost.close()));
         await node.stop();
     }
 }

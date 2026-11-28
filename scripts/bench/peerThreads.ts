@@ -15,6 +15,9 @@ export type PeerThread = {
 /** The prefix of the lines a peer host answers with on its standard output. */
 export const PEER_HOST_LINE = "@@peer ";
 
+/** How long a peer host may take to answer one message before the request fails. */
+const ASK_TIMEOUT_MS = 180_000;
+
 /** A worker thread hosting peers, and a way to wait for its next answer. */
 export class PeerWorker implements PeerThread {
     readonly worker: Worker;
@@ -62,6 +65,8 @@ export class PeerHost {
         { resolve: (answer: unknown) => void; reject: (error: Error) => void }
     >();
     private nextId = 0;
+    /** Why the host's process ended; every later request fails with it. */
+    private ended: Error | undefined;
     private readonly exited: Promise<void>;
 
     private constructor(
@@ -79,9 +84,11 @@ export class PeerHost {
         this.child.stderr.pipe(process.stderr);
         this.exited = new Promise((resolve) =>
             this.child.once("exit", (code) => {
-                // a host that died answers nothing more: fail what waits
+                // a host that died answers nothing more: fail what waits, and
+                // every later request
+                this.ended = new Error(`peer host ${host} exited with ${code}`);
                 for (const { reject } of this.waiting.values())
-                    reject(new Error(`peer host ${host} exited with ${code}`));
+                    reject(this.ended);
                 this.waiting.clear();
                 resolve();
             })
@@ -114,11 +121,26 @@ export class PeerHost {
     }
 
     private ask<T>(thread: number, message: unknown): Promise<T> {
+        if (this.ended) return Promise.reject(this.ended);
         const id = this.nextId++;
         return new Promise((resolve, reject) => {
+            const timer = setTimeout(() => {
+                this.waiting.delete(id);
+                reject(
+                    new Error(
+                        `peer host gave no answer within ${ASK_TIMEOUT_MS} ms`
+                    )
+                );
+            }, ASK_TIMEOUT_MS);
             this.waiting.set(id, {
-                resolve: (answer) => resolve(answer as T),
-                reject
+                resolve: (answer) => {
+                    clearTimeout(timer);
+                    resolve(answer as T);
+                },
+                reject: (error) => {
+                    clearTimeout(timer);
+                    reject(error);
+                }
             });
             this.child.stdin.write(
                 JSON.stringify({ id, thread, message }) + "\n"

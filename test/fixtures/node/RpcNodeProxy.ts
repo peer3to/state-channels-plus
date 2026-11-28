@@ -47,13 +47,25 @@ export type RecordedMessage = ForwardedRequest & {
      * notifications.
      */
     reply?: "result" | { error: unknown };
+    /** For a notification: the length in bytes of the frame sent to the client. */
+    frameBytes?: number;
 };
 
 /** The sequence number of the next record, shared by every proxy in this process. */
 let nextRecordSequence = 0;
 
-function record(method: JsonRpcMethod, params: unknown): RecordedMessage {
-    return { method, params, sequence: nextRecordSequence++, at: Date.now() };
+function record(
+    method: JsonRpcMethod,
+    params: unknown,
+    frameBytes?: number
+): RecordedMessage {
+    return {
+        method,
+        params,
+        sequence: nextRecordSequence++,
+        at: Date.now(),
+        frameBytes
+    };
 }
 
 /** The bytes of one WebSocket frame. */
@@ -614,16 +626,23 @@ export class RpcNodeProxy {
                 const change = this.notificationChanges.get(method);
                 const sentParams = change ? change(params) : params;
                 if (sentParams === undefined) return;
+                const changedFrame = JSON.stringify({
+                    jsonrpc: "2.0",
+                    method,
+                    params: sentParams
+                });
                 const deliver = () => {
-                    this.sentNotifications.push(record(method, sentParams));
+                    this.sentNotifications.push(
+                        record(
+                            method,
+                            sentParams,
+                            change
+                                ? Buffer.byteLength(changedFrame)
+                                : frameBytes(data)
+                        )
+                    );
                     if (change && client.readyState === WebSocket.OPEN)
-                        client.send(
-                            JSON.stringify({
-                                jsonrpc: "2.0",
-                                method,
-                                params: sentParams
-                            })
-                        );
+                        client.send(changedFrame);
                     else send();
                 };
                 const held = this.heldNotifications.get(method);

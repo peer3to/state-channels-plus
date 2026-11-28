@@ -136,12 +136,17 @@ type PushRecord = {
     };
 };
 
+/** The provider's wait before its first reconnect attempt (RECONNECT_INITIAL_DELAY_MS in RpcNodeProvider.ts). */
+const SDK_RECONNECT_INITIAL_DELAY_MS = 250;
+
 /** A dropped socket and the new sync the light client accepted after it. */
 type ReconnectRecord = {
     round: number;
     path: PathName;
     /** From dropping the socket until the light client held the new sync. */
     ms: number;
+    /** `ms` without the SDK's wait before its first reconnect attempt. */
+    msNetOfDelay: number;
     /** Block of the first push accepted after the drop, and whether the node sent it as a sync. */
     number: number;
     sync: boolean;
@@ -224,18 +229,19 @@ function counterDelta(
     return delta;
 }
 
-/** The pushed blocks `proxy` delivered from its `from`-th notification on, with their message's size. */
+/** The pushed blocks `proxy` delivered from its `from`-th notification on, with the size of their frame. */
 function pushedBlocks(
     proxy: RpcNodeProxy,
     from = 0
 ): { block: LightClientStorageBlock; bytes: number }[] {
-    return proxy.sentNotifications.slice(from).flatMap(({ method, params }) => {
-        if (method !== LIGHT_CLIENT_METHODS.notification) return [];
-        const block = (params as { result?: LightClientStorageBlock }).result;
-        return block === undefined
-            ? []
-            : [{ block, bytes: JSON.stringify(params).length }];
-    });
+    return proxy.sentNotifications
+        .slice(from)
+        .flatMap(({ method, params, frameBytes }) => {
+            if (method !== LIGHT_CLIENT_METHODS.notification) return [];
+            const block = (params as { result?: LightClientStorageBlock })
+                .result;
+            return block === undefined ? [] : [{ block, bytes: frameBytes! }];
+        });
 }
 
 function pushRecords(path: BenchPath, contract: string): PushRecord[] {
@@ -308,6 +314,10 @@ async function reconnect(
         round,
         path: path.name,
         ms: accepted.timing.verifiedAt - droppedAt,
+        msNetOfDelay:
+            accepted.timing.verifiedAt -
+            droppedAt -
+            SDK_RECONNECT_INITIAL_DELAY_MS,
         number: accepted.number,
         sync: accepted.block.sync,
         values: accepted.block.values.length,
@@ -480,6 +490,9 @@ function summarize(
                         bySync: own.filter((reconnect) => reconnect.sync)
                             .length,
                         ms: spread(own.map((reconnect) => reconnect.ms)),
+                        msNetOfDelay: spread(
+                            own.map((reconnect) => reconnect.msNetOfDelay)
+                        ),
                         medianSyncValues: percentile(
                             own
                                 .filter((reconnect) => reconnect.sync)

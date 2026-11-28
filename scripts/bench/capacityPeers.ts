@@ -27,13 +27,18 @@ import { performance } from "node:perf_hooks";
 import { getHeapStatistics, setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { parentPort, workerData } from "node:worker_threads";
+import type { AcceptedBlock } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/APushedPartition";
 import { LIGHT_CLIENT_METHODS } from "@/evm/p2pRuntime/rpcNodes/lightClient/lightClientWire";
 import { PEER3_CHAIN_CONSTANTS } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/FrontierChainConstants";
 import FrontierPushedPartition from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/FrontierPushedPartition";
 import { contractStorageKey } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/frontierStateKeys";
 import { JsonRpcSocket } from "@test/fixtures/lightClient/node/JsonRpcSocket";
 import { getAddress, toBeHex } from "ethers";
-import { contractStoragePrefix, contractValueCount } from "./benchUtils";
+import {
+    contractStoragePrefix,
+    contractValueCount,
+    withinTime
+} from "./benchUtils";
 
 export type PeerSpec = {
     id: number;
@@ -71,9 +76,8 @@ export type PushSample = {
     sentAt: number;
     receivedAt: number;
     verifiedAt: number;
+    /** Length of the frame as received, envelope included. */
     bytes: number;
-    /** Keys whose value the push carried. */
-    values: number;
     /**
      * Of those, slots of the followed contract's storage: the rest are
      * accounts and code, such as the writer's account, whose nonce changes
@@ -197,7 +201,37 @@ async function fallbackRead(peer: Peer, blockHash: string): Promise<void> {
     }
 }
 
-function onPush(peer: Peer, params: unknown): void {
+/** What a peer records of one accepted push. */
+function pushSample(
+    peer: Peer,
+    accepted: AcceptedBlock,
+    result: unknown,
+    receivedAt: number,
+    verifiedAt: number,
+    acceptMs: number,
+    frameBytes: number
+): PushSample {
+    return {
+        peer: peer.spec.id,
+        number: accepted.block.number,
+        sync: accepted.sync,
+        executedAt: accepted.stages.executedAt,
+        builtAt: accepted.stages.builtAt,
+        sentAt: accepted.stages.sentAt,
+        receivedAt,
+        verifiedAt,
+        bytes: frameBytes,
+        contractValues: contractValueCount(
+            // the raw push message is untyped; `accept` parsed its values
+            (result as { values: { key: string }[] }).values,
+            peer.storagePrefix
+        ),
+        newNodes: accepted.newNodes,
+        acceptMs
+    };
+}
+
+function onPush(peer: Peer, params: unknown, frameBytes: number): void {
     const receivedAt = Date.now();
     const { result } = params as { result?: unknown; error?: unknown };
     if (result === undefined) {
@@ -218,24 +252,17 @@ function onPush(peer: Peer, params: unknown): void {
         if (peer.lastNumber !== undefined && number > peer.lastNumber + 1)
             report.skippedBlocks += number - peer.lastNumber - 1;
         peer.lastNumber = number;
-        report.pushes.push({
-            peer: peer.spec.id,
-            number,
-            sync: accepted.sync,
-            executedAt: accepted.stages.executedAt,
-            builtAt: accepted.stages.builtAt,
-            sentAt: accepted.stages.sentAt,
-            receivedAt,
-            verifiedAt,
-            bytes: Buffer.byteLength(JSON.stringify(params)),
-            values: accepted.values,
-            contractValues: contractValueCount(
-                (result as { values: { key: string }[] }).values,
-                peer.storagePrefix
-            ),
-            newNodes: accepted.newNodes,
-            acceptMs
-        });
+        report.pushes.push(
+            pushSample(
+                peer,
+                accepted,
+                result,
+                receivedAt,
+                verifiedAt,
+                acceptMs,
+                frameBytes
+            )
+        );
         void fallbackRead(peer, accepted.block.hash);
         if (!accepted.sync) void watchDue(peer, accepted.block.hash);
     } catch {
@@ -332,7 +359,7 @@ async function watchDue(peer: Peer, blockHash: string): Promise<void> {
 }
 
 /** A push on the peer's subscription of no topics. */
-function onWatchPush(peer: Peer, params: unknown): void {
+function onWatchPush(peer: Peer, params: unknown, frameBytes: number): void {
     const receivedAt = Date.now();
     const watch = peer.watch!;
     const { result } = params as { result?: unknown };
@@ -354,53 +381,25 @@ function onWatchPush(peer: Peer, params: unknown): void {
         if (watch.lastNumber !== undefined && number > watch.lastNumber + 1)
             report.watchSkippedBlocks += number - watch.lastNumber - 1;
         watch.lastNumber = number;
-        report.watchPushes.push({
-            peer: peer.spec.id,
-            number,
-            sync: accepted.sync,
-            executedAt: accepted.stages.executedAt,
-            builtAt: accepted.stages.builtAt,
-            sentAt: accepted.stages.sentAt,
-            receivedAt,
-            verifiedAt,
-            bytes: Buffer.byteLength(JSON.stringify(params)),
-            values: accepted.values,
-            contractValues: contractValueCount(
-                (result as { values: { key: string }[] }).values,
-                peer.storagePrefix
-            ),
-            newNodes: accepted.newNodes,
-            acceptMs
-        });
+        report.watchPushes.push(
+            pushSample(
+                peer,
+                accepted,
+                result,
+                receivedAt,
+                verifiedAt,
+                acceptMs,
+                frameBytes
+            )
+        );
     } catch {
         report.watchRefused++;
     }
 }
 
-/** `promise`, or a rejection once `ms` passed without it settling. */
-function withinTime<T>(promise: Promise<T>, ms: number): Promise<T> {
-    let timer: NodeJS.Timeout | undefined;
-    const timeout = new Promise<never>((_, reject) => {
-        timer = setTimeout(
-            () => reject(new Error(`no answer within ${ms} ms`)),
-            ms
-        );
-    });
-    return Promise.race([promise, timeout]).finally(() => clearTimeout(timer));
-}
-
 async function openPeer(spec: PeerSpec): Promise<void> {
-    const opening = JsonRpcSocket.open(nodeUrl);
-    const socket = await withinTime(opening, OPEN_TIMEOUT_MS).catch(
-        (error: unknown) => {
-            // a socket that opens after the timeout is closed, not left connected
-            void opening.then(
-                (late) => late.close(),
-                () => undefined
-            );
-            throw error;
-        }
-    );
+    // the handshake is cut off at the timeout, so no half-open socket is left
+    const socket = await JsonRpcSocket.open(nodeUrl, OPEN_TIMEOUT_MS);
     const peer: Peer = {
         spec,
         socket,
@@ -420,20 +419,33 @@ async function openPeer(spec: PeerSpec): Promise<void> {
             blocksWatched: 0
         };
     // pushes that came before their subscription's id did: handled once it is known
-    const early: { subscription: string; params: unknown }[] = [];
+    const early: {
+        subscription: string;
+        params: unknown;
+        frameBytes: number;
+    }[] = [];
     let channelId: string | undefined;
-    const route = (subscription: string, params: unknown) => {
-        if (subscription === channelId) onPush(peer, params);
-        else if (subscription === peer.watch?.id) onWatchPush(peer, params);
-        else early.push({ subscription, params });
+    const route = (
+        subscription: string,
+        params: unknown,
+        frameBytes: number
+    ) => {
+        if (subscription === channelId) onPush(peer, params, frameBytes);
+        else if (subscription === peer.watch?.id)
+            onWatchPush(peer, params, frameBytes);
+        else early.push({ subscription, params, frameBytes });
     };
-    socket.onNotification((method, params) => {
+    socket.onNotification((method, params, frameBytes) => {
         if (method === LIGHT_CLIENT_METHODS.notification)
-            route((params as { subscription: string }).subscription, params);
+            route(
+                (params as { subscription: string }).subscription,
+                params,
+                frameBytes
+            );
     });
     const known = () => {
-        for (const { subscription, params } of early.splice(0))
-            route(subscription, params);
+        for (const { subscription, params, frameBytes } of early.splice(0))
+            route(subscription, params, frameBytes);
     };
     try {
         channelId = await withinTime(

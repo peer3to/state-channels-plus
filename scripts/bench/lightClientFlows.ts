@@ -115,11 +115,6 @@ function cpuSeconds(time: string): number {
         .reduce((seconds, part) => seconds * 60 + Number(part), 0);
 }
 
-/**
- * Samples the CPU time of every node process until the returned function is
- * called. A node counts with its last sample: CPU it used after that sample,
- * before it exited, is not counted.
- */
 /** Clock ticks per second of /proc/<pid>/stat, on Linux. */
 const CLOCK_TICKS =
     process.platform === "linux"
@@ -377,6 +372,8 @@ async function main(): Promise<void> {
     for (const flow of flows) {
         const byMode: Record<string, unknown[]> = {};
         const medianRequests: Record<string, number | null> = {};
+        // mode -> runs that failed, or whose warm-up failed
+        const failedRuns: Record<string, number> = {};
         for (const mode of modes) {
             const runs = [];
             for (let repeat = 1; repeat <= repeats; repeat++) {
@@ -413,14 +410,21 @@ async function main(): Promise<void> {
                 );
             }
             byMode[mode] = runs;
+            // only runs that passed, warm-up included, count toward the median
             medianRequests[mode] = median(
                 runs.flatMap((run) =>
+                    run.passed &&
+                    (!("warmUpPassed" in run) || run.warmUpPassed) &&
                     "totalRequests" in run &&
                     typeof run.totalRequests === "number"
                         ? [run.totalRequests]
                         : []
                 )
             );
+            failedRuns[mode] = runs.filter(
+                (run) =>
+                    !run.passed || ("warmUpPassed" in run && !run.warmUpPassed)
+            ).length;
         }
         const off = medianRequests.off;
         const on = medianRequests.on;
@@ -428,6 +432,7 @@ async function main(): Promise<void> {
             test: `${flow.file}: ${flow.test}`,
             ...byMode,
             medianRequests,
+            failedRuns,
             requestsOnPerOff:
                 off && on !== null && on !== undefined ? on / off : null
         };
