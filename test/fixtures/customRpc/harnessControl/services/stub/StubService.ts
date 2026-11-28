@@ -7,6 +7,7 @@ import { localExecutorConnection } from "../mirror/MirrorService";
 import { recoverSigner } from "@/cache";
 import Clock from "@/Clock";
 import type DisputeBuilder from "@/disputeManager/DisputeBuilder";
+import LightClientRpcProvider from "@/evm/p2pRuntime/rpcNodes/LightClientRpcProvider";
 import MultiRpcProvider from "@/evm/p2pRuntime/rpcNodes/MultiRpcProvider";
 import type { NodeSocket } from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
 import { Block } from "@/models";
@@ -768,8 +769,10 @@ export class StubService extends ANetworkRpcService<
     // reads of the stubbed chain method: rejected, then passed through
     private chainReadObservation = { failed: 0, passed: 0 };
     private restoreChainCallBlockRecording?: () => void;
-    // [function name, the block tag of the eth_call] of each recorded chain call
-    private chainCallBlocks: [string, unknown][] = [];
+    // [function name, the block tag of the eth_call, the newest block the light
+    // client had accepted from its node's push when the call was sent (null
+    // without a light client)] of each recorded chain call
+    private chainCallBlocks: [string, unknown, number | null][] = [];
     private restoreReductionCallFailures?: () => void;
     // reduceAndFinalize calls the node answered with its internal error
     private reductionCallObservation = { failed: 0 };
@@ -3021,7 +3024,7 @@ export class StubService extends ANetworkRpcService<
                 name
             ])
         );
-        const records: [string, unknown][] = [];
+        const records: [string, unknown, number | null][] = [];
         this.chainCallBlocks = records;
         const restores: (() => void)[] = [];
         for (const node of provider.nodes) {
@@ -3042,7 +3045,15 @@ export class StubService extends ANetworkRpcService<
                     const data: unknown = params[0]?.data ?? params[0]?.input;
                     if (typeof data !== "string") continue;
                     const name = selectors.get(data.slice(2, 10));
-                    if (name) records.push([name, params[1]]);
+                    if (name)
+                        records.push([
+                            name,
+                            params[1],
+                            provider instanceof LightClientRpcProvider
+                                ? (provider.pushedBlockTimings.at(-1)?.number ??
+                                  null)
+                                : null
+                        ]);
                 }
                 return original(payload);
             };
@@ -3053,7 +3064,7 @@ export class StubService extends ANetworkRpcService<
         };
     }
 
-    public getChainCallBlocks(): [string, unknown][] {
+    public getChainCallBlocks(): [string, unknown, number | null][] {
         return [...this.chainCallBlocks];
     }
 

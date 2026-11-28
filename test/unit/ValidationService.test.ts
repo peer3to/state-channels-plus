@@ -1146,7 +1146,7 @@ describe("Unit: ValidationService", function () {
                     "hasInvalidTimestamp"
                 ])
                 .request();
-            let calls: [string, unknown][];
+            let calls: [string, unknown, number | null][];
             try {
                 await h
                     .control(observer)
