@@ -16,6 +16,7 @@ import type {
     RecordedFraudProofApply,
     RefusedUploadKind
 } from "@test/fixtures/customRpc/harnessControl/services/stub/StubService";
+import { craftCoSignedBlock } from "@test/fixtures/DoubleSignStaging";
 import { readTrackedJoin } from "@test/fixtures/ForceJoinCountingStaging";
 import { stageOutboundAroundAnchor } from "@test/fixtures/HistoricSyncStaging";
 import { syncSpectatorOnServedPayload } from "@test/fixtures/MilestoneSyncStaging";
@@ -213,22 +214,18 @@ export async function craftInvalidLinkedBlock(
  * An authentic block at `height` linked to `previousBlockHash`, authored by
  * the harness peer `author`, committing no state transition result.
  */
-export async function craftLinkedBlockBy(
+async function craftLinkedBlockBy(
     h: MathPeerTestHarness,
     options: { height: number; previousBlockHash: Hash; author: Address }
 ): Promise<BlockConfirmationStruct> {
-    const author = h.peers.find((peer) => peer.address === options.author);
-    if (!author) throw new Error(`No harness peer is ${options.author}`);
-    const encoded = await buildAndEncodeBlock(author.signer, {
-        header: {
-            channelId: h.channelId,
-            forkId: h.activeForkId!,
-            transactionCnt: options.height,
-            participant: author.address
-        },
+    const block = await craftCoSignedBlock(h, {
+        forkId: h.activeForkId!,
+        height: options.height,
+        author: options.author,
+        coSigners: [],
         previousBlockHash: options.previousBlockHash
     });
-    return Codec.decode(encoded, Type.BlockConfirmation);
+    return block.blockConfirmationStruct;
 }
 
 /**
@@ -546,6 +543,16 @@ export async function stageFrozenViewBehindDisputeTail(h: MathPeerTestHarness) {
     };
 }
 
+/** The blocks of `dispute`'s last milestone: a final block and a two-block tail. */
+function disputeTailBlocks(dispute: DisputeStruct): Block[] {
+    const run = dispute.input.stateProof.milestones.at(-1)!.blockConfirmations;
+    expect(
+        run.length,
+        "the last milestone is a final block and a two-block tail"
+    ).to.equal(3);
+    return run.map((confirmation) => Block.fromBlockConfirmation(confirmation));
+}
+
 /**
  * Make `dispute` claim the state of its last milestone's second block (its
  * auditing data omitted), with an earlier milestone repeating that run plus
@@ -564,13 +571,7 @@ export async function forgeSupportAboveDisputeTail(
 ): Promise<{ forged: Block; shadowed: Block }> {
     const milestones = dispute.input.stateProof.milestones;
     const run = milestones.at(-1)!.blockConfirmations;
-    expect(
-        run.length,
-        "the last milestone is a final block and a two-block tail"
-    ).to.equal(3);
-    const [, real, shadowed] = run.map((confirmation) =>
-        Block.fromBlockConfirmation(confirmation)
-    );
+    const [, real, shadowed] = disputeTailBlocks(dispute);
     const forged =
         options.forger === "shadowedAuthor"
             ? await craftLinkedBlockBy(h, {
@@ -628,11 +629,7 @@ export async function stageSideReplayBelowHonestTail(h: MathPeerTestHarness) {
     const staged = await stageFrozenViewBehindDisputeTail(h);
     const run =
         staged.dispute.input.stateProof.milestones.at(-1)!.blockConfirmations;
-    expect(
-        run.length,
-        "the last milestone is a final block and a two-block tail"
-    ).to.equal(3);
-    const shadowed = Block.fromBlockConfirmation(run[2]!);
+    const [, , shadowed] = disputeTailBlocks(staged.dispute);
     expect(shadowed.height).to.equal(staged.frozenHeight + 2);
     const author = h.peers.find((peer) => peer.address === shadowed.author)!;
     const header = shadowed.blockStruct.transaction.header;
@@ -682,15 +679,7 @@ export async function stagePersistedSideBlockAtHonestTail(
     h: MathPeerTestHarness
 ) {
     const staged = await stageFrozenViewBehindDisputeTail(h);
-    const run =
-        staged.dispute.input.stateProof.milestones.at(-1)!.blockConfirmations;
-    expect(
-        run.length,
-        "the last milestone is a final block and a two-block tail"
-    ).to.equal(3);
-    const [, real, shadowed] = run.map((confirmation) =>
-        Block.fromBlockConfirmation(confirmation)
-    );
+    const [, real, shadowed] = disputeTailBlocks(staged.dispute);
     const frozen = h.getPeer(staged.frozenIndex);
     const author = h.peers.find(
         (peer) =>
@@ -732,15 +721,7 @@ export async function stageSideBlockBelowAuditorHead(
 ) {
     const staged = await stageFrozenViewBehindDisputeTail(h);
     const { forkId } = staged;
-    const run =
-        staged.dispute.input.stateProof.milestones.at(-1)!.blockConfirmations;
-    expect(
-        run.length,
-        "the last milestone is a final block and a two-block tail"
-    ).to.equal(3);
-    const [final, shadowed, head] = run.map((confirmation) =>
-        Block.fromBlockConfirmation(confirmation)
-    );
+    const [final, shadowed, head] = disputeTailBlocks(staged.dispute);
     const auditor = h.getPeer(staged.live[1]!);
     const frozen = h.getPeer(staged.frozenIndex);
     const control = h.control(auditor);
@@ -2431,13 +2412,11 @@ export async function stageBlindPendingBelowRealAnchor(h: MathPeerTestHarness) {
 }
 
 /**
- * A spectator synced to block 1 whose view stays frozen at next height 2
- * (it drops network confirmations) accepts the observer's real dispute,
- * whose one milestone [2, 3] proves block 2 final: that audit's evidence
- * holds a final point at height 2 above the view. Returns the auditor and
- * its frozen next height.
+ * {@link stageFinalityFromNextBlock}, with an auditor synced from the
+ * initial finalized state peer 1 served and its network confirmations
+ * dropped. Returns the fork, the observer and the auditor.
  */
-export async function stageFrozenAuditorWithEvidence(h: MathPeerTestHarness) {
+async function stageAuditorOnInitialFinalizedState(h: MathPeerTestHarness) {
     let served = "";
     const { forkId, observerIndex } = await stageFinalityFromNextBlock(
         h,
@@ -2460,6 +2439,19 @@ export async function stageFrozenAuditorWithEvidence(h: MathPeerTestHarness) {
             await h.rpcStub.dropNetworkConfirmations(peer.index);
         }
     );
+    return { forkId, observerIndex, auditor };
+}
+
+/**
+ * A spectator synced to block 1 whose view stays frozen at next height 2
+ * (it drops network confirmations) accepts the observer's real dispute,
+ * whose one milestone [2, 3] proves block 2 final: that audit's evidence
+ * holds a final point at height 2 above the view. Returns the auditor and
+ * its frozen next height.
+ */
+export async function stageFrozenAuditorWithEvidence(h: MathPeerTestHarness) {
+    const { forkId, observerIndex, auditor } =
+        await stageAuditorOnInitialFinalizedState(h);
     const before = await h
         .control(auditor)
         .query.getNextBlockHeight(forkId)
@@ -2489,27 +2481,8 @@ export async function runConcurrentVirtualFinalAudits(
     h: MathPeerTestHarness,
     forgedFirst: boolean
 ) {
-    let served = "";
-    const { forkId, observerIndex } = await stageFinalityFromNextBlock(
-        h,
-        async () => {
-            const payload = await h
-                .control(h.getPeer(1))
-                .spectate.generateSyncPayload(h.channelId, h.activeForkId!, 1)
-                .request();
-            if (!payload) throw new Error("The initial state was not served");
-            served = payload.encodedSyncPayload;
-        }
-    );
-    const auditor = await syncSpectatorOnServedPayload(
-        h,
-        served,
-        [0, 1, 2],
-        [],
-        async (peer) => {
-            await h.rpcStub.dropNetworkConfirmations(peer.index);
-        }
-    );
+    const { forkId, observerIndex, auditor } =
+        await stageAuditorOnInitialFinalizedState(h);
     const real = await h.dispute.fetchConstructedDispute(observerIndex);
     expect(
         real.dispute.input.stateProof.milestones.map((milestone) =>

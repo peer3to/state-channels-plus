@@ -2,10 +2,11 @@
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
 import StateSnapshot from "@/models/StateSnapshot";
 import type { ProofEvidence, StoredProof, SyncPayload } from "@/types";
-import type { ForkId } from "@/types/types";
+import type { ForkId, Hash } from "@/types/types";
 import { Codec, Type } from "@/utils";
 import {
     evidenceBlockHashesAt,
+    snapshotAt,
     stageBlindPendingAuditor
 } from "@test/fixtures/DisputeAuditStaging";
 import {
@@ -607,13 +608,7 @@ export async function assertReRootKeepsHopAboveAnchor(
     expect(before!.hopHeights).to.have.lengthOf(1);
     expect(before!.finalized.height).to.be.greaterThan(0);
     const anchorHeight = before!.finalized.height - 1;
-    const stored = await h
-        .control(peer)
-        .query.getStateSnapshotStructAt(forkId, anchorHeight)
-        .request();
-    const anchorSnapshot = StateSnapshot.from(
-        Codec.decode(stored!.encodedSnapshot, Type.StateSnapshot)
-    );
+    const anchorSnapshot = await snapshotAt(h, peer.index, anchorHeight);
     const anchor = String(anchorSnapshot.hash);
     if (options?.withoutRestartHistory) {
         expect(
@@ -632,16 +627,7 @@ export async function assertReRootKeepsHopAboveAnchor(
         );
     }
 
-    await h.execOnHost(
-        peer,
-        async (sm, args) => {
-            const snapshot = sm.storage.stateSnapshots.getStateSnapshotByHash(
-                args.anchor
-            )!;
-            await sm.agreementManager.reRootStoredProof(snapshot);
-        },
-        { anchor }
-    );
+    await reRootStoredProofAt(h, peer.index, anchor);
     const after = await storedProofView(h, peer.index, forkId);
 
     expect(after!.anchor).to.deep.equal({ hash: anchor, height: anchorHeight });
@@ -769,19 +755,31 @@ export async function readConflictFinalPoints(
     );
 }
 
+/** `peerIndex` re-roots its stored proof at its held snapshot `anchorHash`. */
+export async function reRootStoredProofAt(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    anchorHash: string
+): Promise<void> {
+    await h.execOnHost(
+        h.getPeer(peerIndex),
+        async (sm, args) => {
+            const snapshot = sm.storage.stateSnapshots.getStateSnapshotByHash(
+                args.anchor
+            )!;
+            await sm.agreementManager.reRootStoredProof(snapshot);
+        },
+        { anchor: anchorHash }
+    );
+}
+
 async function genesisHash(
     h: MathPeerTestHarness,
     peer: Peer,
     forkId: ForkId
-): Promise<string> {
-    return h.execOnHost(
-        peer,
-        (sm, args) =>
-            String(
-                sm.storage.stateSnapshots.getGenesisSnapshotByForkId(
-                    args.forkId
-                )!.hash
-            ),
-        { forkId }
-    );
+): Promise<Hash> {
+    return (await h
+        .control(peer)
+        .query.getGenesisSnapshotHash(forkId)
+        .request())!;
 }

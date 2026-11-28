@@ -11,6 +11,8 @@ import {
     waitUntilAuditsSettled
 } from "@test/fixtures/DisputeAuditStaging";
 import {
+    commitmentOf,
+    committedDisputeLogs,
     killedDisputeLogs,
     stageSpamAfterOwnDispute
 } from "@test/fixtures/DisputeWindowWorkflowStaging";
@@ -241,19 +243,8 @@ describe("Unit: kill then dispute", function () {
         expect(replacement.input.requireExistingDisputeWindow).to.equal(true);
         // the kill landed in its own transaction, before the upload's
         const [killed] = await killedDisputeLogs(h);
-        const manager = h.channelManager;
-        const commits = [
-            ...(await manager.queryFilter(
-                manager.filters.DisputeCommitted(h.channelId)
-            )),
-            ...(await manager.queryFilter(
-                manager.filters.DisputeCommittedWithAuditingData(h.channelId)
-            ))
-        ];
-        const ownCommit = commits.find(
-            (log) =>
-                log.args.disputeConfirmation.signedDispute.encodedDispute ===
-                upload.encodedDispute
+        const ownCommit = (await committedDisputeLogs(h)).find(
+            (log) => log.commitment === commitmentOf(replacement)
         );
         expect(ownCommit, "the upload's commit log").to.not.equal(undefined);
         expect(killed.disputer).to.equal(spammer.address);
@@ -265,7 +256,7 @@ describe("Unit: kill then dispute", function () {
             ([blockNumber, logIndex]: number[]) =>
                 blockNumber < ownCommit!.blockNumber ||
                 (blockNumber === ownCommit!.blockNumber &&
-                    logIndex < ownCommit!.index)
+                    logIndex < ownCommit!.logIndex)
         );
         await h.assert.dispute.slashedOnChain(spammer.address);
         // the lone kill emptied the window, so the other peers may replace

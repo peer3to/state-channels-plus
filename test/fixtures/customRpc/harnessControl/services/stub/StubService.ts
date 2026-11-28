@@ -55,6 +55,7 @@ import { Mutex } from "@/utils/Mutex";
 import type { TimeoutManager } from "@/utils/TimeoutManager";
 import * as factory from "@test/factory";
 import { signBlockVariant } from "@test/fixtures/QueueAdmissionFixture";
+import { deferred } from "@test/utils/deferred";
 import type { StateChannelManagerInterface } from "@typechain-types";
 import type {
     DisputeAuditingDataStruct,
@@ -2793,15 +2794,11 @@ export class StubService extends ANetworkRpcService<
         const hold = this.createRpcHold("timeoutBuild");
         this.timeoutBuildHold = hold;
         this.timeoutStoreCalls = 0;
-        let signalEntered: () => void = () => undefined;
-        let signalStored: () => void = () => undefined;
+        const entered = deferred();
+        const stored = deferred();
         this.timeoutBuildSignals = {
-            entered: new Promise((resolve) => {
-                signalEntered = resolve;
-            }),
-            stored: new Promise((resolve) => {
-                signalStored = resolve;
-            })
+            entered: entered.promise,
+            stored: stored.promise
         };
         Reflect.set(
             contract,
@@ -2810,16 +2807,16 @@ export class StubService extends ANetworkRpcService<
                 const result = await original(...args);
                 if (hold.entered > 0) return result;
                 hold.entered += 1;
-                signalEntered();
+                entered.resolve();
                 await hold.gate;
                 return result;
             }
         );
         sm.storage.timeout.storeTimeout = (...args) => {
             this.timeoutStoreCalls += 1;
-            const stored = store(...args);
-            signalStored();
-            return stored;
+            const storedTimeout = store(...args);
+            stored.resolve();
+            return storedTimeout;
         };
         this.restoreTimeoutBuild = () => {
             hold.release();

@@ -1,15 +1,16 @@
 import StateSnapshot from "@/models/StateSnapshot";
-import { Codec, Type } from "@/utils";
 import {
     holdsEvidenceState,
     holdsState,
     stageAuditedHeadAboveView
 } from "@test/fixtures/DisputeAuditStaging";
 import {
+    encodePayload,
     latestHeight,
     proofHeights,
     servedPayload,
-    syncFromResponder
+    syncFromResponder,
+    syncFromServedPayload
 } from "@test/fixtures/MilestoneSyncStaging";
 import { assertStaleBaseKeepsLocalState } from "@test/fixtures/MonotonicSyncInstallStaging";
 import {
@@ -96,21 +97,15 @@ describe("Unit: SpectateService replay base", function () {
             )
         ).to.equal(true);
         const otherBytes = { ...payload, latestFinalizedEncodedState: "0x01" };
-        await h
-            .control(responder)
-            .stub.stubSpectatePayload(
-                Codec.encode(otherBytes, Type.SyncPayload) as string
-            )
-            .request();
 
-        const result = await syncFromResponder(
+        const result = await syncFromServedPayload(
             h,
             requester,
             responder,
+            encodePayload(otherBytes),
             staged.forkId,
             staged.headHeight
         );
-        await h.control(responder).stub.restoreSpectateStaleProof().request();
 
         expect(result).to.include({ synced: true, blacklisted: false });
         expect(result.rejections).to.deep.equal([]);

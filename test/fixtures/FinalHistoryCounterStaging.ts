@@ -2,10 +2,9 @@
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
 import Block from "@/models/Block";
 import StateSnapshot from "@/models/StateSnapshot";
-import { Codec, Type } from "@/utils";
-import { buildAndEncodeBlock } from "@test/factory";
 import { postAuditingData } from "@test/fixtures/ChallengeBoundaryStaging";
 import { blockConfirmationAt } from "@test/fixtures/DisputeAuditStaging";
+import { craftCoSignedBlock } from "@test/fixtures/DoubleSignStaging";
 import {
     constructJoinerBypassDispute,
     type JoinerBypassDispute,
@@ -29,29 +28,18 @@ export async function forgeBlockSignedBy(
         confirmerIndices: number[];
     }
 ): Promise<BlockConfirmationStruct> {
-    const author = h.getPeer(options.authorIndex);
     const previous = Block.fromBlockConfirmation(
         await blockConfirmationAt(h, 0, options.height - 1)
     );
-    const encoded = await buildAndEncodeBlock(author.signer, {
-        header: {
-            channelId: h.channelId,
-            forkId: h.activeForkId!,
-            transactionCnt: options.height,
-            participant: author.address
-        },
+    const forged = await craftCoSignedBlock(h, {
+        forkId: h.activeForkId!,
+        height: options.height,
+        author: h.getPeer(options.authorIndex).address,
+        coSigners: options.confirmerIndices.map(
+            (index) => h.getPeer(index).address
+        ),
         previousBlockHash: previous.hash
     });
-    const forged = Block.fromBlockConfirmation(
-        Codec.decode(encoded, Type.BlockConfirmation)
-    );
-    forged.expandSignatures(
-        await Promise.all(
-            options.confirmerIndices.map((index) =>
-                forged.sign(h.getPeer(index).signer)
-            )
-        )
-    );
     return forged.blockConfirmationStruct;
 }
 

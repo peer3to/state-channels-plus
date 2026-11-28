@@ -9,8 +9,10 @@ import { resignedCopy } from "@test/fixtures/DoubleSignStaging";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import {
     chainSnapshot,
+    encodePayload,
     proofHeights,
-    servedPayload
+    servedPayload,
+    syncFromServedPayload
 } from "@test/fixtures/MilestoneSyncStaging";
 import {
     forgeSideChainFinalProof,
@@ -719,14 +721,13 @@ export async function servingConflictAt(
     height: number,
     coSignerIndices: number[] = []
 ): Promise<SyncPayload> {
-    const forkId = String(anchor.forkID);
-    const run: ServedBlock[] = [];
-    for (let at = anchor.blockHeight; at < height; at++)
-        run.push(await servedBlock(h, forkId, at));
-    const stored = await servedBlock(h, forkId, height);
+    const { forkId, run, stored, authorIndex } = await servedRunTo(
+        h,
+        anchor,
+        height
+    );
     const conflicting = await craftProofBlock(h, {
-        authorIndex: h.peers.find((peer) => peer.address === stored.author)!
-            .index,
+        authorIndex,
         forkId,
         height,
         stateSnapshotHash: randomHash(),
@@ -751,6 +752,26 @@ export async function servingConflictAt(
         [anchor.toStruct()],
         payload.latestFinalizedEncodedState
     );
+}
+
+/**
+ * The served blocks of `anchor`'s fork from the anchor block through
+ * `height` - 1, the served block at `height` and the index of its author.
+ */
+async function servedRunTo(
+    h: MathPeerTestHarness,
+    anchor: StateSnapshot,
+    height: number
+) {
+    const forkId = String(anchor.forkID);
+    const run: ServedBlock[] = [];
+    for (let at = anchor.blockHeight; at < height; at++)
+        run.push(await servedBlock(h, forkId, at));
+    const stored = await servedBlock(h, forkId, height);
+    const authorIndex = h.peers.find(
+        (peer) => peer.address === stored.author
+    )!.index;
+    return { forkId, run, stored, authorIndex };
 }
 
 /** The distinct authors of `first` and `second`, then the remaining participant. */
@@ -1090,11 +1111,11 @@ export async function servingSignedConflictAt(
     height: number,
     inboundHead?: InboundHead
 ): Promise<{ payload: SyncPayload; finalSnapshot: StateSnapshot }> {
-    const forkId = String(anchor.forkID);
-    const run: ServedBlock[] = [];
-    for (let at = anchor.blockHeight; at < height; at++)
-        run.push(await servedBlock(h, forkId, at));
-    const stored = await servedBlock(h, forkId, height);
+    const { forkId, run, stored, authorIndex } = await servedRunTo(
+        h,
+        anchor,
+        height
+    );
     const finalSnapshot = StateSnapshot.from({
         ...stored.snapshot,
         snapshotData: inboundHead
@@ -1112,9 +1133,6 @@ export async function servingSignedConflictAt(
             : stored.snapshot.snapshotData,
         timestamp: BigInt(stored.snapshot.timestamp) + 1n
     });
-    const authorIndex = h.peers.find(
-        (peer) => peer.address === stored.author
-    )!.index;
     const crafted = await craftProofBlock(h, {
         authorIndex,
         forkId,
@@ -1488,6 +1506,68 @@ export async function stageOwnHistoryBehindServedInbound(
     return { ...staged, requester, localFinalized, served };
 }
 
+/**
+ * {@link stageOwnHistoryBehindServedInbound}, then the requester syncs from
+ * the responder serving that proof: the request fails and blames nobody,
+ * nothing is installed, the proof is kept as sync evidence, no dispute is
+ * opened, and on its next turn the requester authors no block on the fork.
+ */
+export async function assertOwnHistoryBehindServedInboundRefused(
+    h: MathPeerTestHarness,
+    options: { belowOwnFinalPoint?: boolean } = {}
+): Promise<void> {
+    const staged = await stageOwnHistoryBehindServedInbound(h, options);
+    const { requester, responder, forkId, latestHeight } = staged;
+
+    const sync = await syncFromServedPayload(
+        h,
+        requester,
+        responder,
+        encodePayload(staged.served.payload),
+        forkId,
+        latestHeight
+    );
+
+    expect(sync).to.deep.equal({
+        synced: false,
+        rejections: [],
+        blacklisted: false,
+        latestHeight
+    });
+    expect((await localFinalizedView(h, requester.index))!.hash).to.equal(
+        staged.localFinalized.hash
+    );
+    expect(
+        (await syncEvidenceView(h, requester, staged.served.finalSnapshot))
+            ?.finalizedHash
+    ).to.equal(String(staged.served.finalSnapshot.hash));
+    expect(
+        await h.control(requester).query.didIDispute(forkId).request()
+    ).to.equal(false);
+    expect(
+        await h
+            .control(requester)
+            .query.isConnectedTo(responder.address)
+            .request()
+    ).to.equal(true);
+
+    // the next block is the participant's own
+    expect((await h.query.getNextPeerToWrite()).index).to.equal(
+        requester.index
+    );
+    await requester.p2pInstance.p2pContractInstance.add(1);
+    expect(
+        await Promise.all(
+            [0, 1, 2].map((index) =>
+                h
+                    .control(h.getPeer(index))
+                    .query.getLatestBlockHeight(forkId)
+                    .request()
+            )
+        )
+    ).to.deep.equal([latestHeight, latestHeight, latestHeight]);
+}
+
 /** {@link stageOwnHistoryBehindServedInbound}, then peer 2 applies the served proof. */
 export async function stageSigningStoppedBySync(h: MathPeerTestHarness) {
     const staged = await stageOwnHistoryBehindServedInbound(h);
@@ -1762,4 +1842,24 @@ export function lastServedBlock(payload: SyncPayload): Block {
     return Block.fromBlockConfirmation(
         payload.stateProof.milestones.at(-1)!.blockConfirmations.at(-1)!
     );
+}
+
+/**
+ * The block hashes of a double-sign proof `peer` stores for its block at
+ * `height` of `forkId` and the last block `payload` serves at that height.
+ */
+export async function storedAndServedBlockHashes(
+    h: MathPeerTestHarness,
+    peer: Peer,
+    forkId: string,
+    height: number,
+    payload: SyncPayload
+): Promise<string[]> {
+    return [
+        (await h
+            .control(peer)
+            .query.getBlockByHeight(forkId, height)
+            .request())!.hash,
+        String(lastServedBlock(payload).hash)
+    ];
 }

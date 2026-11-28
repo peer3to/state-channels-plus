@@ -8,7 +8,10 @@ import {
     waitForMirroredDispute
 } from "@test/fixtures/PruningStaging";
 import { disputeOnHost } from "@test/fixtures/ReplayGasLimitStaging";
-import { storedProofView } from "@test/fixtures/StoredProofStaging";
+import {
+    reRootStoredProofAt,
+    storedProofView
+} from "@test/fixtures/StoredProofStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { expect } from "chai";
 
@@ -131,17 +134,7 @@ describe("Unit: AgreementManager history pruning", function () {
             .stub.setHistoryPruning(true)
             .request();
 
-        await h.execOnHost(
-            h.getPeer(PRUNED),
-            async (sm, args) => {
-                const snapshot =
-                    sm.storage.stateSnapshots.getStateSnapshotByHash(
-                        args.anchor
-                    )!;
-                await sm.agreementManager.reRootStoredProof(snapshot);
-            },
-            { anchor }
-        );
+        await reRootStoredProofAt(h, PRUNED, anchor);
         const after = (await storedProofView(h, PRUNED, forkId))!;
         const held = await heldHistoryAt(h, PRUNED, REFERENCE, forkId);
 
@@ -178,17 +171,7 @@ describe("Unit: AgreementManager history pruning", function () {
             .stub.setHistoryPruning(true)
             .request();
 
-        await h.execOnHost(
-            h.getPeer(PRUNED),
-            async (sm, args) => {
-                const snapshot =
-                    sm.storage.stateSnapshots.getStateSnapshotByHash(
-                        args.anchor
-                    )!;
-                await sm.agreementManager.reRootStoredProof(snapshot);
-            },
-            { anchor }
-        );
+        await reRootStoredProofAt(h, PRUNED, anchor);
         const held = await heldHistoryAt(h, PRUNED, REFERENCE, forkId);
 
         expect(

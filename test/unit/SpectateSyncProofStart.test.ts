@@ -24,6 +24,7 @@ import {
     withHeldFreshRequester,
     holdCanonicalProofWalk,
     lastServedBlock,
+    storedAndServedBlockHashes,
     applyOnFreshRequester,
     applyPayloads,
     craftProofBlock,
@@ -471,13 +472,13 @@ describe("Unit: SpectateService sync proof verification order", function () {
                 isStateHeld: true
             });
             const [peer0, peer1] = [h.getPeer(0), h.getPeer(1)];
-            const pair = [
-                (await h
-                    .control(requester)
-                    .query.getBlockByHeight(forkId, localFinalized!.height)
-                    .request())!.hash,
-                String(lastServedBlock(conflicting.payload).hash)
-            ];
+            const pair = await storedAndServedBlockHashes(
+                h,
+                requester,
+                forkId,
+                localFinalized!.height,
+                conflicting.payload
+            );
             expect(
                 await doubleSignProofHashes(h, requester, [
                     peer0.address,
@@ -550,13 +551,13 @@ describe("Unit: SpectateService sync proof verification order", function () {
             const h = TestSession.getHarness();
             const staged = await stageSigningStoppedBySync(h);
             const { requester, forkId, localFinalized } = staged;
-            const pair = [
-                (await h
-                    .control(requester)
-                    .query.getBlockByHeight(forkId, localFinalized.height)
-                    .request())!.hash,
-                String(lastServedBlock(staged.served.payload).hash)
-            ];
+            const pair = await storedAndServedBlockHashes(
+                h,
+                requester,
+                forkId,
+                localFinalized.height,
+                staged.served.payload
+            );
 
             expect(
                 await doubleSignProofHashes(h, requester, [
@@ -645,13 +646,13 @@ describe("Unit: SpectateService sync proof verification order", function () {
             expect(
                 await syncEvidenceView(h, requester, conflicting.finalSnapshot)
             ).to.equal(null);
-            const pair = [
-                (await h
-                    .control(requester)
-                    .query.getBlockByHeight(forkId, localFinalized!.height)
-                    .request())!.hash,
-                String(lastServedBlock(conflicting.payload).hash)
-            ];
+            const pair = await storedAndServedBlockHashes(
+                h,
+                requester,
+                forkId,
+                localFinalized!.height,
+                conflicting.payload
+            );
             expect(
                 await doubleSignProofHashes(h, requester, [
                     h.getPeer(0).address,

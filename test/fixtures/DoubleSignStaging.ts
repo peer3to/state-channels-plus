@@ -9,7 +9,7 @@ import { expect } from "chai";
 type Peer = ReturnType<MathPeerTestHarness["getPeer"]>;
 
 /** The harness peer with `address`. */
-function peerOf(h: MathPeerTestHarness, address: string): Peer {
+function peerOf(h: MathPeerTestHarness, address: Address): Peer {
     const peer = h.peers.find((candidate) => candidate.address === address);
     if (!peer) throw new Error(`No harness peer is ${address}`);
     return peer;
@@ -19,7 +19,7 @@ function peerOf(h: MathPeerTestHarness, address: string): Peer {
 async function coSign(
     h: MathPeerTestHarness,
     block: Block,
-    coSigners: string[]
+    coSigners: Address[]
 ): Promise<Block> {
     return block.expandSignatures(
         await Promise.all(
@@ -38,8 +38,8 @@ export async function craftCoSignedBlock(
     options: {
         forkId: ForkId;
         height: number;
-        author: string;
-        coSigners: string[];
+        author: Address;
+        coSigners: Address[];
         previousBlockHash?: Hash;
     }
 ): Promise<Block> {
