@@ -28,7 +28,10 @@ import { getHeapStatistics, setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { parentPort, workerData } from "node:worker_threads";
 import type { AcceptedBlock } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/APushedPartition";
-import { LIGHT_CLIENT_METHODS } from "@/evm/p2pRuntime/rpcNodes/lightClient/lightClientWire";
+import {
+    LIGHT_CLIENT_METHODS,
+    type LightClientStorageBlock
+} from "@/evm/p2pRuntime/rpcNodes/lightClient/lightClientWire";
 import { PEER3_CHAIN_CONSTANTS } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/FrontierChainConstants";
 import FrontierPushedPartition from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/FrontierPushedPartition";
 import { contractStorageKey } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/frontierStateKeys";
@@ -223,7 +226,7 @@ function pushSample(
         bytes: frameBytes,
         contractValues: contractValueCount(
             // the raw push message is untyped; `accept` parsed its values
-            (result as { values: { key: string }[] }).values,
+            (result as LightClientStorageBlock).values,
             peer.storagePrefix
         ),
         newNodes: accepted.newNodes,
