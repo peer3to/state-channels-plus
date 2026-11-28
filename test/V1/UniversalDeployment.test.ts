@@ -1,6 +1,6 @@
+import OversizedFacetUnionArtifact from "../../artifacts/contracts/test/OversizedFacetUnion.sol/OversizedFacetUnion.json";
 import MathConsumerFacetArtifact from "../../artifacts/contracts/V1/examples/MathStateMachine/MathConsumerFacet.sol/MathConsumerFacet.json";
 import MathStateMachineArtifact from "../../artifacts/contracts/V1/examples/MathStateMachine/MathStateMachine.sol/MathStateMachine.json";
-import LocalDiamondArtifact from "../../artifacts/contracts/V1/StateChannelDiamondProxy/LocalDiamond.sol/LocalDiamond.json";
 import { DEFAULT_MAX_CHANNEL_PARTICIPANTS } from "../../scripts/V1/deploy";
 import {
     deploy,
@@ -69,27 +69,18 @@ describe("Universal Deployment", () => {
             expect(deployedAddress.toString()).to.match(/^0x[a-fA-F0-9]{40}$/);
         });
 
-        it("rejects the real oversized LocalDiamond before submitting a production deployment", async () => {
+        it("rejects a real oversized artifact before submitting a production deployment", async () => {
             const nonceBefore = await deployer.getNonce();
             let failure: unknown;
             try {
-                await deployArtifact(LocalDiamondArtifact, deployer, {
-                    args: [
-                        ...Array.from({ length: 9 }, () => deployer.address),
-                        0,
-                        0,
-                        0,
-                        0,
-                        0
-                    ]
-                });
+                await deployArtifact(OversizedFacetUnionArtifact, deployer);
             } catch (error) {
                 failure = error;
             }
 
             expect(failure).to.be.instanceOf(ContractSizeLimitError);
             const sizeError = failure as ContractSizeLimitError;
-            expect(sizeError.contractName).to.equal("LocalDiamond");
+            expect(sizeError.contractName).to.equal("OversizedFacetUnion");
             expect(sizeError.measuredBytes).to.be.greaterThan(
                 sizeError.limitBytes
             );
@@ -100,7 +91,7 @@ describe("Universal Deployment", () => {
             expect(await deployer.getNonce()).to.equal(nonceBefore);
         });
 
-        it("deploys the oversized LocalDiamond through the exempt local path", async () => {
+        it("deploys LocalDiamond through the exempt local path", async () => {
             const { address: diamondAddress } = await deployLocalDiamond(
                 deployMathStateMachineLocally,
                 localSigner,

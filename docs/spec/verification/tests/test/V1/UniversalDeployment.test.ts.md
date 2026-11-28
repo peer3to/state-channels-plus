@@ -5,10 +5,10 @@ Test file: [test/V1/UniversalDeployment.test.ts](../../../../../../test/V1/Unive
 ## Overview
 
 A Hardhat suite for the two deployment paths in `scripts/V1/deploy`. The production
-`deployArtifact` case passes the real oversized `LocalDiamond` artifact and complete constructor
-arguments, then requires the package-root `ContractSizeLimitError` before the deployer nonce changes. The
-explicit local path deploys that same contract on the local unlimited-size network and reads a
-routed view. The remaining Local Diamond case
+`deployArtifact` case passes the real `OversizedFacetUnion` test artifact (two production facets in
+one contract, runtime above the EIP-170 limit), then requires the package-root `ContractSizeLimitError`
+before the deployer nonce changes. The explicit local path deploys `LocalDiamond` on the local
+unlimited-size network and reads a routed view. The remaining Local Diamond case
 drives `deployLocalDiamond` through a `LocalContractExecutorSigner` (the client-local EVM
 executor), binds the result with
 [`connectLocalDiamond`](../../../../implementation/source/src/utils/localDiamond.ts.md) — the
@@ -23,8 +23,8 @@ that `open` against a non-contract consumer facet address reverts. Channel proto
 ## Tests
 
 - `deploys a local state machine directly with the signer`: none
-- `rejects the real oversized LocalDiamond before submitting a production deployment`: REQ-CONTRACT-SIZE-1-881Q6E.T1.P9
-- `deploys the oversized LocalDiamond through the exempt local path`: REQ-CONTRACT-SIZE-1-881Q6E.T1.P10
+- `rejects a real oversized artifact before submitting a production deployment`: REQ-CONTRACT-SIZE-1-881Q6E.T1.P9
+- `deploys LocalDiamond through the exempt local path`: REQ-CONTRACT-SIZE-1-881Q6E.T1.P10
 - `deploys with consumer facet`: none
 - `deploys with a custom dispute execution gas limit`: none
 - `parses proxy and facet custom errors through the returned binding`: UNIT-TEST-MANAGER-BINDING-1-WB503Z.P7, REQ-CONTRACT-ARCH-1-9W5390.T1.P7
