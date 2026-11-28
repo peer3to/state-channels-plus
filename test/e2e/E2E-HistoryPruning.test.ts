@@ -80,7 +80,7 @@ describe("E2E: history pruning", function () {
         const { newForkId, honestPeerIndices } =
             await h.scenario.disputeWithReduction({ maliciousPeerIndex });
         await h.assert.snapshot.localSnapshotsChangedWait({
-            expectedForkId: newForkId as string
+            expectedForkId: newForkId
         });
 
         for (const peerIndex of honestPeerIndices) {
@@ -227,10 +227,9 @@ describe("E2E: history pruning", function () {
             h.event.protocolEventTimeoutMs()
         );
 
-        expect(
-            String(own.input.disputer),
-            "the auditor's own dispute"
-        ).to.equal(silenced.address);
+        expect(own.input.disputer, "the auditor's own dispute").to.equal(
+            silenced.address
+        );
         expect(lastMilestoneFirstBlock(own).height).to.equal(height);
         expect(latestProofBlock(own).height).to.equal(height + 1);
         expect(

@@ -1,7 +1,7 @@
 // @spec-test-coverage-ignore: sync proof verification, persistence and reconstruction staging exercised by explicit SpectateSyncProofStart and SyncReconstruction declarations
 import { Block, StateSnapshot } from "@/models";
 import { Status, type SyncPayload } from "@/types";
-import type { Address, Hash } from "@/types/types";
+import type { Address, BlockHeight, Hash } from "@/types/types";
 import { Codec, Type } from "@/utils";
 import { buildAndEncodeBlock, hash as randomHash } from "@test/factory";
 import { LOCAL_WALK } from "@test/fixtures/customRpc/harnessControl/services/mirror/MirrorService";
@@ -1687,7 +1687,7 @@ export async function stageRelinkedHistoryOverMissedTopUp(
         .control(responder)
         .query.getLatestBlockHeight(forkId)
         .request())!;
-    const copies = new Map<number, Block>();
+    const copies = new Map<BlockHeight, Block>();
     let previousHash = (await servedBlock(h, forkId, 0)).hash;
     for (let height = 1; height <= head; height++) {
         const copy = await resignedCopy(
@@ -1696,7 +1696,7 @@ export async function stageRelinkedHistoryOverMissedTopUp(
                 (await servedBlock(h, forkId, height)).confirmation
             ),
             {
-                previousBlockHash: previousHash as Hash,
+                previousBlockHash: previousHash,
                 timestampOffset: height === 1 ? 1n : 0n
             }
         );

@@ -28,7 +28,7 @@ async function signedBlock(
     );
 }
 
-const addressOf = (wallet: ethers.HDNodeWallet) => wallet.address as Address;
+const addressOf = (wallet: ethers.HDNodeWallet): Address => wallet.address;
 
 describe("Unit: findDoubleSigners", function () {
     it("two different blocks at one height → exactly the signers of both, author or co-signer; a signer of one block only is not one", async function () {

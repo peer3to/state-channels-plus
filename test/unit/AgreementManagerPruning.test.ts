@@ -212,7 +212,7 @@ describe("Unit: AgreementManager history pruning", function () {
         const { newForkId, honestPeerIndices } =
             await h.scenario.disputeWithReduction({ maliciousPeerIndex });
         await h.assert.snapshot.localSnapshotsChangedWait({
-            expectedForkId: newForkId as string
+            expectedForkId: newForkId
         });
 
         for (const peerIndex of honestPeerIndices) {

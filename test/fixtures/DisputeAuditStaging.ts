@@ -72,7 +72,7 @@ export async function makeProofUnjudgeable(
     );
     await h
         .control(h.getPeer(auditorIndex))
-        .stub.deleteStoredSnapshot(first.stateSnapshotHash as Hash)
+        .stub.deleteStoredSnapshot(first.stateSnapshotHash)
         .request();
 }
 
@@ -400,7 +400,7 @@ export async function holdsEvidenceState(
     return (
         (await h
             .control(h.getPeer(peerIndex))
-            .query.getEvidenceState(snapshot.stateMachineStateHash as Hash)
+            .query.getEvidenceState(snapshot.stateMachineStateHash)
             .request()) !== null
     );
 }

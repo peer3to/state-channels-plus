@@ -178,11 +178,11 @@ export async function heldHistoryAt(
                     undefined,
                 snapshot:
                     sm.storage.stateSnapshots.getStateSnapshotByHash(
-                        snapshotHash as Hash
+                        snapshotHash
                     ) !== undefined,
                 state:
                     sm.storage.stateMachineStates.getStateMachineState(
-                        stateHash as Hash
+                        stateHash
                     ) !== undefined
             }));
         },

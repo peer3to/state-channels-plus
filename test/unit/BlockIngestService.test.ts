@@ -490,7 +490,7 @@ describe("Unit: BlockIngestService", function () {
             const query = h.control(observer).query;
             await h.event.waitForBlockConfirmationProcessed({
                 peerIndex: observer.index,
-                blockHash: authored.hash as Hash
+                blockHash: authored.hash
             });
             expect(
                 await query.isBlacklisted(leader.address).request()
@@ -552,7 +552,7 @@ describe("Unit: BlockIngestService", function () {
 
             await h.event.waitForBlockConfirmationProcessed({
                 peerIndex: observer.index,
-                blockHash: authored.hash as Hash
+                blockHash: authored.hash
             });
             expect(
                 await query.isBlacklisted(leader.address).request()

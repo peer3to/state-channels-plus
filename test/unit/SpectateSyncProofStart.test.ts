@@ -493,11 +493,10 @@ describe("Unit: SpectateService sync proof verification order", function () {
                 peersIndices: [requester.index],
                 expectedCount: 1
             });
-            const slashed = (
+            const slashed =
                 await h.channelManager.getOnChainSlashedParticipants(
                     h.channelId
-                )
-            ).map(String);
+                );
             expect(slashed).to.include.members([peer0.address, peer1.address]);
             expect(slashed).to.not.include(requester.address);
             expect(await readSigningOn(h, requester, forkId)).to.deep.equal({
@@ -690,7 +689,6 @@ describe("Unit: SpectateService sync proof verification order", function () {
                 [coSigner]
             );
             const doubleSigners = [stored.author, h.getPeer(coSigner).address]
-                .map(String)
                 .filter((address) => address !== requester.address)
                 .sort();
 

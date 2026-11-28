@@ -44,6 +44,7 @@ export function servedBlockEvidence(
     height: number
 ): { hash: string; signers: string[] } | null {
     let hash: string | null = null;
+    // the signer addresses of the block's copies
     const signers = new Set<string>();
     for (const milestone of payload.stateProof.milestones)
         for (const confirmation of milestone.blockConfirmations) {

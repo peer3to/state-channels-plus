@@ -682,9 +682,9 @@ describe("E2E: Block Fraud Proofs", function () {
             peersIndices: [honest.index],
             expectedCount: 1
         });
-        const slashed = (
-            await h.channelManager.getOnChainSlashedParticipants(h.channelId)
-        ).map(String);
+        const slashed = await h.channelManager.getOnChainSlashedParticipants(
+            h.channelId
+        );
         expect(slashed).to.include.members([
             conflict.author,
             conflict.coSigner

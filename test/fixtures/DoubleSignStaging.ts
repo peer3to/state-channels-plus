@@ -114,7 +114,7 @@ export async function doubleSignProofHashes(
     const proofs: Record<string, string[][]> = {};
     for (const address of addresses)
         proofs[address] = await query
-            .getDoubleSignProofBlockHashes(address as Address)
+            .getDoubleSignProofBlockHashes(address)
             .request();
     return proofs;
 }
@@ -141,9 +141,10 @@ export async function craftCoSignedConflict(
     const stored = (await query
         .getBlockByHeight(options.forkId, options.height)
         .request())!;
-    const storedSigners = [stored.author, ...stored.confirmationSignerAddresses]
-        .map(String)
-        .sort();
+    const storedSigners = [
+        stored.author,
+        ...stored.confirmationSignerAddresses
+    ].sort();
     const others = storedSigners.filter(
         (signer) => signer !== observer.address
     );
@@ -161,7 +162,7 @@ export async function craftCoSignedConflict(
         coSigners: options.withOwnSignature
             ? [coSigner, observer.address]
             : [coSigner],
-        previousBlockHash: previous as Hash | undefined
+        previousBlockHash: previous
     });
     return {
         encoded: Codec.encode(
@@ -185,9 +186,9 @@ export async function expectSlashedAtLeast(
     h: MathPeerTestHarness,
     expected: string[]
 ): Promise<void> {
-    const slashed = (
-        await h.channelManager.getOnChainSlashedParticipants(h.channelId)
-    ).map(String);
+    const slashed = await h.channelManager.getOnChainSlashedParticipants(
+        h.channelId
+    );
     expect(slashed).to.include.members(expected);
     expect(h.peers.map((peer) => peer.address)).to.include.members(slashed);
 }
