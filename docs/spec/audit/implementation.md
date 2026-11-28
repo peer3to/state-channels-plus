@@ -195,7 +195,11 @@ the exceptions: `MembershipService.isSignerInThresholdSet` asks the chain alone 
 `ValidationService.isDisputedFork` reads the chain through `replicatedStateSource` once the node's
 own dispute record does not answer. A failed read of that gate no longer loses queued blocks:
 `BlockQueueManager.tryExecuteFromQueue` puts the dequeued entries back through `restoreQueuedEntry`,
-and `queueTimeout` puts its entry back and runs again after `TIMEOUT_RECHECK_DELAY_MS`.
+and `queueTimeout` puts its entry back and runs again after `TIMEOUT_RECHECK_DELAY_MS`. Revised 2026-11-28
+for the second reads of the gate: `executeQueuedEntry` puts its entry back through `restoreQueuedEntry`
+when `onBlockConfirmation` throws (the validation's gate read; any throw of that call takes this path, not
+only a gate read), and `queueTimeout` puts its entry back and runs again after the same delay when its
+`isKnownStaleFork` read fails, as it does for its first read.
 
 Revised 2026-11-27, step 2 of replacing the event-built mirror with chain reads ([`REQ-MIRROR-6-0WSB4V` (Replicated channel state is read from the chain, proven when the light client…)](../specification/enforcement/local-mirror.md#req-mirror-6-0wsb4v)). `provenChainReads.ts`, `preferLocal`, `DisputeValidationService.localFirst` and `ProofTier.LocalDiamond` are deleted, and the sites above read the chain directly whether or not it is proven: `DisputeBuilder` (slashes, the auditing-data omission), `AgreementManager` (the construction start and the chain anchor share `readAnchor`), `ValidationService` (`isDisputedFork`, `isForkDisputedOnChain`), `DisputeValidationService` (header mismatch, slashes, the calldata-posted proof, the omission, the latest state, the balance invariant, the inbound hash, the window time), `ChannelJoinService` (window time), `SpectateService` (the snapshot), `MembershipService` (`isSignerPendingOnChain`, `isSignerInThresholdSet`) and `ParticipantTimeoutService` (`readReplicated` is now `readChain`, its failure path unchanged). `MultiRpcProvider.answersFromProvenState` and its light client override have no caller in `src` any more; only the provider tests read them. Still on the mirror, for later steps: the event ordering check in `EventHandler`, slash recovery in `EventSyncService`, the `LeaveChannelService` probe, `isSignerPendingInMirror`, the window commitments of the event hooks, local reduction, `hasInvalidTimestamp`, the trusted-start walks of `AgreementManager` on the local diamond, and every mirror write.
 

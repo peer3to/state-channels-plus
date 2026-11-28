@@ -31,8 +31,7 @@ export const MIRROR_READS = [
     "verifyMilestones",
     "verifyMilestonesFromTrustedStart",
     "reduce"
-] as const satisfies readonly (keyof LocalDiamondContract &
-    keyof StateChannelManagerInterface)[];
+] as const satisfies readonly (keyof StateChannelManagerInterface)[];
 export type MirrorRead = (typeof MIRROR_READS)[number];
 
 /**

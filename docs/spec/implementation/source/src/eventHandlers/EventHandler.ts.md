@@ -52,5 +52,5 @@ Dispute-event branches
 - [x] `UNIT-TEST-EVENT-HANDLER-1-RZ2C7W.P33` — a snapshot event whose snapshot the chain still holds at its head is published to membership
 - [x] `UNIT-TEST-EVENT-HANDLER-1-RZ2C7W.P34` — a snapshot event announced after a newer snapshot landed is not published to membership
 - [x] `UNIT-TEST-EVENT-HANDLER-1-RZ2C7W.P35` — an older snapshot event handled after a newer one is not published to membership
-- [ ] `UNIT-TEST-EVENT-HANDLER-1-RZ2C7W.P36` — a closing snapshot (no participants) is published without a read of the chain's snapshot
-- [ ] `UNIT-TEST-EVENT-HANDLER-1-RZ2C7W.P37` — a snapshot event of a block the read node has not reached waits for the node, then compares the chain's snapshot at the head
+- [x] `UNIT-TEST-EVENT-HANDLER-1-RZ2C7W.P36` — a closing snapshot (no participants) is published without a read of the chain's snapshot
+- [x] `UNIT-TEST-EVENT-HANDLER-1-RZ2C7W.P37` — a snapshot event of a block the read node has not reached waits for the node, then compares the chain's snapshot at the head

@@ -5,6 +5,7 @@ import type { SyncOutcome } from "@/rpc/network/services/spectate/SpectateServic
 import type { SyncPayload } from "@/types";
 import type { ForkId, Hash } from "@/types/types";
 import { Codec, hash, Type } from "@/utils";
+import { errorMessage } from "@/utils/errorMessage";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import { servedSyncPayload } from "@test/fixtures/SpectateResponseFixture";
 import { MathTestSession } from "@test/harness";
@@ -184,6 +185,8 @@ async function stageAndApplyDisputeWindowInboundSync(
         reduction: "local" | "chainBeforeSync" | "chainAfterFinalityRead";
         requesterInboundHold: "chainEvent" | "storageWrite" | "droppedLog";
         mutate: (payload: SyncPayload) => void;
+        /** the requester's node answers its reduction call with an internal error; the sync's error is reported, not thrown */
+        nodeInternalErrorOnReduction?: boolean;
     }
 ) {
     let inboundHold: {
@@ -351,14 +354,28 @@ async function stageAndApplyDisputeWindowInboundSync(
         );
     const encodedPayload = Codec.encode(payload, Type.SyncPayload) as string;
     await requesterStub.recordSyncRejections().request();
-    let outcome: SyncOutcome;
+    let outcome: SyncOutcome | undefined;
+    let syncError: string | undefined;
+    // an apply that ends in an error is reported when the option expects it
+    const settleApply = async (pending: Promise<SyncOutcome>) => {
+        try {
+            return await pending;
+        } catch (error) {
+            if (!options.nodeInternalErrorOnReduction) throw error;
+            syncError = errorMessage(error);
+            return undefined;
+        }
+    };
     let rejections: string[];
+    let reductionCallsFailed = 0;
+    if (options.nodeInternalErrorOnReduction)
+        await requesterStub.stubNodeInternalErrorOnReductionCalls().request();
     try {
         if (
             options.reduction === "local" ||
             options.reduction === "chainBeforeSync"
         )
-            outcome = await applyPayload(encodedPayload);
+            outcome = await settleApply(applyPayload(encodedPayload));
         else {
             await requesterStub.holdSyncWindowFetch().request();
             const pending = applyPayload(encodedPayload);
@@ -377,14 +394,22 @@ async function stageAndApplyDisputeWindowInboundSync(
                 ).to.equal(true);
             } finally {
                 await requesterStub.releaseSyncWindowFetch().request();
-                outcome = await pending;
+                outcome = await settleApply(pending);
             }
         }
         rejections = await requesterStub
             .restoreRecordedSyncRejections()
             .request();
+        if (options.nodeInternalErrorOnReduction)
+            reductionCallsFailed = (
+                await requesterStub.getReductionCallObservation().request()
+            ).failed;
     } finally {
         await requesterStub.restoreRecordedSyncRejections().request();
+        if (options.nodeInternalErrorOnReduction)
+            await requesterStub
+                .restoreNodeInternalErrorOnReductionCalls()
+                .request();
     }
     // premise: the chain has not adopted the reduced fork
     expect(
@@ -421,8 +446,10 @@ async function stageAndApplyDisputeWindowInboundSync(
     );
 
     return {
-        accepted: outcome.synced,
-        unsettledForkId: outcome.unsettledForkId,
+        accepted: outcome?.synced,
+        unsettledForkId: outcome?.unsettledForkId,
+        syncError,
+        reductionCallsFailed,
         rejections,
         responderBlacklisted: await requesterControl.query
             .isBlacklisted(responder.address)
@@ -487,6 +514,7 @@ export async function applyDisputeWindowInboundSyncPayload(
     options: {
         reduction: "local" | "chainBeforeSync" | "chainAfterFinalityRead";
         mutate: (payload: SyncPayload) => void;
+        nodeInternalErrorOnReduction?: boolean;
     }
 ) {
     const { releaseHolds, ...result } =

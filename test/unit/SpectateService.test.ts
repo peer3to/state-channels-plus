@@ -1012,6 +1012,23 @@ describe("Unit: SpectateService", function () {
             expect(r.responderBlacklisted).to.equal(true);
         });
 
+        it("the chain reduces the served window between the finality read and the window fetch, then the requester's node fails the reduction call internally → the sync throws, no verdict, responder not blacklisted", async function () {
+            const r = await applyDisputeWindowInboundSyncPayload(
+                TestSession.getHarness(),
+                {
+                    reduction: "chainAfterFinalityRead",
+                    mutate: () => undefined,
+                    nodeInternalErrorOnReduction: true
+                }
+            );
+            // premise: the node's internal error reached the reduction call
+            expect(r.reductionCallsFailed).to.be.greaterThan(0);
+            expect(r.syncError).to.be.a("string");
+            expect(r.accepted).to.equal(undefined);
+            expect(r.rejections).to.deep.equal([]);
+            expect(r.responderBlacklisted).to.equal(false);
+        });
+
         it("the chain reduces the window after the sync read it but before the sync waits → the wait ends on its chain read, the same peer is asked again and the sync succeeds", async function () {
             const h = TestSession.getHarness();
             await h.scenario.preDisputeSetup();

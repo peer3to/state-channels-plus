@@ -1123,6 +1123,52 @@ describe("Unit: ValidationService", function () {
             expect(cached!.onChainTimestamp).to.equal(parentPostTimestamp);
         });
 
+        it("the previous block's commitment read and the chain's timestamp check run at the same block", async function () {
+            const h = TestSession.getHarness();
+            const staged = await h.scenario.previousBlockUnsignedByNextWriter({
+                timeConfig: RECOVERY_TIME_CONFIG
+            });
+            const { observer, author, previous, forkId, parentPostTimestamp } =
+                staged;
+            const encoded = await factory.buildAndEncodeBlock(author.signer, {
+                header: {
+                    channelId: h.channelId,
+                    forkId,
+                    transactionCnt: previous.height + 1,
+                    timestamp: parentPostTimestamp
+                },
+                previousBlockHash: previous.hash
+            });
+            const stub = h.control(observer).stub;
+            await stub
+                .stubRecordChainCallBlocks([
+                    "getBlockCallDataCommitment",
+                    "hasInvalidTimestamp"
+                ])
+                .request();
+            let calls: [string, unknown][];
+            try {
+                await h
+                    .control(observer)
+                    .validation.runBlockValidation(encoded)
+                    .request();
+                calls = await stub.getChainCallBlocks().request();
+            } finally {
+                await stub.restoreChainCallBlocks().request();
+            }
+            const commitmentBlocks = calls
+                .filter(([name]) => name === "getBlockCallDataCommitment")
+                .map(([, block]) => block);
+            const timestampBlocks = calls
+                .filter(([name]) => name === "hasInvalidTimestamp")
+                .map(([, block]) => block);
+            expect(commitmentBlocks.length).to.be.greaterThan(0);
+            expect(timestampBlocks.length).to.be.greaterThan(0);
+            // a number: a pinned block, not a tag the node resolves per call
+            expect(commitmentBlocks[0]).to.match(/^0x[0-9a-f]+$/);
+            expect(timestampBlocks[0]).to.equal(commitmentBlocks[0]);
+        });
+
         it("previous-block calldata recovered but the candidate is still invalid → objectiveInvalidTimestampDetected", async function () {
             const h = TestSession.getHarness();
             const staged = await h.scenario.previousBlockUnsignedByNextWriter({

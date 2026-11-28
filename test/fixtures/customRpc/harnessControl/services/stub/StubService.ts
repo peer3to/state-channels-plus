@@ -8,6 +8,7 @@ import { recoverSigner } from "@/cache";
 import Clock from "@/Clock";
 import type DisputeBuilder from "@/disputeManager/DisputeBuilder";
 import MultiRpcProvider from "@/evm/p2pRuntime/rpcNodes/MultiRpcProvider";
+import type { NodeSocket } from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
 import { Block } from "@/models";
 import StateSnapshot from "@/models/StateSnapshot";
 import type P2PManager from "@/P2PManager";
@@ -766,6 +767,12 @@ export class StubService extends ANetworkRpcService<
     private restoreSyncApplication?: () => void;
     // reads of the stubbed chain method: rejected, then passed through
     private chainReadObservation = { failed: 0, passed: 0 };
+    private restoreChainCallBlockRecording?: () => void;
+    // [function name, the block tag of the eth_call] of each recorded chain call
+    private chainCallBlocks: [string, unknown][] = [];
+    private restoreReductionCallFailures?: () => void;
+    // reduceAndFinalize calls the node answered with its internal error
+    private reductionCallObservation = { failed: 0 };
     private timeoutStoreCalls = 0;
     private heldHandshakeTransports: NetworkTransport[] = [];
     private releaseHandshakes?: () => void;
@@ -2951,6 +2958,117 @@ export class StubService extends ANetworkRpcService<
     public restoreChainReadFailures(): void {
         this.restoreChainReads?.();
         this.restoreChainReads = undefined;
+    }
+
+    // every reduceAndFinalize eth_call the requester sends is answered by its
+    // node socket with JSON-RPC's internal error and no revert data (Besu at
+    // a head block it has not stored), until restore; the runtime's own
+    // provider turns that answer into its read error
+    public stubNodeInternalErrorOnReductionCalls(): void {
+        const provider = this.chainProvider;
+        if (!(provider instanceof MultiRpcProvider))
+            throw new Error("Expected the runtime RPC node provider");
+        const selector = this.sm.stateChannelManagerContract.interface
+            .getFunction("reduceAndFinalize")!
+            .selector.slice(2);
+        const observation = { failed: 0 };
+        this.reductionCallObservation = observation;
+        const restores: (() => void)[] = [];
+        for (const node of provider.nodes) {
+            // the node's open socket is private to its provider
+            const connection: { socket: NodeSocket } | undefined = Reflect.get(
+                node,
+                "connection"
+            );
+            if (!connection) continue;
+            const { socket } = connection;
+            const original = socket._send.bind(socket);
+            socket._send = async (payload) => {
+                const requests = Array.isArray(payload) ? payload : [payload];
+                if (
+                    !requests.some(
+                        ({ method, params }) =>
+                            method === "eth_call" &&
+                            JSON.stringify(params).includes(selector)
+                    )
+                )
+                    return original(payload);
+                observation.failed += 1;
+                return requests.map(({ id }) => ({
+                    id,
+                    error: { code: -32603, message: "Internal error" }
+                }));
+            };
+            restores.push(() => Reflect.deleteProperty(socket, "_send"));
+        }
+        this.restoreReductionCallFailures = () => {
+            for (const restore of restores) restore();
+        };
+    }
+
+    // records the block tag of each eth_call of `functionNames` the requester's
+    // node socket sends, forwarding them unchanged, until restore
+    public stubRecordChainCallBlocks(
+        functionNames: ("getBlockCallDataCommitment" | "hasInvalidTimestamp")[]
+    ): void {
+        const provider = this.chainProvider;
+        if (!(provider instanceof MultiRpcProvider))
+            throw new Error("Expected the runtime RPC node provider");
+        const iface = this.sm.stateChannelManagerContract.interface;
+        const selectors = new Map(
+            functionNames.map((name) => [
+                iface.getFunction(name)!.selector.slice(2),
+                name
+            ])
+        );
+        const records: [string, unknown][] = [];
+        this.chainCallBlocks = records;
+        const restores: (() => void)[] = [];
+        for (const node of provider.nodes) {
+            // the node's open socket is private to its provider
+            const connection: { socket: NodeSocket } | undefined = Reflect.get(
+                node,
+                "connection"
+            );
+            if (!connection) continue;
+            const { socket } = connection;
+            const original = socket._send.bind(socket);
+            socket._send = async (payload) => {
+                for (const { method, params } of Array.isArray(payload)
+                    ? payload
+                    : [payload]) {
+                    if (method !== "eth_call" || !Array.isArray(params))
+                        continue;
+                    const data: unknown = params[0]?.data ?? params[0]?.input;
+                    if (typeof data !== "string") continue;
+                    const name = selectors.get(data.slice(2, 10));
+                    if (name) records.push([name, params[1]]);
+                }
+                return original(payload);
+            };
+            restores.push(() => Reflect.deleteProperty(socket, "_send"));
+        }
+        this.restoreChainCallBlockRecording = () => {
+            for (const restore of restores) restore();
+        };
+    }
+
+    public getChainCallBlocks(): [string, unknown][] {
+        return [...this.chainCallBlocks];
+    }
+
+    public restoreChainCallBlocks(): void {
+        this.restoreChainCallBlockRecording?.();
+        this.restoreChainCallBlockRecording = undefined;
+    }
+
+    public getReductionCallObservation(): { failed: number } {
+        return { ...this.reductionCallObservation };
+    }
+
+    public restoreNodeInternalErrorOnReductionCalls(): void {
+        this.restoreReductionCallFailures?.();
+        this.restoreReductionCallFailures = undefined;
     }
 
     // the next `times` disputed-fork checks reject (a local-diamond read

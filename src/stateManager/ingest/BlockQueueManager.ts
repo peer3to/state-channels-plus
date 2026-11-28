@@ -497,6 +497,34 @@ export default class BlockQueueManager {
         }
     }
 
+    private restoreEntryForRecheck(
+        entry: QueuedBlockEntry,
+        error: unknown,
+        message: string
+    ): void {
+        const blockHash = entry.block.hash;
+        // a failed chain read is no verdict: the entry goes back and its
+        // timeout runs again shortly, as a participant timeout's check does
+        this.stateManager.storage.queues.restoreEntry(entry);
+        // a copy that arrived meanwhile armed its own timeout
+        this.cancelQueueTimeout(blockHash);
+        this.timeoutHandles.set(
+            blockHash,
+            this.timeoutManager.scheduleTask(
+                () => this.queueTimeout(blockHash),
+                TIMEOUT_RECHECK_DELAY_MS,
+                `BlockQueueManager.queueTimeout (recheck after a failed chain read) - ${blockHash}`
+            )
+        );
+        this.logger.warn(message, {
+            block: LoggerUtils.getBlockMetadata(
+                entry.block,
+                this.stateManager.storage
+            ),
+            error: errorMessage(error)
+        });
+    }
+
     private async queueTimeout(blockHash: Hash): Promise<void> {
         this.timeoutHandles.delete(blockHash);
         // Dequeue first: the timeout owns the entry it sees - no race with
@@ -513,28 +541,10 @@ export default class BlockQueueManager {
                     entry.block.channelId
                 );
         } catch (error) {
-            // a failed chain read is no verdict: the entry goes back and its
-            // timeout runs again shortly, as a participant timeout's check does
-            this.stateManager.storage.queues.restoreEntry(entry);
-            // a copy that arrived meanwhile armed its own timeout
-            this.cancelQueueTimeout(blockHash);
-            this.timeoutHandles.set(
-                blockHash,
-                this.timeoutManager.scheduleTask(
-                    () => this.queueTimeout(blockHash),
-                    TIMEOUT_RECHECK_DELAY_MS,
-                    `BlockQueueManager.queueTimeout (recheck after a failed chain read) - ${blockHash}`
-                )
-            );
-            this.logger.warn(
-                "queueTimeout - disputed-fork check failed; rechecking",
-                {
-                    block: LoggerUtils.getBlockMetadata(
-                        entry.block,
-                        this.stateManager.storage
-                    ),
-                    error: errorMessage(error)
-                }
+            this.restoreEntryForRecheck(
+                entry,
+                error,
+                "queueTimeout - disputed-fork check failed; rechecking"
             );
             return;
         }
@@ -552,11 +562,22 @@ export default class BlockQueueManager {
         }
 
         if (entry.block.forkId !== this.stateManager.forkId) {
-            if (
-                await this.stateManager.validationService.isKnownStaleFork(
-                    entry.block.forkId
-                )
-            ) {
+            let isKnownStaleFork: boolean;
+            try {
+                isKnownStaleFork =
+                    await this.stateManager.validationService.isKnownStaleFork(
+                        entry.block.forkId
+                    );
+            } catch (error) {
+                // the same failed read as the disputed-fork check above
+                this.restoreEntryForRecheck(
+                    entry,
+                    error,
+                    "queueTimeout - stale-fork check failed; rechecking"
+                );
+                return;
+            }
+            if (isKnownStaleFork) {
                 // A known-past fork (disputed, or one we hold a genesis snapshot
                 // for): we are ahead, and a sync request would blacklist honest
                 // stragglers. Drop silently.
@@ -701,10 +722,29 @@ export default class BlockQueueManager {
             // side effect: it restores the entry for a timeout sync, or drops it if
             // we've moved past it) - see `onBlockConfirmation`. A `false` here is a
             // genuine validation failure on the current fork.
-            const shouldKeepConnection =
-                await this.stateManager.blockIngestService.onBlockConfirmation(
-                    entry
+            let shouldKeepConnection: boolean;
+            try {
+                shouldKeepConnection =
+                    await this.stateManager.blockIngestService.onBlockConfirmation(
+                        entry
+                    );
+            } catch (error) {
+                // a failed chain read (the ingest gate's second read) is no
+                // verdict: the entry goes back to the queue, as at the first
+                // gate read in `tryExecuteFromQueue`
+                this.restoreQueuedEntry(entry);
+                this.logger.warn(
+                    "executeQueuedEntry - block confirmation failed; queued block restored",
+                    {
+                        block: LoggerUtils.getBlockMetadata(
+                            entry.block,
+                            this.stateManager.storage
+                        ),
+                        error: errorMessage(error)
+                    }
                 );
+                return;
+            }
 
             if (!shouldKeepConnection) {
                 this.logger.warn(

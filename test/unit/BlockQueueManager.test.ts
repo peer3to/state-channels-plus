@@ -1,3 +1,4 @@
+import Block from "@/models/Block";
 import { SourceEligibility } from "@/stateManager/membership/MembershipService";
 import { BlockOrigin } from "@/storage/QueueStorage";
 import { BlockConfirmationEthersType } from "@/types/ethers";
@@ -278,6 +279,223 @@ describe("Unit: BlockQueueManager", () => {
                     return { threw, queuedAfterFailure, rechecks, checks };
                 } finally {
                     validation.isDisputedFork = isDisputedFork;
+                    sm.timeoutManager.scheduleTask = schedule;
+                }
+            },
+            {
+                blockType: BlockConfirmationEthersType,
+                encoded,
+                hash,
+                origin: BlockOrigin.NETWORK as const,
+                source: f.h.getPeer(1).address
+            }
+        );
+        expect(r.threw).to.equal(false);
+        expect(r.queuedAfterFailure).to.equal(true);
+        expect(r.rechecks.map(({ delay }) => delay)).to.deep.equal([1000]);
+        // the recheck asked again, and the check passed this time
+        expect(r.checks).to.equal(2);
+    });
+
+    it("a disputed-fork check that passes in the queue executor and fails in the block's validation puts the dequeued block back under its queue timeout", async () => {
+        const f = new QueueIntakeFixture();
+        await f.start();
+        const observer = f.h.getPeer(0);
+        const nextHeight = await f.h
+            .control(observer)
+            .query.getNextBlockHeight(f.h.activeForkId!)
+            .request();
+        const { encoded, hash } = await f.encodeFutureBlock(nextHeight);
+        const r = await f.h.execOnHost(
+            observer,
+            async (sm, args, { ethers }) => {
+                const queue = sm.blockQueueManager;
+                const validation = sm.validationService;
+                const isDisputedFork =
+                    validation.isDisputedFork.bind(validation);
+                const schedule = sm.timeoutManager.scheduleTask.bind(
+                    sm.timeoutManager
+                );
+                const scheduled: string[] = [];
+                let execute: (() => void | Promise<void>) | undefined;
+                // the drain and the executor run once, by hand, below
+                sm.timeoutManager.scheduleTask = (task, delay, name) => {
+                    scheduled.push(name ?? "");
+                    if (
+                        name?.startsWith("BlockQueueManager.executeQueuedEntry")
+                    ) {
+                        execute ??= task;
+                        return schedule(() => undefined, delay, name);
+                    }
+                    return name?.startsWith(
+                        "BlockQueueManager.tryExecuteFromQueue"
+                    )
+                        ? schedule(() => undefined, delay, name)
+                        : schedule(task, delay, name);
+                };
+                let checks = 0;
+                try {
+                    const block = ethers.AbiCoder.defaultAbiCoder().decode(
+                        [args.blockType],
+                        args.encoded
+                    )[0];
+                    await queue.ingestBlockConfirmation(block, {
+                        origin: args.origin,
+                        senderAddress: args.source
+                    });
+                    validation.isDisputedFork = async (...parameters) => {
+                        checks += 1;
+                        if (checks > 1) throw new Error("chain read failed");
+                        return await isDisputedFork(...parameters);
+                    };
+                    // the drain's own check passes and hands the block over
+                    await queue.tryExecuteFromQueue();
+                    const dequeued = !sm.storage.queues.getQueuedEntry(
+                        args.hash
+                    );
+                    if (!execute)
+                        throw new Error("the drain scheduled no executor");
+                    const scheduledBefore = scheduled.length;
+                    let threw = false;
+                    try {
+                        await execute();
+                    } catch {
+                        threw = true;
+                    }
+                    return {
+                        dequeued,
+                        checks,
+                        threw,
+                        queuedAfter: !!sm.storage.queues.getQueuedEntry(
+                            args.hash
+                        ),
+                        scheduledAfter: scheduled.slice(scheduledBefore)
+                    };
+                } finally {
+                    validation.isDisputedFork = isDisputedFork;
+                    sm.timeoutManager.scheduleTask = schedule;
+                }
+            },
+            {
+                blockType: BlockConfirmationEthersType,
+                encoded,
+                hash,
+                origin: BlockOrigin.NETWORK as const,
+                source: f.h.getPeer(1).address
+            }
+        );
+        // premise: the drain's check passed, and the validation's check failed
+        expect(r.dequeued).to.equal(true);
+        expect(r.checks).to.equal(2);
+        expect(r.threw).to.equal(false);
+        expect(r.queuedAfter).to.equal(true);
+        expect(
+            r.scheduledAfter.filter((name) =>
+                name.startsWith("BlockQueueManager.queueTimeout -")
+            )
+        ).to.have.length(1);
+    });
+
+    it("a stale-fork check that fails in a queue timeout after the disputed-fork check passed puts the block back and runs the timeout again after the recheck delay", async () => {
+        const f = new QueueIntakeFixture();
+        await f.start();
+        const observer = f.h.getPeer(0);
+        const otherForkId = id("a fork the observer is not on");
+        const encoded = await factory.buildAndEncodeBlock(
+            f.h.getPeer(1).signer,
+            {
+                header: {
+                    channelId: f.h.channelId,
+                    forkId: otherForkId,
+                    transactionCnt: 0,
+                    participant: f.h.getPeer(1).address
+                }
+            }
+        );
+        const hash = Block.fromBlockConfirmation(
+            Codec.decode(encoded, Type.BlockConfirmation)
+        ).hash;
+        const r = await f.h.execOnHost(
+            observer,
+            async (sm, args, { ethers }) => {
+                const queue = sm.blockQueueManager;
+                const validation = sm.validationService;
+                const isKnownStaleFork =
+                    validation.isKnownStaleFork.bind(validation);
+                const schedule = sm.timeoutManager.scheduleTask.bind(
+                    sm.timeoutManager
+                );
+                const scheduled: { name: string; delay: number }[] = [];
+                let queueTimeout: (() => void | Promise<void>) | undefined;
+                let recheckRan!: () => void;
+                const recheck = new Promise<void>((resolve) => {
+                    recheckRan = resolve;
+                });
+                // the block's timeout is kept back and run by hand below
+                sm.timeoutManager.scheduleTask = (task, delay, name) => {
+                    scheduled.push({ name: name ?? "", delay });
+                    if (name?.startsWith("BlockQueueManager.queueTimeout -")) {
+                        queueTimeout ??= task;
+                        return schedule(() => undefined, delay, name);
+                    }
+                    if (
+                        name?.startsWith(
+                            "BlockQueueManager.tryExecuteFromQueue"
+                        )
+                    )
+                        return schedule(() => undefined, delay, name);
+                    if (
+                        name?.startsWith(
+                            "BlockQueueManager.queueTimeout (recheck"
+                        )
+                    )
+                        return schedule(
+                            async () => {
+                                await task();
+                                recheckRan();
+                            },
+                            delay,
+                            name
+                        );
+                    return schedule(task, delay, name);
+                };
+                let checks = 0;
+                try {
+                    const block = ethers.AbiCoder.defaultAbiCoder().decode(
+                        [args.blockType],
+                        args.encoded
+                    )[0];
+                    await queue.ingestBlockConfirmation(block, {
+                        origin: args.origin,
+                        senderAddress: args.source
+                    });
+                    validation.isKnownStaleFork = async (...parameters) => {
+                        checks += 1;
+                        if (checks === 1) throw new Error("chain read failed");
+                        return await isKnownStaleFork(...parameters);
+                    };
+                    if (!queueTimeout)
+                        throw new Error("the block armed no queue timeout");
+                    const scheduledBefore = scheduled.length;
+                    let threw = false;
+                    try {
+                        await queueTimeout();
+                    } catch {
+                        threw = true;
+                    }
+                    const queuedAfterFailure =
+                        !!sm.storage.queues.getQueuedEntry(args.hash);
+                    const rechecks = scheduled
+                        .slice(scheduledBefore)
+                        .filter(({ name }) =>
+                            name.startsWith(
+                                "BlockQueueManager.queueTimeout (recheck"
+                            )
+                        );
+                    if (rechecks.length > 0) await recheck;
+                    return { threw, queuedAfterFailure, rechecks, checks };
+                } finally {
+                    validation.isKnownStaleFork = isKnownStaleFork;
                     sm.timeoutManager.scheduleTask = schedule;
                 }
             },

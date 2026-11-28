@@ -548,48 +548,72 @@ export default class ValidationService {
         const { block } = entry;
         const nowSeconds = Clock.getTimeInSeconds();
 
-        // Calculate previousTimestamp
-        let previousTimestamp: Timestamp;
-        let previousOriginalTimestamp: Timestamp;
-        let previousBlock: Block | undefined;
-        let previousStateSnapshot: StateSnapshot | undefined;
-        // previous block or snapshot
-        const previous = this.previousOf(entry);
-        // The chain reads the previous block's on-chain timestamp from the
-        // proof (0 = unknown): when the chain holds that block's calldata
-        // but this peer has not recovered it, recover it before asking.
-        if (
-            previous.block &&
-            previous.block.onChainTimestamp === undefined &&
-            (
-                await this.stateChannelManagerContract.getBlockCallDataCommitment(
-                    block.channelId,
-                    previous.block.forkId,
-                    previous.block.height,
-                    previous.block.author
+        // one head for the commitment read and the chain's timestamp check:
+        // reads at different heads can see the calldata appear between them
+        const { value: read } = await this.eventSyncService.readAtHead(
+            async (blockTag) => {
+                // Calculate previousTimestamp
+                let previousTimestamp: Timestamp;
+                let previousOriginalTimestamp: Timestamp;
+                let previousBlock: Block | undefined;
+                let previousStateSnapshot: StateSnapshot | undefined;
+                // previous block or snapshot
+                const previous = this.previousOf(entry);
+                // The chain reads the previous block's on-chain timestamp from the
+                // proof (0 = unknown): when the chain holds that block's calldata
+                // but this peer has not recovered it, recover it before asking.
+                if (
+                    previous.block &&
+                    previous.block.onChainTimestamp === undefined &&
+                    (
+                        await this.stateChannelManagerContract.getBlockCallDataCommitment(
+                            block.channelId,
+                            previous.block.forkId,
+                            previous.block.height,
+                            previous.block.author,
+                            { blockTag }
+                        )
+                    ).found
                 )
-            ).found
-        )
-            await this.recoverPreviousOnChainTimestamp(previous.block);
-        if (previous.block) {
-            previousBlock = previous.block;
-            previousTimestamp = previousBlock.getRelevantTimestamp(
-                block.author
-            );
-            previousOriginalTimestamp = previousBlock.timestamp;
-        } else {
-            previousStateSnapshot = previous.snapshot;
-            previousTimestamp = previousStateSnapshot!.timestamp;
-            previousOriginalTimestamp = previousStateSnapshot!.timestamp;
-        }
+                    await this.recoverPreviousOnChainTimestamp(previous.block);
+                if (previous.block) {
+                    previousBlock = previous.block;
+                    previousTimestamp = previousBlock.getRelevantTimestamp(
+                        block.author
+                    );
+                    previousOriginalTimestamp = previousBlock.timestamp;
+                } else {
+                    previousStateSnapshot = previous.snapshot;
+                    previousTimestamp = previousStateSnapshot!.timestamp;
+                    previousOriginalTimestamp =
+                        previousStateSnapshot!.timestamp;
+                }
 
-        // OBJECTIVE: isValidTimestamp check
-        const invalidTimestampProof =
-            this.fraudProofService.buildInvalidTimestampProof(block, previous);
-        const isValidTimestamp =
-            !(await this.stateChannelManagerContract.hasInvalidTimestamp.staticCall(
-                invalidTimestampProof
-            ));
+                // OBJECTIVE: isValidTimestamp check
+                const invalidTimestampProof =
+                    this.fraudProofService.buildInvalidTimestampProof(
+                        block,
+                        previous
+                    );
+                const isValidTimestamp =
+                    !(await this.stateChannelManagerContract.hasInvalidTimestamp.staticCall(
+                        invalidTimestampProof,
+                        { blockTag }
+                    ));
+                return {
+                    previousTimestamp,
+                    previousOriginalTimestamp,
+                    previousBlock,
+                    isValidTimestamp
+                };
+            }
+        );
+        const {
+            previousTimestamp,
+            previousOriginalTimestamp,
+            previousBlock,
+            isValidTimestamp
+        } = read;
 
         if (!isValidTimestamp) {
             const graceSeconds = firstBlockGrace(this.timeConfig, block.height);

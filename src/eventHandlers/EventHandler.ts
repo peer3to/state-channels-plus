@@ -825,22 +825,12 @@ export class EventHandler {
         const contract = this.stateManager.stateChannelManagerContract;
         const latest = await contract.isKillPeriodExpired(channelId, forkId);
         if (latest.windowExists) return latest;
-        const eventSyncService = this.stateManager.eventSyncService;
-        const readWindow = () =>
-            eventSyncService.readAtHead((blockTag) =>
+        const window = await this.readAtHeadReaching(
+            coordinate.blockNumber,
+            (blockTag) =>
                 contract.isKillPeriodExpired(channelId, forkId, { blockTag })
-            );
-        let read = await readWindow();
-        while (read.blockNumber < coordinate.blockNumber) {
-            await eventSyncService.waitForChainHead(
-                coordinate.blockNumber,
-                this.stateManager.timeConfig.agreementTime * 1000,
-                this.disposal.signal
-            );
-            if (this.disposal.signal.aborted) return undefined;
-            read = await readWindow();
-        }
-        const window = read.value;
+        );
+        if (window === undefined) return undefined;
         if (window.windowExists) return window;
         this.logger.warn(
             "Ignoring a dispute whose window the chain already cleared",

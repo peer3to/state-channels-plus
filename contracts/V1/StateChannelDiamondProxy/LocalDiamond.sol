@@ -190,15 +190,6 @@ contract LocalDiamond is StateChannelManagerProxy {
         return _isDisputeInboundAnchorBehindLatestState(dispute, latestStateSnapshot);
     }
 
-    /// The state-proof walk from a locally trusted final snapshot instead of the mirrored anchor (local only).
-    function verifyMilestonesFromTrustedStart(ProofWalkInput memory input, StateSnapshot memory trustedSnapshot)
-        public
-        view
-        returns (ProofWalkResult memory)
-    {
-        return _walkStateProof(input, trustedSnapshot);
-    }
-
     // ========== Override for debugging - Browser compatible console logs ==========
 
     function _isBlockAuthentic(SignedBlock memory _block) internal view override returns (bool) {
