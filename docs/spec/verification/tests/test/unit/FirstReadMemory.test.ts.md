@@ -1,7 +1,7 @@
 # FirstReadMemory.test.ts
 
 Test file: [test/unit/FirstReadMemory.test.ts](../../../../../../test/unit/FirstReadMemory.test.ts)
-Exercises: [LightClientSubscriptions.ts](../../../../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/FirstReadMemory.ts.md)
+Exercises: [FirstReadMemory.ts](../../../../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/FirstReadMemory.ts.md)
 
 ## Overview
 
