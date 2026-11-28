@@ -30,6 +30,19 @@ const HARDHAT_REVERT_ERROR: JsonRpcErrorObject = {
     }
 };
 
+/** The `lightClient_watchStorage` method, whose request {@link RpcNodeProxy.limitWatchedKeys} rewrites. */
+const WATCH_STORAGE_METHOD = "lightClient_watchStorage";
+
+/** A watch the proxy asked of the node for a subset of the keys, and the proof it fetched for all of them. */
+type LimitedWatch = {
+    /** The id of the proxy's own `state_getReadProof` request. */
+    proofId: JsonRpcId;
+    /** The node's answer to the watch, once it arrived. */
+    watchReply?: { result?: unknown; error?: unknown };
+    /** The node's answer to the proof request, once it arrived. */
+    proofReply?: { result?: unknown; error?: unknown };
+};
+
 /** One request a client sent through the proxy. */
 export type ForwardedRequest = { method: JsonRpcMethod; params: unknown };
 
@@ -201,6 +214,12 @@ export class RpcNodeProxy {
     private readonly answeredMethods = new Map<JsonRpcMethod, unknown>();
     /** Methods {@link answeredMethods} answers only once. */
     private readonly answeredOnceMethods = new Set<JsonRpcMethod>();
+    /** The keys of each watch this proxy asked the node for, in order, after {@link limitWatchedKeys}. */
+    readonly limitedWatches: string[][] = [];
+    /** Picks the keys a watch asks the node for; undefined while watches pass unchanged. */
+    private watchedKeysLimit?: (keys: string[]) => string[];
+    /** Id of the next `state_getReadProof` request this proxy sends the node itself. */
+    private nextOwnProofId = 0;
     /** Most blocks an eth_getLogs may span before this proxy rejects it. */
     private maxLogSpan?: number;
     /**
@@ -342,6 +361,22 @@ export class RpcNodeProxy {
     stopAnsweringRequests(method: JsonRpcMethod): void {
         this.answeredMethods.delete(method);
         this.answeredOnceMethods.delete(method);
+    }
+
+    /**
+     * Ask the node to watch only `limit(keys)` of the keys of each
+     * `lightClient_watchStorage` request, as a node at its cap of watched keys
+     * would, while the client still gets a read proof of all the keys it
+     * asked: the proxy fetches it from the node at the same block. The
+     * client gets the node's real `watched`. The returned function stops the
+     * limit. A watch at the node's best block (no block hash) is not limited.
+     */
+    limitWatchedKeys(limit: (keys: string[]) => string[]): () => void {
+        this.watchedKeysLimit = limit;
+        return () => {
+            if (this.watchedKeysLimit === limit)
+                this.watchedKeysLimit = undefined;
+        };
     }
 
     /** Reject eth_getLogs requests spanning more than `maxSpan` blocks. */
@@ -487,6 +522,19 @@ export class RpcNodeProxy {
         );
     }
 
+    /** The [subscription, keys, block hash] of a watch {@link limitWatchedKeys} limits; undefined for any other request. */
+    private limitedWatchAt(
+        method: JsonRpcMethod | undefined,
+        params: unknown
+    ): [unknown, string[], string] | undefined {
+        if (method !== WATCH_STORAGE_METHOD || !this.watchedKeysLimit)
+            return undefined;
+        if (!Array.isArray(params)) return undefined;
+        const [subscription, keys, at]: unknown[] = params;
+        if (!Array.isArray(keys) || typeof at !== "string") return undefined;
+        return [subscription, keys as string[], at];
+    }
+
     private link(client: WebSocket): void {
         if (this.isCut) {
             client.terminate();
@@ -498,6 +546,22 @@ export class RpcNodeProxy {
         const pending: { data: RawData; isBinary: boolean }[] = [];
         // the requests on this link the node has not answered yet, by their id
         const awaitingReply = new Map<JsonRpcId, RecordedMessage>();
+        // the limited watches on this link by the id of the client's watch
+        const limitedWatches = new Map<JsonRpcId, LimitedWatch>();
+        const answerLimitedWatch = (id: JsonRpcId, limited: LimitedWatch) => {
+            const { watchReply, proofReply } = limited;
+            if (!watchReply || !proofReply) return;
+            limitedWatches.delete(id);
+            const failure = watchReply.error ?? proofReply.error;
+            const watched = watchReply.result as { proof?: unknown };
+            const proven = proofReply.result as { proof?: unknown };
+            const answer =
+                failure === undefined
+                    ? { result: { ...watched, proof: proven.proof } }
+                    : { error: failure };
+            if (client.readyState === WebSocket.OPEN)
+                client.send(JSON.stringify({ jsonrpc: "2.0", id, ...answer }));
+        };
         const end = () => {
             this.links.delete(client);
             client.terminate();
@@ -579,6 +643,37 @@ export class RpcNodeProxy {
                 });
                 return;
             }
+            const limitedAt = this.limitedWatchAt(method, params);
+            if (limitedAt && id !== undefined) {
+                const [subscription, keys, at] = limitedAt;
+                const asked = this.watchedKeysLimit!(keys);
+                this.limitedWatches.push(asked);
+                const proofId = `proxy-proof-${this.nextOwnProofId++}`;
+                limitedWatches.set(id, { proofId });
+                forward(
+                    Buffer.from(
+                        JSON.stringify({
+                            jsonrpc: "2.0",
+                            id,
+                            method,
+                            params: [subscription, asked, at]
+                        })
+                    ),
+                    false
+                );
+                forward(
+                    Buffer.from(
+                        JSON.stringify({
+                            jsonrpc: "2.0",
+                            id: proofId,
+                            method: "state_getReadProof",
+                            params: [keys, at]
+                        })
+                    ),
+                    false
+                );
+                return;
+            }
             if (
                 method &&
                 id !== undefined &&
@@ -603,6 +698,16 @@ export class RpcNodeProxy {
         upstream.on("message", (data, isBinary) => {
             if (this.isBlackholed) return;
             const { method, id, params, error } = readJsonRpcFrame(data);
+            if (!method && id !== undefined) {
+                for (const [watchId, limited] of limitedWatches) {
+                    if (id !== watchId && id !== limited.proofId) continue;
+                    const reply = JSON.parse(data.toString());
+                    if (id === watchId) limited.watchReply = reply;
+                    else limited.proofReply = reply;
+                    answerLimitedWatch(watchId, limited);
+                    return;
+                }
+            }
             const answered =
                 !method && id !== undefined ? awaitingReply.get(id) : undefined;
             if (answered && id !== undefined) {

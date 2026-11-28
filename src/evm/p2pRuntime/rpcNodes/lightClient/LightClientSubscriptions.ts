@@ -1,3 +1,4 @@
+import { FirstReadMemory } from "./FirstReadMemory";
 import {
     LIGHT_CLIENT_METHODS,
     MAX_WATCHED_KEYS_PER_CALL,
@@ -20,11 +21,6 @@ type SubscriptionId = string;
 export type SubscriptionKey = string;
 /** A key of the chain's state trie, lowercase 0x-prefixed. */
 type StorageKey = string;
-/** A block's number on the chain. */
-type BlockNumber = number;
-
-/** How many blocks back a key's first read is remembered: a read of it after that is a first read again. */
-const FIRST_READ_WINDOW_BLOCKS = 64;
 
 /**
  * Most notifications kept for a subscription id the socket does not know
@@ -147,12 +143,8 @@ export class LightClientSubscriptions {
     private watchingContract?: ContractAddress;
     /** The keys a node confirmed it keeps current: each new subscription watches them again. */
     private readonly watchedKeys = new Set<StorageKey>();
-    /**
-     * The keys read once and not watched, with the block of the read, for the
-     * last {@link FIRST_READ_WINDOW_BLOCKS} blocks: a key is watched only
-     * when read again at a later block, so keys new at every block never are.
-     */
-    private readonly firstReads = new Map<StorageKey, BlockNumber>();
+    /** The keys read once and not watched: a key is watched only when read again at a later block. */
+    private readonly firstReads = new FirstReadMemory();
     private readonly sockets = new Map<NodeSocket, SubscribedSocket>();
     private readonly unwatchNodes: (() => void)[] = [];
     private nextKey = 0;
@@ -231,7 +223,7 @@ export class LightClientSubscriptions {
             );
         for (const key of answer.watched) {
             this.watchedKeys.add(key.toLowerCase());
-            this.firstReads.delete(key.toLowerCase());
+            this.firstReads.forget(key);
         }
         return { proof: answer.proof };
     }
@@ -242,19 +234,16 @@ export class LightClientSubscriptions {
      * remembered as first reads at `block`.
      */
     repeatedKeys(keys: string[], block: ProvenBlock): string[] {
-        for (const [key, read] of this.firstReads)
-            if (read <= block.number - FIRST_READ_WINDOW_BLOCKS)
-                this.firstReads.delete(key);
-        return keys.filter((key) => {
-            const lowercase = key.toLowerCase();
-            if (this.watchedKeys.has(lowercase)) return true;
-            const read = this.firstReads.get(lowercase);
-            if (read === undefined) {
-                this.firstReads.set(lowercase, block.number);
-                return false;
-            }
-            return read < block.number;
-        });
+        const repeated = new Set(
+            this.firstReads.repeated(
+                keys.filter((key) => !this.watchedKeys.has(key.toLowerCase())),
+                block.number
+            )
+        );
+        return keys.filter(
+            (key) =>
+                this.watchedKeys.has(key.toLowerCase()) || repeated.has(key)
+        );
     }
 
     /** Whether a subscription on a socket of `node` takes watched keys now. */
