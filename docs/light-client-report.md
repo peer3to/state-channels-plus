@@ -603,8 +603,10 @@ key per block toward the node's cap of 10,000 keys per subscription. Since the f
 watched only when it is read again at a later block; a first read, such as the per-height commitment
 slot, is proven by a plain read proof (`state_getReadProof`), and keys read once are remembered for
 the last 64 blocks (`REQ-LC-12-VPAAP0`). Per-height slots then add no watched key and no watch call.
-The watch counts and the cost of a round above were measured before this change and are to be re-run;
-no figure here is measured with it.
+The watch counts and the cost of a round above were measured before this change, and no figure here is
+measured with it. The change replaces one watch call per block with one read proof per block, so the
+request counts should not move; only the split between watch calls and read proofs does. These rows
+are re-run once the light client stack is merged into one pull request.
 
 **Correctness.** Every flow ran once more in compare mode, where each read the light client answered
 was also asked of the node at the same block: 900 of 900 matched on 2026-11-25, 907 of 907 on
@@ -661,7 +663,10 @@ on a single thread. At 1,100 distinct subscribers building the pushes took 1.77 
 subscriber and a 92 KB watch push.
 
 Re-run pending: every row above was measured before a key was watched only when read again at a
-later block, so the capacity rows are to be re-run with it.
+later block. The rows with 50 keys that never expire (2026-11-25) hold the watched set a peer keeps
+with that rule; each peer now also sends one read proof per block in place of a watch call, which the
+ramps did not model. A watch answer carries the same proof, so the node's work per block should not
+grow. The capacity rows are re-run once the light client stack is merged into one pull request.
 
 Which row applies: the third and fourth rows (2026-11-25) watched 50 keys that never expired. Before 2026-11-26 every received block made one commitment read, a key never
 written, and each such key stayed watched, so a long-running peer filled its 1,024 places (fifth
