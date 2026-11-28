@@ -643,7 +643,8 @@ anchor, the fallback restarts the record at the anchor and needs the state there
 is not held (for example after pruning), the record is kept unchanged with its older anchor
 below the chain's ([`REQ-PROOFSTORE-4-XB8Z9W` (Re-rooting on a chain anchor advance)](../specification/storage/proof-store.md#req-proofstore-4-xb8z9w)). A synchronization to a final point
 equal to the record's does not replace it, so a node with no later final point can keep that
-older anchor. Code-traced, not executed.
+older anchor. The kept record is unit-tested
+([`REQ-PROOFSTORE-4-XB8Z9W.T1.P4`](../specification/storage/proof-store.md#req-proofstore-4-xb8z9w.t1.p4)); the sync case is code-traced, not executed.
 
 **Status:** Open (2026-11-28); low. Engineer decision (Ljuba, 2026-11-28): no extra retention for
 the fallback; keep the record. Later fix, not selected for scheduling: a synchronization installs

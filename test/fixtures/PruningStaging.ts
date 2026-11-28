@@ -1,14 +1,24 @@
 // @spec-test-coverage-ignore: shared pruning staging; executable evidence belongs to the HistoryPruning, AgreementManagerPruning, CalldataPostingService and E2E-HistoryPruning declarations
-import { block, hexString, stateSnapshot, transactionHeader } from "../factory";
+import {
+    block,
+    fraudProof,
+    hash,
+    hexString,
+    messageBlock,
+    proofEvidence,
+    stateSnapshot,
+    storedProof,
+    transactionHeader
+} from "../factory";
 import { StateSnapshot } from "@/models";
 import type Storage from "@/storage";
+import { BlockOrigin } from "@/storage/QueueStorage";
 import type { BlockHeight, Bytes, ForkId, Hash } from "@/types/types";
 import { stageMissingParticipantSignature } from "@test/fixtures/LateSignatureStaging";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import { suppressTimeoutChecks } from "@test/fixtures/OlderDisputeStaging";
 import { commitBlockUnsignedByDisputer } from "@test/fixtures/ProofOwnerStaging";
-import type { HarnessOptions } from "@test/harness/core/types";
-import { waitFor } from "@test/utils/waitFor";
+import { expect } from "chai";
 import { ethers } from "ethers";
 
 /** One fork's history as `storeForkHistory` stored it. */
@@ -79,6 +89,46 @@ export function storeForkHistory(
         stateHashes.push(stateHash);
     }
     return { forkId, genesis, genesisStateHash, snapshots, stateHashes };
+}
+
+/**
+ * Stores in `storage`, on `history`'s fork, one item of each kind a prune
+ * never deletes: an inbound and an outbound message block, a queue entry at
+ * height 1, the calldata of the stored block at height 1, a fraud proof, an
+ * audit proof-evidence record and the stored proof. Returns a read of all
+ * of them, to compare before and after a prune.
+ */
+export function storeNeverPrunedItems(
+    storage: Storage,
+    history: StoredForkHistory
+) {
+    const { forkId } = history;
+    const inboundHash = storage.inboundMessages.store(messageBlock());
+    const outboundHash = storage.outboundMessages.store(messageBlock());
+    const queued = block({
+        header: transactionHeader({ forkId, transactionCnt: 1 })
+    });
+    storage.queues.queueBlock(queued, { origin: BlockOrigin.PROOF });
+    const calldataBlock = storage.blocks.getBlock(forkId, 1)!;
+    storage.blockCalldata.storeBlockCalldata({
+        signedBlock: calldataBlock.signedBlock,
+        onChainTimestamp: 123
+    });
+    const fraudProofHash = storage.fraudProofs.storeFraudProof(fraudProof());
+    const evidenceKey = storage.proofEvidence.setAuditEvidence(
+        hash(),
+        proofEvidence(forkId, 1)
+    );
+    storage.storedProofs.set(forkId, storedProof(forkId, 1));
+    return () => ({
+        inbound: storage.inboundMessages.getMessageBlock(inboundHash),
+        outbound: storage.outboundMessages.getMessageBlock(outboundHash),
+        queuedHash: storage.queues.getQueuedEntry(queued.hash)?.block.hash,
+        calldata: storage.blockCalldata.getMatchingBlockCalldata(calldataBlock),
+        fraudProof: storage.fraudProofs.getFraudProofByHash(fraudProofHash),
+        evidence: storage.proofEvidence.get(evidenceKey),
+        storedProof: storage.storedProofs.get(forkId)
+    });
 }
 
 /** The heights below `blockCount` whose block `storage` holds on `forkId`. */
@@ -233,25 +283,31 @@ export async function stagePrunedChannel(
     return { forkId: h.activeForkId! };
 }
 
-/** Waits until peer `peerIndex`'s local diamond mirrors a dispute on `forkId`. */
+/**
+ * Waits until peer `peerIndex` has handled a committed dispute (its
+ * handler records the dispute in the local diamond first), then expects
+ * its local diamond to mirror a dispute on `forkId`.
+ */
 export async function waitForMirroredDispute(
     h: MathPeerTestHarness,
     peerIndex: number,
     forkId: ForkId
 ): Promise<void> {
-    await waitFor(
-        async () =>
-            h.execOnHost(
-                h.getPeer(peerIndex),
-                async (sm, args) =>
-                    sm.diamondStateMachine.localDiamondContract.isForkDisputed(
-                        sm.channelId,
-                        args.forkId
-                    ),
-                { forkId }
-            ),
-        h.event.protocolEventTimeoutMs()
-    );
+    await h.event.waitForPeers("onDisputeCommitted", [peerIndex], 1, {
+        mode: "atLeast"
+    });
+    expect(
+        await h.execOnHost(
+            h.getPeer(peerIndex),
+            async (sm, args) =>
+                sm.diamondStateMachine.localDiamondContract.isForkDisputed(
+                    sm.channelId,
+                    args.forkId
+                ),
+            { forkId }
+        ),
+        `peer ${peerIndex}'s local diamond mirrors the dispute`
+    ).to.equal(true);
 }
 
 /** The heights of `forkId` at which peer `peerIndex` holds a block, up to its head, once its prunes are done. */
@@ -290,13 +346,11 @@ export async function stagePrunedChannelPastAnchor(
         peerCount: number;
         blocksBefore: number;
         blocksAfter: number;
-        timeConfig?: HarnessOptions["timeConfig"];
         pruned?: boolean;
     }
 ): Promise<{ forkId: ForkId; anchor: StateSnapshot }> {
     await h.lifecycle.start(options.peerCount, 0, {
-        configOverrides: options.pruned === false ? {} : PRUNING_ON,
-        timeConfig: options.timeConfig
+        configOverrides: options.pruned === false ? {} : PRUNING_ON
     });
     const forkId = h.activeForkId!;
     const peerIndices = h.peers.map((peer) => peer.index);
@@ -390,12 +444,11 @@ export async function postNextForkAnchor(
     const posted = await h.transition.postSnapshotWait({
         forkId: String(newForkId)
     });
-    if (!posted) throw new Error("postNextForkAnchor: no snapshot posted");
-    // the post waits for the reduction to settle on chain
-    await waitFor(
-        async () =>
-            (await h.channelManager.getStateSnapshot(h.channelId)).forkId ===
-            newForkId,
-        h.event.protocolEventTimeoutMs()
+    expect(posted, "a snapshot of the new fork is posted").to.not.equal(
+        undefined
     );
+    // the post is mined, and its event applied by every honest peer
+    expect(
+        (await h.channelManager.getStateSnapshot(h.channelId)).forkId
+    ).to.equal(newForkId);
 }

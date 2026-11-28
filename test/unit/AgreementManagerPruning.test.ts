@@ -1,8 +1,10 @@
 import { StateSnapshot } from "@/models";
 import { Codec, Type } from "@/utils";
+import { blockSnapshotHashAt } from "@test/fixtures/ProofOwnerStaging";
 import {
     heldHistoryAt,
     holdsForkGenesis,
+    peerBlockHeights,
     stagePrunedChannel,
     stagePrunedChannelPastAnchor,
     waitForMirroredDispute
@@ -183,13 +185,90 @@ describe("Unit: AgreementManager history pruning", function () {
         expect(held[anchorHeight].block, "the anchor block").to.equal(true);
     });
 
-    it("pruning on, a dispute moves the chain anchor from a fork it was adopted on to a reduced fork → the left fork, still disputed in the mirror, keeps its history at every honest peer", async function () {
+    it("pruning off, a re-root with no dispute mirrored on the fork → the anchor moves and nothing below it is deleted", async function () {
+        const h = TestSession.getHarness();
+        const { forkId } = await stagePrunedChannel(h, {
+            blockCount: 3,
+            referenceIndex: REFERENCE,
+            pruned: false
+        });
+        const before = (await storedProofView(h, PRUNED, forkId))!;
+        const anchorHeight = before.finalized.height - 1;
+        expect(anchorHeight).to.be.greaterThan(0);
+        const anchor = await blockSnapshotHashAt(
+            h,
+            PRUNED,
+            anchorHeight,
+            forkId
+        );
+
+        await reRootStoredProofAt(h, PRUNED, anchor);
+        const after = (await storedProofView(h, PRUNED, forkId))!;
+        const held = await heldHistoryAt(h, PRUNED, REFERENCE, forkId);
+
+        expect(after.anchor.hash, "the re-root passed").to.equal(anchor);
+        expect(
+            held
+                .filter(({ height }) => height < anchorHeight)
+                .filter(
+                    (point) => !point.block || !point.snapshot || !point.state
+                ),
+            "deleted below the anchor"
+        ).to.deep.equal([]);
+    });
+
+    it("pruning on, a re-root at a snapshot no stored hop lies above (the stored final point) whose state is not held → the stored proof is kept unchanged and nothing below that snapshot is deleted", async function () {
+        const h = TestSession.getHarness();
+        const { forkId } = await stagePrunedChannel(h, {
+            blockCount: 3,
+            referenceIndex: REFERENCE,
+            pruned: false
+        });
+        const before = (await storedProofView(h, PRUNED, forkId))!;
+        const anchorHeight = before.finalized.height;
+        expect(anchorHeight).to.be.greaterThan(0);
+        const peer = h.getPeer(PRUNED);
+        const encoded = await h
+            .control(peer)
+            .query.getStateSnapshotStructAt(forkId, anchorHeight)
+            .request();
+        const snapshot = StateSnapshot.from(
+            Codec.decode(encoded!.encodedSnapshot, Type.StateSnapshot)
+        );
+        expect(
+            await h
+                .control(peer)
+                .stub.deleteStoredState(snapshot.stateMachineStateHash)
+                .request(),
+            "the snapshot's state is dropped"
+        ).to.equal(true);
+        await h.control(peer).stub.setHistoryPruning(true).request();
+
+        await reRootStoredProofAt(h, PRUNED, String(snapshot.hash));
+        const after = (await storedProofView(h, PRUNED, forkId))!;
+        const held = await heldHistoryAt(h, PRUNED, REFERENCE, forkId);
+
+        expect(after.encoded, "the stored proof").to.equal(before.encoded);
+        expect(
+            held
+                .filter(({ height }) => height < anchorHeight)
+                .filter((point) => !point.block || !point.snapshot),
+            "deleted below that snapshot"
+        ).to.deep.equal([]);
+    });
+
+    it("pruning on, a dispute moves the chain anchor from a fork it was adopted on to a reduced fork → mirror-blocked (FIND-MIRROR-DISPUTE-CLEAR-1-SEWPKN): the local diamond never clears the left fork's dispute, so no honest peer releases it and each keeps its genesis and the blocks it held when it left", async function () {
         const h = TestSession.getHarness();
         // a same-fork adoption first: the mirror's anchor is on the fork
         // before the dispute moves it
         const { forkId: originalForkId } = await stagePrunedChannelPastAnchor(
             h,
             { peerCount: 4, blocksBefore: 2, blocksAfter: 1 }
+        );
+        const heldBefore = await Promise.all(
+            h.peers.map((peer) =>
+                peerBlockHeights(h, peer.index, originalForkId)
+            )
         );
         const maliciousPeerIndex = (await h.query.getNextPeerToWrite()).index;
         const { newForkId, honestPeerIndices } =
@@ -212,10 +291,7 @@ describe("Unit: AgreementManager history pruning", function () {
                         hasGenesis:
                             sm.storage.stateSnapshots.getGenesisSnapshotByForkId(
                                 args.originalForkId
-                            ) !== undefined,
-                        latestHeight: sm.storage.blocks.getLatestBlockHeight(
-                            args.originalForkId
-                        )
+                            ) !== undefined
                     };
                 },
                 { originalForkId, newForkId }
@@ -224,10 +300,14 @@ describe("Unit: AgreementManager history pruning", function () {
             expect(kept.activeForkId, `peer ${peerIndex} moved`).to.equal(
                 newForkId
             );
+            // the mirror keeps the left fork disputed (the finding above):
+            // when it clears the dispute, the left fork is released and
+            // this expectation flips
             expect(kept.hasGenesis, "the left fork's genesis").to.equal(true);
-            expect(kept.latestHeight, "the left fork's blocks").to.be.at.least(
-                0
-            );
+            expect(
+                await peerBlockHeights(h, peerIndex, originalForkId),
+                "the left fork's blocks"
+            ).to.deep.equal(heldBefore[peerIndex]);
         }
     });
 });

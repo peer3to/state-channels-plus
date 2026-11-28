@@ -73,3 +73,6 @@ The prune operations delete exactly one phase's set across the block, snapshot, 
 - [x] `UNIT-TEST-STORAGE-FACADE-3-5EA2ND.P6` — `pruneBelowAnchor` where a pruned block's state is the genesis state: the genesis state stays
 - [x] `UNIT-TEST-STORAGE-FACADE-3-5EA2ND.P7` — `pruneBelowAnchor` at height 0: nothing is deleted
 - [x] `UNIT-TEST-STORAGE-FACADE-3-5EA2ND.P8` — `pruneFork` of a left fork: its blocks, snapshots (the genesis too), states and change points are gone; a state the next fork's genesis holds stays, and the next fork is untouched
+- [x] `UNIT-TEST-STORAGE-FACADE-3-5EA2ND.P9` — `pruneBelowAnchor`: the inbound and outbound message blocks, a queue entry, block calldata, a fraud proof, a proof-evidence record and the stored proof all stay
+- [x] `UNIT-TEST-STORAGE-FACADE-3-5EA2ND.P10` — `pruneSkippedHistory`: the same items all stay
+- [x] `UNIT-TEST-STORAGE-FACADE-3-5EA2ND.P11` — `pruneFork`: the same items all stay

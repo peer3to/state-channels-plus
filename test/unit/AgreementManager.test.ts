@@ -1314,32 +1314,23 @@ describe("Unit: AgreementManager", function () {
                 honestPeerIndices: otherIndices
             });
             // its mirror holds the adoption: the anchor left the fork while
-            // its held reduction keeps it on that fork
-            await waitFor(
-                async () =>
-                    String(
-                        (
-                            await h.query.getLocalStateSnapshot(
-                                h.getPeer(heldIndex)
-                            )
-                        ).forkID
-                    ) === String(newForkId),
-                h.event.protocolEventTimeoutMs()
-            );
+            // its held reduction keeps it on that fork. The anchor event's
+            // handler waits for that reduction, so its spy fires only after
+            // the release
+            await h.assert.snapshot.localSnapshotsChangedWait({
+                expectedForkId: newForkId
+            });
             const activeForkId = await h
                 .control(h.getPeer(heldIndex))
                 .query.getForkId()
                 .request();
             const keptCount = await forkEvidenceCount(h, heldIndex, leftForkId);
             await heldReduction.release();
-            await waitFor(
-                async () =>
-                    (await h
-                        .control(h.getPeer(heldIndex))
-                        .query.getForkId()
-                        .request()) === newForkId,
-                h.event.protocolEventTimeoutMs()
-            );
+            await h.assert.dispute.reductionCompletedWait({
+                sourceForkId: leftForkId,
+                reducedForkId: newForkId,
+                peerIndices: [heldIndex]
+            });
             await postNextForkAnchor(h, newForkId, [
                 heldIndex,
                 ...otherIndices

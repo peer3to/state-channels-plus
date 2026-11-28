@@ -1,13 +1,16 @@
 import { block, randomAddress, transactionHeader } from "../factory";
+import Clock from "@/Clock";
 import Storage from "@/storage";
 import {
     heldBlockHeights,
     heldSnapshotHeights,
     heldStateHeights,
-    storeForkHistory
+    storeForkHistory,
+    storeNeverPrunedItems
 } from "@test/fixtures/PruningStaging";
 import { expect } from "chai";
-import { describe, it } from "mocha";
+import { ethers } from "hardhat";
+import { before, describe, it } from "mocha";
 
 describe("History pruning stores", () => {
     describe("BlockStorage deletes", () => {
@@ -419,6 +422,51 @@ describe("History pruning stores", () => {
             expect(storage.getGenesisStateMachineState(next.forkId)).to.equal(
                 reducedState
             );
+        });
+    });
+    describe("never pruned", function () {
+        // a queue entry records its arrival time
+        before(async () => {
+            await Clock.init(ethers.provider);
+        });
+
+        it("pruneBelowAnchor → the message blocks, the queue entry, the block calldata, the fraud proof, the proof evidence and the stored proof all stay", () => {
+            const storage = new Storage();
+            const history = storeForkHistory(storage, 5);
+            const read = storeNeverPrunedItems(storage, history);
+            const before = read();
+            expect(Object.values(before)).to.not.include(undefined);
+
+            const pruned = storage.pruneBelowAnchor(history.forkId, 3);
+
+            expect(pruned.blockCount, "the prune ran").to.equal(3);
+            expect(read()).to.deep.equal(before);
+        });
+
+        it("pruneSkippedHistory → the message blocks, the queue entry, the block calldata, the fraud proof, the proof evidence and the stored proof all stay", () => {
+            const storage = new Storage();
+            const history = storeForkHistory(storage, 5);
+            const read = storeNeverPrunedItems(storage, history);
+            const before = read();
+            expect(Object.values(before)).to.not.include(undefined);
+
+            const pruned = storage.pruneSkippedHistory(history.forkId, -1, 4);
+
+            expect(pruned.blockCount, "the prune ran").to.equal(4);
+            expect(read()).to.deep.equal(before);
+        });
+
+        it("pruneFork → the message blocks, the queue entry, the block calldata, the fraud proof, the proof evidence and the stored proof all stay", () => {
+            const storage = new Storage();
+            const history = storeForkHistory(storage, 5);
+            const read = storeNeverPrunedItems(storage, history);
+            const before = read();
+            expect(Object.values(before)).to.not.include(undefined);
+
+            const pruned = storage.pruneFork(history.forkId);
+
+            expect(pruned.blockCount, "the prune ran").to.equal(5);
+            expect(read()).to.deep.equal(before);
         });
     });
 });

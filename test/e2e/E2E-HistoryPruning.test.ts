@@ -36,13 +36,7 @@ describe("E2E: history pruning", function () {
         const { forkId, anchor } = await stagePrunedChannelPastAnchor(h, {
             peerCount: 3,
             blocksBefore: 3,
-            blocksAfter: 3,
-            timeConfig: {
-                p2pTime: 5,
-                agreementTime: 4,
-                chainFallbackTime: 2,
-                evidenceTime: 4
-            }
+            blocksAfter: 3
         });
         for (const peer of h.peers) {
             const stored = (await storedProofView(h, peer.index, forkId))!;
@@ -147,7 +141,7 @@ describe("E2E: history pruning", function () {
         ]);
     });
 
-    it("pruning on, an auditor whose state at the disputer's final point is pruned (its own final point and latest state are later) does not judge that proof, stores no counter, sends no kill, and its own dispute upload lands on chain", async function () {
+    it("pruning on, an auditor whose state at the disputer's final point is pruned (its own final point and latest state are later) stores no counter for that proof, sends no kill, and its own dispute upload lands on chain", async function () {
         const h = TestSession.getHarness();
         const { forkId, writer, silenced, height } =
             await stageMissingParticipantSignature(h, {
@@ -211,21 +205,18 @@ describe("E2E: history pruning", function () {
         expect(lastMilestoneFirstBlock(opening).height).to.equal(
             writerFinal.height
         );
-        await waitFor(
-            async () => (await auditorUploads.submissions()).length > 0,
-            h.event.protocolEventTimeoutMs()
-        );
-        const own = Codec.decode(
-            (await auditorUploads.submissions())[0].encodedDispute,
-            Type.Dispute
-        );
-        await waitFor(
-            async () =>
-                (await committedDisputeLogs(h)).some(
-                    ({ commitment }) => commitment === commitmentOf(own)
-                ),
-            h.event.protocolEventTimeoutMs()
-        );
+        // the writer's dispute, then the auditor's own upload, are committed
+        await h.assert.dispute.committedWait({
+            peersIndices: [silenced.index],
+            expectedCount: 2
+        });
+        const [ownUpload] = await auditorUploads.submissions();
+        expect(ownUpload, "the auditor's own upload").to.not.equal(undefined);
+        const own = Codec.decode(ownUpload.encodedDispute, Type.Dispute);
+        expect(
+            (await committedDisputeLogs(h)).map(({ commitment }) => commitment),
+            "the auditor's own dispute is committed"
+        ).to.include(commitmentOf(own));
 
         expect(own.input.disputer, "the auditor's own dispute").to.equal(
             silenced.address

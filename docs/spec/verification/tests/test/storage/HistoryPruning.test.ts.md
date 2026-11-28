@@ -12,7 +12,9 @@ second fork's genesis share one state. It then calls each store's new delete and
 `Storage` prune operations, and asserts the returned counts or hashes and, per height, which blocks,
 snapshots, states and change points stay. Two cases read `getPreviousRelevantTimestamp` after
 `pruneSkippedHistory`: at the final point (its block below deleted) and right above it (the
-final-point block held).
+final-point block held). Three cases also store the items pruning never touches (an inbound and an
+outbound message block, a proof-origin queue entry, block calldata, a fraud proof, a proof-evidence
+record and the stored proof), run one prune operation each and read every item back unchanged.
 
 ## Tests
 
@@ -34,3 +36,6 @@ final-point block held).
 - `a pruned block whose state is also the fork genesis state → the genesis state stays`: UNIT-TEST-STORAGE-FACADE-3-5EA2ND.P6
 - `an anchor at height 0 → nothing is below it, nothing is deleted`: UNIT-TEST-STORAGE-FACADE-3-5EA2ND.P7
 - `a left fork → its blocks, snapshots (the genesis too), states and change points are gone; a state the next fork's genesis also holds stays, and the next fork is untouched`: UNIT-TEST-STORAGE-FACADE-3-5EA2ND.P8
+- `pruneBelowAnchor → the message blocks, the queue entry, the block calldata, the fraud proof, the proof evidence and the stored proof all stay`: UNIT-TEST-STORAGE-FACADE-3-5EA2ND.P9
+- `pruneSkippedHistory → the message blocks, the queue entry, the block calldata, the fraud proof, the proof evidence and the stored proof all stay`: UNIT-TEST-STORAGE-FACADE-3-5EA2ND.P10
+- `pruneFork → the message blocks, the queue entry, the block calldata, the fraud proof, the proof evidence and the stored proof all stay`: UNIT-TEST-STORAGE-FACADE-3-5EA2ND.P11

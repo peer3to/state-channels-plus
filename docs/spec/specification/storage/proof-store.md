@@ -464,6 +464,8 @@ every peer re-roots on the chain update.
 
 <a id="req-proofstore-4-xb8z9w.t1.p3"></a>`REQ-PROOFSTORE-4-XB8Z9W.T1.P3` — With the state at the new anchor and the blocks below the final point absent, a re-root at the snapshot below the final point still passes from the record's own hop: the anchor moves there, the hop and the final point with its state are kept.
 
+<a id="req-proofstore-4-xb8z9w.t1.p4"></a>`REQ-PROOFSTORE-4-XB8Z9W.T1.P4` — Pruning on, a re-root at a snapshot no kept hop verifies from (the stored final point) whose state is not held: the record is kept unchanged and nothing below that snapshot is deleted.
+
 #### <a id="req-proofstore-5-zh56d4.t1"></a>`REQ-PROOFSTORE-5-ZH56D4.T1`
 
 **Requirements / invariants:**
@@ -591,13 +593,15 @@ final-point block whose block below is deleted and fails no operation.
 
 <a id="req-proofstore-8-r38ky5.t1.p9"></a>`REQ-PROOFSTORE-8-R38KY5.T1.P9` — Pruning on, a side-chain dispute that hops above a seated joiner's final point without the joiner's JOIN is still killed by the joiner's final-point regression counter.
 
-<a id="req-proofstore-8-r38ky5.t1.p10"></a>`REQ-PROOFSTORE-8-R38KY5.T1.P10` — Pruning on, an auditor that pruned the state at the disputer's final point (its own final point and latest state are later) does not judge that proof, stores no counter and sends no kill, and its own dispute lands on chain.
+<a id="req-proofstore-8-r38ky5.t1.p10"></a>`REQ-PROOFSTORE-8-R38KY5.T1.P10` — Pruning on, an auditor that pruned the state at the disputer's final point (its own final point and latest state are later) stores no counter for that proof and sends no kill, and its own dispute lands on chain.
 
 <a id="req-proofstore-8-r38ky5.t1.p11"></a>`REQ-PROOFSTORE-8-R38KY5.T1.P11` — Pruning on, the chain anchor left a fork that was still disputed in the mirror, and the node has followed the reduced fork: at the first later anchor event at which the mirror holds no dispute on the left fork, every honest peer deletes that fork's whole history.
 
 <a id="req-proofstore-8-r38ky5.t1.p12"></a>`REQ-PROOFSTORE-8-R38KY5.T1.P12` — Pruning on, the author's fully signed final-point block, the block below it deleted: the posting decision completes without a failure and posts nothing on chain.
 
 <a id="req-proofstore-8-r38ky5.t1.p13"></a>`REQ-PROOFSTORE-8-R38KY5.T1.P13` — Pruning on, the author's final-point block one participant signature short, the block below it deleted: the posting decision completes without a failure and posts nothing on chain.
+
+<a id="req-proofstore-8-r38ky5.t1.p14"></a>`REQ-PROOFSTORE-8-R38KY5.T1.P14` — Pruning off, a re-root at an anchor below the final point with no dispute mirrored: the anchor moves and nothing below it is deleted.
 
 ## Future Work
 
