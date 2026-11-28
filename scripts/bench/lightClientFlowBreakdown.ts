@@ -50,10 +50,12 @@ import { Interface, type InterfaceAbi } from "ethers";
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
-import type {
-    FlowBenchLabels,
-    FlowBenchPeer,
-    FlowBenchTrace
+import {
+    FLOW_BENCH_FIRST_ADDRESS_SLOT,
+    FLOW_BENCH_LAST_ADDRESS_SLOT,
+    type FlowBenchLabels,
+    type FlowBenchPeer,
+    type FlowBenchTrace
 } from "../../test/fixtures/lightClient/node/flowBench";
 
 /** Hex characters of a prefix, of `Blake2_128` and of an address. */
@@ -64,8 +66,8 @@ const SLOT_HEX = 64;
 const ZERO_ADDRESS = `0x${"0".repeat(40)}`;
 
 /** The manager's value slots: config 0-5, state machine and facet addresses 6-15. */
-const LAST_CONFIG_SLOT = 5n;
-const LAST_ADDRESS_SLOT = 15n;
+const LAST_CONFIG_SLOT = BigInt(FLOW_BENCH_FIRST_ADDRESS_SLOT - 1);
+const LAST_ADDRESS_SLOT = BigInt(FLOW_BENCH_LAST_ADDRESS_SLOT);
 /** Elements of a dynamic array, and words of a long `bytes`, whose slots are named. */
 const ARRAY_ELEMENTS = 1 << 20;
 /** Slots the storage-layout search generates at one mapping depth before it stops. */
@@ -644,7 +646,8 @@ function classify(
             ([slot, address]) => [address, `slot ${slot}`]
         )
     );
-    const stateMachine = labels?.managerAddressSlots[6];
+    const stateMachine =
+        labels?.managerAddressSlots[FLOW_BENCH_FIRST_ADDRESS_SLOT];
     const { address } = parsed;
     if (parsed.kind === "storage") {
         if (address === manager) {
@@ -1346,11 +1349,18 @@ function spread(values: number[]): string {
 type DriverRun = {
     file: string;
     passed: boolean;
+    /** Set for a warm run: whether its warm-up passed too. */
+    warmUpPassed?: boolean;
     nodeCpuSeconds: number;
     nodeProcesses: number;
     totalRequests?: number;
     proofRequests?: number;
 };
+
+/** Whether a run, and its warm-up when it has one, passed: only such runs enter a median or spread. */
+function runPassed(run: DriverRun): boolean {
+    return run.passed && run.warmUpPassed !== false;
+}
 
 /** The off and on runs' requests other than proofs and headers, of one flow. */
 type FlowRequests = { off: RequestMetrics[]; on: RequestMetrics[] };
@@ -1428,7 +1438,7 @@ function report(
     const lines: string[] = [
         "# Light client flow breakdown",
         "",
-        `Results: ${dir}. Numbers are the median over the runs, with min-max when they differ; requests are summed over the flow's peers.`,
+        `Results: ${dir}. Numbers are the median over the runs that passed, with min-max when they differ; requests are summed over the flow's peers.`,
         ""
     ];
     for (const [flow, runs] of byFlow) {
@@ -1440,14 +1450,17 @@ function report(
         const off = (flowDriver.off as DriverRun[] | undefined) ?? [];
         const on =
             (flowDriver[warm ? "warm" : "on"] as DriverRun[] | undefined) ?? [];
+        const passedOff = off.filter(runPassed);
+        const passedOn = on.filter(runPassed);
         lines.push(`## ${flow}`, "");
         lines.push(
             "| | off | on |",
             "|---|---|---|",
-            `| runs passed | ${off.filter((r) => r.passed).length}/${off.length} | ${on.filter((r) => r.passed).length}/${on.length} |`,
-            `| requests | ${spread(off.flatMap((r) => r.totalRequests ?? []))} | ${spread(on.flatMap((r) => r.totalRequests ?? []))} |`,
-            `| node CPU s | ${spread(off.map((r) => r.nodeCpuSeconds))} | ${spread(on.map((r) => r.nodeCpuSeconds))} |`,
-            `| node processes | ${spread(off.map((r) => r.nodeProcesses))} | ${spread(on.map((r) => r.nodeProcesses))} |`,
+            `| runs passed | ${passedOff.length}/${off.length} | ${passedOn.length}/${on.length} |`,
+            `| runs failed | ${off.length - passedOff.length} | ${on.length - passedOn.length} |`,
+            `| requests | ${spread(passedOff.flatMap((r) => r.totalRequests ?? []))} | ${spread(passedOn.flatMap((r) => r.totalRequests ?? []))} |`,
+            `| node CPU s | ${spread(passedOff.map((r) => r.nodeCpuSeconds))} | ${spread(passedOn.map((r) => r.nodeCpuSeconds))} |`,
+            `| node processes | ${spread(passedOff.map((r) => r.nodeProcesses))} | ${spread(passedOn.map((r) => r.nodeProcesses))} |`,
             ""
         );
         const values = (pick: (run: RunMetrics) => number) =>
@@ -1986,12 +1999,26 @@ function main(): void {
             flows: Record<string, Record<string, DriverRun[] | unknown>>;
         }
     ).flows;
+    // the runs that passed, by file: a failed run enters no median or spread
+    const passedFiles = new Set(
+        Object.values(driver).flatMap((modes) =>
+            Object.values(modes).flatMap((runs) =>
+                Array.isArray(runs)
+                    ? (runs as DriverRun[]).filter(runPassed).map((r) => r.file)
+                    : []
+            )
+        )
+    );
     const byFlow = new Map<string, RunMetrics[]>();
     const requestsByFlow = new Map<string, FlowRequests>();
     for (const name of readdirSync(dir).sort()) {
         // a warm run's warm-up file (<flow>-warm[-<r>].warm-up.json) does not match
         const match = /^(.+)-(off|on|warm)(?:-\d+)?\.json$/.exec(name);
         if (!match) continue;
+        if (!passedFiles.has(name)) {
+            console.log(`${name}: the run failed, left out`);
+            continue;
+        }
         const file = JSON.parse(
             readFileSync(path.join(dir, name), "utf8")
         ) as FlowFile;

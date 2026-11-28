@@ -25,7 +25,9 @@ watched key stays watched until its subscription ends.
 
 Both paths replay the same blocks and calls. Every light client answer is also compared with the
 node's answer pinned to the same block hash (compare mode, `LIGHT_CLIENT_COMPARE_READS`,
-`REQ-LC-11-MTCBF9`), so a benchmark run is also a correctness run.
+`REQ-LC-11-MTCBF9`). Compare mode is off by default and is set with `BENCH_COMPARE=1`, so only a run
+that sets it is a correctness run. The cost and capacity runs below did not set it; the correctness
+runs are named as such.
 
 ## How it is measured
 
@@ -55,7 +57,9 @@ node with it, which shows what recording the touched keys costs the node when no
 each light client path. The calls of all paths on the same blocks are compared in one run of all
 paths on one node. One call set per round leaves the node mostly producing blocks, so the runs that
 measure its cost per path raise the calls with `BENCH_CALL_SETS`, the times each path runs the call
-set per round.
+set per round. The sets after the first repeat its calls at the same block, so most of their reads
+reuse proofs the first set fetched: those runs describe repeated calls, and the first set is
+reported apart.
 
 Development runs use a local dev node. Reported numbers come from farm hosts taken out of the test
 pool for the run, with their CPU, memory and network stated next to each result.
@@ -270,9 +274,27 @@ Where the build departs from the card is listed in
 Measured on 2026-11-22. Node: `zero-fee-node` built from peer3-parachain `b47ecb2` (node PR #3), dev
 mode with interval sealing, one block every 2 s. SDK: branch `lc-399-benchmarks` (#613). Hosts: farm
 workers testing1 to testing5, each 8 cores of an AMD EPYC 9645, 16 GB, Debian 13, taken out of the
-test pool for the runs. Their clocks agreed within 0.6 ms (NTP), which bounds the error of stage
-times measured across hosts. Every run's `results.json` is kept in `logs/bench/` of the machine that
-ran it; none is in the repository.
+test pool for the runs. The raw `results.json` files are not in the repository: see Where the data is,
+at the end of this section.
+
+Limits of these numbers:
+
+- **SDK commit.** The 22 Nov tables (Calls, Pushes and reconnects, Capacity) ran on the light client
+  code of `eb075a47e`; no later commit changed it before the write-up at `3f56986c1`. The channel flows
+  table names `69332517e`, and the capacity ramps with the flows' workload the commits stated with
+  them; where a table does not name one, it ran between 22 and 27 Nov. All of these predate
+  `8594d659f` and `0e2344e6f` (28 Nov), which prove a pushed partition's reads from one trie per
+  accepted block. Their verify-and-apply times, peer heap and read latencies describe the earlier
+  code, and were not measured again. The two later runs (Farm validation, Network check) name theirs.
+- **Clocks.** The farm hosts' clocks were synchronised by NTP, which reported agreement within 0.6 ms.
+  The offset between hosts was not recorded in any run's results, so that bound was not checked per
+  run. Transit and end-to-end times subtract a node timestamp from a peer-host one, and the lag
+  thirds order pushes by each peer host's own clock; each carries that error. If the bound holds, it
+  is under 3% of the smallest median transit (24 ms).
+- **Push bytes.** Sizes and outbound rates come from the JSON of each push's `params`, not from the
+  frame as received. The frame adds a 58-byte envelope and up to 4 bytes of WebSocket framing
+  (0.8% of an 8.3 KB push), and TCP and IP headers add about 3.5% on top, which these figures leave
+  out. They are low by under 5%. The drivers now record the frame's length.
 
 ### Correctness
 
@@ -285,7 +307,8 @@ error was logged.
 
 Each path ran alone on a fresh node, 5 times, 30 rounds of 10 call sets (2,700 calls per run, 29
 blocks, about 90 s), on testing1. Node CPU is the node process's, over the whole run; mean and
-standard deviation of the 5 runs.
+standard deviation of the 5 runs. Reconnects (`BENCH_RECONNECT_EVERY`, default every 10 rounds) and
+compare mode were off in these runs, so no reconnect fell inside the node CPU window.
 
 | Path                                                   | Node CPU per run | Requests to the node     | Calls answered locally |
 | ------------------------------------------------------ | ---------------- | ------------------------ | ---------------------- |
@@ -296,7 +319,12 @@ standard deviation of the 5 runs.
 | Light client following nothing (`cold`)                | 2.17 ± 0.13 s    | 5,323 (2,610 proofs)     | 2,700                  |
 
 - Following the channel removed 84% of the requests (2,712 to 434) and 53% of the node's CPU on this
-  call mix. Recording what transactions touch costs the node nothing measurable while nobody
+  call mix, with 10 call sets per round: 9 of every 10 sets repeat reads the first set fetched.
+  Counting the first set of each round alone (270 calls per run, from the recorded `set` field, mean
+  of 5 runs), strategy 2 made 422.8 requests and strategy 1 made 511.0, against 271.2 on the current
+  path: 56% and 88% more, not fewer. The later sets (2,430 calls) made 2.2 and 2.0 requests against
+  2,432.2. The cold path made 995.4 in the first set and 4,322.6 later. The node's CPU is one figure per
+  run, so it cannot be cut per set. Recording what transactions touch costs the node nothing measurable while nobody
   subscribes (2.24 against 2.27 s).
 - A light client that holds no partition costs the node as much as the current path: its proofs
   replace the calls.
@@ -304,6 +332,12 @@ standard deviation of the 5 runs.
   hit rate 42%. Both are properties of the synthetic mix, 4 of whose 9 call kinds read only the
   followed channel: every read of the channel's own state came from the push (hit rate 1.0), reads of
   other contracts from proofs (hit rate 0.08 to 0.25). The real share needs S5.0.
+- The hit rate counts the environment key (the current Ethereum block key) as a key like the others.
+  A following light client holds it once per block, while the cold path proved it on each call: 420
+  of the cold path's 1,980 proved keys. Without it the overall rate is 27% (1,560 cold keys), the
+  three kinds of reads of other contracts score 0.0 instead of 0.08 to 0.25, and the call without a
+  sender 0.5 instead of 0.67. The in-partition kinds stay at 1.0. These are re-cut from the recorded
+  keys of the 60-round comparison run.
 
 Latency per call kind, first call set of each round (nothing held yet at that block), 5 runs pooled,
 150 calls per cell: median / p95, and requests per call.
@@ -375,10 +409,16 @@ From the comparison run (one followed channel, 4 channels written per round):
 - Stages, median: the node built a push in 2 ms, dispatched it in under 1 ms, transit took 1 ms, the
   peer verified and applied it in 2 ms; 5 ms from the end of the block's execution to verified.
 - Reconnect, from dropping the socket until the light client held the node's new sync: 302 ms median,
-  307 ms max (6 drops per path), the sync carrying the partition's 7 values.
+  307 ms max (6 drops per path), the sync carrying the partition's 7 values. The provider waits 250 ms
+  (`RECONNECT_INITIAL_DELAY_MS`) before its first reconnect attempt, so without that wait the median
+  is 52 ms and the max 57 ms (from the 12 recorded times, 300 to 307 ms). The driver records the net
+  time as its own field from now on. Drops come every 10 rounds by default
+  (`BENCH_RECONNECT_EVERY=10`), which this run used; they fall inside a run's node CPU window, and
+  the cost runs above turned them off.
 - One transaction writing 4 channels (`BENCH_CHANNELS_PER_TX=4`, as a multicall over channels does):
   the followed partition held 13 values instead of 7, a push carried 5 values and 17 new proof nodes
-  (34 at p95) and 9.4 KB instead of 8.3 KB, and a reconnect took 259 ms.
+  (34 at p95) and 9.4 KB instead of 8.3 KB, and a reconnect took 259 ms (9 ms without the 250 ms
+  wait).
 
 ### Capacity
 
@@ -387,7 +427,9 @@ Simulated peers ran on testing2 to testing5, 8 threads per host, each peer with 
 verifying and applying every push with the SDK's `FrontierPushedPartition`. The ramp driver ran
 elsewhere and started the peers over ssh. Each step ran 60 s after a 10 s warm-up. 10% of peers also
 proved one key outside their partition at each block. Node CPU and memory are per-minute samples of
-the node process taken during the step, so they are approximate.
+the node process taken during the step, so they are approximate. The driver samples a node only on
+its own host, so these samples were taken by hand on testing1 (`farm/cap/samples.txt` and
+`samples-push.txt`).
 
 Shared partitions: 20 channels, half written each block, so up to 1,600 peers followed one
 partition.
@@ -424,31 +466,32 @@ Stages per step, median / p95 in ms. Proofs delivered is pushes per second, one 
 block, each carrying its proof. Verify and apply is the time a peer's thread spent on one push, so it
 is the peer's CPU per block for keeping its partition. The slowest peer is the one with the highest
 median end to end in the step. Initial sync is from opening the subscription to the first verified
-sync, with all of a step's peers opening at once. Fallback is one proof of a key outside the
+sync, with all of a step's new peers opening at once; Peers opened is how many that was (the
+step's subscribers less the previous step's). Fallback is one proof of a key outside the
 partition, read by 10% of peers at each block.
 
 Shared partitions:
 
-| Subscribers | Proofs delivered | Build | Dispatch  | Transit   | Verify and apply | Slowest peer end to end | Initial sync  | Fallback  |
-| ----------- | ---------------- | ----- | --------- | --------- | ---------------- | ----------------------- | ------------- | --------- |
-| 3,200       | 1,600/s          | 3 / 6 | 31 / 62   | 84 / 189  | 1.2 / 2.8        | 243 / 282               | 208 / 374     | 49 / 145  |
-| 6,400       | 3,200/s          | 3 / 5 | 67 / 134  | 148 / 309 | 1.2 / 2.5        | 460 / 539               | 269 / 807     | 77 / 232  |
-| 12,800      | 6,400/s          | 3 / 7 | 135 / 281 | 294 / 587 | 1.2 / 2.6        | 927 / 1,041             | 364 / 1,223   | 142 / 439 |
-| 19,200      | 9,600/s          | 3 / 7 | 178 / 412 | 466 / 904 | 1.2 / 2.6        | 1,357 / 1,515           | 645 / 2,024   | 213 / 686 |
-| 25,600      | 12,800/s         | 3 / 7 | 235 / 553 | 370 / 769 | 1.2 / 2.5        | 1,316 / 1,486           | 2,220 / 3,755 | 173 / 572 |
-| 32,000      | 16,000/s         | 3 / 5 | 305 / 685 | 451 / 888 | 1.1 / 2.5        | 1,598 / 1,970           | 391 / 1,561   | 206 / 659 |
+| Subscribers | Peers opened | Proofs delivered | Build | Dispatch  | Transit   | Verify and apply | Slowest peer end to end | Initial sync  | Fallback  |
+| ----------- | ------------ | ---------------- | ----- | --------- | --------- | ---------------- | ----------------------- | ------------- | --------- |
+| 3,200       | 3,200        | 1,600/s          | 3 / 6 | 31 / 62   | 84 / 189  | 1.2 / 2.8        | 243 / 282               | 208 / 374     | 49 / 145  |
+| 6,400       | 3,200        | 3,200/s          | 3 / 5 | 67 / 134  | 148 / 309 | 1.2 / 2.5        | 460 / 539               | 269 / 807     | 77 / 232  |
+| 12,800      | 6,400        | 6,400/s          | 3 / 7 | 135 / 281 | 294 / 587 | 1.2 / 2.6        | 927 / 1,041             | 364 / 1,223   | 142 / 439 |
+| 19,200      | 6,400        | 9,600/s          | 3 / 7 | 178 / 412 | 466 / 904 | 1.2 / 2.6        | 1,357 / 1,515           | 645 / 2,024   | 213 / 686 |
+| 25,600      | 25,600       | 12,800/s         | 3 / 7 | 235 / 553 | 370 / 769 | 1.2 / 2.5        | 1,316 / 1,486           | 2,220 / 3,755 | 173 / 572 |
+| 32,000      | 6,400        | 16,000/s         | 3 / 5 | 305 / 685 | 451 / 888 | 1.1 / 2.5        | 1,598 / 1,970           | 391 / 1,561   | 206 / 659 |
 
 Distinct partitions:
 
-| Subscribers | Proofs delivered | Build         | Dispatch  | Transit   | Verify and apply | Slowest peer end to end | Initial sync  | Fallback  |
-| ----------- | ---------------- | ------------- | --------- | --------- | ---------------- | ----------------------- | ------------- | --------- |
-| 1,000       | 500/s            | 59 / 68       | 10 / 20   | 24 / 59   | 1.6 / 3.5        | 133 / 164               | 91 / 223      | 12 / 43   |
-| 2,000       | 1,000/s          | 112 / 127     | 16 / 33   | 50 / 118  | 1.6 / 3.5        | 254 / 323               | 118 / 193     | 28 / 89   |
-| 4,000       | 2,000/s          | 213 / 240     | 33 / 67   | 97 / 210  | 1.6 / 3.2        | 499 / 569               | 173 / 335     | 55 / 164  |
-| 8,000       | 4,000/s          | 418 / 473     | 73 / 161  | 174 / 352 | 1.6 / 3.0        | 966 / 1,048             | 344 / 644     | 87 / 272  |
-| 12,000      | 6,000/s          | 654 / 726     | 110 / 229 | 264 / 520 | 1.5 / 3.0        | 1,455 / 1,615           | 1,211 / 2,344 | 124 / 400 |
-| 16,000      | 8,000/s          | 880 / 1,004   | 154 / 327 | 337 / 653 | 1.5 / 3.0        | 1,917 / 2,091           | 498 / 2,163   | 157 / 496 |
-| 20,000      | 10,000/s         | 1,133 / 1,253 | 204 / 434 | 415 / 793 | 1.6 / 3.0        | 2,501 / 2,659           | 2,008 / 3,907 | 189 / 601 |
+| Subscribers | Peers opened | Proofs delivered | Build         | Dispatch  | Transit   | Verify and apply | Slowest peer end to end | Initial sync  | Fallback  |
+| ----------- | ------------ | ---------------- | ------------- | --------- | --------- | ---------------- | ----------------------- | ------------- | --------- |
+| 1,000       | 1,000        | 500/s            | 59 / 68       | 10 / 20   | 24 / 59   | 1.6 / 3.5        | 133 / 164               | 91 / 223      | 12 / 43   |
+| 2,000       | 1,000        | 1,000/s          | 112 / 127     | 16 / 33   | 50 / 118  | 1.6 / 3.5        | 254 / 323               | 118 / 193     | 28 / 89   |
+| 4,000       | 2,000        | 2,000/s          | 213 / 240     | 33 / 67   | 97 / 210  | 1.6 / 3.2        | 499 / 569               | 173 / 335     | 55 / 164  |
+| 8,000       | 4,000        | 4,000/s          | 418 / 473     | 73 / 161  | 174 / 352 | 1.6 / 3.0        | 966 / 1,048             | 344 / 644     | 87 / 272  |
+| 12,000      | 12,000       | 6,000/s          | 654 / 726     | 110 / 229 | 264 / 520 | 1.5 / 3.0        | 1,455 / 1,615           | 1,211 / 2,344 | 124 / 400 |
+| 16,000      | 4,000        | 8,000/s          | 880 / 1,004   | 154 / 327 | 337 / 653 | 1.5 / 3.0        | 1,917 / 2,091           | 498 / 2,163   | 157 / 496 |
+| 20,000      | 4,000        | 10,000/s         | 1,133 / 1,253 | 204 / 434 | 415 / 793 | 1.6 / 3.0        | 2,501 / 2,659           | 2,008 / 3,907 | 189 / 601 |
 
 - A peer's cost per block does not grow with the subscribers: 1.1 to 1.6 ms to verify and apply a
   push of about 9 KB (shared) or 11 KB (distinct) carrying 13 to 14 new proof nodes at the median.
@@ -457,18 +500,28 @@ Distinct partitions:
   are about twice the median peer's, its verify and apply time the same.
 - A peer's heap, after a full collection, was 26 to 31 KB per subscriber at 8,000 subscribers and
   more. Below that the figure scatters (3 to 74 KB) and is not used.
-- Initial sync varies between steps without a trend; all of a step's peers open at once.
+- Initial sync follows the peers opened at once rather than the subscriber total, so the rows are not
+  one peer's readiness: 2,220 ms when 25,600 opened together, 391 ms when 6,400 did at 32,000, and 1,211
+  ms for 12,000 against 498 for 4,000. The 20,000 distinct step is the exception: 4,000 opened and
+  the median was 2,008 ms, against 498 ms for 4,000 at 16,000; the data does not say why.
 
-Where the time goes: the node's CPU stayed under 2 of 8 cores and its outbound traffic reached 1 Gbit/s
-without either saturating. End-to-end time grows in proportion to the subscribers, in two places:
+Where the time goes: the node's CPU stayed under 2 of 8 cores (about 170% at 32,000). Its outbound
+push traffic reached 125 MB/s, 1 Gbit/s of payload before framing. testing1's link speed was not
+recorded. A 1 Gbit/s link carries about 118 MB/s of payload at most, so the link was faster than
+that, but how close it came to saturating is unknown, and the extrapolated limits below assume the
+network was not the limit. End-to-end time grows in proportion to the subscribers, in two places:
 
 - Building a push grows with the number of distinct partitions, about 0.057 ms each, because the node
   measured here proved every subscribed key at each block, idle partitions included. PR #8's node
   pushes each block's writes instead (`OQ-SPEC-LC-1-VKHDPN` item 9, and PR #8's node below).
   With 20 shared partitions it stays at 3 ms.
-- Dispatch and transit grow with the number of sockets: the node sends a block's pushes one
-  subscriber after another, 0.024 to 0.031 ms each (median dispatch plus transit, divided by the
-  subscribers).
+- Dispatch grows with the number of sockets: the node sends a block's pushes one subscriber after
+  another, 0.009 to 0.011 ms each (median dispatch divided by the subscribers). Transit grows too,
+  but it is not only the network: `receivedAt` is stamped when the peer thread's event loop reaches
+  the push, so transit includes the time a push waited behind others on that thread. With a fourth
+  peer host the median transit at 25,600 was 370 ms, against 466 ms at 19,200 on three hosts. Only
+  dispatch is charged to the node; transit is network plus harness, and the two are not separated
+  here.
 
 Estimated, not measured: on that node, building alone would take the whole 2 s block time at about 35,000 distinct
 partitions, and from there the node falls behind whatever the subscribers. On shared partitions the
@@ -637,6 +690,25 @@ watch failed in a sustained step.
 
 Measured with the farm drained of tests; results, logs and scripts are kept outside the repository
 with the bench notes of 2026-11-25 to 2026-11-27.
+
+### Where the data is
+
+No raw result is in the repository. The files are in a bench archive kept outside it
+(`lc-bench-results/`, one directory per day; the `README.md` of `2026-11-22/` names each run). Run
+names are UTC timestamps.
+
+| Table                                         | Files in the archive                                                                                                                                                           |
+| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Correctness (60 rounds, compare mode)         | `2026-11-22/farm/state-channels-plus/logs/bench/light-client-calls-2026-11-22T14-55-03-539Z`                                                                                   |
+| Calls: requests, node CPU, latency, peer work | the 25 runs `current-nolc-1` to `cold-5` in `2026-11-22/farm/paths/` (`paths-series.log` maps each to its directory)                                                           |
+| Pushes and reconnects                         | the 60-round run above, and `...T15-10-05-542Z` (4 channels per transaction)                                                                                                   |
+| Capacity, shared and distinct partitions      | `2026-11-22/driver-runs/light-client-capacity-2026-11-22T17-04-36-271Z`, `...T18-20-11-609Z`, `...T19-06-29-628Z`, `...T19-14-43-360Z`; node samples in `2026-11-22/farm/cap/` |
+| Channel flows and steady state                | `2026-11-25/w4/{before,after,compared}`, `2026-11-25/w6/{farm-onwarm,local-onwarm}`, `2026-11-26/w7/flows`, `2026-11-27/c-farm`                                                |
+| Capacity with the flows' workload             | `2026-11-26/w5/results-w5-*`, `2026-11-27/cap`, and PR #8's node in `2026-11-27/pr8`                                                                                           |
+| Farm validation, Network check                | `2026-11-28/`                                                                                                                                                                  |
+
+Each directory holds the driver's `results.json`; the breakdown tools write `breakdown.json` and
+`breakdown.md` beside the flow results.
 
 ## Farm validation (2026-11-28)
 
