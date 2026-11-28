@@ -352,7 +352,7 @@ describe("Unit: MembershipService", function () {
         });
     });
 
-    it("a failed pinned pending-set read is not observed: the lookup resolves false and warns, and the join check does not reject", async () => {
+    it("a failed pinned pending-set read is not observed: the lookup resolves undefined and warns, and the join check does not reject", async () => {
         const h = TestSession.getHarness();
         const { joiner } = await stagePendingJoinMissedByJoinerHandler(h);
         const [joinLog] = (
@@ -385,7 +385,10 @@ describe("Unit: MembershipService", function () {
                     const service = sm.channelJoinService;
                     const checkJoin = Reflect.get(service, "checkJoin");
                     await Reflect.apply(checkJoin, service, []);
-                    return { isPending, warnedByLookup };
+                    return {
+                        isReadFailed: isPending === undefined,
+                        warnedByLookup
+                    };
                 } finally {
                     Reflect.set(contract, "getPendingParticipants", read);
                     logger.warn = warn;
@@ -394,9 +397,62 @@ describe("Unit: MembershipService", function () {
             { joinBlock: joinLog.blockNumber }
         );
         expect(observed).to.deep.equal({
-            isPending: false,
+            isReadFailed: true,
             warnedByLookup: 1
         });
+    });
+
+    it("a join check past the authorization deadline whose pinned read failed arms a recheck, and the next check observes the join", async () => {
+        const h = TestSession.getHarness();
+        const { joiner } = await stagePendingJoinMissedByJoinerHandler(h);
+        const [joinLog] = (
+            await h.channelManager.queryFilter(
+                h.channelManager.filters.InboundMessagesProcessed(h.channelId)
+            )
+        ).slice(-1);
+        const armed = await h.execOnHost(
+            joiner,
+            async (sm, args) => {
+                const membership = sm.membershipService;
+                const service = sm.channelJoinService;
+                const tracked = sm.storage.forceJoin.getJoin();
+                if (!tracked) throw new Error("Expected a tracked join");
+                // the authorization deadline passed on chain and by the clock
+                sm.storage.forceJoin.startJoin(tracked.submissionHeight, 1);
+                membership.observePendingSetChangedAt(args.joinBlock);
+                const contract = sm.stateChannelManagerContract;
+                const read = contract.getPendingParticipants;
+                let isRejected = false;
+                Reflect.set(contract, "getPendingParticipants", (...a: []) => {
+                    if (isRejected) return Reflect.apply(read, contract, a);
+                    isRejected = true;
+                    return Promise.reject(new Error("transient read failure"));
+                });
+                try {
+                    const checkJoin = Reflect.get(service, "checkJoin");
+                    await Reflect.apply(checkJoin, service, []);
+                    return {
+                        isRecheckArmed:
+                            Reflect.get(service, "timer") !== undefined,
+                        isCounting:
+                            sm.storage.forceJoin.getJoin()?.countingStartsAt !==
+                            undefined
+                    };
+                } finally {
+                    Reflect.set(contract, "getPendingParticipants", read);
+                }
+            },
+            { joinBlock: joinLog.blockNumber }
+        );
+        expect(armed).to.deep.equal({
+            isRecheckArmed: true,
+            isCounting: false
+        });
+        await waitFor(
+            async () =>
+                (await readTrackedJoin(h, joiner))?.countingStartsAt !==
+                undefined
+        );
     });
 
     it("a JOIN that a later handled snapshot consumed is no longer pending at the pin", async () => {

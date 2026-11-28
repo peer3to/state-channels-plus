@@ -149,8 +149,11 @@ export async function refreshAppliedAfterLiveSnapshot(h: MathPeerTestHarness) {
  * InboundMessagesProcessed it handled) lists the joiner's own pending JOIN.
  */
 async function isOwnJoinObserved(h: MathPeerTestHarness, joiner: MathPeer) {
-    return h.execOnHost(joiner, (sm) =>
-        sm.membershipService.isSignerPendingAtLastPendingSetChange()
+    return h.execOnHost(
+        joiner,
+        async (sm) =>
+            (await sm.membershipService.isSignerPendingAtLastPendingSetChange()) ===
+            true
     );
 }
 

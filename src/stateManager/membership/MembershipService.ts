@@ -194,11 +194,12 @@ export default class MembershipService {
      * snapshot update). The join service starts its force-join bounds from
      * this observation: a read at the head could list a JOIN whose inbound
      * messages this peer has not handled, and must not start them early.
-     * False before any such event was handled.
+     * False before any such event was handled. Undefined when the pinned
+     * read failed: not observed, but not known to be unlisted either.
      */
     public async isSignerPendingAtLastPendingSetChange(
         channelId: ChannelId = this.stateManager.channelId
-    ): Promise<boolean> {
+    ): Promise<boolean | undefined> {
         const blockNumber = this.lastPendingSetChangeBlock;
         if (blockNumber === undefined) return false;
         try {
@@ -217,7 +218,7 @@ export default class MembershipService {
                 "The pending set could not be read at the last pending-set change; the join is not observed yet",
                 { blockNumber, error: errorMessage(error) }
             );
-            return false;
+            return undefined;
         }
     }
 

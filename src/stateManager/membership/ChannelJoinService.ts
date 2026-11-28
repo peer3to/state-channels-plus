@@ -2,6 +2,7 @@ import Clock from "@/Clock";
 import { StateSnapshot } from "@/models";
 import type { PreparedJoinChannelConfirmation } from "@/rpc/network/services";
 import { JoinCollectionError } from "@/rpc/network/services/joinChannel/JoinCollectionError";
+import { TIMEOUT_RECHECK_DELAY_MS } from "@/stateManager/chainFallback/ParticipantTimeoutService";
 import type StateManager from "@/stateManager/StateManager";
 import type { JoinRecord, JoinUpdate } from "@/storage/ForceJoinStorage";
 import { Status, timeoutWaitTime } from "@/types";
@@ -564,8 +565,9 @@ export default class ChannelJoinService {
 
     private async checkJoinLanded(join: JoinRecord): Promise<void> {
         const sm = this.stateManager;
-        if (await sm.membershipService.isSignerPendingAtLastPendingSetChange())
-            return this.onJoinObserved(join);
+        const isPendingAtPin =
+            await sm.membershipService.isSignerPendingAtLastPendingSetChange();
+        if (isPendingAtPin) return this.onJoinObserved(join);
         // a timer that fires early (or a check run before the deadline)
         // waits for the deadline again rather than ending the check
         if (Clock.getTimeInSeconds() <= join.authorizationDeadline)
@@ -574,7 +576,11 @@ export default class ChannelJoinService {
         if (timestamp <= join.authorizationDeadline)
             return this.armUntilJoinExpiry(join);
         // listed on chain: the last handled inbound event shows the join next
-        if (await sm.membershipService.isSignerOnChain()) return;
+        if (await sm.membershipService.isSignerOnChain()) {
+            // a failed pinned read shows no later event to wait for: read again
+            if (isPendingAtPin === undefined) this.armPendingReadRecheck(join);
+            return;
+        }
         if (!this.isActive(join)) return;
         this.logger.info(
             "The join authorization expired before the join landed"
@@ -656,6 +662,16 @@ export default class ChannelJoinService {
             { forkId, trigger }
         );
         sm.disputeManager.requestDispute(forkId);
+    }
+
+    /** Reads the pending set again after a failed pinned read. */
+    private armPendingReadRecheck(join: JoinRecord): void {
+        if (!this.isActive(join)) return;
+        this.armTimer(
+            TIMEOUT_RECHECK_DELAY_MS,
+            "pending set read recheck",
+            () => this.requestCheck()
+        );
     }
 
     /** The chain admits the join only in a block not past its authorization deadline. */
