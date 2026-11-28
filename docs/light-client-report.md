@@ -596,9 +596,15 @@ from the local mirror to the chain: whether its fork is disputed, the previous b
 commitment, and the timestamp check (`REQ-MIRROR-6-0WSB4V`). With the light client off they cost 220,
 70 and 72 calls per steadyState run, and a round costs 30.4 requests against 6.04. With it on, the
 disputed-fork key is held, but the timestamp check reads the previous block's commitment slot (the
-chain's `hasInvalidTimestamp` reads it too), a new key at every height: one watch call per block, so
-steadyState made 63 to 65 watch calls against 53 to 56 in transitions. A round then costs 1.11 cold
-and 2.15 warm. The engineer accepted that cost on 2026-11-27.
+chain's `hasInvalidTimestamp` reads it too), a new key at every height. In these runs every first
+read was watched, so that was one watch call per block (steadyState made 63 to 65 watch calls against
+53 to 56 in transitions, and a round cost 1.11 cold and 2.15 warm), and the watched set grew by one
+key per block toward the node's cap of 10,000 keys per subscription. Since the fix for that, a key is
+watched only when it is read again at a later block; a first read, such as the per-height commitment
+slot, is proven by a plain read proof (`state_getReadProof`), and keys read once are remembered for
+the last 64 blocks (`REQ-LC-12-VPAAP0`). Per-height slots then add no watched key and no watch call.
+The watch counts and the cost of a round above were measured before this change and are to be re-run;
+no figure here is measured with it.
 
 **Correctness.** Every flow ran once more in compare mode, where each read the light client answered
 was also asked of the node at the same block: 900 of 900 matched on 2026-11-25, 907 of 907 on
@@ -653,6 +659,9 @@ carries a partition of 110 keys with 3 of them written, and the node builds and 
 on a single thread. At 1,100 distinct subscribers building the pushes took 1.77 s of the 2 s block
 (p95 1.97 s); with 1,024 watched keys each subscriber's push re-proved all of them, about 12 ms per
 subscriber and a 92 KB watch push.
+
+Re-run pending: every row above was measured before a key was watched only when read again at a
+later block, so the capacity rows are to be re-run with it.
 
 Which row applies: the third and fourth rows (2026-11-25) watched 50 keys that never expired. Before 2026-11-26 every received block made one commitment read, a key never
 written, and each such key stayed watched, so a long-running peer filled its 1,024 places (fifth

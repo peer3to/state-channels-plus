@@ -20,6 +20,11 @@ type SubscriptionId = string;
 export type SubscriptionKey = string;
 /** A key of the chain's state trie, lowercase 0x-prefixed. */
 type StorageKey = string;
+/** A block's number on the chain. */
+type BlockNumber = number;
+
+/** How many blocks back a key's first read is remembered: a read of it after that is a first read again. */
+const FIRST_READ_WINDOW_BLOCKS = 64;
 
 /**
  * Most notifications kept for a subscription id the socket does not know
@@ -127,8 +132,8 @@ type SubscribedSocket = {
  * refuses, is opened again.
  *
  * The subscription of the contract followed with {@link followContract} also
- * takes watched keys: keys a read had the node prove, which the node keeps
- * current for it from then on. Every new subscription of that contract gets
+ * takes watched keys: keys read again at a later block, which a read had the
+ * node prove and which the node keeps current for it from then on. Every new subscription of that contract gets
  * the keys watched so far again, once its first message arrived.
  */
 export class LightClientSubscriptions {
@@ -142,6 +147,12 @@ export class LightClientSubscriptions {
     private watchingContract?: ContractAddress;
     /** The keys a node confirmed it keeps current: each new subscription watches them again. */
     private readonly watchedKeys = new Set<StorageKey>();
+    /**
+     * The keys read once and not watched, with the block of the read, for the
+     * last {@link FIRST_READ_WINDOW_BLOCKS} blocks: a key is watched only
+     * when read again at a later block, so keys new at every block never are.
+     */
+    private readonly firstReads = new Map<StorageKey, BlockNumber>();
     private readonly sockets = new Map<NodeSocket, SubscribedSocket>();
     private readonly unwatchNodes: (() => void)[] = [];
     private nextKey = 0;
@@ -218,9 +229,32 @@ export class LightClientSubscriptions {
             throw new StorageProofError(
                 "The node answered no watch of the asked keys at the block"
             );
-        for (const key of answer.watched)
+        for (const key of answer.watched) {
             this.watchedKeys.add(key.toLowerCase());
+            this.firstReads.delete(key.toLowerCase());
+        }
         return { proof: answer.proof };
+    }
+
+    /**
+     * The keys of `keys` to watch when read at `block`: watched already, or
+     * first read at an earlier block within the window. The others are
+     * remembered as first reads at `block`.
+     */
+    repeatedKeys(keys: string[], block: ProvenBlock): string[] {
+        for (const [key, read] of this.firstReads)
+            if (read <= block.number - FIRST_READ_WINDOW_BLOCKS)
+                this.firstReads.delete(key);
+        return keys.filter((key) => {
+            const lowercase = key.toLowerCase();
+            if (this.watchedKeys.has(lowercase)) return true;
+            const read = this.firstReads.get(lowercase);
+            if (read === undefined) {
+                this.firstReads.set(lowercase, block.number);
+                return false;
+            }
+            return read < block.number;
+        });
     }
 
     /** Whether a subscription on a socket of `node` takes watched keys now. */
@@ -243,6 +277,7 @@ export class LightClientSubscriptions {
         this.followed.clear();
         this.watchingContract = undefined;
         this.watchedKeys.clear();
+        this.firstReads.clear();
     }
 
     /** The watching contract's subscription on a socket of `node` that has had its first message. */
