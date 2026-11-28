@@ -5,6 +5,7 @@ import LocalDiamondArtifact from "../../artifacts/contracts/V1/StateChannelDiamo
 
 import { StateChannelManagerInterface } from "@typechain-types/index";
 import { Artifact } from "hardhat/types";
+import { deployArtifactLocal, linkLibraries } from "./deployLocal";
 import { config } from "@/utils/config";
 import type { Address } from "@/types/types";
 import { routedFacetArtifacts } from "@/utils/routedFacets";
@@ -117,34 +118,6 @@ async function deployedAddress(
         gasUsed: receipt.gasUsed
     });
     return address;
-}
-
-/** Deploys `artifact` on a local network, with no contract size preflight. */
-export async function deployArtifactLocal(
-    artifact: Artifact,
-    signer: Signer,
-    options?: {
-        libs?: Record<string, string>;
-        args?: any[];
-    }
-): Promise<Address> {
-    const linkedArtifact = linkLibraries(artifact, options?.libs || {});
-    const factory = new ContractFactory(
-        artifact.abi,
-        linkedArtifact.bytecode,
-        signer
-    );
-    const response = await signer.sendTransaction(
-        await factory.getDeployTransaction(...(options?.args || []))
-    );
-    const receipt = await response.wait();
-    const address = receipt?.contractAddress;
-    if (!address) {
-        throw new Error(
-            `Local deployment failed: missing contractAddress in receipt for ${artifact.contractName}`
-        );
-    }
-    return address as Address;
 }
 
 export async function deployFacets(
@@ -357,37 +330,5 @@ export async function deployLocalDiamondWithStateMachineAddress(
     return { address: diamondAddress, signer };
 }
 
-export function linkLibraries(
-    artifact: Artifact,
-    libs: Record<string, string>
-): Artifact {
-    let linkedBytecode = artifact.bytecode;
-
-    // Iterate over each source path in linkReferences
-    for (const sourcePath in artifact.linkReferences) {
-        const libraries = artifact.linkReferences[sourcePath];
-
-        // Iterate over each library name under the source path
-        for (const libName in libraries) {
-            const deployedAddress = libs[libName];
-            if (!deployedAddress) {
-                throw new Error(
-                    `Missing deployed address for library '${libName}'`
-                );
-            }
-
-            // Replace each occurrence using the exact byte positions
-            for (const { start, length } of libraries[libName]) {
-                const addressWithoutPrefix = deployedAddress
-                    .toLowerCase()
-                    .replace(/^0x/, "");
-                linkedBytecode =
-                    linkedBytecode.substring(0, 2 + start * 2) +
-                    addressWithoutPrefix +
-                    linkedBytecode.substring(2 + (start + length) * 2);
-            }
-        }
-    }
-
-    return { ...artifact, bytecode: linkedBytecode };
-}
+// kept on the package root; deployArtifactLocal stays off it
+export { linkLibraries } from "./deployLocal";

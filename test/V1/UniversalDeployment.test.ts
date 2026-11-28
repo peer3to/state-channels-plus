@@ -5,9 +5,9 @@ import { DEFAULT_MAX_CHANNEL_PARTICIPANTS } from "../../scripts/V1/deploy";
 import {
     deploy,
     deployArtifact,
-    deployArtifactLocal,
     deployLocalDiamond
 } from "../../scripts/V1/deploy";
+import { deployArtifactLocal } from "../../scripts/V1/deployLocal";
 import LocalContractExecutorSigner from "@/evm/signer/LocalContractExecutorSigner";
 import { ContractSizeLimitError, EIP170_RUNTIME_LIMIT_BYTES } from "@/index";
 import { Codec, SignatureUtils, Type } from "@/utils";
