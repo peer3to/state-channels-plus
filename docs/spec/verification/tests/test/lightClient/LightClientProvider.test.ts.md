@@ -33,6 +33,8 @@ best block, or a distributed worker.
 - `asks the endpoint once for its best block for two reads made while its answer is awaited`: REQ-LC-1-JT5PKT.T1.P27
 - `asks the endpoint for its best block again for a read made after the block floor rose above a lookup still awaited`: REQ-LC-1-JT5PKT.T1.P28
 - `sends the node a read at an earlier block, a pending nonce and a call with a gas limit`: REQ-LC-2-PMY1VG.T1.P1
+- `answers a read at the number of the block it proves at from proven state, as it answers the latest`: REQ-LC-1-JT5PKT.T1.P29
+- `sends the node a read at a number other than the block it proves at, an older one or one ahead of it`: REQ-LC-2-PMY1VG.T1.P8
 - `leaves to the node a call that reaches the chain's own precompile or reads an earlier block's hash`: REQ-LC-2-PMY1VG.T1.P2
 - `asks the node, logs an error and counts the failure when a proof is refused`: REQ-LC-3-W7RRHM.T1.P1
 - `asks the node, logs an error and counts the failure when the node gives no block header`: REQ-LC-3-W7RRHM.T1.P2

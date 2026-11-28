@@ -121,7 +121,7 @@ is 1,000,000,000 (`MILLI_UNIT`). The code key prefix was first recorded wrongly 
 `AccountCodesMetadata`, whose keys have the same shape; the tests against the node's own `eth_getCode`
 caught it. Nothing in `src` calls the reader yet.
 
-Added on 2026-11-19 for the light client itself ([`REQ-LC-1-JT5PKT` (Reads at the latest block are answered from proven state of one block)](../specification/runtime/light-client.md#req-lc-1-jt5pkt) to [`REQ-LC-4-E29Y46` (The light client is on when the endpoint serves it)](../specification/runtime/light-client.md#req-lc-4-e29y46), [`REQ-STPROOF-6-CASBQP` (The block values a call reads are accepted only as the block commits to them)](../specification/runtime/storage-proofs.md#req-stproof-6-casbqp)):
+Added on 2026-11-19 for the light client itself ([`REQ-LC-1-JT5PKT` (Reads at the latest block, or at the number of the block they would read, are…)](../specification/runtime/light-client.md#req-lc-1-jt5pkt) to [`REQ-LC-4-E29Y46` (The light client is on when the endpoint serves it)](../specification/runtime/light-client.md#req-lc-4-e29y46), [`REQ-STPROOF-6-CASBQP` (The block values a call reads are accepted only as the block commits to them)](../specification/runtime/storage-proofs.md#req-stproof-6-casbqp)):
 [LightClientRpcProvider.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/LightClientRpcProvider.ts.md)
 answers the reads through the new `answer` hook of `MultiRpcProvider`, counts how each was answered and
 logs a failure as an error;

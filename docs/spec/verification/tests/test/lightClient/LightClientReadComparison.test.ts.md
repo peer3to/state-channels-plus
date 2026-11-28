@@ -15,6 +15,7 @@ read, to make the endpoint disagree or give no answer.
 ## Tests
 
 - `asks the node each read it answers at the block that proved it, and finds them alike, a revert included`: REQ-LC-11-MTCBF9.T1.P1
+- `compares a read at the number of the block that proved it with the node's answer at that block`: REQ-LC-11-MTCBF9.T1.P15
 - `logs an error and counts a read the node answers otherwise at the same block, and keeps the proven answer`: REQ-LC-11-MTCBF9.T1.P2
 - `counts a read the node gives no answer to at that block as not compared, with a warning`: REQ-LC-11-MTCBF9.T1.P3
 - `names the block that proved the answer when it asks the node, after the chain has moved past it`: REQ-LC-11-MTCBF9.T1.P8
