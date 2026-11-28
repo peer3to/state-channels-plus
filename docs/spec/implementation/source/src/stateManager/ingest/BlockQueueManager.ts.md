@@ -73,3 +73,5 @@ Intake gates, lifetime and drain scheduling
 - [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P61` — a queued block's source still in its own initial sync answers the expiry probe that it is still syncing: one counted close and no blacklist
 - [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P62` — the queue executor's disputed-fork check fails: the dequeued blocks go back to the queue, each under its queue timeout, and the executor does not throw
 - [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P63` — a queue timeout's disputed-fork check fails: the block goes back to the queue and the timeout runs again after the recheck delay, whose check passes
+- [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P64` — the queue executor's drain check passes and the block validation's disputed-fork check fails: the dequeued block goes back to the queue under its queue timeout, and the executor does not throw
+- [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P65` — a queue timeout's stale-fork check fails after its disputed-fork check passed: the block goes back to the queue and the timeout runs again after the recheck delay, whose check passes

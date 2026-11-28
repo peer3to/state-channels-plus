@@ -79,6 +79,8 @@ the still-absent spectator is blacklisted.
 - `an intake-gate sync whose payload fails validation blacklists the sender through the sync with no queue entry`: UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P59, REQ-GOSSIP-4-J5Z4DF.T1.P48
 - `a disputed-fork check that fails in the queue executor puts the dequeued blocks back, each under its queue timeout`: UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P62
 - `a disputed-fork check that fails in a queue timeout puts the block back and runs the timeout again after the recheck delay`: UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P63
+- `a disputed-fork check that passes in the queue executor and fails in the block's validation puts the dequeued block back under its queue timeout`: UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P64, REQ-MIRROR-6-0WSB4V.T2.P12
+- `a stale-fork check that fails in a queue timeout after the disputed-fork check passed puts the block back and runs the timeout again after the recheck delay`: UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P65, REQ-MIRROR-6-0WSB4V.T2.P13
 - `a drain that dequeues a stored copy still drains the queued next block`: UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P47
 - `an oversized verified eligibility cache does not expand the N-source allowance`: REQ-QSTORE-2-VYWJAQ.T1.P39, UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P14
 - `an explicit validation strategy stays outside the queued storage clone boundary`: UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P16
