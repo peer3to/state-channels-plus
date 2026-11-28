@@ -464,6 +464,30 @@ submits a top-up with a made-up snapshot pin. No runtime stores that pin, so the
 both the pinned and the new snapshot stored, is not met, and the test still returns `false` (passed in the
 full gate).
 
+## Pinned-read fixes: evidence run 29 Nov 2026
+
+Branch `fix610-r2` (PR #610, head 139c61fc7 plus the commits that follow it). The 4419-of-4419 farm gate cited for [`REQ-MIRROR-6-0WSB4V.T3.P11`](../specification/enforcement/local-mirror.md#req-mirror-6-0wsb4v.t3.p11) above predates the assertion that each commitment read and timestamp check went to the node as a `{blockHash}` compare, and predates the proven-block assertion that replaced it, so that pass does not cover the test as it now stands. The runs below do.
+
+Cases, with the command and result on this branch:
+
+| Case                                                                                                                                                                                                                                                                                           | Command                                                                                                                  | Result                 |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | ---------------------- |
+| [`REQ-LC-1-JT5PKT.T1.P29`](../specification/runtime/light-client.md#req-lc-1-jt5pkt.t1.p29), `answers a read at the number of the block it proves at from proven state`                                                                                                                        | `PEER3_NODE_BIN=... PEER3_NODE_LIGHT_CLIENT=1 yarn test:parallel --lc-tests --parachain --no-forge --grep '<case>'`      | 1 passing              |
+| [`REQ-LC-2-PMY1VG.T1.P8`](../specification/runtime/light-client.md#req-lc-2-pmy1vg.t1.p8), `sends the node a read at a number other than the block it proves at`                                                                                                                               | same                                                                                                                     | 1 passing              |
+| [`REQ-LC-11-MTCBF9.T1.P15`](../specification/runtime/light-client.md#req-lc-11-mtcbf9.t1.p15), `compares a read at the number of the block that proved it`                                                                                                                                     | same                                                                                                                     | 1 passing              |
+| [`REQ-MIRROR-6-0WSB4V.T3.P11`](../specification/enforcement/local-mirror.md#req-mirror-6-0wsb4v.t3.p11), `Light client replicated reads` (now asserts that a call recorded at a number names a block below the proven block at that time, and that each call name has a `{blockHash}` compare) | same, `--grep 'Light client replicated reads'`, 3 runs                                                                   | 1 passing, 3 of 3      |
+| [`INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P13`](../specification/peer-communication/join-authorization.md#inv-membership-pending-1-2h1t75.t1.p13) and `.P14` (FY2: a recheck after a failed pinned read past the deadline), all of `MembershipService.test.ts` and `BotConnectionFixes.test.ts`     | `yarn test:parallel:distributed --no-forge --mocha-test-pattern 'unit/@(MembershipService\|BotConnectionFixes).test.ts'` | 100 passing, 0 failing |
+
+Faults injected, each restored afterwards:
+
+- Rejecting numeric block tags again (`blockOfTag` returns undefined for a quantity), run before the proven-block assertion: failed the `LocalReadParser` hex-quantity unit case, both new provider cases (P29 and P8), the compare case (P15), the replicated-reads dispute case and the followed-channel replay case.
+- The same fault after the proven-block assertion: failed the replicated-reads dispute case (1 failing).
+- Answering any numbered block locally: failed the provider case that sends the node a number other than the proven block (P8).
+- Rethrowing in the pinned read's `catch`, and dropping its warning: each failed the FY1 `MembershipService` case (P13).
+- Removing the recheck in `checkJoinLanded` (`armPendingReadRecheck`): failed the new P14 case (1 failing).
+
+Limits: the 100-passing run covers two unit files, not the full gate. The three light client cases and the replicated-reads case ran locally against the peer3 node built from `zero-fee-node`, not on the farm. A full gate on this head has not run.
+
 ## Test timing inputs — 2026-11-21
 
 Engineer decision (Luke, 2026-11-21, PR #606), standing: a parachain test whose `evidenceTime` is
