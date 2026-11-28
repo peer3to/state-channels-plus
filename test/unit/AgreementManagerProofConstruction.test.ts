@@ -882,17 +882,11 @@ describe("Unit: AgreementManager proof construction", function () {
                 observerIndex,
                 anchor!.height - 1
             );
-            const stub = h.control(h.getPeer(observerIndex)).stub;
-            // snapshots and states first: they are found through the blocks
-            const prunedSnapshots = await stub
-                .pruneStoredSnapshotsBelowAnchor(forkId, anchor!.height)
+            const pruned = await h
+                .control(h.getPeer(observerIndex))
+                .stub.pruneHistoryBelowAnchor(forkId, anchor!.height)
                 .request();
-            const pruned = await stub
-                .pruneStoredBlocksBelowAnchor(forkId, anchor!.height)
-                .request();
-            expect(prunedSnapshots.prunedSnapshotHashes).to.include(
-                belowAnchor
-            );
+            expect(pruned.prunedSnapshotHashes).to.include(belowAnchor);
             expect(pruned.prunedHeights.length).to.be.greaterThan(0);
             expect(
                 await h

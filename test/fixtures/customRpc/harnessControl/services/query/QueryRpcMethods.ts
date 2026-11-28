@@ -857,7 +857,7 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
     /** Solidity proof-types (as strings) of every fraud proof stored against a peer, in order. */
     public getFraudProofTypes(participantAddress: Address): string[] {
         return this.service.storage.fraudProofs
-            .getFraudProofsForParticipant(String(participantAddress))
+            .getFraudProofsForParticipant(participantAddress)
             .map((proof) => String(proof.proofType));
     }
 
@@ -872,7 +872,7 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
             toSolidityFraudProofType(FraudProofType.BlockDoubleSign)
         );
         return this.service.storage.fraudProofs
-            .getFraudProofsForParticipant(String(participantAddress))
+            .getFraudProofsForParticipant(participantAddress)
             .filter((proof) => String(proof.proofType) === doubleSign)
             .map((proof) => {
                 const { block1, block2 } = Codec.decode(
@@ -936,6 +936,11 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
             stopped: storage.isSigningStopped(forkId),
             stoppedBySync: storage.proofEvidence.hasStoppedSigning(forkId)
         };
+    }
+
+    /** Whether this peer's commit step would sign the latest stored block of `forkId`; null when none is stored. */
+    public wouldSignLatestBlock(forkId: ForkId): Promise<boolean | null> {
+        return this.service.wouldSignLatestBlock(forkId);
     }
 
     public hasDisputeConfirmation(disputeHash: Hash): boolean {

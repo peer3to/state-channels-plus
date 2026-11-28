@@ -8,11 +8,7 @@ import Clock from "@/Clock";
 import ANetworkRpcMethods from "@/rpc/network/ANetworkRpcMethods";
 
 import type NetworkTransport from "@/transport/NetworkTransport";
-import {
-    type DisputeFraudProofType,
-    toSolidityDisputeFraudProofType
-} from "@/types/sol-enums";
-import type { Bytes, ForkId, Hash } from "@/types/types";
+import type { ForkId, Hash } from "@/types/types";
 import { Codec, Type } from "@/utils";
 import type {
     DisputeStruct,
@@ -65,6 +61,14 @@ export class DisputeRpcMethods extends ANetworkRpcMethods<DisputeService> {
         this.service.sm.reductionManager.schedule(forkId, triggerTimestamp);
         this.service.sm.reductionManager.schedule(forkId, triggerTimestamp);
         return this.service.sm.reductionManager.hasOperation(forkId);
+    }
+
+    /** Whether this host's dispute manager builds a dispute on `forkId` now. */
+    public async isDisputeBuilt(forkId: ForkId): Promise<boolean> {
+        return (
+            (await this.service.disputeManager.constructDispute(forkId)) !==
+            undefined
+        );
     }
 
     /**
@@ -167,23 +171,19 @@ export class DisputeRpcMethods extends ANetworkRpcMethods<DisputeService> {
     }
 
     /**
-     * The calldata bytes of the kill of `encodedDispute` by a dispute fraud
-     * proof of `proofType` over `encodedProof`, sent alone, as this host's
-     * dispute manager encodes it.
+     * The calldata bytes of the kill of `encodedDispute` by an
+     * `InvalidDisputeReason` proof over `encodedLatestStateSnapshot`
+     * (`Type.StateSnapshot`), sent alone, as this host builds and encodes it.
      */
-    public getKillBytes(
+    public getInvalidReasonKillBytes(
         encodedDispute: string,
-        proofType: DisputeFraudProofType,
-        encodedProof: Bytes
+        encodedLatestStateSnapshot: string
     ): { killBytes: number } {
-        const dispute = Codec.decode(encodedDispute, Type.Dispute);
         return {
-            killBytes: this.service.sm.disputeManager.encodeKill({
-                proofType: toSolidityDisputeFraudProofType(proofType),
-                participant: dispute.input.disputer,
-                dispute,
-                encodedProof
-            }).killBytes
+            killBytes: this.service.invalidReasonKillBytes(
+                Codec.decode(encodedDispute, Type.Dispute),
+                Codec.decode(encodedLatestStateSnapshot, Type.StateSnapshot)
+            )
         };
     }
 

@@ -56,6 +56,16 @@ export class QueryService extends ANetworkRpcService<QueryRpcMethods> {
         };
     }
 
+    /**
+     * Whether the commit step (`BlockCommitService.shouldSignBlock`) would
+     * sign the latest stored block of `forkId`; null when none is stored.
+     */
+    async wouldSignLatestBlock(forkId: ForkId): Promise<boolean | null> {
+        const block = this.storage.blocks.getLatestBlock(forkId);
+        if (!block) return null;
+        return await this.sm.blockCommitService["shouldSignBlock"](block);
+    }
+
     /** The distinct blocks at the coordinate that proof evidence of `forkId` holds in its hops (final blocks and their support). */
     getEvidenceBlocksAt(forkId: ForkId, height: BlockHeight): Block[] {
         const blocks = this.storage.proofEvidence

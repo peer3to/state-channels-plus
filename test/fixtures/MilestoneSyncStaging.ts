@@ -706,25 +706,20 @@ export async function stageUnpostedLeave(h: MathPeerTestHarness) {
 }
 
 /**
- * Prune the peer's history below `anchorHeight` with the test-harness
- * prunes: first the snapshots and application states of the blocks below
- * it, then those blocks. The anchor block, its snapshot and state, and the
- * fork genesis stay. Returns the pruned block heights and snapshot hashes.
+ * Prune the peer's history below `anchorHeight` through the real
+ * `Storage.pruneBelowAnchor`. The anchor block, its snapshot and state, and
+ * the fork genesis stay. Returns the pruned block heights and snapshot hashes.
  */
-export async function pruneBelowAnchor(
+export function pruneBelowAnchor(
     h: MathPeerTestHarness,
     peer: Peer,
     forkId: ForkId,
     anchorHeight: number
 ) {
-    const stub = h.control(peer).stub;
-    const { prunedSnapshotHashes } = await stub
-        .pruneStoredSnapshotsBelowAnchor(forkId, anchorHeight)
+    return h
+        .control(peer)
+        .stub.pruneHistoryBelowAnchor(forkId, anchorHeight)
         .request();
-    const { prunedHeights } = await stub
-        .pruneStoredBlocksBelowAnchor(forkId, anchorHeight)
-        .request();
-    return { prunedHeights, prunedSnapshotHashes };
 }
 
 /**

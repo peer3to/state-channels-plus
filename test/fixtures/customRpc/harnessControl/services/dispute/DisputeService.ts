@@ -10,6 +10,7 @@ import Block from "@/models/Block";
 import StateSnapshot from "@/models/StateSnapshot";
 import type P2PManager from "@/P2PManager";
 import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
+import DisputeFraudProofService from "@/stateManager/dispute/DisputeFraudProofService";
 import type NetworkTransport from "@/transport/NetworkTransport";
 import { DisputeFraudProofType } from "@/types/sol-enums";
 import type { Address, Bytes, ForkId, Hash } from "@/types/types";
@@ -22,6 +23,7 @@ import type {
     BlockConfirmationStruct,
     BlockStruct,
     SignedBlockStruct,
+    StateSnapshotStruct,
     TransactionHeaderStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
 import type {
@@ -427,6 +429,26 @@ export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
             lastInboundMessageBlockHeight: inboundHead.height
         });
         return { stateProof, auditingData };
+    }
+
+    /**
+     * The calldata bytes of the kill of `dispute` by an `InvalidDisputeReason`
+     * proof over `latestStateSnapshot`, sent alone: src's
+     * `DisputeFraudProofService` builds the dispute fraud proof and the
+     * dispute manager encodes it.
+     */
+    invalidReasonKillBytes(
+        dispute: DisputeStruct,
+        latestStateSnapshot: StateSnapshotStruct
+    ): number {
+        const disputeFraudProof = new DisputeFraudProofService(
+            this.storage,
+            this.logger
+        ).toDisputeFraudProof(dispute, {
+            type: DisputeFraudProofType.InvalidDisputeReason,
+            struct: { latestStateSnapshot }
+        });
+        return this.disputeManager.encodeKill(disputeFraudProof).killBytes;
     }
 
     /**

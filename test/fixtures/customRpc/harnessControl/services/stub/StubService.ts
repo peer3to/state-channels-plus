@@ -600,6 +600,9 @@ export class StubService extends ANetworkRpcService<
     private restoreTransactionBytes?: () => void;
     /** Reasons passed to the real sync rejection handler. */
     private syncRejectionReasons: string[] = [];
+    private restoreDisputeRequests?: () => void;
+    /** The fork id of each `disputeManager.requestDispute` call since `recordDisputeRequests`. */
+    private disputeRequestForkIds: ForkId[] = [];
     /** Record of `stubFailNextRestoreAndHoldAbort`, once installed. */
     public failedRestore?: FailedRestoreRecord;
     /** The real runtime abort that `stubFailNextRestoreAndHoldAbort` held. */
@@ -2387,6 +2390,31 @@ export class StubService extends ANetworkRpcService<
         this.restoreSyncRejections?.();
         this.restoreSyncRejections = undefined;
         return [...this.syncRejectionReasons];
+    }
+
+    /**
+     * Record each `disputeManager.requestDispute` call and forward it:
+     * record-only, the real dispute still runs.
+     */
+    public recordDisputeRequests(): void {
+        this.restoreDisputeRequests?.();
+        const disputeManager = this.sm.disputeManager;
+        const original = disputeManager.requestDispute;
+        this.disputeRequestForkIds = [];
+        this.restoreDisputeRequests = () => {
+            disputeManager.requestDispute = original;
+        };
+        disputeManager.requestDispute = (forkId) => {
+            this.disputeRequestForkIds.push(forkId);
+            original.call(disputeManager, forkId);
+        };
+    }
+
+    /** Undo {@link recordDisputeRequests}; returns the recorded fork ids. */
+    public restoreRecordedDisputeRequests(): ForkId[] {
+        this.restoreDisputeRequests?.();
+        this.restoreDisputeRequests = undefined;
+        return [...this.disputeRequestForkIds];
     }
 
     public recordSyncFinalityReads(): void {
@@ -4222,8 +4250,9 @@ export class StubService extends ANetworkRpcService<
      * Test-harness pruning of history below an anchor: deletes this peer's
      * stored blocks of `forkId` below `anchorHeight` through the real
      * `BlockStorage.deleteBlock`, keeping the anchor block and everything
-     * above it. Snapshots and state-machine states stay: their storage has no
-     * delete API. Returns the pruned heights.
+     * above it. Snapshots and state-machine states stay on purpose: a test
+     * that needs them gone too uses `pruneHistoryBelowAnchor`. Returns the
+     * pruned heights.
      */
     public pruneStoredBlocksBelowAnchor(
         forkId: ForkId,
@@ -4391,56 +4420,40 @@ export class StubService extends ANetworkRpcService<
     }
 
     /**
-     * Test-harness pruning of the snapshots and application states below an
-     * anchor: for every stored block of `forkId` below `anchorHeight`, its
-     * resulting snapshot and that snapshot's state-machine state are removed
-     * (without the block deletes of `Storage.pruneBelowAnchor`, which the
-     * blocks then follow). The anchor block's snapshot and
-     * state and the fork genesis are kept. Run it before pruning the blocks.
-     * Returns the pruned snapshot hashes.
+     * Test-harness pruning of the history below an anchor through the real
+     * `Storage.pruneBelowAnchor`: the blocks, snapshots, their states and
+     * change points of `forkId` below `anchorHeight`. The anchor block, its
+     * snapshot and state, and the fork genesis are kept. Returns the heights
+     * and the snapshot hashes of the stored blocks below the anchor that the
+     * prune removed.
      */
-    public pruneStoredSnapshotsBelowAnchor(
+    public pruneHistoryBelowAnchor(
         forkId: ForkId,
         anchorHeight: BlockHeight
-    ): Hash[] {
-        const blocks = this.sm.storage.blocks;
-        const snapshots = this.sm.storage.stateSnapshots;
-        const states = this.sm.storage.stateMachineStates;
-        const anchorBlock = blocks.getBlock(forkId, anchorHeight);
-        if (!anchorBlock)
+    ): { prunedHeights: BlockHeight[]; prunedSnapshotHashes: Hash[] } {
+        const { blocks, stateSnapshots } = this.sm.storage;
+        if (!blocks.getBlock(forkId, anchorHeight))
             throw new Error(
-                `pruneStoredSnapshotsBelowAnchor: no stored anchor block at height ${anchorHeight} of ${forkId}`
+                `pruneHistoryBelowAnchor: no stored anchor block at height ${anchorHeight} of ${forkId}`
             );
-        const anchor = snapshots.getStateSnapshotByHash(
-            anchorBlock.stateSnapshotHash
-        );
-        const genesis = snapshots.getGenesisSnapshotByForkId(forkId);
-        const keptStates = new Set(
-            [anchor, genesis].map((kept) =>
-                String(kept?.snapshotData.stateMachineStateHash)
-            )
-        );
-        const pruned: Hash[] = [];
+        const before: { height: BlockHeight; snapshotHash: Hash }[] = [];
         for (let height = 0; height < anchorHeight; height++) {
             const block = blocks.getBlock(forkId, height);
-            const snapshot =
-                block &&
-                snapshots.getStateSnapshotByHash(block.stateSnapshotHash);
-            if (
-                !snapshot ||
-                snapshot.isGenesis ||
-                snapshot.hash === anchor?.hash
-            )
-                continue;
-            const stateHash = String(
-                snapshot.snapshotData.stateMachineStateHash
-            ) as Hash;
-            if (!keptStates.has(String(stateHash)))
-                states.deleteStateMachineState(stateHash);
-            snapshots["snapshotsByHash"].delete(snapshot.hash);
-            pruned.push(snapshot.hash);
+            if (block)
+                before.push({ height, snapshotHash: block.stateSnapshotHash });
         }
-        return pruned;
+        this.sm.storage.pruneBelowAnchor(forkId, anchorHeight);
+        return {
+            prunedHeights: before
+                .filter(({ height }) => !blocks.getBlock(forkId, height))
+                .map(({ height }) => height),
+            prunedSnapshotHashes: before
+                .filter(
+                    ({ snapshotHash }) =>
+                        !stateSnapshots.getStateSnapshotByHash(snapshotHash)
+                )
+                .map(({ snapshotHash }) => snapshotHash)
+        };
     }
 
     /**

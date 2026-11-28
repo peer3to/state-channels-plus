@@ -1677,6 +1677,17 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return this.service.restoreRecordedSyncRejections();
     }
 
+    /** Record (and forward) this peer's `disputeManager.requestDispute` calls. */
+    public recordDisputeRequests(): boolean {
+        this.service.recordDisputeRequests();
+        return true;
+    }
+
+    /** Stop recording; the fork id of each recorded `requestDispute` call. */
+    public restoreRecordedDisputeRequests(): ForkId[] {
+        return this.service.restoreRecordedDisputeRequests();
+    }
+
     public recordSyncFinalityReads(): boolean {
         this.service.recordSyncFinalityReads();
         return true;
@@ -2551,19 +2562,15 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
     }
 
     /**
-     * Prune this peer's snapshots and application states below `anchorHeight`
-     * (the anchor's are kept); call it before pruning the blocks.
+     * Prune this peer's history of `forkId` below `anchorHeight` through the
+     * real `Storage.pruneBelowAnchor` (the anchor's block, snapshot and state
+     * are kept). Irreversible: the session teardown discards the peer.
      */
-    public pruneStoredSnapshotsBelowAnchor(
+    public pruneHistoryBelowAnchor(
         forkId: ForkId,
         anchorHeight: BlockHeight
-    ): { prunedSnapshotHashes: Hash[] } {
-        return {
-            prunedSnapshotHashes: this.service.pruneStoredSnapshotsBelowAnchor(
-                forkId,
-                anchorHeight
-            )
-        };
+    ): { prunedHeights: BlockHeight[]; prunedSnapshotHashes: Hash[] } {
+        return this.service.pruneHistoryBelowAnchor(forkId, anchorHeight);
     }
 
     public stubHoldOnChainSlashesQuery(): boolean {

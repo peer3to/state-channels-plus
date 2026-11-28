@@ -78,6 +78,42 @@ export async function makeProofUnjudgeable(
 }
 
 /**
+ * Makes the tail replay of `dispute`, which omits its auditing data, one
+ * `auditorIndex` cannot judge: the auditor loses the full state of the last
+ * milestone's first block, the base the tail above it replays from, and no
+ * posted state stands in for it.
+ */
+export async function makeReplayBaseUnheld(
+    h: MathPeerTestHarness,
+    auditorIndex: number,
+    dispute: DisputeStruct
+): Promise<void> {
+    expect(
+        dispute.postedAuditingData,
+        "the dispute omits its auditing data"
+    ).to.equal(false);
+    const run = dispute.input.stateProof.milestones.at(-1)!.blockConfirmations;
+    expect(
+        run.length,
+        "a tail above the last milestone's first block"
+    ).to.be.greaterThan(1);
+    const control = h.control(h.getPeer(auditorIndex));
+    const snapshot = await control.query
+        .getStateSnapshotStructByHash(
+            Block.fromBlockConfirmation(run[0]).stateSnapshotHash
+        )
+        .request();
+    expect(snapshot, "the auditor holds that snapshot").to.not.equal(null);
+    const { stateMachineStateHash } = StateSnapshot.from(
+        Codec.decode(snapshot!.encodedSnapshot, Type.StateSnapshot)
+    );
+    expect(
+        await control.stub.deleteStoredState(stateMachineStateHash).request(),
+        "the auditor held that state"
+    ).to.equal(true);
+}
+
+/**
  * Height of `peerIndex`'s latest locally finalized state (the first audit
  * tier's start), or null when it has none.
  */
@@ -895,13 +931,12 @@ async function splitTransactionBytes(
     const own = await h.dispute.fetchConstructedDispute(auditorIndex);
     const { killBytes } = await h
         .control(h.getPeer(auditorIndex))
-        .dispute.getKillBytes(
+        .dispute.getInvalidReasonKillBytes(
             Codec.encode(spam, Type.Dispute) as string,
-            DisputeFraudProofType.InvalidDisputeReason,
             Codec.encode(
-                { latestStateSnapshot: own.auditingData.latestStateSnapshot },
-                DisputeFraudProofType.InvalidDisputeReason
-            )
+                own.auditingData.latestStateSnapshot,
+                Type.StateSnapshot
+            ) as string
         )
         .request();
     const uploadBytes = await ownUploadBytes(h, auditorIndex);

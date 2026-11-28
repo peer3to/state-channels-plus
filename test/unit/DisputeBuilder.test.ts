@@ -467,35 +467,22 @@ describe("Unit: DisputeBuilder", function () {
             for (let height = 0; height < latestHeight; height++)
                 await dropStoredBlock(h, disputer.index, height);
 
-            const r = await h.execOnHost(
-                disputer,
-                async (sm, args) => {
-                    const stored = sm.storage.storedProofs.get(args.forkId)!;
-                    const lastHop = stored.hops.at(-1)!.milestone;
-                    const result = await sm.disputeManager.constructDispute(
-                        args.forkId
-                    );
-                    return {
-                        isBuilt: result !== undefined,
-                        lastHopEndHeight:
-                            sm.agreementManager.getLastBlockFromMilestone(
-                                lastHop
-                            )!.height,
-                        signedHeight:
-                            sm.agreementManager.getLatestSignedBlockByParticipant(
-                                args.forkId,
-                                sm.signerAddress
-                            )?.block.height ?? null
-                    };
-                },
-                { forkId }
-            );
+            const stored = await storedProofView(h, disputer.index, forkId);
+            const control = h.control(disputer);
+            const isBuilt = await control.dispute
+                .isDisputeBuilt(forkId)
+                .request();
+            const signed = await control.query
+                .getLatestSignedBlockByParticipant(forkId, disputer.address)
+                .request();
 
             // premise: the latest dispute builds from the stored proof's
             // hops, and no block this peer signed bounds the cut search
-            expect(r.lastHopEndHeight).to.be.at.least(latestHeight - 1);
-            expect(r.signedHeight).to.equal(null);
-            expect(r.isBuilt).to.equal(false);
+            expect(stored!.hopHeights.at(-1)!.at(-1)).to.be.at.least(
+                latestHeight - 1
+            );
+            expect(signed).to.equal(null);
+            expect(isBuilt).to.equal(false);
         });
 
         it("a dispute above the upload cap whose cut height is held while its proof needs a lower block this peer does not hold → no dispute is built", async function () {
@@ -514,40 +501,28 @@ describe("Unit: DisputeBuilder", function () {
             // point; the cut height's block stays held
             await dropStoredBlock(h, disputer.index, cutHeight - 1);
 
-            const r = await h.execOnHost(
-                disputer,
-                async (sm, args) => {
-                    const result = await sm.disputeManager.constructDispute(
-                        args.forkId
-                    );
-                    return {
-                        isBuilt: result !== undefined,
-                        isCutBlockHeld:
-                            sm.storage.blocks.getBlock(
-                                args.forkId,
-                                args.cutHeight
-                            ) !== undefined,
-                        signedHeight:
-                            sm.agreementManager.getLatestSignedBlockByParticipant(
-                                args.forkId,
-                                sm.signerAddress
-                            )?.block.height ?? null
-                    };
-                },
-                { forkId, cutHeight }
-            );
+            const control = h.control(disputer);
+            const isBuilt = await control.dispute
+                .isDisputeBuilt(forkId)
+                .request();
+            const cutBlock = await control.query
+                .getBlockHashAt(forkId, cutHeight)
+                .request();
+            const signed = await control.query
+                .getLatestSignedBlockByParticipant(forkId, disputer.address)
+                .request();
 
             // premise: the cut search reaches only the cut height, held, and
             // every stored hop ends above it, so its proof needs the run
             // below it
             const hopHeights = JSON.stringify(stored?.hopHeights);
-            expect(r.signedHeight).to.equal(cutHeight);
-            expect(r.isCutBlockHeld).to.equal(true);
+            expect(signed?.height).to.equal(cutHeight);
+            expect(cutBlock).to.not.equal(null);
             expect(
                 stored?.hopHeights.every((hop) => Math.max(...hop) > cutHeight),
                 hopHeights
             ).to.equal(true);
-            expect(r.isBuilt).to.equal(false);
+            expect(isBuilt).to.equal(false);
         });
 
         it("the latest dispute above the upload cap while the height this peer last signed fits → the dispute is cut to that height and the chain walks its proof", async function () {
