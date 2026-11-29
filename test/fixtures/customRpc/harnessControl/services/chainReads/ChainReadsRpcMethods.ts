@@ -1,0 +1,51 @@
+// @spec-test-coverage-ignore: fixture support; executable evidence belongs to its calling test declarations.
+import type {
+    ChainReadsEvent,
+    ObservableRead,
+    ChainReadFault,
+    ChainReadObservation,
+    ChainReadsService
+} from "./ChainReadsService";
+import ANetworkRpcMethods from "@/rpc/network/ANetworkRpcMethods";
+import type NetworkTransport from "@/transport/NetworkTransport";
+
+/**
+ * Chain read observation and fault controls. Only public endpoints live here; the
+ * patches and their state are on {@link ChainReadsService}.
+ */
+export class ChainReadsRpcMethods extends ANetworkRpcMethods<ChainReadsService> {
+    constructor(transport: NetworkTransport, service: ChainReadsService) {
+        super(transport, service);
+    }
+
+    public observeRead(read: ObservableRead): boolean {
+        this.service.observe(read);
+        return true;
+    }
+
+    public getReadObservation(read: ObservableRead): ChainReadObservation {
+        return this.service.observation(read);
+    }
+
+    public restoreRead(read: ObservableRead): boolean {
+        this.service.restore(read);
+        return true;
+    }
+
+    public failNextChainRead(
+        read: ObservableRead,
+        fault: ChainReadFault
+    ): boolean {
+        this.service.failNextChainRead(read, fault);
+        return true;
+    }
+
+    public serveChainReadsBefore(
+        read: ObservableRead,
+        event: ChainReadsEvent
+    ): Promise<number> {
+        return this.service.serveChainReadsBefore(read, event);
+    }
+}
+
+export default ChainReadsRpcMethods;

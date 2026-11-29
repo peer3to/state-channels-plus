@@ -1,0 +1,474 @@
+import { NotLocalError } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientUnavailableError";
+import {
+    callAnswer,
+    parseCall,
+    parseLocalRead,
+    REVERT_ERROR_CODE
+} from "@/evm/p2pRuntime/rpcNodes/lightClient/LocalReadParser";
+import { peer3CallProof } from "@test/fixtures/lightClient/peer3CallProof";
+import { peer3PartitionPushes } from "@test/fixtures/lightClient/peer3PartitionPushes";
+import {
+    lightClientAtPushedBlock,
+    lightClientOverRecordedProof
+} from "@test/fixtures/lightClient/PushedLightClientFixture";
+import { expect } from "chai";
+import { toBeHex, toQuantity } from "ethers";
+
+const CONTRACT = "0x5FbDB2315678afecb367f032d93F642f64180aa3";
+const SENDER = "0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266";
+const CALL_DATA = "0x06661abd";
+const SLOT = "0x0";
+/** The recorded node's contract and the account that called it, at its last pushed block. */
+const { contract: PUSHED_CONTRACT, sender: PUSHED_SENDER } =
+    peer3PartitionPushes;
+const LAST_PUSHED = peer3PartitionPushes.blocks.length - 1;
+
+describe("LocalReadParser", function () {
+    it("answers a call at the latest block locally, with or without a sender, value and tag", function () {
+        expect(parseCall([{ to: CONTRACT, data: CALL_DATA }])).to.deep.equal({
+            from: undefined,
+            to: CONTRACT,
+            data: CALL_DATA,
+            value: undefined
+        });
+        expect(
+            parseCall([
+                { from: SENDER, to: CONTRACT, data: CALL_DATA, value: "0x1f" },
+                "latest"
+            ])
+        ).to.deep.equal({
+            from: SENDER,
+            to: CONTRACT,
+            data: CALL_DATA,
+            value: 31n
+        });
+        expect(
+            parseCall([
+                {
+                    to: CONTRACT,
+                    data: CALL_DATA,
+                    type: "0x2",
+                    chainId: "0x668ea"
+                },
+                "latest"
+            ])
+        ).to.deep.include({ to: CONTRACT, data: CALL_DATA });
+        expect(parseCall([{ to: CONTRACT }, "latest"])).to.deep.include({
+            data: "0x"
+        });
+        expect(
+            parseLocalRead({
+                jsonrpc: "2.0",
+                id: 1,
+                method: "eth_call",
+                params: [{ to: CONTRACT, data: CALL_DATA }, "latest"]
+            })
+        ).to.be.a("function");
+    });
+
+    it("answers a call that carries its data as input locally", async function () {
+        expect(
+            parseCall([{ to: CONTRACT, input: CALL_DATA }, "latest"])
+        ).to.deep.include({ data: CALL_DATA });
+        const { sender, identity, input, ethCall } = peer3CallProof;
+        const { value, block } = await parseLocalRead({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "eth_call",
+            params: [{ from: sender, to: identity, input }, "latest"]
+        })!(await lightClientOverRecordedProof());
+        // the node's own answer, which echoes the input
+        expect(value).to.deep.equal({ result: ethCall });
+        expect(block.number).to.equal(peer3CallProof.number);
+    });
+
+    it("runs a call as the sender it names", async function () {
+        const { sender, callerContract, callerAnswer } = peer3CallProof;
+        const { value } = await parseLocalRead({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "eth_call",
+            params: [{ from: sender, to: callerContract }, "latest"]
+        })!(await lightClientOverRecordedProof());
+        // the node's own answer: the caller and the origin are the sender
+        expect(value).to.deep.equal({ result: callerAnswer });
+    });
+
+    it("answers a returned call with its data, and a reverted one with the node's revert error and data", function () {
+        expect(callAnswer({ kind: "return", data: "0x2a" })).to.deep.equal({
+            result: "0x2a"
+        });
+        expect(
+            callAnswer({ kind: "revert", data: "0x08c379a0" })
+        ).to.deep.equal({
+            error: {
+                code: REVERT_ERROR_CODE,
+                message: "execution reverted",
+                data: "0x08c379a0"
+            }
+        });
+    });
+
+    it("leaves a call that failed locally without reverting to the node", function () {
+        expect(() =>
+            callAnswer({ kind: "failure", message: "out of gas" })
+        ).to.throw(NotLocalError, /out of gas/);
+    });
+
+    it("answers storage, balance, code and transaction count at the latest block locally", async function () {
+        const { lightClient, oracle } =
+            await lightClientAtPushedBlock(LAST_PUSHED);
+        const answer = async (method: string, params: unknown[]) => {
+            const read = parseLocalRead({
+                jsonrpc: "2.0",
+                id: 1,
+                method,
+                params
+            });
+            const { value, block } = await read!(lightClient);
+            expect(block.number, method).to.equal(oracle.number);
+            return value;
+        };
+        // the node's own values at that block
+        expect(
+            await answer("eth_getStorageAt", [
+                PUSHED_CONTRACT,
+                toBeHex(20),
+                "latest"
+            ])
+        ).to.deep.equal({ result: oracle.storage["20"] });
+        expect(
+            await answer("eth_getStorageAt", [PUSHED_CONTRACT, toBeHex(5, 32)])
+        ).to.deep.equal({ result: oracle.storage["5"] });
+        expect(
+            await answer("eth_getBalance", [PUSHED_SENDER, "latest"])
+        ).to.deep.equal({ result: toQuantity(BigInt(oracle.senderBalance)) });
+        expect(
+            await answer("eth_getTransactionCount", [PUSHED_SENDER, "latest"])
+        ).to.deep.equal({ result: toQuantity(oracle.senderNonce) });
+        expect(await answer("eth_getCode", [PUSHED_CONTRACT])).to.deep.equal({
+            result: oracle.code
+        });
+    });
+
+    it("leaves every pending read to the node", function () {
+        const reads = [
+            {
+                method: "eth_call",
+                params: [{ to: CONTRACT, data: CALL_DATA }, "pending"]
+            },
+            { method: "eth_getStorageAt", params: [CONTRACT, SLOT, "pending"] },
+            { method: "eth_getBalance", params: [SENDER, "pending"] },
+            { method: "eth_getCode", params: [CONTRACT, "pending"] },
+            { method: "eth_getTransactionCount", params: [SENDER, "pending"] }
+        ];
+        for (const { method, params } of reads)
+            expect(
+                parseLocalRead({ jsonrpc: "2.0", id: 1, method, params }),
+                method
+            ).to.equal(undefined);
+    });
+
+    it("leaves a read at any block other than the latest to the node", function () {
+        const tags = [
+            "earliest",
+            "safe",
+            "finalized",
+            { blockNumber: "0x10" },
+            { blockHash: `0x${"ab".repeat(32)}` }
+        ];
+        for (const tag of tags) {
+            expect(
+                parseLocalRead({
+                    jsonrpc: "2.0",
+                    id: 1,
+                    method: "eth_call",
+                    params: [{ to: CONTRACT, data: CALL_DATA }, tag]
+                }),
+                `call at ${JSON.stringify(tag)}`
+            ).to.equal(undefined);
+            expect(
+                parseLocalRead({
+                    jsonrpc: "2.0",
+                    id: 1,
+                    method: "eth_getStorageAt",
+                    params: [CONTRACT, SLOT, tag]
+                }),
+                `storage at ${JSON.stringify(tag)}`
+            ).to.equal(undefined);
+            expect(
+                parseLocalRead({
+                    jsonrpc: "2.0",
+                    id: 1,
+                    method: "eth_getBalance",
+                    params: [SENDER, tag]
+                }),
+                `balance at ${JSON.stringify(tag)}`
+            ).to.equal(undefined);
+        }
+    });
+
+    it("answers a read at a block named by a hex quantity locally, and leaves a malformed or unsafe number to the node", async function () {
+        const { lightClient, oracle } =
+            await lightClientAtPushedBlock(LAST_PUSHED);
+        const tag = toQuantity(oracle.number);
+        const run = async (method: string, params: unknown[]) =>
+            await parseLocalRead({ jsonrpc: "2.0", id: 1, method, params })!(
+                lightClient
+            );
+        // the block the light client proves at answers
+        expect(
+            (await run("eth_getStorageAt", [PUSHED_CONTRACT, toBeHex(20), tag]))
+                .value
+        ).to.deep.equal({ result: oracle.storage["20"] });
+        expect(
+            (await run("eth_getBalance", [PUSHED_SENDER, tag])).value
+        ).to.deep.equal({ result: toQuantity(BigInt(oracle.senderBalance)) });
+        expect(
+            (await run("eth_getCode", [PUSHED_CONTRACT, tag])).value
+        ).to.deep.equal({ result: oracle.code });
+        expect(
+            (await run("eth_getTransactionCount", [PUSHED_SENDER, tag])).value
+        ).to.deep.equal({ result: toQuantity(oracle.senderNonce) });
+        const { sender, identity, data, ethCallData } = peer3CallProof;
+        const recorded = await lightClientOverRecordedProof();
+        const call = (blockTag: string) =>
+            parseLocalRead({
+                jsonrpc: "2.0",
+                id: 1,
+                method: "eth_call",
+                params: [{ from: sender, to: identity, data }, blockTag]
+            })!(recorded);
+        expect(
+            (await call(toQuantity(peer3CallProof.number))).value
+        ).to.deep.equal({ result: ethCallData });
+        let failure: unknown;
+        try {
+            await call(toQuantity(peer3CallProof.number + 1));
+        } catch (error) {
+            failure = error;
+        }
+        expect(failure, "a call at another block").to.be.instanceOf(
+            NotLocalError
+        );
+        // a block other than the proven one goes to the node
+        for (const other of [oracle.number - 1, oracle.number + 1])
+            for (const method of [
+                {
+                    name: "eth_getStorageAt",
+                    params: [PUSHED_CONTRACT, toBeHex(20)]
+                },
+                { name: "eth_getBalance", params: [PUSHED_SENDER] },
+                { name: "eth_getCode", params: [PUSHED_CONTRACT] },
+                { name: "eth_getTransactionCount", params: [PUSHED_SENDER] },
+                {
+                    name: "eth_call",
+                    params: [
+                        { from: PUSHED_SENDER, to: PUSHED_CONTRACT, data: "0x" }
+                    ]
+                }
+            ]) {
+                let failure: unknown;
+                try {
+                    await run(method.name, [
+                        ...method.params,
+                        toQuantity(other)
+                    ]);
+                } catch (error) {
+                    failure = error;
+                }
+                expect(
+                    failure,
+                    `${method.name} at block ${other}`
+                ).to.be.instanceOf(NotLocalError);
+            }
+        const unanswered = [
+            "0x",
+            "0x010",
+            "16",
+            16,
+            "0xzz",
+            `0x${"f".repeat(16)}`
+        ];
+        for (const tag of unanswered)
+            expect(
+                parseLocalRead({
+                    jsonrpc: "2.0",
+                    id: 1,
+                    method: "eth_getBalance",
+                    params: [SENDER, tag]
+                }),
+                `balance at ${JSON.stringify(tag)}`
+            ).to.equal(undefined);
+    });
+
+    it("leaves a call with a gas limit to the node", function () {
+        expect(
+            parseLocalRead({
+                jsonrpc: "2.0",
+                id: 1,
+                method: "eth_call",
+                params: [
+                    { to: CONTRACT, data: CALL_DATA, gas: "0x5208" },
+                    "latest"
+                ]
+            })
+        ).to.equal(undefined);
+    });
+
+    it("leaves a call with a fee field to the node", function () {
+        const fees = [
+            { gasPrice: "0x1" },
+            { gasPrice: "0x0" },
+            { maxFeePerGas: "0x1" },
+            { maxPriorityFeePerGas: "0x1" }
+        ];
+        for (const fee of fees)
+            expect(
+                parseLocalRead({
+                    jsonrpc: "2.0",
+                    id: 1,
+                    method: "eth_call",
+                    params: [
+                        { to: CONTRACT, data: CALL_DATA, ...fee },
+                        "latest"
+                    ]
+                }),
+                JSON.stringify(fee)
+            ).to.equal(undefined);
+    });
+
+    it("leaves a call with a field the local run does not honour to the node", function () {
+        const fields = [
+            { nonce: "0x0" },
+            { accessList: [] },
+            { blobVersionedHashes: [] },
+            { authorizationList: [] }
+        ];
+        for (const field of fields)
+            expect(
+                parseLocalRead({
+                    jsonrpc: "2.0",
+                    id: 1,
+                    method: "eth_call",
+                    params: [
+                        { to: CONTRACT, data: CALL_DATA, ...field },
+                        "latest"
+                    ]
+                }),
+                JSON.stringify(field)
+            ).to.equal(undefined);
+    });
+
+    it("leaves a call with state overrides to the node", function () {
+        expect(
+            parseLocalRead({
+                jsonrpc: "2.0",
+                id: 1,
+                method: "eth_call",
+                params: [
+                    { to: CONTRACT, data: CALL_DATA },
+                    "latest",
+                    { [CONTRACT]: { balance: "0x1" } }
+                ]
+            })
+        ).to.equal(undefined);
+    });
+
+    it("leaves a creation, a call without a target, to the node", function () {
+        expect(
+            parseLocalRead({
+                jsonrpc: "2.0",
+                id: 1,
+                method: "eth_call",
+                params: [{ from: SENDER, data: CALL_DATA }, "latest"]
+            })
+        ).to.equal(undefined);
+    });
+
+    it("leaves a call with a malformed field to the node", function () {
+        const calls = [
+            { to: CONTRACT.slice(0, 40), data: CALL_DATA },
+            { to: `0x${"zz".repeat(20)}`, data: CALL_DATA },
+            { to: CONTRACT, from: "0x1234", data: CALL_DATA },
+            { to: CONTRACT, data: "0x123" },
+            { to: CONTRACT, data: "06661abd" },
+            { to: CONTRACT, data: 7 },
+            { to: CONTRACT, data: CALL_DATA, value: "0x01" },
+            { to: CONTRACT, data: CALL_DATA, value: "1" },
+            null,
+            "0x"
+        ];
+        for (const call of calls)
+            expect(
+                parseLocalRead({
+                    jsonrpc: "2.0",
+                    id: 1,
+                    method: "eth_call",
+                    params: [call, "latest"]
+                }),
+                JSON.stringify(call)
+            ).to.equal(undefined);
+    });
+
+    it("leaves an account or storage read with a malformed parameter to the node", function () {
+        const reads = [
+            {
+                method: "eth_getStorageAt",
+                params: [CONTRACT, `0x${"1".repeat(65)}`, "latest"]
+            },
+            { method: "eth_getStorageAt", params: [CONTRACT, "0x", "latest"] },
+            { method: "eth_getStorageAt", params: [CONTRACT, 0, "latest"] },
+            { method: "eth_getStorageAt", params: ["0x1234", SLOT, "latest"] },
+            { method: "eth_getBalance", params: ["0x1234", "latest"] },
+            { method: "eth_getCode", params: [42, "latest"] },
+            {
+                method: "eth_getTransactionCount",
+                params: [`0x${"zz".repeat(20)}`, "latest"]
+            }
+        ];
+        for (const { method, params } of reads)
+            expect(
+                parseLocalRead({ jsonrpc: "2.0", id: 1, method, params }),
+                `${method} ${JSON.stringify(params)}`
+            ).to.equal(undefined);
+    });
+
+    it("leaves a read with more parameters than its method takes to the node", function () {
+        const reads = [
+            {
+                method: "eth_getStorageAt",
+                params: [CONTRACT, SLOT, "latest", "latest"]
+            },
+            { method: "eth_getBalance", params: [SENDER, "latest", "latest"] },
+            { method: "eth_getCode", params: [CONTRACT, "latest", "latest"] },
+            {
+                method: "eth_getTransactionCount",
+                params: [SENDER, "latest", "latest"]
+            }
+        ];
+        for (const { method, params } of reads)
+            expect(
+                parseLocalRead({ jsonrpc: "2.0", id: 1, method, params }),
+                method
+            ).to.equal(undefined);
+    });
+
+    it("leaves every other method to the node", function () {
+        const requests = [
+            { method: "eth_blockNumber", params: [] },
+            { method: "eth_getLogs", params: [{ address: CONTRACT }] },
+            {
+                method: "eth_estimateGas",
+                params: [{ to: CONTRACT, data: CALL_DATA }]
+            },
+            { method: "eth_getProof", params: [CONTRACT, [SLOT], "latest"] },
+            { method: "chain_getHeader", params: [] }
+        ];
+        for (const { method, params } of requests)
+            expect(
+                parseLocalRead({ jsonrpc: "2.0", id: 1, method, params }),
+                method
+            ).to.equal(undefined);
+    });
+});

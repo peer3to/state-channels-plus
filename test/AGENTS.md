@@ -90,15 +90,14 @@ don't grow a catch-all.
 
 Current services: `query`, `transition`, `balance`, `network`, `byzantine`,
 `stub`, `handshake`, `signer`, `spectate`, `scenario`, `dispute`, `lifecycle`,
-`validation`, `runtimeRpc`, `mirror`.
+`validation`, `runtimeRpc`, `chainReads`.
 
-`mirror` (`services/mirror/`, driven by `MirrorActions`) controls local mirror
-versus chain for the local-first reads (`preferLocal` callers): record-only
-observation of each side's reads and answers, a one-shot local or chain read
-fault (`revert` runs the real contract with cut ABI arguments; `transport`
-fails the call without a verdict), serving chain reads just before a named
-chain event, and holds on the local diamond's event application so the mirror
-lags the chain for real. It never replaces a read's answer.
+`chainReads` (`services/chainReads/`, driven by `ChainReadsActions`) observes the
+reads the validators make on the chain and on the local diamond, which must not
+be read: record-only observation of each side's reads and answers, a one-shot
+local or chain read fault (`revert` runs the real contract with cut ABI
+arguments; `transport` fails the call without a verdict), and serving chain
+reads just before a named chain event. It never replaces a read's answer.
 
 ### Serialization rules for endpoints
 
@@ -361,8 +360,9 @@ with the suite still green.
 - Light client tests need a node with the light client endpoints: mark the file
   `// @distributed-requires: lightClient` and start the node through
   `LightClientNodeFixture`. They are discovered only with `--lc-tests`, run on
-  the local runner with a peer3 node binary (`PEER3_NODE_BIN`, else
-  `zero-fee-node` on `PATH`), and fail at once with
+  protocol 16 workers or locally with a peer3 node binary (`PEER3_NODE_BIN`,
+  else `zero-fee-node` on `PATH`), are left out of CI's gate until OQ-47's CI
+  job exists, and fail at once with
   `RPC node doesn't support LC endpoints` otherwise. See "Light client tests" in
   the root `README.md`.
 - Legacy in-process unit/integration: `yarn test`. E2E inline: `yarn test:e2e`.

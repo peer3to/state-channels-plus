@@ -1,6 +1,7 @@
 import { SignedBlockEthersType } from "@/types/ethers";
 import {
     CustomEvmError,
+    replayMinedCall,
     tryDecodeCustomError,
     tryHandleEvmError
 } from "@/utils/evmErrorHandler";
@@ -8,6 +9,7 @@ import { artifacts, errorAbis } from "@/utils/GeneratedArtifacts";
 import { routedFacets } from "@/utils/routedFacets";
 import { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
 import * as factory from "@test/factory";
+import { incrementThenSet } from "@test/fixtures/ContractErrorFixture";
 import { deployMathChannelProxyFixture } from "@test/test_utils/testHelpers";
 import { StateChannelManagerInterface } from "@typechain-types";
 import { expect } from "chai";
@@ -338,5 +340,36 @@ describe("encodedCustomErrorRevert", () => {
         expect(() =>
             factory.encodedCustomErrorRevert("ErrorThatDoesNotExist")
         ).to.throw("Unknown contract error: ErrorThatDoesNotExist");
+    });
+});
+
+describe("replayMinedCall", () => {
+    it("runs the call again at the block its failed receipt names", async () => {
+        const { increment, receipt } = await incrementThenSet();
+        const failure = ethers.makeError("mined and failed", "CALL_EXCEPTION", {
+            action: "sendTransaction",
+            data: null,
+            reason: null,
+            transaction: { to: increment.to, data: increment.data },
+            invocation: null,
+            revert: null,
+            receipt
+        });
+
+        const replayed = await replayMinedCall(increment, failure);
+
+        // the state after the receipt's block holds the first increment
+        expect(BigInt(replayed)).to.equal(2n);
+    });
+
+    it("runs the call again at the latest block when the error names no receipt", async () => {
+        const { increment } = await incrementThenSet();
+
+        const replayed = await replayMinedCall(
+            increment,
+            new Error("the socket closed")
+        );
+
+        expect(BigInt(replayed)).to.equal(11n);
     });
 });

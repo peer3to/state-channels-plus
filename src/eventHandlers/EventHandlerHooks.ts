@@ -8,7 +8,6 @@ export const EVENT_HANDLER_HOOK_NAMES = [
     "onDisputeCommitted",
     "onChainSlashed",
     "onDisputeReducedResultCommitted",
-    "onWithdrawalsUpdated",
     "onChannelStorageCleared",
     "onDisputeKilled",
     "onInboundMessagesProcessed"

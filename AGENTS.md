@@ -67,9 +67,9 @@ uncertain, and leave final fingerprint approval to the engineer.
 `yarn test:parallel:distributed --parachain --test-parallel-script --test-browser` is the canonical full test gate (also used by CI). Without `--test-parallel-script` and `--test-browser`, parallel-runner self-tests and browser tests are excluded; without `--parachain`, the tests run on Hardhat instead of the parachain dev node. The full gate runs three
 tiers across the configured distributed workers: all Mocha tests, the forge
 tests and the browser gates (`test/browser/run-*.mjs`). Mocha files marked
-`@distributed-requires: lightClient` are not part of the gate or of CI: they
-run only on the local runner with `--lc-tests` and a peer3 node binary (`PEER3_NODE_BIN`, else
-`zero-fee-node` on `PATH`). Pass `--e2e-only` to
+`@distributed-requires: lightClient` are left out of CI's gate until OQ-47's CI
+job exists. With `--lc-tests` they run on protocol 16 workers, or locally with a
+peer3 node binary (`PEER3_NODE_BIN`, else `zero-fee-node` on `PATH`). Pass `--e2e-only` to
 limit Mocha discovery to `test/e2e`; it also drops the forge and browser tiers.
 
 During development, leave these optional groups disabled unless the changes

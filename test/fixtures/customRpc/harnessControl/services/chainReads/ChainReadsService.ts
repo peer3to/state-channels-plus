@@ -1,0 +1,403 @@
+// @spec-test-coverage-ignore: fixture support; executable evidence belongs to its calling test declarations.
+import ChainReadsRpcMethods from "./ChainReadsRpcMethods";
+import type { HarnessControlRpcShape } from "../../HarnessControlRpc";
+import type RpcContractExecutor from "@/evm/contractExecutor/RpcContractExecutor";
+import type EvmDiamondStateMachine from "@/evm/EvmDiamondStateMachine";
+import type P2PManager from "@/P2PManager";
+import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
+import type NetworkTransport from "@/transport/NetworkTransport";
+import type { LocalDiamondContract } from "@/utils/localDiamond";
+import type { StateChannelManagerInterface } from "@typechain-types";
+import {
+    type BaseContract,
+    type BaseContractMethod,
+    type ContractRunner,
+    ethers
+} from "ethers";
+
+/**
+ * The chain reads the validators make (the local diamond is not read for them), plus
+ * the state-proof walk the chain tier runs
+ * (`AgreementManager.walkStateProofTiers`), the walk from a supplied start
+ * included.
+ */
+export const CHAIN_READS = [
+    "isAuditingDataOmissionAllowed",
+    "isCorrectLatestState",
+    "verifyBalanceInvariantCheckSnapshot",
+    "validateTimeoutCalldataPostedProof",
+    "isDisputeInboundHashValid",
+    "hasStateProofHeaderMismatch",
+    "verifyMilestones",
+    "verifyMilestonesFromTrustedStart",
+    "reduce"
+] as const satisfies readonly (keyof StateChannelManagerInterface)[];
+export type ChainRead = (typeof CHAIN_READS)[number];
+
+/**
+ * Reads that must stay on the local diamond (pure checks). Observing them
+ * shows that no chain read happens.
+ */
+export const LOCAL_ONLY_READS = [
+    "isInvalidBlockStructureInStateProof"
+] as const satisfies readonly (keyof LocalDiamondContract &
+    keyof StateChannelManagerInterface)[];
+export type LocalOnlyRead = (typeof LOCAL_ONLY_READS)[number];
+
+/**
+ * Reads the local diamond must not serve: they go to the chain alone. The
+ * runtime calls them directly (not through `staticCall`), so observing one
+ * counts those calls too.
+ */
+export const REPLICATED_READS = [
+    "isForkDisputed",
+    "getOnChainSlashedParticipants",
+    "getStateSnapshot",
+    "getDisputeWindowCreationTimestamp",
+    "getOnChainThresholdSet",
+    "getWindowCommitments"
+] as const satisfies readonly (keyof LocalDiamondContract &
+    keyof StateChannelManagerInterface)[];
+export type ReplicatedRead = (typeof REPLICATED_READS)[number];
+
+/** Every read the service can observe. */
+export type ObservableRead = ChainRead | LocalOnlyRead | ReplicatedRead;
+const OBSERVABLE_READS: readonly ObservableRead[] = [
+    ...CHAIN_READS,
+    ...LOCAL_ONLY_READS,
+    ...REPLICATED_READS
+];
+
+/**
+ * How the next chain read fails. `revert`: the real contract runs the same
+ * function with its ABI arguments cut off, so the EVM reverts in the ABI
+ * decoder. `transport`: the call never gets a verdict - it goes to an RPC
+ * endpoint that refuses the connection.
+ */
+export type ChainReadFault = "revert" | "transport";
+
+/** Chain events a chain read can be served just before. */
+export type ChainReadsEvent =
+    | "InboundMessagesProcessed"
+    | "BlockCalldataPosted"
+    | "StateSnapshotUpdated";
+
+/** What one side answered for one read, in call order. */
+export type ChainReadSide = {
+    reads: number;
+    /** The boolean answer (a walk's `valid`), or null for another struct answer. */
+    answers: (boolean | null)[];
+    /** Messages of failed reads. */
+    failures: string[];
+    /** ethers error codes of failed reads ("" when the error has none). */
+    failureCodes: string[];
+};
+
+export type ChainReadObservation = {
+    local: ChainReadSide;
+    chain: ChainReadSide;
+};
+
+type StaticCallArgs = unknown[];
+
+type ObservedRead = {
+    observation: ChainReadObservation;
+    chainFault?: ChainReadFault;
+    chainBlockTag?: number;
+    restore: () => void;
+};
+
+// A chain RPC endpoint that refuses connections (port 1 is never served).
+const REFUSING_RPC_URL = "http://127.0.0.1:1";
+
+const isDirectRead = (read: ObservableRead): boolean =>
+    (REPLICATED_READS as readonly ObservableRead[]).includes(read);
+
+const emptySide = (): ChainReadSide => ({
+    reads: 0,
+    answers: [],
+    failures: [],
+    failureCodes: []
+});
+
+/** A peer's real connection to the executor runtime of its local diamond. */
+export function localExecutorConnection(sm: { diamondStateMachine: unknown }) {
+    // Structural checks: importing these classes as values here closes an
+    // import cycle through @/evm in some test entry orders.
+    const machine = sm.diamondStateMachine as Partial<EvmDiamondStateMachine>;
+    if (!machine.contractExecutor)
+        throw new Error("The local diamond does not run on an executor");
+    const executor = machine.contractExecutor as RpcContractExecutor;
+    if (!("contractExecutorRemoteRoot" in executor))
+        throw new Error("The executor is not behind a runtime connection");
+    // private: the executor client's connection to its runtime root
+    return executor["contractExecutorRemoteRoot"];
+}
+
+/**
+ * Host-side observation of the chain reads (and of the local diamond reads
+ * that must not happen). Observation is record-only: every read is forwarded to
+ * the real contract. Chain reads can be served from the chain state just
+ * before a chosen event (a lagging chain view). One-shot faults make a chain
+ * read fail through the real contract and connection.
+ */
+export class ChainReadsService extends ANetworkRpcService<
+    ChainReadsRpcMethods,
+    P2PManager<HarnessControlRpcShape>
+> {
+    private readonly observed = new Map<ObservableRead, ObservedRead>();
+
+    constructor(p2pManager: P2PManager<HarnessControlRpcShape>) {
+        super(
+            p2pManager.rpcRouter,
+            p2pManager.stateManager.logger.child({
+                component: "HarnessChainReadsService"
+            })
+        );
+    }
+
+    get sm() {
+        return this.p2pManager.stateManager;
+    }
+
+    public createRPCMethods(transport: NetworkTransport) {
+        return new ChainReadsRpcMethods(transport, this);
+    }
+
+    /** Start record-only observation of `read` on both contracts. */
+    public observe(read: ObservableRead): void {
+        if (!OBSERVABLE_READS.includes(read))
+            throw new Error("Invalid chain read selection");
+        if (this.observed.has(read)) return;
+        const local: BaseContract =
+            this.sm.diamondStateMachine.localDiamondContract;
+        const chain: BaseContract = this.sm.stateChannelManagerContract;
+        const entry: ObservedRead = {
+            observation: { local: emptySide(), chain: emptySide() },
+            restore: () => {}
+        };
+        const restoreLocal = this.wrapStaticCall(
+            local,
+            read,
+            (original, args) => this.localRead(entry, read, original, args)
+        );
+        const restoreChain = this.wrapStaticCall(
+            chain,
+            read,
+            (original, args) =>
+                this.chainRead(entry, chain, read, original, args)
+        );
+        entry.restore = () => {
+            restoreLocal();
+            restoreChain();
+        };
+        this.observed.set(read, entry);
+    }
+
+    public observation(read: ObservableRead): ChainReadObservation {
+        const { local, chain } = this.require(read).observation;
+        const copy = (side: ChainReadSide): ChainReadSide => ({
+            reads: side.reads,
+            answers: [...side.answers],
+            failures: [...side.failures],
+            failureCodes: [...side.failureCodes]
+        });
+        return { local: copy(local), chain: copy(chain) };
+    }
+
+    /** Stop observing `read`; clears any pending fault or chain view. */
+    public restore(read: ObservableRead): void {
+        this.observed.get(read)?.restore();
+        this.observed.delete(read);
+    }
+
+    public failNextChainRead(
+        read: ObservableRead,
+        fault: ChainReadFault
+    ): void {
+        this.require(read).chainFault = fault;
+    }
+
+    /**
+     * Serve every later chain read of `read` from the chain state one block
+     * before this channel's latest `event` log: the chain view lags the
+     * newest block. Returns the block the reads are served at.
+     */
+    public async serveChainReadsBefore(
+        read: ObservableRead,
+        event: ChainReadsEvent
+    ): Promise<number> {
+        const entry = this.require(read);
+        const contract: BaseContract = this.sm.stateChannelManagerContract;
+        const logs = await contract.queryFilter(event, 0, "latest");
+        const channelLogs = logs.filter(
+            (log) => log.topics[1] === this.sm.channelId
+        );
+        const latest = channelLogs.at(-1);
+        if (!latest) throw new Error(`serveChainReadsBefore: no ${event} log`);
+        entry.chainBlockTag = latest.blockNumber - 1;
+        return entry.chainBlockTag;
+    }
+
+    private require(read: ObservableRead): ObservedRead {
+        const entry = this.observed.get(read);
+        if (!entry) throw new Error(`Chain read ${read} is not observed`);
+        return entry;
+    }
+
+    /**
+     * Replace `contract[read]` with the real method whose `staticCall` goes
+     * through `staticCall`. Returns the restore.
+     */
+    private wrapStaticCall(
+        contract: BaseContract,
+        read: ObservableRead,
+        staticCall: (
+            original: BaseContractMethod,
+            args: StaticCallArgs
+        ) => Promise<unknown>
+    ): () => void {
+        return this.replaceMethod(contract, read, (original) => {
+            // the real method's helpers (`populateTransaction`, `fragment`,
+            // ...) stay; only its `staticCall` is observed
+            const method = (...args: StaticCallArgs) =>
+                isDirectRead(read)
+                    ? staticCall(original, args)
+                    : original(...args);
+            const descriptors = Object.getOwnPropertyDescriptors(original);
+            Reflect.deleteProperty(descriptors, "staticCall");
+            Object.defineProperties(method, descriptors);
+            Object.defineProperty(method, "staticCall", {
+                value: (...args: StaticCallArgs) => staticCall(original, args),
+                configurable: true,
+                writable: true
+            });
+            return method;
+        });
+    }
+
+    /**
+     * Install `replacement(original)` as `contract[name]`; the contract's
+     * callers reach it through their usual property access. Returns the
+     * restore.
+     */
+    private replaceMethod(
+        contract: BaseContract,
+        name: ObservableRead,
+        replacement: (original: BaseContractMethod) => unknown
+    ): () => void {
+        const previous = Object.getOwnPropertyDescriptor(contract, name);
+        const original = contract.getFunction(name);
+        Object.defineProperty(contract, name, {
+            value: replacement(original),
+            configurable: true,
+            writable: true
+        });
+        return () => {
+            if (previous) Object.defineProperty(contract, name, previous);
+            else Reflect.deleteProperty(contract, name);
+        };
+    }
+
+    private async localRead(
+        entry: ObservedRead,
+        read: ObservableRead,
+        original: BaseContractMethod,
+        args: StaticCallArgs
+    ): Promise<unknown> {
+        const side = entry.observation.local;
+        side.reads++;
+        return this.record(side, async () => original.staticCall(...args));
+    }
+
+    private async chainRead(
+        entry: ObservedRead,
+        contract: BaseContract,
+        read: ObservableRead,
+        original: BaseContractMethod,
+        args: StaticCallArgs
+    ): Promise<unknown> {
+        const side = entry.observation.chain;
+        side.reads++;
+        const fault = entry.chainFault;
+        entry.chainFault = undefined;
+        return this.record(side, async () => {
+            if (fault === "revert")
+                return this.revertingCall(contract, read, args);
+            if (fault === "transport")
+                return this.refusedChainCall(contract, read, args);
+            if (entry.chainBlockTag === undefined)
+                return original.staticCall(...args);
+            return original.staticCall(...args, {
+                blockTag: entry.chainBlockTag
+            });
+        });
+    }
+
+    private async record(
+        side: ChainReadSide,
+        run: () => Promise<unknown>
+    ): Promise<unknown> {
+        try {
+            const answer = await run();
+            const value =
+                (answer as { valid?: unknown } | null)?.valid ?? answer;
+            side.answers.push(typeof value === "boolean" ? value : null);
+            return answer;
+        } catch (error) {
+            side.failures.push(
+                error instanceof Error ? error.message : String(error)
+            );
+            const code = ethers.isError(error, "CALL_EXCEPTION")
+                ? error.code
+                : ((error as { code?: unknown } | null)?.code ?? "");
+            side.failureCodes.push(String(code));
+            throw error;
+        }
+    }
+
+    private runnerOf(contract: BaseContract): ContractRunner {
+        const runner = contract.runner;
+        if (!runner?.call) throw new Error("Contract runner cannot call");
+        return runner;
+    }
+
+    /** The same function with its ABI arguments cut off: a real EVM revert. */
+    private async revertingCall(
+        contract: BaseContract,
+        read: ObservableRead,
+        args: StaticCallArgs
+    ): Promise<string> {
+        const selector = ethers.dataSlice(
+            contract.interface.encodeFunctionData(read, args),
+            0,
+            4
+        );
+        return this.runnerOf(contract).call!({
+            to: await contract.getAddress(),
+            data: selector
+        });
+    }
+
+    /** Send the read to an RPC endpoint that refuses the connection. */
+    private async refusedChainCall(
+        contract: BaseContract,
+        read: ObservableRead,
+        args: StaticCallArgs
+    ): Promise<string> {
+        const provider = this.runnerOf(contract).provider;
+        if (!provider) throw new Error("Chain runner has no provider");
+        const network = await provider.getNetwork();
+        const refusing = new ethers.JsonRpcProvider(REFUSING_RPC_URL, network, {
+            staticNetwork: network
+        });
+        try {
+            return await refusing.call({
+                to: await contract.getAddress(),
+                data: contract.interface.encodeFunctionData(read, args)
+            });
+        } finally {
+            refusing.destroy();
+        }
+    }
+}
