@@ -3327,8 +3327,8 @@ with a forge case that joins an unopened channel ID.
 With pruning on, a fork the chain anchor left then stayed disputed in the mirror and was never
 deleted ([`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../specification/storage/proof-store.md#req-proofstore-8-r38ky5); a four-peer pool run, 2026-11-28).
 
-**Fix (2026-11-29):** both mirror writers list the fork in `disputedForks` when they first create its
-window, as the facet does. The forge cases
+**Fix (2026-11-29, commit `9d46648bf`):** both mirror writers list the fork in `disputedForks` when
+they first create its window, as the facet does. The forge cases
 [`UNIT-TEST-LOCAL-DIAMOND-1-PJE47M`](../implementation/source/contracts/V1/StateChannelDiamondProxy/LocalDiamond.sol.md#unit-test-local-diamond-1-pje47m)
 P10–P12 clear storage after a mirrored window and find it deleted, and
 [`REQ-PROOFSTORE-8-R38KY5.T1.P11`](../specification/storage/proof-store.md#req-proofstore-8-r38ky5.t1.p11) now has its test.
