@@ -12,7 +12,7 @@ import {
     stageBlindPendingBelowRealAnchor,
     stageColludersForkAfterAnchor
 } from "@test/fixtures/DisputeAuditStaging";
-import { forgeBlockSignedBy } from "@test/fixtures/FinalHistoryCounterStaging";
+import { postForgedFinalPointConflict } from "@test/fixtures/FinalHistoryCounterStaging";
 import { readDisputeKill } from "@test/fixtures/OmittedInboundJoinerStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { expect } from "chai";
@@ -83,6 +83,14 @@ describe("E2E: dispute validation / dispute that conflicts with a final state", 
             auditorFinalHeight: finalHeight!
         });
         await h.assert.dispute.slashedOnChainExactly([]);
+        await h.assert.dispute.mirroredSlashesExactly(
+            [1, 2, staged.charlieIndex],
+            []
+        );
+        await h.assert.dispute.notBlacklistedBy(
+            [staged.charlieIndex],
+            disputer.address
+        );
         // the counter needed no state at the anchor
         expect(
             await holdsState(h, staged.charlieIndex, staged.anchor)
@@ -91,36 +99,15 @@ describe("E2E: dispute validation / dispute that conflicts with a final state", 
 
     it("the colluders' omitted-data dispute also carries a forged final point at pending Charlie's final height, authored by colluder 1 and confirmed by colluder 2 but not signed by the disputer → Charlie's DisputeConflictsWithFinalState kill lands on chain and slashes exactly colluders 1 and 2, who signed both conflicting final points", async function () {
         const h = TestSession.getHarness();
-        const staged = await stageColludersForkAfterAnchor(h);
+        const { staged, finalHeight, forgedFinalPoint, dispute } =
+            await postForgedFinalPointConflict(h);
         const charlie = h.getPeer(staged.charlieIndex);
         const disputer = h.getPeer(0);
         const [first, second] = [h.getPeer(1), h.getPeer(2)];
-        const finalHeight = await localFinalizedHeight(h, staged.charlieIndex);
-        expect(finalHeight ?? -1).to.be.greaterThan(staged.anchor.blockHeight);
-        // the colluders hold every state: only Charlie's kill may land
-        await Promise.all(
-            [0, 1, 2].map((peerIndex) =>
-                h.rpcStub.suppressDisputeKill(peerIndex)
-            )
-        );
-        const forgedFinalPoint = await forgeBlockSignedBy(h, {
-            height: finalHeight!,
-            authorIndex: first.index,
-            confirmerIndices: [second.index]
-        });
         // premise: exactly colluders 1 and 2 signed the forged block
         expect([
             ...Block.fromBlockConfirmation(forgedFinalPoint).allSignerAddresses
         ]).to.have.members([first.address, second.address]);
-
-        // the forged block is the first block of its own milestone, so it is
-        // a final point of the dispute; the last milestone keeps the anchor
-        const { dispute } = await h.tamper.postTamperedDispute(0, (tampered) =>
-            replaceStateProof(tampered, [
-                { blockConfirmations: [forgedFinalPoint] },
-                ...staged.dispute.input.stateProof.milestones
-            ])
-        );
         expect(dispute.postedAuditingData).to.equal(false);
 
         await h.assert.storage.honestPeersStoredDisputeFraudProofWait({
@@ -152,7 +139,7 @@ describe("E2E: dispute validation / dispute that conflicts with a final state", 
             dispute,
             proof: counter,
             anchorHeight: staged.anchor.blockHeight,
-            auditorFinalHeight: finalHeight!
+            auditorFinalHeight: finalHeight
         });
         // premise: all three colluders signed Charlie's final point, the
         // disputer too, though it did not sign the forged block
@@ -168,6 +155,10 @@ describe("E2E: dispute validation / dispute that conflicts with a final state", 
             first.address,
             second.address
         ]);
+        await h.assert.dispute.mirroredSlashesExactly(
+            [1, 2, staged.charlieIndex],
+            [first.address, second.address]
+        );
     });
 
     it("control: the participants' real history from the chain anchor, audited by a pending auditor that holds no conflicting final block and lacks the anchor state → no conflict counter, the tail is not judged: no throw, no counter, true", async function () {

@@ -3,7 +3,12 @@ import type { MathPeerTestHarness } from "./MathPeerTestHarness";
 import Block from "@/models/Block";
 import StateSnapshot from "@/models/StateSnapshot";
 import { postAuditingData } from "@test/fixtures/ChallengeBoundaryStaging";
-import { blockConfirmationAt } from "@test/fixtures/DisputeAuditStaging";
+import {
+    blockConfirmationAt,
+    localFinalizedHeight,
+    replaceStateProof,
+    stageColludersForkAfterAnchor
+} from "@test/fixtures/DisputeAuditStaging";
 import { craftCoSignedBlock } from "@test/fixtures/DoubleSignStaging";
 import {
     constructJoinerBypassDispute,
@@ -41,6 +46,49 @@ export async function forgeBlockSignedBy(
         previousBlockHash: previous.hash
     });
     return forged.blockConfirmationStruct;
+}
+
+/**
+ * {@link stageColludersForkAfterAnchor}, then the colluders' omitted-data
+ * dispute also carries a forged final point at pending Charlie's final
+ * height, authored by colluder 1 and confirmed by colluder 2 but not signed
+ * by the disputer (peer 0). Only Charlie's kill may land: the colluders' kills
+ * are suppressed. `beforeDispute` runs right before the upload with
+ * Charlie's index. Returns the staging, Charlie's final height, the forged
+ * final point, the posted dispute and what `beforeDispute` returned.
+ */
+export async function postForgedFinalPointConflict<TPrepared = undefined>(
+    h: MathPeerTestHarness,
+    beforeDispute?: (charlieIndex: number) => Promise<TPrepared>
+) {
+    const staged = await stageColludersForkAfterAnchor(h);
+    const finalHeight = await localFinalizedHeight(h, staged.charlieIndex);
+    expect(finalHeight ?? -1).to.be.greaterThan(staged.anchor.blockHeight);
+    // the colluders hold every state: only Charlie's kill may land
+    await Promise.all(
+        [0, 1, 2].map((peerIndex) => h.rpcStub.suppressDisputeKill(peerIndex))
+    );
+    const forgedFinalPoint = await forgeBlockSignedBy(h, {
+        height: finalHeight!,
+        authorIndex: 1,
+        confirmerIndices: [2]
+    });
+    const prepared = await beforeDispute?.(staged.charlieIndex);
+    // the forged block is the first block of its own milestone, so it is
+    // a final point of the dispute; the last milestone keeps the anchor
+    const { dispute } = await h.tamper.postTamperedDispute(0, (tampered) =>
+        replaceStateProof(tampered, [
+            { blockConfirmations: [forgedFinalPoint] },
+            ...staged.dispute.input.stateProof.milestones
+        ])
+    );
+    return {
+        staged,
+        finalHeight: finalHeight!,
+        forgedFinalPoint,
+        dispute,
+        prepared
+    };
 }
 
 /**

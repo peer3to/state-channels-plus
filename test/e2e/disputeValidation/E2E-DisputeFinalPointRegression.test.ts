@@ -123,6 +123,10 @@ describe("E2E: dispute validation / dispute final point regression", function ()
             alice.address,
             bob.address
         ]);
+        await h.assert.dispute.mirroredSlashesExactly(
+            [charlie.index],
+            [alice.address, bob.address]
+        );
     });
 
     it("the colluders' bypass dispute, and Charlie's regression kill does not fit his per-transaction calldata limit while his own upload does -> he stores the counter but sends no kill, his own dispute still lands in the window, and nobody is slashed", async function () {

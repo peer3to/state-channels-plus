@@ -6,6 +6,8 @@ Test file: [test/e2e/disputeValidation/E2E-DisputeFinalPointRegression.test.ts](
 
 Alice and Bob post the chain anchor; Charlie then joins, and the honest history consumes his JOIN and is final past it with his signature. Alice posts a dispute with auditing data whose only hop jumps from the anchor above Charlie's final point, signed by Alice and Bob only, with an inbound head below Charlie's JOIN. The test checks that the chain accepts that walk, then waits for Charlie's node to store a `DisputeFinalPointRegression` and kill the dispute on chain. It decodes the applied proof: its snapshot is the hop's, and its final proof walks to a final point of Charlie's history past his JOIN. Only Alice is slashed.
 
+After the first kill, Charlie's local diamond mirrors exactly Alice and Bob as slashed.
+
 A second case lets both disputes reach one window: Charlie's kill lands with his own dispute, the window expires, and the reduction installs a successor fork whose genesis state continues Charlie's latest state with his balance and without the slashed Alice and Bob; exactly Alice and Bob are slashed on chain. Charlie's dispute does not list the slashes his kill lands first, so it is not final at upload: it takes the normal window, and the reduction at window end removes Alice and Bob. A further case omits the auditing data and lists Charlie in the slash list; Charlie's node kills the dispute with `DisputeOnChainSlashesNotSubset` and only Alice is slashed. A third case has Charlie post his honest dispute; Alice applies a regression and a conflict counter built from side-chain final points below his JOIN, both checked first as valid walks the chain predicates refuse. The chain keeps Charlie's dispute committed and slashes Alice.
 
 ## Tests
