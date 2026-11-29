@@ -1,6 +1,6 @@
-# DisputeValidationServiceLocalFirst.test.ts
+# DisputeValidationServiceChainReads.test.ts
 
-Test file: [DisputeValidationServiceLocalFirst.test.ts](../../../../../../test/unit/DisputeValidationServiceLocalFirst.test.ts)
+Test file: [DisputeValidationServiceChainReads.test.ts](../../../../../../test/unit/DisputeValidationServiceChainReads.test.ts)
 Exercises: [DisputeValidationService.ts.md](../../../../implementation/source/src/stateManager/dispute/DisputeValidationService.ts.md)
 
 ## Overview

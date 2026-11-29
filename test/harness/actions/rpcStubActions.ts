@@ -83,6 +83,20 @@ export type HeldScheduledTasks = {
     runHeld: () => Promise<{ ran: number; errors: string[] }>;
 };
 
+/** A peer's lost event deliveries, as {@link RpcStubActions.dropEventLogs} stages them. */
+export type DroppedEventLogs = {
+    /** Distinct logs dropped so far. */
+    droppedCount: () => Promise<number>;
+    /**
+     * Wait until `count` deliveries have been lost. The subscription
+     * delivers to this peer independently of the peers a join waits on, so
+     * a test that needs the gap staged must wait for it.
+     */
+    waitUntilDropped: (count?: number, timeoutMs?: number) => Promise<void>;
+    /** Stop dropping; already-dropped logs stay recoverable by query. */
+    release: () => Promise<void>;
+};
+
 /** Client handle on one peer's dispute submission recorder. */
 export type DisputeSubmissionRecording = {
     submissions: () => Promise<RecordedDisputeSubmission[]>;
@@ -1176,18 +1190,7 @@ export class RpcStubActions<
             | "DisputeKilled"
         )[],
         options: { dropCount?: number } = {}
-    ): Promise<{
-        /** Distinct logs dropped so far. */
-        droppedCount: () => Promise<number>;
-        /**
-         * Wait until `count` deliveries have been lost. The subscription
-         * delivers to this peer independently of the peers a join waits on, so
-         * a test that needs the gap staged must wait for it.
-         */
-        waitUntilDropped: (count?: number, timeoutMs?: number) => Promise<void>;
-        /** Stop dropping; already-dropped logs stay recoverable by query. */
-        release: () => Promise<void>;
-    }> {
+    ): Promise<DroppedEventLogs> {
         const ctl = () => this.peerStub(peerIndex);
         await ctl().stubDropEventLogs(eventNames, options.dropCount).request();
         this.logger.debug(`Dropping selected event logs on peer ${peerIndex}`, {

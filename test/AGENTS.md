@@ -90,15 +90,14 @@ don't grow a catch-all.
 
 Current services: `query`, `transition`, `balance`, `network`, `byzantine`,
 `stub`, `handshake`, `signer`, `spectate`, `scenario`, `dispute`, `lifecycle`,
-`validation`, `runtimeRpc`, `mirror`.
+`validation`, `runtimeRpc`, `chainReads`.
 
-`mirror` (`services/mirror/`, driven by `MirrorActions`) controls local mirror
-versus chain for the reads the validators make on the chain: record-only
-observation of each side's reads and answers, a one-shot local or chain read
-fault (`revert` runs the real contract with cut ABI arguments; `transport`
-fails the call without a verdict), serving chain reads just before a named
-chain event, and holds on the local diamond's event application so the mirror
-lags the chain for real. It never replaces a read's answer.
+`chainReads` (`services/chainReads/`, driven by `ChainReadsActions`) observes the
+reads the validators make on the chain and on the local diamond, which must not
+be read: record-only observation of each side's reads and answers, a one-shot
+local or chain read fault (`revert` runs the real contract with cut ABI
+arguments; `transport` fails the call without a verdict), and serving chain
+reads just before a named chain event. It never replaces a read's answer.
 
 ### Serialization rules for endpoints
 

@@ -5,26 +5,26 @@ import type {
     HarnessControlRpcShape
 } from "@test/fixtures/customRpc/harnessControl/HarnessControlRpc";
 import type {
-    MirrorChainEvent,
+    ChainReadsEvent,
     ObservableRead,
-    MirrorReadFault,
-    MirrorReadObservation
-} from "@test/fixtures/customRpc/harnessControl/services/mirror/MirrorService";
+    ChainReadFault,
+    ChainReadObservation
+} from "@test/fixtures/customRpc/harnessControl/services/chainReads/ChainReadsService";
 import type { PeerTestHarness } from "@test/fixtures/PeerTestHarness";
 
 /**
- * Local mirror versus chain staging for the local-first reads (see
- * `MirrorService`). Observation is record-only; every read still reaches the
+ * Observation and faults of the chain reads the validators make (see
+ * `ChainReadsService`). Observation is record-only; every read still reaches the
  * real contract.
  */
-export class MirrorActions<
+export class ChainReadsActions<
     THost extends
         P2pRuntimeHostRoot<HarnessControlRpcShape> = P2pRuntimeHostRoot<HarnessControlRpc>
 > {
     constructor(private harness: PeerTestHarness<THost>) {}
 
-    private mirror(peerIndex: number) {
-        return this.harness.control(this.harness.getPeer(peerIndex)).mirror;
+    private chainReads(peerIndex: number) {
+        return this.harness.control(this.harness.getPeer(peerIndex)).chainReads;
     }
 
     /** Count and record the peer's local and chain `read` calls. */
@@ -32,16 +32,16 @@ export class MirrorActions<
         peerIndex: number,
         read: ObservableRead
     ): Promise<{
-        observation: () => Promise<MirrorReadObservation>;
+        observation: () => Promise<ChainReadObservation>;
         restore: () => Promise<void>;
     }> {
-        const mirror = () => this.mirror(peerIndex);
-        await mirror().observeRead(read).request();
+        const chainReads = () => this.chainReads(peerIndex);
+        await chainReads().observeRead(read).request();
         return {
             observation: async () =>
-                await mirror().getReadObservation(read).request(),
+                await chainReads().getReadObservation(read).request(),
             restore: async () => {
-                await mirror().restoreRead(read).request();
+                await chainReads().restoreRead(read).request();
             }
         };
     }
@@ -50,9 +50,11 @@ export class MirrorActions<
     async failNextChainRead(
         peerIndex: number,
         read: ObservableRead,
-        fault: MirrorReadFault
+        fault: ChainReadFault
     ): Promise<void> {
-        await this.mirror(peerIndex).failNextChainRead(read, fault).request();
+        await this.chainReads(peerIndex)
+            .failNextChainRead(read, fault)
+            .request();
     }
 
     /**
@@ -62,9 +64,9 @@ export class MirrorActions<
     async serveChainReadsBefore(
         peerIndex: number,
         read: ObservableRead,
-        event: MirrorChainEvent
+        event: ChainReadsEvent
     ): Promise<number> {
-        return await this.mirror(peerIndex)
+        return await this.chainReads(peerIndex)
             .serveChainReadsBefore(read, event)
             .request();
     }

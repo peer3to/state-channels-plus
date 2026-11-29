@@ -567,7 +567,7 @@ describe("Unit: SpectateService", function () {
                 .query.getLatestBlockHeight(forkId)
                 .request();
             expect(latestHeight).to.not.equal(null);
-            const reads = await h.mirror.observe(
+            const reads = await h.chainReads.observe(
                 responder.index,
                 "getStateSnapshot"
             );
@@ -1863,7 +1863,7 @@ describe("Unit: SpectateService", function () {
                     maliciousPeerIndex: 2,
                     passFirst: true
                 });
-            const reads = await h.mirror.observe(observerIndex, "reduce");
+            const reads = await h.chainReads.observe(observerIndex, "reduce");
             try {
                 await h
                     .control(h.getPeer(observerIndex))
@@ -1881,6 +1881,69 @@ describe("Unit: SpectateService", function () {
                 });
                 await restoreEvents(false);
             }
+        });
+
+        it("all dispute events suppressed → recovers and proves the successor fork", async function () {
+            // payload generation walks chain state and recovers events; on a
+            // loaded farm that outlasts the default control RPC budget, so the
+            // call carries the protocol timeout
+            const h = TestSession.getHarness();
+            const observerIndex = 0;
+
+            // nothing gets through - the observer never learns of any dispute
+            const { forkId, race, restoreEvents } =
+                await h.scenario.disputeWithSuppressedCommitEvents({
+                    observerIndex,
+                    maliciousPeerIndex: 2
+                });
+
+            const staged = await h.execOnHost(
+                h.getPeer(observerIndex),
+                async (sm, args) => {
+                    const commitments =
+                        await sm.stateChannelManagerContract.getWindowCommitments(
+                            sm.channelId,
+                            args.forkId
+                        );
+                    return {
+                        commitmentCount: commitments.length,
+                        storedCount: commitments.filter((c) =>
+                            sm.storage.disputes.getDispute(c)
+                        ).length
+                    };
+                },
+                { forkId }
+            );
+            // premise: the chain holds commitments of the window and the
+            // responder's storage holds none of them
+            expect(
+                staged.commitmentCount,
+                "the window must hold commitments"
+            ).to.be.greaterThan(0);
+            expect(
+                staged.storedCount,
+                "the responder must hold no commitment of the window"
+            ).to.equal(0);
+
+            const syncResult = await h
+                .control(h.getPeer(observerIndex))
+                .spectate.generateSyncPayload(h.channelId!, forkId, 0)
+                .request({ timeoutMs: h.event.protocolEventTimeoutMs() });
+
+            // the disputed flag and the window come from the chain: the
+            // payload proves the successor fork
+            expect(syncResult).to.not.be.null;
+            expect(
+                Codec.decode(syncResult!.encodedSyncPayload, Type.SyncPayload)
+                    .latestForkGenesisSnapshot.forkId
+            ).to.not.equal(forkId);
+
+            await race.release({
+                replayEvents: false,
+                runHeldTasks: false,
+                keepTasksHeld: true
+            });
+            await restoreEvents(false);
         });
 
         // a spectator cut off before the participants' last block follows the

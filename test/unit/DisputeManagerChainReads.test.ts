@@ -12,7 +12,7 @@ describe("Unit: DisputeManager.constructDispute chain reads", function () {
         const h = TestSession.getHarness();
         // peer 3 joins late: the head milestone waits for its signature
         await h.scenario.preDisputeSetupCalldataPath();
-        const reads = await h.mirror.observe(
+        const reads = await h.chainReads.observe(
             0,
             "isAuditingDataOmissionAllowed"
         );
@@ -32,7 +32,7 @@ describe("Unit: DisputeManager.constructDispute chain reads", function () {
     it("chain final -> one chain read, no mirror read, the auditing data is left out", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(3, 3);
-        const reads = await h.mirror.observe(
+        const reads = await h.chainReads.observe(
             0,
             "isAuditingDataOmissionAllowed"
         );
@@ -48,7 +48,7 @@ describe("Unit: DisputeManager.constructDispute chain reads", function () {
     it("the on-chain slashed participants are read from the chain, not the mirror", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(3, 3);
-        const reads = await h.mirror.observe(
+        const reads = await h.chainReads.observe(
             0,
             "getOnChainSlashedParticipants"
         );
@@ -65,11 +65,11 @@ describe("Unit: DisputeManager.constructDispute chain reads", function () {
     it("chain RPC refuses the connection -> construction throws it, no mirror read", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(3, 3);
-        const reads = await h.mirror.observe(
+        const reads = await h.chainReads.observe(
             0,
             "isAuditingDataOmissionAllowed"
         );
-        await h.mirror.failNextChainRead(
+        await h.chainReads.failNextChainRead(
             0,
             "isAuditingDataOmissionAllowed",
             "transport"

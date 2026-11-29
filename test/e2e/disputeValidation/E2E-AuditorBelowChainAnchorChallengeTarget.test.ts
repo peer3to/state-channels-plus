@@ -31,7 +31,7 @@ describe("E2E: dispute validation / auditor below the chain anchor and block-cha
     it("E33: an auditor whose own finalized state is below the chain anchor kills an eligible tail offense on chain at its position from the last milestone's start, the same position an auditor on its own finalized state stores; the chain-tier auditor is not slashed", async function () {
         const h = TestSession.getHarness();
         await stageAuditorBelowChainAnchor(h, { tailBlocks: 0 });
-        const walks = await h.mirror.observe(LAGGING, "verifyMilestones");
+        const walks = await h.chainReads.observe(LAGGING, "verifyMilestones");
         await onlyAuditorKills(h, LAGGING, AUDITORS);
 
         await uploadSelfRemovalDispute(
@@ -117,7 +117,7 @@ describe("E2E: dispute validation / auditor below the chain anchor and block-cha
         const { forkId } = await stageAuditorBelowChainAnchor(h, {
             tailBlocks: 1
         });
-        const walks = await h.mirror.observe(LAGGING, "verifyMilestones");
+        const walks = await h.chainReads.observe(LAGGING, "verifyMilestones");
 
         await uploadSelfRemovalDispute(
             h,
@@ -172,7 +172,7 @@ describe("E2E: dispute validation / auditor below the chain anchor and block-cha
         const { forkId } = await stageAuditorBelowChainAnchor(h, {
             tailBlocks: 0
         });
-        const walks = await h.mirror.observe(LAGGING, "verifyMilestones");
+        const walks = await h.chainReads.observe(LAGGING, "verifyMilestones");
 
         await uploadSelfRemovalDispute(
             h,

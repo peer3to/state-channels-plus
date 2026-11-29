@@ -1799,7 +1799,7 @@ describe("Unit: ValidationService", function () {
 
             const forkId = h.activeForkId!;
             const observer = h.getPeer(observerIndex);
-            const reads = await h.mirror.observe(
+            const reads = await h.chainReads.observe(
                 observer.index,
                 "isForkDisputed"
             );

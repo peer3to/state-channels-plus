@@ -28,7 +28,7 @@ describe("Unit: AgreementManager verification tiers", function () {
         await stageFinalBlocks(h, { postAnchor: true, finalBlocks: 2 });
         const localFinalized = await localFinalizedView(h, 0);
         const view = await buildProofView(h, 0);
-        const observed = await h.mirror.observe(0, "verifyMilestones");
+        const observed = await h.chainReads.observe(0, "verifyMilestones");
 
         const verified = await verifyProofView(h, 0, view.stateProof);
         const observation = await observed.observation();
@@ -54,7 +54,7 @@ describe("Unit: AgreementManager verification tiers", function () {
             "nothing above the anchor is provably final"
         ).to.equal(null);
         const tiers = await walkAllTiersView(h, observerIndex, view.stateProof);
-        const observed = await h.mirror.observe(
+        const observed = await h.chainReads.observe(
             observerIndex,
             "verifyMilestones"
         );
@@ -159,7 +159,7 @@ describe("Unit: AgreementManager verification tiers", function () {
             .control(h.getPeer(observerIndex))
             .stub.pruneStoredBlocksBelowAnchor(forkId, joinHeight + 1)
             .request();
-        const observed = await h.mirror.observe(
+        const observed = await h.chainReads.observe(
             observerIndex,
             "verifyMilestones"
         );
@@ -190,11 +190,11 @@ describe("Unit: AgreementManager verification tiers", function () {
             await localFinalizedView(h, observerIndex),
             "nothing above the anchor is provably final"
         ).to.equal(null);
-        const observed = await h.mirror.observe(
+        const observed = await h.chainReads.observe(
             observerIndex,
             "verifyMilestones"
         );
-        await h.mirror.failNextChainRead(
+        await h.chainReads.failNextChainRead(
             observerIndex,
             "verifyMilestones",
             "transport"

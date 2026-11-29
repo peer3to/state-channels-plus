@@ -315,11 +315,11 @@ export async function applyPayloads(
     const observeWalks = options.observeWalks || !!options.walkFault;
     const walks = observeWalks
         ? {
-              trustedStart: await h.mirror.observe(
+              trustedStart: await h.chainReads.observe(
                   requester.index,
                   "verifyMilestonesFromTrustedStart"
               ),
-              storage: await h.mirror.observe(
+              storage: await h.chainReads.observe(
                   requester.index,
                   "verifyMilestones"
               )
@@ -327,13 +327,13 @@ export async function applyPayloads(
         : undefined;
     try {
         if (options.walkFault === "localFinalized")
-            await h.mirror.failNextChainRead(
+            await h.chainReads.failNextChainRead(
                 requester.index,
                 "verifyMilestonesFromTrustedStart",
                 "transport"
             );
         if (options.walkFault === "chain")
-            await h.mirror.failNextChainRead(
+            await h.chainReads.failNextChainRead(
                 requester.index,
                 "verifyMilestones",
                 "transport"

@@ -1,20 +1,20 @@
 // @spec-test-coverage-ignore: fixture support; executable evidence belongs to its calling test declarations.
 import type {
-    MirrorChainEvent,
+    ChainReadsEvent,
     ObservableRead,
-    MirrorReadFault,
-    MirrorReadObservation,
-    MirrorService
-} from "./MirrorService";
+    ChainReadFault,
+    ChainReadObservation,
+    ChainReadsService
+} from "./ChainReadsService";
 import ANetworkRpcMethods from "@/rpc/network/ANetworkRpcMethods";
 import type NetworkTransport from "@/transport/NetworkTransport";
 
 /**
- * Local mirror versus chain controls. Only public endpoints live here; the
- * patches and their state are on {@link MirrorService}.
+ * Chain read observation and fault controls. Only public endpoints live here; the
+ * patches and their state are on {@link ChainReadsService}.
  */
-export class MirrorRpcMethods extends ANetworkRpcMethods<MirrorService> {
-    constructor(transport: NetworkTransport, service: MirrorService) {
+export class ChainReadsRpcMethods extends ANetworkRpcMethods<ChainReadsService> {
+    constructor(transport: NetworkTransport, service: ChainReadsService) {
         super(transport, service);
     }
 
@@ -23,7 +23,7 @@ export class MirrorRpcMethods extends ANetworkRpcMethods<MirrorService> {
         return true;
     }
 
-    public getReadObservation(read: ObservableRead): MirrorReadObservation {
+    public getReadObservation(read: ObservableRead): ChainReadObservation {
         return this.service.observation(read);
     }
 
@@ -34,7 +34,7 @@ export class MirrorRpcMethods extends ANetworkRpcMethods<MirrorService> {
 
     public failNextChainRead(
         read: ObservableRead,
-        fault: MirrorReadFault
+        fault: ChainReadFault
     ): boolean {
         this.service.failNextChainRead(read, fault);
         return true;
@@ -42,10 +42,10 @@ export class MirrorRpcMethods extends ANetworkRpcMethods<MirrorService> {
 
     public serveChainReadsBefore(
         read: ObservableRead,
-        event: MirrorChainEvent
+        event: ChainReadsEvent
     ): Promise<number> {
         return this.service.serveChainReadsBefore(read, event);
     }
 }
 
-export default MirrorRpcMethods;
+export default ChainReadsRpcMethods;

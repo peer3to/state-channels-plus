@@ -2165,3 +2165,46 @@ export async function stageAuditorBelowAnchor(h: MathPeerTestHarness) {
     ).to.be.lessThan(anchor.blockHeight);
     return { anchor, currentIndex: 1, belowAnchorIndex };
 }
+
+/**
+ * The dispute update hook's staging: an honest auditor of an invalid block,
+ * whose local-diamond and chain reads of the window's commitments are
+ * recorded. With `faultTheFirstChainRead` the first chain read reverts.
+ */
+export async function stageWindowCommitmentsDispute(
+    h: MathPeerTestHarness,
+    faultTheFirstChainRead: boolean
+) {
+    await h.scenario.preDisputeSetup({ peerCount: 4 });
+    const forkId = h.activeForkId!;
+    const offender = await h.query.getNextPeerToWrite();
+    const observed = h.peers.find((peer) => peer.index !== offender.index)!;
+    const reads = await h.chainReads.observe(
+        observed.index,
+        "getWindowCommitments"
+    );
+    try {
+        if (faultTheFirstChainRead)
+            await h.chainReads.failNextChainRead(
+                observed.index,
+                "getWindowCommitments",
+                "revert"
+            );
+        await h.byzantine.submitInvalidStateTransitionBlock(offender.index);
+        await h.assert.dispute.initiatedAndCommitedWait({
+            initiatedWithAuditingData: false
+        });
+        await h.dispute.resolveDisputeWait({ forkId });
+        await h.event.settleContractEvents(observed.index);
+        return {
+            commits: h.event.getEventCallCount(
+                observed.index,
+                "onDisputeCommitted"
+            ),
+            observed,
+            observation: await reads.observation()
+        };
+    } finally {
+        await reads.restore();
+    }
+}

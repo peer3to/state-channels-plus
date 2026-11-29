@@ -235,7 +235,7 @@ describe("JoinChannel signature requests", function () {
             .control(h.getPeer(0))
             .query.getOnChainThresholdSet()
             .request();
-        const reads = await h.mirror.observe(
+        const reads = await h.chainReads.observe(
             h.getPeer(memberIndex).index,
             "getOnChainThresholdSet"
         );

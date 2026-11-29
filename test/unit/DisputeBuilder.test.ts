@@ -37,7 +37,7 @@ describe("Unit: DisputeBuilder", function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 2);
             const forkId = h.activeForkId!;
-            const reads = await h.mirror.observe(0, "reduce");
+            const reads = await h.chainReads.observe(0, "reduce");
             try {
                 await h.execOnHost(
                     h.getPeer(0),
@@ -333,9 +333,9 @@ describe("Unit: DisputeBuilder", function () {
             const peer = h.getPeer(0);
             const forkId = h.activeForkId!;
             const read = "isAuditingDataOmissionAllowed";
-            const before = await h.mirror.observe(peer.index, read);
+            const before = await h.chainReads.observe(peer.index, read);
             // the first construction reads the chain from before the join
-            await h.mirror.serveChainReadsBefore(
+            await h.chainReads.serveChainReadsBefore(
                 peer.index,
                 read,
                 "InboundMessagesProcessed"
@@ -353,7 +353,7 @@ describe("Unit: DisputeBuilder", function () {
             ]);
             // the chain view moves to the join; local inputs stay unchanged
             await before.restore();
-            const after = await h.mirror.observe(peer.index, read);
+            const after = await h.chainReads.observe(peer.index, read);
 
             const r = await h.execOnHost(
                 peer,

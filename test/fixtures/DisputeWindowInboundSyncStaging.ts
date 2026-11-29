@@ -729,7 +729,7 @@ export async function recoverWindowDisputesAfterSyncPastFork(
         "onDisputeCommitted"
     );
     // the audit's first chain-backed check (DisputeValidationService)
-    const audit = await h.mirror.observe(
+    const audit = await h.chainReads.observe(
         REQUESTER_INDEX,
         "isDisputeInboundHashValid"
     );

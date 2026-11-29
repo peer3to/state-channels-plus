@@ -10,8 +10,13 @@ import type { LogEntry } from "@/utils/logging/Logger";
 import type { RpcNodeProxy } from "@test/fixtures/node/RpcNodeProxy";
 import { recordingLogger } from "@test/fixtures/node/RpcNodesFixture";
 import { waitFor } from "@test/utils/waitFor";
-import type { Interface } from "ethers";
+import { toBeHex, type Interface } from "ethers";
 import { ethers } from "hardhat";
+
+/** A channel id, which the partition contract logs as its second topic. */
+export const CHANNEL_A = toBeHex(0xa1, 32);
+/** A slot the partition contract writes to make a block, which no test reads. */
+export const FILLER_SLOT = 99;
 
 /**
  * The SDK's RPC provider over a peer3 node of this test's own, which serves
@@ -191,6 +196,29 @@ export class LightClientProviderFixture {
         await waitFor(() =>
             this.pushedBlockNumbers().some((pushed) => pushed >= number)
         );
+    }
+
+    /** Reads `slot` of `contract`, proven by a read proof, and waits for a later block. */
+    async readThenAdvance(contract: string, slot: number): Promise<void> {
+        await this.provider.getStorage(contract, slot);
+        const between = await this.node.readWriteLog(
+            contract,
+            CHANNEL_A,
+            5,
+            FILLER_SLOT,
+            0
+        );
+        await this.pushedThrough(between.blockNumber);
+    }
+
+    /**
+     * Reads `slot` of `contract` twice with a block between: the first read is
+     * proven by a read proof, and the repeat at a later block is watched. Returns
+     * the repeat's answer.
+     */
+    async readTwice(contract: string, slot: number): Promise<string> {
+        await this.readThenAdvance(contract, slot);
+        return await this.provider.getStorage(contract, slot);
     }
 
     /** How many requests of `methods` the provider sent its endpoints. */

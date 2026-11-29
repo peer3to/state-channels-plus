@@ -492,7 +492,7 @@ describe("Unit: AgreementManager proof construction", function () {
     });
 
     describe("construction start", function () {
-        it("U24: a current local diamond → construction starts at its anchor, the chain anchor", async function () {
+        it("U24: a builder whose own finalized state reaches the chain's anchor → construction starts at that anchor, the chain anchor", async function () {
             const h = TestSession.getHarness();
             const { anchor } = await stageFinalBlocks(h, {
                 postAnchor: true,
@@ -1145,11 +1145,11 @@ describe("Unit: AgreementManager proof construction", function () {
             const { anchor } = await stageConsumedTopUp(h, {
                 anchorBeforeTopUp: true
             });
-            const observed = await h.mirror.observe(
+            const observed = await h.chainReads.observe(
                 lagging,
                 "verifyMilestonesFromTrustedStart"
             );
-            await h.mirror.failNextChainRead(
+            await h.chainReads.failNextChainRead(
                 lagging,
                 "verifyMilestonesFromTrustedStart",
                 "transport"
