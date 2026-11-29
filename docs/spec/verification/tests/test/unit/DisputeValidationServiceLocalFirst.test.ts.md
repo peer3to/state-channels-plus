@@ -17,9 +17,7 @@ connection: `transport` sends the chain read to an endpoint that refuses the con
 
 The suite covers every audit read of `DisputeValidationService`: each case asserts one chain read
 and no local read. For each stateful read, one case makes the chain read fail for transport and
-asserts that the audit throws and stores no proof. A `light client stubbed` group runs the header,
-latest-state, balance-invariant and calldata-preflight reads with the chain access reporting proven
-reads.
+asserts that the audit throws and stores no proof.
 
 The stale-genesis case stages a dispute that claims genesis as the latest state after a snapshot was
 posted, and asserts that the stored proof is the later below-anchor check, not an
@@ -44,9 +42,4 @@ Blind pending-auditor staging persistently disconnects the auditor before the pa
 - `chain valid -> one chain read, no mirror read, false + TimeoutCalldataPosted`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P25
 - `store behind the chain on the previous block's calldata: chain invalid -> one chain read, no mirror read, true, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P7
 - `Unit: DisputeValidationService chain reads > validateTimeoutCalldataPostedProof > chain RPC refuses the connection -> the audit throws it, no mirror read, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P28, REQ-MIRROR-6-0WSB4V.T2.P4
-- `chain reads proven, chain final -> one chain read, no mirror read, true, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P38, REQ-MIRROR-6-0WSB4V.T3.P1
-- `hasStateProofHeaderMismatch: matching header -> one chain read, no mirror read, true, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P39, REQ-MIRROR-6-0WSB4V.T3.P2
-- `isCorrectLatestState: chain correct -> one chain read, no mirror read, true, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P40, REQ-MIRROR-6-0WSB4V.T3.P3
-- `verifyBalanceInvariantCheckSnapshot: chain valid -> one chain read, no mirror read, true, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P41, REQ-MIRROR-6-0WSB4V.T3.P4
-- `validateTimeoutCalldataPostedProof: chain valid -> one chain read, no mirror read, false + TimeoutCalldataPosted`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P42, REQ-MIRROR-6-0WSB4V.T3.P5
 - `a valid dispute -> the auditor reads the slashed participants from the chain, not the mirror, true, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P43, REQ-MIRROR-6-0WSB4V.T1.P8

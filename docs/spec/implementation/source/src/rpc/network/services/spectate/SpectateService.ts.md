@@ -145,7 +145,6 @@ Requester verification chain
 - [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P128` — the same genesis-case window unaltered: accepted, responder not blacklisted, the genesis stays the genuine one
 - [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P129` — genesis-case window applied while the chain's kill period is still open and the requester's clock runs ahead: not synced with no verdict, the window named unsettled, responder not blacklisted, the held genesis kept
 - [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P126` — block 0's snapshot on chain, height 0 but not a genesis, unaltered payload: accepted with no rejection and the responder not blacklisted
-- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P132` — with the light client stubbed in, a fresh requester with no local finalized state: the chain walk accepts, and the sync completes
 - [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P133` — a responder reads the on-chain snapshot from the chain and the payload is accepted
 - [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P134` — the requester's node answers the reduction call of a served window with its internal error: the sync throws, no rejection, responder not blacklisted
 

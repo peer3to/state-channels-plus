@@ -23,5 +23,4 @@ slashes.
 - `chain not final (a late joiner's signature is missing) -> one chain read, no mirror read, the auditing data is posted`: UNIT-TEST-DISPUTE-MANAGER-2-FB6G5R.P10
 - `chain final -> one chain read, no mirror read, the auditing data is left out`: UNIT-TEST-DISPUTE-MANAGER-2-FB6G5R.P13
 - `chain RPC refuses the connection -> construction throws it, no mirror read`: UNIT-TEST-DISPUTE-MANAGER-2-FB6G5R.P15, REQ-MIRROR-6-0WSB4V.T2.P5
-- `chain reads proven -> the on-chain slashed participants are read from the chain, not the mirror`: UNIT-TEST-DISPUTE-MANAGER-2-FB6G5R.P25, REQ-MIRROR-6-0WSB4V.T3.P7
-- `the on-chain slashed participants are read from the chain, not the mirror`: REQ-MIRROR-6-0WSB4V.T1.P7
+- `the on-chain slashed participants are read from the chain, not the mirror`: UNIT-TEST-DISPUTE-MANAGER-2-FB6G5R.P25, REQ-MIRROR-6-0WSB4V.T1.P7

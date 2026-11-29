@@ -816,8 +816,7 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
             }
 
             // 2.9) verify stateProof from the latest trusted start: the local
-            // finalized state, the local diamond's anchor (skipped while chain
-            // reads are proven), then the chain's
+            // finalized state, then the chain's anchor
             const forkId = genesisSnapshot.forkID;
             const agreementManager = stateManager.agreementManager;
             const evidence = {
@@ -1204,8 +1203,7 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
             );
         }
 
-        // the run above the local diamond's anchor (the chain's while its
-        // reads are proven) when it is on this fork:
+        // the run above the chain's anchor when it is on this fork:
         // the requester judges only once its chain head reaches `chainBlock`,
         // so its chain anchor is not behind this one, and nothing below it
         // is kept. An anchor at or above the final point leaves nothing.

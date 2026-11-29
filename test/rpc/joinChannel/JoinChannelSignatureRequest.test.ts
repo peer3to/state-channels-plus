@@ -225,53 +225,6 @@ describe("JoinChannel signature requests", function () {
         await assertJoinSignatureDeadlineBoundary(TestSession.getHarness());
     });
 
-    it("collects every countersignature while a threshold member's chain reads count as proven: the member reads its threshold membership from the chain, not its mirror", async function () {
-        const h = TestSession.getHarness();
-        const provenIndex = 1;
-        await h.lifecycle.start(2, 0);
-        const joiner = await h.join.addSpectatorWait();
-        await h.assert.sync.peersInSyncWait();
-        const thresholdSet = await h
-            .control(h.getPeer(0))
-            .query.getOnChainThresholdSet()
-            .request();
-        const proven = h.control(h.getPeer(provenIndex));
-        await proven.stub.stubProvenChainReads().request();
-        const reads = await h.mirror.observe(
-            h.getPeer(provenIndex).index,
-            "getOnChainThresholdSet"
-        );
-        try {
-            const chainTime = await Clock.getBlockchainTime();
-            const prepared =
-                await joiner.p2pInstance.p2pSigner.collectJoinChannelConfirmation(
-                    {
-                        participant: joiner.address,
-                        channelId: h.channelId,
-                        balance: { amount: 500n, data: "0x00" },
-                        deadlineTimestamp: BigInt(chainTime.timestamp + 120)
-                    }
-                );
-            const encodedJoinChannel = String(
-                prepared.confirmation.signedJoinChannel.encodedJoinChannel
-            );
-            expect(
-                prepared.confirmation.signatures.map((signature) =>
-                    SignatureUtils.getSignerAddress(
-                        encodedJoinChannel,
-                        String(signature)
-                    )
-                )
-            ).to.have.deep.members(thresholdSet);
-            const { local, chain } = await reads.observation();
-            expect(local.reads).to.equal(0);
-            expect(chain.reads).to.be.greaterThan(0);
-        } finally {
-            await reads.restore();
-            await proven.stub.restoreProvenChainReads().request();
-        }
-    });
-
     it("collects every countersignature: the member reads its threshold membership from the chain, not its mirror", async function () {
         const h = TestSession.getHarness();
         const memberIndex = 1;

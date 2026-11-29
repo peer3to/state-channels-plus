@@ -14,7 +14,7 @@ import {
     assertSkippedHeightNotTimedOut,
     assertUnsignedPredecessorPostDelaysCheck,
     checkTimeoutAfterDeadline,
-    assertProvenChainReadFailureRearms,
+    assertChainReadFailureRearms,
     skipHeightOnObserver,
     stageWindowBeforeTimeoutDeadline
 } from "@test/fixtures/EarlyTimeoutRetryStaging";
@@ -966,16 +966,16 @@ describe("Unit: ParticipantTimeoutService", function () {
         });
     });
 
-    describe("chain reads proven", function () {
+    describe("chain read failures", function () {
         it("a failed chain read of the dispute window's creation time re-arms the check and the timeout still commits", async function () {
-            await assertProvenChainReadFailureRearms(
+            await assertChainReadFailureRearms(
                 TestSession.getHarness(),
                 "getDisputeWindowCreationTimestamp"
             );
         });
 
         it("a failed chain read of the block's calldata commitment re-arms the check and the timeout still commits", async function () {
-            await assertProvenChainReadFailureRearms(
+            await assertChainReadFailureRearms(
                 TestSession.getHarness(),
                 "getBlockCallDataCommitment"
             );
@@ -985,7 +985,6 @@ describe("Unit: ParticipantTimeoutService", function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 2);
             const observer = h.getPeer(0);
-            await h.control(observer).stub.stubProvenChainReads().request();
             // the observer handles no contract log, as if behind on events,
             // and the gossiped block waits in its confirmation
             const releaseHeldLogs = await h.rpcStub.holdContractLogs(
@@ -1038,10 +1037,6 @@ describe("Unit: ParticipantTimeoutService", function () {
             } finally {
                 await hold.release();
                 await releaseLogs();
-                await h
-                    .control(observer)
-                    .stub.restoreProvenChainReads()
-                    .request();
                 await recorder.restore();
                 await tasks.restore();
             }
@@ -1050,7 +1045,6 @@ describe("Unit: ParticipantTimeoutService", function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 2, { rpcNodeProxiesByPeer: { 0: 1 } });
             const observer = h.getPeer(0);
-            await h.control(observer).stub.stubProvenChainReads().request();
             const releaseLogs = await h.rpcStub.holdContractLogs(
                 observer.index
             );
@@ -1124,10 +1118,6 @@ describe("Unit: ParticipantTimeoutService", function () {
                 proxy.stopAnsweringRequests("eth_getLogs");
                 await hold.release();
                 await releaseLogs();
-                await h
-                    .control(observer)
-                    .stub.restoreProvenChainReads()
-                    .request();
                 await recorder.restore();
                 await tasks.restore();
             }

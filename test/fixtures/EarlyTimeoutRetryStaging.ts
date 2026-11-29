@@ -959,13 +959,12 @@ export async function assertUnsignedPredecessorPostDelaysCheck(
 }
 
 /**
- * With the observer's chain reads proven, its chain reads of `method` fail
- * until restored: the timeout check re-arms on the failure, and the timeout
+ * The observer's chain reads of `method` fail until restored: the timeout check re-arms on the failure, and the timeout
  * commits once reads pass again. A commitment read fails at height 0, whose
  * predecessor is the genesis snapshot, so the check's own read of the
  * height's commitment is its first chain read of it.
  */
-export async function assertProvenChainReadFailureRearms(
+export async function assertChainReadFailureRearms(
     h: MathPeerTestHarness,
     method: "getBlockCallDataCommitment" | "getDisputeWindowCreationTimestamp"
 ): Promise<void> {
@@ -986,7 +985,6 @@ export async function assertProvenChainReadFailureRearms(
     const uploads = await h.rpcStub.recordDisputeSubmissions(observer.index, {
         forward: true
     });
-    await h.control(observer).stub.stubProvenChainReads().request();
     await h
         .control(observer)
         .stub.stubFailChainReads(method, Number.MAX_SAFE_INTEGER)
@@ -1008,7 +1006,6 @@ export async function assertProvenChainReadFailureRearms(
         });
     } finally {
         await h.control(observer).stub.restoreChainReadFailures().request();
-        await h.control(observer).stub.restoreProvenChainReads().request();
         await uploads.restore();
         await tasks.restore();
     }

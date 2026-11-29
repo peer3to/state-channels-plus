@@ -59,8 +59,7 @@ export default class DisputeValidationService {
     /**
      * Audits `dispute`. True when no counter applies; false when a dispute
      * fraud proof is stored. The proof is verified and its tail replayed from
-     * the latest locally finalized state, then the local diamond's anchor
-     * (skipped while chain reads are proven), then the chain's anchor; only
+     * the latest locally finalized state, then the chain's anchor; only
      * the chain tier establishes a fault. A
      * dispute that ends below the trusted final point is not replayed
      * backward. Missing required local data and read errors throw.

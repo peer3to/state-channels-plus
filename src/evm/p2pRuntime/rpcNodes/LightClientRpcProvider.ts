@@ -265,22 +265,6 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         super.destroy();
     }
 
-    // Overrides MultiRpcProvider.answersFromProvenState: true while the
-    // serving node lists the light client endpoints. A node that has not
-    // answered the question yet counts as without them, so a caller keeps
-    // its checks instead of failing; a failed question is warned about.
-    override async answersFromProvenState(): Promise<boolean> {
-        const node = this.servingNode();
-        if (!node) return false;
-        return await this.hasEndpoints(node).catch((error: unknown) => {
-            this.logger.warn(
-                "RPC node did not say whether it serves the light client; chain reads keep their local checks",
-                { ...LoggerUtils.getRpcNodeMetadata(node.url), error }
-            );
-            return false;
-        });
-    }
-
     // Overrides MultiRpcProvider.noteDeliveredLog: a log a node delivered
     // raises the block it was seen at.
     protected override noteDeliveredLog(

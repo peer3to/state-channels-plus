@@ -87,8 +87,6 @@ Proof construction
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P64` — A spectator audits a real join proof above its frozen view, then constructs exactly the join point with later union votes; canonical verification accepts, the join is the only milestone, and the view stays frozen
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P65` — For an exact target after an earlier join, audit-persisted evidence above a frozen view produces both overlapping hops with their full union signatures; canonical verification ends at exactly the target and the view stays frozen
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P66` — `tryBuildStateProof` below the chain's anchor returns no proof: this view is behind the chain, and no proof is built from history below the anchor
-- [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P67` — With the light client stubbed in and the local diamond lagging a newer chain anchor: construction starts at the chain's anchor, which the chain walk accepts
-- [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P68` — With the light client stubbed in and no local finalized state above the anchor: the tiers are the chain's walk alone
 
 ## UNIT-TEST-AGREEMENT-MANAGER-2-FY9GCX
 

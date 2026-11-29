@@ -114,7 +114,7 @@ export default class MembershipService {
             this.onChainEligibility.add(getChecksumAddress(join.participant));
             // this signer's own join is observed by ChannelJoinService: it
             // subscribes to the inbound and snapshot events and reads the
-            // local diamond's pending set
+            // chain's pending set
         }
     }
 

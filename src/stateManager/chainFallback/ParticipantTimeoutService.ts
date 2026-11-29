@@ -305,8 +305,7 @@ export default class ParticipantTimeoutService {
         if (updatedBlock?.onChainTimestamp) {
             return; // block found and accepted
         }
-        // Check again - if scheduled on-chain validation found a block, the
-        // local evm is synced (or the chain answers, while its reads are proven)
+        // Check again - the scheduled on-chain validation may have found a block
         commitment = await readCommitment();
         if (!commitment) return;
         if (commitment.found) {
@@ -401,7 +400,7 @@ export default class ParticipantTimeoutService {
                 return;
             }
             // the chain shows the commitment before its event stored the
-            // calldata (chain reads proven): recover it and check again,
+            // calldata: recover it and check again,
             // never time out a participant who did post
             const recovery = await this.tryRecoverCalldata(
                 forkId,

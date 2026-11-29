@@ -780,8 +780,6 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-8-9zccej.t2.p18"></a>`REQ-SP-8-9ZCCEJ.T2.P18` — A canonical chain walk connection failure during snapshot posting propagates and leaves the chain snapshot unchanged.
 
-<a id="req-sp-8-9zccej.t2.p19"></a>`REQ-SP-8-9ZCCEJ.T2.P19` — With the light client stubbed in, construction starts at the chain's anchor whether or not the builder's own finalized state is below it.
-
 <a id="req-sp-8-9zccej.t2.p20"></a>`REQ-SP-8-9ZCCEJ.T2.P20` — Construction checks the built proof with one walk from its start on the chain; the chain accepts it though the mirror lacks a consumed inbound block, and no second walk runs.
 
 <a id="req-sp-8-9zccej.t2.p21"></a>`REQ-SP-8-9ZCCEJ.T2.P21` — The chain rejects the built proof (its view precedes a consumed inbound block): construction throws and returns no proof, and no second walk runs.
@@ -879,8 +877,6 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 <a id="req-sp-9-rnxp56.t3.p18"></a>`REQ-SP-9-RNXP56.T3.P18` — Local-final executor failure during sync throws with no later walk, proof-rejection reason or blacklist.
 
 <a id="req-sp-9-rnxp56.t3.p20"></a>`REQ-SP-9-RNXP56.T3.P20` — Node RPC failure during the chain walk of a fresh sync throws without installing a head or penalizing the responder.
-
-<a id="req-sp-9-rnxp56.t3.p21"></a>`REQ-SP-9-RNXP56.T3.P21` — With the light client stubbed in, a fresh requester's proof is verified from the chain after the peer's latest finalized state, and the mirror is not read.
 
 #### <a id="req-sp-7-70emat.t3"></a>`REQ-SP-7-70EMAT.T3`
 

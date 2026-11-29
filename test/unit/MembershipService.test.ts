@@ -270,32 +270,6 @@ describe("Unit: MembershipService", function () {
         ]);
     });
 
-    it("a pending joiner with chain reads proven reads the pending set from the chain after it handled its JOIN's inbound event", async () => {
-        const h = TestSession.getHarness();
-        const joiner = await stagePendingJoinHandledByJoiner(h);
-        expect(await readSignerMembershipLookups(h, joiner)).to.deep.include({
-            isInLocalState: false,
-            isPendingAtLastInbound: true
-        });
-        const peer = h.control(joiner);
-        await peer.stub.stubProvenChainReads().request();
-        try {
-            const observed = await recordPendingJoinerChainCalls(
-                h,
-                joiner,
-                "onChainSnapshot"
-            );
-            expect(observed.status).to.equal(Status.PENDING_PARTICIPANT);
-            expect(observed.calls).to.deep.equal([
-                "getStateSnapshot",
-                "getStateSnapshot",
-                "getPendingParticipants"
-            ]);
-        } finally {
-            await peer.stub.restoreProvenChainReads().request();
-        }
-    });
-
     it("a pending joiner that has not handled its JOIN's inbound event reads the pending set from the chain once", async () => {
         const h = TestSession.getHarness();
         const staged = await stagePendingJoinMissedByJoinerHandler(h);

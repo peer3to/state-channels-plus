@@ -545,8 +545,8 @@ describe("Unit: SpectateService", function () {
         });
     });
 
-    describe("chain reads proven", function () {
-        it("a responder whose chain reads are proven reads the on-chain snapshot from the chain, not its mirror → the payload is accepted", async function () {
+    describe("chain reads", function () {
+        it("a responder reads the on-chain snapshot from the chain, not its mirror → the payload is accepted", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 3);
             const forkId = h.activeForkId!;
@@ -567,35 +567,34 @@ describe("Unit: SpectateService", function () {
                 .query.getLatestBlockHeight(forkId)
                 .request();
             expect(latestHeight).to.not.equal(null);
-            const proven = h.control(responder);
-            await proven.stub.stubProvenChainReads().request();
-            try {
-                const reads = await h.mirror.observe(
-                    responder.index,
-                    "getStateSnapshot"
-                );
-                const payload = await proven.spectate
-                    .generateSyncPayload(h.channelId, forkId, latestHeight!)
-                    .request({ timeoutMs: h.event.protocolEventTimeoutMs() });
-                const { local, chain } = await reads.observation();
-                await reads.restore();
-                expect(payload).to.not.equal(null);
-                expect(local.reads).to.equal(0);
-                expect(chain.reads).to.be.greaterThan(0);
+            const reads = await h.mirror.observe(
+                responder.index,
+                "getStateSnapshot"
+            );
+            const payload = await h
+                .control(responder)
+                .spectate.generateSyncPayload(
+                    h.channelId,
+                    forkId,
+                    latestHeight!
+                )
+                .request({ timeoutMs: h.event.protocolEventTimeoutMs() });
+            const { local, chain } = await reads.observation();
+            await reads.restore();
+            expect(payload).to.not.equal(null);
+            expect(local.reads).to.equal(0);
+            expect(chain.reads).to.be.greaterThan(0);
 
-                const accepted = await h
-                    .control(requester)
-                    .spectate.applySyncResponse(
-                        responder.address,
-                        forkId,
-                        latestHeight!,
-                        payload!.encodedSyncPayload
-                    )
-                    .request({ timeoutMs: h.event.protocolEventTimeoutMs() });
-                expect(accepted).to.equal(true);
-            } finally {
-                await proven.stub.restoreProvenChainReads().request();
-            }
+            const accepted = await h
+                .control(requester)
+                .spectate.applySyncResponse(
+                    responder.address,
+                    forkId,
+                    latestHeight!,
+                    payload!.encodedSyncPayload
+                )
+                .request({ timeoutMs: h.event.protocolEventTimeoutMs() });
+            expect(accepted).to.equal(true);
         });
     });
 

@@ -43,4 +43,3 @@ Blind pending-auditor staging persistently disconnects the auditor before the pa
 - `TO1: an exact join point above the frozen view keeps later audit votes without advancing the view`: UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P64
 - `TO1: an exact point after an earlier join builds both overlapping hops above the frozen view`: UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P65
 - `U24: a builder whose own finalized state is below a newer chain anchor → construction starts at the chain's anchor, which the chain walk accepts`: REQ-SP-8-9ZCCEJ.T2.P8, UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P19
-- `U24: chain reads proven (light client) and the builder's own finalized state below a newer chain anchor → construction starts at the chain's anchor, which the chain walk accepts`: UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P67, REQ-SP-8-9ZCCEJ.T2.P19, REQ-MIRROR-6-0WSB4V.T3.P8

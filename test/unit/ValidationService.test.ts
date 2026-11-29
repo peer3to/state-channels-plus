@@ -1782,7 +1782,7 @@ describe("Unit: ValidationService", function () {
             expect(r.onChainQueries).to.equal(1);
         });
 
-        it("chain reads proven, no local marker, the chain holds the fork's dispute → true from the chain, not the local diamond", async function () {
+        it("no local marker, the chain holds the fork's dispute → true from the chain, not the local diamond", async function () {
             const h = TestSession.getHarness();
             const observerIndex = 0;
             const byzantineIndex = 1;
@@ -1799,8 +1799,6 @@ describe("Unit: ValidationService", function () {
 
             const forkId = h.activeForkId!;
             const observer = h.getPeer(observerIndex);
-            const proven = h.control(observer);
-            await proven.stub.stubProvenChainReads().request();
             const reads = await h.mirror.observe(
                 observer.index,
                 "isForkDisputed"
@@ -1827,7 +1825,6 @@ describe("Unit: ValidationService", function () {
                 expect(chain.answers).to.include(true);
             } finally {
                 await reads.restore();
-                await proven.stub.restoreProvenChainReads().request();
             }
         });
 

@@ -62,29 +62,6 @@ describe("Unit: DisputeManager.constructDispute chain reads", function () {
         expect(chain.reads).to.be.greaterThan(0);
     });
 
-    it("chain reads proven -> the on-chain slashed participants are read from the chain, not the mirror", async function () {
-        const h = TestSession.getHarness();
-        await h.lifecycle.start(3, 3);
-        const proven = h.control(h.getPeer(0));
-        await proven.stub.stubProvenChainReads().request();
-        try {
-            const reads = await h.mirror.observe(
-                0,
-                "getOnChainSlashedParticipants"
-            );
-
-            const { dispute } = await h.dispute.fetchConstructedDispute(0);
-
-            const { local, chain } = await reads.observation();
-            await reads.restore();
-            expect(dispute.input.onChainSlashes).to.deep.equal([]);
-            expect(local.reads).to.equal(0);
-            expect(chain.reads).to.be.greaterThan(0);
-        } finally {
-            await proven.stub.restoreProvenChainReads().request();
-        }
-    });
-
     it("chain RPC refuses the connection -> construction throws it, no mirror read", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(3, 3);

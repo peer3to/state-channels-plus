@@ -251,9 +251,4 @@ Chain audit predicates
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P29` — proof header: the chain says "no mismatch": one chain read, no local read, and the audit continues
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P30` — last milestone: the chain read fails for transport: the audit throws and no proof is stored
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P31` — latest state: the chain read fails for transport: the audit throws and no proof is stored
-- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P38` — last milestone, with the light client stubbed in: the chain says "final": one chain read and no local read
-- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P39` — proof header, with the light client stubbed in: one chain read and no local read
-- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P40` — latest state, with the light client stubbed in: one chain read and no local read
-- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P41` — balance invariant, with the light client stubbed in: one chain read and no local read
-- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P42` — timeout-calldata-posted preflight, with the light client stubbed in: one chain read, then `TimeoutCalldataPosted` is stored
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P43` — on-chain slashes: a valid dispute is audited with the slashed participants read from the chain and no proof is stored

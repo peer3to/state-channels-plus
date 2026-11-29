@@ -529,29 +529,6 @@ describe("Unit: AgreementManager proof construction", function () {
             expect(view.chainWalk.valid).to.equal(true);
         });
 
-        it("U24: chain reads proven (light client) and the builder's own finalized state below a newer chain anchor → construction starts at the chain's anchor, which the chain walk accepts", async function () {
-            const h = TestSession.getHarness();
-            const builder = BELOW_ANCHOR_AUDITOR.belowAnchorIndex;
-            const { anchor } = await stageAuditorBelowChainAnchor(h, {
-                tailBlocks: 0
-            });
-            expect(
-                (await localFinalizedView(h, builder))?.height ?? -1,
-                "the builder's own finalized state is below the chain anchor"
-            ).to.be.lessThan(anchor.blockHeight);
-            const peer = h.control(h.getPeer(builder));
-            await peer.stub.stubProvenChainReads().request();
-            try {
-                const view = await buildProofView(h, builder);
-
-                expect(view.start.hash).to.equal(anchor.hash);
-                expect(view.chainWalk.start!.hash).to.equal(anchor.hash);
-                expect(view.chainWalk.valid).to.equal(true);
-            } finally {
-                await peer.stub.restoreProvenChainReads().request();
-            }
-        });
-
         it("U25: a local finalized state ahead of the local diamond anchor → verification starts there, construction still starts at the anchor", async function () {
             const h = TestSession.getHarness();
             const { latestHeight } = await stageFinalBlocks(h, {
