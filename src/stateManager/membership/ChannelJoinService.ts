@@ -8,7 +8,13 @@ import type { JoinRecord, JoinUpdate } from "@/storage/ForceJoinStorage";
 import { Status, timeoutWaitTime } from "@/types";
 import { isCommittedParticipantStatus } from "@/types/flags";
 import type { BlockHeight, ForkId, Hash } from "@/types/types";
-import { Codec, DetachedPromises, Logger, Type } from "@/utils";
+import {
+    Codec,
+    DetachedPromises,
+    getDoublingDelayMs,
+    Logger,
+    Type
+} from "@/utils";
 import { errorMessage } from "@/utils/errorMessage";
 import {
     type CustomEvmError,
@@ -22,6 +28,9 @@ import type {
     JoinChannelConfirmationStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
 import type { ContractTransactionResponse } from "ethers";
+
+/** Upper bound of the doubling pending-set read recheck delay: four of the peer3 chain's 2 s blocks. */
+const PENDING_READ_RECHECK_MAX_DELAY_MS = 8_000;
 
 /**
  * A join or top-up submission the chain proved failed (see
@@ -57,6 +66,8 @@ export default class ChannelJoinService {
     // one join check runs at a time; at most one more waits behind it
     private checks: Promise<void> = Promise.resolve();
     private isCheckQueued = false;
+    // consecutive failed pinned pending-set reads of the active join; sets the recheck delay
+    private failedPendingReads = 0;
 
     constructor(
         private readonly stateManager: StateManager,
@@ -287,6 +298,7 @@ export default class ChannelJoinService {
             sm.storage.blocks.getLatestBlockHeight(sm.forkId),
             Number(deadlineTimestamp)
         );
+        this.failedPendingReads = 0;
         sm.setStatus(Status.PENDING_PARTICIPANT);
         this.armUntilJoinExpiry(join);
         this.logger.info("Submitting the join", {
@@ -567,6 +579,7 @@ export default class ChannelJoinService {
         const sm = this.stateManager;
         const isPendingAtPin =
             await sm.membershipService.isSignerPendingAtLastPendingSetChange();
+        if (isPendingAtPin !== undefined) this.failedPendingReads = 0;
         if (isPendingAtPin) return this.onJoinObserved(join);
         // a timer that fires early (or a check run before the deadline)
         // waits for the deadline again rather than ending the check
@@ -664,11 +677,15 @@ export default class ChannelJoinService {
         sm.disputeManager.requestDispute(forkId);
     }
 
-    /** Reads the pending set again after a failed pinned read. */
+    /** Reads the pending set again after a failed pinned read, with a doubling delay. */
     private armPendingReadRecheck(join: JoinRecord): void {
         if (!this.isActive(join)) return;
         this.armTimer(
-            TIMEOUT_RECHECK_DELAY_MS,
+            getDoublingDelayMs(
+                TIMEOUT_RECHECK_DELAY_MS,
+                PENDING_READ_RECHECK_MAX_DELAY_MS,
+                this.failedPendingReads++
+            ),
             "pending set read recheck",
             () => this.requestCheck()
         );

@@ -84,6 +84,8 @@ dispute it constructs declares no self-removal.
 - `a JOIN that a later handled snapshot consumed is no longer pending at the pin`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P83, UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P26, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P11
 - `a failed pinned pending-set read is not observed: the lookup resolves undefined and warns, and the join check does not reject`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P84, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P13
 - `a join check past the authorization deadline whose pinned read failed arms a recheck, and the next check observes the join`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P85, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P14
+- `a pinned read that rejects at the pin moves the pin to the newest fully handled block and observes the join there`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P86, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P15
+- `a pinned read that keeps failing with no later handled block is not observed, warns once for the pin and doubles its recheck delay up to 8 s`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P87, UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P118, UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P119, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P16, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P17
 - `a seated participant absent from the pinned and the head pending sets is not pending on chain`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P74
 - `a participant seated on chain with no pending entry is on chain`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P75
 - `a joiner pending on chain whose inbound event it has not handled is on chain`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P76

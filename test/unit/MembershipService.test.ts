@@ -1,4 +1,4 @@
-import { hash as randomHash } from "../factory";
+import { fundForGas, hash as randomHash, randomAddress } from "../factory";
 import { SourceEligibility } from "@/stateManager/membership/MembershipService";
 import { Status } from "@/types";
 import { sleep } from "@/utils";
@@ -453,6 +453,182 @@ describe("Unit: MembershipService", function () {
                 (await readTrackedJoin(h, joiner))?.countingStartsAt !==
                 undefined
         );
+    });
+
+    it("a pinned read that rejects at the pin moves the pin to the newest fully handled block and observes the join there", async () => {
+        const h = TestSession.getHarness();
+        const { joiner } = await stagePendingJoinMissedByJoinerHandler(h);
+        const [joinLog] = (
+            await h.channelManager.queryFilter(
+                h.channelManager.filters.InboundMessagesProcessed(h.channelId)
+            )
+        ).slice(-1);
+        // a normal transaction mines a block after the JOIN's
+        await fundForGas(
+            h.getPeer(joiner.index === 0 ? 1 : 0).p2pInstance.chainSigner,
+            randomAddress()
+        );
+        const observed = await h.execOnHost(
+            joiner,
+            async (sm, args) => {
+                const membership = sm.membershipService;
+                const service = sm.channelJoinService;
+                const tracked = sm.storage.forceJoin.getJoin();
+                if (!tracked) throw new Error("Expected a tracked join");
+                // the authorization deadline passed on chain and by the clock
+                sm.storage.forceJoin.startJoin(tracked.submissionHeight, 1);
+                membership.observePendingSetChangedAt(args.joinBlock);
+                // every block below the head is fully handled
+                const head = (
+                    await sm.eventSyncService.readAtHead(async () => 0)
+                ).blockNumber;
+                sm.storage.eventSync.storeLatestProcessedBlock(
+                    sm.channelId,
+                    head + 1
+                );
+                const contract = sm.stateChannelManagerContract;
+                const read = contract.getPendingParticipants;
+                // the node no longer holds the state at the pin; no pending-set event follows
+                Reflect.set(
+                    contract,
+                    "getPendingParticipants",
+                    (...a: [unknown, { blockTag?: number }?]) =>
+                        a[1]?.blockTag === args.joinBlock
+                            ? Promise.reject(
+                                  new Error("state at the pin is pruned")
+                              )
+                            : Reflect.apply(read, contract, a)
+                );
+                try {
+                    const checkJoin = Reflect.get(service, "checkJoin");
+                    await Reflect.apply(checkJoin, service, []);
+                    return {
+                        head,
+                        pin: Reflect.get(
+                            membership,
+                            "lastPendingSetChangeBlock"
+                        ),
+                        isCounting:
+                            sm.storage.forceJoin.getJoin()?.countingStartsAt !==
+                            undefined
+                    };
+                } finally {
+                    Reflect.set(contract, "getPendingParticipants", read);
+                }
+            },
+            { joinBlock: joinLog.blockNumber }
+        );
+        expect(
+            observed.head,
+            "premise: a block above the pin"
+        ).to.be.greaterThan(joinLog.blockNumber);
+        expect(observed).to.deep.equal({
+            head: observed.head,
+            pin: observed.head,
+            isCounting: true
+        });
+    });
+
+    it("a pinned read that keeps failing with no later handled block is not observed, warns once for the pin and doubles its recheck delay up to 8 s", async () => {
+        const h = TestSession.getHarness();
+        const { joiner } = await stagePendingJoinMissedByJoinerHandler(h);
+        const [joinLog] = (
+            await h.channelManager.queryFilter(
+                h.channelManager.filters.InboundMessagesProcessed(h.channelId)
+            )
+        ).slice(-1);
+        const observed = await h.execOnHost(
+            joiner,
+            async (sm, args) => {
+                const membership = sm.membershipService;
+                const service = sm.channelJoinService;
+                const tracked = sm.storage.forceJoin.getJoin();
+                if (!tracked) throw new Error("Expected a tracked join");
+                // the authorization deadline passed on chain and by the clock
+                sm.storage.forceJoin.startJoin(tracked.submissionHeight, 1);
+                membership.observePendingSetChangedAt(args.joinBlock);
+                const watermark = sm.storage.eventSync.getLatestProcessedBlock(
+                    sm.channelId
+                );
+                const hasHandledBlockAbovePin =
+                    watermark !== undefined && watermark - 1 > args.joinBlock;
+                const contract = sm.stateChannelManagerContract;
+                const read = contract.getPendingParticipants;
+                const logger = Reflect.get(membership, "logger");
+                const warn = logger.warn.bind(logger);
+                let warnings = 0;
+                logger.warn = (...warnArgs: unknown[]) => {
+                    warnings++;
+                    return Reflect.apply(warn, logger, warnArgs);
+                };
+                const timeouts = sm.timeoutManager;
+                const scheduleTask = timeouts.scheduleTask;
+                const rechecks: number[] = [];
+                timeouts.scheduleTask = (task, delayMs, name) => {
+                    if (name === "pending set read recheck")
+                        rechecks.push(delayMs);
+                    return Reflect.apply(scheduleTask, timeouts, [
+                        task,
+                        delayMs,
+                        name
+                    ]);
+                };
+                let isReadFailing = true;
+                Reflect.set(
+                    contract,
+                    "getPendingParticipants",
+                    (...a: [unknown, { blockTag?: number }?]) => {
+                        // only the pinned read is faulty
+                        if (a[1]?.blockTag === undefined)
+                            return Reflect.apply(read, contract, a);
+                        return isReadFailing
+                            ? Promise.reject(
+                                  new Error("state at the pin is pruned")
+                              )
+                            : // the pin lists nobody
+                              Promise.resolve([]);
+                    }
+                );
+                try {
+                    const checkJoin = Reflect.get(service, "checkJoin");
+                    const check = () => Reflect.apply(checkJoin, service, []);
+                    for (let i = 0; i < 6; i++) await check();
+                    const delaysWhileFailing = rechecks.splice(0);
+                    const warningsWhileFailing = warnings;
+                    // one read that answers resets the delay
+                    isReadFailing = false;
+                    await check();
+                    isReadFailing = true;
+                    await check();
+                    return {
+                        hasHandledBlockAbovePin,
+                        pin: Reflect.get(
+                            membership,
+                            "lastPendingSetChangeBlock"
+                        ),
+                        delaysWhileFailing,
+                        warningsWhileFailing,
+                        delaysAfterAnswer: rechecks.splice(0),
+                        isCounting:
+                            sm.storage.forceJoin.getJoin()?.countingStartsAt !==
+                            undefined
+                    };
+                } finally {
+                    Reflect.set(contract, "getPendingParticipants", read);
+                    logger.warn = warn;
+                    timeouts.scheduleTask = scheduleTask;
+                }
+            },
+            { joinBlock: joinLog.blockNumber }
+        );
+        expect(observed).to.deep.equal({
+            hasHandledBlockAbovePin: false,
+            pin: joinLog.blockNumber,
+            delaysWhileFailing: [1000, 2000, 4000, 8000, 8000, 8000],
+            warningsWhileFailing: 1,
+            delaysAfterAnswer: [1000],
+            isCounting: false
+        });
     });
 
     it("a JOIN that a later handled snapshot consumed is no longer pending at the pin", async () => {

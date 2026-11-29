@@ -1,5 +1,6 @@
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import type { Logger } from "@/utils/logging/Logger";
+import { getDoublingDelayMs } from "@/utils/retry";
 import {
     isHexString,
     JsonRpcApiProvider,
@@ -246,9 +247,10 @@ function deadline(ms: number, message: string) {
  * {@link RECONNECT_INITIAL_DELAY_MS}, bounded by {@link RECONNECT_MAX_DELAY_MS}.
  */
 export function getReconnectDelayMs(failedAttempts: number): number {
-    return Math.min(
+    return getDoublingDelayMs(
+        RECONNECT_INITIAL_DELAY_MS,
         RECONNECT_MAX_DELAY_MS,
-        RECONNECT_INITIAL_DELAY_MS * 2 ** Math.max(0, failedAttempts)
+        failedAttempts
     );
 }
 

@@ -55,3 +55,5 @@ Source eligibility and membership facts
 - [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P83` — a JOIN that a later handled snapshot consumed is no longer pending at the pin
 - [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P84` — a failed pinned pending-set read is not observed: the lookup answers undefined and warns, and the join check does not reject
 - [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P85` — a join check past the authorization deadline whose pinned read failed arms a recheck, and the next check observes the join
+- [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P86` — a pinned read that fails at the pin moves the pin to the newest fully handled block (below the completed-block watermark) when that is later, and the join is observed there
+- [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P87` — a pinned read that keeps failing with no later fully handled block answers undefined and warns once for that pin

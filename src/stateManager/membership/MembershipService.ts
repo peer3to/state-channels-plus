@@ -41,6 +41,8 @@ export default class MembershipService {
      * (consumes them).
      */
     private lastPendingSetChangeBlock?: BlockNumber;
+    // the pin whose failed read was last warned about: one warning per pin
+    private lastWarnedPinBlock?: BlockNumber;
 
     constructor(
         private readonly stateManager: StateManager,
@@ -196,12 +198,35 @@ export default class MembershipService {
      * messages this peer has not handled, and must not start them early.
      * False before any such event was handled. Undefined when the pinned
      * read failed: not observed, but not known to be unlisted either.
+     * A failed read moves the pin to the newest fully handled block (below
+     * the completed-block watermark) when that is later, and reads once there:
+     * no pending-set event was handled between the two, so the answer is the
+     * same at a block the node still holds.
      */
     public async isSignerPendingAtLastPendingSetChange(
         channelId: ChannelId = this.stateManager.channelId
     ): Promise<boolean | undefined> {
-        const blockNumber = this.lastPendingSetChangeBlock;
-        if (blockNumber === undefined) return false;
+        const pinBlock = this.lastPendingSetChangeBlock;
+        if (pinBlock === undefined) return false;
+        const isPendingAtPin = await this.readSignerPendingAt(
+            pinBlock,
+            channelId
+        );
+        if (isPendingAtPin !== undefined) return isPendingAtPin;
+        const watermark =
+            this.stateManager.storage.eventSync.getLatestProcessedBlock(
+                channelId
+            );
+        if (watermark === undefined || watermark - 1 <= pinBlock)
+            return undefined;
+        this.observePendingSetChangedAt(watermark - 1);
+        return this.readSignerPendingAt(watermark - 1, channelId);
+    }
+
+    private async readSignerPendingAt(
+        blockNumber: BlockNumber,
+        channelId: ChannelId
+    ): Promise<boolean | undefined> {
         try {
             const pending = await this.stateManager.eventHandler.readAtBlock(
                 blockNumber,
@@ -214,10 +239,13 @@ export default class MembershipService {
             return !!pending && this.includesSigner(pending as Address[]);
         } catch (error) {
             // e.g. a node that no longer holds the state at the pin: not observed there
-            this.logger.warn(
-                "The pending set could not be read at the last pending-set change; the join is not observed yet",
-                { blockNumber, error: errorMessage(error) }
-            );
+            if (this.lastWarnedPinBlock !== blockNumber) {
+                this.lastWarnedPinBlock = blockNumber;
+                this.logger.warn(
+                    "The pending set could not be read at the last pending-set change; the join is not observed yet",
+                    { blockNumber, error: errorMessage(error) }
+                );
+            }
             return undefined;
         }
     }
