@@ -235,15 +235,15 @@ export class RpcNodeProxy {
      * transaction hash of the log each carries; undefined while they pass.
      */
     private withheldNotifications?: WithheldNotification[];
-    /**
-     * Method -> what this proxy sends in place of the `params` of each of
-     * its notifications; `undefined` drops the notification.
-     */
     /** Method -> the sends of its notifications waiting here until released. */
     private readonly heldNotifications = new Map<
         JsonRpcMethod,
         (() => void)[]
     >();
+    /**
+     * Method -> what this proxy sends in place of the `params` of each of
+     * its notifications; `undefined` drops the notification.
+     */
     private readonly notificationChanges = new Map<
         JsonRpcMethod,
         (params: unknown) => unknown

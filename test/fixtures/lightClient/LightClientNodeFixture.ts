@@ -330,10 +330,6 @@ export class LightClientNodeFixture {
         return { proxy, socket: await this.open(proxy.url) };
     }
 
-    /**
-     * Resolves once the node sealed its first block: the genesis header names
-     * no Ethereum block, so no proven read can start from it.
-     */
     /** The reader's best block, once the node's Ethereum RPC serves that block too. */
     async servedHead(reader: FrontierProvenStateReader): Promise<ProvenBlock> {
         const head = await reader.head();
@@ -343,6 +339,10 @@ export class LightClientNodeFixture {
         return head;
     }
 
+    /**
+     * Resolves once the node sealed its first block: the genesis header names
+     * no Ethereum block, so no proven read can start from it.
+     */
     async firstBlockSealed(): Promise<void> {
         await waitFor(async () => (await this.provider.getBlockNumber()) > 0);
     }
