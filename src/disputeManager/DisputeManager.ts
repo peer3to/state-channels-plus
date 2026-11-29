@@ -173,9 +173,9 @@ class DisputeManager {
         let postedTimeout: TimeoutStruct | undefined;
         let uploadFailed = false;
         let observedOnChainSlashes: Address[] = [];
-        let killLanded = false;
-        // the kill went alone ahead of the upload: no second kill after it
-        let killSentAlone = false;
+        // the kill went out: in our mined multicall, or alone ahead of the
+        // upload (no second kill after it)
+        let killSent = false;
         let latestStateTimestamp = 0;
         let inboundRetry: { chainHead: Hash; anchor: Hash } | undefined;
         // the mined multicall reported the upload's refusal
@@ -280,7 +280,7 @@ class DisputeManager {
             if (killDelivery === KillDelivery.Alone) {
                 // the kill and our upload do not fit one transaction: the
                 // kill goes alone first, then the upload without it
-                killSentAlone = true;
+                killSent = true;
                 try {
                     await this.killDispute(options!.kill!);
                 } catch (error) {
@@ -339,7 +339,7 @@ class DisputeManager {
                 dispute
             );
             const receipt = await txResponse.wait();
-            killLanded = isKillInMulticall;
+            if (isKillInMulticall) killSent = true;
             const refusal = bestEffort
                 ? await this.lastCallRefusal(receipt!, estimatedUploadRefusal)
                 : undefined;
@@ -469,7 +469,7 @@ class DisputeManager {
             this.mutex.unlock();
             // no upload carried the kill (we already disputed, the fork moved,
             // or the upload failed): the invalid dispute is still killed alone
-            if (options?.kill && !killLanded && !killSentAlone)
+            if (options?.kill && !killSent)
                 await this.killDispute(options.kill);
         }
         // The failed upload has released both the signing marker and dispute
