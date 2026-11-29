@@ -62,7 +62,6 @@ const STATE_CHANNEL_MANAGER_EVENT_NAMES = [
     "DisputeCommittedWithAuditingData",
     "ChainSlashed",
     "DisputeReducedResultCommitted",
-    "WithdrawalsUpdated",
     "ChannelStorageCleared",
     "DisputeKilled",
     "InboundMessagesProcessed"
@@ -1046,13 +1045,6 @@ export default class EventSyncService {
                     args.reducedForkId,
                     Number(args.reductionTimestamp),
                     args.reducer,
-                    coordinate
-                );
-                break;
-            case "WithdrawalsUpdated":
-                await this.eventHandler.onWithdrawalsUpdated(
-                    args.channelId,
-                    args.totalWithdrawals,
                     coordinate
                 );
                 break;

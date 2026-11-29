@@ -1067,7 +1067,6 @@ describe("EventSyncService", function () {
             "DisputeCommittedWithAuditingData",
             "ChainSlashed",
             "DisputeReducedResultCommitted",
-            "WithdrawalsUpdated",
             "ChannelStorageCleared",
             "DisputeKilled",
             "InboundMessagesProcessed"

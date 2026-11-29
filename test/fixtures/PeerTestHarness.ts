@@ -717,7 +717,6 @@ export class PeerTestHarness<
             onDisputeCommitted: sinon.spy(),
             onChainSlashed: sinon.spy(),
             onDisputeReducedResultCommitted: sinon.spy(),
-            onWithdrawalsUpdated: sinon.spy(),
             onChannelStorageCleared: sinon.spy(),
             onDisputeKilled: sinon.spy(),
             onInboundMessagesProcessed: sinon.spy()

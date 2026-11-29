@@ -246,12 +246,6 @@ export class EventHandler {
         );
     }
 
-    async onWithdrawalsUpdated(
-        channelId: ChannelId,
-        totalWithdrawals: any,
-        coordinate: EventCoordinate
-    ): Promise<void> {}
-
     async onChannelStorageCleared(
         channelId: ChannelId,
         firstPrunedInboundMessageBlockHash: Hash,
