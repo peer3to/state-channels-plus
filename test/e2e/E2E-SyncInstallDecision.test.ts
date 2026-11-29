@@ -1,13 +1,19 @@
+import { DisputeFraudProofType } from "@/types/sol-enums";
 import {
     encodePayload,
     syncFromResponder,
     syncFromServedPayload
 } from "@test/fixtures/MilestoneSyncStaging";
+import {
+    postJoinerBypassDispute,
+    readDisputeKill
+} from "@test/fixtures/OmittedInboundJoinerStaging";
 import { localFinalizedView } from "@test/fixtures/ProofOwnerStaging";
 import {
     assertOwnHistoryBehindServedInboundRefused,
     servingConflictAt,
     stageAnchoredHistory,
+    stageJoinerBypassServedBySync,
     stageOwnFinalPointBehindMissedTopUp,
     syncEvidenceView
 } from "@test/fixtures/SyncProofStaging";
@@ -114,5 +120,52 @@ describe("E2E: Sync install decision", function () {
         await assertOwnHistoryBehindServedInboundRefused(h, {
             belowOwnFinalPoint: true
         });
+    });
+
+    it("seated Charlie asks a relay that serves the colluders' side chain past his JOIN → nothing is installed and it is kept as sync evidence; when the colluders then dispute with that side chain, Charlie's DisputeFinalPointRegression from his own final point kills it on chain and exactly Alice and Bob, who signed both final points, are slashed", async function () {
+        const h = TestSession.getHarness();
+        const { history, sync, finalSnapshot, relay, headBefore } =
+            await stageJoinerBypassServedBySync(h);
+        const alice = h.getPeer(history.aliceIndex);
+        const bob = h.getPeer(history.bobIndex);
+        const charlie = h.getPeer(history.charlieIndex);
+        expect(sync).to.deep.equal({
+            synced: false,
+            rejections: [],
+            blacklisted: false,
+            latestHeight: headBefore
+        });
+        expect(
+            (await localFinalizedView(h, charlie.index))!.hash,
+            "Charlie keeps his own final point"
+        ).to.equal(String(history.charlieFinal.hash));
+        expect(
+            (await syncEvidenceView(h, charlie, finalSnapshot))?.finalizedHash
+        ).to.equal(String(finalSnapshot.hash));
+
+        const posted = await postJoinerBypassDispute(h, history);
+        expect(
+            posted.hopSnapshot.hash,
+            "the dispute's hop is the side chain served to Charlie"
+        ).to.equal(finalSnapshot.hash);
+
+        await h.event.waitForPeers("onDisputeKilled", [charlie.index], 1, {
+            mode: "atLeast"
+        });
+        const kill = await readDisputeKill(h, alice.address);
+        expect(kill.killer).to.equal(charlie.address);
+        expect(kill.appliedProofTypes).to.deep.equal([
+            DisputeFraudProofType.DisputeFinalPointRegression
+        ]);
+        await h.assert.dispute.slashedOnChainExactly([
+            alice.address,
+            bob.address
+        ]);
+        expect(
+            await h
+                .control(charlie)
+                .query.isBlacklisted(relay.address)
+                .request()
+        ).to.equal(false);
     });
 });

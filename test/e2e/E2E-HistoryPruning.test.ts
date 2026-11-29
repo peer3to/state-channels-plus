@@ -9,16 +9,23 @@ import {
 } from "@test/fixtures/DisputeWindowWorkflowStaging";
 import { stageMissingParticipantSignature } from "@test/fixtures/LateSignatureStaging";
 import {
+    latestHeight,
+    syncFromResponder
+} from "@test/fixtures/MilestoneSyncStaging";
+import {
     postJoinerBypassDispute,
     readDisputeKill,
     stageSeatedJoinerHistory
 } from "@test/fixtures/OmittedInboundJoinerStaging";
 import {
+    forkEvidenceCount,
+    heldHistoryAt,
     holdsForkGenesis,
     peerBlockHeights,
     postAnchorsPastMirroredClear,
     PRUNING_ON,
-    stagePrunedChannelPastAnchor
+    stagePrunedChannelPastAnchor,
+    stagePrunedRequesterBehindTail
 } from "@test/fixtures/PruningStaging";
 import { disputeOnHost } from "@test/fixtures/ReplayGasLimitStaging";
 import { storedProofView } from "@test/fixtures/StoredProofStaging";
@@ -32,6 +39,9 @@ import { expect } from "chai";
  * proof still serves synchronization, a dispute audit still judges honest
  * and side-chain disputes, and the reduction still finds its data.
  */
+// the peer that prunes nothing: the hashes `heldHistoryAt` checks
+const REFERENCE = 0;
+
 describe("E2E: history pruning", function () {
     it("past several final points and a chain anchor advance, every participant keeps only the anchor block below its final point, and a new spectator syncs from the pruned peers and follows the channel", async function () {
         const h = TestSession.getHarness();
@@ -258,4 +268,34 @@ describe("E2E: history pruning", function () {
         ).to.deep.equal([]);
         expect(await kills.applies()).to.deep.equal([]);
     });
+});
+it("pruning on, a participant that pruned the history its final hop skips falls behind and syncs from a peer whose proof hops over those heights → the served head is installed, nothing is a conflict, the responder is neither rejected nor blacklisted, no proof evidence is kept, and the pruned heights stay deleted", async function () {
+    const h = TestSession.getHarness();
+    const { forkId, requester, responder, tip } =
+        await stagePrunedRequesterBehindTail(h, REFERENCE);
+    const before = await heldHistoryAt(h, requester.index, REFERENCE, forkId);
+    const headBefore = await latestHeight(h, requester, forkId);
+    const prunedHeights = before
+        .filter((point) => point.height < headBefore && !point.block)
+        .map((point) => point.height);
+    // premise - the requester pruned history and is behind the responder
+    expect(prunedHeights).to.not.deep.equal([]);
+    expect(headBefore).to.be.lessThan(tip);
+
+    const sync = await syncFromResponder(h, requester, responder, forkId, tip);
+
+    expect(sync).to.deep.equal({
+        synced: true,
+        rejections: [],
+        blacklisted: false,
+        latestHeight: tip
+    });
+    expect(await forkEvidenceCount(h, requester.index, forkId)).to.equal(0);
+    const after = await heldHistoryAt(h, requester.index, REFERENCE, forkId);
+    expect(
+        after
+            .filter((point) => prunedHeights.includes(point.height))
+            .filter((point) => point.block || point.state),
+        "pruned heights the sync filled back"
+    ).to.deep.equal([]);
 });

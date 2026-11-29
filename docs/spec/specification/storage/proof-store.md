@@ -562,7 +562,7 @@ while the node is still on it, and loses them at the next anchor event after the
 
 Run a channel with pruning on and with it off: finalize several blocks, let the chain adopt a
 snapshot, re-root with and without a dispute mirrored on the fork, move the anchor to a reduced
-fork and later adopt snapshots of it, then synchronize a new peer, audit an honest dispute, a
+fork and later adopt snapshots of it, then synchronize a new peer and a pruned participant that fell behind, audit an honest dispute, a
 side-chain dispute and a dispute whose final point the auditor pruned; let the author decide
 whether to post its final-point block, fully signed or one signature short.
 
@@ -602,6 +602,8 @@ final-point block whose block below is deleted and fails no operation.
 <a id="req-proofstore-8-r38ky5.t1.p13"></a>`REQ-PROOFSTORE-8-R38KY5.T1.P13` — Pruning on, the author's final-point block one participant signature short, the block below it deleted: the posting decision completes without a failure and posts nothing on chain.
 
 <a id="req-proofstore-8-r38ky5.t1.p14"></a>`REQ-PROOFSTORE-8-R38KY5.T1.P14` — Pruning off, a re-root at an anchor below the final point with no dispute mirrored: the anchor moves and nothing below it is deleted.
+
+<a id="req-proofstore-8-r38ky5.t1.p15"></a>`REQ-PROOFSTORE-8-R38KY5.T1.P15` — Pruning on, a participant that deleted the history its final hop skips falls behind and synchronizes from a peer whose proof hops over those heights: the served head is installed, the missing history is no conflict, the responder is neither rejected nor blacklisted, no proof evidence is kept, and the deleted heights stay deleted.
 
 ## Future Work
 

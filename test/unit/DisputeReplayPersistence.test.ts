@@ -26,6 +26,7 @@ import {
     stageSideReplayBelowHonestTail
 } from "@test/fixtures/DisputeAuditStaging";
 import { stageHeadKeptOnlyAsAuditEvidence } from "@test/fixtures/MilestoneProofStartStaging";
+import { forkEvidenceCount } from "@test/fixtures/PruningStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { expect } from "chai";
 
@@ -759,6 +760,10 @@ describe("Unit: DisputeValidationService replay persistence", function () {
             expect(
                 await holdsState(h, staged.charlieIndex, staged.baseSnapshot)
             ).to.equal(false);
+            expect(
+                await forkEvidenceCount(h, staged.charlieIndex, staged.forkId),
+                "evidence records after the first audit"
+            ).to.equal(1);
             const auditingData = Codec.decode(
                 Codec.encode(staged.auditingData, Type.DisputeAuditingData),
                 Type.DisputeAuditingData
@@ -780,6 +785,11 @@ describe("Unit: DisputeValidationService replay persistence", function () {
 
             expect(again).to.include({ outcome: "returned", isValid: true });
             expect(again.disputeFraudProofCount).to.equal(0);
+            // judged valid, not returned unjudged: its proof is kept as evidence
+            expect(
+                await forkEvidenceCount(h, staged.charlieIndex, staged.forkId),
+                "evidence records after the second audit"
+            ).to.equal(2);
         });
 
         it("the window reduces to a head the auditor kept only as audit evidence → its reduce data is found", async function () {

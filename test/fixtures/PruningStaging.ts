@@ -16,6 +16,7 @@ import { BlockOrigin } from "@/storage/QueueStorage";
 import type { BlockHeight, Bytes, ForkId, Hash } from "@/types/types";
 import { stageMissingParticipantSignature } from "@test/fixtures/LateSignatureStaging";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
+import { latestHeight, nextWriters } from "@test/fixtures/MilestoneSyncStaging";
 import { suppressTimeoutChecks } from "@test/fixtures/OlderDisputeStaging";
 import { commitBlockUnsignedByDisputer } from "@test/fixtures/ProofOwnerStaging";
 import { expect } from "chai";
@@ -281,6 +282,45 @@ export async function stagePrunedChannel(
     });
     await h.assert.sync.peersInSyncWait({ peerIndices });
     return { forkId: h.activeForkId! };
+}
+
+/**
+ * {@link stagePrunedChannel} with five final blocks, peer `referenceIndex`
+ * pruning nothing. Writer-timeout checks then stop; a pruned peer that is
+ * not the next writer (the requester) stops receiving blocks and calldata,
+ * and the next writer (the responder) authors one block the third peer
+ * signs. Returns the requester, the responder and the responder's head.
+ */
+export async function stagePrunedRequesterBehindTail(
+    h: MathPeerTestHarness,
+    referenceIndex: number
+) {
+    const { forkId } = await stagePrunedChannel(h, {
+        blockCount: 5,
+        referenceIndex,
+        pruned: true
+    });
+    const peerIndices = h.peers.map((peer) => peer.index);
+    const [responderIndex] = await nextWriters(h, 0, 1);
+    const requesterIndex = peerIndices.find(
+        (index) => index !== referenceIndex && index !== responderIndex
+    )!;
+    await suppressTimeoutChecks(h, peerIndices);
+    await h.rpcStub.dropNetworkConfirmations(requesterIndex);
+    await h.byzantine.stubCalldataHandler(requesterIndex);
+    await h.transition.advanceState({
+        count: 1,
+        waitForPeers: peerIndices.filter((index) => index !== requesterIndex),
+        waitForFinalization: false
+    });
+    const requester = h.getPeer(requesterIndex);
+    const responder = h.getPeer(responderIndex);
+    return {
+        forkId,
+        requester,
+        responder,
+        tip: await latestHeight(h, responder, forkId)
+    };
 }
 
 /**

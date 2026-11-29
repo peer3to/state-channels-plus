@@ -12,7 +12,8 @@ import {
     encodePayload,
     proofHeights,
     servedPayload,
-    syncFromServedPayload
+    syncFromServedPayload,
+    waitForMutualConnection
 } from "@test/fixtures/MilestoneSyncStaging";
 import {
     forgeSideChainFinalProof,
@@ -1249,6 +1250,34 @@ export async function servingJoinerBypass(
         ),
         finalSnapshot
     };
+}
+
+/**
+ * {@link stageSeatedJoinerHistory}, then a spectator relay that signed
+ * neither history serves seated Charlie the colluders' bypass proof
+ * ({@link servingJoinerBypass}) when he asks it to sync. Returns the history,
+ * the sync outcome, the served side chain's final point, the relay and
+ * Charlie's head before the request.
+ */
+export async function stageJoinerBypassServedBySync(h: MathPeerTestHarness) {
+    const history = await stageSeatedJoinerHistory(h);
+    const charlie = h.getPeer(history.charlieIndex);
+    const relay = h.getPeer((await h.join.addSpectatorWait()).index);
+    await waitForMutualConnection(h, charlie, relay);
+    const { payload, finalSnapshot } = await servingJoinerBypass(h, history);
+    const headBefore = (await h
+        .control(charlie)
+        .query.getLatestBlockHeight(history.forkId)
+        .request())!;
+    const sync = await syncFromServedPayload(
+        h,
+        charlie,
+        relay,
+        encodePayload(payload),
+        history.forkId,
+        finalSnapshot.blockHeight
+    );
+    return { history, sync, finalSnapshot, relay, headBefore };
 }
 
 /** The heights of the final points `peer`'s proof evidence adds for a conflict counter on its active fork (`getEvidenceFinalPoints`). */

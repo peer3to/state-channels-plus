@@ -13,8 +13,13 @@ dispute; the joiner's real audit stores and sends the final-point regression kil
 case leaves the writer without one signature on its block, so the silenced peer's final point is
 later and its pruning removes the state at the writer's final point; the writer goes offline, the
 others author one more block, and the writer's own self-removal dispute omits its auditing data.
+The fall-behind case runs three peers, one pruning nothing as the reference for held hashes; after
+five final blocks a pruned participant that is not the next writer stops receiving blocks and
+calldata with writer-timeout checks off, the next writer authors one block, and the pruned peer then
+runs the real sync request toward it.
 Oracles are each peer's held blocks and stored proof, counters, recorded kills and uploads, chain
-dispute logs, slashes, and the peers' local fork.
+dispute logs, slashes, the peers' local fork, and the sync outcome with the requester's rejections,
+blacklist, proof evidence count and held heights.
 
 ## Tests
 
@@ -22,3 +27,4 @@ dispute logs, slashes, and the peers' local fork.
 - `past several final points and a chain anchor advance, honest peers dispute an invalid transition: no auditor stores a counter, the dispute reduces to the next fork and every honest peer follows it; once the chain adopts snapshots of that fork, every honest peer deletes the left fork's history and the channel goes on`: REQ-PROOFSTORE-8-R38KY5.T1.P8
 - `pruning on, the colluders' dispute that hops from the chain anchor above seated Charlie's final point without his JOIN is still killed by Charlie's DisputeFinalPointRegression, and exactly Alice and Bob are slashed`: REQ-PROOFSTORE-8-R38KY5.T1.P9, REQ-STOR-4-MF6FT6.T1.P5
 - `pruning on, an auditor whose state at the disputer's final point is pruned (its own final point and latest state are later) stores no counter for that proof, sends no kill, and its own dispute upload lands on chain`: REQ-PROOFSTORE-8-R38KY5.T1.P10
+- `pruning on, a participant that pruned the history its final hop skips falls behind and syncs from a peer whose proof hops over those heights → the served head is installed, nothing is a conflict, the responder is neither rejected nor blacklisted, no proof evidence is kept, and the pruned heights stay deleted`: REQ-PROOFSTORE-8-R38KY5.T1.P15
