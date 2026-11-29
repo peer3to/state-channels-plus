@@ -55,6 +55,7 @@ import {
 import { type ChannelKey, channelKey } from "@/utils/channelKey";
 import { errorMessage } from "@/utils/errorMessage";
 import type { RaceConditionErrorName } from "@/utils/evmErrorHandler";
+import type { Logger } from "@/utils/logging/Logger";
 import { Mutex } from "@/utils/Mutex";
 import type { TimeoutManager } from "@/utils/TimeoutManager";
 import * as factory from "@test/factory";
@@ -750,6 +751,9 @@ export class StubService extends ANetworkRpcService<
     private timeoutBuildHold?: HeldRpcReply;
     private restoreTimeoutBuild?: () => void;
     private restoreChainReads?: () => void;
+    // warnings the membership service logged since they were recorded
+    private membershipWarnings = 0;
+    private restoreMembershipWarnings?: () => void;
     private restoreDisputedForkChecks?: () => void;
     private restoreKillPeriodReads?: () => void;
     // reads of the stubbed kill-period method: rejected, then passed through
@@ -2906,13 +2910,17 @@ export class StubService extends ANetworkRpcService<
     }
 
     // the next `times` chain reads of `method` reject (an RPC outage); later
-    // reads, and every read after restore, reach the chain
+    // reads, and every read after restore, reach the chain. With
+    // `pinnedOnly`, only reads at a block (`blockTag` set) are counted and
+    // rejected; the others reach the chain.
     public stubFailChainReads(
         method:
             | "getBlockCallDataCommitment"
             | "getDisputeWindowCreationTimestamp"
+            | "getPendingParticipants"
             | "getReducedResult",
-        times: number
+        times: number,
+        options: { pinnedOnly?: boolean } = {}
     ): void {
         const contract =
             this.p2pManager.stateManager.stateChannelManagerContract;
@@ -2921,6 +2929,11 @@ export class StubService extends ANetworkRpcService<
         const observation = { failed: 0, passed: 0 };
         this.chainReadObservation = observation;
         Reflect.set(contract, method, async (...args: unknown[]) => {
+            const overrides: { blockTag?: unknown } | undefined = args.at(
+                -1
+            ) as { blockTag?: unknown } | undefined;
+            if (options.pinnedOnly && overrides?.blockTag === undefined)
+                return Reflect.apply(original, contract, args);
             if (remaining > 0) {
                 remaining -= 1;
                 observation.failed += 1;
@@ -2939,6 +2952,30 @@ export class StubService extends ANetworkRpcService<
     public restoreChainReadFailures(): void {
         this.restoreChainReads?.();
         this.restoreChainReads = undefined;
+    }
+
+    // counts the warnings the membership service logs, until restore; each
+    // still reaches the logger
+    public stubRecordMembershipWarnings(): void {
+        const logger: Logger = Reflect.get(this.sm.membershipService, "logger");
+        const warn = logger.warn.bind(logger);
+        this.membershipWarnings = 0;
+        logger.warn = (...warnArgs: Parameters<Logger["warn"]>) => {
+            this.membershipWarnings += 1;
+            return warn(...warnArgs);
+        };
+        this.restoreMembershipWarnings = () => {
+            logger.warn = warn;
+        };
+    }
+
+    public getMembershipWarningCount(): number {
+        return this.membershipWarnings;
+    }
+
+    public restoreMembershipWarningRecording(): void {
+        this.restoreMembershipWarnings?.();
+        this.restoreMembershipWarnings = undefined;
     }
 
     // every reduceAndFinalize eth_call the requester sends is answered by its

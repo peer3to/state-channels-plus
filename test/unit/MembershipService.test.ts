@@ -334,42 +334,34 @@ describe("Unit: MembershipService", function () {
                 h.channelManager.filters.InboundMessagesProcessed(h.channelId)
             )
         ).slice(-1);
-        const observed = await h.execOnHost(
+        const stub = h.control(joiner).stub;
+        await stub
+            .stubFailChainReads(
+                "getPendingParticipants",
+                Number.MAX_SAFE_INTEGER,
+                { pinnedOnly: true }
+            )
+            .request();
+        await stub.stubRecordMembershipWarnings().request();
+        const isReadFailed = await h.execOnHost(
             joiner,
             async (sm, args) => {
                 const membership = sm.membershipService;
                 membership.observePendingSetChangedAt(args.joinBlock);
-                const contract = sm.stateChannelManagerContract;
-                const read = contract.getPendingParticipants;
-                const logger = Reflect.get(membership, "logger");
-                const warn = logger.warn.bind(logger);
-                let warnings = 0;
-                logger.warn = (...warnArgs: unknown[]) => {
-                    warnings++;
-                    return Reflect.apply(warn, logger, warnArgs);
-                };
-                Reflect.set(contract, "getPendingParticipants", () =>
-                    Promise.reject(new Error("state at the pin is pruned"))
-                );
-                try {
-                    const isPending =
-                        await membership.isSignerPendingAtLastPendingSetChange();
-                    const warnedByLookup = warnings;
-                    // the join check runs the same lookup and must not reject
-                    const service = sm.channelJoinService;
-                    const checkJoin = Reflect.get(service, "checkJoin");
-                    await Reflect.apply(checkJoin, service, []);
-                    return {
-                        isReadFailed: isPending === undefined,
-                        warnedByLookup
-                    };
-                } finally {
-                    Reflect.set(contract, "getPendingParticipants", read);
-                    logger.warn = warn;
-                }
+                const isPending =
+                    await membership.isSignerPendingAtLastPendingSetChange();
+                // the join check runs the same lookup and must not reject
+                const service = sm.channelJoinService;
+                const checkJoin = Reflect.get(service, "checkJoin");
+                await Reflect.apply(checkJoin, service, []);
+                return isPending === undefined;
             },
             { joinBlock: joinLog.blockNumber }
         );
+        const observed = {
+            isReadFailed,
+            warnedByLookup: await stub.getMembershipWarningCount().request()
+        };
         expect(observed).to.deep.equal({
             isReadFailed: true,
             warnedByLookup: 1
@@ -384,6 +376,12 @@ describe("Unit: MembershipService", function () {
                 h.channelManager.filters.InboundMessagesProcessed(h.channelId)
             )
         ).slice(-1);
+        await h
+            .control(joiner)
+            .stub.stubFailChainReads("getPendingParticipants", 1, {
+                pinnedOnly: true
+            })
+            .request();
         const armed = await h.execOnHost(
             joiner,
             async (sm, args) => {
@@ -394,27 +392,14 @@ describe("Unit: MembershipService", function () {
                 // the authorization deadline passed on chain and by the clock
                 sm.storage.forceJoin.startJoin(tracked.submissionHeight, 1);
                 membership.observePendingSetChangedAt(args.joinBlock);
-                const contract = sm.stateChannelManagerContract;
-                const read = contract.getPendingParticipants;
-                let isRejected = false;
-                Reflect.set(contract, "getPendingParticipants", (...a: []) => {
-                    if (isRejected) return Reflect.apply(read, contract, a);
-                    isRejected = true;
-                    return Promise.reject(new Error("transient read failure"));
-                });
-                try {
-                    const checkJoin = Reflect.get(service, "checkJoin");
-                    await Reflect.apply(checkJoin, service, []);
-                    return {
-                        isRecheckArmed:
-                            Reflect.get(service, "timer") !== undefined,
-                        isCounting:
-                            sm.storage.forceJoin.getJoin()?.countingStartsAt !==
-                            undefined
-                    };
-                } finally {
-                    Reflect.set(contract, "getPendingParticipants", read);
-                }
+                const checkJoin = Reflect.get(service, "checkJoin");
+                await Reflect.apply(checkJoin, service, []);
+                return {
+                    isRecheckArmed: Reflect.get(service, "timer") !== undefined,
+                    isCounting:
+                        sm.storage.forceJoin.getJoin()?.countingStartsAt !==
+                        undefined
+                };
             },
             { joinBlock: joinLog.blockNumber }
         );
@@ -442,6 +427,13 @@ describe("Unit: MembershipService", function () {
             h.getPeer(joiner.index === 0 ? 1 : 0).p2pInstance.chainSigner,
             randomAddress()
         );
+        // the node no longer holds the state at the pin; no pending-set event follows
+        await h
+            .control(joiner)
+            .stub.stubFailChainReads("getPendingParticipants", 1, {
+                pinnedOnly: true
+            })
+            .request();
         const observed = await h.execOnHost(
             joiner,
             async (sm, args) => {
@@ -460,35 +452,15 @@ describe("Unit: MembershipService", function () {
                     sm.channelId,
                     head + 1
                 );
-                const contract = sm.stateChannelManagerContract;
-                const read = contract.getPendingParticipants;
-                // the node no longer holds the state at the pin; no pending-set event follows
-                Reflect.set(
-                    contract,
-                    "getPendingParticipants",
-                    (...a: [unknown, { blockTag?: number }?]) =>
-                        a[1]?.blockTag === args.joinBlock
-                            ? Promise.reject(
-                                  new Error("state at the pin is pruned")
-                              )
-                            : Reflect.apply(read, contract, a)
-                );
-                try {
-                    const checkJoin = Reflect.get(service, "checkJoin");
-                    await Reflect.apply(checkJoin, service, []);
-                    return {
-                        head,
-                        pin: Reflect.get(
-                            membership,
-                            "lastPendingSetChangeBlock"
-                        ),
-                        isCounting:
-                            sm.storage.forceJoin.getJoin()?.countingStartsAt !==
-                            undefined
-                    };
-                } finally {
-                    Reflect.set(contract, "getPendingParticipants", read);
-                }
+                const checkJoin = Reflect.get(service, "checkJoin");
+                await Reflect.apply(checkJoin, service, []);
+                return {
+                    head,
+                    pin: Reflect.get(membership, "lastPendingSetChangeBlock"),
+                    isCounting:
+                        sm.storage.forceJoin.getJoin()?.countingStartsAt !==
+                        undefined
+                };
             },
             { joinBlock: joinLog.blockNumber }
         );

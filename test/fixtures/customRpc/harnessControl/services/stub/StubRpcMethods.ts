@@ -4122,10 +4122,12 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         method:
             | "getBlockCallDataCommitment"
             | "getDisputeWindowCreationTimestamp"
+            | "getPendingParticipants"
             | "getReducedResult",
-        times: number
+        times: number,
+        options: { pinnedOnly?: boolean } = {}
     ): boolean {
-        this.service.stubFailChainReads(method, times);
+        this.service.stubFailChainReads(method, times, options);
         return true;
     }
 
@@ -4135,6 +4137,20 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
 
     public restoreChainReadFailures(): boolean {
         this.service.restoreChainReadFailures();
+        return true;
+    }
+
+    public stubRecordMembershipWarnings(): boolean {
+        this.service.stubRecordMembershipWarnings();
+        return true;
+    }
+
+    public getMembershipWarningCount(): number {
+        return this.service.getMembershipWarningCount();
+    }
+
+    public restoreMembershipWarningRecording(): boolean {
+        this.service.restoreMembershipWarningRecording();
         return true;
     }
 
