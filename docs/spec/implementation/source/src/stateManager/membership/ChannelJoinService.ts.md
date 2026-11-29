@@ -106,4 +106,4 @@ Own join, top-up and force join
 - [x] `UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P116` — a top-up mined with no revert data at every submission while each replay passes stops at the channel's maximum participant count of retries: `false` after that many retries plus the first submission, one collection, no JOIN on chain, `PARTICIPATING` kept and no abort
 - [x] `UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P117` — a first join mined with no revert data in a block its receipt names is replayed at that block, and submitted again when the replay passes
 - [x] `UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P118` — the pending-set read recheck after consecutive failed pinned reads waits 1 s, 2 s, 4 s, then 8 s at most
-- [x] `UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P119` — the recheck delay starts from 1 s again after a pinned read answers
+- [ ] `UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P119` — the recheck delay starts from 1 s again after a pinned read answers
