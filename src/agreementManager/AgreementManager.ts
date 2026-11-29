@@ -580,7 +580,6 @@ class AgreementManager {
                 start
             );
         for (const hops of await this.getAgreeingEvidenceHops(forkId)) {
-            if (this.findHopAt(hops, finalHeight) === -1) continue;
             const proof = await this.tryProveHopPrefix(
                 forkId,
                 hops,
@@ -636,15 +635,8 @@ class AgreementManager {
         return {
             conflictPoints: points,
             regressionPoints: points,
-            proveAt: async (finalHeight) =>
-                this.findHopAt(hops, finalHeight) === -1
-                    ? undefined
-                    : await this.tryProveHopPrefix(
-                          forkId,
-                          hops,
-                          finalHeight,
-                          start
-                      )
+            proveAt: (finalHeight) =>
+                this.tryProveHopPrefix(forkId, hops, finalHeight, start)
         };
     }
 
@@ -929,7 +921,15 @@ class AgreementManager {
         const lastIndex = stateProof.milestones.length - 1;
         const tail = new Set<Hash>();
         const kept: Block[] = [];
-        const hops: { block: Block; snapshot: StateSnapshot }[] = [];
+        const hops = this.selectReceivedHops(
+            stateProof,
+            evidence,
+            walk,
+            start
+        ).map(({ milestone, snapshot }) => ({
+            block: Block.fromBlockConfirmation(milestone.blockConfirmations[0]),
+            snapshot: StateSnapshot.from(snapshot)
+        }));
         stateProof.milestones.forEach((milestone, i) => {
             const blocks = milestone.blockConfirmations.map((confirmation) =>
                 Block.tryFromBlockConfirmation(confirmation)
@@ -948,13 +948,6 @@ class AgreementManager {
                     tail.add(block!.hash);
                 else kept.push(block!);
             });
-            const isUnfinalizedGenesisRun =
-                i === lastIndex && walk.replayBlockIndex === 0;
-            if (!holdsStart && !isUnfinalizedGenesisRun)
-                hops.push({
-                    block: first!,
-                    snapshot: StateSnapshot.from(evidence.milestoneSnapshots[i])
-                });
         });
         const verified = kept.filter((block) => !tail.has(block.hash));
         const blocks = this.storage.blocks;
@@ -1612,12 +1605,12 @@ class AgreementManager {
         return hops;
     }
 
-    /** The threshold hops of a verified `stateProof` above `start`, each milestone as received with its snapshot. */
+    /** The threshold hops of a verified `stateProof` above `start` (undefined: the fork genesis), each milestone as received with its snapshot. */
     private selectReceivedHops(
         stateProof: StateProofStruct,
         evidence: StateProofEvidence,
         walk: ProofTierWalk,
-        start: StateSnapshot
+        start: StateSnapshot | undefined
     ): StoredProofHop[] {
         const lastIndex = stateProof.milestones.length - 1;
         const hops: StoredProofHop[] = [];
@@ -1629,7 +1622,7 @@ class AgreementManager {
             );
             if (
                 !first ||
-                (!start.isGenesis && first.height <= start.blockHeight)
+                (start && !start.isGenesis && first.height <= start.blockHeight)
             )
                 return;
             hops.push({ milestone, snapshot: evidence.milestoneSnapshots[i] });
@@ -1704,7 +1697,8 @@ class AgreementManager {
     /**
      * `hops` up to the one whose final point is at `finalHeight`, those
      * wholly below `start` left out, as a walk input when they prove exactly
-     * that point from `start`.
+     * that point from `start`. Undefined when no hop's final point is at
+     * `finalHeight`.
      */
     private async tryProveHopPrefix(
         forkId: ForkId,
@@ -1712,8 +1706,10 @@ class AgreementManager {
         finalHeight: BlockHeight,
         start: ProofStart
     ): Promise<ProofWalkInputStruct | undefined> {
+        const hopIndex = this.findHopAt(hops, finalHeight);
+        if (hopIndex === -1) return undefined;
         const prefix = this.getHopsFromStart(
-            hops.slice(0, this.findHopAt(hops, finalHeight) + 1),
+            hops.slice(0, hopIndex + 1),
             start
         );
         const { stateProof, evidence } = this.toProofInput(forkId, prefix);
