@@ -205,6 +205,14 @@ export class Storage {
         );
     }
 
+    /**
+     * Stops this peer's signing on `forkId` for good: a synced proof showed
+     * its own history there to be the side chain (`isSigningStopped`).
+     */
+    stopSigning(forkId: ForkId): void {
+        this.proofEvidence.stopSigning(forkId);
+    }
+
     /** The state of `stateHash`: a held one, else one kept as proof evidence. */
     getStateIncludingEvidence(stateHash: Hash): Bytes | undefined {
         return (

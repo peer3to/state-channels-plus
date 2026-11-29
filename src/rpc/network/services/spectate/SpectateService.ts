@@ -1661,7 +1661,7 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
         // only the served final history kills this peer's proof: its own
         // history is the side chain; the fork choice decides once disputed
         if (kills.length === 0) {
-            stateManager.storage.proofEvidence.stopSigning(forkId);
+            stateManager.storage.stopSigning(forkId);
             this.logger.warn(
                 "applySyncResponse - the served final history kills the stored proof: signing stopped on the fork, kept as sync evidence",
                 {
