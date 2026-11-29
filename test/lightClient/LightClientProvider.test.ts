@@ -559,6 +559,35 @@ describe("Light client provider", function () {
         });
     });
 
+    it("sends the node a read below the block floor without asking the endpoint for its best block", async function () {
+        fixture = await LightClientProviderFixture.start();
+        const { node, provider, proxy } = fixture;
+        const abi = await numberStorageInterface();
+        const address = await fixture.deployNumberStorage();
+        const first = await node.transact(
+            address,
+            abi.encodeFunctionData("setValue", [1n])
+        );
+        await node.transact(address, abi.encodeFunctionData("setValue", [2n]));
+        // the endpoint shows the participant a later block, which raises the floor
+        await provider.send("eth_blockNumber", []);
+        const headersBefore = proxy.forwardedCount("chain_getHeader");
+
+        expect(
+            await provider.getStorage(address, 0, first.blockNumber)
+        ).to.equal(toBeHex(1n, 32));
+
+        expect(proxy.forwardedCount("chain_getHeader")).to.equal(headersBefore);
+        expect(fixture.forwardedReadCount()).to.equal(1);
+        expect(provider.lightClientCounters).to.deep.equal({
+            fromPushedState: 0,
+            withFallbackRead: 0,
+            leftToNodes: 1,
+            failed: 0,
+            unsupported: 0
+        });
+    });
+
     it("leaves to the node a call that reaches the chain's own precompile or reads an earlier block's hash", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider } = fixture;

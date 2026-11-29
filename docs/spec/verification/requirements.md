@@ -600,7 +600,7 @@ Specification cases tested: 7/7.
 Specification cases tested: 28/29. Untested: T1.P16.
 
 [`REQ-LC-2-PMY1VG` (What cannot be answered from proven state goes to the endpoint)](../specification/runtime/light-client.md#req-lc-2-pmy1vg)
-Specification cases tested: 8/8.
+Specification cases tested: 9/9.
 
 [`REQ-LC-3-W7RRHM` (A failed read falls back to the endpoint and is made known)](../specification/runtime/light-client.md#req-lc-3-w7rrhm)
 Specification cases tested: 4/4.

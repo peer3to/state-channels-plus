@@ -409,6 +409,17 @@ export class LightClient {
         isAnswer: (value: T) => boolean = () => true,
         blockNumber?: number
     ): Promise<ProvenAnswer<T>> {
+        // the block read at is never below the floor or the newest push, so an older number cannot match
+        if (blockNumber !== undefined) {
+            const lowest = Math.max(
+                this.options.blockFloor() ?? -1,
+                this.newestPushedBlock()?.block.number ?? -1
+            );
+            if (blockNumber < lowest)
+                throw new NotLocalError(
+                    `The read asks for block ${blockNumber}, below the lowest block it can read at, ${lowest}`
+                );
+        }
         const pushed = await this.pushedBlockAtFloor();
         const block = pushed?.block ?? (await this.headAtFloor());
         if (blockNumber !== undefined && block.number !== blockNumber)
