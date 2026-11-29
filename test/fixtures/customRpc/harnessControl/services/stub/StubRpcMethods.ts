@@ -4154,6 +4154,20 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return true;
     }
 
+    public stubRecordPendingReadRechecks(): boolean {
+        this.service.stubRecordPendingReadRechecks();
+        return true;
+    }
+
+    public getPendingReadRecheckDelays(): number[] {
+        return this.service.getPendingReadRecheckDelays();
+    }
+
+    public restorePendingReadRecheckRecording(): boolean {
+        this.service.restorePendingReadRecheckRecording();
+        return true;
+    }
+
     public stubNodeInternalErrorOnReductionCalls(): boolean {
         this.service.stubNodeInternalErrorOnReductionCalls();
         return true;

@@ -754,6 +754,9 @@ export class StubService extends ANetworkRpcService<
     // warnings the membership service logged since they were recorded
     private membershipWarnings = 0;
     private restoreMembershipWarnings?: () => void;
+    // delays the join service armed its pending-set read rechecks with
+    private pendingReadRechecks: number[] = [];
+    private restorePendingReadRechecks?: () => void;
     private restoreDisputedForkChecks?: () => void;
     private restoreKillPeriodReads?: () => void;
     // reads of the stubbed kill-period method: rejected, then passed through
@@ -2976,6 +2979,31 @@ export class StubService extends ANetworkRpcService<
     public restoreMembershipWarningRecording(): void {
         this.restoreMembershipWarnings?.();
         this.restoreMembershipWarnings = undefined;
+    }
+
+    // records the delay of each pending-set read recheck the join service
+    // arms, until restore; each is still scheduled
+    public stubRecordPendingReadRechecks(): void {
+        const timeouts = this.sm.timeoutManager;
+        const scheduleTask = timeouts.scheduleTask;
+        this.pendingReadRechecks = [];
+        timeouts.scheduleTask = (task, delayMs, name) => {
+            if (name === "pending set read recheck")
+                this.pendingReadRechecks.push(delayMs);
+            return Reflect.apply(scheduleTask, timeouts, [task, delayMs, name]);
+        };
+        this.restorePendingReadRechecks = () => {
+            timeouts.scheduleTask = scheduleTask;
+        };
+    }
+
+    public getPendingReadRecheckDelays(): number[] {
+        return [...this.pendingReadRechecks];
+    }
+
+    public restorePendingReadRecheckRecording(): void {
+        this.restorePendingReadRechecks?.();
+        this.restorePendingReadRechecks = undefined;
     }
 
     // every reduceAndFinalize eth_call the requester sends is answered by its
