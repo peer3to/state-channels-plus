@@ -2996,23 +2996,6 @@ need an open channel.
 **Proposed direction:** Reject `joinChannel` and `topUpBalance` on a channel that is not open,
 with a forge case that joins an unopened channel ID.
 
-<a id="find-mirror-dispute-clear-1-sewpkn"></a>
-
-### FIND-MIRROR-DISPUTE-CLEAR-1-SEWPKN
-
-**Defect:** Open (2026-11-23), found by reading only. `_clearDisputeData` deletes the dispute
-windows of the forks listed in `disputedForks`, and only `DisputeManagerFacet` pushes to that list.
-[`LocalDiamond`](../implementation/source/contracts/V1/StateChannelDiamondProxy/LocalDiamond.sol.md)
-`onDisputeCommitted` and `persistDisputeWindow` write windows but never record the fork, so on
-`ChannelStorageCleared` the mirror deletes its on-chain slashes but keeps every dispute window the
-chain deleted. Mirror reads keyed by an old fork (`_isForkDisputed`, `_getGenesisTimestamp`) can then
-differ from the chain, against
-[`REQ-MIRROR-1-XCY9CB` (Constrained equivalence)](../specification/enforcement/local-mirror.md#req-mirror-1-xcy9cb). No
-peer-visible verdict change has been shown.
-
-**Proposed direction:** Record the fork in `disputedForks` when the mirror first creates its window,
-with a forge case that clears storage after a mirrored dispute.
-
 <a id="find-deploy-1-t2xfrk"></a>
 
 ### FIND-DEPLOY-1-T2XFRK
