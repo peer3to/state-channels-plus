@@ -207,6 +207,8 @@ Revised 2026-11-27, step 3 of the same replacement ([`REQ-MIRROR-6-0WSB4V` (Repl
 
 Revised 2026-11-29, on the engineer's decision to remove the proven-reads question (finding KO1 of PR #604): The chain access's proven-state question on `MultiRpcProvider`, its `LightClientRpcProvider` override and the warning "chain reads keep their local checks" are deleted, because no `src` code asked them after the mirror removal. The sites keep their chain reads unchanged; comments that described a local-diamond tier skipped while reads are proven now describe the chain-only path.
 
+Revised 2026-11-29, the last step of replacing the event-built mirror with chain reads ([`REQ-MIRROR-6-0WSB4V` (Replicated channel state is read from the chain, proven when the light client…)](../specification/enforcement/local-mirror.md#req-mirror-6-0wsb4v)). The mirror writers and `persistDisputeWindow` are deleted, `EventHandler` writes nothing to the local diamond, and `LocalDiamond.sol` keeps only pure and delegated checks. The spectator's reduction is `SpectateService.simulateReduceAndFinalize`, an `eth_call` on the chain, and `reduceAndFinalizeLocally` is gone. This supersedes the line above that says every mirror write and the spectator's `reduceAndFinalize` stay on the mirror.
+
 ## Discovery joins after the dispose cut — 2026-11-02
 
 What changed (Luke: refuse a late join where it registers):
