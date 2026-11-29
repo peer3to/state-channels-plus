@@ -30,6 +30,7 @@ import {
     assertAdmittedBlockPrecedesDispute,
     assertBlockWorkAfterDisputeRollback
 } from "@test/fixtures/DisputeSigningStaging";
+import { minedOwnUploadAndEncoding } from "@test/fixtures/DisputeWindowWorkflowStaging";
 import {
     MISMATCH_TIMEOUT_ERROR,
     mismatchRefusalArgs
@@ -1468,6 +1469,35 @@ describe("Unit: DisputeManager", function () {
                 auditingData.latestStateSnapshot.snapshotData
                     .stateMachineStateHash
             ).to.equal(genesis.snapshotData.stateMachineStateHash);
+        });
+    });
+
+    // the upload the dispute manager encodes for a size check or a multicall
+    // must be the upload it sends alone: the oracle is the calldata of the
+    // mined upload transaction, sent through the typed contract method
+    describe("encodeUpload", function () {
+        it("an own self-removal dispute of a fork whose head every participant signed (auditing data omitted) uploaded for real → encodeUpload gives exactly the calldata of the mined uploadDispute transaction", async function () {
+            const h = TestSession.getHarness();
+            // fully-signed head -> no calldata
+            await h.scenario.preDisputeSetup();
+            // a dispute without a reason may only join an open window
+            await h.control(h.getPeer(0)).dispute.setForceExit(true).request();
+
+            const upload = await minedOwnUploadAndEncoding(h, 0);
+
+            expect(upload.postedAuditingData, "premise").to.equal(false);
+            expect(upload.encodedCalldata).to.equal(upload.minedCalldata);
+        });
+
+        it("an own dispute of an unfinalized fork (auditing data posted) uploaded for real → encodeUpload gives exactly the calldata of the mined uploadDisputeWithCalldata transaction", async function () {
+            const h = TestSession.getHarness();
+            // a pending inbound join leaves the head not-final-by-everyone
+            await h.scenario.preDisputeSetupCalldataPath();
+
+            const upload = await minedOwnUploadAndEncoding(h, 0);
+
+            expect(upload.postedAuditingData, "premise").to.equal(true);
+            expect(upload.encodedCalldata).to.equal(upload.minedCalldata);
         });
     });
 

@@ -50,7 +50,7 @@ import type {
 } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import type { MilestoneProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
 import { expect } from "chai";
-import { dataLength, MaxUint256, ZeroAddress } from "ethers";
+import { MaxUint256, ZeroAddress } from "ethers";
 
 /**
  * Makes `dispute`, which omits its auditing data, one `auditorIndex` cannot
@@ -894,25 +894,6 @@ export async function stageReasonlessInitialDispute(
     };
 }
 
-/** The calldata bytes of peer `peerIndex`'s own dispute upload sent alone, as it constructs it now. */
-export async function ownUploadBytes(
-    h: MathPeerTestHarness,
-    peerIndex: number
-): Promise<number> {
-    const { interface: manager } = h.channelManager;
-    const own = await h.dispute.fetchConstructedDispute(peerIndex);
-    return dataLength(
-        own.dispute.postedAuditingData
-            ? manager.encodeFunctionData("uploadDisputeWithCalldata", [
-                  own.disputeConfirmation,
-                  own.auditingData
-              ])
-            : manager.encodeFunctionData("uploadDispute", [
-                  own.disputeConfirmation
-              ])
-    );
-}
-
 /**
  * A per-transaction calldata limit that holds peer `auditorIndex`'s kill of
  * peer `spammerIndex`'s reasonless dispute alone and its own upload alone,
@@ -929,9 +910,9 @@ async function splitTransactionBytes(
     const spam = (await h.dispute.fetchConstructedDispute(spammerIndex))
         .dispute;
     const own = await h.dispute.fetchConstructedDispute(auditorIndex);
-    const { killBytes } = await h
-        .control(h.getPeer(auditorIndex))
-        .dispute.getInvalidReasonKillBytes(
+    const control = h.control(h.getPeer(auditorIndex));
+    const { killBytes } = await control.dispute
+        .getInvalidReasonKillBytes(
             Codec.encode(spam, Type.Dispute) as string,
             Codec.encode(
                 own.auditingData.latestStateSnapshot,
@@ -939,7 +920,15 @@ async function splitTransactionBytes(
             ) as string
         )
         .request();
-    const uploadBytes = await ownUploadBytes(h, auditorIndex);
+    const { uploadBytes } = await control.dispute
+        .getUploadEncoding(
+            Codec.encode(
+                own.disputeConfirmation,
+                Type.DisputeConfirmation
+            ) as string,
+            Codec.encode(own.auditingData, Type.DisputeAuditingData) as string
+        )
+        .request();
     return (
         Math.max(killBytes, uploadBytes) +
         Math.floor(Math.min(killBytes, uploadBytes) / 2)

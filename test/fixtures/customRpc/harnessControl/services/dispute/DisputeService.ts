@@ -451,6 +451,22 @@ export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
         return this.disputeManager.encodeKill(disputeFraudProof).killBytes;
     }
 
+    /** `disputeManager.encodeUpload` of the dispute `disputeConfirmation` signs. */
+    uploadEncoding(
+        disputeConfirmation: DisputeConfirmationStruct,
+        auditingData: DisputeAuditingDataStruct
+    ) {
+        const dispute = Codec.decode(
+            String(disputeConfirmation.signedDispute.encodedDispute),
+            Type.Dispute
+        );
+        return this.disputeManager.encodeUpload(
+            dispute,
+            disputeConfirmation,
+            auditingData
+        );
+    }
+
     /**
      * Replace the dispute's proof with this peer's own proof through
      * `targetHeight` and recompute auditing data + hashes for it, so the

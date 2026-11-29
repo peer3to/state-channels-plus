@@ -40,6 +40,8 @@ import { LoggerUtils } from "@/utils/LoggerUtils";
 import { memoizeRead } from "@/utils/memoizeRead";
 import { StateChannelManagerInterface } from "@typechain-types";
 import {
+    DisputeAuditingDataStruct,
+    DisputeConfirmationStruct,
     DisputeStruct,
     TimeoutStruct
 } from "@typechain-types/contracts/V1/types/DisputeTypes";
@@ -245,18 +247,11 @@ class DisputeManager {
             // this protects against). A fraud-proof replay must also be
             // funded upfront (see fraudProofGasLimit).
 
-            const uploadDisputeCalldata = shouldPostAuditingData
-                ? (
-                      await this.stateChannelManagerContract.uploadDisputeWithCalldata.populateTransaction(
-                          disputeConfirmation,
-                          auditingData
-                      )
-                  ).data
-                : (
-                      await this.stateChannelManagerContract.uploadDispute.populateTransaction(
-                          disputeConfirmation
-                      )
-                  ).data;
+            const { uploadCalldata: uploadDisputeCalldata } = this.encodeUpload(
+                dispute,
+                disputeConfirmation,
+                auditingData
+            );
             const calls: string[] = [];
             if (fraudProofsToApply.length > 0)
                 calls.push(
@@ -587,6 +582,31 @@ class DisputeManager {
                 [[disputeFraudProof]]
             );
         return { killCalldata, killBytes: ethers.dataLength(killCalldata) };
+    }
+
+    /**
+     * The upload of `dispute` sent alone: with its auditing data as calldata
+     * when the dispute posts it, else the confirmation only. Its calldata and
+     * its size.
+     */
+    public encodeUpload(
+        dispute: DisputeStruct,
+        disputeConfirmation: DisputeConfirmationStruct,
+        auditingData: DisputeAuditingDataStruct
+    ) {
+        const uploadCalldata = dispute.postedAuditingData
+            ? this.stateChannelManagerContract.interface.encodeFunctionData(
+                  "uploadDisputeWithCalldata",
+                  [disputeConfirmation, auditingData]
+              )
+            : this.stateChannelManagerContract.interface.encodeFunctionData(
+                  "uploadDispute",
+                  [disputeConfirmation]
+              );
+        return {
+            uploadCalldata,
+            uploadBytes: ethers.dataLength(uploadCalldata)
+        };
     }
 
     public async killDispute(dispute: DisputeStruct): Promise<void> {

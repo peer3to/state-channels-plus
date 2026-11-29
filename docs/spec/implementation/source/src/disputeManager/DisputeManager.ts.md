@@ -92,14 +92,16 @@ Escalation guard: once per fork, rollback on failure, serialized
 
 Submission composition
 
-- Setup: `dispute(forkId)` observing populated transactions
-- Oracle: Proofs present → single batched call ordering proofs before upload; absent → plain upload; calldata variant iff decided; no gas limit passed on the plain and calldata uploads (the replay-gas limit of the batched call is [`UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9`](DisputeManager.ts.md#unit-test-dispute-manager-6-yrbgq9))
+- Setup: `dispute(forkId)` observing populated transactions; `encodeUpload` for the arguments of a real upload mined alone, with auditing data posted and omitted
+- Oracle: Proofs present → single batched call ordering proofs before upload; absent → plain upload; calldata variant iff decided; no gas limit passed on the plain and calldata uploads (the replay-gas limit of the batched call is [`UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9`](DisputeManager.ts.md#unit-test-dispute-manager-6-yrbgq9)); `encodeUpload` equals the calldata of the mined upload transaction
 
 - [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P1` — batched ordering
 - [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P2` — plain upload without proofs
 - [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P3` — calldata upload variant when auditing decided
 - [ ] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P4` — hook fires with the dispute identity
 - [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P5` — plain upload variant when auditing not decided
+- [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P6` — `encodeUpload` of a dispute that omits its auditing data is exactly the calldata of its mined `uploadDispute` transaction
+- [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P7` — `encodeUpload` of a dispute that posts its auditing data is exactly the calldata of its mined `uploadDisputeWithCalldata` transaction
 
 ## UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB
 

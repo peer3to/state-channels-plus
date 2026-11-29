@@ -9,6 +9,7 @@ import { stripDisputeReasons } from "@test/fixtures/DisputeAuditStaging";
 import { disputeOnHost } from "@test/fixtures/ReplayGasLimitStaging";
 import { waitFor } from "@test/utils/waitFor";
 import type { DisputeStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
+import { expect } from "chai";
 import { ethers } from "ethers";
 
 /** The window commitment of `dispute`, as the chain stores it. */
@@ -518,4 +519,63 @@ export async function stageAuditorBehindLastFinalBlock(h: MathPeerTestHarness) {
         return true;
     }, h.event.protocolEventTimeoutMs());
     return { forkId, writer, auditor, others, authored, height };
+}
+
+/**
+ * Peer `peerIndex` uploads its own dispute of the active fork for real
+ * (`disputeManager.dispute`), sent alone. Returns the calldata of the mined
+ * upload transaction, the dispute's `postedAuditingData`, and what the
+ * peer's `disputeManager.encodeUpload` gives for the arguments that
+ * transaction carries. An upload without auditing data does not carry it:
+ * the peer's own constructed auditing data stands in for it.
+ */
+export async function minedOwnUploadAndEncoding(
+    h: MathPeerTestHarness,
+    peerIndex: number
+): Promise<{
+    minedCalldata: string;
+    encodedCalldata: string;
+    postedAuditingData: boolean;
+}> {
+    const peer = h.getPeer(peerIndex);
+    const { auditingData: constructedAuditingData } =
+        await h.dispute.fetchConstructedDispute(peerIndex);
+    await disputeOnHost(h, peerIndex);
+    const manager = h.channelManager;
+    const logs = [
+        ...(await manager.queryFilter(
+            manager.filters.DisputeCommitted(h.channelId)
+        )),
+        ...(await manager.queryFilter(
+            manager.filters.DisputeCommittedWithAuditingData(h.channelId)
+        ))
+    ].filter(
+        (log) =>
+            Codec.decode(
+                log.args.disputeConfirmation.signedDispute.encodedDispute,
+                Type.Dispute
+            ).input.disputer === peer.address
+    );
+    expect(logs, "the peer's committed uploads").to.have.length(1);
+    const { data: minedCalldata } = await logs[0].getTransaction();
+    const upload = manager.interface.parseTransaction({ data: minedCalldata })!;
+    const isPosted = upload.name === "uploadDisputeWithCalldata";
+    const { uploadCalldata } = await h
+        .control(peer)
+        .dispute.getUploadEncoding(
+            Codec.encode(upload.args[0], Type.DisputeConfirmation) as string,
+            Codec.encode(
+                isPosted ? upload.args[1] : constructedAuditingData,
+                Type.DisputeAuditingData
+            ) as string
+        )
+        .request();
+    return {
+        minedCalldata,
+        encodedCalldata: uploadCalldata,
+        postedAuditingData: Codec.decode(
+            upload.args[0].signedDispute.encodedDispute,
+            Type.Dispute
+        ).postedAuditingData
+    };
 }

@@ -15,7 +15,10 @@ decoder and handler table decide each outcome. Oracles are the on-chain
 submission's method, multicall ordering, gas ceiling, and auditing-data hash binding; the
 `didIDispute` marker state after each success, failure, and race; on-chain slash sets after kills;
 and construct-time field equalities against storage fixtures (timeout struct, inbound tip, genesis
-snapshot, folded fraud proofs). Concurrency is staged for both entry points: a mutex-contended
+snapshot, folded fraud proofs). Two `encodeUpload` cases let a peer upload its own dispute for
+real, once a self-removal dispute omitting its auditing data and once a dispute posting it, read the mined transaction's calldata from
+its `DisputeCommitted` log, and compare it with the `dispute.getUploadEncoding` endpoint's encoding
+of the arguments that transaction carries. Concurrency is staged for both entry points: a mutex-contended
 double `dispute()` and a double `killDispute` inside one live window, plus a fraud proof stored
 while `constructDispute` is parked at its state-proof read. The inbound-head refusal test
 forwards a real send instead: a multicall upload is parked while a join moves the chain's inbound
@@ -161,6 +164,8 @@ author is added.
 - `own head above an unrecoverable mid-gap → constructDispute throws the missing inbound run, not a storage throw`: REQ-MSGSTORE-1-6ME9D7.T2.P4
 - `own head above a recoverable mid-gap → the self-removal dispute names that head, recovers the missing block and lands on chain`: REQ-MSGSTORE-1-6ME9D7.T2.P6
 - `an empty state proof → latest state snapshot falls back to genesis`: none
+- `an own self-removal dispute of a fork whose head every participant signed (auditing data omitted) uploaded for real → encodeUpload gives exactly the calldata of the mined uploadDispute transaction`: UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P6
+- `an own dispute of an unfinalized fork (auditing data posted) uploaded for real → encodeUpload gives exactly the calldata of the mined uploadDisputeWithCalldata transaction`: UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P7
 - `no fraud proof, settled fork → uploadDispute alone`: UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P2, UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P5, UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P3
 - `no fraud proof, unfinalized fork → uploadDisputeWithCalldata alone`: UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P3
 - `a fraud proof, settled fork → multicall of applyFraudProofs + uploadDispute`: UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P1

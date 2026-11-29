@@ -8,7 +8,6 @@ import type { Hash } from "@/types/types";
 import { Codec, hash, Type } from "@/utils";
 import { chainAcceptsDisputeProof } from "@test/fixtures/ChainProofVerdict";
 import { uploadSelfRemovalDispute } from "@test/fixtures/ChallengeBoundaryStaging";
-import { ownUploadBytes } from "@test/fixtures/DisputeAuditStaging";
 import {
     committedDisputeLogs,
     killedDisputeLogs
@@ -134,7 +133,7 @@ describe("E2E: dispute validation / dispute final point regression", function ()
         // the colluders' own audits stay out of the kill race
         await h.rpcStub.suppressDisputeKill(alice.index);
         await h.rpcStub.suppressDisputeKill(history.bobIndex);
-        const uploadBytes = await ownUploadBytes(h, charlie.index);
+        const uploadBytes = await h.dispute.fetchOwnUploadBytes(charlie.index);
         // a small margin over his upload: the kill carries the whole bypass
         // dispute and his final proof, far more
         await h.rpcStub.limitTransactionBytes(charlie.index, uploadBytes + 64);

@@ -187,6 +187,22 @@ export class DisputeRpcMethods extends ANetworkRpcMethods<DisputeService> {
         };
     }
 
+    /**
+     * The calldata of the upload of the dispute `encodedDisputeConfirmation`
+     * (`Type.DisputeConfirmation`) signs, with `encodedAuditingData`
+     * (`Type.DisputeAuditingData`), sent alone, as this host encodes it, and
+     * its size.
+     */
+    public getUploadEncoding(
+        encodedDisputeConfirmation: string,
+        encodedAuditingData: string
+    ): { uploadCalldata: string; uploadBytes: number } {
+        return this.service.uploadEncoding(
+            Codec.decode(encodedDisputeConfirmation, Type.DisputeConfirmation),
+            Codec.decode(encodedAuditingData, Type.DisputeAuditingData)
+        );
+    }
+
     /** Genesis state-snapshot for `forkId`, encoded (`Type.StateSnapshot`), or null. */
     public getGenesisSnapshotStruct(
         forkId: ForkId
