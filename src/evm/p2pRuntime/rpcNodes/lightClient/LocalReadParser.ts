@@ -1,4 +1,9 @@
-import type { LightClient, LocalCall, LocalCallOutcome } from "./LightClient";
+import type {
+    LightClient,
+    LocalCall,
+    LocalCallOutcome,
+    ProvenAnswer
+} from "./LightClient";
 import { NotLocalError } from "./LightClientUnavailableError";
 import { paramsOf } from "../RpcNodeProvider";
 import {
@@ -13,8 +18,10 @@ export type LocalAnswer =
     | { result: unknown }
     | { error: JsonRpcError["error"] };
 
-/** A request the light client can answer, ready to run. */
-export type LocalRead = (lightClient: LightClient) => Promise<LocalAnswer>;
+/** A request the light client can answer, ready to run; it answers with the block that proved it. */
+export type LocalRead = (
+    lightClient: LightClient
+) => Promise<ProvenAnswer<LocalAnswer>>;
 
 /** JSON-RPC error code nodes use for a reverted call. */
 export const REVERT_ERROR_CODE = 3;
@@ -39,11 +46,16 @@ const SUPPORTED_CALL_FIELDS: ReadonlySet<string> = new Set([
 ]);
 
 /**
- * Whether `tag` names the latest block; an absent tag means latest. A pending
+ * The block `tag` asks for, or undefined when the nodes must answer it. An
+ * absent tag means latest; a hex quantity names a block by its number, which
+ * the light client answers only when it is the block it proves at. A pending
  * read includes the node's transaction pool, which the light client lacks.
  */
-function isLatestTag(tag: unknown): boolean {
-    return tag === undefined || tag === "latest";
+function blockOfTag(tag: unknown): { number?: number } | undefined {
+    if (tag === undefined || tag === "latest") return {};
+    if (!isQuantity(tag)) return undefined;
+    const number = Number(tag);
+    return Number.isSafeInteger(number) ? { number } : undefined;
 }
 
 function isAddress(value: unknown): value is string {
@@ -60,7 +72,7 @@ function isQuantity(value: unknown): value is string {
 /** The call `eth_call`'s `params` ask for, or undefined when the nodes must run it. */
 export function parseCall(params: unknown[]): LocalCall | undefined {
     const [tx, tag] = params;
-    if (params.length > 2 || !isLatestTag(tag)) return undefined;
+    if (params.length > 2 || !blockOfTag(tag)) return undefined;
     if (typeof tx !== "object" || tx === null) return undefined;
     const fields = tx as Record<string, unknown>;
     if (!Object.keys(fields).every((name) => SUPPORTED_CALL_FIELDS.has(name)))
@@ -118,18 +130,52 @@ export const LOCAL_READ_METHODS: ReadonlySet<string> = new Set([
 /** The account reads of `[address, tag]`, by method, once their params are checked. */
 const ACCOUNT_READS: Record<
     "eth_getBalance" | "eth_getCode" | "eth_getTransactionCount",
-    (address: string) => LocalRead
+    (address: string, blockNumber: number | undefined) => LocalRead
 > = {
-    eth_getBalance: (address) => async (lightClient) => ({
-        result: toQuantity(await lightClient.getBalance(address))
-    }),
-    eth_getCode: (address) => async (lightClient) => ({
-        result: await lightClient.getCode(address)
-    }),
-    eth_getTransactionCount: (address) => async (lightClient) => ({
-        result: toQuantity(await lightClient.getTransactionCount(address))
-    })
+    eth_getBalance: (address, blockNumber) => async (lightClient) => {
+        const { value, block } = await lightClient.getBalance(
+            address,
+            blockNumber
+        );
+        return { value: { result: toQuantity(value) }, block };
+    },
+    eth_getCode: (address, blockNumber) => async (lightClient) => {
+        const { value, block } = await lightClient.getCode(
+            address,
+            blockNumber
+        );
+        return { value: { result: value }, block };
+    },
+    eth_getTransactionCount: (address, blockNumber) => async (lightClient) => {
+        const { value, block } = await lightClient.getTransactionCount(
+            address,
+            blockNumber
+        );
+        return { value: { result: toQuantity(value) }, block };
+    }
 };
+
+/** Where each local read method takes its block tag. */
+const BLOCK_TAG_INDEX: Record<string, number> = {
+    eth_call: 1,
+    eth_getStorageAt: 2,
+    eth_getBalance: 1,
+    eth_getCode: 1,
+    eth_getTransactionCount: 1
+};
+
+/**
+ * The params of `request`, a local read, asking for the block with the
+ * Ethereum hash `blockHash` instead of the latest one (EIP-1898).
+ */
+export function paramsAtBlock(
+    request: JsonRpcPayload,
+    blockHash: string
+): unknown[] {
+    const params = [...paramsOf(request)];
+    params[BLOCK_TAG_INDEX[request.method]] = { blockHash };
+    return params;
+}
 
 /** The local read for `request`, or undefined when the nodes must answer it. */
 export function parseLocalRead(request: JsonRpcPayload): LocalRead | undefined {
@@ -139,30 +185,40 @@ export function parseLocalRead(request: JsonRpcPayload): LocalRead | undefined {
         case "eth_call": {
             const call = parseCall(params);
             if (!call) return undefined;
-            return async (lightClient) =>
-                callAnswer(await lightClient.call(call));
+            const { number } = blockOfTag(params[1])!;
+            return async (lightClient) => {
+                const { value, block } = await lightClient.call(call, number);
+                return { value: callAnswer(value), block };
+            };
         }
         case "eth_getStorageAt": {
             const [address, slot, tag] = params;
+            const at = blockOfTag(tag);
             if (
                 params.length > 3 ||
                 !isAddress(address) ||
                 typeof slot !== "string" ||
                 !/^0x[0-9a-fA-F]{1,64}$/.test(slot) ||
-                !isLatestTag(tag)
+                !at
             )
                 return undefined;
-            return async (lightClient) => ({
-                result: await lightClient.getStorageAt(address, slot)
-            });
+            return async (lightClient) => {
+                const { value, block } = await lightClient.getStorageAt(
+                    address,
+                    slot,
+                    at.number
+                );
+                return { value: { result: value }, block };
+            };
         }
         case "eth_getBalance":
         case "eth_getCode":
         case "eth_getTransactionCount": {
             const [address, tag] = params;
-            if (params.length > 2 || !isAddress(address) || !isLatestTag(tag))
+            const at = blockOfTag(tag);
+            if (params.length > 2 || !isAddress(address) || !at)
                 return undefined;
-            return ACCOUNT_READS[request.method](address);
+            return ACCOUNT_READS[request.method](address, at.number);
         }
         default:
             return undefined;

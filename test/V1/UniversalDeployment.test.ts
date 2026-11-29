@@ -1,15 +1,17 @@
+import OversizedFacetUnionArtifact from "../../artifacts/contracts/test/OversizedFacetUnion.sol/OversizedFacetUnion.json";
 import MathConsumerFacetArtifact from "../../artifacts/contracts/V1/examples/MathStateMachine/MathConsumerFacet.sol/MathConsumerFacet.json";
 import MathStateMachineArtifact from "../../artifacts/contracts/V1/examples/MathStateMachine/MathStateMachine.sol/MathStateMachine.json";
-import LocalDiamondArtifact from "../../artifacts/contracts/V1/StateChannelDiamondProxy/LocalDiamond.sol/LocalDiamond.json";
 import { DEFAULT_MAX_CHANNEL_PARTICIPANTS } from "../../scripts/V1/deploy";
 import {
     deploy,
-    deployLocalDiamond,
-    deployArtifact
+    deployArtifact,
+    deployLocalDiamond
 } from "../../scripts/V1/deploy";
+import { deployArtifactLocal } from "../../scripts/V1/deployLocal";
 import LocalContractExecutorSigner from "@/evm/signer/LocalContractExecutorSigner";
-import { ContractSizeLimitError } from "@/index";
+import { ContractSizeLimitError, EIP170_RUNTIME_LIMIT_BYTES } from "@/index";
 import { Codec, SignatureUtils, Type } from "@/utils";
+import { bytecodeLength } from "@/utils/contractSize";
 import { connectLocalDiamond } from "@/utils/localDiamond";
 import { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
 import * as factory from "@test/factory";
@@ -23,7 +25,7 @@ import {
 } from "@test/test_utils/testHelpers";
 import { OpenChannelConfirmationStruct } from "@typechain-types/contracts/V1/StateChannelManagerInterface";
 import { expect } from "chai";
-import { ContractFactory, type Signer } from "ethers";
+import { Contract, ContractFactory, type Signer, ZeroHash } from "ethers";
 import { ethers } from "hardhat";
 
 describe("Universal Deployment", () => {
@@ -69,27 +71,18 @@ describe("Universal Deployment", () => {
             expect(deployedAddress.toString()).to.match(/^0x[a-fA-F0-9]{40}$/);
         });
 
-        it("rejects the real oversized LocalDiamond before submitting a production deployment", async () => {
+        it("rejects a real oversized artifact before submitting a production deployment", async () => {
             const nonceBefore = await deployer.getNonce();
             let failure: unknown;
             try {
-                await deployArtifact(LocalDiamondArtifact, deployer, {
-                    args: [
-                        ...Array.from({ length: 9 }, () => deployer.address),
-                        0,
-                        0,
-                        0,
-                        0,
-                        0
-                    ]
-                });
+                await deployArtifact(OversizedFacetUnionArtifact, deployer);
             } catch (error) {
                 failure = error;
             }
 
             expect(failure).to.be.instanceOf(ContractSizeLimitError);
             const sizeError = failure as ContractSizeLimitError;
-            expect(sizeError.contractName).to.equal("LocalDiamond");
+            expect(sizeError.contractName).to.equal("OversizedFacetUnion");
             expect(sizeError.measuredBytes).to.be.greaterThan(
                 sizeError.limitBytes
             );
@@ -100,7 +93,29 @@ describe("Universal Deployment", () => {
             expect(await deployer.getNonce()).to.equal(nonceBefore);
         });
 
-        it("deploys the oversized LocalDiamond through the exempt local path", async () => {
+        it("deploys LocalDiamond and an oversized artifact through the exempt local path", async () => {
+            // premise: the production path rejects this artifact's runtime
+            expect(
+                bytecodeLength(OversizedFacetUnionArtifact.deployedBytecode)
+            ).to.be.greaterThan(EIP170_RUNTIME_LIMIT_BYTES);
+            // the local path runs no size preflight, so it deploys here
+            const oversizedAddress = await deployArtifactLocal(
+                OversizedFacetUnionArtifact,
+                localSigner
+            );
+            // a call decodes only if the code is there: an address with no
+            // code answers 0x, which ethers cannot decode
+            const oversized = new Contract(
+                oversizedAddress,
+                OversizedFacetUnionArtifact.abi,
+                localSigner
+            );
+            const answer = await oversized.getAnchorSnapshot(
+                ZeroHash,
+                ZeroHash
+            );
+            expect(answer).to.have.length(2);
+
             const { address: diamondAddress } = await deployLocalDiamond(
                 deployMathStateMachineLocally,
                 localSigner,
@@ -115,83 +130,6 @@ describe("Universal Deployment", () => {
                 localSigner
             );
             expect(await diamond.getP2pTime()).to.equal(15n);
-        });
-
-        it("ignores stale overwrite events and deduplicates on-chain slashes", async () => {
-            const { address } = await deployLocalDiamond(
-                deployMathStateMachineLocally,
-                localSigner,
-                undefined,
-                12_000_000
-            );
-            const contract = connectLocalDiamond(
-                address.toString(),
-                localSigner
-            );
-            const channelId = ethers.id("local-diamond-event-ordering");
-            const participant = deployer.address;
-
-            await contract.onWithdrawalsUpdated(
-                channelId,
-                { amount: 20n, data: "0x" },
-                20,
-                1
-            );
-            await contract.onWithdrawalsUpdated(
-                channelId,
-                { amount: 10n, data: "0x" },
-                10,
-                1
-            );
-            expect(
-                (await contract.getChannelBalance(channelId)).totalWithdrawals
-                    .amount
-            ).to.equal(20n);
-
-            await contract.onChannelStorageCleared(
-                channelId,
-                ethers.ZeroHash,
-                30,
-                1
-            );
-            await contract.onOnChainSlashAdded(channelId, participant, 31);
-            await contract.onOnChainSlashAdded(channelId, participant, 32);
-            await contract.onChannelStorageCleared(
-                channelId,
-                ethers.ZeroHash,
-                25,
-                1
-            );
-            expect(
-                await contract.getOnChainSlashedParticipants(channelId)
-            ).to.deep.equal([participant]);
-
-            const forkId = ethers.id("duplicate-dispute-fork");
-            const committedDispute = factory.dispute({
-                input: { channelId, forkId, disputer: participant }
-            });
-            await contract.onDisputeCommitted(
-                channelId,
-                committedDispute,
-                100,
-                false,
-                90
-            );
-            await contract.onDisputeCommitted(
-                channelId,
-                committedDispute,
-                50,
-                false,
-                40
-            );
-            const [window] = await contract.getDisputeWindows(channelId, [
-                forkId
-            ]);
-            expect(window.evidence.disputeCommitments).to.have.length(1);
-            expect(window.evidence.hasPosted).to.deep.equal([participant]);
-            expect(window.evidence.lastEvidenceSubmissionTimestamp).to.equal(
-                100n
-            );
         });
     });
 

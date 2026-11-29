@@ -13,6 +13,7 @@ import {
     NotLocalError
 } from "./LightClientUnavailableError";
 import type RpcNodeProvider from "../RpcNodeProvider";
+import type { ProvenAccount } from "./proof/AAccountProofVerifier";
 import type AProvenStateReader from "./proof/AProvenStateReader";
 import type {
     AccountStateRead,
@@ -43,11 +44,6 @@ function isCallAnswer(outcome: LocalCallOutcome): boolean {
     return outcome.kind !== "failure";
 }
 
-/** A storage, balance, nonce or code read is answered by any value. */
-function isAnswer(): boolean {
-    return true;
-}
-
 /** The state one subscription on a socket of `node` pushed, for the contract it follows. */
 type Subscription = {
     contract: ContractAddress;
@@ -61,6 +57,62 @@ type PushedBlock = { block: ProvenBlock; environment: BlockEnvironment };
 /** What a node proved for one read, kept so that each pass can fill it again. */
 type Fetched = { read: AccountStateRead; proven: ProvenAccountState };
 
+/** The hash the node knows a block by ({@link ProvenBlock.hash}). */
+type BlockHash = string;
+/** A lowercase 0x-prefixed account address. */
+type AccountAddress = string;
+/** An account's address and one of its storage slots, as `address:slot` in lowercase hex. */
+type SlotId = string;
+
+/**
+ * What the node proved, or is proving, at one block on request: every read
+ * at that block takes it from here, so that reads running at once ask for
+ * nothing twice. A proof that failed is not kept.
+ */
+type BlockProofs = {
+    /** The reads running at the block. */
+    readers: number;
+    environment?: Promise<BlockEnvironment>;
+    accounts: Map<AccountAddress, Promise<ProvenAccount>>;
+    /** Each account's code as hex. */
+    codes: Map<AccountAddress, Promise<string>>;
+    /** Each slot's 32-byte word as hex. */
+    slots: Map<SlotId, Promise<string>>;
+};
+
+function slotId(
+    address: AccountAddress,
+    slot: AccountStateRead["slots"][0]
+): SlotId {
+    return `${address}:${hexlify(slot)}`;
+}
+
+/** Keeps `proof` under `key` for the reads that follow; one that fails is dropped again. */
+function share<K, V>(
+    proofs: Map<K, Promise<V>>,
+    key: K,
+    proof: Promise<V>
+): void {
+    proofs.set(key, proof);
+    proof.catch(() => {
+        if (proofs.get(key) === proof) proofs.delete(key);
+    });
+}
+
+/** The proof kept under `key`, which the caller has just made sure of. */
+function shared<K, V>(proofs: Map<K, Promise<V>>, key: K): Promise<V> {
+    const proof = proofs.get(key);
+    if (!proof) throw new Error("A proof asked for is not kept");
+    return proof;
+}
+
+/** `value`, which the node's proof decides whenever it was asked. */
+function decided<T>(value: T | undefined): T {
+    if (value === undefined)
+        throw new Error("The proof left out what was asked of it");
+    return value;
+}
+
 /** An `eth_call` the light client can run: a call, not a creation. */
 export type LocalCall = {
     from?: string;
@@ -68,6 +120,9 @@ export type LocalCall = {
     data: string;
     value?: bigint;
 };
+
+/** A read's answer and the block whose state root proved it. */
+export type ProvenAnswer<T> = { value: T; block: ProvenBlock };
 
 /** How a call ended, as an RPC node would report it. */
 export type LocalCallOutcome =
@@ -98,8 +153,9 @@ export type LightClientOptions = {
     getChainId: () => Promise<bigint>;
     /**
      * The highest block the serving node has shown the chain access, in its
-     * new heads and the receipts and block numbers it answered: no read is
-     * made at an earlier block. Other nodes' blocks do not count.
+     * new heads, the logs it delivered and the receipts, blocks, logs and
+     * block numbers it answered: no read is made at an earlier block. Other
+     * nodes' blocks do not count.
      */
     blockFloor: () => number | undefined;
     /** The longest a read waits for the serving node to push the block at {@link blockFloor}. */
@@ -140,10 +196,28 @@ export class LightClient {
     private readonly subscriptions = new Map<SubscriptionKey, Subscription>();
     /** Reads waiting for a push of the block floor; each is called after every accepted push. */
     private readonly pushWaiters = new Set<() => void>();
-    /** Whether a wait for a push timed out and no push was accepted since: reads then do not wait. */
-    private isPushStalled = false;
+    /**
+     * The nodes a read waited for in vain, until one of their subscriptions
+     * pushes again: reads served by them do not wait.
+     */
+    private readonly stalledNodes = new Set<RpcNodeProvider>();
     /** The block the held state was proven at. */
     private block?: ProvenBlock;
+    /**
+     * What the node proved on request at each block a read runs at, and at
+     * the block the state is held at.
+     */
+    private readonly blockProofs = new Map<BlockHash, BlockProofs>();
+    /**
+     * The best-block lookup sent and not answered yet, with the node it went
+     * to and the block floor it was sent under: a read made meanwhile on that
+     * node under that floor takes its answer instead of asking again.
+     */
+    private headLookup?: {
+        node: RpcNodeProvider | undefined;
+        floor: number | undefined;
+        head: Promise<ProvenBlock>;
+    };
     private evm?: Promise<EVM>;
 
     constructor(options: LightClientOptions) {
@@ -203,7 +277,7 @@ export class LightClient {
                 heldNodes: accepted.heldNodes
             });
             if (timings.length > MAX_PUSHED_BLOCK_TIMINGS) timings.shift();
-            this.isPushStalled = false;
+            this.stalledNodes.delete(subscription.node);
             for (const waiter of [...this.pushWaiters]) waiter();
             return true;
         } catch (error) {
@@ -217,7 +291,10 @@ export class LightClient {
         }
     }
 
-    async call(request: LocalCall): Promise<LocalCallOutcome> {
+    async call(
+        request: LocalCall,
+        blockNumber?: number
+    ): Promise<ProvenAnswer<LocalCallOutcome>> {
         // the chain keeps its existential deposit back from the balance it
         // reports for an account the value makes; the local EVM does not
         if (request.value)
@@ -225,65 +302,94 @@ export class LightClient {
                 "A call that carries value runs on the node"
             );
         const evm = await this.getEvm();
-        return await this.run(true, isCallAnswer, async (environment) => {
-            try {
-                const result = await evm.runCall({
-                    caller: request.from
-                        ? Address.fromString(request.from)
-                        : undefined,
-                    to: Address.fromString(request.to),
-                    data: getBytes(request.data),
-                    value: request.value,
-                    gasLimit: environment.gasLimit,
-                    block: this.blockOf(environment)
-                });
-                const data = hexlify(result.execResult.returnValue);
-                const error = result.execResult.exceptionError;
-                if (!error) return { kind: "return", data };
-                if (error.error === "revert") return { kind: "revert", data };
-                return { kind: "failure", message: error.error };
-            } finally {
-                this.state.resetCallWrites();
-                evm.journal.cleanJournal();
-                evm.transientStorage.clear();
-            }
-        });
+        return await this.run(
+            true,
+            async (environment) => {
+                try {
+                    const result = await evm.runCall({
+                        caller: request.from
+                            ? Address.fromString(request.from)
+                            : undefined,
+                        to: Address.fromString(request.to),
+                        data: getBytes(request.data),
+                        value: request.value,
+                        gasLimit: environment.gasLimit,
+                        block: this.blockOf(environment)
+                    });
+                    const data = hexlify(result.execResult.returnValue);
+                    const error = result.execResult.exceptionError;
+                    if (!error) return { kind: "return", data };
+                    if (error.error === "revert")
+                        return { kind: "revert", data };
+                    return { kind: "failure", message: error.error };
+                } finally {
+                    this.state.resetCallWrites();
+                    evm.journal.cleanJournal();
+                    evm.transientStorage.clear();
+                }
+            },
+            isCallAnswer,
+            blockNumber
+        );
     }
 
     /** The 32-byte word of `slot`. */
-    async getStorageAt(address: string, slot: string): Promise<string> {
+    async getStorageAt(
+        address: string,
+        slot: string,
+        blockNumber?: number
+    ): Promise<ProvenAnswer<string>> {
         const key = getBytes(zeroPadValue(toBeHex(BigInt(slot)), 32));
-        return await this.run(false, isAnswer, async () =>
-            hexlify(
-                await this.state.getContractStorage(
-                    Address.fromString(address),
-                    key
-                )
-            )
-        );
-    }
-
-    async getBalance(address: string): Promise<bigint> {
         return await this.run(
             false,
-            isAnswer,
             async () =>
-                this.state.readAccountOf(Address.fromString(address)).balance
+                hexlify(
+                    await this.state.getContractStorage(
+                        Address.fromString(address),
+                        key
+                    )
+                ),
+            undefined,
+            blockNumber
         );
     }
 
-    async getTransactionCount(address: string): Promise<bigint> {
+    async getBalance(
+        address: string,
+        blockNumber?: number
+    ): Promise<ProvenAnswer<bigint>> {
         return await this.run(
             false,
-            isAnswer,
             async () =>
-                this.state.readAccountOf(Address.fromString(address)).nonce
+                this.state.readAccountOf(Address.fromString(address)).balance,
+            undefined,
+            blockNumber
         );
     }
 
-    async getCode(address: string): Promise<string> {
-        return await this.run(false, isAnswer, async () =>
-            hexlify(this.state.readCodeOf(Address.fromString(address)))
+    async getTransactionCount(
+        address: string,
+        blockNumber?: number
+    ): Promise<ProvenAnswer<bigint>> {
+        return await this.run(
+            false,
+            async () =>
+                this.state.readAccountOf(Address.fromString(address)).nonce,
+            undefined,
+            blockNumber
+        );
+    }
+
+    async getCode(
+        address: string,
+        blockNumber?: number
+    ): Promise<ProvenAnswer<string>> {
+        return await this.run(
+            false,
+            async () =>
+                hexlify(this.state.readCodeOf(Address.fromString(address))),
+            undefined,
+            blockNumber
         );
     }
 
@@ -292,20 +398,62 @@ export class LightClient {
      * environment when `needsEnvironment`. State a pass finds missing is
      * taken from the partitions pushed at that block, or proven by the node
      * at that block, and the read runs again from the start, so one read sees
-     * one block.
+     * one block. `isAnswer` says whether the value answers the read; one that
+     * does not, a call that failed locally, is not counted as answered.
+     * A read of the block numbered `blockNumber` is answered only when that
+     * is the block it would read at; any other is left to the node.
      */
     private async run<T>(
         needsEnvironment: boolean,
-        isAnswer: (value: T) => boolean,
-        read: (environment: BlockEnvironment) => Promise<T>
-    ): Promise<T> {
+        read: (environment: BlockEnvironment) => Promise<T>,
+        isAnswer: (value: T) => boolean = () => true,
+        blockNumber?: number
+    ): Promise<ProvenAnswer<T>> {
         const pushed = await this.pushedBlockAtFloor();
+        const block = pushed?.block ?? (await this.headAtFloor());
+        if (blockNumber !== undefined && block.number !== blockNumber)
+            throw new NotLocalError(
+                `The read asks for block ${blockNumber}, not the proven block ${block.number}`
+            );
+        const proofs = this.proofsAt(block);
+        proofs.readers++;
+        try {
+            return await this.runAt(
+                block,
+                proofs,
+                pushed,
+                needsEnvironment,
+                read,
+                isAnswer
+            );
+        } finally {
+            proofs.readers--;
+            this.dropUnusedProofs();
+        }
+    }
+
+    /** {@link run} at `block`, which `pushed` is of when a subscription pushed it. */
+    private async runAt<T>(
+        block: ProvenBlock,
+        proofs: BlockProofs,
+        pushed: PushedBlock | undefined,
+        needsEnvironment: boolean,
+        read: (environment: BlockEnvironment) => Promise<T>,
+        isAnswer: (value: T) => boolean
+    ): Promise<ProvenAnswer<T>> {
         let askedNode = pushed === undefined;
-        const block = pushed?.block ?? (await this.options.reader.head());
         let environment = pushed?.environment;
         if (needsEnvironment && !environment) {
             askedNode = true;
-            environment = await this.options.reader.environment(block);
+            if (!proofs.environment) {
+                const proof = this.options.reader.environment(block);
+                proofs.environment = proof;
+                proof.catch(() => {
+                    if (proofs.environment === proof)
+                        proofs.environment = undefined;
+                });
+            }
+            environment = await proofs.environment;
         }
         const fetched: Fetched[] = [];
         for (let pass = 0; pass < MAX_DISCOVERY_PASSES; pass++) {
@@ -313,6 +461,8 @@ export class LightClient {
             await this.lock.lock();
             try {
                 this.moveTo(block, fetched);
+                // a pass counts only the state it reads itself
+                this.state.takeUsedNodeProof();
                 let outcome: { value: T } | { error: unknown };
                 try {
                     // a read that needs no environment never reads it
@@ -324,10 +474,12 @@ export class LightClient {
                 if (misses.length === 0) {
                     if ("error" in outcome) throw outcome.error;
                     if (isAnswer(outcome.value)) {
-                        if (askedNode) this.options.counters.withFallbackRead++;
+                        // state a node proved for an earlier read at this block counts too
+                        if (askedNode || this.state.takeUsedNodeProof())
+                            this.options.counters.withFallbackRead++;
                         else this.options.counters.fromPushedState++;
                     }
-                    return outcome.value;
+                    return { value: outcome.value, block };
                 }
                 // the pass ran on placeholders: its outcome is discarded
                 undecided = this.fillFromPartitions(block, misses);
@@ -336,7 +488,7 @@ export class LightClient {
             }
             if (undecided.length === 0) continue;
             askedNode = true;
-            const proven = await this.options.reader.read(block, undecided);
+            const proven = await this.prove(block, proofs, undecided);
             undecided.forEach((missing, index) =>
                 fetched.push({ read: missing, proven: proven[index] })
             );
@@ -346,12 +498,103 @@ export class LightClient {
         );
     }
 
+    /** The proofs kept for `block`, started when it has none. */
+    private proofsAt(block: ProvenBlock): BlockProofs {
+        let proofs = this.blockProofs.get(block.hash);
+        if (!proofs) {
+            proofs = {
+                readers: 0,
+                accounts: new Map(),
+                codes: new Map(),
+                slots: new Map()
+            };
+            this.blockProofs.set(block.hash, proofs);
+        }
+        return proofs;
+    }
+
+    /** Forgets the proofs of every block no read runs at and the state is not held at. */
+    private dropUnusedProofs(): void {
+        for (const [hash, proofs] of this.blockProofs)
+            if (proofs.readers === 0 && hash !== this.block?.hash)
+                this.blockProofs.delete(hash);
+    }
+
+    /**
+     * What `reads` ask, proven at `block`: the node is asked only for what
+     * no read at that block has asked it yet, in one request, and the rest
+     * is taken from the proofs those reads got or still wait for.
+     */
+    private async prove(
+        block: ProvenBlock,
+        proofs: BlockProofs,
+        reads: AccountStateRead[]
+    ): Promise<ProvenAccountState[]> {
+        const unasked: AccountStateRead[] = [];
+        for (const { address, slots, account, code } of reads) {
+            const held = address.toLowerCase();
+            const missing = {
+                address,
+                slots: slots.filter(
+                    (slot) => !proofs.slots.has(slotId(held, slot))
+                ),
+                account: account && !proofs.accounts.has(held),
+                code: code && !proofs.codes.has(held)
+            };
+            if (missing.slots.length > 0 || missing.account || missing.code)
+                unasked.push(missing);
+        }
+        if (unasked.length > 0) {
+            const request = this.options.reader.read(block, unasked);
+            unasked.forEach(({ address, slots, account, code }, index) => {
+                const held = address.toLowerCase();
+                const answer = request.then((proven) => proven[index]);
+                slots.forEach((slot, slotIndex) =>
+                    share(
+                        proofs.slots,
+                        slotId(held, slot),
+                        answer.then(({ storage }) => storage[slotIndex])
+                    )
+                );
+                if (account)
+                    share(
+                        proofs.accounts,
+                        held,
+                        answer.then((proven) => decided(proven.account))
+                    );
+                if (code)
+                    share(
+                        proofs.codes,
+                        held,
+                        answer.then((proven) => decided(proven.code))
+                    );
+            });
+        }
+        return await Promise.all(
+            reads.map(async ({ address, slots, account, code }) => {
+                const held = address.toLowerCase();
+                return {
+                    address,
+                    storage: await Promise.all(
+                        slots.map((slot) =>
+                            shared(proofs.slots, slotId(held, slot))
+                        )
+                    ),
+                    ...(account && {
+                        account: await shared(proofs.accounts, held)
+                    }),
+                    ...(code && { code: await shared(proofs.codes, held) })
+                };
+            })
+        );
+    }
+
     /**
      * The newest block the serving node pushed, once it is not below the
      * block floor: a push that has not reached the floor yet is waited for,
      * at most {@link LightClientOptions.pushWaitMs}, and not again until a
-     * push is accepted. Undefined when none reaches it, and the read is then
-     * made at the node's best block.
+     * subscription on that node pushes again. Undefined when none reaches it,
+     * and the read is then made at the node's best block.
      */
     private async pushedBlockAtFloor(): Promise<PushedBlock | undefined> {
         const floor = this.options.blockFloor();
@@ -360,8 +603,9 @@ export class LightClient {
             (floor === undefined || pushed.block.number >= floor);
         const pushed = this.newestPushedBlock();
         if (pushed === undefined || isAtFloor(pushed)) return pushed;
-        // the pushes stopped: waiting again only delays the read
-        if (this.isPushStalled) return undefined;
+        const serving = this.options.servingNode();
+        // the serving node's pushes stopped: waiting again only delays the read
+        if (serving && this.stalledNodes.has(serving)) return undefined;
         return await new Promise<PushedBlock | undefined>((resolve) => {
             const finish = (value: PushedBlock | undefined) => {
                 clearTimeout(timer);
@@ -373,11 +617,46 @@ export class LightClient {
                 if (isAtFloor(newest)) finish(newest);
             };
             const timer = setTimeout(() => {
-                this.isPushStalled = true;
+                if (serving) this.stalledNodes.add(serving);
                 finish(undefined);
             }, this.options.pushWaitMs);
             this.pushWaiters.add(check);
         });
+    }
+
+    /**
+     * The serving node's best block, which the read is made at when no push
+     * reaches the block floor. One below the floor would answer from an
+     * older block than the node has shown, so the read is left to the node.
+     */
+    private async headAtFloor(): Promise<ProvenBlock> {
+        const head = await this.bestBlock();
+        const floor = this.options.blockFloor();
+        if (floor !== undefined && head.number < floor)
+            throw new LightClientUnavailableError(
+                `The endpoint's best block ${head.number} is below the block floor ${floor}`
+            );
+        return head;
+    }
+
+    /**
+     * The serving node's best block: reads made while a lookup on that node
+     * is unanswered share it, unless the block floor rose since it was sent,
+     * since the node may then have shown a block its answer predates.
+     */
+    private bestBlock(): Promise<ProvenBlock> {
+        const node = this.options.servingNode();
+        const floor = this.options.blockFloor();
+        const pending = this.headLookup;
+        if (pending && pending.node === node && pending.floor === floor)
+            return pending.head;
+        const lookup = { node, floor, head: this.options.reader.head() };
+        this.headLookup = lookup;
+        const answered = () => {
+            if (this.headLookup === lookup) this.headLookup = undefined;
+        };
+        lookup.head.then(answered, answered);
+        return lookup.head;
     }
 
     /** The newest block a subscription on the serving node pushed and the light client holds, with its environment. */
@@ -404,11 +683,13 @@ export class LightClient {
         if (block.hash !== this.block?.hash) {
             this.state.forgetProvenState();
             this.block = block;
+            this.dropUnusedProofs();
         }
         if (fetched.length > 0)
             this.state.fill(
                 fetched.map(({ read }) => read),
-                fetched.map(({ proven }) => proven)
+                fetched.map(({ proven }) => proven),
+                true
             );
     }
 
@@ -424,7 +705,8 @@ export class LightClient {
             const decision = partition.decide(undecided);
             this.state.fill(
                 decision.decided.map(({ read }) => read),
-                decision.decided.map(({ proven }) => proven)
+                decision.decided.map(({ proven }) => proven),
+                false
             );
             undecided = decision.undecided;
         }

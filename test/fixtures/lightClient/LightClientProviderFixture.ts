@@ -10,6 +10,7 @@ import type { LogEntry } from "@/utils/logging/Logger";
 import type { RpcNodeProxy } from "@test/fixtures/node/RpcNodeProxy";
 import { recordingLogger } from "@test/fixtures/node/RpcNodesFixture";
 import { waitFor } from "@test/utils/waitFor";
+import type { Interface } from "ethers";
 import { ethers } from "hardhat";
 
 /**
@@ -49,10 +50,17 @@ export class LightClientProviderFixture {
      * node (one when unset), each behind a proxy of its own. With
      * `withoutEndpoints`, the first proxy answers `rpc_methods` with the
      * node's list less the light client methods, as a node without them
-     * would.
+     * would; with `withoutWatch`, less only the watch of keys, as a node
+     * from before it would.
      */
     static async start(
-        options: { withoutEndpoints?: boolean; endpoints?: number } = {}
+        options: {
+            withoutEndpoints?: boolean;
+            withoutWatch?: boolean;
+            endpoints?: number;
+            /** Ask the node every read the light client answers too, and count how they match. */
+            comparesReads?: boolean;
+        } = {}
     ): Promise<LightClientProviderFixture> {
         const node = await LightClientNodeFixture.start();
         try {
@@ -61,14 +69,16 @@ export class LightClientProviderFixture {
             for (let index = 0; index < (options.endpoints ?? 1); index++)
                 proxies.push(await node.proxyToNode());
             const [proxy] = proxies;
-            if (options.withoutEndpoints) {
+            if (options.withoutEndpoints || options.withoutWatch) {
                 const { methods } = (await node.provider.send(
                     "rpc_methods",
                     []
                 )) as { methods: string[] };
                 proxy.answerRequests("rpc_methods", {
-                    methods: methods.filter(
-                        (method) => !method.startsWith("lightClient_")
+                    methods: methods.filter((method) =>
+                        options.withoutEndpoints
+                            ? !method.startsWith("lightClient_")
+                            : method !== LIGHT_CLIENT_METHODS.watch
                     )
                 });
             }
@@ -76,7 +86,8 @@ export class LightClientProviderFixture {
             const provider = await createRpcNodesProvider(
                 {
                     PROVIDER_URL: proxy.url,
-                    PROVIDER_URLS: proxies.map(({ url }) => url)
+                    PROVIDER_URLS: proxies.map(({ url }) => url),
+                    LIGHT_CLIENT_COMPARE_READS: options.comparesReads ?? false
                 },
                 logger
             );
@@ -105,6 +116,21 @@ export class LightClientProviderFixture {
     async deployNumberStorage(): Promise<string> {
         const factory = await ethers.getContractFactory("SimpleNumberStorage");
         return this.node.deploy(factory.bytecode);
+    }
+
+    /** The error of `revertWithMessage("not today")` on the number storage at `address`, read through the provider. */
+    async revertOf(address: string, abi: Interface): Promise<unknown> {
+        return await this.provider
+            .call({
+                to: address,
+                data: abi.encodeFunctionData("revertWithMessage", ["not today"])
+            })
+            .then(
+                () => {
+                    throw new Error("The call was expected to revert");
+                },
+                (error: unknown) => error
+            );
     }
 
     /** The messages the provider logged at info level, in order. */
@@ -139,6 +165,17 @@ export class LightClientProviderFixture {
     follow(contract: string, channelId: string): Promise<number> {
         const pushed = this.nextPushedBlock();
         this.provider.followChannel(contract, channelId);
+        return pushed;
+    }
+
+    /**
+     * Has the provider follow `contract` for itself, the subscription that
+     * takes watched keys, and resolves with the number of the first block
+     * pushed after it: the subscription has then had its first message.
+     */
+    followContract(contract: string): Promise<number> {
+        const pushed = this.nextPushedBlock();
+        this.provider.followContract(contract);
         return pushed;
     }
 

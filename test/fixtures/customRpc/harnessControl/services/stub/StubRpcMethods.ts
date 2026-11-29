@@ -117,6 +117,20 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return true;
     }
 
+    public observeParticipantTimeoutWarnings(): boolean {
+        this.service.observeParticipantTimeoutWarnings();
+        return true;
+    }
+
+    public getParticipantTimeoutWarnings() {
+        return this.service.getParticipantTimeoutWarnings();
+    }
+
+    public restoreParticipantTimeoutWarnings(): boolean {
+        this.service.restoreParticipantTimeoutWarnings();
+        return true;
+    }
+
     public observeDisputeParticipation(): boolean {
         this.service.observeDisputeParticipation();
         return true;
@@ -1738,22 +1752,18 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return this.service.getMembershipEndChecks();
     }
 
-    /** Hold a sync's chain-window step before its fetch or after its persist. */
-    public holdSyncWindowPersistence(
-        at: "beforeFetch" | "afterPersist"
-    ): boolean {
-        if (at !== "beforeFetch" && at !== "afterPersist")
-            throw new Error("Invalid sync window hold point");
-        this.service.holdSyncWindowPersistence(at);
+    /** Hold a sync's chain-window fetch, after its finality read. */
+    public holdSyncWindowFetch(): boolean {
+        this.service.holdSyncWindowFetch();
         return true;
     }
 
-    public getSyncWindowPersistenceEntered(): number {
-        return this.service.getSyncWindowPersistenceEntered();
+    public getSyncWindowFetchEntered(): number {
+        return this.service.getSyncWindowFetchEntered();
     }
 
-    public releaseSyncWindowPersistence(): boolean {
-        this.service.releaseSyncWindowPersistence();
+    public releaseSyncWindowFetch(): boolean {
+        this.service.releaseSyncWindowFetch();
         return true;
     }
 
@@ -2254,24 +2264,6 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
             sm.abort();
             if (repeat) sm.abort();
         }, 0);
-        return true;
-    }
-
-    /**
-     * Stop applying processed inbound messages to the local diamond -> its
-     * in-memory EVM falls behind the RPC node while storage stays whole.
-     */
-    public stubLocalDiamondInboundMessages(): boolean {
-        const localDiamond =
-            this.service.sm.diamondStateMachine.localDiamondContract;
-        if (!this.service.stubOriginals.has("localDiamondInboundMessages")) {
-            this.service.stubOriginals.set(
-                "localDiamondInboundMessages",
-                localDiamond.onInboundMessagesProcessed
-            );
-        }
-        localDiamond.onInboundMessagesProcessed = (async () =>
-            undefined) as unknown as typeof localDiamond.onInboundMessagesProcessed;
         return true;
     }
 
@@ -3439,6 +3431,26 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return true;
     }
 
+    /** Make onInboundMessagesProcessed throw for every dispatched inbound log. */
+    public stubFailInboundMessagesProcessedHandler(): boolean {
+        this.service.failInboundMessagesProcessedHandler();
+        return true;
+    }
+
+    /** Make onChainSlashed and onDisputeKilled throw for every dispatched slash or kill log. */
+    public stubFailSlashHandlers(): boolean {
+        this.service.failSlashHandlers();
+        return true;
+    }
+
+    public restoreSlashHandlers(): boolean {
+        return this.service.restoreSlashHandlers();
+    }
+
+    public restoreInboundMessagesProcessedHandler(): boolean {
+        return this.service.restoreInboundMessagesProcessedHandler();
+    }
+
     public restoreDisputeCommittedHandler(): boolean {
         return this.service.restoreDisputeCommittedHandler();
     }
@@ -3450,6 +3462,12 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
     /** Hold onDisputeCommitted until the next dispute log query answered. */
     public stubHoldDisputeCommittedHandlingUntilLogQuery(): boolean {
         this.service.holdDisputeCommittedHandlingUntilLogQuery();
+        return true;
+    }
+
+    /** The held dispute handlings fail instead of running the real handler. */
+    public failHeldDisputeCommittedHandling(): boolean {
+        this.service.failHeldDisputeCommittedHandling();
         return true;
     }
 
@@ -4079,7 +4097,9 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return this.service.startTimeoutConstruction(writer, height);
     }
 
-    public holdTimeoutBuild(seam: "chain" | "mirror" = "chain"): boolean {
+    public holdTimeoutBuild(
+        seam: "predecessor" | "slot" = "predecessor"
+    ): boolean {
         this.service.holdTimeoutBuild(seam);
         return true;
     }
@@ -4113,8 +4133,48 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return this.service.getChainReadObservation();
     }
 
+    public stubProvenChainReads(): boolean {
+        this.service.stubProvenChainReads();
+        return true;
+    }
+
+    public restoreProvenChainReads(): boolean {
+        this.service.restoreProvenChainReads();
+        return true;
+    }
+
     public restoreChainReadFailures(): boolean {
         this.service.restoreChainReadFailures();
+        return true;
+    }
+
+    public stubNodeInternalErrorOnReductionCalls(): boolean {
+        this.service.stubNodeInternalErrorOnReductionCalls();
+        return true;
+    }
+
+    public stubRecordChainCallBlocks(
+        functionNames: ("getBlockCallDataCommitment" | "hasInvalidTimestamp")[]
+    ): boolean {
+        this.service.stubRecordChainCallBlocks(functionNames);
+        return true;
+    }
+
+    public getChainCallBlocks(): [string, unknown, number | null][] {
+        return this.service.getChainCallBlocks();
+    }
+
+    public restoreChainCallBlocks(): boolean {
+        this.service.restoreChainCallBlocks();
+        return true;
+    }
+
+    public getReductionCallObservation(): { failed: number } {
+        return this.service.getReductionCallObservation();
+    }
+
+    public restoreNodeInternalErrorOnReductionCalls(): boolean {
+        this.service.restoreNodeInternalErrorOnReductionCalls();
         return true;
     }
 
