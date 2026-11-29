@@ -547,9 +547,10 @@ describe("Unit: MembershipService", function () {
             )
         ).slice(-1);
         const stub = h.control(joiner).stub;
-        // three pinned reads fail; the fourth reaches the chain
+        // five pinned reads fail, growing the delay to its 8 s cap;
+        // the sixth reaches the chain
         await stub
-            .stubFailChainReads("getPendingParticipants", 3, {
+            .stubFailChainReads("getPendingParticipants", 5, {
                 pinnedOnly: true
             })
             .request();
@@ -575,7 +576,7 @@ describe("Unit: MembershipService", function () {
                 );
                 const checkJoin = Reflect.get(service, "checkJoin");
                 const check = () => Reflect.apply(checkJoin, service, []);
-                for (let i = 0; i < 3; i++) await check();
+                for (let i = 0; i < 5; i++) await check();
                 // the chain's own answer at the pin
                 await check();
                 return {
@@ -603,7 +604,7 @@ describe("Unit: MembershipService", function () {
         // the answer reset the backoff: the next failure waits 1 s again, not 8 s
         expect(
             await stub.getPendingReadRecheckDelays().request()
-        ).to.deep.equal([1000, 2000, 4000, 1000]);
+        ).to.deep.equal([1000, 2000, 4000, 8000, 8000, 1000]);
     });
 
     it("a fresh join submission resets the recheck delay that failed pinned reads grew", async () => {
