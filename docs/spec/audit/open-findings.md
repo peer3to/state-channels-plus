@@ -3005,13 +3005,18 @@ first block can sign two conflicting final points without intent. It is then in 
 final-history kill and is slashed. The fix is the restored-head hold of PR #596, which keeps a
 restarted node from signing before it restores its own head.
 
-**Status:** Open; low. Accepted until PR #596 (decided by Ljuba, 2026-11-29). Depends on PR #596;
-no change in this kill.
+**Status:** Open; medium until PR #596 lands. Accepted until PR #596, re-confirmed on the
+corrected evidence below (decided by Ljuba, 2026-11-29). Depends on PR #596; no change in this
+kill. Whether the kill should take S only from a threshold-final milestone is
+[`OQ-SPEC-KILL-SLASH-1-SKT6EY`](../specification/open-questions.md#oq-spec-kill-slash-1-skt6ey).
 
-**Evidence:** a kill's slash set needs a final side chain: every other member of the hop signed
-both histories, so one restarted signer alone cannot be put in S. `BlockDoubleSign` already reaches
-a restarted node that authors a conflicting block again, without this kill. A hold on signing after
-a restart needs the persisted head of PR #596; the restored-head hold carries its own tests.
+**Evidence:** the kill does not check that G, the first block of the dispute's last milestone, is
+threshold-final, and S counts only direct signatures on G. A dispute whose last milestone starts at
+a block the restarted node signed puts that node in S alone; the disputer and any signer of a later
+linked block are not slashed. A final side chain is not needed for the kill. `BlockDoubleSign`
+already reaches a restarted node that signs a second block at one height, without this kill. A hold
+on signing after a restart needs the persisted head of PR #596; the restored-head hold carries its
+own tests.
 
 <a id="find-dispute-12-v556w3"></a>
 

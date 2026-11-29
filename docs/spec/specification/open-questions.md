@@ -63,6 +63,7 @@ Existing `OQ-*` IDs are preserved; new questions use the layer-scoped namespace 
 | [`OQ-SPEC-PROOFSTORE-10-66ZDB2`](open-questions.md#oq-spec-proofstore-10-66zdb2)           | Snapshot updates that bound the stored proof                                                                                                                | Specification analysis                        | [storage/proof-store.md](./storage/proof-store.md), [disputes/fraud-proofs.md](./disputes/fraud-proofs.md)                                                                                                                 | Open                              |
 | [`OQ-SPEC-PROOFSTORE-11-9X8JFG`](open-questions.md#oq-spec-proofstore-11-9x8jfg)           | Missing-evidence policy with pruned storage                                                                                                                 | Specification analysis                        | [storage/proof-store.md](./storage/proof-store.md), [disputes/state-proofs.md](./disputes/state-proofs.md)                                                                                                                 | Resolved                          |
 | [`OQ-SPEC-PROOFSTORE-12-HVMC6K`](open-questions.md#oq-spec-proofstore-12-hvmc6k)           | Ordering of stored-proof writers and readers                                                                                                                | Specification analysis                        | [storage/proof-store.md](./storage/proof-store.md), [peer-communication/synchronization.md](./peer-communication/synchronization.md)                                                                                       | Resolved                          |
+| [`OQ-SPEC-KILL-SLASH-1-SKT6EY`](open-questions.md#oq-spec-kill-slash-1-skt6ey)             | Slash set of the final-history kills from a threshold-final milestone                                                                                       | Specification analysis                        | [disputes/fraud-proofs.md](./disputes/fraud-proofs.md)                                                                                                                                                                     | Open                              |
 
 ## Register assumptions and constraints
 
@@ -1036,3 +1037,27 @@ snapshot update are not awaited, so the record may lag executed history but neve
 ([`INV-PROOFSTORE-2-4K6815` (The record may lag history but never lead it)](storage/proof-store.md#inv-proofstore-2-4k6815)). Rejected: awaiting every writer at its trigger, which can wait on chain-event recovery
 while holding the state lock. Recorded as [`INV-PROOFSTORE-1-0N80S6` (The proof write and the state install are one step)](storage/proof-store.md#inv-proofstore-1-0n80s6) and [`INV-PROOFSTORE-2-4K6815` (The record may lag history but never lead it)](storage/proof-store.md#inv-proofstore-2-4k6815); tests [`INV-PROOFSTORE-1-0N80S6.T1.P1`](storage/proof-store.md#inv-proofstore-1-0n80s6.t1.p1),
 [`INV-PROOFSTORE-1-0N80S6.T1.P2`](storage/proof-store.md#inv-proofstore-1-0n80s6.t1.p2), [`INV-PROOFSTORE-1-0N80S6.T1.P3`](storage/proof-store.md#inv-proofstore-1-0n80s6.t1.p3) and [`INV-PROOFSTORE-2-4K6815.T1.P1`](storage/proof-store.md#inv-proofstore-2-4k6815.t1.p1).
+
+<a id="oq-spec-kill-slash-1-skt6ey"></a>
+
+## OQ-SPEC-KILL-SLASH-1-SKT6EY — Slash set of the final-history kills from a threshold-final milestone
+
+Open. Should the final-history kills (`DisputeFinalPointRegression`,
+`DisputeConflictsWithFinalState`) take the slash set S only from a dispute milestone that reaches
+its threshold, and from every signer that the milestone's run counts toward that point's finality,
+not only the direct signers of its first block? The current rule, decided 2026-11-25, takes S from
+the direct signatures on G, the first block of the dispute's last milestone (or on the conflicting
+block B), and needs no extra calldata ([fraud-proofs.md §3](disputes/fraud-proofs.md)). The kill
+does not check that G is threshold-final, so a dispute whose last milestone starts at a block one
+node signed can put that node in S alone, while the disputer and any signer of a later linked block
+are not slashed. Owner: [disputes/fraud-proofs.md](./disputes/fraud-proofs.md). Alternatives: (1)
+keep the direct-signature rule (current); (2) require only that G's milestone reaches its
+threshold, which does not stop the case where the other signers sign the next linked block instead
+of G; (3) require the threshold and take S from every signer the milestone's run counts toward G's
+finality. Option (3) costs one extra pass over the last run, and an estimated 100–250 B of runtime
+code in `StateProofFacet`. It changes the slash-set definition, so it is a decision for the design
+owner. Blocking effect: none for the kill itself; until a restarted node keeps its own head, a node
+that restarts without persistence can be slashed alone through such a dispute. Affected layers:
+implementation
+([StateProofFacet](../implementation/source/contracts/V1/StateChannelDiamondProxy/StateProofFacet.sol.md)),
+audit ([`FIND-DISPUTE-11-2VZK00`](../audit/open-findings.md#find-dispute-11-2vzk00)).
