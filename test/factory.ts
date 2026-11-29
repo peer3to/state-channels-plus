@@ -739,12 +739,36 @@ export function milestoneProof(
 /**
  * A stored proof of `forkId`: an anchor at `anchorHeight`, then `hopCount`
  * hops at the next heights. Each hop's block commits to its snapshot, and the
- * final state hashes to the final snapshot's state hash.
+ * final state hashes to the final snapshot's state hash. With `signers`, the
+ * first authors each hop block and the others co-sign it (as
+ * `coSignedBlock`); the proof then resolves once every hop is signed.
  */
 export function storedProof(
     forkId: ForkId,
     hopCount: number,
-    anchorHeight: number = 0
+    anchorHeight?: number
+): StoredProof;
+export function storedProof(
+    forkId: ForkId,
+    hopCount: number,
+    anchorHeight: number,
+    signers: ethers.Signer[]
+): Promise<StoredProof>;
+export function storedProof(
+    forkId: ForkId,
+    hopCount: number,
+    anchorHeight: number = 0,
+    signers?: ethers.Signer[]
+): StoredProof | Promise<StoredProof> {
+    if (!signers) return unsignedStoredProof(forkId, hopCount, anchorHeight);
+    return signedStoredProof(forkId, hopCount, anchorHeight, signers);
+}
+
+function unsignedStoredProof(
+    forkId: ForkId,
+    hopCount: number,
+    anchorHeight: number,
+    author?: Address
 ): StoredProof {
     const encodedFinalizedState = hexString(64);
     const finalStateHash = ethers.keccak256(encodedFinalizedState);
@@ -764,7 +788,11 @@ export function storedProof(
         const snapshot = snapshotAt(height, index === hopCount - 1);
         finalizedSnapshot = snapshot;
         const hopBlock = block({
-            header: transactionHeader({ forkId, transactionCnt: height }),
+            header: transactionHeader({
+                forkId,
+                transactionCnt: height,
+                ...(author ? { participant: author } : {})
+            }),
             stateSnapshotHash: snapshot.hash
         });
         return {
@@ -787,21 +815,56 @@ export function storedProof(
     };
 }
 
+async function signedStoredProof(
+    forkId: ForkId,
+    hopCount: number,
+    anchorHeight: number,
+    [author, ...coSigners]: ethers.Signer[]
+): Promise<StoredProof> {
+    const proof = unsignedStoredProof(
+        forkId,
+        hopCount,
+        anchorHeight,
+        (await author.getAddress()) as Address
+    );
+    for (const hop of proof.hops) {
+        const [confirmation] = hop.milestone.blockConfirmations;
+        const hopBlock = await Block.fromSignedBlock(
+            confirmation.signedBlock
+        ).signAsAuthor(author);
+        hopBlock.expandSignatures(
+            await Promise.all(coSigners.map((signer) => hopBlock.sign(signer)))
+        );
+        hop.milestone.blockConfirmations = [hopBlock.blockConfirmationStruct];
+    }
+    return proof;
+}
+
 /** The key the evidence store design fixes for sync evidence: `sync:<finalizedSnapshotHash>`. */
 export function syncEvidenceKey(evidence: ProofEvidence): string {
     return `sync:${StateSnapshot.from(evidence.proof.finalizedSnapshot).hash}`;
 }
 
 /**
- * Proof evidence of `forkId`: a stored proof (see `storedProof`) and a latest
- * snapshot one height above its final point, with the state there (hashing to
- * the latest snapshot's state hash).
+ * Proof evidence of `forkId`: a stored proof (see `storedProof`, signed by
+ * `signers` when given) and a latest snapshot one height above its final
+ * point, with the state there (hashing to the latest snapshot's state hash).
  */
-export function proofEvidence(forkId: ForkId, hopCount: number): ProofEvidence {
+export function proofEvidence(forkId: ForkId, hopCount: number): ProofEvidence;
+export function proofEvidence(
+    forkId: ForkId,
+    hopCount: number,
+    signers: ethers.Signer[]
+): Promise<ProofEvidence>;
+export function proofEvidence(
+    forkId: ForkId,
+    hopCount: number,
+    signers?: ethers.Signer[]
+): ProofEvidence | Promise<ProofEvidence> {
     const encodedLatestState = hexString(64);
-    return {
+    const withProof = (proof: StoredProof): ProofEvidence => ({
         forkId,
-        proof: storedProof(forkId, hopCount),
+        proof,
         latestSnapshot: stateSnapshot({
             forkId,
             blockHeight: hopCount + 1,
@@ -810,5 +873,7 @@ export function proofEvidence(forkId: ForkId, hopCount: number): ProofEvidence {
             }
         }).toStruct(),
         encodedLatestState
-    };
+    });
+    if (!signers) return withProof(storedProof(forkId, hopCount));
+    return storedProof(forkId, hopCount, 0, signers).then(withProof);
 }

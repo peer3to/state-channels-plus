@@ -163,14 +163,16 @@ describe("Unit: AgreementManager stored proof", function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(2, 0);
             const forkId = h.activeForkId!;
+            // each hop block authored by peer 0 and co-signed by peer 1
+            const signers = h.peers.map((peer) => peer.signer);
             // own final points at heights 1 and 2
-            const own = storedProof(forkId, 2);
+            const own = await storedProof(forkId, 2, 0, signers);
             // other snapshots at 1 and 2 than own's, and a hop at 3
-            const conflicting = proofEvidence(forkId, 3);
+            const conflicting = await proofEvidence(forkId, 3, signers);
             // own's hops at 1 and 2, then a hop at 4
-            const longer = storedProof(forkId, 4);
+            const longer = await storedProof(forkId, 4, 0, signers);
             const agreeing = {
-                ...proofEvidence(forkId, 4),
+                ...(await proofEvidence(forkId, 4, signers)),
                 proof: {
                     ...longer,
                     anchorSnapshot: own.anchorSnapshot,
