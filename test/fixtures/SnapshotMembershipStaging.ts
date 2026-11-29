@@ -1,3 +1,4 @@
+// @spec-test-coverage-ignore: shared fixture triggers production behavior; executable evidence belongs to its calling test declarations
 import { MathPeerTestHarness } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
