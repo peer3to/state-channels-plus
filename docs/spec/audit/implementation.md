@@ -917,8 +917,8 @@ The local-first revert behavior is unchanged: local errors propagate without a c
 The [local-mirror test plan](../specification/enforcement/local-mirror.md#req-mirror-4-h9c4ys.t1)
 now names separate fatal-revert permutations for the four audit predicates and dispute construction.
 Their existing declarations are mapped in the
-[audit-read report](../verification/tests/test/unit/DisputeValidationServiceLocalFirst.test.ts.md)
-and [construction report](../verification/tests/test/unit/DisputeManagerLocalFirst.test.ts.md).
+[audit-read report](../verification/tests/test/unit/DisputeValidationServiceChainReads.test.ts.md)
+and [construction report](../verification/tests/test/unit/DisputeManagerChainReads.test.ts.md).
 The [local binding report](../implementation/source/src/utils/localDiamond.ts.md) also removes
 obsolete revert-fallback claims and gives the helper's two revert tests explicit obligations.
 This repairs traceability, not the deferred sync-reduction gas finding; that finding remains open.

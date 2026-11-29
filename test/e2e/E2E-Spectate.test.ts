@@ -2029,8 +2029,11 @@ describe("E2E: Spectate Service", function () {
             try {
                 // the first pass stopped before the milestone walk; the
                 // repeated one reaches it and the chain read fails
-                await h.mirror.observe(staged.joiner.index, "verifyMilestones");
-                await h.mirror.failNextChainRead(
+                await h.chainReads.observe(
+                    staged.joiner.index,
+                    "verifyMilestones"
+                );
+                await h.chainReads.failNextChainRead(
                     staged.joiner.index,
                     "verifyMilestones",
                     "transport"

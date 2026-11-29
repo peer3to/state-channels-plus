@@ -567,7 +567,7 @@ describe("Unit: SpectateService", function () {
                 .query.getLatestBlockHeight(forkId)
                 .request();
             expect(latestHeight).to.not.equal(null);
-            const reads = await h.mirror.observe(
+            const reads = await h.chainReads.observe(
                 responder.index,
                 "getStateSnapshot"
             );
@@ -1863,7 +1863,7 @@ describe("Unit: SpectateService", function () {
                     maliciousPeerIndex: 2,
                     passFirst: true
                 });
-            const reads = await h.mirror.observe(observerIndex, "reduce");
+            const reads = await h.chainReads.observe(observerIndex, "reduce");
             try {
                 await h
                     .control(h.getPeer(observerIndex))

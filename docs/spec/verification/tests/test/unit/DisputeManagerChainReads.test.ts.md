@@ -1,6 +1,6 @@
-# DisputeManagerLocalFirst.test.ts
+# DisputeManagerChainReads.test.ts
 
-Test file: [test/unit/DisputeManagerLocalFirst.test.ts](../../../../../../test/unit/DisputeManagerLocalFirst.test.ts)
+Test file: [test/unit/DisputeManagerChainReads.test.ts](../../../../../../test/unit/DisputeManagerChainReads.test.ts)
 Exercises: [DisputeManager.ts](../../../../implementation/source/src/disputeManager/DisputeManager.ts.md)
 
 ## Overview

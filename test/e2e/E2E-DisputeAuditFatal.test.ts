@@ -35,12 +35,12 @@ describe("E2E: fatal dispute audits", function () {
         const kills = await h.rpcStub.recordDisputeFraudProofApplies(
             auditor.index
         );
-        const reads = await h.mirror.observe(
+        const reads = await h.chainReads.observe(
             auditor.index,
             "isCorrectLatestState"
         );
         // the RPC connection fails the read without a verdict
-        await h.mirror.failNextChainRead(
+        await h.chainReads.failNextChainRead(
             auditor.index,
             "isCorrectLatestState",
             "transport"
@@ -85,7 +85,7 @@ describe("E2E: fatal dispute audits", function () {
         const kills = await h.rpcStub.recordDisputeFraudProofApplies(
             auditor.index
         );
-        const reads = await h.mirror.observe(
+        const reads = await h.chainReads.observe(
             auditor.index,
             "isCorrectLatestState"
         );
@@ -151,7 +151,7 @@ describe("E2E: fatal dispute audits", function () {
         const kills = await h.rpcStub.recordDisputeFraudProofApplies(
             auditor.index
         );
-        const reads = await h.mirror.observe(
+        const reads = await h.chainReads.observe(
             auditor.index,
             "isCorrectLatestState"
         );

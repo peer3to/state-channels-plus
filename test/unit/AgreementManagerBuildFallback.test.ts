@@ -13,11 +13,14 @@ describe("Unit: AgreementManager buildStateProof chain walk", function () {
         const h = TestSession.getHarness();
         const builder = 2;
         await stageConsumedTopUp(h, { anchorBeforeTopUp: true });
-        const localWalk = await h.mirror.observe(
+        const localWalk = await h.chainReads.observe(
             builder,
             "verifyMilestonesFromTrustedStart"
         );
-        const chainWalk = await h.mirror.observe(builder, "verifyMilestones");
+        const chainWalk = await h.chainReads.observe(
+            builder,
+            "verifyMilestones"
+        );
 
         const built = await tryBuildProofView(h, builder);
         const local = await localWalk.observation();
@@ -37,14 +40,17 @@ describe("Unit: AgreementManager buildStateProof chain walk", function () {
         const h = TestSession.getHarness();
         const lagging = 2;
         await stageConsumedTopUp(h, { anchorBeforeTopUp: true });
-        const localWalk = await h.mirror.observe(
+        const localWalk = await h.chainReads.observe(
             lagging,
             "verifyMilestonesFromTrustedStart"
         );
-        const chainWalk = await h.mirror.observe(lagging, "verifyMilestones");
+        const chainWalk = await h.chainReads.observe(
+            lagging,
+            "verifyMilestones"
+        );
         // the chain answers from just before the top-up's inbound log, so it
         // lacks the block the proof consumes
-        await h.mirror.serveChainReadsBefore(
+        await h.chainReads.serveChainReadsBefore(
             lagging,
             "verifyMilestonesFromTrustedStart",
             "InboundMessagesProcessed"

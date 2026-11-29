@@ -2179,13 +2179,13 @@ export async function stageWindowCommitmentsDispute(
     const forkId = h.activeForkId!;
     const offender = await h.query.getNextPeerToWrite();
     const observed = h.peers.find((peer) => peer.index !== offender.index)!;
-    const reads = await h.mirror.observe(
+    const reads = await h.chainReads.observe(
         observed.index,
         "getWindowCommitments"
     );
     try {
         if (faultTheFirstChainRead)
-            await h.mirror.failNextChainRead(
+            await h.chainReads.failNextChainRead(
                 observed.index,
                 "getWindowCommitments",
                 "revert"

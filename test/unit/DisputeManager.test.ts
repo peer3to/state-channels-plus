@@ -2942,7 +2942,7 @@ describe("Unit: DisputeManager", function () {
             const h = TestSession.getHarness();
             const { killer } = await h.scenario.stageUnkilledSpamDispute();
             const observer = h.getPeer(2);
-            const reads = await h.mirror.observe(
+            const reads = await h.chainReads.observe(
                 observer.index,
                 "isForkDisputed"
             );

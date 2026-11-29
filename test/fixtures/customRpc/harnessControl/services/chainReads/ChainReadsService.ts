@@ -1,5 +1,5 @@
 // @spec-test-coverage-ignore: fixture support; executable evidence belongs to its calling test declarations.
-import MirrorRpcMethods from "./MirrorRpcMethods";
+import ChainReadsRpcMethods from "./ChainReadsRpcMethods";
 import type { HarnessControlRpcShape } from "../../HarnessControlRpc";
 import type RpcContractExecutor from "@/evm/contractExecutor/RpcContractExecutor";
 import type EvmDiamondStateMachine from "@/evm/EvmDiamondStateMachine";
@@ -16,12 +16,12 @@ import {
 } from "ethers";
 
 /**
- * The chain reads the validators make (the mirror is not read for them), plus
+ * The chain reads the validators make (the local diamond is not read for them), plus
  * the state-proof walk the chain tier runs
  * (`AgreementManager.walkStateProofTiers`), the walk from a supplied start
  * included.
  */
-export const MIRROR_READS = [
+export const CHAIN_READS = [
     "isAuditingDataOmissionAllowed",
     "isCorrectLatestState",
     "verifyBalanceInvariantCheckSnapshot",
@@ -32,7 +32,7 @@ export const MIRROR_READS = [
     "verifyMilestonesFromTrustedStart",
     "reduce"
 ] as const satisfies readonly (keyof StateChannelManagerInterface)[];
-export type MirrorRead = (typeof MIRROR_READS)[number];
+export type ChainRead = (typeof CHAIN_READS)[number];
 
 /**
  * Reads that must stay on the local diamond (pure checks). Observing them
@@ -45,9 +45,9 @@ export const LOCAL_ONLY_READS = [
 export type LocalOnlyRead = (typeof LOCAL_ONLY_READS)[number];
 
 /**
- * Reads of state the local diamond replicates. The runtime calls them
- * directly (not through `staticCall`), so observing one counts those calls
- * too: with chain reads proven, they go to the chain alone.
+ * Reads the local diamond must not serve: they go to the chain alone. The
+ * runtime calls them directly (not through `staticCall`), so observing one
+ * counts those calls too.
  */
 export const REPLICATED_READS = [
     "isForkDisputed",
@@ -61,9 +61,9 @@ export const REPLICATED_READS = [
 export type ReplicatedRead = (typeof REPLICATED_READS)[number];
 
 /** Every read the service can observe. */
-export type ObservableRead = MirrorRead | LocalOnlyRead | ReplicatedRead;
+export type ObservableRead = ChainRead | LocalOnlyRead | ReplicatedRead;
 const OBSERVABLE_READS: readonly ObservableRead[] = [
-    ...MIRROR_READS,
+    ...CHAIN_READS,
     ...LOCAL_ONLY_READS,
     ...REPLICATED_READS
 ];
@@ -74,16 +74,16 @@ const OBSERVABLE_READS: readonly ObservableRead[] = [
  * decoder. `transport`: the call never gets a verdict - it goes to an RPC
  * endpoint that refuses the connection.
  */
-export type MirrorReadFault = "revert" | "transport";
+export type ChainReadFault = "revert" | "transport";
 
 /** Chain events a chain read can be served just before. */
-export type MirrorChainEvent =
+export type ChainReadsEvent =
     | "InboundMessagesProcessed"
     | "BlockCalldataPosted"
     | "StateSnapshotUpdated";
 
 /** What one side answered for one read, in call order. */
-export type MirrorReadSide = {
+export type ChainReadSide = {
     reads: number;
     /** The boolean answer (a walk's `valid`), or null for another struct answer. */
     answers: (boolean | null)[];
@@ -93,16 +93,16 @@ export type MirrorReadSide = {
     failureCodes: string[];
 };
 
-export type MirrorReadObservation = {
-    local: MirrorReadSide;
-    chain: MirrorReadSide;
+export type ChainReadObservation = {
+    local: ChainReadSide;
+    chain: ChainReadSide;
 };
 
 type StaticCallArgs = unknown[];
 
 type ObservedRead = {
-    observation: MirrorReadObservation;
-    chainFault?: MirrorReadFault;
+    observation: ChainReadObservation;
+    chainFault?: ChainReadFault;
     chainBlockTag?: number;
     restore: () => void;
 };
@@ -113,7 +113,7 @@ const REFUSING_RPC_URL = "http://127.0.0.1:1";
 const isDirectRead = (read: ObservableRead): boolean =>
     (REPLICATED_READS as readonly ObservableRead[]).includes(read);
 
-const emptySide = (): MirrorReadSide => ({
+const emptySide = (): ChainReadSide => ({
     reads: 0,
     answers: [],
     failures: [],
@@ -141,8 +141,8 @@ export function localExecutorConnection(sm: { diamondStateMachine: unknown }) {
  * before a chosen event (a lagging chain view). One-shot faults make a chain
  * read fail through the real contract and connection.
  */
-export class MirrorService extends ANetworkRpcService<
-    MirrorRpcMethods,
+export class ChainReadsService extends ANetworkRpcService<
+    ChainReadsRpcMethods,
     P2PManager<HarnessControlRpcShape>
 > {
     private readonly observed = new Map<ObservableRead, ObservedRead>();
@@ -151,7 +151,7 @@ export class MirrorService extends ANetworkRpcService<
         super(
             p2pManager.rpcRouter,
             p2pManager.stateManager.logger.child({
-                component: "HarnessMirrorService"
+                component: "HarnessChainReadsService"
             })
         );
     }
@@ -161,13 +161,13 @@ export class MirrorService extends ANetworkRpcService<
     }
 
     public createRPCMethods(transport: NetworkTransport) {
-        return new MirrorRpcMethods(transport, this);
+        return new ChainReadsRpcMethods(transport, this);
     }
 
     /** Start record-only observation of `read` on both contracts. */
     public observe(read: ObservableRead): void {
         if (!OBSERVABLE_READS.includes(read))
-            throw new Error("Invalid mirror read selection");
+            throw new Error("Invalid chain read selection");
         if (this.observed.has(read)) return;
         const local: BaseContract =
             this.sm.diamondStateMachine.localDiamondContract;
@@ -194,9 +194,9 @@ export class MirrorService extends ANetworkRpcService<
         this.observed.set(read, entry);
     }
 
-    public observation(read: ObservableRead): MirrorReadObservation {
+    public observation(read: ObservableRead): ChainReadObservation {
         const { local, chain } = this.require(read).observation;
-        const copy = (side: MirrorReadSide): MirrorReadSide => ({
+        const copy = (side: ChainReadSide): ChainReadSide => ({
             reads: side.reads,
             answers: [...side.answers],
             failures: [...side.failures],
@@ -213,7 +213,7 @@ export class MirrorService extends ANetworkRpcService<
 
     public failNextChainRead(
         read: ObservableRead,
-        fault: MirrorReadFault
+        fault: ChainReadFault
     ): void {
         this.require(read).chainFault = fault;
     }
@@ -221,11 +221,11 @@ export class MirrorService extends ANetworkRpcService<
     /**
      * Serve every later chain read of `read` from the chain state one block
      * before this channel's latest `event` log: the chain view lags the
-     * mirror. Returns the block the reads are served at.
+     * newest block. Returns the block the reads are served at.
      */
     public async serveChainReadsBefore(
         read: ObservableRead,
-        event: MirrorChainEvent
+        event: ChainReadsEvent
     ): Promise<number> {
         const entry = this.require(read);
         const contract: BaseContract = this.sm.stateChannelManagerContract;
@@ -241,7 +241,7 @@ export class MirrorService extends ANetworkRpcService<
 
     private require(read: ObservableRead): ObservedRead {
         const entry = this.observed.get(read);
-        if (!entry) throw new Error(`Mirror read ${read} is not observed`);
+        if (!entry) throw new Error(`Chain read ${read} is not observed`);
         return entry;
     }
 
@@ -335,7 +335,7 @@ export class MirrorService extends ANetworkRpcService<
     }
 
     private async record(
-        side: MirrorReadSide,
+        side: ChainReadSide,
         run: () => Promise<unknown>
     ): Promise<unknown> {
         try {

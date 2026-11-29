@@ -197,8 +197,8 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
                 await localFinalizedHeight(h, 1),
                 "the auditor knows a final point"
             ).to.not.equal(null);
-            const walks = await h.mirror.observe(1, "verifyMilestones");
-            const trustedWalks = await h.mirror.observe(
+            const walks = await h.chainReads.observe(1, "verifyMilestones");
+            const trustedWalks = await h.chainReads.observe(
                 1,
                 "verifyMilestonesFromTrustedStart"
             );
@@ -225,7 +225,7 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             const { dispute, auditingData } =
                 await h.dispute.fetchConstructedDispute(3);
             expect(await localFinalizedHeight(h, 0)).to.equal(null);
-            const walks = await h.mirror.observe(0, "verifyMilestones");
+            const walks = await h.chainReads.observe(0, "verifyMilestones");
 
             const run = await h.dispute.auditDispute(0, dispute, auditingData);
 
@@ -254,8 +254,8 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             });
             const { dispute } = await h.dispute.fetchConstructedDispute(1);
             replaceStateProof(dispute, stateProof.milestones);
-            const walks = await h.mirror.observe(0, "verifyMilestones");
-            const trustedWalks = await h.mirror.observe(
+            const walks = await h.chainReads.observe(0, "verifyMilestones");
+            const trustedWalks = await h.chainReads.observe(
                 0,
                 "verifyMilestonesFromTrustedStart"
             );
@@ -288,7 +288,7 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
                     .blockConfirmations.at(-1)!
             );
             expect(head.height).to.equal(anchor.blockHeight);
-            const walks = await h.mirror.observe(
+            const walks = await h.chainReads.observe(
                 belowAnchorIndex,
                 "verifyMilestones"
             );
@@ -316,7 +316,7 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             dispute.input.disputeAuditingDataHash = hash(
                 Codec.encode(auditingData, Type.DisputeAuditingData)
             );
-            const walks = await h.mirror.observe(0, "verifyMilestones");
+            const walks = await h.chainReads.observe(0, "verifyMilestones");
 
             const run = await h.dispute.auditDispute(0, dispute, auditingData);
 
@@ -341,7 +341,7 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
                 .control(h.getPeer(observerIndex))
                 .stub.pruneStoredBlocksBelowAnchor(forkId, joinHeight + 1)
                 .request();
-            const walks = await h.mirror.observe(
+            const walks = await h.chainReads.observe(
                 observerIndex,
                 "verifyMilestones"
             );
@@ -369,8 +369,8 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             const { dispute, auditingData } =
                 await h.dispute.fetchConstructedDispute(3);
             expect(await localFinalizedHeight(h, 0)).to.equal(null);
-            const walks = await h.mirror.observe(0, "verifyMilestones");
-            await h.mirror.failNextChainRead(
+            const walks = await h.chainReads.observe(0, "verifyMilestones");
+            await h.chainReads.failNextChainRead(
                 0,
                 "verifyMilestones",
                 "transport"
@@ -399,8 +399,8 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             ];
             // premise: peer 2 knows a final point above the invalid hop
             expect(await localFinalizedHeight(h, 2)).to.be.greaterThan(1);
-            const walks = await h.mirror.observe(2, "verifyMilestones");
-            const trustedWalks = await h.mirror.observe(
+            const walks = await h.chainReads.observe(2, "verifyMilestones");
+            const trustedWalks = await h.chainReads.observe(
                 2,
                 "verifyMilestonesFromTrustedStart"
             );
@@ -585,7 +585,7 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
                     ];
                 }
             );
-            const walks = await h.mirror.observe(2, "verifyMilestones");
+            const walks = await h.chainReads.observe(2, "verifyMilestones");
 
             const run = await h.dispute.auditDispute(2, dispute);
 
@@ -619,7 +619,7 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 3);
             const { dispute } = await h.dispute.fetchConstructedDispute(0);
-            const walks = await h.mirror.observe(1, "verifyMilestones");
+            const walks = await h.chainReads.observe(1, "verifyMilestones");
             const honest = await h.dispute.auditDispute(1, dispute);
             expect(honest).to.include({ outcome: "returned", isValid: true });
             const honestWalks = await walks.observation();
@@ -648,7 +648,7 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             const { dispute, auditingData } =
                 await h.dispute.fetchConstructedDispute(0);
             expect(dispute.postedAuditingData).to.equal(true);
-            const walks = await h.mirror.observe(1, "verifyMilestones");
+            const walks = await h.chainReads.observe(1, "verifyMilestones");
             const posted = await h.dispute.auditDispute(
                 1,
                 dispute,
@@ -678,7 +678,7 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
                 ...dispute.input.onChainSlashes,
                 randomAddress()
             ];
-            const walks = await h.mirror.observe(1, "verifyMilestones");
+            const walks = await h.chainReads.observe(1, "verifyMilestones");
 
             const run = await h.dispute.auditDispute(1, dispute);
 
@@ -1055,7 +1055,10 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             expect(await isEligible(2)).to.equal(false);
             // both replay from the chain's anchor
             for (const index of [currentIndex, belowAnchorIndex]) {
-                const walks = await h.mirror.observe(index, "verifyMilestones");
+                const walks = await h.chainReads.observe(
+                    index,
+                    "verifyMilestones"
+                );
                 const audit = await h.dispute.auditDispute(index, dispute);
                 expect(audit).to.include({
                     outcome: "returned",
@@ -1096,7 +1099,10 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
                 ).to.equal(false);
             // both replay from the chain's anchor
             for (const index of [currentIndex, belowAnchorIndex]) {
-                const walks = await h.mirror.observe(index, "verifyMilestones");
+                const walks = await h.chainReads.observe(
+                    index,
+                    "verifyMilestones"
+                );
                 const audit = await h.dispute.auditDispute(index, dispute);
                 expect(audit).to.include({
                     outcome: "returned",
@@ -1132,7 +1138,10 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             expect(await isEligible(faultIndex)).to.equal(true);
             expect(await isEligible(faultIndex + 1)).to.equal(false);
             for (const index of [currentIndex, belowAnchorIndex]) {
-                const walks = await h.mirror.observe(index, "verifyMilestones");
+                const walks = await h.chainReads.observe(
+                    index,
+                    "verifyMilestones"
+                );
                 const audit = await h.dispute.auditDispute(index, dispute);
                 expect(audit).to.include({
                     outcome: "returned",
@@ -1170,7 +1179,7 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             });
             replaceStateProof(dispute, [{ blockConfirmations: run }]);
             expect(dispute.input.latestStateSnapshotHash).to.equal(anchor.hash);
-            const walks = await h.mirror.observe(
+            const walks = await h.chainReads.observe(
                 belowAnchorIndex,
                 "verifyMilestones"
             );

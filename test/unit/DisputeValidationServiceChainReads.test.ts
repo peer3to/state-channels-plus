@@ -21,7 +21,7 @@ describe("Unit: DisputeValidationService chain reads", function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 3);
             const { dispute } = await h.dispute.fetchConstructedDispute(0);
-            const reads = await h.mirror.observe(
+            const reads = await h.chainReads.observe(
                 1,
                 "hasStateProofHeaderMismatch"
             );
@@ -46,7 +46,7 @@ describe("Unit: DisputeValidationService chain reads", function () {
             await h.tamper.mismatchLastMilestoneHeader(dispute, {
                 forkId: randomHash()
             });
-            const reads = await h.mirror.observe(
+            const reads = await h.chainReads.observe(
                 1,
                 "hasStateProofHeaderMismatch"
             );
@@ -69,7 +69,7 @@ describe("Unit: DisputeValidationService chain reads", function () {
             await h.lifecycle.start(3, 3);
             const { dispute } = await h.dispute.fetchConstructedDispute(0);
             expect(dispute.postedAuditingData).to.equal(false);
-            const reads = await h.mirror.observe(
+            const reads = await h.chainReads.observe(
                 1,
                 "isAuditingDataOmissionAllowed"
             );
@@ -89,7 +89,7 @@ describe("Unit: DisputeValidationService chain reads", function () {
             const { dispute } = await h.dispute.fetchConstructedDispute(0);
             expect(dispute.postedAuditingData).to.equal(true);
             dispute.postedAuditingData = false;
-            const reads = await h.mirror.observe(
+            const reads = await h.chainReads.observe(
                 1,
                 "isAuditingDataOmissionAllowed"
             );
@@ -111,13 +111,13 @@ describe("Unit: DisputeValidationService chain reads", function () {
             await h.scenario.preDisputeSetupCalldataPath();
             const { dispute } = await h.dispute.fetchConstructedDispute(0);
             dispute.postedAuditingData = false;
-            const reads = await h.mirror.observe(
+            const reads = await h.chainReads.observe(
                 1,
                 "isAuditingDataOmissionAllowed"
             );
             // the chain view lags the mirror: it has not seen the join, so
             // the pre-join participants who signed the milestone are everyone
-            await h.mirror.serveChainReadsBefore(
+            await h.chainReads.serveChainReadsBefore(
                 1,
                 "isAuditingDataOmissionAllowed",
                 "InboundMessagesProcessed"
@@ -139,11 +139,11 @@ describe("Unit: DisputeValidationService chain reads", function () {
             await h.scenario.preDisputeSetupCalldataPath();
             const { dispute } = await h.dispute.fetchConstructedDispute(0);
             dispute.postedAuditingData = false;
-            const reads = await h.mirror.observe(
+            const reads = await h.chainReads.observe(
                 1,
                 "isAuditingDataOmissionAllowed"
             );
-            await h.mirror.failNextChainRead(
+            await h.chainReads.failNextChainRead(
                 1,
                 "isAuditingDataOmissionAllowed",
                 "transport"
@@ -166,7 +166,7 @@ describe("Unit: DisputeValidationService chain reads", function () {
             await h.lifecycle.start(3, 3);
             const { dispute } = await h.dispute.fetchConstructedDispute(0);
             expect(dispute.postedAuditingData).to.equal(false);
-            const reads = await h.mirror.observe(1, "isCorrectLatestState");
+            const reads = await h.chainReads.observe(1, "isCorrectLatestState");
 
             const run = await h.dispute.auditDispute(1, dispute);
 
@@ -182,7 +182,7 @@ describe("Unit: DisputeValidationService chain reads", function () {
             await h.lifecycle.start(3, 3);
             const { dispute } = await h.dispute.fetchConstructedDispute(0);
             dispute.input.latestStateSnapshotHash = randomHash();
-            const reads = await h.mirror.observe(1, "isCorrectLatestState");
+            const reads = await h.chainReads.observe(1, "isCorrectLatestState");
 
             const run = await h.dispute.auditDispute(1, dispute);
 
@@ -199,7 +199,7 @@ describe("Unit: DisputeValidationService chain reads", function () {
             const h = TestSession.getHarness();
             const { dispute } = await stageStaleGenesisDispute(h);
             expect(dispute.postedAuditingData).to.equal(false);
-            const reads = await h.mirror.observe(1, "isCorrectLatestState");
+            const reads = await h.chainReads.observe(1, "isCorrectLatestState");
 
             const run = await h.dispute.auditDispute(1, dispute);
 
@@ -220,8 +220,8 @@ describe("Unit: DisputeValidationService chain reads", function () {
             await h.lifecycle.start(3, 3);
             const { dispute } = await h.dispute.fetchConstructedDispute(0);
             dispute.input.latestStateSnapshotHash = randomHash();
-            const reads = await h.mirror.observe(1, "isCorrectLatestState");
-            await h.mirror.failNextChainRead(
+            const reads = await h.chainReads.observe(1, "isCorrectLatestState");
+            await h.chainReads.failNextChainRead(
                 1,
                 "isCorrectLatestState",
                 "transport"
@@ -243,7 +243,7 @@ describe("Unit: DisputeValidationService chain reads", function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 3);
             const { dispute } = await h.dispute.fetchConstructedDispute(0);
-            const reads = await h.mirror.observe(
+            const reads = await h.chainReads.observe(
                 1,
                 "verifyBalanceInvariantCheckSnapshot"
             );
@@ -300,7 +300,7 @@ describe("Unit: DisputeValidationService chain reads", function () {
                 Codec.encode(auditingData, Type.DisputeAuditingData)
             );
             dispute.postedAuditingData = true;
-            const reads = await h.mirror.observe(
+            const reads = await h.chainReads.observe(
                 auditorIndex,
                 "verifyBalanceInvariantCheckSnapshot"
             );
@@ -329,7 +329,7 @@ describe("Unit: DisputeValidationService chain reads", function () {
                     blocksBefore: 2
                 });
             dispute.input.timeout.isForced = true;
-            const reads = await h.mirror.observe(
+            const reads = await h.chainReads.observe(
                 auditorIndex,
                 "validateTimeoutCalldataPostedProof"
             );
@@ -384,7 +384,7 @@ describe("Unit: DisputeValidationService chain reads", function () {
                 (await Block.fromSignedBlock(
                     Codec.decode(block1!.encodedSignedBlock, Type.SignedBlock)
                 ).sign(timedOut.signer)) as string;
-            const reads = await h.mirror.observe(
+            const reads = await h.chainReads.observe(
                 auditorIndex,
                 "validateTimeoutCalldataPostedProof"
             );
@@ -405,11 +405,11 @@ describe("Unit: DisputeValidationService chain reads", function () {
                     blocksBefore: 2
                 });
             dispute.input.timeout.isForced = true;
-            const reads = await h.mirror.observe(
+            const reads = await h.chainReads.observe(
                 auditorIndex,
                 "validateTimeoutCalldataPostedProof"
             );
-            await h.mirror.failNextChainRead(
+            await h.chainReads.failNextChainRead(
                 auditorIndex,
                 "validateTimeoutCalldataPostedProof",
                 "transport"
@@ -430,7 +430,7 @@ describe("Unit: DisputeValidationService chain reads", function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 3);
             const { dispute } = await h.dispute.fetchConstructedDispute(0);
-            const reads = await h.mirror.observe(
+            const reads = await h.chainReads.observe(
                 1,
                 "getOnChainSlashedParticipants"
             );

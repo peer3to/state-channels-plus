@@ -154,7 +154,7 @@ describe("E2E: Is Fork Disputed", function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 2);
             h.event.resetEventSpies();
-            const reads = await h.mirror.observe(1, "isForkDisputed");
+            const reads = await h.chainReads.observe(1, "isForkDisputed");
 
             await h.rpc.sendFakeDisputeRequest({
                 fromPeer: 0,
