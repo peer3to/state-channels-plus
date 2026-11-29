@@ -214,6 +214,18 @@ Applies to `src/stateManager/validationStrategy/*` and their call sites
   not through `AValidationStrategy`: the rule is the same for every live
   pipeline, and dispute replay (no live gates) treats only a stored block as
   past.
+- **Exception: unagreed stored blocks.** In
+  `ValidationService.checkConflictingBlock` (its `judgeConflictingAuthor`
+  step), a stored block that is not on the executed-head run (a dispute
+  replay's persistence-only write, or a block below a gap in that run) is not
+  agreed history. So an incoming block raises no conflict there, and the check
+  returns `SUCCESS` before the strategy. The rule is the same for every
+  pipeline, and no side effect differs. The specification states it in
+  `docs/spec/specification/block-progression/block-processing.md`: pipeline
+  step 4 (such a block "is not agreed history, so the incoming block raises no
+  conflict there and its own validation judges it") and
+  `REQ-BLOCK-PIPE-2-PCXNT6` (it "is not agreed history and MUST NOT produce
+  that evidence").
 - **The pipeline's unit of work is the `QueuedBlockEntry`, never a bare
   block + ad-hoc sender parameter.** Entries merge signatures and
   `sourcesToSignatures` in QueueStorage until dequeued. Each source has its own
