@@ -82,6 +82,18 @@ describe("LocalReadParser", function () {
         expect(block.number).to.equal(peer3CallProof.number);
     });
 
+    it("runs a call as the sender it names", async function () {
+        const { sender, callerContract, callerAnswer } = peer3CallProof;
+        const { value } = await parseLocalRead({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "eth_call",
+            params: [{ from: sender, to: callerContract }, "latest"]
+        })!(await lightClientOverRecordedProof());
+        // the node's own answer: the caller and the origin are the sender
+        expect(value).to.deep.equal({ result: callerAnswer });
+    });
+
     it("answers a returned call with its data, and a reverted one with the node's revert error and data", function () {
         expect(callAnswer({ kind: "return", data: "0x2a" })).to.deep.equal({
             result: "0x2a"
