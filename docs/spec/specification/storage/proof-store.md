@@ -607,6 +607,8 @@ final-point block whose block below is deleted and fails no operation.
 
 <a id="req-proofstore-8-r38ky5.t1.p15"></a>`REQ-PROOFSTORE-8-R38KY5.T1.P15` — Pruning on, a participant that deleted the history its final hop skips falls behind and synchronizes from a peer whose proof hops over those heights: the served head is installed, the missing history is no conflict, the responder is neither rejected nor blacklisted, no proof evidence is kept, and the deleted heights stay deleted.
 
+<a id="req-proofstore-8-r38ky5.t1.p16"></a>`REQ-PROOFSTORE-8-R38KY5.T1.P16` — Pruning on, a late signature advances the final point while the local mirror holds a dispute on the active fork: the blocks and states the new final hop skips are still deleted.
+
 ## Future Work
 
 _Non-normative._ A disk medium for both modules, which then follows the durability contract of

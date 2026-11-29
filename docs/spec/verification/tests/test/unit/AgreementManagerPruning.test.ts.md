@@ -12,7 +12,7 @@ let final points advance, post a snapshot to move the chain anchor, call the rea
 `reRootStoredProof` with and without a dispute mirrored on the fork (a real self-removal dispute,
 waited for in the local diamond), and move the channel to a reduced fork. They assert, per height,
 which blocks, snapshots and states the pruning peer holds, its stored proof, and its fork genesis.
-One re-root runs with pruning off, and one at the stored final point after its state is deleted
+One case delivers a late signature to a writer one signature short while a real self-removal dispute is mirrored on the active fork: the final point advances and the skipped history is still deleted. One re-root runs with pruning off, and one at the stored final point after its state is deleted
 (`stub.deleteStoredState`), where the record must stay byte-equal. The first reduced-fork case
 records each honest peer's block heights before the dispute: the reduction's adoption does not clear
 the dispute data, so the left fork stays disputed in the local diamond and each peer keeps exactly
@@ -29,6 +29,7 @@ block of it are gone while the reduced fork's genesis stays.
 - `pruning on, a snapshot update moves the chain anchor → below it the blocks, snapshots and states are gone; the anchor block with its snapshot and state and the fork genesis with its state stay`: REQ-PROOFSTORE-8-R38KY5.T1.P3, REQ-STOR-4-MF6FT6.T1.P1, REQ-STOR-4-MF6FT6.T1.P3
 - `pruning on, a re-root while the local diamond mirrors a dispute on the fork → nothing below the new anchor is deleted`: REQ-PROOFSTORE-8-R38KY5.T1.P5, REQ-STOR-4-MF6FT6.T1.P2
 - `pruning on, a re-root with no dispute mirrored on the fork → the history below the new anchor is deleted`: REQ-PROOFSTORE-8-R38KY5.T1.P4
+- `pruning on, a late signature advances the final point while the local diamond mirrors a dispute on the active fork → the blocks and states the new final hop skips are still deleted`: REQ-PROOFSTORE-8-R38KY5.T1.P16
 - `pruning off, a re-root with no dispute mirrored on the fork → the anchor moves and nothing below it is deleted`: REQ-PROOFSTORE-8-R38KY5.T1.P14
 - `pruning on, a re-root at a snapshot no stored hop lies above (the stored final point) whose state is not held → the stored proof is kept unchanged and nothing below that snapshot is deleted`: REQ-PROOFSTORE-4-XB8Z9W.T1.P4
 - `pruning on, a dispute moves the chain anchor from a fork it was adopted on to a reduced fork → the left fork is still disputed in the local diamond, so each honest peer keeps its genesis and the blocks it held when it left`: REQ-PROOFSTORE-8-R38KY5.T1.P6

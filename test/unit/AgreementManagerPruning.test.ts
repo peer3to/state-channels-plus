@@ -1,5 +1,7 @@
 import { StateSnapshot } from "@/models";
 import { Codec, Type } from "@/utils";
+import { storedStateHashAt } from "@test/fixtures/DisputeWindowWorkflowStaging";
+import { stageMissingParticipantSignature } from "@test/fixtures/LateSignatureStaging";
 import { blockSnapshotHashAt } from "@test/fixtures/ProofOwnerStaging";
 import {
     heldHistoryAt,
@@ -7,6 +9,7 @@ import {
     mirrorsDispute,
     peerBlockHeights,
     postAnchorsPastMirroredClear,
+    PRUNING_ON,
     stagePrunedChannel,
     stagePrunedChannelPastAnchor,
     waitForMirroredDispute
@@ -17,6 +20,7 @@ import {
     storedProofView
 } from "@test/fixtures/StoredProofStaging";
 import { MathTestSession as TestSession } from "@test/harness";
+import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 
 const PRUNED = 0;
@@ -185,6 +189,72 @@ describe("Unit: AgreementManager history pruning", function () {
             "held below the anchor"
         ).to.deep.equal([]);
         expect(held[anchorHeight].block, "the anchor block").to.equal(true);
+    });
+
+    it("pruning on, a late signature advances the final point while the local diamond mirrors a dispute on the active fork → the blocks and states the new final hop skips are still deleted", async function () {
+        const h = TestSession.getHarness();
+        const {
+            forkId,
+            writer,
+            silenced,
+            height,
+            signedBlock,
+            lateSignatures
+        } = await stageMissingParticipantSignature(h, {
+            configOverrides: PRUNING_ON
+        });
+        // the writer lacks one signature on its block, so its final point
+        // stays below that block
+        const before = (await storedProofView(h, writer.index, forkId))!
+            .finalized;
+        expect(before.height).to.be.lessThan(height);
+        const skippedStateHash = await storedStateHashAt(
+            h,
+            writer.index,
+            forkId,
+            before.height
+        );
+        expect(
+            await peerBlockHeights(h, writer.index, forkId),
+            "premise: the old final-point block is held"
+        ).to.include(before.height);
+        const disputer = h.peers.find(
+            (peer) =>
+                peer.index !== writer.index && peer.index !== silenced.index
+        )!;
+        await h.control(disputer).dispute.setForceExit(true).request();
+        await disputeOnHost(h, disputer.index, forkId);
+        await waitForMirroredDispute(h, writer.index, forkId);
+
+        const merge = await h.transition.runStoredBlockMerge({
+            peerIndex: writer.index,
+            confirmation: { signedBlock, signatures: lateSignatures }
+        });
+        await waitFor(
+            async () =>
+                (await storedProofView(h, writer.index, forkId))?.finalized
+                    .height === height,
+            h.event.protocolEventTimeoutMs()
+        );
+
+        expect(merge.persistedSignatures).to.not.equal(null);
+        expect(
+            await mirrorsDispute(h, writer.index, forkId),
+            "the dispute is still mirrored"
+        ).to.equal(true);
+        expect(
+            (await peerBlockHeights(h, writer.index, forkId)).filter(
+                (blockHeight) => blockHeight < height
+            ),
+            "held below the new final point"
+        ).to.deep.equal([]);
+        expect(
+            await h
+                .control(writer)
+                .query.getStateMachineState(skippedStateHash)
+                .request(),
+            "the old final point's state"
+        ).to.equal(null);
     });
 
     it("pruning off, a re-root with no dispute mirrored on the fork → the anchor moves and nothing below it is deleted", async function () {
