@@ -610,8 +610,7 @@ describe("Unit: MembershipService", function () {
         const joiner = await stagePendingJoinHandledByJoiner(h);
         const isListed = async () =>
             (await h.channelManager.getPendingParticipants(h.channelId)).some(
-                (participant) =>
-                    participant.toLowerCase() === joiner.address.toLowerCase()
+                (participant) => participant === joiner.address
             );
         expect(await isListed(), "premise: the JOIN is pending").to.equal(true);
         await h.transition.advanceState({

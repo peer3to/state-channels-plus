@@ -2869,9 +2869,7 @@ export class StubService extends ANetworkRpcService<
                     Number(height)
                 );
                 const isPredecessorRead =
-                    stored !== undefined &&
-                    String(stored.author).toLowerCase() ===
-                        String(author).toLowerCase();
+                    stored !== undefined && stored.author === author;
                 if ((seam === "predecessor") !== isPredecessorRead)
                     return result;
                 if (hold.entered > 0) return result;
