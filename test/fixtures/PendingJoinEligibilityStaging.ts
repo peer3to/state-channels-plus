@@ -137,7 +137,7 @@ export async function refreshAppliedAfterLiveSnapshot(h: MathPeerTestHarness) {
         return {
             refreshed,
             membership: {
-                isMirroredSnapshotPublished:
+                isPublishedSnapshotOnChain:
                     published === (await h.query.getOnChainSnapshotHash())
             }
         };

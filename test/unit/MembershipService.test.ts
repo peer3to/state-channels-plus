@@ -222,7 +222,7 @@ describe("Unit: MembershipService", function () {
         });
         const observed = await refreshAppliedAfterLiveSnapshot(h);
         expect(observed.refreshed).to.equal(true);
-        expect(observed.membership.isMirroredSnapshotPublished).to.equal(true);
+        expect(observed.membership.isPublishedSnapshotOnChain).to.equal(true);
     });
 
     it("a pending joiner's refresh makes its pinned multicall chain call and one pending-set chain read", async () => {
