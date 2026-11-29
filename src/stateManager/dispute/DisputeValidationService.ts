@@ -897,7 +897,8 @@ export default class DisputeValidationService {
             | undefined;
         return (
             this.storage.getStateIncludingEvidence(stateHash) ??
-            (posted !== undefined && hash(posted) === stateHash
+            (posted !== undefined &&
+            walk.finalizedSnapshot.commitsToState(posted)
                 ? posted
                 : undefined)
         );

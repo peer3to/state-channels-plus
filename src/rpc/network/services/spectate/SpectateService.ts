@@ -1383,10 +1383,7 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
             );
         const servedState = syncPayload.latestFinalizedEncodedState as Bytes;
         const servedHash = hash(servedState);
-        if (
-            ownState !== undefined ||
-            servedHash === finalized.stateMachineStateHash
-        )
+        if (ownState !== undefined || finalized.commitsToState(servedState))
             return {
                 snapshot: finalized,
                 state: ownState ?? servedState,

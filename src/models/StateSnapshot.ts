@@ -106,4 +106,9 @@ export default class StateSnapshot {
     get isGenesis(): boolean {
         return this.forkID === this.snapshotDataHash;
     }
+
+    /** Whether `encodedState` is the state machine state this snapshot commits to. */
+    commitsToState(encodedState: Bytes): boolean {
+        return ethers.keccak256(encodedState) === this.stateMachineStateHash;
+    }
 }

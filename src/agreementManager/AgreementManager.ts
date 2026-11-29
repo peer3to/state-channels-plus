@@ -14,7 +14,7 @@ import {
     Hash,
     Signature
 } from "@/types/types";
-import { Codec, difference, hash, Logger, Type } from "@/utils";
+import { Codec, difference, Logger, Type } from "@/utils";
 import { config } from "@/utils/config";
 import { errorMessage } from "@/utils/errorMessage";
 import type { LocalDiamondContract } from "@/utils/localDiamond";
@@ -389,7 +389,7 @@ class AgreementManager {
         const finalized = walk.finalizedSnapshot;
         if (
             !encodedFinalizedState ||
-            hash(encodedFinalizedState) !== finalized.stateMachineStateHash
+            !finalized.commitsToState(encodedFinalizedState)
         )
             return skip;
         await this.storedProofWrites;
@@ -844,8 +844,7 @@ class AgreementManager {
         const finalized = walk.finalizedSnapshot.toStruct();
         const state =
             encodedFinalizedState !== undefined &&
-            hash(encodedFinalizedState) ===
-                walk.finalizedSnapshot.stateMachineStateHash
+            walk.finalizedSnapshot.commitsToState(encodedFinalizedState)
                 ? encodedFinalizedState
                 : "0x";
         return this.storage.proofEvidence.setSyncEvidence({
