@@ -297,17 +297,26 @@ export async function waitForMirroredDispute(
         mode: "atLeast"
     });
     expect(
-        await h.execOnHost(
-            h.getPeer(peerIndex),
-            async (sm, args) =>
-                sm.diamondStateMachine.localDiamondContract.isForkDisputed(
-                    sm.channelId,
-                    args.forkId
-                ),
-            { forkId }
-        ),
+        await mirrorsDispute(h, peerIndex, forkId),
         `peer ${peerIndex}'s local diamond mirrors the dispute`
     ).to.equal(true);
+}
+
+/** Whether peer `peerIndex`'s local diamond mirrors a dispute on `forkId`. */
+export async function mirrorsDispute(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    forkId: ForkId
+): Promise<boolean> {
+    return h.execOnHost(
+        h.getPeer(peerIndex),
+        async (sm, args) =>
+            sm.diamondStateMachine.localDiamondContract.isForkDisputed(
+                sm.channelId,
+                args.forkId
+            ),
+        { forkId }
+    );
 }
 
 /** The heights of `forkId` at which peer `peerIndex` holds a block, up to its head, once its prunes are done. */
@@ -451,4 +460,61 @@ export async function postNextForkAnchor(
     expect(
         (await h.channelManager.getStateSnapshot(h.channelId)).forkId
     ).to.equal(newForkId);
+}
+
+/**
+ * After a dispute left a fork and reduced the channel to `newForkId`:
+ * the chain adopts a snapshot of the new fork, which clears the channel's
+ * dispute data, and each of peers `peerIndices` applies that clear to its
+ * local diamond; then the chain adopts one more snapshot, the first anchor
+ * event after the clear (the clear and the first snapshot event are handled
+ * concurrently). Returns, per peer in `peerIndices` order, the fork id of
+ * each left-fork release those anchor events ran, once they settled.
+ */
+export async function postAnchorsPastMirroredClear(
+    h: MathPeerTestHarness,
+    newForkId: ForkId,
+    peerIndices: number[]
+): Promise<ForkId[][]> {
+    for (const peerIndex of peerIndices)
+        await h
+            .control(h.getPeer(peerIndex))
+            .stub.recordLeftForkReleases()
+            .request();
+    const clearedBefore = peerIndices.map((peerIndex) =>
+        h.event.getEventCallCount(peerIndex, "onChannelStorageCleared")
+    );
+    await postNextForkAnchor(h, newForkId, peerIndices);
+    await h.event.waitForEventCounts(
+        "onChannelStorageCleared",
+        peerIndices.map((peerId, i) => ({
+            peerId,
+            expectedCount: clearedBefore[i] + 1
+        })),
+        undefined,
+        { mode: "atLeast" }
+    );
+    // each peer's handler has run every anchor event's release once its
+    // snapshot event is handled
+    const adoptedBefore = peerIndices.map((peerIndex) =>
+        h.event.getEventCallCount(peerIndex, "onStateSnapshotUpdated")
+    );
+    await postNextForkAnchor(h, newForkId, peerIndices);
+    await h.event.waitForEventCounts(
+        "onStateSnapshotUpdated",
+        peerIndices.map((peerId, i) => ({
+            peerId,
+            expectedCount: adoptedBefore[i] + 1
+        })),
+        undefined,
+        { mode: "atLeast" }
+    );
+    return Promise.all(
+        peerIndices.map((peerIndex) =>
+            h
+                .control(h.getPeer(peerIndex))
+                .stub.restoreRecordedLeftForkReleases()
+                .request()
+        )
+    );
 }

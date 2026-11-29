@@ -4,7 +4,9 @@ import { blockSnapshotHashAt } from "@test/fixtures/ProofOwnerStaging";
 import {
     heldHistoryAt,
     holdsForkGenesis,
+    mirrorsDispute,
     peerBlockHeights,
+    postAnchorsPastMirroredClear,
     stagePrunedChannel,
     stagePrunedChannelPastAnchor,
     waitForMirroredDispute
@@ -257,7 +259,7 @@ describe("Unit: AgreementManager history pruning", function () {
         ).to.deep.equal([]);
     });
 
-    it("pruning on, a dispute moves the chain anchor from a fork it was adopted on to a reduced fork → mirror-blocked (FIND-MIRROR-DISPUTE-CLEAR-1-SEWPKN): the local diamond never clears the left fork's dispute, so no honest peer releases it and each keeps its genesis and the blocks it held when it left", async function () {
+    it("pruning on, a dispute moves the chain anchor from a fork it was adopted on to a reduced fork → the left fork is still disputed in the local diamond, so each honest peer keeps its genesis and the blocks it held when it left", async function () {
         const h = TestSession.getHarness();
         // a same-fork adoption first: the mirror's anchor is on the fork
         // before the dispute moves it
@@ -300,14 +302,59 @@ describe("Unit: AgreementManager history pruning", function () {
             expect(kept.activeForkId, `peer ${peerIndex} moved`).to.equal(
                 newForkId
             );
-            // the mirror keeps the left fork disputed (the finding above):
-            // when it clears the dispute, the left fork is released and
-            // this expectation flips
+            // the reduction's adoption does not clear the dispute data: the
+            // left fork stays disputed until a later adoption clears it
             expect(kept.hasGenesis, "the left fork's genesis").to.equal(true);
             expect(
                 await peerBlockHeights(h, peerIndex, originalForkId),
                 "the left fork's blocks"
             ).to.deep.equal(heldBefore[peerIndex]);
+        }
+    });
+
+    it("pruning on, the chain anchor left a fork still disputed in the local diamond and every honest peer follows the reduced fork, then the chain adopts snapshots of that fork → each honest peer's local diamond clears the left fork's dispute, and the first anchor event after that releases the left fork and deletes its genesis and all its blocks", async function () {
+        const h = TestSession.getHarness();
+        const { forkId: leftForkId } = await stagePrunedChannelPastAnchor(h, {
+            peerCount: 4,
+            blocksBefore: 2,
+            blocksAfter: 1
+        });
+        const maliciousPeerIndex = (await h.query.getNextPeerToWrite()).index;
+        const { newForkId, honestPeerIndices } =
+            await h.scenario.disputeWithReduction({ maliciousPeerIndex });
+        await h.assert.snapshot.localSnapshotsChangedWait({
+            expectedForkId: newForkId
+        });
+        for (const peerIndex of honestPeerIndices)
+            await waitForMirroredDispute(h, peerIndex, leftForkId);
+
+        const releases = await postAnchorsPastMirroredClear(
+            h,
+            newForkId,
+            honestPeerIndices
+        );
+
+        for (const [i, peerIndex] of honestPeerIndices.entries()) {
+            expect(
+                await mirrorsDispute(h, peerIndex, leftForkId),
+                `peer ${peerIndex}'s local diamond disputes the left fork`
+            ).to.equal(false);
+            expect(
+                releases[i],
+                `peer ${peerIndex} released the left fork`
+            ).to.include(leftForkId);
+            expect(
+                await holdsForkGenesis(h, peerIndex, leftForkId),
+                `peer ${peerIndex}'s left fork genesis`
+            ).to.equal(false);
+            expect(
+                await peerBlockHeights(h, peerIndex, leftForkId),
+                `peer ${peerIndex}'s blocks of the left fork`
+            ).to.deep.equal([]);
+            expect(
+                await holdsForkGenesis(h, peerIndex, newForkId),
+                `peer ${peerIndex}'s reduced fork genesis`
+            ).to.equal(true);
         }
     });
 });

@@ -27,7 +27,6 @@
 - [`REQ-PROOFSTORE-7-B5PW2P` (Proof evidence outside block history)](../../../../specification/storage/proof-store.md#req-proofstore-7-b5pw2p)
 - [`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](../../../../specification/peer-communication/synchronization.md#req-sync-5-m7w6jx)
 - [`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../../../../specification/storage/proof-store.md#req-proofstore-8-r38ky5)
-  Partial: `dropLeftForkEvidence` deletes a left fork only once the mirror holds no dispute on it, and the mirror never clears a dispute window, so a left fork that was disputed keeps its history ([`FIND-MIRROR-DISPUTE-CLEAR-1-SEWPKN`](../../../../audit/open-findings.md#find-mirror-dispute-clear-1-sewpkn)).
 
 ## UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D
 

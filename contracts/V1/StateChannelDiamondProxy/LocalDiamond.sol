@@ -160,6 +160,7 @@ contract LocalDiamond is StateChannelManagerProxy {
         }
 
         // Update dispute data only after duplicate delivery has been excluded.
+        _recordDisputedFork(channelId, disputeWindow, forkId, windowCreationTimestamp);
         disputeWindow.forkId = forkId;
         disputeWindow.evidence.creationTimestamp = windowCreationTimestamp;
         // Set lastEvidenceSubmissionTimestamp based on whether this is a threshold final dispute
@@ -270,10 +271,23 @@ contract LocalDiamond is StateChannelManagerProxy {
         return true;
     }
 
+    /// Lists `forkId` in `disputedForks` when the mirror first creates its window, as `DisputeManagerFacet` does, so
+    /// `_clearDisputeData` deletes the window on `ChannelStorageCleared`. A window that already exists is already listed.
+    function _recordDisputedFork(
+        bytes32 channelId,
+        DisputeWindow storage disputeWindow,
+        bytes32 forkId,
+        uint256 newCreationTimestamp
+    ) private {
+        if (disputeWindow.evidence.creationTimestamp != 0 || newCreationTimestamp == 0) return;
+        disputeData[channelId].disputedForks.push(forkId);
+    }
+
     function persistDisputeWindow(bytes32 channelId, DisputeWindow memory disputeWindow) public {
         DisputeData storage _disputeData = disputeData[channelId];
         DisputeWindow storage _disputeWindow = _disputeData.disputeWindowMap[disputeWindow.forkId];
 
+        _recordDisputedFork(channelId, _disputeWindow, disputeWindow.forkId, disputeWindow.evidence.creationTimestamp);
         _disputeWindow.forkId = disputeWindow.forkId;
         _disputeWindow.evidence.creationTimestamp = disputeWindow.evidence.creationTimestamp;
         _disputeWindow.evidence.lastEvidenceSubmissionTimestamp = disputeWindow.evidence.lastEvidenceSubmissionTimestamp;

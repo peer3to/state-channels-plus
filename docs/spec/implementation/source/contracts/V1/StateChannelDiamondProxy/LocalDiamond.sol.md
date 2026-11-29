@@ -6,7 +6,6 @@
 
 - [`INV-MIRROR-1-VAF778` (Single implementation)](../../../../../specification/enforcement/local-mirror.md#inv-mirror-1-vaf778)
 - [`REQ-MIRROR-1-XCY9CB` (Constrained equivalence)](../../../../../specification/enforcement/local-mirror.md#req-mirror-1-xcy9cb)
-  Partial: `onChannelStorageCleared` keeps the mirror's dispute windows, because the mirror never records `disputedForks` ([`FIND-MIRROR-DISPUTE-CLEAR-1-SEWPKN`](../../../../../audit/open-findings.md#find-mirror-dispute-clear-1-sewpkn)).
 - [`REQ-MIRROR-2-E9F3TM` (Unconditional replication)](../../../../../specification/enforcement/local-mirror.md#req-mirror-2-e9f3tm)
 - [`REQ-MIRROR-4-H9C4YS` (Local-first evaluation, adverse answer confirmed)](../../../../../specification/enforcement/local-mirror.md#req-mirror-4-h9c4ys)
 
@@ -14,8 +13,8 @@
 
 Mirror replication
 
-- Setup: Replay event sequences incl. duplicates and the open event; apply inbound blocks again and out of height order; a real join replayed after the open; a mirrored on-chain slash followed by `onChannelStorageCleared`
-- Oracle: Idempotent convergence with on-chain state; an inbound block is stored once and the inbound head with its deposit total never moves back; the mirror's pending set equals the chain's; storage clearing deletes the mirrored slashes and the inbound blocks from the named block down
+- Setup: Replay event sequences incl. duplicates and the open event; apply inbound blocks again and out of height order; a real join replayed after the open; a mirrored on-chain slash, or a dispute window created by `onDisputeCommitted` or `persistDisputeWindow`, followed by `onChannelStorageCleared`
+- Oracle: Idempotent convergence with on-chain state; an inbound block is stored once and the inbound head with its deposit total never moves back; the mirror's pending set equals the chain's; storage clearing deletes the mirrored slashes, every mirrored dispute window and the inbound blocks from the named block down
 
 - [x] `UNIT-TEST-LOCAL-DIAMOND-1-PJE47M.P1` — event replay convergence
 - [x] `UNIT-TEST-LOCAL-DIAMOND-1-PJE47M.P2` — duplicate idempotence
@@ -25,7 +24,10 @@ Mirror replication
 - [x] `UNIT-TEST-LOCAL-DIAMOND-1-PJE47M.P5` — `onInboundMessagesProcessed` with an older block after a newer one stores the older block; the inbound head and its deposit total stay at the newer block
 - [x] `UNIT-TEST-LOCAL-DIAMOND-1-PJE47M.P6` — `onChannelStorageCleared` deletes inbound blocks from the first pruned block the event names and keeps the blocks above it; the inbound head and its deposit total stay
 - [x] `UNIT-TEST-LOCAL-DIAMOND-1-PJE47M.P8` — replaying the open and then a real join's `InboundMessagesProcessed` leaves the mirror's pending set equal to the chain's: exactly the joiner
-- [x] `UNIT-TEST-LOCAL-DIAMOND-1-PJE47M.P9` — `onChannelStorageCleared` deletes the mirrored on-chain slashes (dispute windows: see [`FIND-MIRROR-DISPUTE-CLEAR-1-SEWPKN`](../../../../../audit/open-findings.md#find-mirror-dispute-clear-1-sewpkn))
+- [x] `UNIT-TEST-LOCAL-DIAMOND-1-PJE47M.P9` — `onChannelStorageCleared` deletes the mirrored on-chain slashes
+- [x] `UNIT-TEST-LOCAL-DIAMOND-1-PJE47M.P10` — `onChannelStorageCleared` after `onDisputeCommitted` created a window deletes that window: the fork is no longer disputed and keeps no commitment
+- [x] `UNIT-TEST-LOCAL-DIAMOND-1-PJE47M.P11` — `onChannelStorageCleared` after `persistDisputeWindow` created a window deletes that window
+- [x] `UNIT-TEST-LOCAL-DIAMOND-1-PJE47M.P12` — a fork disputed again after an earlier `onChannelStorageCleared` gets a new window, and the next clearing deletes it
 
 ## UNIT-TEST-LOCAL-DIAMOND-2-G8M3VQ
 

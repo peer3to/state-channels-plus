@@ -13,9 +13,14 @@ let final points advance, post a snapshot to move the chain anchor, call the rea
 waited for in the local diamond), and move the channel to a reduced fork. They assert, per height,
 which blocks, snapshots and states the pruning peer holds, its stored proof, and its fork genesis.
 One re-root runs with pruning off, and one at the stored final point after its state is deleted
-(`stub.deleteStoredState`), where the record must stay byte-equal. The reduced-fork case records
-each honest peer's block heights before the dispute: the mirror never clears the left fork's dispute
-(FIND-MIRROR-DISPUTE-CLEAR-1-SEWPKN), so each keeps exactly those blocks and its genesis.
+(`stub.deleteStoredState`), where the record must stay byte-equal. The first reduced-fork case
+records each honest peer's block heights before the dispute: the reduction's adoption does not clear
+the dispute data, so the left fork stays disputed in the local diamond and each peer keeps exactly
+those blocks and its genesis. The second has the chain adopt a snapshot of the reduced fork, waits
+for each honest peer's forwarded `onChannelStorageCleared`, then has the chain adopt one more and
+records the real `tryReleaseLeftFork` calls (`stub.recordLeftForkReleases`, forwarded): each peer's
+local diamond no longer disputes the left fork, the release ran for it, and its genesis and every
+block of it are gone while the reduced fork's genesis stays.
 
 ## Tests
 
@@ -26,4 +31,5 @@ each honest peer's block heights before the dispute: the mirror never clears the
 - `pruning on, a re-root with no dispute mirrored on the fork → the history below the new anchor is deleted`: REQ-PROOFSTORE-8-R38KY5.T1.P4
 - `pruning off, a re-root with no dispute mirrored on the fork → the anchor moves and nothing below it is deleted`: REQ-PROOFSTORE-8-R38KY5.T1.P14
 - `pruning on, a re-root at a snapshot no stored hop lies above (the stored final point) whose state is not held → the stored proof is kept unchanged and nothing below that snapshot is deleted`: REQ-PROOFSTORE-4-XB8Z9W.T1.P4
-- `pruning on, a dispute moves the chain anchor from a fork it was adopted on to a reduced fork → mirror-blocked (FIND-MIRROR-DISPUTE-CLEAR-1-SEWPKN): the local diamond never clears the left fork's dispute, so no honest peer releases it and each keeps its genesis and the blocks it held when it left`: REQ-PROOFSTORE-8-R38KY5.T1.P6
+- `pruning on, a dispute moves the chain anchor from a fork it was adopted on to a reduced fork → the left fork is still disputed in the local diamond, so each honest peer keeps its genesis and the blocks it held when it left`: REQ-PROOFSTORE-8-R38KY5.T1.P6
+- `pruning on, the chain anchor left a fork still disputed in the local diamond and every honest peer follows the reduced fork, then the chain adopts snapshots of that fork → each honest peer's local diamond clears the left fork's dispute, and the first anchor event after that releases the left fork and deletes its genesis and all its blocks`: REQ-PROOFSTORE-8-R38KY5.T1.P11

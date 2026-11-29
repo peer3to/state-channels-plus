@@ -603,6 +603,9 @@ export class StubService extends ANetworkRpcService<
     private restoreDisputeRequests?: () => void;
     /** The fork id of each `disputeManager.requestDispute` call since `recordDisputeRequests`. */
     private disputeRequestForkIds: ForkId[] = [];
+    private restoreLeftForkReleases?: () => void;
+    /** Each `agreementManager.tryReleaseLeftFork` call since `recordLeftForkReleases`: its fork and its settling. */
+    private leftForkReleases: { forkId: ForkId; settled: Promise<void> }[] = [];
     /** Record of `stubFailNextRestoreAndHoldAbort`, once installed. */
     public failedRestore?: FailedRestoreRecord;
     /** The real runtime abort that `stubFailNextRestoreAndHoldAbort` held. */
@@ -2415,6 +2418,46 @@ export class StubService extends ANetworkRpcService<
         this.restoreDisputeRequests?.();
         this.restoreDisputeRequests = undefined;
         return [...this.disputeRequestForkIds];
+    }
+
+    /**
+     * Record (and forward) this peer's `agreementManager.tryReleaseLeftFork`
+     * calls, the release of a fork the chain anchor left.
+     */
+    public recordLeftForkReleases(): void {
+        this.restoreLeftForkReleases?.();
+        const agreementManager = this.sm.agreementManager;
+        const release = Reflect.get(agreementManager, "tryReleaseLeftFork") as (
+            forkId: ForkId
+        ) => Promise<void>;
+        this.leftForkReleases = [];
+        this.restoreLeftForkReleases = () => {
+            Reflect.deleteProperty(agreementManager, "tryReleaseLeftFork");
+        };
+        Reflect.set(
+            agreementManager,
+            "tryReleaseLeftFork",
+            (forkId: ForkId) => {
+                const released = release.call(agreementManager, forkId);
+                // the caller logs a failed release; the record only waits for it
+                this.leftForkReleases.push({
+                    forkId,
+                    settled: released.catch(() => undefined)
+                });
+                return released;
+            }
+        );
+    }
+
+    /**
+     * Undo {@link recordLeftForkReleases} once every recorded release has
+     * settled; returns the fork id of each recorded call.
+     */
+    public async restoreRecordedLeftForkReleases(): Promise<ForkId[]> {
+        this.restoreLeftForkReleases?.();
+        this.restoreLeftForkReleases = undefined;
+        await Promise.all(this.leftForkReleases.map(({ settled }) => settled));
+        return this.leftForkReleases.map(({ forkId }) => forkId);
     }
 
     public recordSyncFinalityReads(): void {

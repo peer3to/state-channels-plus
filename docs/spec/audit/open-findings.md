@@ -3318,27 +3318,22 @@ with a forge case that joins an unopened channel ID.
 
 ### FIND-MIRROR-DISPUTE-CLEAR-1-SEWPKN
 
-**Defect:** Open (2026-11-23), found by reading only. `_clearDisputeData` deletes the dispute
-windows of the forks listed in `disputedForks`, and only `DisputeManagerFacet` pushes to that list.
+**Defect (2026-11-23):** `_clearDisputeData` deletes the dispute windows of the forks listed in
+`disputedForks`, and only `DisputeManagerFacet` pushed to that list.
 [`LocalDiamond`](../implementation/source/contracts/V1/StateChannelDiamondProxy/LocalDiamond.sol.md)
-`onDisputeCommitted` and `persistDisputeWindow` write windows but never record the fork, so on
-`ChannelStorageCleared` the mirror deletes its on-chain slashes but keeps every dispute window the
-chain deleted. Mirror reads keyed by an old fork (`_isForkDisputed`, `_getGenesisTimestamp`) can then
-differ from the chain, against
-[`REQ-MIRROR-1-XCY9CB` (Constrained equivalence)](../specification/enforcement/local-mirror.md#req-mirror-1-xcy9cb). No
-peer-visible verdict change has been shown.
+`onDisputeCommitted` and `persistDisputeWindow` wrote windows but never recorded the fork, so on
+`ChannelStorageCleared` the mirror kept every dispute window the chain deleted, against
+[`REQ-MIRROR-1-XCY9CB` (Constrained equivalence)](../specification/enforcement/local-mirror.md#req-mirror-1-xcy9cb).
+With pruning on, a fork the chain anchor left then stayed disputed in the mirror and was never
+deleted ([`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../specification/storage/proof-store.md#req-proofstore-8-r38ky5); a four-peer pool run, 2026-11-28).
 
-**Effect on pruning (2026-11-28, executed):** with pruning on, a fork the chain anchor left is
-deleted only once the mirror holds no dispute on it
-([`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../specification/storage/proof-store.md#req-proofstore-8-r38ky5)). The anchor leaves a fork only
-through a reduction of a dispute on that fork, so its mirrored window always exists and is never
-cleared: after the reduced fork's own snapshot adoption cleared the chain's windows, every honest peer
-still read the left fork as disputed and kept its whole history (a four-peer pool run). The planned
-case [`REQ-PROOFSTORE-8-R38KY5.T1.P11`](../specification/storage/proof-store.md#req-proofstore-8-r38ky5.t1.p11) stays without a test until the mirror
-records the fork.
+**Fix (2026-11-29):** both mirror writers list the fork in `disputedForks` when they first create its
+window, as the facet does. The forge cases
+[`UNIT-TEST-LOCAL-DIAMOND-1-PJE47M`](../implementation/source/contracts/V1/StateChannelDiamondProxy/LocalDiamond.sol.md#unit-test-local-diamond-1-pje47m)
+P10–P12 clear storage after a mirrored window and find it deleted, and
+[`REQ-PROOFSTORE-8-R38KY5.T1.P11`](../specification/storage/proof-store.md#req-proofstore-8-r38ky5.t1.p11) now has its test.
 
-**Proposed direction:** Record the fork in `disputedForks` when the mirror first creates its window,
-with a forge case that clears storage after a mirrored dispute.
+**Status:** _Resolved (2026-11-29)._
 
 <a id="find-deploy-1-t2xfrk"></a>
 

@@ -1688,6 +1688,17 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return this.service.restoreRecordedDisputeRequests();
     }
 
+    /** Record (and forward) this peer's left-fork releases. */
+    public recordLeftForkReleases(): boolean {
+        this.service.recordLeftForkReleases();
+        return true;
+    }
+
+    /** Stop recording once the recorded releases settled; the fork id of each. */
+    public async restoreRecordedLeftForkReleases(): Promise<ForkId[]> {
+        return this.service.restoreRecordedLeftForkReleases();
+    }
+
     public recordSyncFinalityReads(): boolean {
         this.service.recordSyncFinalityReads();
         return true;

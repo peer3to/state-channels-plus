@@ -14,7 +14,9 @@ import {
     stageSeatedJoinerHistory
 } from "@test/fixtures/OmittedInboundJoinerStaging";
 import {
+    holdsForkGenesis,
     peerBlockHeights,
+    postAnchorsPastMirroredClear,
     PRUNING_ON,
     stagePrunedChannelPastAnchor
 } from "@test/fixtures/PruningStaging";
@@ -62,9 +64,9 @@ describe("E2E: history pruning", function () {
         expect(synced.finalized.height).to.be.greaterThan(0);
     });
 
-    it("past several final points and a chain anchor advance, honest peers dispute an invalid transition: no auditor stores a counter, the dispute reduces to the next fork and every honest peer follows it", async function () {
+    it("past several final points and a chain anchor advance, honest peers dispute an invalid transition: no auditor stores a counter, the dispute reduces to the next fork and every honest peer follows it; once the chain adopts snapshots of that fork, every honest peer deletes the left fork's history and the channel goes on", async function () {
         const h = TestSession.getHarness();
-        await stagePrunedChannelPastAnchor(h, {
+        const { forkId: leftForkId } = await stagePrunedChannelPastAnchor(h, {
             peerCount: 4,
             blocksBefore: 3,
             blocksAfter: 2
@@ -91,6 +93,24 @@ describe("E2E: history pruning", function () {
                 `peer ${peerIndex} follows the reduced fork`
             ).to.equal(String(newForkId));
         }
+
+        await postAnchorsPastMirroredClear(h, newForkId, honestPeerIndices);
+        for (const peerIndex of honestPeerIndices) {
+            expect(
+                await holdsForkGenesis(h, peerIndex, leftForkId),
+                `peer ${peerIndex}'s left fork genesis`
+            ).to.equal(false);
+            expect(
+                await peerBlockHeights(h, peerIndex, leftForkId),
+                `peer ${peerIndex}'s blocks of the left fork`
+            ).to.deep.equal([]);
+        }
+        await h.transition.advanceState({
+            count: 1,
+            waitForPeers: honestPeerIndices,
+            waitForFinalization: true
+        });
+        await h.assert.sync.peersInSyncWait({ peerIndices: honestPeerIndices });
     });
 
     it("pruning on, the colluders' dispute that hops from the chain anchor above seated Charlie's final point without his JOIN is still killed by Charlie's DisputeFinalPointRegression, and exactly Alice and Bob are slashed", async function () {

@@ -110,6 +110,45 @@ contract LocalDiamondInboundMirrorTest is DiamondHarness {
         assertEq(mirror.getOnChainSlashedParticipants(CHANNEL_ID).length, 0, "slash kept after clearing");
     }
 
+    function test_onChannelStorageCleared_afterAMirroredDispute_deletesItsWindow() public {
+        bytes32 forkId = keccak256("mirrored-dispute-fork");
+        localDiamond.onDisputeCommitted(CHANNEL_ID, _dispute(forkId), block.timestamp, false, block.timestamp);
+        assertTrue(mirror.isForkDisputed(CHANNEL_ID, forkId), "dispute not mirrored");
+
+        localDiamond.onChannelStorageCleared(CHANNEL_ID, bytes32(0), 1, 0);
+
+        assertFalse(mirror.isForkDisputed(CHANNEL_ID, forkId), "window kept after clearing");
+        assertEq(mirror.getWindowCommitments(CHANNEL_ID, forkId).length, 0, "commitment kept after clearing");
+    }
+
+    function test_onChannelStorageCleared_afterAPersistedDisputeWindow_deletesIt() public {
+        bytes32 forkId = keccak256("persisted-dispute-fork");
+        DisputeWindow memory disputeWindow;
+        disputeWindow.forkId = forkId;
+        disputeWindow.evidence.creationTimestamp = block.timestamp;
+        disputeWindow.evidence.lastEvidenceSubmissionTimestamp = block.timestamp;
+        localDiamond.persistDisputeWindow(CHANNEL_ID, disputeWindow);
+        assertTrue(mirror.isForkDisputed(CHANNEL_ID, forkId), "window not persisted");
+
+        localDiamond.onChannelStorageCleared(CHANNEL_ID, bytes32(0), 1, 0);
+
+        assertFalse(mirror.isForkDisputed(CHANNEL_ID, forkId), "window kept after clearing");
+    }
+
+    function test_onChannelStorageCleared_disputeAfterAnEarlierClearing_deletesTheNewWindow() public {
+        bytes32 forkId = keccak256("redisputed-fork");
+        localDiamond.onDisputeCommitted(CHANNEL_ID, _dispute(forkId), block.timestamp, false, block.timestamp);
+        localDiamond.onChannelStorageCleared(CHANNEL_ID, bytes32(0), 1, 0);
+        Dispute memory laterDispute = _dispute(forkId);
+        laterDispute.input.disputer = address(0xD2);
+        localDiamond.onDisputeCommitted(CHANNEL_ID, laterDispute, block.timestamp, false, block.timestamp);
+        assertTrue(mirror.isForkDisputed(CHANNEL_ID, forkId), "later dispute not mirrored");
+
+        localDiamond.onChannelStorageCleared(CHANNEL_ID, bytes32(0), 2, 0);
+
+        assertFalse(mirror.isForkDisputed(CHANNEL_ID, forkId), "later window kept after clearing");
+    }
+
     function test_openReplay_eitherOrder_storesTheGenesisInboundBlockOnlyThroughTheInboundEvent() public {
         (MessageBlock memory genesisBlock, StateSnapshot memory genesisSnapshot, bytes memory genesisState) =
             _openAndRecordGenesis();
@@ -207,6 +246,12 @@ contract LocalDiamondInboundMirrorTest is DiamondHarness {
         (genesisSnapshot, genesisState) = abi.decode(
             _logData(logs, StateChannelManagerEvents.ChannelOpened.selector, GENESIS_CHANNEL_ID), (StateSnapshot, bytes)
         );
+    }
+
+    function _dispute(bytes32 forkId) internal pure returns (Dispute memory dispute) {
+        dispute.input.channelId = CHANNEL_ID;
+        dispute.input.forkId = forkId;
+        dispute.input.disputer = address(0xD1);
     }
 
     function _inboundBlock(bytes32 previousBlockHash, uint256 blockHeight, uint256 totalDeposits)
