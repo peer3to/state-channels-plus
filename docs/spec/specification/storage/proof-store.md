@@ -94,7 +94,9 @@ proved and whose full state the node holds: one the node executed, installed, or
 anchor itself. It never names a point the node's executed or installed history has not reached.
 Writes to the stored proof are applied one at a time, in the order they were queued. A write that
 was computed from an earlier read MUST be dropped when the record changed since that read or when
-its fork is no longer the active fork. A reader MUST see every write queued before its read. The
+its fork is no longer the active fork. A reader MUST see every write queued before its read,
+except signer admission, which reads the record as stored at that moment: a lagging final point only
+widens this node's admission set, and the hop from the fork genesis alone decides a penalty. The
 writers triggered by a block commit, a stored-block merge or a chain snapshot update are not
 awaited by their trigger, so a reader can see a record whose final point is below what executed
 history already proves; it then builds from that lower final point, which is still valid.

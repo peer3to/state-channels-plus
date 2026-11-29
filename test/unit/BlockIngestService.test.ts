@@ -24,6 +24,7 @@ import {
     stageSpectatorWithoutGenesisRun,
     stageUnobservedInboundTopUp
 } from "@test/fixtures/SignerAdmissionStaging";
+import { queueHeldReRoot } from "@test/fixtures/StoredProofStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -626,6 +627,59 @@ describe("Unit: BlockIngestService", function () {
             ).to.equal(false);
             // the verdict did not wait for the run: its event is still held
             expect(await held.heldCount()).to.be.greaterThan(0);
+        });
+
+        it("a leaver signs a fresh block above its exit at a peer whose departure hop is not final, while a queued stored-proof write is held → judged without waiting for the write: the block is stored with that signature while the write is still held", async function () {
+            const h = TestSession.getHarness();
+            const { forkId, joinerIndex } = await stageDepartureHopNotFinal(h);
+            const { leader, observer, authored, startHeight } =
+                await h.transition.authorNextBlockOffWireWait({
+                    observerIndex: 0
+                });
+            const confirmation = decodeConfirmation(
+                authored.encodedBlockConfirmation
+            );
+            const leaverSignature = await h
+                .getPeer(joinerIndex)
+                .signer.signMessage(ethers.getBytes(authored.hash));
+            const reRoot = await queueHeldReRoot(h, observer.index);
+            const stub = h.control(observer).stub;
+            try {
+                await h.transition.ingestBlockConfirmationWait({
+                    peerIndex: observer.index,
+                    blockConfirmation: {
+                        signedBlock: confirmation.signedBlock,
+                        signatures: [
+                            ...confirmation.signatures,
+                            leaverSignature as Bytes
+                        ]
+                    },
+                    ingestOptions: {
+                        origin: BlockOrigin.NETWORK,
+                        senderAddress: leader.address
+                    },
+                    keepConnection: true,
+                    processedKeepConnection: true
+                });
+
+                const stored = await h
+                    .control(observer)
+                    .query.getBlockByHeight(forkId, startHeight)
+                    .request();
+                expect(stored, "stored while the write is held").to.not.equal(
+                    null
+                );
+                expect(stored!.hash).to.equal(authored.hash);
+                expect(stored!.confirmationSignatures).to.include(
+                    leaverSignature
+                );
+                // the queued write is still parked at its walk
+                expect(
+                    await stub.getStoredProofWalkHoldEntered().request()
+                ).to.equal(1);
+            } finally {
+                await reRoot.release();
+            }
         });
 
         it("a never-member key signs a fresh block at a spectator that holds no inbound run below its synced point and cannot fetch one → stripped without penalty on the first judgement: the block is stored without it and the sender is not cut", async function () {

@@ -1171,10 +1171,8 @@ class AgreementManager {
     public async getLocalFinalizedSnapshot(
         forkId: ForkId
     ): Promise<StateSnapshot | undefined> {
-        const stored = await this.readStoredProof(forkId);
-        return stored && stored.hops.length > 0
-            ? StateSnapshot.from(stored.finalizedSnapshot)
-            : undefined;
+        await this.storedProofWrites;
+        return this.getHeldLocalFinalizedSnapshot(forkId);
     }
 
     /**
@@ -1232,9 +1230,11 @@ class AgreementManager {
 
         const hopEnd = previous ?? resulting;
 
-        // this node's union: the hop from its final point to the block
+        // this node's union: the hop from its final point to the block. The
+        // queued stored-proof writes are not awaited: a lagging final point
+        // only widens this union, and the hop from the genesis decides foreign
         const finalPoint =
-            (await this.getLocalFinalizedSnapshot(block.forkId)) ??
+            this.getHeldLocalFinalizedSnapshot(block.forkId) ??
             (await this.getConstructionStart(block.forkId)).snapshot;
         if (finalPoint.blockHeight < block.height) {
             const nodeUnion = await this.getHopSigners(finalPoint, hopEnd);
@@ -1293,6 +1293,19 @@ class AgreementManager {
     ): Promise<StoredProof | undefined> {
         await this.storedProofWrites;
         return this.storage.storedProofs.get(forkId);
+    }
+
+    /**
+     * The latest locally finalized state as stored now, without waiting for
+     * the queued stored-proof writes (`getLocalFinalizedSnapshot` waits).
+     */
+    private getHeldLocalFinalizedSnapshot(
+        forkId: ForkId
+    ): StateSnapshot | undefined {
+        const stored = this.storage.storedProofs.get(forkId);
+        return stored && stored.hops.length > 0
+            ? StateSnapshot.from(stored.finalizedSnapshot)
+            : undefined;
     }
 
     /** Queues `write` after every queued stored-proof write; a failed write is logged and the stored proof kept. */

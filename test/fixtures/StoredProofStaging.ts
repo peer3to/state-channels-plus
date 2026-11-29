@@ -31,6 +31,7 @@ import {
     syncEvidenceView
 } from "@test/fixtures/SyncProofStaging";
 import { stageSpectatorBehindUnfinalizedTail } from "@test/fixtures/SyncReplayBaseStaging";
+import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { ethers } from "ethers";
 
@@ -771,6 +772,55 @@ export async function reRootStoredProofAt(
         },
         { anchor: anchorHash }
     );
+}
+
+/**
+ * Peer `peerIndex` queues a re-root of its stored proof at the snapshot one
+ * below its final point, and the re-root's walk is held
+ * (`stub.holdStoredProofWalkFrom`), so the stored-proof write queue waits
+ * behind it. Returns the read record, the anchor, and `release`, which lets
+ * the re-root run on and resolves once it is done.
+ */
+export async function queueHeldReRoot(
+    h: MathPeerTestHarness,
+    peerIndex: number
+): Promise<{
+    before: StoredProofView;
+    anchor: SnapshotPoint;
+    release: () => Promise<void>;
+}> {
+    const peer = h.getPeer(peerIndex);
+    const stub = h.control(peer).stub;
+    const before = await storedProofView(h, peerIndex);
+    expect(before, "the stored proof").to.not.equal(null);
+    expect(before!.hopHeights, "a hop to re-root").to.not.be.empty;
+    const anchorHeight = before!.finalized.height - 1;
+    const anchorSnapshot = await snapshotAt(h, peerIndex, anchorHeight);
+    const anchor = { hash: String(anchorSnapshot.hash), height: anchorHeight };
+    await stub.holdStoredProofWalkFrom(anchor.hash).request();
+    await h.execOnHost(
+        peer,
+        (sm, args) => {
+            const snapshot = sm.storage.stateSnapshots.getStateSnapshotByHash(
+                args.anchor
+            )!;
+            // detached: the re-root waits at its walk until released
+            void sm.agreementManager.reRootStoredProof(snapshot);
+        },
+        { anchor: anchor.hash }
+    );
+    await waitFor(
+        async () => (await stub.getStoredProofWalkHoldEntered().request()) === 1
+    );
+    return {
+        before: before!,
+        anchor,
+        release: async () => {
+            await stub.releaseStoredProofWalk().request();
+            // the queue drains behind the released re-root
+            await storedProofView(h, peerIndex);
+        }
+    };
 }
 
 async function genesisHash(

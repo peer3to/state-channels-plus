@@ -632,6 +632,13 @@ export class StubService extends ANetworkRpcService<
     private syncWindowHold?: HeldRpcReply;
     private restoreSyncWindow?: () => void;
     private syncInstallHold?: HeldRpcReply;
+    // the held stored-proof walk (`holdStoredProofWalkFrom`): calls that
+    // entered it, and the release of the parked one
+    private storedProofWalkHold?: {
+        entered: number;
+        release: () => void;
+        restore: () => void;
+    };
     // accepted discovery sockets this realm's listeners stopped reading
     private heldAcceptedSockets: WebSocket[] = [];
     // listener port -> the listener read at that port; a closed listener
@@ -5112,6 +5119,59 @@ export class StubService extends ANetworkRpcService<
             );
             yield* original(forkId, stateProof, evidence, fromTier);
         };
+    }
+
+    /**
+     * Park the next walk from the trusted start `startHash` that a stored
+     * proof read or write runs (`AgreementManager.walkFromStart`: an
+     * advance's fold, a re-root, a proof build) until
+     * `releaseStoredProofWalk`. A held write keeps the stored-proof write
+     * queue waiting behind it. Later walks run unheld.
+     */
+    public holdStoredProofWalkFrom(startHash: Hash): void {
+        const agreementManager = this.sm.agreementManager;
+        const original = agreementManager["walkFromStart"];
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        const restore = () => {
+            agreementManager["walkFromStart"] = original;
+        };
+        const hold = { entered: 0, release, restore };
+        this.storedProofWalkHold = hold;
+        agreementManager["walkFromStart"] = async function (
+            forkId,
+            stateProof,
+            evidence,
+            start
+        ) {
+            if (hold.entered === 0 && start.hash === startHash) {
+                hold.entered += 1;
+                restore();
+                await gate;
+            }
+            return original.call(
+                agreementManager,
+                forkId,
+                stateProof,
+                evidence,
+                start
+            );
+        };
+    }
+
+    /** How many walks entered the `holdStoredProofWalkFrom` hold (0 or 1). */
+    public getStoredProofWalkHoldEntered(): number {
+        return this.storedProofWalkHold?.entered ?? 0;
+    }
+
+    /** Release the parked stored-proof walk and restore the real walk. */
+    public releaseStoredProofWalk(): boolean {
+        const hold = this.storedProofWalkHold;
+        if (!hold) return false;
+        hold.restore();
+        hold.release();
+        this.storedProofWalkHold = undefined;
+        return true;
     }
 
     /** Release the parked walk whose proof ends at `latestBlockHash`. */

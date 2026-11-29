@@ -2304,6 +2304,20 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return true;
     }
 
+    /** Park the next stored-proof walk from the trusted start `startHash`. */
+    public holdStoredProofWalkFrom(startHash: Hash): boolean {
+        this.service.holdStoredProofWalkFrom(startHash);
+        return true;
+    }
+
+    public getStoredProofWalkHoldEntered(): number {
+        return this.service.getStoredProofWalkHoldEntered();
+    }
+
+    public releaseStoredProofWalk(): boolean {
+        return this.service.releaseStoredProofWalk();
+    }
+
     /** Park this peer's audit proof walks before the walk and its persistence. */
     public stubHoldProofWalks(): boolean {
         this.service.installProofWalkHold();
