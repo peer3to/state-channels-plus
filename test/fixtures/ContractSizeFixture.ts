@@ -25,6 +25,11 @@ export const contractSizeExemptions: readonly ContractSizeExemption[] = [
     },
     {
         fullyQualifiedName:
+            "contracts/test/OversizedFacetUnion.sol:OversizedFacetUnion",
+        reason: "contract test helper, oversized on purpose for the production rejection case"
+    },
+    {
+        fullyQualifiedName:
             "contracts/test/SimpleNumberStorage.sol:SimpleNumberStorage",
         reason: "contract test helper"
     }

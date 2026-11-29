@@ -25,9 +25,9 @@ import {
     Logger,
     Type
 } from "@/utils";
+import { indexedTopic } from "@/utils/bytes32";
 import { ChannelKey, channelKey as toChannelKey } from "@/utils/channelKey";
 import { assertLogQueryMaxBlocks, config } from "@/utils/config";
-import type { LocalDiamondContract } from "@/utils/localDiamond";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import { settleBy } from "@/utils/settleBy";
 import { StateChannelManagerInterface } from "@typechain-types";
@@ -36,14 +36,7 @@ import {
     MessageBlockStruct,
     StateSnapshotStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
-import {
-    BytesLike,
-    Filter,
-    Log,
-    Provider,
-    hexlify,
-    zeroPadValue
-} from "ethers";
+import { BytesLike, Filter, Log, Provider } from "ethers";
 
 type BlockState = { pending: number; complete: boolean; failed: boolean };
 type OnChainBlockValidationKey = string;
@@ -57,6 +50,8 @@ export type BlockCalldataRecoveryResult = {
     validationScheduled: boolean;
 };
 type BlockStates = Map<BlockNumber, BlockState>;
+/** The participants whose slash event this service handed to its handler. */
+type HandledSlashes = Set<ChecksumAddress>;
 type StateChannelManagerEventName =
     keyof StateChannelManagerInterface["filters"];
 const STATE_CHANNEL_MANAGER_EVENT_NAMES = [
@@ -67,7 +62,6 @@ const STATE_CHANNEL_MANAGER_EVENT_NAMES = [
     "DisputeCommittedWithAuditingData",
     "ChainSlashed",
     "DisputeReducedResultCommitted",
-    "WithdrawalsUpdated",
     "ChannelStorageCleared",
     "DisputeKilled",
     "InboundMessagesProcessed"
@@ -146,6 +140,12 @@ export default class EventSyncService {
     private readonly eventBlockNumbers = new Map<EventKey, BlockNumber>();
     /** Per-channel pending event counts used to publish completed block watermarks. */
     private readonly blockStates = new Map<ChannelKey, BlockStates>();
+    /**
+     * Per channel, the slashes this service's handlers took in (ChainSlashed,
+     * DisputeKilled): what slash recovery compares the chain's set with. A
+     * channel's storage clearing empties it, as it empties the chain's set.
+     */
+    private readonly handledSlashes = new Map<ChannelKey, HandledSlashes>();
     private readonly logger: Logger;
     private channelId: ChannelId;
 
@@ -155,8 +155,7 @@ export default class EventSyncService {
         private readonly eventHandler: EventHandler,
         private readonly storage: Storage,
         private readonly timeConfig: TimeConfig,
-        logger: Logger,
-        private readonly localDiamondContract: LocalDiamondContract
+        logger: Logger
     ) {
         this.channelId = channelId;
         this.logger = logger.child({ component: "EventSyncService" });
@@ -445,10 +444,9 @@ export default class EventSyncService {
     }
 
     /**
-     * `read` pinned to the chain's head block, with that block. Applied to the
-     * local diamond as the block's last log (`END_OF_BLOCK_LOG_INDEX`), an
-     * answer from an RPC node behind a log already applied loses the event
-     * ordering: logs arrive from every node, a read goes to one.
+     * `read` pinned to the chain's head block, with that block. Logs come from
+     * every node, a read goes to one: the read is pinned to the head block it
+     * reports, so a caller can compare it with an event's block.
      */
     public async readAtHead<T>(
         read: (blockTag: number) => Promise<T>
@@ -507,9 +505,9 @@ export default class EventSyncService {
      * Pull missing membership through the same handlers as live events.
      * `false` when the chain cannot back it: the inbound run or the
      * authoritative slash set is still missing after log recovery. A failure
-     * of the local handlers or the local diamond throws, also when it applies
-     * a log the recovery read, and so does a failed recovery read. Applying it
-     * makes no chain call that `membership` already answers.
+     * of the local handlers throws, also when they apply a log the recovery
+     * read, and so does a failed recovery read. Applying it makes no chain
+     * call that `membership` already answers.
      */
     public async synchronizeChainMembership(
         channelId: ChannelId,
@@ -526,17 +524,17 @@ export default class EventSyncService {
             membership
         );
         if (!inbound) return false;
-        // the local diamond applies an inbound block idempotently and never
-        // moves its head back -> the whole pending run fills any block it
-        // misses, also below its head. Its pending set then holds the pinned
-        // one, so the snapshot below reads no pending set from the chain.
+        // the handlers apply an inbound block idempotently -> the whole
+        // pending run fills any block they miss.
+        // the pin is set before the handlers: their bus events run the join
+        // checks, which read the pin
+        this.eventHandler.observePendingSetChangedAt(membership.blockNumber);
         for (const block of inbound)
             await this.eventHandler.onInboundMessagesProcessed(
                 channelId,
                 block
             );
-        // at the end of the pinned block: the local diamond drops it when a
-        // later StateSnapshotUpdated log was already applied
+        // at the end of the pinned block
         await this.eventHandler.onStateSnapshotUpdated(
             channelId,
             membership.snapshot,
@@ -551,18 +549,16 @@ export default class EventSyncService {
     /**
      * Recover authoritative slashes through the ordinary timestamped event
      * handlers. `true` when the chain's set holds a slash outside
-     * `previouslyObserved` (the local diamond's set when omitted).
+     * `previouslyObserved` (the slashes this service handled when omitted).
      */
     public async recoverOnChainSlashes(
         channelId: ChannelId,
         previouslyObserved?: readonly Address[]
     ): Promise<boolean> {
         const membership = await this.readPinnedChainMembership(channelId);
-        const previous =
-            previouslyObserved ??
-            (await this.localDiamondContract.getOnChainSlashedParticipants(
-                channelId
-            ));
+        const previous = previouslyObserved ?? [
+            ...this.getHandledSlashes(channelId)
+        ];
         if (!(await this.recoverSlashes(channelId, membership)))
             throw new Error(
                 "Slash recovery did not recover the authoritative set"
@@ -694,18 +690,17 @@ export default class EventSyncService {
     }
 
     /**
-     * Dispatch the slash logs the local diamond misses for `membership`'s
-     * authoritative set, up to its pinned block. Whether the local diamond
-     * then holds the whole set.
+     * Dispatch the slash logs this service has not handled for `membership`'s
+     * authoritative set, up to its pinned block. Whether the handled slashes
+     * then hold the whole set.
      */
     private async recoverSlashes(
         channelId: ChannelId,
         membership: PinnedChainMembership
     ): Promise<boolean> {
-        const local = this.localDiamondContract;
         const expected = membership.slashed;
-        let held = await local.getOnChainSlashedParticipants(channelId);
-        if (expected.every((address) => held.includes(address))) return true;
+        const held = this.getHandledSlashes(channelId);
+        if (expected.every((address) => held.has(address))) return true;
         for await (const logs of this.searchLogs(
             channelId,
             ["ChainSlashed", "DisputeKilled"],
@@ -718,13 +713,15 @@ export default class EventSyncService {
                     const args = this.parseLog(log)?.args;
                     return (
                         args &&
-                        !held.includes(args.participant ?? args.disputer)
+                        !held.has(
+                            getChecksumAddress(
+                                args.participant ?? args.disputer
+                            )
+                        )
                     );
                 })
             );
-            held = await local.getOnChainSlashedParticipants(channelId);
-            if (expected.every((address) => held.includes(address)))
-                return true;
+            if (expected.every((address) => held.has(address))) return true;
         }
         return false;
     }
@@ -797,6 +794,16 @@ export default class EventSyncService {
             if (missing.size === 0) break;
         }
         return missing;
+    }
+
+    private getHandledSlashes(channelId: ChannelId): HandledSlashes {
+        const key = toChannelKey(channelId);
+        let handled = this.handledSlashes.get(key);
+        if (!handled) {
+            handled = new Set();
+            this.handledSlashes.set(key, handled);
+        }
+        return handled;
     }
 
     /** The key one contract log is scheduled under. */
@@ -986,6 +993,10 @@ export default class EventSyncService {
                 );
                 break;
             case "StateSnapshotUpdated":
+                // before the handler: its bus event runs the join checks, which read the pin
+                this.eventHandler.observePendingSetChangedAt(
+                    coordinate.blockNumber
+                );
                 await this.eventHandler.onStateSnapshotUpdated(
                     args.channelId,
                     args.stateSnapshot,
@@ -1016,6 +1027,9 @@ export default class EventSyncService {
                 );
                 break;
             case "ChainSlashed":
+                this.getHandledSlashes(scheduledChannelId).add(
+                    getChecksumAddress(args.participant)
+                );
                 await this.eventHandler.onChainSlashed(
                     args.channelId,
                     args.participant,
@@ -1032,14 +1046,8 @@ export default class EventSyncService {
                     coordinate
                 );
                 break;
-            case "WithdrawalsUpdated":
-                await this.eventHandler.onWithdrawalsUpdated(
-                    args.channelId,
-                    args.totalWithdrawals,
-                    coordinate
-                );
-                break;
             case "ChannelStorageCleared":
+                this.getHandledSlashes(scheduledChannelId).clear();
                 await this.eventHandler.onChannelStorageCleared(
                     args.channelId,
                     args.firstPrunedInboundMessageBlockHash,
@@ -1049,6 +1057,9 @@ export default class EventSyncService {
             case "DisputeKilled": {
                 const block = await this.getProvider().getBlock(log.blockHash);
                 if (!block) throw new Error(`Block ${log.blockHash} not found`);
+                this.getHandledSlashes(scheduledChannelId).add(
+                    getChecksumAddress(args.disputer)
+                );
                 await this.eventHandler.onDisputeKilled(
                     args.channelId,
                     args.forkId,
@@ -1059,6 +1070,9 @@ export default class EventSyncService {
                 break;
             }
             case "InboundMessagesProcessed":
+                this.eventHandler.observePendingSetChangedAt(
+                    coordinate.blockNumber
+                );
                 await this.eventHandler.onInboundMessagesProcessed(
                     args.channelId,
                     args.messageBlock
@@ -1172,10 +1186,8 @@ export default class EventSyncService {
             address: String(this.stateChannelManagerContract.target),
             topics: [
                 topics,
-                zeroPadValue(hexlify(channelId), 32),
-                ...indexedTopics.map((topic) =>
-                    zeroPadValue(hexlify(topic), 32)
-                )
+                indexedTopic(channelId),
+                ...indexedTopics.map(indexedTopic)
             ]
         };
     }

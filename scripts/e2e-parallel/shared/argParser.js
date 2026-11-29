@@ -23,6 +23,7 @@ Options:
       --forge-threads <count>    Threads per forge task (default 1)
       --test-parallel-script    Include parallel-runner infrastructure tests
       --test-browser            Include browser gates and browser-required Mocha tests
+      --lc-tests                Include light client tests (need a peer3 node: PEER3_NODE_BIN, else zero-fee-node on PATH)
       --browser-only             Discover only browser gates
       --no-browser               Skip browser gates
   -d, --log-dir, --logDir, --dir <path>
@@ -36,6 +37,8 @@ Options:
       --source-tests             Run the TypeScript sources under ts-node instead of the compiled dist tree
       --skip-build               Reuse existing contracts and dist tree without rebuilding
       --slots <count>            Local warm E2E infrastructure slots (0 disables)
+      --use-slot <file>          Run on the slot this JSON file names ({nodeUrl, discoveryUrl, cacheDir}),
+                                  started and kept by the caller, instead of starting one
   -w, --workers <count>          Concurrent tests per local or remote worker
       --target-load <number>     Local maximum average load per CPU core
   -i, --interval <ms>            Local scheduler admission interval
@@ -53,7 +56,7 @@ Options:
       --discovery-timeout <ms>   Time to wait for the first worker
       --forward-env <name>       Environment variable to forward (repeatable)
 
-By default Mocha tests (excluding parallel-runner and browser-required tests)
+By default Mocha tests (excluding parallel-runner, browser-required and light client tests)
 and all Foundry test contracts under test/ are discovered and logs are written to a new logs/run-N directory.
 Use --e2e-only only when the ordinary Mocha tier is not needed; it also drops
 the forge and browser tiers.
@@ -103,10 +106,14 @@ function parseCliArgs(argv) {
         // --no-browser drops them, --browser-only drops every other tier.
         browser: false,
         testParallelScript: false,
+        // Light client tests are opt-in via --lc-tests.
+        lightClient: false,
         browserOnly: false,
         dryRun: false,
         // Warm slot pool size; undefined → DEFAULT_SLOTS.
         slots: undefined,
+        // A slot the caller started and keeps (JSON file path); undefined → start slots.
+        useSlot: undefined,
         // Optional hard cap on concurrent running tests (on top of the
         // load/memory gate); undefined → gate-only.
         workers: undefined,
@@ -163,6 +170,20 @@ function parseCliArgs(argv) {
             )
                 throw new Error("--cost-cache requires a nonempty path");
             options.costCachePath = value;
+            continue;
+        }
+        if (arg === "--use-slot" || arg.startsWith("--use-slot=")) {
+            const value =
+                arg === "--use-slot"
+                    ? argv[++i]
+                    : arg.slice("--use-slot=".length);
+            if (
+                !value?.trim() ||
+                value.startsWith("-") ||
+                value.includes("\u0000")
+            )
+                throw new Error("--use-slot requires a nonempty path");
+            options.useSlot = value;
             continue;
         }
         if (arg === "--cost-cache-read-only") {
@@ -263,6 +284,10 @@ function parseCliArgs(argv) {
         }
         if (arg === "--test-browser") {
             options.browser = true;
+            continue;
+        }
+        if (arg === "--lc-tests") {
+            options.lightClient = true;
             continue;
         }
         if (arg === "--browser-only") {
@@ -566,6 +591,14 @@ function parseCliArgs(argv) {
     }
     if (options.browserOnly && options.forgeOnly) {
         throw new Error("--browser-only conflicts with --forge-only");
+    }
+    if (options.useSlot !== undefined && options.distributed) {
+        throw new Error(
+            "--use-slot is local only; it conflicts with --distributed"
+        );
+    }
+    if (options.useSlot !== undefined && options.slots !== undefined) {
+        throw new Error("--use-slot conflicts with --slots");
     }
     if (!options.distributed && options.distributedOptionsProvided) {
         throw new Error("Distributed-only options require --distributed");

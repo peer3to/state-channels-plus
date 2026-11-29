@@ -219,7 +219,6 @@ export type EventSpies = {
     onDisputeCommitted?: sinon.SinonSpy;
     onChainSlashed?: sinon.SinonSpy;
     onDisputeReducedResultCommitted?: sinon.SinonSpy;
-    onWithdrawalsUpdated?: sinon.SinonSpy;
     onChannelStorageCleared?: sinon.SinonSpy;
     onDisputeKilled?: sinon.SinonSpy;
     onInboundMessagesProcessed?: sinon.SinonSpy;
