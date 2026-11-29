@@ -69,10 +69,6 @@ export function sum(values: number[]): number {
     return values.reduce((total, value) => total + value, 0);
 }
 
-export function sleep(ms: number): Promise<void> {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
 /** Clock ticks per second of /proc's CPU times, read once. */
 let clockTicks: number | undefined;
 

@@ -68,6 +68,7 @@ import os from "node:os";
 import path from "node:path";
 import { PEER3_LIGHT_CLIENT_CHAIN } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientChain";
 import { contractStorageKey } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/frontierStateKeys";
+import { sleep } from "@/utils";
 import {
     LightClientNodeFixture,
     PARTITION_CONTRACT
@@ -79,7 +80,6 @@ import {
     hostDescription,
     percentile,
     processUsage,
-    sleep,
     withinTime,
     spread
 } from "./benchUtils";
