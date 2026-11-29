@@ -1,4 +1,5 @@
 import type StateManager from "../StateManager";
+import type { BlockNumber } from "@/eventHandlers/EventHandler";
 import { Block } from "@/models";
 import { Status } from "@/types";
 import { isCommittedParticipantStatus } from "@/types/flags";
@@ -11,7 +12,7 @@ import {
     Codec,
     Type
 } from "@/utils";
-import { preferLocal } from "@/utils/localDiamond";
+import { errorMessage } from "@/utils/errorMessage";
 import type {
     MessageBlockStruct,
     StateSnapshotStruct
@@ -34,6 +35,14 @@ export default class MembershipService {
     private onChainEligibility: Set<ChecksumAddress> = new Set();
     private offChainEligibility: Set<ChecksumAddress> = new Set();
     private readonly knownSlashes: Set<ChecksumAddress> = new Set();
+    /**
+     * The latest block of an event this peer handled that changes the pending
+     * set: InboundMessagesProcessed (adds JOINs), StateSnapshotUpdated
+     * (consumes them).
+     */
+    private lastPendingSetChangeBlock?: BlockNumber;
+    // the pin whose failed read was last warned about: one warning per pin
+    private lastWarnedPinBlock?: BlockNumber;
 
     constructor(
         private readonly stateManager: StateManager,
@@ -105,8 +114,16 @@ export default class MembershipService {
             this.onChainEligibility.add(getChecksumAddress(join.participant));
             // this signer's own join is observed by ChannelJoinService: it
             // subscribes to the inbound and snapshot events and reads the
-            // local diamond's pending set
+            // chain's pending set
         }
+    }
+
+    /** The handler ran for an event of `blockNumber` that changes the pending set. */
+    public observePendingSetChangedAt(blockNumber: BlockNumber): void {
+        this.lastPendingSetChangeBlock = Math.max(
+            this.lastPendingSetChangeBlock ?? blockNumber,
+            blockNumber
+        );
     }
 
     public publishOffChainEligibility(participants: readonly Address[]): void {
@@ -174,31 +191,72 @@ export default class MembershipService {
     }
 
     /**
-     * Whether the local chain mirror lists this signer as pending. It reads
-     * the mirror only: the join service starts its force-join bounds from
-     * this observation, and a direct chain answer must not start them early.
+     * Whether the chain's pending set lists this signer as of the block of
+     * the last event this peer handled that changes it (an inbound batch or a
+     * snapshot update). The join service starts its force-join bounds from
+     * this observation: a read at the head could list a JOIN whose inbound
+     * messages this peer has not handled, and must not start them early.
+     * False before any such event was handled. Undefined when the pinned
+     * read failed: not observed, but not known to be unlisted either.
+     * A failed read moves the pin to the newest fully handled block (below
+     * the completed-block watermark) when that is later, and reads once there:
+     * no pending-set event was handled between the two, so the answer is the
+     * same at a block the node still holds.
      */
-    public async isSignerPendingInMirror(
+    public async isSignerPendingAtLastPendingSetChange(
         channelId: ChannelId = this.stateManager.channelId
-    ): Promise<boolean> {
-        return this.includesSigner(
-            (await this.stateManager.diamondStateMachine.localDiamondContract.getPendingParticipants(
-                channelId
-            )) as Address[]
+    ): Promise<boolean | undefined> {
+        const pinBlock = this.lastPendingSetChangeBlock;
+        if (pinBlock === undefined) return false;
+        const isPendingAtPin = await this.readSignerPendingAt(
+            pinBlock,
+            channelId
         );
+        if (isPendingAtPin !== undefined) return isPendingAtPin;
+        const watermark =
+            this.stateManager.storage.eventSync.getLatestProcessedBlock(
+                channelId
+            );
+        if (watermark === undefined || watermark - 1 <= pinBlock)
+            return undefined;
+        this.observePendingSetChangedAt(watermark - 1);
+        return this.readSignerPendingAt(watermark - 1, channelId);
+    }
+
+    private async readSignerPendingAt(
+        blockNumber: BlockNumber,
+        channelId: ChannelId
+    ): Promise<boolean | undefined> {
+        try {
+            const pending = await this.stateManager.eventHandler.readAtBlock(
+                blockNumber,
+                (blockTag) =>
+                    this.stateManager.stateChannelManagerContract.getPendingParticipants(
+                        channelId,
+                        { blockTag }
+                    )
+            );
+            return !!pending && this.includesSigner(pending as Address[]);
+        } catch (error) {
+            // e.g. a node that no longer holds the state at the pin: not observed there
+            if (this.lastWarnedPinBlock !== blockNumber) {
+                this.lastWarnedPinBlock = blockNumber;
+                this.logger.warn(
+                    "The pending set could not be read at the last pending-set change; the join is not observed yet",
+                    { blockNumber, error: errorMessage(error) }
+                );
+            }
+            return undefined;
+        }
     }
 
     /**
      * Whether the chain's pending set (unconsumed JOINs) lists this signer.
-     * The local mirror holds only JOINs the chain processed, so a mirror that
-     * lists the signer answers without a chain read; otherwise the chain
-     * confirms the absence, since the JOIN can land after the mirror's
-     * inbound head. A failed read rejects the caller.
+     * A failed read rejects the caller.
      */
     public async isSignerPendingOnChain(
         channelId: ChannelId = this.stateManager.channelId
     ): Promise<boolean> {
-        if (await this.isSignerPendingInMirror(channelId)) return true;
         return this.includesSigner(
             (await this.stateManager.stateChannelManagerContract.getPendingParticipants(
                 channelId
@@ -228,23 +286,10 @@ export default class MembershipService {
     }
 
     /**
-     * Whether the chain's threshold set lists this signer. A mirror that
-     * lists the signer answers without a chain read; otherwise the chain
-     * answers, since the mirror can lag it.
+     * Whether the chain's threshold set lists this signer.
      */
     public async isSignerInThresholdSet(): Promise<boolean> {
-        const sm = this.stateManager;
-        return await preferLocal(
-            async () =>
-                this.includesSigner(
-                    (await sm.diamondStateMachine.localDiamondContract.getOnChainThresholdSet(
-                        sm.channelId
-                    )) as Address[]
-                ),
-            async () =>
-                this.includesSigner(await this.getOnChainThresholdSet()),
-            (isListed) => isListed
-        );
+        return this.includesSigner(await this.getOnChainThresholdSet());
     }
 
     /**

@@ -2,16 +2,24 @@ import Clock from "@/Clock";
 import { StateSnapshot } from "@/models";
 import type { PreparedJoinChannelConfirmation } from "@/rpc/network/services";
 import { JoinCollectionError } from "@/rpc/network/services/joinChannel/JoinCollectionError";
+import { TIMEOUT_RECHECK_DELAY_MS } from "@/stateManager/chainFallback/ParticipantTimeoutService";
 import type StateManager from "@/stateManager/StateManager";
 import type { JoinRecord, JoinUpdate } from "@/storage/ForceJoinStorage";
 import { Status, timeoutWaitTime } from "@/types";
 import { isCommittedParticipantStatus } from "@/types/flags";
 import type { BlockHeight, ForkId, Hash } from "@/types/types";
-import { Codec, DetachedPromises, Logger, Type } from "@/utils";
+import {
+    Codec,
+    DetachedPromises,
+    getDoublingDelayMs,
+    Logger,
+    Type
+} from "@/utils";
 import { errorMessage } from "@/utils/errorMessage";
 import {
     type CustomEvmError,
     isProvenSubmissionFailure,
+    replayMinedCall,
     tryDecodeCustomError
 } from "@/utils/evmErrorHandler";
 import { LoggerUtils } from "@/utils/LoggerUtils";
@@ -21,10 +29,13 @@ import type {
 } from "@typechain-types/contracts/V1/types/DataTypes";
 import type { ContractTransactionResponse } from "ethers";
 
+/** Upper bound of the doubling pending-set read recheck delay: four of the peer3 chain's 2 s blocks. */
+const PENDING_READ_RECHECK_MAX_DELAY_MS = 8_000;
+
 /**
  * A join or top-up submission the chain proved failed (see
  * `isProvenSubmissionFailure`). `hasReplayPassed`: it was mined and reverted
- * with no data, and its replay at the latest block passes, so the reason is
+ * with no data, and its replay at the block that mined it passes, so the reason is
  * unknown (another submission raced it) and the same submission can go again.
  */
 type SubmissionRefusal = {
@@ -55,6 +66,8 @@ export default class ChannelJoinService {
     // one join check runs at a time; at most one more waits behind it
     private checks: Promise<void> = Promise.resolve();
     private isCheckQueued = false;
+    // consecutive failed pinned pending-set reads of the active join; sets the recheck delay
+    private failedPendingReads = 0;
 
     constructor(
         private readonly stateManager: StateManager,
@@ -285,6 +298,7 @@ export default class ChannelJoinService {
             sm.storage.blocks.getLatestBlockHeight(sm.forkId),
             Number(deadlineTimestamp)
         );
+        this.failedPendingReads = 0;
         sm.setStatus(Status.PENDING_PARTICIPANT);
         this.armUntilJoinExpiry(join);
         this.logger.info("Submitting the join", {
@@ -349,7 +363,7 @@ export default class ChannelJoinService {
 
     /**
      * A failed join or top-up. One mined after another join landed reverts with
-     * no revert data: a replay at the latest block names the refusal, or
+     * no revert data: a replay at the block that mined it names the refusal, or
      * passes. Nothing is sent here; the caller's retry loop decides.
      */
     private async readOutcome(
@@ -362,12 +376,7 @@ export default class ChannelJoinService {
         if (decoded || !tx)
             return { error, custom: decoded, hasReplayPassed: false };
         try {
-            await tx.provider.call({
-                to: tx.to,
-                from: tx.from,
-                data: tx.data,
-                value: tx.value
-            });
+            await replayMinedCall(tx, error);
         } catch (replayError) {
             return {
                 error,
@@ -568,8 +577,10 @@ export default class ChannelJoinService {
 
     private async checkJoinLanded(join: JoinRecord): Promise<void> {
         const sm = this.stateManager;
-        if (await sm.membershipService.isSignerPendingInMirror())
-            return this.onJoinObserved(join);
+        const isPendingAtPin =
+            await sm.membershipService.isSignerPendingAtLastPendingSetChange();
+        if (isPendingAtPin !== undefined) this.failedPendingReads = 0;
+        if (isPendingAtPin) return this.onJoinObserved(join);
         // a timer that fires early (or a check run before the deadline)
         // waits for the deadline again rather than ending the check
         if (Clock.getTimeInSeconds() <= join.authorizationDeadline)
@@ -577,8 +588,12 @@ export default class ChannelJoinService {
         const { timestamp } = await Clock.getBlockchainTime();
         if (timestamp <= join.authorizationDeadline)
             return this.armUntilJoinExpiry(join);
-        // listed on chain: the mirror shows the join next
-        if (await sm.membershipService.isSignerOnChain()) return;
+        // listed on chain: the last handled inbound event shows the join next
+        if (await sm.membershipService.isSignerOnChain()) {
+            // a failed pinned read shows no later event to wait for: read again
+            if (isPendingAtPin === undefined) this.armPendingReadRecheck(join);
+            return;
+        }
         if (!this.isActive(join)) return;
         this.logger.info(
             "The join authorization expired before the join landed"
@@ -637,7 +652,7 @@ export default class ChannelJoinService {
             return sm.membershipService.dropMembership();
         }
         const disputeWindowCreationTimestamp = Number(
-            await sm.diamondStateMachine.localDiamondContract.getDisputeWindowCreationTimestamp(
+            await sm.stateChannelManagerContract.getDisputeWindowCreationTimestamp(
                 sm.channelId,
                 forkId
             )
@@ -660,6 +675,20 @@ export default class ChannelJoinService {
             { forkId, trigger }
         );
         sm.disputeManager.requestDispute(forkId);
+    }
+
+    /** Reads the pending set again after a failed pinned read, with a doubling delay. */
+    private armPendingReadRecheck(join: JoinRecord): void {
+        if (!this.isActive(join)) return;
+        this.armTimer(
+            getDoublingDelayMs(
+                TIMEOUT_RECHECK_DELAY_MS,
+                PENDING_READ_RECHECK_MAX_DELAY_MS,
+                this.failedPendingReads++
+            ),
+            "pending set read recheck",
+            () => this.requestCheck()
+        );
     }
 
     /** The chain admits the join only in a block not past its authorization deadline. */

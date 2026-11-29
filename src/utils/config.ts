@@ -5,15 +5,14 @@ export type Config = {
     // RPC nodes in priority order. The first one sends transactions while it
     // is connected. Unset or empty means the single node PROVIDER_URL.
     PROVIDER_URLS?: string[];
-    // true answers chain reads from state the RPC node proves instead of
-    // trusting its answers, when the node serves the light client endpoints.
-    // A node without them keeps answering the reads itself, with an error
-    // logged.
-    LIGHT_CLIENT: boolean;
     // Most blocks one eth_getLogs read may span. Event catch-up and recovery
     // read longer ranges in windows of this size; set it at or below the
     // endpoints' own range limit. A positive integer.
     LOG_QUERY_MAX_BLOCKS: number;
+    // For tests: every read the light client answers is asked of the node
+    // too, at the block that proved it, and a different answer is logged as
+    // an error and counted. It doubles the chain reads.
+    LIGHT_CLIENT_COMPARE_READS: boolean;
     DEBUG_STATE_MANAGER: boolean;
     DEBUG_DISPUTE_HANDLER: boolean;
     DEBUG_P2P_MANAGER: boolean;
@@ -87,8 +86,8 @@ export const DEFAULT_JOIN_CHANNEL_DEADLINE_SECONDS = 120;
 const DEFAULT_CONFIG: Config = {
     PROVIDER_URL: "http://localhost:8545",
     PROVIDER_URLS: [],
-    LIGHT_CLIENT: false,
     LOG_QUERY_MAX_BLOCKS: 1000,
+    LIGHT_CLIENT_COMPARE_READS: false,
     DEBUG_STATE_MANAGER: false,
     DEBUG_DISPUTE_HANDLER: false,
     DEBUG_P2P_MANAGER: false,

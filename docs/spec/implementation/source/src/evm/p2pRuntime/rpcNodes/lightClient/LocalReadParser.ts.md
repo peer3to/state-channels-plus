@@ -4,21 +4,22 @@
 
 ## Requirements
 
-- [`REQ-LC-1-JT5PKT` (Reads at the latest block are answered from proven state of one block)](../../../../../../../specification/runtime/light-client.md#req-lc-1-jt5pkt)
+- [`REQ-LC-1-JT5PKT` (Reads at the latest block, or at the number of the block they would read, are…)](../../../../../../../specification/runtime/light-client.md#req-lc-1-jt5pkt)
 - [`REQ-LC-2-PMY1VG` (What cannot be answered from proven state goes to the endpoint)](../../../../../../../specification/runtime/light-client.md#req-lc-2-pmy1vg)
+- [`REQ-LC-11-MTCBF9` (With the reads compared, each answer is checked against the endpoint's at its…)](../../../../../../../specification/runtime/light-client.md#req-lc-11-mtcbf9)
 
 ## UNIT-TEST-LC-1-CNNW3S
 
 Deciding which JSON-RPC reads the light client answers itself
 
 - Setup: JSON-RPC payloads as a provider sends them, for the five reads the light client may answer and for other methods, with each tag, call field and parameter shape the parser decides on.
-- Oracle: `parseLocalRead` gives a read to run for a latest-block read whose every part the local run honours, and `undefined`, so that the node answers, for everything else; `parseCall` decodes the call the local run makes, and `callAnswer` turns its outcome into the node's answer.
+- Oracle: `parseLocalRead` gives a read to run for a read of the latest block, or of a block named by a hex quantity, whose every part the local run honours, and `undefined`, so that the node answers, for everything else; `parseCall` decodes the call the local run makes, and `callAnswer` turns its outcome into the node's answer.
 
 - [x] `UNIT-TEST-LC-1-CNNW3S.P1` — a call at the latest block, tag absent or `latest`, with and without `from`, `value`, `type` and `chainId`, and with no data: `from`, `to`, the data and the value reach the local call, the value as a number
 - [x] `UNIT-TEST-LC-1-CNNW3S.P2` — a call that carries its data as `input`: the local call runs with that data
 - [x] `UNIT-TEST-LC-1-CNNW3S.P3` — storage (shortest and longest slot), balance, code and transaction count at the latest block
 - [x] `UNIT-TEST-LC-1-CNNW3S.P4` — a call, storage, balance, code and transaction count tagged `pending`
-- [x] `UNIT-TEST-LC-1-CNNW3S.P5` — a call, storage and balance at `earliest`, `safe`, `finalized`, a block number, and an EIP-1898 block number or hash
+- [x] `UNIT-TEST-LC-1-CNNW3S.P5` — a call, storage and balance at `earliest`, `safe`, `finalized`, and an EIP-1898 block number or hash
 - [x] `UNIT-TEST-LC-1-CNNW3S.P6` — a call with `gas`
 - [x] `UNIT-TEST-LC-1-CNNW3S.P7` — a call with `gasPrice` (also zero), `maxFeePerGas` or `maxPriorityFeePerGas`
 - [x] `UNIT-TEST-LC-1-CNNW3S.P8` — a call with `nonce`, `accessList`, `blobVersionedHashes` or `authorizationList`
@@ -30,3 +31,4 @@ Deciding which JSON-RPC reads the light client answers itself
 - [x] `UNIT-TEST-LC-1-CNNW3S.P14` — `eth_blockNumber`, `eth_getLogs`, `eth_estimateGas`, `eth_getProof` and `chain_getHeader`
 - [x] `UNIT-TEST-LC-1-CNNW3S.P15` — a returned call answers its data; a reverted call answers the node's revert error, code 3 with the revert data
 - [x] `UNIT-TEST-LC-1-CNNW3S.P16` — a call that failed locally without reverting throws `NotLocalError`, so that the node runs it
+- [x] `UNIT-TEST-LC-1-CNNW3S.P17` — a call, storage, balance, code and transaction count read at a block named by a hex quantity, and a balance read at a quantity that is empty, has a leading zero, is no hex, is no string or exceeds the safe integers

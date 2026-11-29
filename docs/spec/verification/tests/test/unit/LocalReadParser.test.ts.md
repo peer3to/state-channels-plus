@@ -7,9 +7,9 @@ Exercises: [LocalReadParser.ts](../../../../implementation/source/src/evm/p2pRun
 
 The suite gives `parseLocalRead` JSON-RPC payloads as a provider sends them and checks which reads
 the light client would answer itself. The oracle is the rule of
-[`REQ-LC-1-JT5PKT`](../../../../specification/runtime/light-client.md#req-lc-1-jt5pkt) and
-[`REQ-LC-2-PMY1VG`](../../../../specification/runtime/light-client.md#req-lc-2-pmy1vg): only a read at the
-latest block, of the five methods, whose every field the local run honours, is answered locally;
+`REQ-LC-1-JT5PKT` and
+`REQ-LC-2-PMY1VG`: only a read at the
+latest block or at a block named by a hex quantity, of the five methods, whose every field the local run honours, is answered locally;
 a pending read, a read at any other block, a call with a gas limit or a fee field, and anything
 malformed go to the node. For a call it also checks the decoded call (`parseCall`) and how each
 outcome of the local run becomes the node's answer (`callAnswer`). The suite does not run a light
@@ -24,6 +24,7 @@ client: the live provider suite does.
 - `answers storage, balance, code and transaction count at the latest block locally`: UNIT-TEST-LC-1-CNNW3S.P3
 - `leaves every pending read to the node`: UNIT-TEST-LC-1-CNNW3S.P4
 - `leaves a read at any block other than the latest to the node`: UNIT-TEST-LC-1-CNNW3S.P5
+- `answers a read at a block named by a hex quantity locally, and leaves a malformed or unsafe number to the node`: UNIT-TEST-LC-1-CNNW3S.P17
 - `leaves a call with a gas limit to the node`: UNIT-TEST-LC-1-CNNW3S.P6
 - `leaves a call with a fee field to the node`: UNIT-TEST-LC-1-CNNW3S.P7
 - `leaves a call with a field the local run does not honour to the node`: UNIT-TEST-LC-1-CNNW3S.P8

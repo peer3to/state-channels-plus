@@ -212,7 +212,7 @@ describe("Unit: DisputeManager", function () {
                 h.getPeer(honestPeerIndices[0]!),
                 async (sm, args) => {
                     const onChain =
-                        await sm.diamondStateMachine.localDiamondContract.getOnChainSlashedParticipants(
+                        await sm.stateChannelManagerContract.getOnChainSlashedParticipants(
                             sm.channelId
                         );
                     const { dispute } =
@@ -1735,7 +1735,7 @@ describe("Unit: DisputeManager", function () {
                 await waitFor(
                     async () =>
                         !(
-                            await h.query.getLocalStateSnapshot(leaver)
+                            await h.query.getOnChainStateSnapshot()
                         ).snapshotData.participants.includes(leaver.address),
                     h.event.protocolEventTimeoutMs()
                 );
@@ -2936,6 +2936,26 @@ describe("Unit: DisputeManager", function () {
             expect(await h.query.onChainSlashedParticipants()).to.include(
                 spammer.address
             );
+        });
+
+        it("a participant observing the kill's slash → its slash handler asks the chain whether the fork is disputed, not its mirror", async function () {
+            const h = TestSession.getHarness();
+            const { killer } = await h.scenario.stageUnkilledSpamDispute();
+            const observer = h.getPeer(2);
+            const reads = await h.mirror.observe(
+                observer.index,
+                "isForkDisputed"
+            );
+
+            await killStoredDisputeOnHost(h, killer.index);
+            await h.event.waitForPeers("onChainSlashed", [observer.index], 1, {
+                mode: "atLeast"
+            });
+
+            const { local, chain } = await reads.observation();
+            await reads.restore();
+            expect(local.reads).to.equal(0);
+            expect(chain.answers).to.include(true);
         });
 
         it("two killDispute calls inside one live kill window → one slash, the loser lands as a no-op", async function () {
