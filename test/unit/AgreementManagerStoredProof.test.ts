@@ -14,7 +14,8 @@ import {
     assertSyncFoldsNonChangeHop,
     assertSyncKeepsNotNewerStoredProof,
     persistSideChainSyncEvidence,
-    readConflictFinalPoints
+    readConflictFinalPoints,
+    stageAgreeingAuditEvidence
 } from "@test/fixtures/StoredProofStaging";
 import {
     readReceivedFinalHistory,
@@ -112,36 +113,43 @@ describe("Unit: AgreementManager stored proof", function () {
     describe("conflict final points", function () {
         it("an evidence point is not used at a height where our stored proof has a point", async function () {
             const h = TestSession.getHarness();
-            await h.lifecycle.start(2, 0);
-            const forkId = h.activeForkId!;
-            // own final points at heights 1 and 2
-            const own = storedProof(forkId, 2);
-            // the same hops at 1 and 2, then a hop at 3, where own has none
-            const longer = storedProof(forkId, 3);
-            const record = {
-                ...proofEvidence(forkId, 3),
-                proof: {
-                    ...longer,
-                    anchorSnapshot: own.anchorSnapshot,
-                    hops: [...own.hops, longer.hops[2]]
-                }
-            };
 
-            const read = await readConflictFinalPoints(h, 0, own, [record]);
+            const staged = await stageAgreeingAuditEvidence(h);
 
-            expect(read.evidenceBefore, "no evidence before").to.deep.equal([]);
             expect(
-                read.own.map(({ height }) => height),
-                "own points at 1 and 2"
-            ).to.deep.equal([1, 2]);
-            expect(read.evidence).to.deep.equal([
-                {
-                    hash: String(
-                        StateSnapshot.from(longer.hops[2].snapshot).hash
-                    ),
-                    height: 3
-                }
-            ]);
+                staged.evidenceBefore.evidence,
+                "no evidence before"
+            ).to.deep.equal([]);
+            const ownHeights = staged.own.map(({ height }) => height);
+            expect(
+                ownHeights,
+                "premise: the writer's own final point is below the block"
+            ).to.not.include(staged.height);
+            const evidenceHeights = staged.evidence.map(({ height }) => height);
+            expect(
+                evidenceHeights,
+                "the audited dispute's final point"
+            ).to.include(staged.height);
+            expect(
+                evidenceHeights.filter((height) => ownHeights.includes(height)),
+                "evidence at a height of an own point"
+            ).to.deep.equal([]);
+            // each evidence point is proved exactly for a kill
+            expect(
+                staged.proofs.map((view) =>
+                    view.proof
+                        ? {
+                              valid: view.proof.valid,
+                              finalHeight: view.proof.finalHeight
+                          }
+                        : null
+                )
+            ).to.deep.equal(
+                evidenceHeights.map((height) => ({
+                    valid: true,
+                    finalHeight: height
+                }))
+            );
         });
 
         it("an evidence record that conflicts with one of our own points is skipped", async function () {

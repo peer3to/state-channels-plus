@@ -9,6 +9,7 @@ import {
     snapshotAt,
     stageBlindPendingAuditor
 } from "@test/fixtures/DisputeAuditStaging";
+import { stageMissingParticipantSignature } from "@test/fixtures/LateSignatureStaging";
 import {
     proofHeights,
     servedPayload,
@@ -17,9 +18,11 @@ import {
 import {
     buildProofView,
     dropStoredBlock,
+    exactFinalProofView,
     localFinalizedView,
     stageFinalThenUnfinalizedTail
 } from "@test/fixtures/ProofOwnerStaging";
+import { disputeOnHost } from "@test/fixtures/ReplayGasLimitStaging";
 import {
     conflictingBlock,
     installState,
@@ -754,6 +757,62 @@ export async function readConflictFinalPoints(
             )
         }
     );
+}
+
+/**
+ * {@link stageMissingParticipantSignature}: the writer lacks one signature on
+ * its block, so its final point stays below that block, while the silenced
+ * peer holds every signature and that block is its final point. The silenced
+ * peer then disputes (self-removal) and the writer audits it for real, which
+ * keeps the dispute's proof as audit evidence. Returns the writer, the
+ * block's height, and the writer's own and evidence final points, with each
+ * evidence point's exact final proof as the chain walks it.
+ */
+export async function stageAgreeingAuditEvidence(h: MathPeerTestHarness) {
+    const { forkId, writer, silenced, height } =
+        await stageMissingParticipantSignature(h);
+    await waitFor(
+        async () =>
+            (await storedProofView(h, silenced.index, forkId))?.finalized
+                .height === height,
+        h.event.protocolEventTimeoutMs()
+    );
+    const evidenceBefore = await readEvidenceFinalPoints(h, writer.index);
+    await h.control(silenced).dispute.setForceExit(true).request();
+    await disputeOnHost(h, silenced.index, forkId);
+    await h.event.waitForPeers("onDisputeCommitted", [writer.index], 1, {
+        mode: "atLeast"
+    });
+    await waitFor(
+        async () =>
+            (await readEvidenceFinalPoints(h, writer.index)).evidence.length >
+            0,
+        h.event.protocolEventTimeoutMs()
+    );
+    const read = await readEvidenceFinalPoints(h, writer.index);
+    const proofs = [];
+    for (const point of read.evidence)
+        proofs.push(await exactFinalProofView(h, writer.index, point.height));
+    return { writer, height, evidenceBefore, ...read, proofs };
+}
+
+/** Peer `peerIndex`'s provable own final points and the ones its audit evidence adds, after its queued stored-proof writes. */
+export async function readEvidenceFinalPoints(
+    h: MathPeerTestHarness,
+    peerIndex: number
+): Promise<{ own: SnapshotPoint[]; evidence: SnapshotPoint[] }> {
+    return h.execOnHost(h.getPeer(peerIndex), async (sm) => {
+        const am = sm.agreementManager;
+        const points = (snapshots: StateSnapshot[]) =>
+            snapshots.map((snapshot) => ({
+                hash: String(snapshot.hash),
+                height: Number(snapshot.blockHeight)
+            }));
+        return {
+            own: points(await am.getProvableFinalPoints(sm.forkId)),
+            evidence: points(await am.getEvidenceFinalPoints(sm.forkId))
+        };
+    });
 }
 
 /** `peerIndex` re-roots its stored proof at its held snapshot `anchorHash`. */

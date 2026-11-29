@@ -153,10 +153,10 @@ The stored proof is written only by the own advance, the sync install, the re-ro
 
 The final points a conflict counter rests on: the stored proof's own points, and audit evidence points only at heights where the stored proof has none, from records that agree with it.
 
-- Setup: A factory-built stored proof installed as the peer's stored proof, and factory-built audit evidence records that share its hops, add a hop above them, or hold other snapshots at its final heights
-- Oracle: The heights and snapshot hashes that `getEvidenceFinalPoints` returns, against the hops the factory built
+- Setup: A writer one signature short on its block, whose final point stays below it, audits for real a peer's dispute whose final point is that block; and a factory-built stored proof installed with factory-built audit evidence records that hold other snapshots at its final heights (the audit refuses such a record when it is written)
+- Oracle: The heights and snapshot hashes that `getEvidenceFinalPoints` returns, against the writer's own points or the hops the factory built, and the chain's walk of `tryBuildFinalProofAt`'s proof at each returned height
 
-- [x] `UNIT-TEST-AGREEMENT-MANAGER-5-3PCACH.P1` — an agreeing record's points at the stored proof's own heights are not returned; its point above them is
+- [x] `UNIT-TEST-AGREEMENT-MANAGER-5-3PCACH.P1` — an agreeing record's points at the stored proof's own heights are not returned; its point above them is, and is proved exactly
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-5-3PCACH.P2` — a record with another snapshot at one of the stored proof's heights adds no point; an agreeing record still adds its point
 
 ## UNIT-TEST-AGREEMENT-MANAGER-6-DWQN9W
