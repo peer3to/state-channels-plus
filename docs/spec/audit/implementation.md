@@ -116,10 +116,10 @@ its Substrate RPC form: `chain_getHeader` for the best block, one `state_getRead
 rule follows pallet-evm's `account_basic` at Frontier `24fcbdb1` (the revision peer3-parachain pins), which
 reports `reducible_balance(Preserve, Polite)`, and pallet-balances at polkadot-sdk `stable2603`. The account
 verifier holds only for a runtime with `IdentityAddressMapping` and 20-byte accounts, as peer3's
-`runtime/src/configs/frontier.rs` has at d845dbfb. The existential deposit is a constructor argument; peer3's
+`runtime/src/configs/frontier.rs` has at d845dbfb. The existential deposit comes from `FrontierChainConstants`; peer3's
 is 1,000,000,000 (`MILLI_UNIT`). The code key prefix was first recorded wrongly as the prefix of
 `AccountCodesMetadata`, whose keys have the same shape; the tests against the node's own `eth_getCode`
-caught it. Nothing in `src` calls the reader yet.
+caught it. `LightClientChain.createReader` constructs the reader with `PEER3_CHAIN_CONSTANTS`, and `LightClient` reads through it for every provider `createRpcNodesProvider` makes.
 
 Added on 2026-11-19 for the light client itself ([`REQ-LC-1-JT5PKT` (Reads at the latest block, or at the number of the block they would read, are…)](../specification/runtime/light-client.md#req-lc-1-jt5pkt) to [`REQ-LC-4-E29Y46` (The light client is on when the endpoint serves it)](../specification/runtime/light-client.md#req-lc-4-e29y46), [`REQ-STPROOF-6-CASBQP` (The block values a call reads are accepted only as the block commits to them)](../specification/runtime/storage-proofs.md#req-stproof-6-casbqp)):
 [LightClientRpcProvider.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/LightClientRpcProvider.ts.md)
