@@ -92,7 +92,7 @@ export class EventHandler {
         );
 
         // This remains the single ethers-backed channel-event intake. After
-        // this handler finishes mirror/state updates, the runtime publishes
+        // this handler finishes state updates, the runtime publishes
         // the completed invocation on its typed event bus. Protocol services
         // subscribe there instead of owning duplicate provider listeners,
         // replay rules, ordering, and cleanup.
@@ -330,7 +330,7 @@ export class EventHandler {
         channelId: ChannelId,
         stateSnapshot: StateSnapshotStruct
     ): Promise<void> {
-        // TODO - gate this TS handler by ascending (blockNumber, logIndex); the local-EVM mirror already does
+        // TODO - gate this TS handler by ascending (blockNumber, logIndex): snapshot events are handled in delivery order, and the chain's held snapshot decides
 
         const updatedSnapshot = StateSnapshot.from(stateSnapshot);
         const knownSnapshot =

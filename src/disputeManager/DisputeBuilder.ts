@@ -210,8 +210,7 @@ export default class DisputeBuilder {
     /**
      * Whether a built dispute still holds on chain. Posted auditing data stays
      * valid. An omission holds only while the chain still allows it: a moved
-     * anchor or threshold set can take it back. Only the chain answers: a
-     * lagging mirror cannot confirm an omission.
+     * anchor or threshold set can take it back. Only the chain answers.
      */
     private async isReusable({
         dispute
