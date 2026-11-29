@@ -16,6 +16,7 @@ import {
     expectLastRunHeights,
     expectNoChallengeThroughKillPeriod,
     invalidTransitionChallenge,
+    onlyAuditorKills,
     prependStoredBlocks,
     relinkChallengeBlock,
     reissueBlock,
@@ -58,6 +59,26 @@ describe("E2E: dispute validation / anchor counters and block-challenge boundary
                 slashedIndices: [1]
             });
             await h.dispute.resolveDisputeWait({ forkId });
+        });
+
+        it("E02 ext: an auditor whose own finalized state is below the chain anchor kills the stale empty-proof genesis dispute from the chain's anchor, and the auditor on its own finalized state stays out of the kill", async function () {
+            const h = TestSession.getHarness();
+            const cutOff = 0;
+            const { stale } = await stageStaleGenesisClaim(h, {
+                belowAnchorIndex: cutOff
+            });
+            const [other] = await onlyAuditorKills(h, cutOff, [cutOff, 2]);
+
+            await uploadStaleDispute(h, 1, stale);
+
+            await expectKilledByChallenge(h, {
+                proofType:
+                    DisputeFraudProofType.DisputeStateProofBelowOnChainAnchor,
+                auditorIndices: [cutOff, other.index],
+                slashedIndices: [1]
+            });
+            // the other auditor reached the same verdict and stayed out of the kill
+            await other.kill.waitUntilSkipped();
         });
     });
 

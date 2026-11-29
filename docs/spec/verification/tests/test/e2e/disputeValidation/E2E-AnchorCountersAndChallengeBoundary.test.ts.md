@@ -11,6 +11,7 @@ Anchored-tail staging waits for block 2 finality, then overlaps snapshot publica
 ## Tests
 
 - `E02: block zero final, its snapshot posted, then a stale empty-proof genesis dispute uploaded → DisputeStateProofBelowOnChainAnchor kills it and only its submitter is slashed`: REQ-FP-7-4DD0D7.T5.P1, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P176
+- `E02 ext: an auditor whose own finalized state is below the chain anchor kills the stale empty-proof genesis dispute from the chain's anchor, and the auditor on its own finalized state stays out of the kill`: REQ-FP-7-4DD0D7.T5.P2, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P177
 - `E16: a pending joiner whose join landed after the anchor was posted uploads a proof ending below that anchor → the anchor alone kills it (DisputeStateProofBelowOnChainAnchor), only the joiner is slashed`: REQ-FP-7-4DD0D7.T5.P3, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P178
 - `E17: correct blocks before, at and after the anchor → no block-specific counter, no kill, the submitter is not slashed`: REQ-FP-7-4DD0D7.T5.P4, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P179
 - `E17: forged history before the anchor (a forged block 0, so a broken link at index 1) → no auditor challenges it, and the structure, invalid-transition and author challenges naming those positions are all rejected on chain: no kill, the challenger is slashed, the submitter is not`: REQ-FP-7-4DD0D7.T5.P5, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P180

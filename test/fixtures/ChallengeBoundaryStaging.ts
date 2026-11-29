@@ -172,9 +172,15 @@ export async function stageBlockZeroAnchor(
 /**
  * Three peers. Peer 1 constructs its self-removal dispute at the genesis (an
  * empty proof), then block 0 becomes final on every peer and its resulting
- * snapshot is posted. The stale construction is returned unsent.
+ * snapshot is posted. The stale construction is returned unsent. With
+ * `belowAnchorIndex` (the author of block 0, peer 0) that peer receives no
+ * signature of its block, so its own finalized state stays at the genesis,
+ * below the anchor that peer 1 posts.
  */
-export async function stageStaleGenesisClaim(h: MathPeerTestHarness) {
+export async function stageStaleGenesisClaim(
+    h: MathPeerTestHarness,
+    options: { belowAnchorIndex?: number } = {}
+) {
     await h.scenario.preDisputeSetup({
         transitionCount: 0,
         timeConfig: { evidenceTime: 12 }
@@ -188,9 +194,46 @@ export async function stageStaleGenesisClaim(h: MathPeerTestHarness) {
         "the genesis claim has an empty proof"
     ).to.deep.equal([]);
     expect(stale.dispute.postedAuditingData).to.equal(false);
-    await h.transition.advanceState({ count: 1 });
-    const anchor = await h.transition.postSnapshotWait();
+    if (options.belowAnchorIndex === undefined)
+        await h.transition.advanceState({ count: 1 });
+    else {
+        await h.rpcStub.dropNetworkConfirmations(options.belowAnchorIndex);
+        // the cut-off author stores no height, so wait on the others' own
+        // processing of its block, then for their agreement on it
+        const online = [0, 1, 2].filter(
+            (index) => index !== options.belowAnchorIndex
+        );
+        await h.transition.advanceState({ count: 1, waitForSync: false });
+        await h.event.waitForEventCounts(
+            "onBlockConfirmationProcessed",
+            online.map((peerId) => ({ peerId, expectedCount: 1 })),
+            undefined,
+            { mode: "atLeast" }
+        );
+        await h.syncCoordinator.waitForPeersToSync(
+            h.getFilteredPeers(online),
+            forkId,
+            {
+                minHeight: 0,
+                waitForFinalization: true,
+                timeoutMs: h.event.protocolEventTimeoutMs()
+            }
+        );
+    }
+    const anchor = await h.transition.postSnapshotWait(
+        options.belowAnchorIndex === undefined ? undefined : { peerIndex: 1 }
+    );
     if (!anchor) throw new Error("the block-zero snapshot post must land");
+    if (options.belowAnchorIndex !== undefined)
+        expect(
+            (
+                await h
+                    .control(h.getPeer(options.belowAnchorIndex))
+                    .query.getSyncTip(forkId)
+                    .request()
+            )?.finalized,
+            "the cut-off peer's block 0 must not be final"
+        ).to.equal(false);
     const genesisHash = await h
         .control(h.getPeer(0))
         .query.getGenesisSnapshotHash(forkId)
