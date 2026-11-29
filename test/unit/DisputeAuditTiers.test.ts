@@ -418,6 +418,77 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             expect(trusted.answers.at(-1)).to.equal(true);
         });
 
+        it("U32: an unproven prefix above the pending joiner auditor's own final point (chain anchor still the genesis) -> false + DisputeInvalidStateProof whose evidence the chain accepts", async function () {
+            const h = TestSession.getHarness();
+            const staged = await stagePendingJoinerMissingHopBase(h);
+            const { auditingData } = staged;
+            const forkId = h.activeForkId!;
+            const disputer = h.getPeer(0);
+            // every peer's live audit stores its counter but sends no kill
+            const kills = await Promise.all(
+                h.peers.map((peer) => h.rpcStub.suppressDisputeKill(peer.index))
+            );
+            const invalidPrefix = await unsignedOwnMilestonesThrough(
+                h,
+                0,
+                staged.baseHeight - 1
+            );
+            const { dispute } = await h.tamper.postTamperedDispute(
+                disputer.index,
+                (posted) => {
+                    posted.input.stateProof.milestones = [
+                        ...invalidPrefix,
+                        ...posted.input.stateProof.milestones
+                    ];
+                }
+            );
+            expect(await localFinalizedHeight(h, staged.charlieIndex)).to.equal(
+                1
+            );
+
+            const run = await h.dispute.auditDispute(
+                staged.charlieIndex,
+                dispute,
+                auditingData
+            );
+
+            expect(run).to.include({ outcome: "returned", isValid: false });
+            expect(run.storedProof?.disputeFraudProofType).to.equal(
+                DisputeFraudProofType.DisputeInvalidStateProof
+            );
+            // the counter points inside the prefix, with no block index
+            const evidence = Codec.decode(
+                run.storedProof!.encodedProof,
+                DisputeFraudProofType.DisputeInvalidStateProof
+            );
+            expect(Number(evidence.milestoneIndex)).to.be.lessThan(
+                invalidPrefix.length
+            );
+            expect(evidence.hasBlockIndex).to.equal(false);
+            expect(
+                await h.channelManager.isStateProofStepInvalid.staticCall(
+                    dispute,
+                    evidence
+                )
+            ).to.equal(true);
+            // the auditor's own kill transaction lands on chain
+            await kills[staged.charlieIndex]!.restore();
+            await killSpamDispute(
+                h,
+                staged.charlieIndex,
+                disputer.address,
+                forkId
+            );
+            const landed = await readDisputeKill(h, disputer.address);
+            expect(landed.killer).to.equal(
+                h.getPeer(staged.charlieIndex).address
+            );
+            expect(landed.appliedProofTypes).to.deep.equal([
+                DisputeFraudProofType.DisputeInvalidStateProof
+            ]);
+            await h.assert.dispute.slashedOnChain(disputer.address);
+        });
+
         it("U42: a hop whose committed snapshot no tier can supply, at a height the auditor holds no block for, with omitted data -> the audit throws, no unsupported counter", async function () {
             const h = TestSession.getHarness();
             await stageConsumedTopUpAfterSetup(h, {

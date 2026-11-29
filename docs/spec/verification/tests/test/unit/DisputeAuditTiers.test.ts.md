@@ -6,8 +6,6 @@ Test file: [test/unit/DisputeAuditTiers.test.ts](../../../../../../test/unit/Dis
 
 Exercises the audit proof tiers (the peer's finalized state and the chain) with real local and chain state. Cases check missing or stale starts, fatal execution failures, protected history, exact counter targets and replay fallback.
 
-The case that audited an unproven hop above the auditor's trusted start (`U32`) was removed: it needs an auditor without the threshold signatures while the proof's last milestone is final, and the only staging found relied on mirror lag. Its permutations stay unassigned.
-
 Snapshot state-hash tampering uses the shared byzantine harness action.
 
 ## Tests
@@ -19,6 +17,7 @@ Snapshot state-hash tampering uses the shared byzantine harness action.
 - `U30 (audit entry): storage lacks a required participant-change block of the local final point -> the audit throws, no walk runs, no proof`: REQ-SP-9-RNXP56.T7.P3, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P106
 - `U30: the chain's walk cannot reach the RPC node -> the audit throws it, no proof`: REQ-SP-9-RNXP56.T7.P4, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P107
 - `U31: an unproven earlier hop below the auditor's final point -> the auditor walks from its final point, never reads it, true`: REQ-SP-9-RNXP56.T7.P5, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P108
+- `U32: an unproven prefix above the pending joiner auditor's own final point (chain anchor still the genesis) -> false + DisputeInvalidStateProof whose evidence the chain accepts`: REQ-SP-9-RNXP56.T7.P6, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P109
 - `U42: a hop whose committed snapshot no tier can supply, at a height the auditor holds no block for, with omitted data -> the audit throws, no unsupported counter`: REQ-SP-9-RNXP56.T7.P7, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P110
 - `U42: an auditor holding a final block at the hop's height kills the dispute with DisputeConflictsWithFinalState, which the chain accepts`: REQ-FP-7-4DD0D7.T9.P1, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P111
 - `U33/U90: the proof verifies at the first tier, but the dispute names an earlier real state as its latest -> false + DisputeInvalidStateProof`: REQ-DISPUTE-PIPE-2-MJRJV1.T2.P1, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P112
