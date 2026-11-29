@@ -4,11 +4,11 @@ import { expect } from "chai";
 
 // Own-dispute construction asks the chain whether the auditing data may be
 // omitted (the last milestone holds the anchor or is final by everyone) and
-// which participants the chain slashed. The mirror is not read. A thrown read
+// which participants the chain slashed. The local diamond is not read. A thrown read
 // is fatal: no other source answers instead. Reads are observed record-only on
 // the constructing peer.
 describe("Unit: DisputeManager.constructDispute chain reads", function () {
-    it("chain not final (a late joiner's signature is missing) -> one chain read, no mirror read, the auditing data is posted", async function () {
+    it("chain not final (a late joiner's signature is missing) -> one chain read, no local diamond read, the auditing data is posted", async function () {
         const h = TestSession.getHarness();
         // peer 3 joins late: the head milestone waits for its signature
         await h.scenario.preDisputeSetupCalldataPath();
@@ -29,7 +29,7 @@ describe("Unit: DisputeManager.constructDispute chain reads", function () {
         expect(chain.answers).to.deep.equal([false]);
     });
 
-    it("chain final -> one chain read, no mirror read, the auditing data is left out", async function () {
+    it("chain final -> one chain read, no local diamond read, the auditing data is left out", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(3, 3);
         const reads = await h.chainReads.observe(
@@ -45,7 +45,7 @@ describe("Unit: DisputeManager.constructDispute chain reads", function () {
         expect(chain.answers).to.deep.equal([true]);
     });
 
-    it("the on-chain slashed participants are read from the chain, not the mirror", async function () {
+    it("the on-chain slashed participants are read from the chain, not the local diamond", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(3, 3);
         const reads = await h.chainReads.observe(
@@ -62,7 +62,7 @@ describe("Unit: DisputeManager.constructDispute chain reads", function () {
         expect(chain.reads).to.be.greaterThan(0);
     });
 
-    it("chain RPC refuses the connection -> construction throws it, no mirror read", async function () {
+    it("chain RPC refuses the connection -> construction throws it, no local diamond read", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(3, 3);
         const reads = await h.chainReads.observe(

@@ -9,7 +9,7 @@ import { expect } from "chai";
 // observed peer is an honest auditor of an invalid block; its local-diamond
 // and chain reads are recorded, and every read still reaches the real contracts.
 describe("Unit: dispute update hook window commitments", function () {
-    it("a committed dispute's update notification follows a chain read of the window's commitments, and no mirror read", async function () {
+    it("a committed dispute's update notification follows a chain read of the window's commitments, and no local diamond read", async function () {
         const h = TestSession.getHarness();
         const { observed, observation, commits } =
             await stageWindowCommitmentsDispute(h, false);

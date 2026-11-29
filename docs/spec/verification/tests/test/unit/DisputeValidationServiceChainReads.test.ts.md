@@ -27,19 +27,19 @@ Blind pending-auditor staging persistently disconnects the auditor before the pa
 
 ## Tests
 
-- `matching header -> one chain read, no mirror read, true, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P29, REQ-MIRROR-6-0WSB4V.T1.P14
+- `matching header -> one chain read, no local diamond read, true, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P29, REQ-MIRROR-6-0WSB4V.T1.P14
 - `milestones[-1].blockConfirmations[-1] header.forkId = random -> one chain read, false + DisputeStateProofHeaderMismatch`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P127
-- `chain final -> one chain read, no mirror read, true, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P1
-- `chain not final -> one chain read, no mirror read, false + DisputeLastMilestoneNotFinalAndNoAuditingData`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P2
-- `chain view before the join final -> one chain read, no mirror read, the chain answer wins, no DisputeLastMilestoneNotFinalAndNoAuditingData`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P11, REQ-MIRROR-6-0WSB4V.T1.P10
-- `Unit: DisputeValidationService chain reads > isAuditingDataOmissionAllowed > chain RPC refuses the connection -> the audit throws it, no mirror read, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P30, REQ-MIRROR-6-0WSB4V.T2.P1
-- `chain correct -> one chain read, no mirror read, true, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P12, REQ-MIRROR-6-0WSB4V.T1.P11
-- `dispute.input.latestStateSnapshotHash = random: chain incorrect -> one chain read, no mirror read, false + DisputeInvalidStateProof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P13
+- `chain final -> one chain read, no local diamond read, true, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P1
+- `chain not final -> one chain read, no local diamond read, false + DisputeLastMilestoneNotFinalAndNoAuditingData`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P2
+- `chain view before the join final -> one chain read, no local diamond read, the chain answer wins, no DisputeLastMilestoneNotFinalAndNoAuditingData`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P11, REQ-MIRROR-6-0WSB4V.T1.P10
+- `Unit: DisputeValidationService chain reads > isAuditingDataOmissionAllowed > chain RPC refuses the connection -> the audit throws it, no local diamond read, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P30, REQ-MIRROR-6-0WSB4V.T2.P1
+- `chain correct -> one chain read, no local diamond read, true, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P12, REQ-MIRROR-6-0WSB4V.T1.P11
+- `dispute.input.latestStateSnapshotHash = random: chain incorrect -> one chain read, no local diamond read, false + DisputeInvalidStateProof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P13
 - `stale genesis dispute after a same-fork snapshot post -> false + DisputeStateProofBelowOnChainAnchor, no isCorrectLatestState read`: none
-- `dispute.input.latestStateSnapshotHash = random: chain RPC refuses the connection -> the audit throws it, no mirror read, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P31, REQ-MIRROR-6-0WSB4V.T2.P2
-- `chain valid -> one chain read, no mirror read, true, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P16
-- `forged totalDeposits, audited by a pending auditor without a final block at the forged head: chain invalid -> one chain read, no mirror read, false + DisputeInvalidBalanceInvariant`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P4
-- `chain valid -> one chain read, no mirror read, false + TimeoutCalldataPosted`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P25
-- `store behind the chain on the previous block's calldata: chain invalid -> one chain read, no mirror read, true, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P7
-- `Unit: DisputeValidationService chain reads > validateTimeoutCalldataPostedProof > chain RPC refuses the connection -> the audit throws it, no mirror read, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P28, REQ-MIRROR-6-0WSB4V.T2.P4
-- `a valid dispute -> the auditor reads the slashed participants from the chain, not the mirror, true, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P43, REQ-MIRROR-6-0WSB4V.T1.P8
+- `dispute.input.latestStateSnapshotHash = random: chain RPC refuses the connection -> the audit throws it, no local diamond read, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P31, REQ-MIRROR-6-0WSB4V.T2.P2
+- `chain valid -> one chain read, no local diamond read, true, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P16
+- `forged totalDeposits, audited by a pending auditor without a final block at the forged head: chain invalid -> one chain read, no local diamond read, false + DisputeInvalidBalanceInvariant`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P4
+- `chain valid -> one chain read, no local diamond read, false + TimeoutCalldataPosted`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P25
+- `store behind the chain on the previous block's calldata: chain invalid -> one chain read, no local diamond read, true, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P7
+- `Unit: DisputeValidationService chain reads > validateTimeoutCalldataPostedProof > chain RPC refuses the connection -> the audit throws it, no local diamond read, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P28, REQ-MIRROR-6-0WSB4V.T2.P4
+- `a valid dispute -> the auditor reads the slashed participants from the chain, not the local diamond, true, no proof`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P43, REQ-MIRROR-6-0WSB4V.T1.P8

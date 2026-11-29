@@ -33,7 +33,7 @@ describe("Unit: DisputeBuilder", function () {
             expect(r.isSameResult).to.equal(true);
         });
 
-        it("the comparison of a dispute with the evidence already built reduces on the chain, never the mirror", async function () {
+        it("the comparison of a dispute with the evidence already built reduces on the chain, never the local diamond", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 2);
             const forkId = h.activeForkId!;

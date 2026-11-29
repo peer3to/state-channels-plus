@@ -2938,7 +2938,7 @@ describe("Unit: DisputeManager", function () {
             );
         });
 
-        it("a participant observing the kill's slash → its slash handler asks the chain whether the fork is disputed, not its mirror", async function () {
+        it("a participant observing the kill's slash → its slash handler asks the chain whether the fork is disputed, not its local diamond", async function () {
             const h = TestSession.getHarness();
             const { killer } = await h.scenario.stageUnkilledSpamDispute();
             const observer = h.getPeer(2);

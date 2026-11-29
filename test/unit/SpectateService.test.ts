@@ -546,7 +546,7 @@ describe("Unit: SpectateService", function () {
     });
 
     describe("chain reads", function () {
-        it("a responder reads the on-chain snapshot from the chain, not its mirror → the payload is accepted", async function () {
+        it("a responder reads the on-chain snapshot from the chain, not its local diamond → the payload is accepted", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 3);
             const forkId = h.activeForkId!;
@@ -1573,7 +1573,7 @@ describe("Unit: SpectateService", function () {
         it("successor genesis applied while the chain has not yet expired its origin window → not synced with no verdict, the origin window named unsettled, responder not blacklisted, not stored", async function () {
             const h = TestSession.getHarness();
             // a long evidence time keeps the chain window open while the requester applies;
-            // an inline VM reads the clock per call -> the offset below reaches the local mirror;
+            // an inline VM reads the clock per call -> the offset below reaches the requester's clock;
             // a worker-hosted SDK keeps the offset to the requester's process
             const { sourceForkId } =
                 await h.scenario.stageReducibleDisputedFork({
@@ -1854,7 +1854,7 @@ describe("Unit: SpectateService", function () {
             await restoreEvents(false);
         });
 
-        it("a disputed window's reduction for the payload is read from the chain, never the mirror", async function () {
+        it("a disputed window's reduction for the payload is read from the chain, never the local diamond", async function () {
             const h = TestSession.getHarness();
             const observerIndex = 0;
             const { forkId, race, restoreEvents } =

@@ -39,7 +39,7 @@ import { ethers } from "ethers";
 // The auditor verifies a dispute's proof and replays its tail from the latest
 // locally finalized state, then the chain's anchor. Each case observes the
 // auditor's `verifyMilestones` walks: the chain tier reads the chain, the
-// first tier reads neither, and the mirror is never read.
+// first tier reads neither, and the local diamond is never read.
 describe("Unit: DisputeValidationService trusted-start tiers", function () {
     it("FR1: a conflict at a virtually final point produces an on-chain-valid counter", async function () {
         const h = TestSession.getHarness();

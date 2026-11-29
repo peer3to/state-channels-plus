@@ -150,7 +150,7 @@ describe("E2E: Is Fork Disputed", function () {
             ).to.equal(false);
         });
 
-        it("a responder asks the chain, not its mirror, about a fork it does not see as disputed and closes with a counted retry, not a blacklist", async function () {
+        it("a responder asks the chain, not its local diamond, about a fork it does not see as disputed and closes with a counted retry, not a blacklist", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 2);
             h.event.resetEventSpies();

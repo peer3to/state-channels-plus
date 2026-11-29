@@ -14,9 +14,9 @@ import {
 import { expect } from "chai";
 import { ethers } from "ethers";
 
-// The mirror is never called here: these cases are about the ABI the binding
+// The local diamond is never called here: these cases are about the ABI the binding
 // carries, so any address is a valid placeholder for the binding itself.
-const MIRROR_ADDRESS = "0x0000000000000000000000000000000000000001";
+const LOCAL_DIAMOND_ADDRESS = "0x0000000000000000000000000000000000000001";
 
 describe("localDiamond binding", function () {
     it("carries every fragment of both generated ABIs", function () {
@@ -42,7 +42,7 @@ describe("localDiamond binding", function () {
     });
 
     it("encodes a call to a function the proxy routes to a facet", function () {
-        const binding = connectLocalDiamond(MIRROR_ADDRESS, null);
+        const binding = connectLocalDiamond(LOCAL_DIAMOND_ADDRESS, null);
         const channelId = ethers.id("local-diamond-binding-routed");
 
         expect(
@@ -58,7 +58,7 @@ describe("localDiamond binding", function () {
     });
 
     it("encodes a call to a function only the local diamond declares", function () {
-        const binding = connectLocalDiamond(MIRROR_ADDRESS, null);
+        const binding = connectLocalDiamond(LOCAL_DIAMOND_ADDRESS, null);
         const { input } = factory.dispute();
         const snapshot = factory.stateSnapshot().toStruct();
 
@@ -76,9 +76,9 @@ describe("localDiamond binding", function () {
     });
 
     it("connects a read-only binding when no runner is given", function () {
-        const binding = connectLocalDiamond(MIRROR_ADDRESS, null);
+        const binding = connectLocalDiamond(LOCAL_DIAMOND_ADDRESS, null);
 
-        expect(binding.target).to.equal(MIRROR_ADDRESS);
+        expect(binding.target).to.equal(LOCAL_DIAMOND_ADDRESS);
         expect(binding.runner).to.equal(null);
     });
 });

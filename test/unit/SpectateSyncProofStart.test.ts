@@ -132,7 +132,7 @@ describe("Unit: SpectateService sync proof verification order", function () {
         expect(outcome.walks!.storage.chain.reads).to.equal(0);
     });
 
-    it("U27: a fresh requester with no local finalized state → the tier is skipped, the chain walk accepts, the mirror is never read", async function () {
+    it("U27: a fresh requester with no local finalized state → the tier is skipped, the chain walk accepts, the local diamond is never read", async function () {
         const h = TestSession.getHarness();
         const { forkId, payload, latestHeight } =
             await stageAnchoredSyncPayload(h);

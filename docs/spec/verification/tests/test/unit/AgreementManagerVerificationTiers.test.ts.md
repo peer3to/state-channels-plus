@@ -9,7 +9,7 @@ Verifies proofs from local final state and the canonical chain. Cases distinguis
 ## Tests
 
 - `U26: the latest local finalized state verifies the proof → accepted there, the chain walk never runs`: REQ-SP-9-RNXP56.T3.P1, UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P37
-- `U27: no local finalized state above the anchor → the chain's walk alone accepts the proof, the mirror is never read`: REQ-SP-9-RNXP56.T3.P2, UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P38, REQ-MIRROR-6-0WSB4V.T1.P16
+- `U27: no local finalized state above the anchor → the chain's walk alone accepts the proof, the local diamond is never read`: REQ-SP-9-RNXP56.T3.P2, UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P38, REQ-MIRROR-6-0WSB4V.T1.P16
 - `U27: the local finalized walk returns false (a conflicting block at its height) → the chain's walk accepts the proof`: REQ-SP-9-RNXP56.T3.P3, UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P39
 - `U29: a proof every tier rejects (an unlinked block after the anchor) → verification returns the chain's invalid walk`: REQ-SP-9-RNXP56.T3.P6, UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P42
 - `U30: the local finalized tier throws (storage lacks a required participant-change block) → verification throws, no later tier runs`: REQ-SP-9-RNXP56.T3.P7, UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P43

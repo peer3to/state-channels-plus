@@ -42,7 +42,7 @@ describe("Unit: AgreementManager verification tiers", function () {
         expect(observation.chain.reads).to.equal(0);
     });
 
-    it("U27: no local finalized state above the anchor → the chain's walk alone accepts the proof, the mirror is never read", async function () {
+    it("U27: no local finalized state above the anchor → the chain's walk alone accepts the proof, the local diamond is never read", async function () {
         const h = TestSession.getHarness();
         const { anchor, observerIndex } = await stageFinalThenUnfinalizedTail(
             h,

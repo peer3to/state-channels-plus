@@ -10,14 +10,14 @@ import {
 import { MathTestSession as TestSession } from "@test/harness";
 import { expect } from "chai";
 
-// The auditor's checks read the chain, never the mirror. Each case observes
-// the auditor's mirror and chain reads record-only; the reads still reach the
+// The auditor's checks read the chain, never the local diamond. Each case observes
+// the auditor's local diamond and chain reads record-only; the reads still reach the
 // real contracts.
 describe("Unit: DisputeValidationService chain reads", function () {
     // a mismatch is judged only on challenge-eligible blocks, which the
     // anchor decides
     describe("hasStateProofHeaderMismatch", function () {
-        it("matching header -> one chain read, no mirror read, true, no proof", async function () {
+        it("matching header -> one chain read, no local diamond read, true, no proof", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 3);
             const { dispute } = await h.dispute.fetchConstructedDispute(0);
@@ -64,7 +64,7 @@ describe("Unit: DisputeValidationService chain reads", function () {
     });
 
     describe("isAuditingDataOmissionAllowed", function () {
-        it("chain final -> one chain read, no mirror read, true, no proof", async function () {
+        it("chain final -> one chain read, no local diamond read, true, no proof", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 3);
             const { dispute } = await h.dispute.fetchConstructedDispute(0);
@@ -83,7 +83,7 @@ describe("Unit: DisputeValidationService chain reads", function () {
             expect(chain.answers).to.deep.equal([true]);
         });
 
-        it("chain not final -> one chain read, no mirror read, false + DisputeLastMilestoneNotFinalAndNoAuditingData", async function () {
+        it("chain not final -> one chain read, no local diamond read, false + DisputeLastMilestoneNotFinalAndNoAuditingData", async function () {
             const h = TestSession.getHarness();
             await h.scenario.preDisputeSetupCalldataPath();
             const { dispute } = await h.dispute.fetchConstructedDispute(0);
@@ -105,7 +105,7 @@ describe("Unit: DisputeValidationService chain reads", function () {
             expect(chain.answers).to.deep.equal([false]);
         });
 
-        it("chain view before the join final -> one chain read, no mirror read, the chain answer wins, no DisputeLastMilestoneNotFinalAndNoAuditingData", async function () {
+        it("chain view before the join final -> one chain read, no local diamond read, the chain answer wins, no DisputeLastMilestoneNotFinalAndNoAuditingData", async function () {
             const h = TestSession.getHarness();
             // peer 3 joins late: the head milestone waits for its signature
             await h.scenario.preDisputeSetupCalldataPath();
@@ -134,7 +134,7 @@ describe("Unit: DisputeValidationService chain reads", function () {
             );
         });
 
-        it("chain RPC refuses the connection -> the audit throws it, no mirror read, no proof", async function () {
+        it("chain RPC refuses the connection -> the audit throws it, no local diamond read, no proof", async function () {
             const h = TestSession.getHarness();
             await h.scenario.preDisputeSetupCalldataPath();
             const { dispute } = await h.dispute.fetchConstructedDispute(0);
@@ -161,7 +161,7 @@ describe("Unit: DisputeValidationService chain reads", function () {
     });
 
     describe("isCorrectLatestState", function () {
-        it("chain correct -> one chain read, no mirror read, true, no proof", async function () {
+        it("chain correct -> one chain read, no local diamond read, true, no proof", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 3);
             const { dispute } = await h.dispute.fetchConstructedDispute(0);
@@ -177,7 +177,7 @@ describe("Unit: DisputeValidationService chain reads", function () {
             expect(chain.answers).to.deep.equal([true]);
         });
 
-        it("dispute.input.latestStateSnapshotHash = random: chain incorrect -> one chain read, no mirror read, false + DisputeInvalidStateProof", async function () {
+        it("dispute.input.latestStateSnapshotHash = random: chain incorrect -> one chain read, no local diamond read, false + DisputeInvalidStateProof", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 3);
             const { dispute } = await h.dispute.fetchConstructedDispute(0);
@@ -215,7 +215,7 @@ describe("Unit: DisputeValidationService chain reads", function () {
             expect(chain.reads).to.equal(0);
         });
 
-        it("dispute.input.latestStateSnapshotHash = random: chain RPC refuses the connection -> the audit throws it, no mirror read, no proof", async function () {
+        it("dispute.input.latestStateSnapshotHash = random: chain RPC refuses the connection -> the audit throws it, no local diamond read, no proof", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 3);
             const { dispute } = await h.dispute.fetchConstructedDispute(0);
@@ -239,7 +239,7 @@ describe("Unit: DisputeValidationService chain reads", function () {
     });
 
     describe("verifyBalanceInvariantCheckSnapshot", function () {
-        it("chain valid -> one chain read, no mirror read, true, no proof", async function () {
+        it("chain valid -> one chain read, no local diamond read, true, no proof", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 3);
             const { dispute } = await h.dispute.fetchConstructedDispute(0);
@@ -257,7 +257,7 @@ describe("Unit: DisputeValidationService chain reads", function () {
             expect(chain.answers).to.deep.equal([true]);
         });
 
-        it("forged totalDeposits, audited by a pending auditor without a final block at the forged head: chain invalid -> one chain read, no mirror read, false + DisputeInvalidBalanceInvariant", async function () {
+        it("forged totalDeposits, audited by a pending auditor without a final block at the forged head: chain invalid -> one chain read, no local diamond read, false + DisputeInvalidBalanceInvariant", async function () {
             const h = TestSession.getHarness();
             await h.scenario.preDisputeSetup();
             // the colluders' head is one the auditor never finalized
@@ -322,7 +322,7 @@ describe("Unit: DisputeValidationService chain reads", function () {
     });
 
     describe("validateTimeoutCalldataPostedProof", function () {
-        it("chain valid -> one chain read, no mirror read, false + TimeoutCalldataPosted", async function () {
+        it("chain valid -> one chain read, no local diamond read, false + TimeoutCalldataPosted", async function () {
             const h = TestSession.getHarness();
             const { dispute, auditorIndex } =
                 await constructTimeoutOfCalldataPostedBlock(h, {
@@ -345,7 +345,7 @@ describe("Unit: DisputeValidationService chain reads", function () {
             expect(chain.answers).to.deep.equal([true]);
         });
 
-        it("store behind the chain on the previous block's calldata: chain invalid -> one chain read, no mirror read, true, no proof", async function () {
+        it("store behind the chain on the previous block's calldata: chain invalid -> one chain read, no local diamond read, true, no proof", async function () {
             const h = TestSession.getHarness();
             const {
                 dispute,
@@ -398,7 +398,7 @@ describe("Unit: DisputeValidationService chain reads", function () {
             expect(chain.answers).to.deep.equal([false]);
         });
 
-        it("chain RPC refuses the connection -> the audit throws it, no mirror read, no proof", async function () {
+        it("chain RPC refuses the connection -> the audit throws it, no local diamond read, no proof", async function () {
             const h = TestSession.getHarness();
             const { dispute, auditorIndex } =
                 await constructTimeoutOfCalldataPostedBlock(h, {
@@ -426,7 +426,7 @@ describe("Unit: DisputeValidationService chain reads", function () {
     });
 
     describe("getOnChainSlashedParticipants", function () {
-        it("a valid dispute -> the auditor reads the slashed participants from the chain, not the mirror, true, no proof", async function () {
+        it("a valid dispute -> the auditor reads the slashed participants from the chain, not the local diamond, true, no proof", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 3);
             const { dispute } = await h.dispute.fetchConstructedDispute(0);

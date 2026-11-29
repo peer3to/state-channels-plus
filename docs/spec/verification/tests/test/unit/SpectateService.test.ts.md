@@ -118,7 +118,7 @@ blacklist.
 - `reduction lands on chain after the finality read and before the window fetch, with forged confirmation signatures, an uncommitted dispute and a forged window snapshot → accepted, none of them stored`: UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P112
 - `chain-final unadopted window synced by a requester that handled none of its dispute logs → the sync stores no confirmation, and the requester, now on the reduced fork, recovers every window dispute from chain logs without auditing`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P25
 - `committed dispute missing locally → recovers before generating the payload`: UNIT-TEST-SPECTATE-SERVICE-2-CHK2PD.P9
-- `a disputed window's reduction for the payload is read from the chain, never the mirror`: REQ-MIRROR-6-0WSB4V.T1.P28
+- `a disputed window's reduction for the payload is read from the chain, never the local diamond`: REQ-MIRROR-6-0WSB4V.T1.P28
 - `all dispute events suppressed → recovers and proves the successor fork`: none
 - `reduce data unavailable for a disputed window → the request fails, no fraud proof stored`: UNIT-TEST-SPECTATE-SERVICE-2-CHK2PD.P11
 - `dispute window unavailable → the request fails, the requester is not blacklisted`: UNIT-TEST-SPECTATE-SERVICE-2-CHK2PD.P6, REQ-SPC-3-AZBKR1.T1.P7
@@ -131,6 +131,6 @@ blacklist.
 - `genesis-case window snapshot with only the timestamp changed → rejected, window genesis timestamp mismatch, responder blacklisted, the held genesis is kept`: UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P127
 - `genesis-case window snapshot unaltered → accepted, responder not blacklisted, the genesis stays the genuine one`: UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P128
 - `genesis-case window applied while the chain has not yet expired its kill period → not synced with no verdict, the window named unsettled, responder not blacklisted, the held genesis is kept`: UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P129
-- `a responder reads the on-chain snapshot from the chain, not its mirror → the payload is accepted`: UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P133, REQ-MIRROR-6-0WSB4V.T1.P17
+- `a responder reads the on-chain snapshot from the chain, not its local diamond → the payload is accepted`: UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P133, REQ-MIRROR-6-0WSB4V.T1.P17
 - `the chain reduces the served window between the finality read and the window fetch, then the requester's node fails the reduction call internally → the sync throws, no verdict, responder not blacklisted`: UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P134, REQ-MIRROR-6-0WSB4V.T2.P11
 - `served window in its kill period the requester has not applied → not accepted, no verdict naming the window, responder not blacklisted`: REQ-SYNC-4-AWHFPA.T1.P6

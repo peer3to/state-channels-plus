@@ -225,7 +225,7 @@ describe("JoinChannel signature requests", function () {
         await assertJoinSignatureDeadlineBoundary(TestSession.getHarness());
     });
 
-    it("collects every countersignature: the member reads its threshold membership from the chain, not its mirror", async function () {
+    it("collects every countersignature: the member reads its threshold membership from the chain, not its local diamond", async function () {
         const h = TestSession.getHarness();
         const memberIndex = 1;
         await h.lifecycle.start(2, 0);

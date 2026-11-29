@@ -17,5 +17,5 @@ and is not disposed.
 
 ## Tests
 
-- `a committed dispute's update notification follows a chain read of the window's commitments, and no mirror read`: none
+- `a committed dispute's update notification follows a chain read of the window's commitments, and no local diamond read`: none
 - `a failed chain read of the window's commitments skips that update notification and leaves the event pipeline running`: REQ-MIRROR-6-0WSB4V.T1.P31

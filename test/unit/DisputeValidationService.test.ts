@@ -1078,7 +1078,7 @@ describe("Unit: DisputeValidationService", function () {
             expect(run.disputeFraudProofCount).to.equal(0);
         });
 
-        it("a timely timeout -> the window's creation time is read from the chain, not the mirror, and the timeout checks pass, true", async function () {
+        it("a timely timeout -> the window's creation time is read from the chain, not the local diamond, and the timeout checks pass, true", async function () {
             const h = TestSession.getHarness();
             const posted = await postTimelyNextWriterTimeout(h);
             const reads = await h.chainReads.observe(
