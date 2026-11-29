@@ -16,7 +16,7 @@ The oracles are the node's own answers to the same reads, the provider's counter
 proxy saw, and the entries the provider logged. For the failures the proxy answers one request in the
 node's place. Two endpoints and pushed partitions are the subject of
 [LightClientFollowedChannel.test.ts](LightClientFollowedChannel.test.ts.md). The suite does not cover a node that lies about its
-best block, or a distributed worker.
+best block.
 
 ## Tests
 

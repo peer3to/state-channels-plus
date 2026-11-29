@@ -361,8 +361,9 @@ with the suite still green.
 - Light client tests need a node with the light client endpoints: mark the file
   `// @distributed-requires: lightClient` and start the node through
   `LightClientNodeFixture`. They are discovered only with `--lc-tests`, run on
-  the local runner with a peer3 node binary (`PEER3_NODE_BIN`, else
-  `zero-fee-node` on `PATH`), and fail at once with
+  protocol 16 workers or locally with a peer3 node binary (`PEER3_NODE_BIN`,
+  else `zero-fee-node` on `PATH`), are left out of CI's gate until OQ-47's CI
+  job exists, and fail at once with
   `RPC node doesn't support LC endpoints` otherwise. See "Light client tests" in
   the root `README.md`.
 - Legacy in-process unit/integration: `yarn test`. E2E inline: `yarn test:e2e`.
