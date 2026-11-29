@@ -5,8 +5,12 @@ import {
     parseLocalRead,
     REVERT_ERROR_CODE
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/LocalReadParser";
+import { peer3CallProof } from "@test/fixtures/lightClient/peer3CallProof";
 import { peer3PartitionPushes } from "@test/fixtures/lightClient/peer3PartitionPushes";
-import { lightClientAtPushedBlock } from "@test/fixtures/lightClient/PushedLightClientFixture";
+import {
+    lightClientAtPushedBlock,
+    lightClientOverRecordedProof
+} from "@test/fixtures/lightClient/PushedLightClientFixture";
 import { expect } from "chai";
 import { toBeHex, toQuantity } from "ethers";
 
@@ -62,10 +66,20 @@ describe("LocalReadParser", function () {
         ).to.be.a("function");
     });
 
-    it("answers a call that carries its data as input locally", function () {
+    it("answers a call that carries its data as input locally", async function () {
         expect(
             parseCall([{ to: CONTRACT, input: CALL_DATA }, "latest"])
         ).to.deep.include({ data: CALL_DATA });
+        const { sender, identity, input, ethCall } = peer3CallProof;
+        const { value, block } = await parseLocalRead({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "eth_call",
+            params: [{ from: sender, to: identity, input }, "latest"]
+        })!(await lightClientOverRecordedProof());
+        // the node's own answer, which echoes the input
+        expect(value).to.deep.equal({ result: ethCall });
+        expect(block.number).to.equal(peer3CallProof.number);
     });
 
     it("answers a returned call with its data, and a reverted one with the node's revert error and data", function () {
@@ -204,6 +218,27 @@ describe("LocalReadParser", function () {
         expect(
             (await run("eth_getTransactionCount", [PUSHED_SENDER, tag])).value
         ).to.deep.equal({ result: toQuantity(oracle.senderNonce) });
+        const { sender, identity, data, ethCallData } = peer3CallProof;
+        const recorded = await lightClientOverRecordedProof();
+        const call = (blockTag: string) =>
+            parseLocalRead({
+                jsonrpc: "2.0",
+                id: 1,
+                method: "eth_call",
+                params: [{ from: sender, to: identity, data }, blockTag]
+            })!(recorded);
+        expect(
+            (await call(toQuantity(peer3CallProof.number))).value
+        ).to.deep.equal({ result: ethCallData });
+        let failure: unknown;
+        try {
+            await call(toQuantity(peer3CallProof.number + 1));
+        } catch (error) {
+            failure = error;
+        }
+        expect(failure, "a call at another block").to.be.instanceOf(
+            NotLocalError
+        );
         // a block other than the proven one goes to the node
         for (const other of [oracle.number - 1, oracle.number + 1])
             for (const method of [
