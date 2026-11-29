@@ -396,19 +396,20 @@ mapped to the refused and fatal exit-post cases, which passed in the recorded fu
 
 ### FIND-SYNC-REDUCTION-GAS-1-AJE985
 
-**Current defect:** A local sync reduction out-of-gas is classified as invalid served evidence and
-can blacklist its responder; end-to-end reduction gas sufficiency is not established by that
-classification.
+**Current defect:** The spectator reduces through a chain `eth_call`, which passes no gas limit, so the
+endpoint's call gas cap decides whether a valid reduction on an already reduced window succeeds. If such a
+failure reaches ethers as a `CALL_EXCEPTION`, an honest responder is rejected; end-to-end reduction gas
+sufficiency is not established.
 
 **Disposition:** Open; high. Luka explicitly deferred all remediation and related coverage outside
 PR #520 on 2026-10-07.
 
-**Confirmed by code inspection.** [SpectateService’s reduction catch](../../../src/rpc/network/services/spectate/SpectateService.ts#L363-L368)
-calls `rejectSync` for errors recognized by `isLocalEvmExecutionFailure` (since removed).
-That classifier accepts the same prefix which [ContractExecutor](../../../src/evm/contractExecutor/ContractExecutor.ts#L192)
-uses for EVM out-of-gas. The consequence is a peer accusation for a local execution failure.
-The [local gas grant](../../../src/evm/contractExecutor/ContractExecutor.ts#L43) is finite and funds each whole call;
-its transition replay requirement does not establish a bound on all reduction work, proof checks and state restoration.
+**Confirmed by code inspection.** [`simulateReduceAndFinalize`](../../../src/rpc/network/services/spectate/SpectateService.ts#L1280)
+is one chain `multicall.staticCall` and passes no gas limit. [Its catch in `applySyncResponse`](../../../src/rpc/network/services/spectate/SpectateService.ts#L627-L653)
+rethrows any error that is not a `CALL_EXCEPTION`, or is a node-internal error, with no verdict; on a window the chain has
+not reduced a revert returns `unsettledForkId`; only a revert on an already reduced window calls `rejectSync`.
+The remaining question is whether a valid reduction on a reduced window can fail under the endpoint's call gas cap
+and reach ethers as a `CALL_EXCEPTION`; this cannot be settled from the source.
 A local failure on a window the chain has not reduced is no verdict since
 [`REQ-SYNC-4-AWHFPA` (No verdict for a dispute window the chain has not reduced)](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa); the verdict on a reduced window
 and the gas bound stay open.
