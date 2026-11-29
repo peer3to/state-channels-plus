@@ -505,9 +505,9 @@ export default class EventSyncService {
      * Pull missing membership through the same handlers as live events.
      * `false` when the chain cannot back it: the inbound run or the
      * authoritative slash set is still missing after log recovery. A failure
-     * of the local handlers or the local diamond throws, also when it applies
-     * a log the recovery read, and so does a failed recovery read. Applying it
-     * makes no chain call that `membership` already answers.
+     * of the local handlers throws, also when they apply a log the recovery
+     * read, and so does a failed recovery read. Applying it makes no chain
+     * call that `membership` already answers.
      */
     public async synchronizeChainMembership(
         channelId: ChannelId,
@@ -524,19 +524,17 @@ export default class EventSyncService {
             membership
         );
         if (!inbound) return false;
-        // the local diamond applies an inbound block idempotently and never
-        // moves its head back -> the whole pending run fills any block it
-        // misses, also below its head. Its pending set then holds the pinned
-        // one, so the snapshot below reads no pending set from the chain.
-        // before the handlers: their bus events run the join checks, which read the pin
+        // the handlers apply an inbound block idempotently -> the whole
+        // pending run fills any block they miss.
+        // the pin is set before the handlers: their bus events run the join
+        // checks, which read the pin
         this.eventHandler.observePendingSetChangedAt(membership.blockNumber);
         for (const block of inbound)
             await this.eventHandler.onInboundMessagesProcessed(
                 channelId,
                 block
             );
-        // at the end of the pinned block: the local diamond drops it when a
-        // later StateSnapshotUpdated log was already applied
+        // at the end of the pinned block
         await this.eventHandler.onStateSnapshotUpdated(
             channelId,
             membership.snapshot,

@@ -95,7 +95,7 @@ export type ProofTierWalk = {
 };
 
 /**
- * AgreementManager owns state proofs: it builds them from the local diamond's
+ * AgreementManager owns state proofs: it builds them from the chain's
  * anchor and verifies them from the latest trusted start. It also interprets
  * storage for the other agreement reads.
  */

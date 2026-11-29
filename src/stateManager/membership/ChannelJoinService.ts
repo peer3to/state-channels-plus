@@ -50,7 +50,7 @@ type SubmissionOutcome = "submitted" | "uncertain" | SubmissionRefusal;
 /**
  * Owns this runtime's join and top-ups; the join record lives in
  * `storage.forceJoin`. A submitted join is pending until
- * the chain mirror shows it; a join whose authorization expires first ends.
+ * the chain's pending set at the pin lists it; a join whose authorization expires first ends.
  * An observed join that peers do not include within N turns (counted in
  * committed blocks, bounded by a deadline) is forced in by a dispute. The
  * join ends once the status leaves PENDING_PARTICIPANT; a join that ends
@@ -543,7 +543,7 @@ export default class ChannelJoinService {
     }
 
     /**
-     * Moves the join on: observed once the chain mirror lists it pending,
+     * Moves the join on: observed once the chain's pending set at the pin lists it,
      * ended once its authorization expired unlanded, forced in once its
      * block bound or deadline passed.
      */

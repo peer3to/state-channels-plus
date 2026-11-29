@@ -421,7 +421,7 @@ export default class BlockQueueManager {
     /**
      * Consult the kill-period cache BEFORE scheduling (avoid task-queue pressure
      * under a junk flood), then hand off to the coalescing gate. Awaited from
-     * ingest, but only cheap reads (mirror/cache, or the light client's proven
+     * ingest, but only cheap reads (cache, or the light client's proven
      * chain state) - never the reduction itself.
      */
     private async maybeScheduleForkRecovery(

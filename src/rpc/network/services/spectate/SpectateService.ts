@@ -1233,8 +1233,7 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
             latestFinalizedEncodedState,
             outboundMessageBlocksUpToLatestGenesis,
             outboundMessageBlocksOfTheLatestFork,
-            // read after every chain read above, and covering logs a faster
-            // node streamed into the local diamond: the payload reflects no
+            // read after every chain read above: the payload reflects no
             // chain state past it
             chainBlock:
                 await stateManager.eventSyncService.readViewBlock(channelId)
@@ -1244,11 +1243,10 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
     }
 
     /**
-     * Fetch the onChainSnapshot, pinned to one chain block, and persist it to
-     * the local diamond as that block's last log. Logs arrive from every RPC
+     * Fetch the onChainSnapshot, pinned to one chain block, and hand it to the
+     * snapshot handler as that block's last log. Logs arrive from every RPC
      * node but the fetch goes to one, which can be behind a snapshot log
-     * already applied; its older answer then loses the event ordering, so the
-     * local diamond never moves back.
+     * already handled.
      */
     public async fetchAndPersistOnChainSnapshot(
         channelId: ChannelId

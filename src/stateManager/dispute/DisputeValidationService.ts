@@ -609,7 +609,7 @@ export default class DisputeValidationService {
     /**
      * The dispute's latest state is strictly below the chain's same-fork
      * non-genesis anchor (an empty proof claims the genesis). Decided from
-     * the chain's anchor, never the mirror's.
+     * the chain's anchor.
      */
     private async tryCreateBelowOnChainAnchorProof(
         dispute: DisputeStruct

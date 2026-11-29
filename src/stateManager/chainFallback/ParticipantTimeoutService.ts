@@ -503,7 +503,7 @@ export default class ParticipantTimeoutService {
                     );
                     return;
                 }
-                // the mirror may not have the window yet, so ask the chain
+                // the window as the chain records it
                 if (
                     await this.doesWindowPredateTimeout(
                         sm.stateChannelManagerContract,
