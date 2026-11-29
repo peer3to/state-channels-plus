@@ -405,19 +405,13 @@ which also starts the `--parachain` slot nodes), so the tests share no chain
 state. When no node binary can be found, or against a node that does not list
 the endpoints, a test fails at once with `RPC node doesn't support LC endpoints`.
 
-A distributed run hands these tests only to worker hosts on distributed
-protocol 16 or newer, whose runner image carries a node with the light client
-endpoints, and skips them with a warning that lists them when no such host
-connects. The image puts `zero-fee-node` on `PATH`, where the tests find it
-without `PEER3_NODE_BIN`:
-
-```shell
-yarn test:parallel:distributed --lc-tests --mocha-test-pattern "lightClient/*.ts"
-```
-
-The runner image's pinned node (`PEER3_NODE_IMAGE` in
-`scripts/e2e-parallel/distributed/runner-image.Dockerfile`) must be a build
-with the light client before protocol 16 reaches the pool.
+These tests run on the local runner only. No distributed worker protocol
+advertises `lightClient`, because the runner image's pinned node
+(`PEER3_NODE_IMAGE` in
+`scripts/e2e-parallel/distributed/runner-image.Dockerfile`) has no light client,
+so a distributed run skips them with a warning that lists them. The remaining
+step is to pin a node with the light client in that image, advertise
+`lightClient` again from the worker protocol, and pass `--lc-tests` in CI.
 
 ### Distributed parallel tests
 
@@ -788,7 +782,7 @@ See the [persistent PR review service guide](docs/pr-review-bot.md) for setup, a
 
 Normal parallel runs omit `e2eParallel*.test.*` runner self-tests, browser
 checks (both browser gates and Mocha files marked `@distributed-requires: browser`)
-and light client tests (Mocha files marked `@distributed-requires: lightClient`).
+and light client tests (Mocha files marked `@distributed-requires: lightClient`, local runner only).
 Enable them explicitly, including when using `--grep`:
 
 ```shell

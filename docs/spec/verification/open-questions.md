@@ -46,7 +46,7 @@ manager contract, so no existing fixture can drive either through a live partici
 
 Every Mocha file under `test/lightClient/` starts a peer3 dev node (`PEER3_NODE_BIN`, else
 `zero-fee-node` on `PATH`) and runs only on the local runner with `--lc-tests`. Each carries
-`@distributed-requires: lightClient`, which only a protocol 16 worker advertises, and the CI gate does not pass `--lc-tests`, so it leaves all of them out. The requirements whose
+`@distributed-requires: lightClient`, which no worker protocol advertises yet, and the CI gate does not pass `--lc-tests`, so it leaves all of them out. The requirements whose
 evidence is one of these suites, among them the live push check
 [`REQ-STPROOF-3-NVJGR0.T2`](../specification/runtime/storage-proofs.md#req-stproof-3-nvjgr0.t2), count as
 tested on that local evidence alone. A break on the live path (the node's push and proof format, the
@@ -60,8 +60,10 @@ through a runner image that carries the binary (the farm rollout of the Light Cl
 
 Since the merge of `dev`, the runner image carries `zero-fee-node` (pinned to peer3-parachain `e5f29f6`)
 on `PATH`, and the light client fixture finds the binary by the same rule as `--parachain` (engineer
-decision of 2026-11-28). Protocol 16 advertises `lightClient`. The step left: a CI job that runs the
-suites with `--lc-tests` against that pinned node.
+decision of 2026-11-28). That pinned node (`e5f29f6`) has no light client, and peer3-parachain PR #3, which adds it, is
+not merged and has no published image, so protocol 16 does not advertise `lightClient` (engineer decision of
+2026-11-29). The steps left, in one change: pin a node with the light client in the runner image, advertise
+`lightClient` from the worker protocol again, and run the suites with `--lc-tests` in CI.
 
 Engineer decision of 2026-11-21: running these suites on the local runner is a named exception to
 the repository rule that keeps the local runner to about ten tests. The exception ends with the farm

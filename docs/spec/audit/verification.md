@@ -123,8 +123,9 @@ failed a declaration: topic filter off, unsubscribe kept, endpoint check off, mi
 discovery filter off, flag ignored, socket rejection off, closed-socket check off, dead-node sweep off,
 output tail off, skip-notice wording, `rpc_methods` fallback off, an unreadable or invalid process id swept,
 and the nodes directory ignored; all passed with the code restored. Not covered: a distributed worker, because no
-CI job passes `--lc-tests` (protocol 16 advertises the `lightClient` requirement and the runner image has carried
-`zero-fee-node` since the merge of `dev`), so the orchestrator skips these tasks with a warning; a node that leaves a write out of a
+CI job passes `--lc-tests` and no worker protocol advertises the `lightClient` requirement (the runner image
+carries `zero-fee-node` pinned to peer3-parachain `e5f29f6`, which has no light client), so the orchestrator skips
+these tasks with a warning; a node that leaves a write out of a
 pushed block; the node's own endpoint, which does not exist yet.
 
 Changed on 2026-11-28, after the review of the `dev` merge: `startPeer3Node` is the one launcher of the

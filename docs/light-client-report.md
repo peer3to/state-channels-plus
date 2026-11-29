@@ -729,7 +729,8 @@ Each directory holds the driver's `results.json`; the breakdown tools write `bre
 The card's farm validation: farm workers 1 to 5 run the full suite with the light client on.
 
 Setup. testing1 to testing5 were taken out of the shared pool and ran distributed protocol 16, which
-adds the `lightClient` runner to the browser tier's set (`c4712e023`). Their runner images carried
+then added the `lightClient` requirement to the browser tier's runner set (`c4712e023`);
+a later change removed that advertisement, because the checked-in runner image still pins a node without the light client. Their runner images carried
 `zero-fee-node` built on testing1 from PR #3 at `cd6e503`, because PR #3 is not merged and no published
 image has the light client yet. The five workers used a pool secret of their own for the runs, so no
 protocol 15 worker took a task. Command: the canonical gate with `--parachain --test-parallel-script
