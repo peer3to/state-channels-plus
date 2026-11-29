@@ -8,6 +8,28 @@ export type NodeRequest = (
     params: unknown[]
 ) => Promise<unknown>;
 
+/**
+ * What a read asks of the serving node's subscriptions: which of its keys are
+ * worth keeping current, and a read proof of those that also asks the node to
+ * keep them current for the participant.
+ */
+export type WatchRequest = {
+    /**
+     * The keys of `keys` to watch at `block`: those read before at an
+     * earlier block, or already watched. A first read is only proven.
+     */
+    repeated(keys: string[], block: ProvenBlock): Promise<string[]>;
+    /**
+     * A read proof of `keys` at `block` that also asks the node to keep them
+     * current; undefined when no subscription can take them, and the keys are
+     * then proven by a plain request.
+     */
+    watch(
+        keys: string[],
+        block: ProvenBlock
+    ): Promise<{ proof: unknown } | undefined>;
+};
+
 /** A block whose state root proofs are checked against. */
 export type ProvenBlock = {
     number: number;
@@ -16,6 +38,18 @@ export type ProvenBlock = {
     /** The block's Ethereum hash, which on a Substrate chain is not `hash`. */
     ethereumBlockHash: string;
     stateRoot: string;
+};
+
+/** The block values a contract call can read. */
+export type BlockEnvironment = {
+    number: bigint;
+    /** Seconds. */
+    timestamp: bigint;
+    coinbase: string;
+    gasLimit: bigint;
+    difficulty: bigint;
+    prevRandao: string;
+    baseFeePerGas: bigint;
 };
 
 /** What a read asks of one account. */
@@ -48,6 +82,13 @@ export default abstract class AProvenStateReader {
      * word; its hash is computed here, not taken from the node.
      */
     abstract head(): Promise<ProvenBlock>;
+
+    /**
+     * The values a contract call reads of `block`, as `block` commits to
+     * them. Throws {@link StorageProofError} when the node does not prove
+     * them.
+     */
+    abstract environment(block: ProvenBlock): Promise<BlockEnvironment>;
 
     /**
      * What `reads` ask, as `block`'s state root commits to it, in the order

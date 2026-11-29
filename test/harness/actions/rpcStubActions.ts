@@ -17,6 +17,7 @@ import type {
     BlockWorkHoldPoint,
     DisputeSubmissionFailureSpec,
     RecordedBestEffortEstimate,
+    RecordedChainFollow,
     RecordedDisputeSubmission,
     RecordedFraudProofApply,
     RecordedGasEstimate,
@@ -26,6 +27,7 @@ import type {
     ReplayGasEstimateMethod,
     HeldLobbyReplyKind,
     HeldMembershipReceiptKind,
+    MembershipReceiptFailure,
     HeldNegotiationReplyKind,
     HeldOpenedStatusRead,
     ReductionApplicationControl,
@@ -478,16 +480,12 @@ export class RpcStubActions<
     async failMembershipReceipt(
         peerIndex: number,
         kind: HeldMembershipReceiptKind,
-        options: { once?: boolean; isReplayPassing?: boolean } = {}
+        failure: MembershipReceiptFailure = {}
     ): Promise<() => Promise<number>> {
         const peer = this.harness.getPeer(peerIndex);
         await this.harness
             .control(peer)
-            .stub.failMembershipReceipt(
-                kind,
-                options.once ?? false,
-                options.isReplayPassing ?? false
-            )
+            .stub.failMembershipReceipt(kind, failure)
             .request();
         return async () =>
             await this.harness
@@ -962,6 +960,25 @@ export class RpcStubActions<
         };
     }
 
+    /**
+     * Record each follow and unfollow call a peer's runtime makes of its
+     * chain access, in order; each call still runs.
+     */
+    async recordChainFollows(peerIndex: number): Promise<{
+        follows: () => Promise<RecordedChainFollow[]>;
+        restore: () => Promise<void>;
+    }> {
+        const ctl = () => this.peerStub(peerIndex);
+        await ctl().recordChainFollows().request();
+        return {
+            follows: async () =>
+                await ctl().getRecordedChainFollows().request(),
+            restore: async () => {
+                await ctl().restoreChainFollows().request();
+            }
+        };
+    }
+
     /** A peer's getLogs answer no logs, as a node that has not indexed them. */
     async hideChainLogs(peerIndex: number): Promise<{
         restore: () => Promise<void>;
@@ -1000,6 +1017,38 @@ export class RpcStubActions<
     }
 
     /**
+     * Make a peer's onInboundMessagesProcessed throw -> every inbound log
+     * dispatched to it fails, a recovery's dispatch included.
+     */
+    async failInboundMessagesProcessedHandler(peerIndex: number): Promise<{
+        restore: () => Promise<void>;
+    }> {
+        const ctl = () => this.peerStub(peerIndex);
+        await ctl().stubFailInboundMessagesProcessedHandler().request();
+        return {
+            restore: async () => {
+                await ctl().restoreInboundMessagesProcessedHandler().request();
+            }
+        };
+    }
+
+    /**
+     * Make a peer's onChainSlashed and onDisputeKilled throw -> every slash or
+     * kill log dispatched to it fails, a recovery's dispatch included.
+     */
+    async failSlashHandlers(peerIndex: number): Promise<{
+        restore: () => Promise<void>;
+    }> {
+        const ctl = () => this.peerStub(peerIndex);
+        await ctl().stubFailSlashHandlers().request();
+        return {
+            restore: async () => {
+                await ctl().restoreSlashHandlers().request();
+            }
+        };
+    }
+
+    /**
      * Hold a peer's onDisputeCommitted until its next chain log query for
      * dispute logs has answered: a dispute log streamed meanwhile stays in
      * flight, so a window recovery finds its handling scheduled and joins it.
@@ -1010,6 +1059,8 @@ export class RpcStubActions<
     ): Promise<{
         /** Wait until a dispute log's handling is held in flight. */
         waitUntilHeld: (timeoutMs?: number) => Promise<void>;
+        /** The held handlings fail when they run, before storing their dispute. */
+        failHandling: () => Promise<void>;
         /** Run the held handlings now, if no log query released them yet. */
         release: () => Promise<void>;
     }> {
@@ -1027,6 +1078,9 @@ export class RpcStubActions<
                             .request()) > 0,
                     timeoutMs
                 ),
+            failHandling: async () => {
+                await ctl().failHeldDisputeCommittedHandling().request();
+            },
             release: async () => {
                 await ctl().releaseDisputeCommittedHandling().request();
             }
@@ -1065,8 +1119,8 @@ export class RpcStubActions<
 
     /**
      * Hold only the inbound storage write of a peer's InboundMessagesProcessed
-     * handler: its local diamond still applies the event, while inbound
-     * storage lags it.
+     * handler: the rest of the handler still runs, while inbound storage
+     * lags it.
      */
     async holdInboundMessageStorage(peerIndex: number): Promise<{
         /** Restore the storage write; held writes replay unless `replay: false`. */

@@ -1,8 +1,10 @@
 import {
     isNodeInternalError,
-    NodeSocketSubscriptions
+    NodeSocketSubscriptions,
+    paramsOf
 } from "./RpcNodeProvider";
 import type RpcNodeProvider from "./RpcNodeProvider";
+import type { ChannelId } from "@/types/types";
 import { sleep } from "@/utils";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import type { Logger } from "@/utils/logging/Logger";
@@ -17,6 +19,7 @@ import {
     Log,
     isError,
     makeError,
+    type Network,
     type PerformActionRequest,
     type ProviderEvent,
     type Subscriber,
@@ -84,12 +87,18 @@ abstract class RpcNodesSocketSubscriber implements Subscriber {
 
     start(): void {
         for (const node of this.nodes) {
+            const listener = this.listenerFor(node);
             this.unwatchNodes.push(
                 node.watchSockets((socket) => {
-                    void this.sockets.add(socket, this.event, this.onEvent);
+                    void this.sockets.add(socket, this.event, listener);
                 })
             );
         }
+    }
+
+    /** The listener for the events of `node`'s sockets. */
+    protected listenerFor(_node: RpcNodeProvider): Listener {
+        return this.onEvent;
     }
 
     stop(): void {
@@ -130,6 +139,8 @@ class RpcNodesBlockSubscriber extends RpcNodesSocketSubscriber {
  */
 class RpcNodesLogSubscriber extends RpcNodesSocketSubscriber {
     private readonly filter: EventFilter;
+    /** Told of each log a node delivers, before duplicates are dropped. */
+    private readonly onNodeLog: (node: RpcNodeProvider, log: Log) => void;
     /** The ids of the delivered logs, per block height. */
     private readonly deliveredLogs = new Map<BlockNumber, Set<LogId>>();
     private highestBlockNumber = -1;
@@ -149,10 +160,21 @@ class RpcNodesLogSubscriber extends RpcNodesSocketSubscriber {
     constructor(
         provider: AbstractProvider,
         nodes: readonly RpcNodeProvider[],
-        filter: EventFilter
+        filter: EventFilter,
+        onNodeLog: (node: RpcNodeProvider, log: Log) => void
     ) {
         super(provider, nodes, filter);
         this.filter = filter;
+        this.onNodeLog = onNodeLog;
+    }
+
+    // Overrides RpcNodesSocketSubscriber.listenerFor: also tells which node
+    // delivered each log, a duplicate included.
+    protected override listenerFor(node: RpcNodeProvider): Listener {
+        return (log: Log) => {
+            this.onNodeLog(node, log);
+            this.onEvent(log);
+        };
     }
 
     private forgetLogsBelow(blockNumber: BlockNumber): void {
@@ -181,7 +203,7 @@ class RpcNodesLogSubscriber extends RpcNodesSocketSubscriber {
  */
 export default class MultiRpcProvider extends JsonRpcApiProvider {
     readonly nodes: readonly RpcNodeProvider[];
-    private readonly logger: Logger;
+    protected readonly logger: Logger;
     /** Requests waiting for any node to connect. */
     private readonly connectionWaiters = new Set<() => void>();
     /** False once the owning runtime is gone; waiting requests are rejected. */
@@ -193,6 +215,17 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
 
     get requestCount(): number {
         return this.sentRequestCount;
+    }
+
+    /**
+     * Whether a request can no longer be answered: the provider is destroyed,
+     * or no node is connected and none reconnects.
+     */
+    protected get isClosed(): boolean {
+        return (
+            this.destroyed ||
+            (!this.reconnects && !this.nodes.some((node) => node.isConnected))
+        );
     }
 
     constructor(nodes: readonly RpcNodeProvider[], logger: Logger) {
@@ -226,6 +259,29 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
         this.releaseConnectionWaiters();
     }
 
+    /**
+     * Tells the provider that the runtime follows the channel `channelId` of
+     * the contract at `contract` from now on. Plain chain access has no use
+     * for it; a subclass may.
+     */
+    followChannel(_contract: string, _channelId: ChannelId): void {
+        // nothing to do
+    }
+
+    /**
+     * Tells the provider that the runtime reads the contract at `contract`
+     * from now on, whichever channel it follows. Plain chain access has no
+     * use for it; a subclass may.
+     */
+    followContract(_contract: string): void {
+        // nothing to do
+    }
+
+    /** Tells the provider that the runtime no longer follows the channel. */
+    unfollowChannel(_contract: string, _channelId: ChannelId): void {
+        // nothing to do
+    }
+
     // Implements JsonRpcApiProvider._send: each request goes to the first
     // connected node and fails over to the next one when that node drops,
     // answers a read with its internal error and no revert data, or answers
@@ -236,7 +292,16 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
         // batchMaxCount is 1, so the request queue never batches
         const requests = Array.isArray(payload) ? payload : [payload];
         this.sentRequestCount += requests.length;
-        return Promise.all(requests.map((request) => this.forward(request)));
+        return Promise.all(requests.map((request) => this.answer(request)));
+    }
+
+    // Overrides JsonRpcApiProvider._detectNetwork: the serving node already
+    // knows the chain its socket served, so its network is taken instead of
+    // sending eth_chainId through it again. With no node connected the
+    // default asks the first node that connects.
+    override async _detectNetwork(): Promise<Network> {
+        const node = this.servingNode();
+        return node ? await node.getNetwork() : await super._detectNetwork();
     }
 
     // Overrides AbstractProvider.estimateGas: a revert at the pending block is
@@ -281,7 +346,12 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
         if (sub.type === "block")
             return new RpcNodesBlockSubscriber(this, this.nodes);
         if (sub.type === "event")
-            return new RpcNodesLogSubscriber(this, this.nodes, sub.filter);
+            return new RpcNodesLogSubscriber(
+                this,
+                this.nodes,
+                sub.filter,
+                (node, log) => this.noteDeliveredLog(node, log.blockNumber)
+            );
         return super._getSubscriber(sub);
     }
 
@@ -293,10 +363,34 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
         this.releaseConnectionWaiters();
     }
 
-    private async forward(request: JsonRpcPayload): Promise<JsonRpcResult> {
-        const params = Array.isArray(request.params)
-            ? request.params
-            : [request.params];
+    /** Answers one request by forwarding it to the nodes; a subclass may answer it itself. */
+    protected async answer(
+        request: JsonRpcPayload
+    ): Promise<JsonRpcResult | JsonRpcError> {
+        return (await this.forward(request)).answer;
+    }
+
+    /** Called with each log a node's socket delivers, at its block; a subclass may track it. */
+    protected noteDeliveredLog(
+        _node: RpcNodeProvider,
+        _blockNumber: BlockNumber
+    ): void {}
+
+    /** Sends one request to the nodes as {@link forward} does; a node's rejection is thrown. */
+    protected requestNode(method: string, params: unknown[]): Promise<unknown> {
+        return this.send(method, params);
+    }
+
+    /** The node a request goes to now: the first with an open socket. */
+    protected servingNode(): RpcNodeProvider | undefined {
+        return this.nodes.find((node) => node.isConnected);
+    }
+
+    /** The answer to `request` from the first node that gives one, and that node. */
+    protected async forward(
+        request: JsonRpcPayload
+    ): Promise<{ answer: JsonRpcResult; answeredBy: RpcNodeProvider }> {
+        const params = paramsOf(request);
         let hasRetriedMissingBlock = false;
         for (;;) {
             this.assertServing(request.method);
@@ -317,7 +411,10 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
                             sent.result
                         )
                     )
-                        return { id: request.id, result: sent.result };
+                        return {
+                            answer: { id: request.id, result: sent.result },
+                            answeredBy: node
+                        };
                     fault = missingBlock = makeError(
                         "RPC node answered the latest block read with no block",
                         "UNKNOWN_ERROR",
