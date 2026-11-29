@@ -1,5 +1,6 @@
 // @spec-test-coverage-ignore: fixture support; executable evidence belongs to its calling test declarations.
 import type { P2pRuntimeHostRoot } from "@/rpc/internal/roots/P2pRuntimeHostRoot";
+import type { PreparedJoinChannelConfirmation } from "@/rpc/network/services/joinChannel/JoinChannelService";
 import { SourceEligibility } from "@/stateManager/membership/MembershipService";
 import type { Address } from "@/types/types";
 import { addressesEqual } from "@/utils";
@@ -25,12 +26,15 @@ type MathPeer = TestPeer<
 export async function stageObservedPendingJoin(
     h: MathPeerTestHarness,
     initialTransitions = 0,
-    beforeJoin?: (joiner: MathPeer) => Promise<unknown>,
+    beforeJoin?: (
+        joiner: MathPeer,
+        prepared: PreparedJoinChannelConfirmation
+    ) => Promise<unknown>,
     isJoinerUnobserved = false
 ) {
     const prepared =
         await h.scenario.syncSpectatorAndPrepareJoin(initialTransitions);
-    await beforeJoin?.(h.getPeer(prepared.joiner.index));
+    await beforeJoin?.(h.getPeer(prepared.joiner.index), prepared);
     await prepared.joiner.p2pInstance.p2pSigner.joinChannel(
         prepared.confirmation,
         prepared.expectedSnapshotHash,
@@ -178,10 +182,17 @@ export async function stagePendingJoinMissedByJoinerHandler(
     h: MathPeerTestHarness
 ) {
     let dropped: DroppedEventLogs | undefined;
+    let submitted: PreparedJoinChannelConfirmation | undefined;
     const staged = await stageObservedPendingJoin(
         h,
         0,
-        async (joiner) => {
+        async (joiner, prepared) => {
+            // only the serializable fields cross to the host
+            submitted = {
+                confirmation: prepared.confirmation,
+                expectedSnapshotHash: prepared.expectedSnapshotHash,
+                expectedForkId: prepared.expectedForkId
+            };
             dropped = await h.rpcStub.dropInboundMessageLogs(joiner.index);
         },
         true
@@ -189,7 +200,12 @@ export async function stagePendingJoinMissedByJoinerHandler(
     if (!dropped) throw new Error("Expected the inbound log drop");
     await dropped.waitUntilDropped();
     const joiner = h.getPeer(staged.index);
-    return { joiner, isOwnJoinObserved: await isOwnJoinObserved(h, joiner) };
+    if (!submitted) throw new Error("Expected the prepared join");
+    return {
+        joiner,
+        prepared: submitted,
+        isOwnJoinObserved: await isOwnJoinObserved(h, joiner)
+    };
 }
 
 /**

@@ -538,6 +538,50 @@ describe("Unit: MembershipService", function () {
         expect(await stub.getMembershipWarningCount().request()).to.equal(1);
     });
 
+    it("a fresh join submission resets the recheck delay that failed pinned reads grew", async () => {
+        const h = TestSession.getHarness();
+        const { joiner, prepared } =
+            await stagePendingJoinMissedByJoinerHandler(h);
+        const [joinLog] = (
+            await h.channelManager.queryFilter(
+                h.channelManager.filters.InboundMessagesProcessed(h.channelId)
+            )
+        ).slice(-1);
+        const stub = h.control(joiner).stub;
+        await stub
+            .stubFailChainReads(
+                "getPendingParticipants",
+                Number.MAX_SAFE_INTEGER,
+                { pinnedOnly: true }
+            )
+            .request();
+        await stub.stubRecordPendingReadRechecks().request();
+        await h.execOnHost(
+            joiner,
+            async (sm, args) => {
+                const membership = sm.membershipService;
+                const service = sm.channelJoinService;
+                const forceJoin = sm.storage.forceJoin;
+                const checkJoin = Reflect.get(service, "checkJoin");
+                const check = () => Reflect.apply(checkJoin, service, []);
+                // the authorization deadline passed on chain and by the clock
+                forceJoin.startJoin(forceJoin.getJoin()!.submissionHeight, 1);
+                membership.observePendingSetChangedAt(args.joinBlock);
+                for (let i = 0; i < 3; i++) await check();
+                // the same peer submits its join again; the chain keeps the pending one
+                const submitJoin = Reflect.get(service, "submitJoin");
+                await Reflect.apply(submitJoin, service, [args.prepared]);
+                forceJoin.startJoin(forceJoin.getJoin()!.submissionHeight, 1);
+                await check();
+            },
+            { joinBlock: joinLog.blockNumber, prepared }
+        );
+        // the new join starts the backoff over
+        expect(
+            await stub.getPendingReadRecheckDelays().request()
+        ).to.deep.equal([1000, 2000, 4000, 1000]);
+    });
+
     it("a JOIN that a later handled snapshot consumed is no longer pending at the pin", async () => {
         const h = TestSession.getHarness();
         const joiner = await stagePendingJoinHandledByJoiner(h);
