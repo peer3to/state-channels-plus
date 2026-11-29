@@ -32,7 +32,7 @@ hold, it has the endpoint prove at the same block. From its start the participan
 subscription of its state channel manager for itself, and asks the endpoint to keep the keys it had
 proven current on it: from then on they come with the pushes too.
 
-The participant answers no chain read of replicated channel state from its event-built mirror: the
+The participant answers no chain read of replicated channel state from a local copy: the
 chain answers them, proven while the light client serves ([local-mirror.md](../enforcement/local-mirror.md),
 [`REQ-MIRROR-6-0WSB4V`](../enforcement/local-mirror.md#req-mirror-6-0wsb4v)).
 
@@ -232,7 +232,7 @@ with several endpoints, a made-up header or new head from an endpoint that does 
 participant's requests cannot move the block reads are made at, nor keep reads off the pushed state.
 Residual risks: an endpoint that makes up a consistent header and the state under it, an endpoint that
 lies consistently about which block is the best one, and a participant that ignores the counts. The
-event-built mirror does not answer the reads of replicated channel state, so a participant's protocol checks
+chain answers the reads of replicated channel state, so a participant's protocol checks
 wait on the endpoint, and a read that fails reaches the check that asked
 ([local-mirror.md](../enforcement/local-mirror.md), security considerations).
 
@@ -261,7 +261,6 @@ wait on the endpoint, and a read that fails reaches the check that asked
 
 _Non-normative._ Comparing the header with a second endpoint. Answering a value transfer inside a call
 as the chain reports it, with the existential deposit kept back, and calls that depend on gas as the
-chain charges it. Keeping proof branches at the endpoint from one block to the next. Removing the
-event-built mirror once the farm has validated the light client. Chains other than peer3, and
+chain charges it. Keeping proof branches at the endpoint from one block to the next. Chains other than peer3, and
 endpoints with another proof representation. Where the build departs from the card it was built to is
 [`OQ-SPEC-LC-2-XQ3PR7` (Where the light client departs from card 399)](../open-questions.md#oq-spec-lc-2-xq3pr7).

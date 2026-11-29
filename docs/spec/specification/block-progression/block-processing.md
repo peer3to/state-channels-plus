@@ -406,9 +406,9 @@ or repeated copies ([`REQ-QSTORE-2-VYWJAQ` (Independent source allowances)](../s
   application of a transition is serialized, so pre-execution work must not read or mutate live state.
 - Synchronization may supply missing data but cannot establish trust by itself.
 - The node's clock tracks chain time within the configured skew ([time.md](../protocol-model/time.md)).
-- The local mirror of chain state is only as fresh as the chain events processed so far. Checks that
-  must not miss an on-chain fact (disputed-fork checks during recovery, calldata commitments in
-  timeout logic) read the chain directly and inherit the single-provider trust assumption.
+- Replicated channel state is read from the chain at the event's block. Checks that must not miss
+  an on-chain fact (disputed-fork checks during recovery, calldata commitments in timeout logic)
+  read the chain directly and inherit the single-provider trust assumption.
 - Queue and retry bounds must prevent one fork or peer from starving unrelated work.
 - Pre-execution retention is finite: an entry that never becomes eligible must age out or cap without
   affecting the outcome of blocks that do execute.

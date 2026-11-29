@@ -756,7 +756,7 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-8-9zccej.t2.p6"></a>`REQ-SP-8-9ZCCEJ.T2.P6` — When block n+1 supplies finality evidence for n, both full and finalized-only proofs keep n+1; snapshot preparation targets n and has update calldata.
 
-<a id="req-sp-8-9zccej.t2.p7"></a>`REQ-SP-8-9ZCCEJ.T2.P7` — A current local diamond and the chain hold the same anchor: construction starts at that anchor, retains only later final hops and verifies from the chain anchor.
+<a id="req-sp-8-9zccej.t2.p7"></a>`REQ-SP-8-9ZCCEJ.T2.P7` — A builder whose own finalized state reaches the chain's anchor: construction starts at that anchor, retains only later final hops and verifies from the chain anchor.
 
 <a id="req-sp-8-9zccej.t2.p8"></a>`REQ-SP-8-9ZCCEJ.T2.P8` — A builder whose own finalized state is below a newer chain anchor: construction starts at the chain's anchor and the chain walk accepts the proof.
 
@@ -780,7 +780,7 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-8-9zccej.t2.p18"></a>`REQ-SP-8-9ZCCEJ.T2.P18` — A canonical chain walk connection failure during snapshot posting propagates and leaves the chain snapshot unchanged.
 
-<a id="req-sp-8-9zccej.t2.p20"></a>`REQ-SP-8-9ZCCEJ.T2.P20` — Construction checks the built proof with one walk from its start on the chain; the chain accepts it though the mirror lacks a consumed inbound block, and no second walk runs.
+<a id="req-sp-8-9zccej.t2.p20"></a>`REQ-SP-8-9ZCCEJ.T2.P20` — Construction checks the built proof with one walk from its start on the chain; the chain accepts it though the anchor was posted before a consumed inbound block, and no second walk runs.
 
 <a id="req-sp-8-9zccej.t2.p21"></a>`REQ-SP-8-9ZCCEJ.T2.P21` — The chain rejects the built proof (its view precedes a consumed inbound block): construction throws and returns no proof, and no second walk runs.
 

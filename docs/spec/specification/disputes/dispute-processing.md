@@ -89,8 +89,7 @@ one, and escalate.
 ### Stage 3 — Chain intake (auditor role)
 
 Disputes never arrive over peer communication; the chain is the sole intake
-([`REQ-IX-7-A004VZ` (Chain observation)](../interactions.md#req-ix-7-a004vz)). For each observed dispute event: replicate into the
-local mirror, deduplicate by dispute identity, and gate by relevance (the disputed fork is the
+([`REQ-IX-7-A004VZ` (Chain observation)](../interactions.md#req-ix-7-a004vz)). For each observed dispute event: deduplicate by dispute identity, and gate by relevance (the disputed fork is the
 node's current fork, or a decided dispute for a fork with in-progress recovery — late events for
 resolved forks are ignored), and whose dispute window still exists on chain (a window a later
 snapshot update cleared means the fork was settled while the event waited, so the event is
@@ -109,7 +108,7 @@ counter input is fatal, not permission to treat an unjudgeable dispute as valid.
 Check auditing-data availability and below-anchor claims early. A verified local or other audited
 final point can establish a conflict at exactly its height; compare neither arbitrary ancestors
 nor unchecked skipped history. Independent counters may end the audit before the proof tiers.
-Proof verification then tries local final state, local mirror and chain, as specified in
+Proof verification then tries local final state and the chain, as specified in
 [state-proofs.md](./state-proofs.md#verification-and-replay). Missing or false local evidence moves
 to the next tier. Thrown internal or RPC failures are logged and propagated. Malformed retained
 peer data is an invalid-proof verdict; skipped prefixes remain unchecked.
@@ -328,7 +327,7 @@ ordinary construction, not resend the signed transaction; the previous producer'
 judges the claim, never from a local copy that may disagree with it. When the chain shows a predecessor post the check has not applied, and the writer did not sign that predecessor
 (so the post can extend the writer's time), no claim is submitted until the post is recovered and its time plus the wait has
 passed, and the claim's minimum timestamp is no earlier than that; a junk post therefore only delays the claim. A raised
-minimum is checked again against the dispute window as the chain records it (a local mirror may not have seen the window yet),
+minimum is checked again against the dispute window as the chain records it (an earlier read of it may be stale),
 so no claim the chain would refuse is stored. A failed chain read of a block calldata commitment (the predecessor's or the target's, including its calldata recovery) or of the dispute window re-arms the check rather than dropping a due timeout. Recheck fork relevance, disposal, membership,
 block arrival, calldata and window eligibility. A changed fork, disposed runtime or accepted target
 block stops obsolete work. A window created before the timeout minimum remains ineligible; waiting
@@ -402,8 +401,7 @@ for it: a non-participant aborts cleanly, a committed participant retries after 
 An empty window becomes an own dispute instead.
 
 **<a id="req-dvp-3-cffaw1"></a>`REQ-DVP-3-CFFAW1` — Incorrect reductions are challenged in time.** A node that
-observes a committed reduction MUST recompute it with the chain's canonical logic, not the possibly
-lagging local mirror. A result that differs from the recomputation MUST be challenged within the
+observes a committed reduction MUST recompute it with the chain's canonical logic. A result that differs from the recomputation MUST be challenged within the
 challenge period and its reducer excluded; a matching result whose challenge period expired is
 adopted. A committed result whose dispute set is no longer locally available was already consumed
 and counts as processed.
