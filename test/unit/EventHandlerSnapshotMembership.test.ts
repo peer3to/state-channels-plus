@@ -1,15 +1,25 @@
 import { StateSnapshot } from "@/models";
-import { MathTestSession as TestSession } from "@test/harness";
+import {
+    MathPeerTestHarness,
+    MathTestSession as TestSession
+} from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
+
+type StagedSnapshots = {
+    openedBlock: number;
+    openedLogIndex: number;
+    latestBlock: number;
+    latestLogIndex: number;
+};
 
 describe("Unit: EventHandler snapshot event membership publish", function () {
     // the channel's first snapshot (block of ChannelOpened) and a later one
     // posted on the same fork; the handler answers an event carrying the
     // snapshot the chain held at `snapshotBlock`
     const stageSnapshots = async (
-        h: ReturnType<typeof TestSession.getHarness>
-    ) => {
+        h: MathPeerTestHarness
+    ): Promise<StagedSnapshots> => {
         await h.lifecycle.start(3, 0);
         const [opened] = await h.channelManager.queryFilter(
             h.channelManager.filters.ChannelOpened(h.channelId)
@@ -35,8 +45,8 @@ describe("Unit: EventHandler snapshot event membership publish", function () {
     };
 
     const handleSnapshotEvent = async (
-        h: ReturnType<typeof TestSession.getHarness>,
-        staged: Awaited<ReturnType<typeof stageSnapshots>>,
+        h: MathPeerTestHarness,
+        staged: StagedSnapshots,
         snapshotBlock: number,
         event: { blockNumber: number; logIndex: number },
         closing = false,

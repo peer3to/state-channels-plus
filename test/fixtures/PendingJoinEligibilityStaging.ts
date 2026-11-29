@@ -5,6 +5,7 @@ import type { Address } from "@/types/types";
 import { addressesEqual } from "@/utils";
 import type { HarnessControlRpc } from "@test/fixtures/customRpc/harnessControl/HarnessControlRpc";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
+import type { DroppedEventLogs } from "@test/harness/actions/rpcStubActions";
 import type { TestPeer } from "@test/harness/core/types";
 import { waitFor } from "@test/utils/waitFor";
 import type { MathStateMachine } from "@typechain-types";
@@ -176,9 +177,7 @@ export async function stagePendingJoinHandledByJoiner(h: MathPeerTestHarness) {
 export async function stagePendingJoinMissedByJoinerHandler(
     h: MathPeerTestHarness
 ) {
-    let dropped:
-        | Awaited<ReturnType<typeof h.rpcStub.dropInboundMessageLogs>>
-        | undefined;
+    let dropped: DroppedEventLogs | undefined;
     const staged = await stageObservedPendingJoin(
         h,
         0,

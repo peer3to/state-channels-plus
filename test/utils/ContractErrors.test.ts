@@ -9,6 +9,7 @@ import { artifacts, errorAbis } from "@/utils/GeneratedArtifacts";
 import { routedFacets } from "@/utils/routedFacets";
 import { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
 import * as factory from "@test/factory";
+import { incrementThenSet } from "@test/fixtures/ContractErrorFixture";
 import { deployMathChannelProxyFixture } from "@test/test_utils/testHelpers";
 import { StateChannelManagerInterface } from "@typechain-types";
 import { expect } from "chai";
@@ -343,17 +344,6 @@ describe("encodedCustomErrorRevert", () => {
 });
 
 describe("replayMinedCall", () => {
-    /** `increment()` mined at a block, and the value set by a transaction mined after it. */
-    async function incrementThenSet() {
-        const factory = await hre.getContractFactory("SimpleNumberStorage");
-        const storage = await factory.deploy();
-        await storage.waitForDeployment();
-        const increment = await storage.increment();
-        const receipt = await increment.wait();
-        await (await storage.setValue(10)).wait();
-        return { increment, receipt: receipt! };
-    }
-
     it("runs the call again at the block its failed receipt names", async () => {
         const { increment, receipt } = await incrementThenSet();
         const failure = ethers.makeError("mined and failed", "CALL_EXCEPTION", {

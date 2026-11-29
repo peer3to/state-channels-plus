@@ -7,7 +7,10 @@ import { contractStorageKey } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/
 import type { ChecksumAddress } from "@/types/types";
 import { sleep } from "@/utils";
 import { PARTITION_CONTRACT } from "@test/fixtures/lightClient/LightClientNodeFixture";
-import { LightClientProviderFixture } from "@test/fixtures/lightClient/LightClientProviderFixture";
+import {
+    CHANNEL_A,
+    LightClientProviderFixture
+} from "@test/fixtures/lightClient/LightClientProviderFixture";
 import {
     newestPushedHash,
     proofKeyCounts,
@@ -29,7 +32,6 @@ import {
 import { ethers } from "hardhat";
 
 /** Channel ids, which the partition contract logs as its second topic. */
-const CHANNEL_A = toBeHex(0xa1, 32);
 const CHANNEL_B = toBeHex(0xa2, 32);
 const WATCH = LIGHT_CLIENT_METHODS.watch;
 const SUBSCRIBE = LIGHT_CLIENT_METHODS.subscribe;
@@ -42,43 +44,10 @@ const UNSENT_REQUEST_WAIT_MS = 200;
 const PER_HEIGHT_BLOCKS = 8;
 /** The first of the slots the per-height read run reads. */
 const PER_HEIGHT_FIRST_SLOT = 20;
-/** A slot the partition contract writes to make a block, which no test reads. */
-const FILLER_SLOT = 99;
 /** Enough for the light client probe's deployment. */
 const PROBE_DEPLOY_GAS = 9_000_000n;
 /** Slots one `sumOf` read of the probe's list takes, few enough for one watch. */
 const SLOTS_PER_WATCHED_READ = 1000;
-
-/** Reads `slot` of `contract`, proven by a read proof, and waits for a later block. */
-async function readThenAdvance(
-    fixture: LightClientProviderFixture,
-    contract: string,
-    slot: number
-): Promise<void> {
-    await fixture.provider.getStorage(contract, slot);
-    const between = await fixture.node.readWriteLog(
-        contract,
-        CHANNEL_A,
-        5,
-        FILLER_SLOT,
-        0
-    );
-    await fixture.pushedThrough(between.blockNumber);
-}
-
-/**
- * Reads `slot` of `contract` twice with a block between: the first read is
- * proven by a read proof, and the repeat at a later block is watched. Returns
- * the repeat's answer.
- */
-async function readTwice(
-    fixture: LightClientProviderFixture,
-    contract: string,
-    slot: number
-): Promise<string> {
-    await readThenAdvance(fixture, contract, slot);
-    return await fixture.provider.getStorage(contract, slot);
-}
 
 describe("Light client watched keys", function () {
     let fixture: LightClientProviderFixture | undefined;
@@ -338,7 +307,7 @@ describe("Light client watched keys", function () {
         await fixture.followContract(contract);
         const first = await node.readWriteLog(contract, CHANNEL_A, 5, 10, 7);
         await fixture.pushedThrough(first.blockNumber);
-        expect(await readTwice(fixture, contract, 10)).to.equal(toBeHex(7, 32));
+        expect(await fixture.readTwice(contract, 10)).to.equal(toBeHex(7, 32));
 
         // a followed channel changes the contract's topics: a new subscription
         // syncs, and its keys are watched again only once its first message arrived
@@ -387,7 +356,7 @@ describe("Light client watched keys", function () {
         await fixture.followContract(contract);
         const first = await node.readWriteLog(contract, CHANNEL_A, 5, 10, 7);
         await fixture.pushedThrough(first.blockNumber);
-        expect(await readTwice(fixture, contract, 10)).to.equal(toBeHex(7, 32));
+        expect(await fixture.readTwice(contract, 10)).to.equal(toBeHex(7, 32));
         proxy.failNextRequest(WATCH);
 
         await fixture.follow(contract, CHANNEL_B);
@@ -442,7 +411,7 @@ describe("Light client watched keys", function () {
         const first = await node.readWriteLog(contract, CHANNEL_A, 5, 10, 7);
         await fixture.pushedThrough(first.blockNumber);
         // read once before: the next read of the key is a repeat, which is watched
-        await readThenAdvance(fixture, contract, 10);
+        await fixture.readThenAdvance(contract, 10);
         // a proof that decides the key, said to be of another block
         const { proof } = await readProofAt(fixture, contract, 10);
         proxy.answerNextRequest(WATCH, {
@@ -479,7 +448,7 @@ describe("Light client watched keys", function () {
         const first = await node.readWriteLog(contract, CHANNEL_A, 5, 10, 7);
         await fixture.pushedThrough(first.blockNumber);
         // read once before: the next read of the key is a repeat, which is watched
-        await readThenAdvance(fixture, contract, 10);
+        await fixture.readThenAdvance(contract, 10);
         // a proof that decides the key, naming a key not asked as taken
         const { at, proof } = await readProofAt(fixture, contract, 10);
         proxy.answerNextRequest(WATCH, {
@@ -507,7 +476,7 @@ describe("Light client watched keys", function () {
         const first = await node.readWriteLog(contract, CHANNEL_A, 5, 10, 7);
         await fixture.pushedThrough(first.blockNumber);
         // read once before: the next read of the key is a repeat, which is watched
-        await readThenAdvance(fixture, contract, 10);
+        await fixture.readThenAdvance(contract, 10);
         proxy.answerNextRequest(WATCH, {
             at: newestPushedHash(fixture),
             proof: [],
@@ -587,13 +556,13 @@ describe("Light client watched keys", function () {
         await fixture.followContract(contract);
         const first = await node.readWriteLog(contract, CHANNEL_A, 5, 10, 7);
         await fixture.pushedThrough(first.blockNumber);
-        expect(await readTwice(fixture, contract, 10)).to.equal(toBeHex(7, 32));
+        expect(await fixture.readTwice(contract, 10)).to.equal(toBeHex(7, 32));
         const watchedBy = await node.provider.getBlockNumber();
         await fixture.pushedThrough(watchedBy + 3);
         // the node keeps a watched key until the subscription ends
         const second = await node.readWriteLog(contract, CHANNEL_A, 5, 11, 4);
         await fixture.pushedThrough(second.blockNumber);
-        expect(await readTwice(fixture, contract, 11)).to.equal(toBeHex(4, 32));
+        expect(await fixture.readTwice(contract, 11)).to.equal(toBeHex(4, 32));
         expect(proxy.forwardedCount(WATCH)).to.equal(2);
 
         await fixture.follow(contract, CHANNEL_B);
