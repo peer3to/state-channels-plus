@@ -5,6 +5,7 @@ import {
     assertAbortedInstallPublishesNoStoredProof,
     assertAuditKeepsStoredProof,
     assertGenesisResetStartsStoredProof,
+    assertHeldReRootKeepsSuccessorStoredProof,
     assertHistoryEditKeepsStoredFinalPoint,
     assertNonChangeAdvanceKeepsOneHop,
     assertOldForkAdvanceKeepsActiveStoredProof,
@@ -88,6 +89,12 @@ describe("Unit: AgreementManager stored proof", function () {
 
     it("an advance of the old fork's stored proof after a fork change → nothing is written, the new fork's stored proof stays", async function () {
         await assertOldForkAdvanceKeepsActiveStoredProof(
+            TestSession.getHarness()
+        );
+    });
+
+    it("a re-root of the old fork's stored proof held across the successor fork's genesis install → nothing is written, the successor's stored proof stays", async function () {
+        await assertHeldReRootKeepsSuccessorStoredProof(
             TestSession.getHarness()
         );
     });

@@ -103,6 +103,29 @@ export async function storedProofView(
 }
 
 /**
+ * Peer `peerIndex`'s stored proof of `forkId` as stored now, without
+ * waiting for queued writes, `Type.StoredProof`-encoded; null when none is
+ * stored.
+ */
+async function storedProofRecord(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    forkId: ForkId
+): Promise<string | null> {
+    return h.execOnHost(
+        h.getPeer(peerIndex),
+        async (sm, args, modules) => {
+            const stored = sm.storage.storedProofs.get(args.forkId);
+            if (!stored) return null;
+            return String(
+                modules.Codec.encode(stored, modules.Type.StoredProof)
+            );
+        },
+        { forkId }
+    );
+}
+
+/**
  * The heights of the final points in peer `peerIndex`'s stored proof of
  * `forkId`, in hop order: each hop's first block. Empty when none is stored.
  */
@@ -460,6 +483,71 @@ export async function assertOldForkAdvanceKeepsActiveStoredProof(
     expect(after, "the new fork's stored proof").to.not.equal(null);
     expect(after!.anchor).to.deep.equal(before!.anchor);
     expect(await storedProofView(h, peerIndex, originalForkId)).to.equal(null);
+}
+
+/**
+ * Peer 0 holds a re-root of its stored proof of the disputed source fork
+ * (`queueHeldReRoot`), then computes the reduced successor fork and installs
+ * its genesis, which starts the successor's stored proof; peer 0 is held at
+ * the reduction submit. The released re-root writes nothing: the
+ * successor's stored proof stays and the source fork has none.
+ */
+export async function assertHeldReRootKeepsSuccessorStoredProof(
+    h: MathPeerTestHarness
+): Promise<void> {
+    const { sourceForkId } = await h.scenario.stageReducibleDisputedFork({
+        transitionCount: 4
+    });
+    const peer = h.getPeer(0);
+    const reRoot = await queueHeldReRoot(h, peer.index);
+    const reduction = await h.rpcStub.holdReductionAttempt(
+        peer.index,
+        "submit"
+    );
+    try {
+        await h.control(peer).stub.startTryReduce(sourceForkId).request();
+        await waitFor(async () => (await reduction.entered()) === 1);
+        const successorForkId = (await h
+            .control(peer)
+            .query.getForkId()
+            .request()) as ForkId;
+        const successorBefore = await storedProofRecord(
+            h,
+            peer.index,
+            successorForkId
+        );
+        // premise - the successor's genesis install wrote its stored proof
+        // while the source fork's re-root is still held
+        expect(successorForkId).to.not.equal(sourceForkId);
+        expect(successorBefore, "the successor's stored proof").to.not.equal(
+            null
+        );
+        expect(
+            await storedProofRecord(h, peer.index, sourceForkId),
+            "the source fork's stored proof"
+        ).to.equal(null);
+        expect(
+            await h
+                .control(peer)
+                .stub.getStoredProofWalkHoldEntered()
+                .request(),
+            "the held re-root"
+        ).to.equal(1);
+
+        await reRoot.release();
+
+        expect(
+            (await storedProofView(h, peer.index, successorForkId))?.encoded,
+            "the successor's stored proof"
+        ).to.equal(successorBefore);
+        expect(
+            await storedProofRecord(h, peer.index, sourceForkId),
+            "the source fork's stored proof"
+        ).to.equal(null);
+    } finally {
+        await reRoot.release();
+        await reduction.release();
+    }
 }
 
 /**

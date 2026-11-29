@@ -93,8 +93,12 @@ never lead it.** The stored proof's final point MUST always be a point that a wa
 proved and whose full state the node holds: one the node executed, installed, or reached on the
 anchor itself. It never names a point the node's executed or installed history has not reached.
 Writes to the stored proof are applied one at a time, in the order they were queued. A write that
-was computed from an earlier read MUST be dropped when the record changed since that read or when
-its fork is no longer the active fork. A reader MUST see every write queued before its read,
+was computed from an earlier read MUST be dropped when the record changed since that read. The
+store holds one record, so a record written for another fork is such a change, and no computed
+write replaces the active fork's record. An advance can start without a record, so it MUST also be
+dropped when its fork is no longer the active fork. A re-root starts only from a held record. While
+a fork change has staged no record for the new fork, a held re-root can still re-root the left
+fork's record; the first write for the active fork clears it. A reader MUST see every write queued before its read,
 except signer admission, which reads the record as stored at that moment: a lagging final point only
 widens this node's admission set, and the hop from the fork genesis alone decides a penalty. The
 writers triggered by a block commit, a stored-block merge or a chain snapshot update are not
@@ -378,19 +382,21 @@ the responder.
 
 **Setup and stimulus:**
 
-Queue an advance for a fork after the active fork changed; let an audit verify a later final point
-than the node's own.
+Queue an advance for a fork after the active fork changed; hold a re-root of the record across a
+successor fork's genesis install; let an audit verify a later final point than the node's own.
 
 **Expected result:**
 
-A write for a fork that is no longer active is dropped; no writer outside the node's own history
-moves the final point.
+A write for a fork that is no longer active is dropped; a write computed from a record that changed
+since its read is dropped; no writer outside the node's own history moves the final point.
 
 **Required permutations:**
 
 <a id="inv-proofstore-2-4k6815.t1.p1"></a>`INV-PROOFSTORE-2-4K6815.T1.P1` — An advance of the old fork after a fork change writes nothing, and the new fork's record stays.
 
 <a id="inv-proofstore-2-4k6815.t1.p2"></a>`INV-PROOFSTORE-2-4K6815.T1.P2` — An audit that verifies a later final point than the node's own leaves the stored proof unchanged.
+
+<a id="inv-proofstore-2-4k6815.t1.p3"></a>`INV-PROOFSTORE-2-4K6815.T1.P3` — A re-root of the old fork's record, held while the successor fork's genesis install writes the successor's record, writes nothing when released, and the successor's record stays.
 
 #### <a id="req-proofstore-2-dbn7sy.t1"></a>`REQ-PROOFSTORE-2-DBN7SY.T1`
 
