@@ -1,35 +1,11 @@
 import Block from "@/models/Block";
 import { findDoubleSigners } from "@/stateManager/utils/findDoubleSigners";
-import type { Address } from "@/types/types";
-import { Codec, Type } from "@/utils";
+import type { Address, ForkId } from "@/types/types";
 import * as factory from "@test/factory";
 import { expect } from "chai";
 import type { ethers } from "ethers";
 
-const FORK_ID = factory.hash();
-
-/** A block at `height` of `forkId` (FORK_ID when omitted) by `author` with `previousBlockHash`, confirmed by `coSigners`. */
-async function signedBlock(
-    author: ethers.Signer,
-    coSigners: ethers.Signer[],
-    options: { height: number; previousBlockHash: string; forkId?: string }
-): Promise<Block> {
-    const block = Block.fromBlockConfirmation(
-        Codec.decode(
-            await factory.buildAndEncodeBlock(author, {
-                header: {
-                    forkId: options.forkId ?? FORK_ID,
-                    transactionCnt: options.height
-                },
-                previousBlockHash: options.previousBlockHash
-            }),
-            Type.BlockConfirmation
-        )
-    );
-    return block.expandSignatures(
-        await Promise.all(coSigners.map((signer) => block.sign(signer)))
-    );
-}
+const FORK_ID = factory.hash() as ForkId;
 
 const addressOf = (wallet: ethers.HDNodeWallet): Address => wallet.address;
 
@@ -38,11 +14,13 @@ describe("Unit: findDoubleSigners", function () {
         const [alice, bob, carol, dave] = [1, 2, 3, 4].map(() =>
             factory.randomWallet()
         );
-        const first = await signedBlock(alice, [bob, carol], {
+        const first = await factory.coSignedBlock(alice, [bob, carol], {
+            forkId: FORK_ID,
             height: 5,
             previousBlockHash: factory.hash()
         });
-        const second = await signedBlock(dave, [bob, alice], {
+        const second = await factory.coSignedBlock(dave, [bob, alice], {
+            forkId: FORK_ID,
             height: 5,
             previousBlockHash: factory.hash()
         });
@@ -60,11 +38,13 @@ describe("Unit: findDoubleSigners", function () {
 
     it("the own address signed both blocks → it is not returned", async function () {
         const [alice, bob] = [1, 2].map(() => factory.randomWallet());
-        const first = await signedBlock(alice, [bob], {
+        const first = await factory.coSignedBlock(alice, [bob], {
+            forkId: FORK_ID,
             height: 5,
             previousBlockHash: factory.hash()
         });
-        const second = await signedBlock(alice, [bob], {
+        const second = await factory.coSignedBlock(alice, [bob], {
+            forkId: FORK_ID,
             height: 5,
             previousBlockHash: factory.hash()
         });
@@ -77,11 +57,13 @@ describe("Unit: findDoubleSigners", function () {
     it("the same signers on blocks at two heights → none", async function () {
         const [alice, bob] = [1, 2].map(() => factory.randomWallet());
         const previousBlockHash = factory.hash();
-        const first = await signedBlock(alice, [bob], {
+        const first = await factory.coSignedBlock(alice, [bob], {
+            forkId: FORK_ID,
             height: 5,
             previousBlockHash
         });
-        const second = await signedBlock(alice, [bob], {
+        const second = await factory.coSignedBlock(alice, [bob], {
+            forkId: FORK_ID,
             height: 6,
             previousBlockHash
         });
@@ -95,11 +77,12 @@ describe("Unit: findDoubleSigners", function () {
     it("the same signers on blocks at one height of two forks → none", async function () {
         const [alice, bob] = [1, 2].map(() => factory.randomWallet());
         const previousBlockHash = factory.hash();
-        const first = await signedBlock(alice, [bob], {
+        const first = await factory.coSignedBlock(alice, [bob], {
+            forkId: FORK_ID,
             height: 5,
             previousBlockHash
         });
-        const second = await signedBlock(alice, [bob], {
+        const second = await factory.coSignedBlock(alice, [bob], {
             height: 5,
             previousBlockHash,
             forkId: factory.hash()
@@ -113,7 +96,8 @@ describe("Unit: findDoubleSigners", function () {
 
     it("one block met twice, with more confirmations on one copy → none", async function () {
         const [alice, bob] = [1, 2].map(() => factory.randomWallet());
-        const first = await signedBlock(alice, [], {
+        const first = await factory.coSignedBlock(alice, [], {
+            forkId: FORK_ID,
             height: 5,
             previousBlockHash: factory.hash()
         });
@@ -128,11 +112,13 @@ describe("Unit: findDoubleSigners", function () {
 
     it("a confirmation that recovers no signer on one block → it names nobody and the real signers of both are still found", async function () {
         const [alice, bob] = [1, 2].map(() => factory.randomWallet());
-        const first = await signedBlock(alice, [bob], {
+        const first = await factory.coSignedBlock(alice, [bob], {
+            forkId: FORK_ID,
             height: 5,
             previousBlockHash: factory.hash()
         });
-        const second = await signedBlock(alice, [], {
+        const second = await factory.coSignedBlock(alice, [], {
+            forkId: FORK_ID,
             height: 5,
             previousBlockHash: factory.hash()
         });

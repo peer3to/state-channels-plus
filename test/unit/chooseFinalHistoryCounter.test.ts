@@ -1,5 +1,4 @@
 import { chooseFinalHistoryCounter } from "@/stateManager/dispute/chooseFinalHistoryCounter";
-import { Address } from "@/types/types";
 import { randomAddress } from "@test/factory";
 import { expect } from "chai";
 
@@ -9,10 +8,6 @@ const A = randomAddress();
 const B = randomAddress();
 const C = randomAddress();
 
-function counter(name: string, slashes: Address[], killBytes: number) {
-    return { name, slashes, killBytes };
-}
-
 describe("Unit: chooseFinalHistoryCounter", function () {
     it("no counter -> undefined", function () {
         expect(chooseFinalHistoryCounter([], LIMIT)).to.equal(undefined);
@@ -20,7 +15,10 @@ describe("Unit: chooseFinalHistoryCounter", function () {
 
     it("two fitting counters -> the one that slashes more addresses, though it comes later", function () {
         const chosen = chooseFinalHistoryCounter(
-            [counter("tail", [], 9_000), counter("hop", [A, B], 9_500)],
+            [
+                { name: "tail", slashes: [], killBytes: 9_000 },
+                { name: "hop", slashes: [A, B], killBytes: 9_500 }
+            ],
             LIMIT
         );
 
@@ -30,8 +28,8 @@ describe("Unit: chooseFinalHistoryCounter", function () {
     it("two fitting counters with equal slash sets -> the earlier one", function () {
         const chosen = chooseFinalHistoryCounter(
             [
-                counter("conflict", [A], 9_000),
-                counter("regression", [B], 8_000)
+                { name: "conflict", slashes: [A], killBytes: 9_000 },
+                { name: "regression", slashes: [B], killBytes: 8_000 }
             ],
             LIMIT
         );
@@ -42,8 +40,8 @@ describe("Unit: chooseFinalHistoryCounter", function () {
     it("the larger slash set does not fit one transaction -> the smaller one that fits", function () {
         const chosen = chooseFinalHistoryCounter(
             [
-                counter("oversized", [A, B, C], LIMIT + 1),
-                counter("fits", [A], LIMIT)
+                { name: "oversized", slashes: [A, B, C], killBytes: LIMIT + 1 },
+                { name: "fits", slashes: [A], killBytes: LIMIT }
             ],
             LIMIT
         );
@@ -54,8 +52,8 @@ describe("Unit: chooseFinalHistoryCounter", function () {
     it("no counter fits one transaction -> the one with the largest slash set, too large to send", function () {
         const chosen = chooseFinalHistoryCounter(
             [
-                counter("small", [A], LIMIT + 10),
-                counter("large", [A, B], LIMIT + 20)
+                { name: "small", slashes: [A], killBytes: LIMIT + 10 },
+                { name: "large", slashes: [A, B], killBytes: LIMIT + 20 }
             ],
             LIMIT
         );

@@ -433,6 +433,29 @@ export async function buildAndEncodeBlock(
     );
 }
 
+/** A block at `height` of `forkId` by `author` with `previousBlockHash`, confirmed by `coSigners`. */
+export async function coSignedBlock(
+    author: ethers.Signer,
+    coSigners: ethers.Signer[],
+    options: { height: number; previousBlockHash: string; forkId: ForkId }
+): Promise<Block> {
+    const block = Block.fromBlockConfirmation(
+        Codec.decode(
+            await buildAndEncodeBlock(author, {
+                header: {
+                    forkId: options.forkId,
+                    transactionCnt: options.height
+                },
+                previousBlockHash: options.previousBlockHash
+            }),
+            Type.BlockConfirmation
+        )
+    );
+    return block.expandSignatures(
+        await Promise.all(coSigners.map((signer) => block.sign(signer)))
+    );
+}
+
 export function messageBlock(
     overrides: Partial<MessageBlockStruct> = {}
 ): MessageBlockStruct {
@@ -762,6 +785,11 @@ export function storedProof(
         finalizedSnapshot: finalizedSnapshot.toStruct(),
         encodedFinalizedState
     };
+}
+
+/** The key the evidence store design fixes for sync evidence: `sync:<finalizedSnapshotHash>`. */
+export function syncEvidenceKey(evidence: ProofEvidence): string {
+    return `sync:${StateSnapshot.from(evidence.proof.finalizedSnapshot).hash}`;
 }
 
 /**

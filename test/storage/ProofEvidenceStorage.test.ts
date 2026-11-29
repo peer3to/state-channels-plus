@@ -7,11 +7,6 @@ import { expect } from "chai";
 import { ethers } from "ethers";
 import { describe, it } from "mocha";
 
-// the sync key the evidence store design fixes: `sync:<finalizedSnapshotHash>`
-function expectedSyncKey(evidence: ProofEvidence): string {
-    return `sync:${StateSnapshot.from(evidence.proof.finalizedSnapshot).hash}`;
-}
-
 describe("ProofEvidenceStorage", () => {
     it("holds no evidence before any is set", () => {
         const proofEvidence = new Storage().proofEvidence;
@@ -42,10 +37,10 @@ describe("ProofEvidenceStorage", () => {
 
         const key = proofEvidence.setSyncEvidence(evidence);
 
-        expect(key).to.equal(expectedSyncKey(evidence));
-        expect(proofEvidence.get(expectedSyncKey(evidence))).to.deep.equal(
-            evidence
-        );
+        expect(key).to.equal(factory.syncEvidenceKey(evidence));
+        expect(
+            proofEvidence.get(factory.syncEvidenceKey(evidence))
+        ).to.deep.equal(evidence);
     });
 
     it("replaces the audit evidence of the same dispute with the later one", () => {
@@ -84,8 +79,8 @@ describe("ProofEvidenceStorage", () => {
         proofEvidence.setSyncEvidence(second);
         const key = proofEvidence.setSyncEvidence(firstUpdated);
 
-        expect(key).to.equal(expectedSyncKey(first));
-        expect(proofEvidence.get(expectedSyncKey(first))).to.deep.equal(
+        expect(key).to.equal(factory.syncEvidenceKey(first));
+        expect(proofEvidence.get(factory.syncEvidenceKey(first))).to.deep.equal(
             firstUpdated
         );
         expect(proofEvidence.getForkEvidence(forkId)).to.have.length(2);
@@ -106,17 +101,21 @@ describe("ProofEvidenceStorage", () => {
         const key = proofEvidence.setSyncEvidence(refused);
 
         expect(key).to.equal(undefined);
-        expect(proofEvidence.get(expectedSyncKey(refused))).to.equal(undefined);
-        // refused, not evicting an earlier record
-        expect(proofEvidence.get(expectedSyncKey(first))).to.deep.equal(first);
-        expect(proofEvidence.get(expectedSyncKey(second))).to.deep.equal(
-            second
+        expect(proofEvidence.get(factory.syncEvidenceKey(refused))).to.equal(
+            undefined
         );
+        // refused, not evicting an earlier record
+        expect(proofEvidence.get(factory.syncEvidenceKey(first))).to.deep.equal(
+            first
+        );
+        expect(
+            proofEvidence.get(factory.syncEvidenceKey(second))
+        ).to.deep.equal(second);
         const warnings = entries().filter((entry) => entry.level === "warn");
         expect(warnings).to.have.length(1);
         expect(warnings[0].meta[0]).to.deep.include({
             forkId,
-            evidenceKey: expectedSyncKey(refused),
+            evidenceKey: factory.syncEvidenceKey(refused),
             maxSyncRecordsPerFork: 2
         });
     });
@@ -130,7 +129,7 @@ describe("ProofEvidenceStorage", () => {
         proofEvidence.setSyncEvidence(factory.proofEvidence(fullForkId, 1));
         const key = proofEvidence.setSyncEvidence(otherEvidence);
 
-        expect(key).to.equal(expectedSyncKey(otherEvidence));
+        expect(key).to.equal(factory.syncEvidenceKey(otherEvidence));
         expect(proofEvidence.getForkEvidence(otherForkId)).to.deep.equal([
             otherEvidence
         ]);
@@ -152,10 +151,10 @@ describe("ProofEvidenceStorage", () => {
         );
 
         expect(proofEvidence.setSyncEvidence(first)).to.equal(
-            expectedSyncKey(first)
+            factory.syncEvidenceKey(first)
         );
         expect(proofEvidence.setSyncEvidence(second)).to.equal(
-            expectedSyncKey(second)
+            factory.syncEvidenceKey(second)
         );
         expect(proofEvidence.getForkEvidence(forkId)).to.have.length(4);
     });
@@ -261,16 +260,16 @@ describe("ProofEvidenceStorage", () => {
         expect(proofEvidence.get(`dispute:${droppedDisputeHash}`)).to.equal(
             undefined
         );
-        expect(proofEvidence.get(expectedSyncKey(droppedSync))).to.equal(
-            undefined
-        );
+        expect(
+            proofEvidence.get(factory.syncEvidenceKey(droppedSync))
+        ).to.equal(undefined);
         expect(proofEvidence.getForkEvidence(droppedForkId)).to.deep.equal([]);
         expect(proofEvidence.get(`dispute:${keptDisputeHash}`)).to.deep.equal(
             keptAudit
         );
-        expect(proofEvidence.get(expectedSyncKey(keptSync))).to.deep.equal(
-            keptSync
-        );
+        expect(
+            proofEvidence.get(factory.syncEvidenceKey(keptSync))
+        ).to.deep.equal(keptSync);
     });
 
     it("accepts sync evidence of a dropped fork again up to the bound", () => {
@@ -282,7 +281,7 @@ describe("ProofEvidenceStorage", () => {
         proofEvidence.dropFork(forkId);
         const key = proofEvidence.setSyncEvidence(afterDrop);
 
-        expect(key).to.equal(expectedSyncKey(afterDrop));
+        expect(key).to.equal(factory.syncEvidenceKey(afterDrop));
         expect(proofEvidence.getForkEvidence(forkId)).to.deep.equal([
             afterDrop
         ]);
