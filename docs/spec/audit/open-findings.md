@@ -3005,9 +3005,13 @@ first block can sign two conflicting final points without intent. It is then in 
 final-history kill and is slashed. The fix is the restored-head hold of PR #596, which keeps a
 restarted node from signing before it restores its own head.
 
-**Status:** Open; low. Depends on PR #596; no change in this kill.
+**Status:** Open; low. Accepted until PR #596 (decided by Ljuba, 2026-11-29). Depends on PR #596;
+no change in this kill.
 
-**Evidence:** none yet; the restored-head hold carries its own tests.
+**Evidence:** a kill's slash set needs a final side chain: every other member of the hop signed
+both histories, so one restarted signer alone cannot be put in S. `BlockDoubleSign` already reaches
+a restarted node that authors a conflicting block again, without this kill. A hold on signing after
+a restart needs the persisted head of PR #596; the restored-head hold carries its own tests.
 
 <a id="find-dispute-12-v556w3"></a>
 
