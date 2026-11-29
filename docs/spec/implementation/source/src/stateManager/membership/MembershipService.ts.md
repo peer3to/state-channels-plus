@@ -49,7 +49,7 @@ Source eligibility and membership facts
 - [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P76` — the direct-chain lookup of the expiry/drop checks (`isSignerOnChain`) answers true for a real joiner pending on chain whose inbound event it has not handled
 - [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P77` — the direct-chain expiry/drop check finds the signer in neither chain set and permits the existing expiry/drop decision
 - [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P79` — `isSignerInThresholdSet` for a signer whose own landed join this node has not handled yet reads the chain's threshold set and answers `true`
-- [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P80` — `isSignerPendingOnChain` reads the chain's pending set even while the local diamond lists the signer
+- [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P80` — `isSignerPendingOnChain` reads the chain's pending set for a signer
 - [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P81` — `isSignerInThresholdSet` asks the chain alone
 - [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P82` — the pending lookup follows the last handled pending-set block: before the JOIN's block it lists nothing, at it the JOIN, and an older event handled later does not move the pin back
 - [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P83` — a JOIN that a later handled snapshot consumed is no longer pending at the pin

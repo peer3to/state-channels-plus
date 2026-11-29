@@ -236,7 +236,7 @@ Inbound availability during dispute audit
 Chain audit predicates
 
 - Setup: `validateDispute` on a real auditor for each audit read (last milestone final by everyone, correct latest state, balance invariant, state proof, timeout-calldata-posted preflight, proof header, on-chain slashes); the node and the chain manager are made to disagree with real state (a lagging store, a chain view served before an event) or with forged dispute input, and the chain read is made to revert or to fail for transport; local and chain reads are observed record-only
-- Oracle: Each audit predicate is answered by the chain manager with one chain read and no local read; the answer that accuses the submitter stores its proof, the others store none. A thrown chain failure propagates fatally, without becoming a proof verdict. The light-client-stubbed runs answer the same way.
+- Oracle: Each audit predicate is answered by the chain manager with one chain read and no local read; the answer that accuses the submitter stores its proof, the others store none. A thrown chain failure propagates fatally, without becoming a proof verdict.
 
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P1` — last milestone: the chain says "final": one chain read, no local read and no `DisputeLastMilestoneNotFinalAndNoAuditingData` proof
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-4-E7PE6X.P2` — last milestone: the chain says "not final": one chain read, then `DisputeLastMilestoneNotFinalAndNoAuditingData` is stored
