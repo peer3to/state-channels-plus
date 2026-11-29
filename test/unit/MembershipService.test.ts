@@ -538,6 +538,74 @@ describe("Unit: MembershipService", function () {
         expect(await stub.getMembershipWarningCount().request()).to.equal(1);
     });
 
+    it("a pinned read that answers the join is not pending yet starts the recheck delay over", async () => {
+        const h = TestSession.getHarness();
+        const { joiner } = await stagePendingJoinMissedByJoinerHandler(h);
+        const [joinLog] = (
+            await h.channelManager.queryFilter(
+                h.channelManager.filters.InboundMessagesProcessed(h.channelId)
+            )
+        ).slice(-1);
+        const stub = h.control(joiner).stub;
+        // three pinned reads fail; the fourth reaches the chain
+        await stub
+            .stubFailChainReads("getPendingParticipants", 3, {
+                pinnedOnly: true
+            })
+            .request();
+        await stub.stubRecordPendingReadRechecks().request();
+        const answered = await h.execOnHost(
+            joiner,
+            async (sm, args) => {
+                const membership = sm.membershipService;
+                const service = sm.channelJoinService;
+                const forceJoin = sm.storage.forceJoin;
+                // the authorization deadline passed on chain and by the clock
+                forceJoin.startJoin(forceJoin.getJoin()!.submissionHeight, 1);
+                // the pin is the block before the JOIN, where the chain lists nobody
+                membership.observePendingSetChangedAt(args.joinBlock - 1);
+                const pin = Reflect.get(
+                    membership,
+                    "lastPendingSetChangeBlock"
+                );
+                // no later handled block: a failed read stays at the pin
+                sm.storage.eventSync.storeLatestProcessedBlock(
+                    sm.channelId,
+                    pin + 1
+                );
+                const checkJoin = Reflect.get(service, "checkJoin");
+                const check = () => Reflect.apply(checkJoin, service, []);
+                for (let i = 0; i < 3; i++) await check();
+                // the chain's own answer at the pin
+                await check();
+                return {
+                    pin,
+                    isCounting:
+                        forceJoin.getJoin()?.countingStartsAt !== undefined
+                };
+            },
+            { joinBlock: joinLog.blockNumber }
+        );
+        expect(answered).to.deep.equal({
+            pin: joinLog.blockNumber - 1,
+            isCounting: false
+        });
+        await stub
+            .stubFailChainReads("getPendingParticipants", 1, {
+                pinnedOnly: true
+            })
+            .request();
+        await h.execOnHost(joiner, async (sm) => {
+            const service = sm.channelJoinService;
+            const checkJoin = Reflect.get(service, "checkJoin");
+            await Reflect.apply(checkJoin, service, []);
+        });
+        // the answer reset the backoff: the next failure waits 1 s again, not 8 s
+        expect(
+            await stub.getPendingReadRecheckDelays().request()
+        ).to.deep.equal([1000, 2000, 4000, 1000]);
+    });
+
     it("a fresh join submission resets the recheck delay that failed pinned reads grew", async () => {
         const h = TestSession.getHarness();
         const { joiner, prepared } =
