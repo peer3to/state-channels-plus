@@ -21,7 +21,12 @@ const ASK_TIMEOUT_MS = 180_000;
 /** A worker thread hosting peers, and a way to wait for its next answer. */
 export class PeerWorker implements PeerThread {
     readonly worker: Worker;
-    private readonly waiting: ((message: { type: string }) => void)[] = [];
+    private readonly waiting: {
+        resolve: (message: { type: string }) => void;
+        reject: (error: Error) => void;
+    }[] = [];
+    /** Why the worker ended; every later request fails with it. */
+    private ended: Error | undefined;
 
     constructor(nodeUrl: string) {
         this.worker = new Worker(require.resolve("./capacityPeers.ts"), {
@@ -35,20 +40,51 @@ export class PeerWorker implements PeerThread {
             env: { ...process.env, TS_NODE_PROJECT: "tsconfig.json" }
         });
         this.worker.on("message", (message: { type: string }) =>
-            this.waiting.shift()?.(message)
+            this.waiting.shift()?.resolve(message)
+        );
+        // a worker that died answers nothing more: fail what waits, and every
+        // later request
+        this.worker.on("error", (error) => this.end(error));
+        this.worker.on("exit", (code) =>
+            this.end(new Error(`peer worker exited with ${code}`))
         );
     }
 
     ask<T>(message: unknown): Promise<T> {
-        return new Promise((resolve) => {
-            this.waiting.push((answer) => resolve(answer as T));
+        if (this.ended) return Promise.reject(this.ended);
+        return new Promise((resolve, reject) => {
+            const waiter = {
+                resolve: (answer: { type: string }) => {
+                    clearTimeout(timer);
+                    resolve(answer as T);
+                },
+                reject: (error: Error) => {
+                    clearTimeout(timer);
+                    reject(error);
+                }
+            };
+            const timer = setTimeout(() => {
+                this.waiting.splice(this.waiting.indexOf(waiter), 1);
+                reject(
+                    new Error(
+                        `peer worker gave no answer within ${ASK_TIMEOUT_MS} ms`
+                    )
+                );
+            }, ASK_TIMEOUT_MS);
+            this.waiting.push(waiter);
             this.worker.postMessage(message);
         });
     }
 
     async close(): Promise<void> {
-        await this.ask({ type: "stop" });
+        // a worker that already ended has nothing to stop
+        await this.ask({ type: "stop" }).catch(() => undefined);
         await this.worker.terminate();
+    }
+
+    private end(error: Error): void {
+        this.ended ??= error;
+        for (const { reject } of this.waiting.splice(0)) reject(error);
     }
 }
 
