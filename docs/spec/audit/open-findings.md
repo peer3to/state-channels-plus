@@ -404,7 +404,7 @@ classification.
 PR #520 on 2026-10-07.
 
 **Confirmed by code inspection.** [SpectateService’s reduction catch](../../../src/rpc/network/services/spectate/SpectateService.ts#L363-L368)
-calls `rejectSync` for errors recognized by [isLocalEvmExecutionFailure](../../../src/utils/evmErrorHandler.ts#L90).
+calls `rejectSync` for errors recognized by `isLocalEvmExecutionFailure` (since removed).
 That classifier accepts the same prefix which [ContractExecutor](../../../src/evm/contractExecutor/ContractExecutor.ts#L192)
 uses for EVM out-of-gas. The consequence is a peer accusation for a local execution failure.
 The [local gas grant](../../../src/evm/contractExecutor/ContractExecutor.ts#L43) is finite and funds each whole call;

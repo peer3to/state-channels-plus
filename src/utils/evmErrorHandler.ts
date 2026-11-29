@@ -86,12 +86,6 @@ export function tryDecodeCustomError(error: any): CustomEvmError | null {
  */
 export const LOCAL_EVM_EXECUTION_FAILED = "Local EVM execution failed";
 
-/** Whether `error` is a local EVM revert rather than an infrastructure failure. */
-export function isLocalEvmExecutionFailure(error: unknown): boolean {
-    const message = error instanceof Error ? error.message : String(error);
-    return message.includes(LOCAL_EVM_EXECUTION_FAILED);
-}
-
 /**
  * Why the local EVM failed, as `ContractExecutor` reports it after
  * LOCAL_EVM_EXECUTION_FAILED: a decoded custom error name, or the EVM's own
