@@ -219,12 +219,11 @@ export default class DisputeValidationStrategy extends AValidationStrategy {
         // The stored proofs ride with this peer's own dispute upload: the
         // kill multicall after an invalid verdict, or the evidence it adds
         // to a valid dispute.
-        for (const signer of doubleSigners)
-            this.fraudProofService.createDoubleSignProof(
-                conflictingBlock,
-                block,
-                signer
-            );
+        this.fraudProofService.createDoubleSignProofs(
+            conflictingBlock,
+            block,
+            doubleSigners
+        );
         return BlockValidationResult.SUCCESS; // so we continue 'syncing' and checking new blocks
     }
     public async invalidStateTransitionDetected(

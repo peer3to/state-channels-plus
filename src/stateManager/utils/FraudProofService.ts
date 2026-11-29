@@ -199,6 +199,20 @@ export default class FraudProofService {
             struct: proof
         });
     }
+
+    /**
+     * One double-sign proof per signer in `signers`
+     * (`createDoubleSignProof`). Returns the stored proofs' hashes.
+     */
+    createDoubleSignProofs(
+        conflictingBlock: Block,
+        originalBlock: Block,
+        signers: Iterable<Address>
+    ): Hash[] {
+        return [...signers].map((signer) =>
+            this.createDoubleSignProof(conflictingBlock, originalBlock, signer)
+        );
+    }
     createWrongGenesisProof(block: Block): Hash {
         const genesisSnapshot =
             this.storage.stateSnapshots.getGenesisSnapshotByForkId(

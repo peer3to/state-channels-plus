@@ -171,12 +171,11 @@ export default class BlockValidationStrategy extends AValidationStrategy {
             ...LoggerUtils.getSlashSetMetadata([...doubleSigners]),
             blockHeight: block.height
         });
-        for (const signer of doubleSigners)
-            this.fraudProofService.createDoubleSignProof(
-                conflictingBlock,
-                block,
-                signer
-            );
+        this.fraudProofService.createDoubleSignProofs(
+            conflictingBlock,
+            block,
+            doubleSigners
+        );
         this.disputeManager.requestDispute(block.forkId);
         return BlockValidationResult.DISPUTE;
     }

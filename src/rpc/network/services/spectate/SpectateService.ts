@@ -1722,18 +1722,17 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
                     block.height
                 );
                 if (!stored) continue;
-                for (const signer of findDoubleSigners(
+                const signers = findDoubleSigners(
                     stored,
                     block,
                     stateManager.checksumSignerAddress
-                )) {
-                    fraudProofService.createDoubleSignProof(
-                        stored,
-                        block,
-                        signer
-                    );
-                    doubleSigners.add(signer);
-                }
+                );
+                fraudProofService.createDoubleSignProofs(
+                    stored,
+                    block,
+                    signers
+                );
+                for (const signer of signers) doubleSigners.add(signer);
             }
         if (doubleSigners.size > 0)
             this.logger.warn(
