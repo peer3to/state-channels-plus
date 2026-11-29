@@ -49,6 +49,7 @@ import {
     type LightClientStorageBlock
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/lightClientWire";
 import LightClientRpcProvider from "@/evm/p2pRuntime/rpcNodes/LightClientRpcProvider";
+import { RECONNECT_INITIAL_DELAY_MS } from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
 import type { LightClientCounters } from "@/index";
 import { createRpcNodesProvider } from "@/index";
 import {
@@ -135,9 +136,6 @@ type PushRecord = {
         heldNodes: number;
     };
 };
-
-/** The provider's wait before its first reconnect attempt (RECONNECT_INITIAL_DELAY_MS in RpcNodeProvider.ts). */
-const SDK_RECONNECT_INITIAL_DELAY_MS = 250;
 
 /** A dropped socket and the new sync the light client accepted after it. */
 type ReconnectRecord = {
@@ -315,9 +313,7 @@ async function reconnect(
         path: path.name,
         ms: accepted.timing.verifiedAt - droppedAt,
         msNetOfDelay:
-            accepted.timing.verifiedAt -
-            droppedAt -
-            SDK_RECONNECT_INITIAL_DELAY_MS,
+            accepted.timing.verifiedAt - droppedAt - RECONNECT_INITIAL_DELAY_MS,
         number: accepted.number,
         sync: accepted.block.sync,
         values: accepted.block.values.length,

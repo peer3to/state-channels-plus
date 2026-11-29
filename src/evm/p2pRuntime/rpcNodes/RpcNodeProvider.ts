@@ -14,7 +14,7 @@ import {
 } from "ethers";
 
 /** First reconnect delay after a dropped or refused socket. */
-const RECONNECT_INITIAL_DELAY_MS = 250;
+export const RECONNECT_INITIAL_DELAY_MS = 250;
 /** Upper bound of the doubling reconnect delay. */
 const RECONNECT_MAX_DELAY_MS = 5_000;
 /** How long one connection attempt may take before it counts as failed. */
