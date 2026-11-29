@@ -57,6 +57,7 @@ import {
     type FlowBenchPeer,
     type FlowBenchTrace
 } from "../../test/fixtures/lightClient/node/flowBench";
+import { median } from "./benchUtils";
 
 /** Hex characters of a prefix, of `Blake2_128` and of an address. */
 const PREFIX_HEX = 64;
@@ -1325,20 +1326,12 @@ function loadLayout(): Layout {
     return JSON.parse(json) as Layout;
 }
 
-function median(values: number[]): number {
-    const sorted = [...values].sort((a, b) => a - b);
-    const middle = Math.floor(sorted.length / 2);
-    return sorted.length % 2
-        ? sorted[middle]
-        : (sorted[middle - 1] + sorted[middle]) / 2;
-}
-
 /** `median (min-max)` of a number across runs. */
 function spread(values: number[]): string {
-    if (values.length === 0) return "-";
+    const mid = median(values);
+    if (mid === null) return "-";
     const min = Math.min(...values);
     const max = Math.max(...values);
-    const mid = median(values);
     const format = (n: number) =>
         Number.isInteger(n) ? String(n) : n.toFixed(2);
     return min === max

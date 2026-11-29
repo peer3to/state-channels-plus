@@ -55,6 +55,16 @@ function sortedPercentile(sorted: number[], fraction: number): number | null {
     ];
 }
 
+/** The middle of `values`, the mean of the two middle ones for an even count; null for no values. */
+export function median(values: number[]): number | null {
+    if (values.length === 0) return null;
+    const sorted = sortedCopy(values);
+    const middle = Math.floor(sorted.length / 2);
+    return sorted.length % 2
+        ? sorted[middle]
+        : (sorted[middle - 1] + sorted[middle]) / 2;
+}
+
 export function sum(values: number[]): number {
     return values.reduce((total, value) => total + value, 0);
 }
@@ -67,6 +77,31 @@ export function sleep(ms: number): Promise<void> {
 let clockTicks: number | undefined;
 
 /**
+ * CPU seconds of process `pid`: from /proc on Linux, to the clock tick, and
+ * from `ps` elsewhere, whose `time` (`[[H:]M:]S.ss`) the caller may already
+ * hold as `psTime`. Throws once the process is gone.
+ */
+export function processCpuSeconds(pid: number, psTime?: string): number {
+    if (os.platform() === "linux") {
+        clockTicks ??= Number(execFileSync("getconf", ["CLK_TCK"]).toString());
+        // the command name in parentheses may hold spaces: fields follow its end
+        const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+        const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+        // utime and stime are fields 14 and 15, the 12th and 13th after the name
+        return (Number(fields[11]) + Number(fields[12])) / clockTicks;
+    }
+    const time =
+        psTime ??
+        execFileSync("ps", ["-o", "time=", "-p", String(pid)])
+            .toString()
+            .trim();
+    return time
+        .split(/[:-]/)
+        .map(Number)
+        .reduce((total, part) => total * 60 + part, 0);
+}
+
+/**
  * CPU seconds and resident memory of process `pid`: from /proc on Linux, to
  * the clock tick, and from `ps` elsewhere.
  */
@@ -75,17 +110,11 @@ export function processUsage(pid: number): {
     rssKb: number;
 } {
     if (os.platform() === "linux") {
-        clockTicks ??= Number(execFileSync("getconf", ["CLK_TCK"]).toString());
-        // the command name in parentheses may hold spaces: fields follow its end
-        const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-        const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-        // utime and stime are fields 14 and 15, the 12th and 13th after the name
-        const ticks = Number(fields[11]) + Number(fields[12]);
         const rss = /VmRSS:\s+(\d+)/.exec(
             readFileSync(`/proc/${pid}/status`, "utf8")
         );
         return {
-            cpuSeconds: ticks / clockTicks,
+            cpuSeconds: processCpuSeconds(pid),
             rssKb: Number(rss?.[1] ?? 0)
         };
     }
@@ -98,9 +127,8 @@ export function processUsage(pid: number): {
         .toString()
         .trim()
         .split(/\s+/);
-    const parts = time.split(/[:-]/).map(Number);
     return {
-        cpuSeconds: parts.reduce((total, part) => total * 60 + part, 0),
+        cpuSeconds: processCpuSeconds(pid, time),
         rssKb: Number(rss)
     };
 }

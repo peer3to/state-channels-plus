@@ -39,6 +39,7 @@ import {
     teardownInfra,
     type Infra
 } from "../../test/utils/nodeInfra";
+import { median, processCpuSeconds } from "./benchUtils";
 
 type Mode = "off" | "on" | "compared" | "warm" | "warmCompared";
 type Flow = { name: string; file: string; test: string };
@@ -109,36 +110,6 @@ function escapeRegExp(text: string): string {
     return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-/** `ps` CPU time, `[[H:]M:]S.ss`, in seconds. */
-function cpuSeconds(time: string): number {
-    return time
-        .split(":")
-        .reduce((seconds, part) => seconds * 60 + Number(part), 0);
-}
-
-/** Clock ticks per second of /proc/<pid>/stat, on Linux. */
-const CLOCK_TICKS =
-    process.platform === "linux"
-        ? Number(execFileSync("getconf", ["CLK_TCK"], { encoding: "utf8" }))
-        : 0;
-
-/**
- * The CPU seconds of `pid`: on Linux its user and system ticks from
- * /proc/<pid>/stat, since ps there shows whole seconds only; elsewhere ps's
- * `time`. Undefined once the process is gone.
- */
-function processCpuSeconds(pid: number, psTime: string): number | undefined {
-    if (process.platform !== "linux") return cpuSeconds(psTime);
-    try {
-        const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-        // the fields after the command name, which may hold spaces: state is the first
-        const fields = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-        return (Number(fields[11]) + Number(fields[12])) / CLOCK_TICKS;
-    } catch {
-        return undefined;
-    }
-}
-
 /** Adds the CPU seconds of every running node process to `cpuSeconds`, by process id. */
 function sampleNodeProcesses(
     nodeBin: string,
@@ -155,8 +126,15 @@ function sampleNodeProcesses(
     for (const line of listing.split("\n")) {
         const match = /^\s*(\d+)\s+(\S+)\s+(.*)$/.exec(line);
         if (!match || !match[3].startsWith(nodeBin)) continue;
-        const seconds = processCpuSeconds(Number(match[1]), match[2]);
-        if (seconds !== undefined) cpuSeconds.set(Number(match[1]), seconds);
+        // a process that ended since the listing is skipped
+        try {
+            cpuSeconds.set(
+                Number(match[1]),
+                processCpuSeconds(Number(match[1]), match[2])
+            );
+        } catch {
+            continue;
+        }
     }
 }
 
@@ -320,15 +298,6 @@ function sumPeers(peers: FlowBenchPeer[]) {
         pushedState: sum((peer) => peer.counts?.pushedState),
         readComparisons: sum((peer) => peer.counts?.readComparisons)
     };
-}
-
-function median(values: number[]): number | null {
-    if (values.length === 0) return null;
-    const sorted = [...values].sort((a, b) => a - b);
-    const middle = Math.floor(sorted.length / 2);
-    return sorted.length % 2
-        ? sorted[middle]
-        : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
 function listFromEnv<T extends string>(
