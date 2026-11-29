@@ -6,7 +6,10 @@ import {
     deployMathMachine
 } from "../fixtures/LocalEvmCallGas.fixture";
 import { ContractExecutor } from "@/evm";
-import { isInvalidStateTransitionError } from "@/utils/evmErrorHandler";
+import {
+    LOCAL_EVM_EXECUTION_FAILED,
+    isInvalidStateTransitionError
+} from "@/utils/evmErrorHandler";
 import { EVM } from "@ethereumjs/evm";
 import {
     corruptNextSdkExecutorRequest,
@@ -86,6 +89,9 @@ describe("isInvalidStateTransitionError", function () {
                 (e: unknown) => e
             );
             expect(error).to.be.instanceOf(Error);
+            expect((error as Error).message).to.not.include(
+                LOCAL_EVM_EXECUTION_FAILED
+            );
             expect(isInvalidStateTransitionError(error)).to.equal(false);
         } finally {
             control.dispose();
@@ -164,6 +170,9 @@ describe("isInvalidStateTransitionError", function () {
                     (e: unknown) => e
                 );
             expect(error).to.be.instanceOf(Error);
+            expect((error as Error).message).to.not.include(
+                LOCAL_EVM_EXECUTION_FAILED
+            );
         } finally {
             control.dispose();
         }
