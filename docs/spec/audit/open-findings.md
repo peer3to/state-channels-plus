@@ -492,7 +492,7 @@ then stores a wrapped block counter without preflighting its validity on chain.
 can slash the eligible sender when that counter fails. Reproduce all prerequisites and the
 actual chain verdict before claiming a demonstrated slash.
 
-**Sync path.** [Sync persistence precedes tail replay](../../../src/rpc/network/services/spectate/SpectateService.ts#L556).
+**Sync path.** [Sync persistence precedes tail replay](../../../src/rpc/network/services/spectate/SpectateService.ts#L894).
 Retained support may advance the installed view, including when an earlier run extends beyond
 the last run. A later rejection does not roll back prior persistence. A subsequent honest
 response can collide with the stored support, producing `payload persistence aborted` and
@@ -557,7 +557,7 @@ synchronous [commit](../../../src/stateManager/snapshotUpdate/StateApplicationSe
 and the synchronous commit makes storage, fork and status change together. Neither covers the VM. In that window, readers that do not hold
 the mutex check the old fork and then read the new VM state:
 [ParticipantTimeoutService](../../../src/stateManager/chainFallback/ParticipantTimeoutService.ts#L61-L66),
-[EventHandler.onChainSlashed](../../../src/eventHandlers/EventHandler.ts#L678-L690),
+[EventHandler.onChainSlashed](../../../src/eventHandlers/EventHandler.ts#L207-L226),
 [LeaveChannelService.startCommittedLeave](../../../src/stateManager/membership/LeaveChannelService.ts#L232) and
 [MembershipService.armForceJoinDeadline](../../../src/stateManager/membership/MembershipService.ts#L435-L436).
 When `persistHistory` refuses the install, the VM is restored, but those readers may already have acted on a state that was never installed.

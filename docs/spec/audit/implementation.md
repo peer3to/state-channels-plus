@@ -1723,7 +1723,7 @@ the gas it was forwarded and returned no data, and re-throws every other failure
 The error stays an error, never an answer
 ([`REQ-MIRROR-4-H9C4YS` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-h9c4ys)). The
 detection counts the 1/64 that the facet keeps when a nested call runs out of gas
-([LocalDiamond.sol](../../../contracts/V1/StateChannelDiamondProxy/LocalDiamond.sol#L414):
+([LocalDiamond.sol](../../../contracts/V1/StateChannelDiamondProxy/LocalDiamond.sol#L161):
 `returnData.length == 0 && gasUsed + forwarded / 64 + 5_000 >= forwarded`), so an exhausted budget
 is never an empty revert, also when the gas runs out inside a state machine call. A facet revert
 within the budget keeps its bytes, and an empty revert within the budget stays an empty revert,
