@@ -19,7 +19,7 @@ participants with the light client on over a peer3 slot node started with `--lig
 behind a recording proxy. Four faults each failed two to four declarations: the old subscription not ended,
 the topics not sent, the manager not followed at start, and the listener's removal not ending the follow.
 They run with `--lc-tests --parachain` and `PEER3_NODE_LIGHT_CLIENT=1`, and fail at once otherwise. On the farm,
-distributed protocol 16 hosts ran the light client suites: 114 of 114 three times without `--parachain`, and
+distributed protocol 16 hosts, with runner images built by hand from PR #3, ran the light client suites: 114 of 114 three times without `--parachain`, and
 with it 119 of 119 twice and 118 of 119 once (a `LightClientPushedPartitions` node start that timed out
 after 30 s; that test passed in the other five runs).
 

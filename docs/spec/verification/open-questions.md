@@ -68,3 +68,4 @@ not merged and has no published image, so protocol 16 does not advertise `lightC
 Engineer decision of 2026-11-21: running these suites on the local runner is a named exception to
 the repository rule that keeps the local runner to about ten tests. The exception ends with the farm
 rollout, when the workers carry the node binary and the distributed runner runs the suites.
+Status on 2026-11-29: the exception still applies. The suites run on the local runner only until the runner image pins a node with the light client.
