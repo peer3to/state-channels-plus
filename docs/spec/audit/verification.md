@@ -490,6 +490,20 @@ Faults injected, each restored afterwards:
 
 Limits: the 100-passing run covers two unit files, not the full gate. The three light client cases and the replicated-reads case ran locally against the peer3 node built from `zero-fee-node`, not on the farm. A full gate on this head has not run.
 
+### PR #604 round 1 fixes, 2026-11-29
+
+Branch `fix604-r1` (PR #604, head da15a8ef3 plus the round 1 fixes). FO1 is the engineer's decision of 2026-11-29: re-pin, plus a doubling recheck delay.
+
+| Case                                                                                                                                                                                                                                          | Command                                                                                                                                            | Result                                                                                                                                                     |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P15`](../specification/peer-communication/join-authorization.md#inv-membership-pending-1-2h1t75.t1.p15) to `.P17` (FO1), and every unit, e2e and RPC file the round touched, `RpcNodes.test.ts` included | `yarn test:parallel:distributed --no-forge --mocha-test-pattern '**/@(<the 15 touched files>).test.ts'`                                            | 605 passing, 1 failing (O27, known on dev)                                                                                                                 |
+| [`REQ-LC-2-PMY1VG.T1.P9`](../specification/runtime/light-client.md#req-lc-2-pmy1vg.t1.p9) (PY1) and the light client suite                                                                                                                    | `PEER3_NODE_BIN=... yarn test:parallel --lc-tests`                                                                                                 | 154 passing; 6 failing are the cases that need `--parachain`, 1 forge suite failed under a Homebrew forge 1.10 and passes 39 of 39 under the pinned v1.7.1 |
+| The six cases that need a light client on the slot nodes                                                                                                                                                                                      | `PEER3_NODE_BIN=... PEER3_NODE_LIGHT_CLIENT=1 yarn test:parallel --lc-tests --parachain --no-forge --grep 'Light client replicated reads\|follow'` | 74 passing, 0 failing                                                                                                                                      |
+
+Faults injected for FO1, each restored afterwards: removing the re-pin failed the re-pin case; a warning on every failed read, a fixed 1 s delay, a 64 s cap, and dropping the reset after an answer each failed the backoff case.
+
+Limits: a full gate on this head has not run. In a fully quiet channel whose pinned state the node no longer holds, the join is still not observed; the recheck then runs at most every 8 s.
+
 ## Test timing inputs — 2026-11-21
 
 Engineer decision (Luke, 2026-11-21, PR #606), standing: a parachain test whose `evidenceTime` is
