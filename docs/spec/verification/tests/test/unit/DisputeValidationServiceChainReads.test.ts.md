@@ -8,7 +8,7 @@ Exercises: [DisputeValidationService.ts.md](../../../../implementation/source/sr
 Each case builds a real dispute on a running math channel (`fetchConstructedDispute`), optionally
 edits its input or auditing data, and audits it on another peer through the harness
 `auditDispute`, which returns the verdict (or the thrown message) and the stored proof. The
-harness mirror service observes one audit read on that peer record-only: every local and
+harness `chainReads` service observes one audit read on that peer record-only: every local and
 chain call still reaches the real local diamond and the real manager, and the oracle reads the
 answers and failures of each side. Divergence is staged with real state, never with a stubbed
 answer: the chain view is served from the block just before an event (`serveChainReadsBefore`), or

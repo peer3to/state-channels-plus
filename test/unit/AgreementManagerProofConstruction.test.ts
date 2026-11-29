@@ -529,7 +529,7 @@ describe("Unit: AgreementManager proof construction", function () {
             expect(view.chainWalk.valid).to.equal(true);
         });
 
-        it("U25: a local finalized state ahead of the local diamond anchor → verification starts there, construction still starts at the anchor", async function () {
+        it("U25: a local finalized state ahead of the chain anchor → verification starts there, construction still starts at the anchor", async function () {
             const h = TestSession.getHarness();
             const { latestHeight } = await stageFinalBlocks(h, {
                 postAnchor: false,

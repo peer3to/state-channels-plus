@@ -115,7 +115,7 @@ describe("Unit: DisputeValidationService chain reads", function () {
                 1,
                 "isAuditingDataOmissionAllowed"
             );
-            // the chain view lags the mirror: it has not seen the join, so
+            // the chain view is served from before the join, so
             // the pre-join participants who signed the milestone are everyone
             await h.chainReads.serveChainReadsBefore(
                 1,

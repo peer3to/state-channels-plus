@@ -132,7 +132,7 @@ export async function postSnapshotAt(
 
 /**
  * The peer's own proof through `blockHeight` (default: its head), built by
- * `AgreementManager.buildStateProof` from its local diamond's anchor and
+ * `AgreementManager.buildStateProof` from the chain's anchor and
  * walked by the chain.
  */
 export async function constructProof(

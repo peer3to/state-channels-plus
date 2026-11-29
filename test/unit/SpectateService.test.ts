@@ -1594,7 +1594,7 @@ describe("Unit: SpectateService", function () {
             );
             const reducedForkId = payload.latestForkGenesisSnapshot.forkId;
             expect(reducedForkId).to.not.equal(sourceForkId);
-            // requester clock ahead of the chain -> its local mirror already sees the window expired
+            // the requester's clock is ahead of the chain; only the chain's kill period counts
             const stub = h.control(requester).stub;
             await stub.holdClockOffset(60).request();
             const result = await applyServedSyncPayload(
@@ -1649,7 +1649,7 @@ describe("Unit: SpectateService", function () {
         });
 
         it("genesis-case window applied while the chain has not yet expired its kill period → not synced with no verdict, the window named unsettled, responder not blacklisted, the held genesis is kept", async function () {
-            // requester clock ahead of the chain -> its local mirror already sees the window expired
+            // the requester's clock is ahead of the chain; only the chain's kill period counts
             const result = await applyGenesisCaseWindowSyncPayload(
                 TestSession.getHarness(),
                 { mutate: forgeWindowGenesisTimestamp, clockAhead: true }

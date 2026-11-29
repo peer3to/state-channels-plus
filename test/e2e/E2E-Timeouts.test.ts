@@ -679,8 +679,8 @@ describe("E2E: Timeouts", function () {
             // park the observer's check at the parent-based deadline
             await h.control(observer).stub.holdTimeoutBuild("slot").request();
             const tasks = await h.rpcStub.recordScheduledTasks(observer.index);
-            // the window's event never reaches the observer, so its local
-            // mirror reads no window: only the chain knows it opened
+            // the window's event never reaches the observer, so the observer
+            // stores no window: only the chain knows it opened
             const restoreDisputeEvents =
                 await h.rpcStub.holdDisputeCommittedEvents(observer.index, {
                     passFirst: false

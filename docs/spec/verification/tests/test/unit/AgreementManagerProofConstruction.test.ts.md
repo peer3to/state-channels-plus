@@ -19,7 +19,7 @@ Blind pending-auditor staging persistently disconnects the auditor before the pa
 - `U105: no later final point above the join milestone → the join milestone extends to the latest block, no second milestone at its start`: REQ-SP-8-9ZCCEJ.T2.P5, UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P16
 - `U103: block n+1 supplies the finality evidence of n → the proof ends at n+1 and its final point is n`: REQ-SP-8-9ZCCEJ.T2.P6, UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P17
 - `U24: a builder whose own finalized state reaches the chain's anchor → construction starts at that anchor, the chain anchor`: REQ-SP-8-9ZCCEJ.T2.P7, UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P18
-- `U25: a local finalized state ahead of the local diamond anchor → verification starts there, construction still starts at the anchor`: REQ-SP-8-9ZCCEJ.T2.P9, UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P20
+- `U25: a local finalized state ahead of the chain anchor → verification starts there, construction still starts at the anchor`: REQ-SP-8-9ZCCEJ.T2.P9, UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P20
 - `U93: verifying from local finalized height 3 while the chain holds anchor 1 → neither moves; construction still starts at anchor 1 and the chain accepts it`: REQ-SP-8-9ZCCEJ.T1.P2, UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P21
 - `U101: successor fork while the chain anchor is on its ancestor → the empty proof starts at the successor genesis; the chain tier walks from that genesis`: REQ-SP-4-NCSEX4.T3.P1, UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P33
 - `U101: successor fork while the chain anchor is on its ancestor → a genesis-linked unfinalized block 0 proof starts at the successor genesis; the chain tier walks from that genesis`: REQ-SP-4-NCSEX4.T3.P2, UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P34
