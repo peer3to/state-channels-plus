@@ -590,8 +590,8 @@ the 3 repeat pairs, requests per round:
 | on, stack in one PR (`7f8cd31cb`)                  | `cd6e503` | testing1            | 9.04 (9.44, 8.56, 9.11)     | 9.41 (9.89, 10.0, 8.33) |
 | light client off, head from the push (`a8a1dcd6a`) | `cd6e503` | testing1            | 30.0 (30.0, 30.0, 30.0)     |                         |
 | on, head from the push (`a8a1dcd6a`)               | `cd6e503` | testing1            | 3.19 (4.89, 2.11, 2.56)     | 3.00 (2.89, 3.11, 3.00) |
-| light client off, rounds 13 to 42 (`9bff3759e`)    | `cd6e503` | testing1            | 30.34 (30.17, 30.23, 30.63) |                         |
-| on, rounds 13 to 42 (`9bff3759e`)                  | `cd6e503` | testing1            | 1.69 (1.73, 1.63, 1.70)     | 1.56 (1.97, 1.30, 1.40) |
+| light client off, rounds 13 to 42 (`9e8799b6d`)    | `cd6e503` | testing1            | 30.34 (30.17, 30.23, 30.63) |                         |
+| on, rounds 13 to 42 (`9e8799b6d`)                  | `cd6e503` | testing1            | 1.69 (1.73, 1.63, 1.70)     | 1.56 (1.97, 1.30, 1.40) |
 
 The last two rows compare `longSteadyState`, the 12-round flow with 30 more rounds (42 in all),
 with `steadyState`: (longSteadyState - steadyState) / 30. Both flows pay the watch calls a peer
