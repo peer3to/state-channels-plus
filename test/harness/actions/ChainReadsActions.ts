@@ -46,14 +46,18 @@ export class ChainReadsActions<
         };
     }
 
-    /** The next chain `read` fails (observed reads only). */
+    /**
+     * The next chain `read` fails (observed reads only); `skipReads` chain
+     * reads pass first.
+     */
     async failNextChainRead(
         peerIndex: number,
         read: ObservableRead,
-        fault: ChainReadFault
+        fault: ChainReadFault,
+        skipReads = 0
     ): Promise<void> {
         await this.chainReads(peerIndex)
-            .failNextChainRead(read, fault)
+            .failNextChainRead(read, fault, skipReads)
             .request();
     }
 

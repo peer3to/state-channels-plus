@@ -34,9 +34,10 @@ export class ChainReadsRpcMethods extends ANetworkRpcMethods<ChainReadsService> 
 
     public failNextChainRead(
         read: ObservableRead,
-        fault: ChainReadFault
+        fault: ChainReadFault,
+        skipReads: number
     ): boolean {
-        this.service.failNextChainRead(read, fault);
+        this.service.failNextChainRead(read, fault, skipReads);
         return true;
     }
 

@@ -116,12 +116,18 @@ describe("Unit: BlockQueueManager", () => {
             .query.getNextBlockHeight(f.h.activeForkId!)
             .request();
         const { encoded, hash } = await f.encodeFutureBlock(nextHeight);
+        // the intake read passes, the next chain read fails
+        const observed = await f.h.chainReads.observe(0, "isForkDisputed");
+        await f.h.chainReads.failNextChainRead(
+            0,
+            "isForkDisputed",
+            "transport",
+            1
+        );
         const r = await f.h.execOnHost(
             observer,
             async (sm, args, { ethers }) => {
                 const queue = sm.blockQueueManager;
-                const validation = sm.validationService;
-                const isDisputedFork = validation.isDisputedFork;
                 const schedule = sm.timeoutManager.scheduleTask.bind(
                     sm.timeoutManager
                 );
@@ -147,9 +153,6 @@ describe("Unit: BlockQueueManager", () => {
                     const queuedBefore = !!sm.storage.queues.getQueuedEntry(
                         args.hash
                     );
-                    validation.isDisputedFork = async () => {
-                        throw new Error("chain read failed");
-                    };
                     const scheduledBefore = scheduled.length;
                     let threw = false;
                     try {
@@ -166,7 +169,6 @@ describe("Unit: BlockQueueManager", () => {
                         scheduledAfter: scheduled.slice(scheduledBefore)
                     };
                 } finally {
-                    validation.isDisputedFork = isDisputedFork;
                     sm.timeoutManager.scheduleTask = schedule;
                 }
             },
@@ -178,6 +180,11 @@ describe("Unit: BlockQueueManager", () => {
                 source: f.h.getPeer(1).address
             }
         );
+        const observation = await observed.observation();
+        await observed.restore();
+        // the intake read passed and the executor's read failed
+        expect(observation.chain.reads).to.equal(2);
+        expect(observation.chain.failures).to.have.length(1);
         // premise: the block waited in the queue for the executor
         expect(r.queuedBefore).to.equal(true);
         expect(r.threw).to.equal(false);
@@ -198,13 +205,18 @@ describe("Unit: BlockQueueManager", () => {
             .query.getNextBlockHeight(f.h.activeForkId!)
             .request();
         const { encoded, hash } = await f.encodeFutureBlock(nextHeight);
+        // the intake read passes, the next chain read fails
+        const observed = await f.h.chainReads.observe(0, "isForkDisputed");
+        await f.h.chainReads.failNextChainRead(
+            0,
+            "isForkDisputed",
+            "transport",
+            1
+        );
         const r = await f.h.execOnHost(
             observer,
             async (sm, args, { ethers }) => {
                 const queue = sm.blockQueueManager;
-                const validation = sm.validationService;
-                const isDisputedFork =
-                    validation.isDisputedFork.bind(validation);
                 const schedule = sm.timeoutManager.scheduleTask.bind(
                     sm.timeoutManager
                 );
@@ -243,7 +255,6 @@ describe("Unit: BlockQueueManager", () => {
                         );
                     return schedule(task, delay, name);
                 };
-                let checks = 0;
                 try {
                     const block = ethers.AbiCoder.defaultAbiCoder().decode(
                         [args.blockType],
@@ -253,11 +264,6 @@ describe("Unit: BlockQueueManager", () => {
                         origin: args.origin,
                         senderAddress: args.source
                     });
-                    validation.isDisputedFork = async (...parameters) => {
-                        checks += 1;
-                        if (checks === 1) throw new Error("chain read failed");
-                        return await isDisputedFork(...parameters);
-                    };
                     if (!queueTimeout)
                         throw new Error("the block armed no queue timeout");
                     const scheduledBefore = scheduled.length;
@@ -277,9 +283,8 @@ describe("Unit: BlockQueueManager", () => {
                             )
                         );
                     if (rechecks.length > 0) await recheck;
-                    return { threw, queuedAfterFailure, rechecks, checks };
+                    return { threw, queuedAfterFailure, rechecks };
                 } finally {
-                    validation.isDisputedFork = isDisputedFork;
                     sm.timeoutManager.scheduleTask = schedule;
                 }
             },
@@ -291,11 +296,15 @@ describe("Unit: BlockQueueManager", () => {
                 source: f.h.getPeer(1).address
             }
         );
+        const observation = await observed.observation();
+        await observed.restore();
         expect(r.threw).to.equal(false);
         expect(r.queuedAfterFailure).to.equal(true);
         expect(r.rechecks.map(({ delay }) => delay)).to.deep.equal([1000]);
-        // the recheck asked again, and the check passed this time
-        expect(r.checks).to.equal(2);
+        // the intake read passed, the timeout's read failed, and the
+        // recheck asked again and passed
+        expect(observation.chain.reads).to.equal(3);
+        expect(observation.chain.failures).to.have.length(1);
     });
 
     it("a disputed-fork check that passes in the queue executor and fails in the block's validation puts the dequeued block back under its queue timeout", async () => {

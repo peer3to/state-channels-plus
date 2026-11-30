@@ -103,6 +103,8 @@ type StaticCallArgs = unknown[];
 type ObservedRead = {
     observation: ChainReadObservation;
     chainFault?: ChainReadFault;
+    // chain reads that still pass before `chainFault` applies
+    chainFaultSkips: number;
     chainBlockTag?: number;
     restore: () => void;
 };
@@ -174,6 +176,7 @@ export class ChainReadsService extends ANetworkRpcService<
         const chain: BaseContract = this.sm.stateChannelManagerContract;
         const entry: ObservedRead = {
             observation: { local: emptySide(), chain: emptySide() },
+            chainFaultSkips: 0,
             restore: () => {}
         };
         const restoreLocal = this.wrapStaticCall(
@@ -211,11 +214,15 @@ export class ChainReadsService extends ANetworkRpcService<
         this.observed.delete(read);
     }
 
+    /** The chain read after `skipReads` more chain reads fails. */
     public failNextChainRead(
         read: ObservableRead,
-        fault: ChainReadFault
+        fault: ChainReadFault,
+        skipReads = 0
     ): void {
-        this.require(read).chainFault = fault;
+        const entry = this.require(read);
+        entry.chainFault = fault;
+        entry.chainFaultSkips = skipReads;
     }
 
     /**
@@ -319,8 +326,11 @@ export class ChainReadsService extends ANetworkRpcService<
     ): Promise<unknown> {
         const side = entry.observation.chain;
         side.reads++;
-        const fault = entry.chainFault;
-        entry.chainFault = undefined;
+        let fault = entry.chainFault;
+        if (fault && entry.chainFaultSkips > 0) {
+            entry.chainFaultSkips--;
+            fault = undefined;
+        } else entry.chainFault = undefined;
         return this.record(side, async () => {
             if (fault === "revert")
                 return this.revertingCall(contract, read, args);
