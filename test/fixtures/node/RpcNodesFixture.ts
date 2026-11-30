@@ -597,6 +597,91 @@ export async function assertBlockEventsComeFromNodeSockets(): Promise<void> {
     });
 }
 
+/** Mines one block on `node` with a plain transfer; its number. */
+async function mineTransferBlock(node: JsonRpcProvider): Promise<number> {
+    const funder = await testAccount(node, 0);
+    const receipt = await (
+        await funder.sendTransaction({
+            to: Wallet.createRandom().address,
+            value: NEW_ACCOUNT_VALUE
+        })
+    ).wait();
+    if (!receipt) throw new Error("Expected a mined block");
+    return receipt.blockNumber;
+}
+
+/** Until every node socket of `proxies` carries its head subscription. */
+async function untilHeadSubscribed(proxies: RpcNodeProxy[]): Promise<void> {
+    await waitFor(() =>
+        proxies.every((proxy) =>
+            proxy.forwardedMethods.includes("eth_subscribe")
+        )
+    );
+}
+
+export async function assertServingNodeHeadIsItsOwnPushedHead(): Promise<void> {
+    await withProxiedNodes(1, async ({ node, proxies, nodes, logger }) => {
+        const provider = new MultiRpcProvider(nodes, logger);
+        await untilHeadSubscribed(proxies);
+        expect(provider.servingNodeHead()).to.equal(undefined);
+        const block = await mineTransferBlock(node);
+        await waitFor(() => provider.servingNodeHead() === block);
+    });
+}
+
+export async function assertServingNodeHeadClearedWhenItsSocketEnds(): Promise<void> {
+    await withProxiedNodes(1, async ({ node, proxies, nodes, logger }) => {
+        const provider = new MultiRpcProvider(nodes, logger);
+        await untilHeadSubscribed(proxies);
+        const first = await mineTransferBlock(node);
+        await waitFor(() => provider.servingNodeHead() === first);
+        await cutAndWaitForDrop(proxies[0], nodes[0]);
+        expect(provider.servingNodeHead()).to.equal(undefined);
+        proxies[0].restore();
+        await waitFor(() => nodes[0].isConnected);
+        // a reopened socket has pushed nothing yet
+        expect(provider.servingNodeHead()).to.equal(undefined);
+        await waitFor(
+            () =>
+                proxies[0].forwardedMethods.filter(
+                    (method) => method === "eth_subscribe"
+                ).length >= 2
+        );
+        const second = await mineTransferBlock(node);
+        await waitFor(() => provider.servingNodeHead() === second);
+    });
+}
+
+export async function assertServingNodeHeadIgnoresOtherNodesPushes(): Promise<void> {
+    await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
+        const provider = new MultiRpcProvider(nodes, logger);
+        const received: number[] = [];
+        await provider.on("block", (blockNumber: number) =>
+            received.push(blockNumber)
+        );
+        await untilHeadSubscribed(proxies);
+        // the serving node's pushes stay at its proxy; the other node's pass
+        proxies[0].holdNotifications("eth_subscription");
+        const block = await mineTransferBlock(node);
+        await waitFor(() => received.includes(block));
+        expect(provider.servingNodeHead()).to.equal(undefined);
+        await provider.removeAllListeners("block");
+    });
+}
+
+export async function assertServingNodeHeadNotKeptAcrossAServingNodeSwitch(): Promise<void> {
+    await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
+        const provider = new MultiRpcProvider(nodes, logger);
+        await untilHeadSubscribed(proxies);
+        // the next node's pushes stay at its proxy
+        proxies[1].holdNotifications("eth_subscription");
+        const block = await mineTransferBlock(node);
+        await waitFor(() => provider.servingNodeHead() === block);
+        await cutAndWaitForDrop(proxies[0], nodes[0]);
+        expect(provider.servingNodeHead()).to.equal(undefined);
+    });
+}
+
 /**
  * Creation code of a contract that emits one topicless log on every call:
  * it returns the runtime `PUSH1 0 PUSH1 0 LOG0 STOP`.

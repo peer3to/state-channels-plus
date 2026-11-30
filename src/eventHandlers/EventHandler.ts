@@ -771,7 +771,7 @@ export class EventHandler {
         for (;;) {
             const reached = await this.readAtBlockHeadWait(blockNumber);
             if (!reached) return undefined;
-            const result = await eventSyncService.readAtHead(read);
+            const result = await eventSyncService.readAtHead(read, blockNumber);
             if (result.blockNumber >= blockNumber) return result.value;
         }
     }

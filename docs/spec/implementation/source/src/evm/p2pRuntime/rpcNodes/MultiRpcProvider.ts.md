@@ -10,6 +10,7 @@
 - [`REQ-CHAINOBS-4-JA3YF8` (Application chain access over the same endpoint set)](../../../../../../specification/runtime/chain-observation.md#req-chainobs-4-ja3yf8)
 - [`REQ-LC-1-JT5PKT` (Reads at the latest block, or at the number of the block they would read, are…)](../../../../../../specification/runtime/light-client.md#req-lc-1-jt5pkt)
 - [`REQ-LC-8-BBYC51` (A participant follows the channel it has selected)](../../../../../../specification/runtime/light-client.md#req-lc-8-bbyc51)
+- [`REQ-MIRROR-6-0WSB4V` (Replicated channel state is read from the chain, proven when the light client…)](../../../../../../specification/enforcement/local-mirror.md#req-mirror-6-0wsb4v)
 - [`REQ-LC-12-VPAAP0` (Keys a read had proven are kept current on the subscription of the contract…)](../../../../../../specification/runtime/light-client.md#req-lc-12-vpaap0)
 
 ## UNIT-TEST-MULTI-RPC-1-SVGGZ5
@@ -53,3 +54,7 @@ Request routing and failover
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P33` — a node that answers the pending estimate with its internal error and no revert data gives no verdict: the estimate rejects with the latest block's revert and its data
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P32` — an estimate carrying the sender's managed nonce while its own transaction is unsealed falls back to the latest block
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P34` — the network is the serving node's: no node is asked for the chain id beyond its socket's own detection
+- [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P35` — the serving node's head is known only once its own socket pushed one
+- [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P36` — the serving node's head is forgotten when its socket ends and stays unknown until the reopened socket pushes
+- [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P37` — a head another node pushed is not the serving node's head
+- [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P38` — the old serving node's head is not kept once the next node serves

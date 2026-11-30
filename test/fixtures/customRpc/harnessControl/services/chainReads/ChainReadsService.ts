@@ -3,6 +3,7 @@ import ChainReadsRpcMethods from "./ChainReadsRpcMethods";
 import type { HarnessControlRpcShape } from "../../HarnessControlRpc";
 import type RpcContractExecutor from "@/evm/contractExecutor/RpcContractExecutor";
 import type EvmDiamondStateMachine from "@/evm/EvmDiamondStateMachine";
+import MultiRpcProvider from "@/evm/p2pRuntime/rpcNodes/MultiRpcProvider";
 import type P2PManager from "@/P2PManager";
 import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
 import type NetworkTransport from "@/transport/NetworkTransport";
@@ -148,6 +149,9 @@ export class ChainReadsService extends ANetworkRpcService<
     P2PManager<HarnessControlRpcShape>
 > {
     private readonly observed = new Map<ObservableRead, ObservedRead>();
+    // eth_blockNumber requests the nodes' sockets sent since counting began
+    private blockNumberRequests = 0;
+    private stopCountingRequests: (() => void)[] = [];
 
     constructor(p2pManager: P2PManager<HarnessControlRpcShape>) {
         super(
@@ -244,6 +248,85 @@ export class ChainReadsService extends ANetworkRpcService<
         if (!latest) throw new Error(`serveChainReadsBefore: no ${event} log`);
         entry.chainBlockTag = latest.blockNumber - 1;
         return entry.chainBlockTag;
+    }
+
+    /**
+     * Count the eth_blockNumber requests the runtime's provider sends to its
+     * nodes, until restored. Each node's own heartbeat does not pass the
+     * provider and is not counted.
+     */
+    public countBlockNumberRequests(): void {
+        this.restoreBlockNumberCount();
+        this.blockNumberRequests = 0;
+        const provider = this.multiRpcProvider;
+        const original = provider._send.bind(provider);
+        provider._send = async (payload) => {
+            for (const { method } of Array.isArray(payload)
+                ? payload
+                : [payload])
+                if (method === "eth_blockNumber") this.blockNumberRequests++;
+            return original(payload);
+        };
+        this.stopCountingRequests.push(() =>
+            Reflect.deleteProperty(provider, "_send")
+        );
+    }
+
+    public getBlockNumberRequestCount(): number {
+        return this.blockNumberRequests;
+    }
+
+    public restoreBlockNumberCount(): void {
+        for (const stop of this.stopCountingRequests.splice(0)) stop();
+    }
+
+    /** The newest head the serving node's own socket pushed, or null. */
+    public servingNodeHead(): number | null {
+        return this.multiRpcProvider.servingNodeHead() ?? null;
+    }
+
+    /** The head the node answers a plain head request with. */
+    public askNodeHead(): Promise<number> {
+        return this.multiRpcProvider.getBlockNumber();
+    }
+
+    /** The head `readAtHead` pinned its read to. */
+    public async readAtHead(atLeast?: number): Promise<number> {
+        const { blockNumber } = await this.sm.eventSyncService.readAtHead(
+            async () => 0,
+            atLeast
+        );
+        return blockNumber;
+    }
+
+    /** Resolves once the event handler's read at a head at or past `target` returned. */
+    public async readAtHeadReaching(target: number): Promise<number> {
+        const reaching = Reflect.get(
+            this.sm.eventHandler,
+            "readAtHeadReaching"
+        );
+        const result = await Reflect.apply(reaching, this.sm.eventHandler, [
+            target,
+            async (blockTag: number) => blockTag
+        ]);
+        return result as number;
+    }
+
+    /** Close the serving node's open WebSocket; the node reconnects. */
+    public endServingSocket(): void {
+        const provider = this.multiRpcProvider;
+        const node = provider.nodes.find((candidate) => candidate.isConnected);
+        // the node's open socket is private to its provider
+        const connection: { socket: { websocket: { close(): void } } } =
+            Reflect.get(node!, "connection");
+        connection.socket.websocket.close();
+    }
+
+    get multiRpcProvider(): MultiRpcProvider {
+        const provider = this.sm.stateChannelManagerContract.runner?.provider;
+        if (!(provider instanceof MultiRpcProvider))
+            throw new Error("Expected the runtime RPC node provider");
+        return provider;
     }
 
     private require(read: ObservableRead): ObservedRead {

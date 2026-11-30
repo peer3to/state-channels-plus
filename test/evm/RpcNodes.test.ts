@@ -27,6 +27,10 @@ import {
     assertDestroyRejectsWaitingRead,
     assertNodeOnAnotherChainRefused,
     assertSilentNodeMarkedDeadAndReadFailsOver,
+    assertServingNodeHeadClearedWhenItsSocketEnds,
+    assertServingNodeHeadIgnoresOtherNodesPushes,
+    assertServingNodeHeadIsItsOwnPushedHead,
+    assertServingNodeHeadNotKeptAcrossAServingNodeSwitch,
     assertStopReconnectingRejectsWaitingRead,
     assertStartupDoesNotWaitForASilentNode,
     assertTransactionFailsOverAfterFirstNodeForwardedIt,
@@ -237,6 +241,22 @@ describe("MultiRpcProvider", () => {
 
     it("relays each new block once from the node sockets without polling", async () => {
         await assertBlockEventsComeFromNodeSockets();
+    });
+
+    it("knows the serving node's head only once its own socket pushed one", async () => {
+        await assertServingNodeHeadIsItsOwnPushedHead();
+    });
+
+    it("forgets the serving node's head when its socket ends and until the reopened one pushes", async () => {
+        await assertServingNodeHeadClearedWhenItsSocketEnds();
+    });
+
+    it("does not take a head another node pushed for the serving node's", async () => {
+        await assertServingNodeHeadIgnoresOtherNodesPushes();
+    });
+
+    it("does not keep the old serving node's head after the next node serves", async () => {
+        await assertServingNodeHeadNotKeptAcrossAServingNodeSwitch();
     });
 
     it("relays each matching log once from the node sockets", async () => {

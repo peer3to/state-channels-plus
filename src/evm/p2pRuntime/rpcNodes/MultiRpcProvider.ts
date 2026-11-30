@@ -1,5 +1,6 @@
 import {
     isNodeInternalError,
+    type NodeSocket,
     NodeSocketSubscriptions,
     paramsOf
 } from "./RpcNodeProvider";
@@ -212,6 +213,11 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
     private allNodesDownWarned = false;
     /** Requests sent so far; a slow setup's step timings count them. */
     private sentRequestCount = 0;
+    /**
+     * Per node, the newest head its own open socket pushed. Absent until the
+     * socket pushed one and again once the socket ended.
+     */
+    private readonly nodeHeads = new Map<RpcNodeProvider, BlockNumber>();
 
     get requestCount(): number {
         return this.sentRequestCount;
@@ -239,13 +245,28 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
         this.nodes = nodes;
         this.logger = logger.child({ component: "RpcNodes" });
         for (const node of nodes) {
-            node.watchConnectionLoss(() => this.onNodeLost());
-            node.watchSockets(() => {
+            node.watchConnectionLoss(() => {
+                this.nodeHeads.delete(node);
+                this.onNodeLost();
+            });
+            node.watchSockets((socket) => {
                 this.allNodesDownWarned = false;
+                this.trackNodeHead(node, socket);
             });
         }
         // network detection and the request queue start now
         this._start();
+    }
+
+    /**
+     * The newest head the serving node's own open socket pushed, or
+     * `undefined` when that socket pushed none since it (re)connected. Heads
+     * pushed by other nodes never count, so it is the head the serving node
+     * itself reached.
+     */
+    servingNodeHead(): BlockNumber | undefined {
+        const node = this.servingNode();
+        return node ? this.nodeHeads.get(node) : undefined;
     }
 
     /**
@@ -361,6 +382,19 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
         for (const node of this.nodes) node.destroy();
         super.destroy();
         this.releaseConnectionWaiters();
+    }
+
+    /** Records the heads `socket` pushes as `node`'s own, from a clean slate. */
+    private trackNodeHead(node: RpcNodeProvider, socket: NodeSocket): void {
+        this.nodeHeads.delete(node);
+        socket
+            .on("block", (blockNumber: BlockNumber) => {
+                // a head of a socket that has since ended is not the node's
+                if (socket.destroyed || !node.isConnected) return;
+                if (blockNumber > (this.nodeHeads.get(node) ?? -1))
+                    this.nodeHeads.set(node, blockNumber);
+            })
+            .catch(() => undefined);
     }
 
     /** Answers one request by forwarding it to the nodes; a subclass may answer it itself. */

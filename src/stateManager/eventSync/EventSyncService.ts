@@ -3,6 +3,7 @@ import {
     END_OF_BLOCK_LOG_INDEX,
     EventHandler
 } from "@/eventHandlers/EventHandler";
+import MultiRpcProvider from "@/evm/p2pRuntime/rpcNodes/MultiRpcProvider";
 import { StateSnapshot } from "@/models";
 import Storage from "@/storage";
 import { TimeConfig, timeoutWaitTime } from "@/types";
@@ -446,12 +447,23 @@ export default class EventSyncService {
     /**
      * `read` pinned to the chain's head block, with that block. Logs come from
      * every node, a read goes to one: the read is pinned to the head block it
-     * reports, so a caller can compare it with an event's block.
+     * reports, so a caller can compare it with an event's block. The head is
+     * the one the serving node pushed, when it is known and at least
+     * `atLeast`; otherwise one eth_blockNumber asks the node.
      */
     public async readAtHead<T>(
-        read: (blockTag: number) => Promise<T>
+        read: (blockTag: number) => Promise<T>,
+        atLeast?: BlockNumber
     ): Promise<{ blockNumber: number; value: T }> {
-        const blockNumber = await this.getProvider().getBlockNumber();
+        const provider = this.getProvider();
+        const pushed =
+            provider instanceof MultiRpcProvider
+                ? provider.servingNodeHead()
+                : undefined;
+        const blockNumber =
+            pushed !== undefined && pushed >= (atLeast ?? 0)
+                ? pushed
+                : await provider.getBlockNumber();
         return { blockNumber, value: await read(blockNumber) };
     }
 

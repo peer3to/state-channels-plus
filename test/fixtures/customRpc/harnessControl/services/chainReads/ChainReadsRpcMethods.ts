@@ -41,6 +41,41 @@ export class ChainReadsRpcMethods extends ANetworkRpcMethods<ChainReadsService> 
         return true;
     }
 
+    public countBlockNumberRequests(): boolean {
+        this.service.countBlockNumberRequests();
+        return true;
+    }
+
+    public getBlockNumberRequestCount(): number {
+        return this.service.getBlockNumberRequestCount();
+    }
+
+    public restoreBlockNumberCount(): boolean {
+        this.service.restoreBlockNumberCount();
+        return true;
+    }
+
+    public servingNodeHead(): number | null {
+        return this.service.servingNodeHead();
+    }
+
+    public askNodeHead(): Promise<number> {
+        return this.service.askNodeHead();
+    }
+
+    public readAtHead(atLeast?: number): Promise<number> {
+        return this.service.readAtHead(atLeast);
+    }
+
+    public readAtHeadReaching(target: number): Promise<number> {
+        return this.service.readAtHeadReaching(target);
+    }
+
+    public endServingSocket(): boolean {
+        this.service.endServingSocket();
+        return true;
+    }
+
     public serveChainReadsBefore(
         read: ObservableRead,
         event: ChainReadsEvent

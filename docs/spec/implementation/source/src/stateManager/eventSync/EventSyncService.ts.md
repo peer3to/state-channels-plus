@@ -100,6 +100,18 @@ Waiting for the chain head
 - [x] `UNIT-TEST-EVENT-CHAIN-HEAD-1-8TJAS6.P6` — aborted before the call: false with no head read
 - [x] `UNIT-TEST-EVENT-CHAIN-HEAD-1-8TJAS6.P7` — a head read never settles: false at the timeout and at the abort
 
+## UNIT-TEST-EVENT-READ-AT-HEAD-1-C6TDYC
+
+Reading at the chain head
+
+- Setup: A started two-peer channel whose node sockets' `eth_blockNumber` requests are counted; a block mined by a normal transaction; the serving node's socket closed; reads with and without a least block; a read that must reach the next block
+- Oracle: The read's head is the serving node's pushed head and no `eth_blockNumber` is sent; with no push since the socket reconnected one is sent per read; a least block above the pushed head costs one request and one at or below it none; a read reaching the next block returns after it is mined with at most the wait's own head reads and one more
+
+- [x] `UNIT-TEST-EVENT-READ-AT-HEAD-1-C6TDYC.P1` — the serving node pushed a head: the read uses it and sends no head request
+- [x] `UNIT-TEST-EVENT-READ-AT-HEAD-1-C6TDYC.P2` — the serving node's socket ended and none pushed since: each read asks the node
+- [x] `UNIT-TEST-EVENT-READ-AT-HEAD-1-C6TDYC.P3` — a least block above the pushed head asks the node once; one at or below it asks nothing
+- [x] `UNIT-TEST-EVENT-READ-AT-HEAD-1-C6TDYC.P4` — a read that must reach the next block returns once it is mined, without a request loop
+
 ## UNIT-TEST-LOG-PAGES-1-39HC9S
 
 Paged log reads

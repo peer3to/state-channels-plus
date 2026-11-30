@@ -131,3 +131,7 @@ socket's own detection.
 - `reads logs in ascending windows and hands each window over before reading the next`: UNIT-TEST-LOG-PAGES-1-39HC9S.P1, REQ-CHAINOBS-3-N137ZP.T1.P14
 - `answers the failed window so a retry reads only from there`: UNIT-TEST-LOG-PAGES-1-39HC9S.P2, REQ-CHAINOBS-3-N137ZP.T1.P15
 - `rejects startup over a log window that is not a positive integer without opening a node`: UNIT-TEST-RUNTIME-CHAIN-URLS-1-VRHEVW.P12, REQ-CHAINOBS-1-5JTHY8.T1.P11
+- `knows the serving node's head only once its own socket pushed one`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P35
+- `forgets the serving node's head when its socket ends and until the reopened one pushes`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P36
+- `does not take a head another node pushed for the serving node's`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P37
+- `does not keep the old serving node's head after the next node serves`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P38
