@@ -133,8 +133,9 @@ Strategy 2 stays. In the 22 Nov calls, keys known together cost strategy 2 one r
 against 4 requests (19 ms) for strategy 1; on a chain of 8 slots that each name the next, strategy 1
 was 12% faster and spent 26 against 38 ms of peer CPU, because strategy 2 runs the call again. In the
 channel flows a steady-state round needed 0.96 to 1.19 requests to the node with the light client on,
-0.07 once received blocks stopped reading their commitment, and 1.11 after the mirror was removed
-(Channel flows), so how a miss is fetched changes little there. Strategy 1 is removed, with its
+0.07 once received blocks stopped reading their commitment, 1.11 after the mirror was removed, and
+3.19 with the light client stack in one pull request (Channel flows), so how a miss is fetched
+changes little there. Strategy 1 is removed, with its
 configuration and its two tests. Strategy 3, the node's own simulation, stays only where the light
 client does not answer: a read that fails falls back to it (`REQ-LC-3-W7RRHM`), and calls with gas
 fields or value go to it (`REQ-LC-2-PMY1VG`). `OQ-SPEC-LC-2-XQ3PR7` item 7 records the choice.
@@ -539,31 +540,36 @@ whose partitions hold more keys, would make each push larger and each build long
 
 ### Channel flows
 
-Measured on testing1 (8 cores of an AMD EPYC 9645, 16 GB) on 2026-11-25 to 2026-11-27, and on a
+Measured on testing1 (8 cores of an AMD EPYC 9645, 16 GB) on 2026-11-25 to 2026-11-30, and on a
 development machine where stated. Driver: `scripts/bench/lightClientFlows.ts`
 (`yarn bench:light-client:flows`). Each flow is a test of the SDK's own suite: three participants run
 a channel on a peer3 node started for that one flow, so every run is a cold start for the node and
 the peers. Requests are everything the proxy forwarded to the node, summed over the flow's peers,
-median of 3 runs with min-max. Off is the SDK with the light client off; on is SDK `69332517e` with
-watched keys, against node `6bf84b6`, the same node for both.
+median of 3 runs with min-max. The table is the SDK with the light client stack in one pull request
+and the head read from the serving node's push (`a8a1dcd6a`, 2026-11-30), off and on, against node
+`cd6e503` for both.
 
 | Flow             | Off           | On            | On against off |
 | ---------------- | ------------- | ------------- | -------------- |
-| transitions      | 60            | 95 (93-96)    | +58%           |
-| steadyState      | 114 (114-115) | 105 (102-109) | -8%            |
-| snapshot         | 78            | 113           | +45%           |
-| deposit          | 101           | 160 (156-162) | +58%           |
-| leaveAndWithdraw | 76            | 122 (119-134) | +61%           |
-| rejoin           | 99            | 134 (132-137) | +35%           |
-| dispute          | 323 (317-324) | 340 (328-341) | +5%            |
+| transitions      | 127           | 101 (98-105)  | -20%           |
+| steadyState      | 397           | 128 (117-145) | -68%           |
+| snapshot         | 104           | 128 (125-128) | +23%           |
+| deposit          | 132 (130-134) | 165 (160-166) | +25%           |
+| leaveAndWithdraw | 96            | 133 (131-135) | +39%           |
+| rejoin           | 133 (131-137) | 153 (151-155) | +15%           |
+| dispute          | 499 (493-499) | 395 (391-398) | -21%           |
 
-A cold flow costs more requests with the light client on. The flows are short: a peer lives 3 to 20 s
-in them, 2 to 10 blocks. In that time the light client pays its start-up and gains little:
+With the light client off, each received block's ingest checks go to the chain since the mirror was
+removed (`REQ-MIRROR-6-0WSB4V`), so the flows with many blocks (transitions, steadyState, dispute)
+cost fewer requests with the light client on. The flows that mostly join, deposit or leave cost 15
+to 39% more. They are short: a peer lives 3 to 20 s in them, 2 to 10 blocks. In that time the light
+client pays its start-up and gains little:
 
 - Each peer's 4 start-up reads (`P2pRuntimeHostRoot`: the protocol times, the gas limit, the replay gas
-  and the participant limit) cost 17 to 22 proof requests and 4 header requests, against 4 calls off.
-- With the light client on, reads the event-built mirror answered without a request went to the chain
-  (then `REQ-MIRROR-5`, now `REQ-MIRROR-6-0WSB4V`): in transitions, 30 such reads off against 87 to 94 answered on.
+  and the participant limit) cost 17 to 22 proof requests and 4 header requests, against 4 calls off
+  (measured on 2026-11-25).
+- A key's first read is proven by a read proof, and it is watched only when read again
+  (`REQ-LC-12-VPAAP0`), so a short flow pays a proof for most keys it reads.
 - The first push of a new channel's subscription was empty in 5 of the 6 flows measured on 2026-11-23:
   the channel has no transaction yet when the peer subscribes.
 
@@ -571,15 +577,19 @@ in them, 2 to 10 blocks. In that time the light client pays its start-up and gai
 (steadyState - transitions) / 9 is the cost of one round once the peers follow their channel. Mean of
 the 3 repeat pairs, requests per round:
 
-| SDK                                               | Node      | Where               | Cold                     | Warm                    |
-| ------------------------------------------------- | --------- | ------------------- | ------------------------ | ----------------------- |
-| light client off                                  | `6bf84b6` | testing1            | 6.04                     |                         |
-| on, before watched keys (`66daf0585`)             | `6bf84b6` | testing1            | 3.44                     |                         |
-| on, watched keys (`69332517e`)                    | `6bf84b6` | testing1            | 1.19 and 0.96            | 1.67                    |
-| on, watched keys (`69332517e`)                    | `6bf84b6` | development machine | 0.89                     | 2.33                    |
-| on, no commitment read when in time (`9482cd7d3`) | `827ca0d` | testing1            | 0.07 (0.22, -0.22, 0.22) | 0 (-0.33, 0, 0)         |
-| light client off, mirror removed (`e38c97420`)    | `827ca0d` | testing1            | 30.4 (30.7, 30.4, 30.0)  |                         |
-| on, mirror removed (`e38c97420`)                  | `827ca0d` | testing1            | 1.11 (0.89, 1.22, 1.22)  | 2.15 (3.22, 2.44, 0.78) |
+| SDK                                                | Node      | Where               | Cold                     | Warm                    |
+| -------------------------------------------------- | --------- | ------------------- | ------------------------ | ----------------------- |
+| light client off                                   | `6bf84b6` | testing1            | 6.04                     |                         |
+| on, before watched keys (`66daf0585`)              | `6bf84b6` | testing1            | 3.44                     |                         |
+| on, watched keys (`69332517e`)                     | `6bf84b6` | testing1            | 1.19 and 0.96            | 1.67                    |
+| on, watched keys (`69332517e`)                     | `6bf84b6` | development machine | 0.89                     | 2.33                    |
+| on, no commitment read when in time (`9482cd7d3`)  | `827ca0d` | testing1            | 0.07 (0.22, -0.22, 0.22) | 0 (-0.33, 0, 0)         |
+| light client off, mirror removed (`e38c97420`)     | `827ca0d` | testing1            | 30.4 (30.7, 30.4, 30.0)  |                         |
+| on, mirror removed (`e38c97420`)                   | `827ca0d` | testing1            | 1.11 (0.89, 1.22, 1.22)  | 2.15 (3.22, 2.44, 0.78) |
+| light client off, stack in one PR (`7f8cd31cb`)    | `cd6e503` | testing1            | 36.0 (35.6, 36.2, 36.2)  |                         |
+| on, stack in one PR (`7f8cd31cb`)                  | `cd6e503` | testing1            | 9.04 (9.44, 8.56, 9.11)  | 9.41 (9.89, 10.0, 8.33) |
+| light client off, head from the push (`a8a1dcd6a`) | `cd6e503` | testing1            | 30.0 (30.0, 30.0, 30.0)  |                         |
+| on, head from the push (`a8a1dcd6a`)               | `cd6e503` | testing1            | 3.19 (4.89, 2.11, 2.56)  | 3.00 (2.89, 3.11, 3.00) |
 
 Warm runs a warm-up flow on the same node before the measured one, so the node has served other
 peers and the state channel manager holds more storage. Warm cost more per round than cold (1.67
@@ -603,32 +613,54 @@ key per block toward the node's cap of 10,000 keys per subscription. Since the f
 watched only when it is read again at a later block; a first read, such as the per-height commitment
 slot, is proven by a plain read proof (`state_getReadProof`), and keys read once are remembered for
 the last 64 blocks (`REQ-LC-12-VPAAP0`). Per-height slots then add no watched key and no watch call.
-The watch counts and the cost of a round above were measured before this change, and no figure here is
-measured with it. The change replaces one watch call per block with one read proof per block, so the
-request counts should not move; only the split between watch calls and read proofs does. These rows
-are re-run once the light client stack is merged into one pull request.
+
+On 2026-11-30 the flows ran again with the light client stack in one pull request (`7f8cd31cb`, node
+`cd6e503`). A round cost 36.0 requests off and 9.04 on, more than the 30.4 and 1.11 before, for two
+reasons:
+
+- **A head read per received block.** The commitment read and the chain's timestamp check of each
+  received block read at one block (`90fd5ad1a`), and that block came from `eth_blockNumber`: 6
+  requests per round, off and on (2 received blocks for each of the 3 peers).
+- **Read proofs instead of watch calls.** The per-height commitment slot is now proven on its first
+  read: 1.52 read proofs per round, where 2026-11-27 made 1.0 watch call. Keys read a second time are
+  watched once: steadyState made 21 to 24 watch calls against 8 or 9 in transitions. These are
+  manager routes and config slots, the peer's own account and the zero-address account, each watched
+  for the first time. They are a one-time cost spread over the 9 rounds, not a cost of every round.
+
+Since `a8a1dcd6a` that block is the head the serving node pushed on its own socket
+(`REQ-MIRROR-6-0WSB4V`), and a peer asks the node only when it holds no head from it. A steadyState run
+then made 3 or 4 `eth_blockNumber` calls instead of 75, and a round cost 30.0 off, 3.19 cold and 3.00
+warm on. Of the 3.19, 1.78 are read proofs and 1.33 the one-time watch calls. The off round is the
+30 chain calls of the three ingest checks.
 
 **Correctness.** Every flow ran once more in compare mode, where each read the light client answered
 was also asked of the node at the same block: 900 of 900 matched on 2026-11-25, 907 of 907 on
-2026-11-26, 895 of 895 warm, 1,576 of 1,576 on 2026-11-27 (778 cold, 798 warm), and 2,288 of 2,288 after the mirror removal the
-same day (1,156 cold, 1,132 warm). No read failed,
-no push was refused and no subscription restarted in any run.
+2026-11-26, 895 of 895 warm, 1,576 of 1,576 on 2026-11-27 (778 cold, 798 warm), 2,288 of 2,288 after the mirror removal the
+same day (1,156 cold, 1,132 warm), 2,295 of 2,295 with the stack in one pull request (1,140 cold, 1,155
+warm) and 2,236 of 2,236 with the head from the push (1,119 cold, 1,117 warm), on 2026-11-30. No read
+failed, no push was refused and no subscription restarted in any run. With the head from the push,
+the light client left 8 reads to the node over the 77 runs (2 before it), and the node answered them.
 
 **The card's 99%.** Fewer RPC calls by 99% is not reachable in these flows, whatever the light client
 does. 13 to 23% of a flow's requests with the light client off must reach a node (measured on
 2026-11-23): sending a transaction, its gas estimate and receipt, the nonce at the pending block, and
 the subscriptions.
-Over a whole cold flow the light client costs more requests, not fewer (table above). In steady state
-it removes 98.8% of a round's requests cold and all of them warm on testing1 (0.07 and 0 left of 6.04
-off), which is
-the card's case of repeated calls once the state is held. 0.07 is the mean of pair differences of -2
-to +2 requests over 9 rounds, so the measurement cannot tell 98.8% from 99% or 100% there. Since the
-mirror removal a round costs 1.11 cold and 2.15 warm of 30.4 off: 96.3% and 92.9% fewer requests.
+Over a whole cold flow the light client cost more requests before the mirror removal, and still costs
+15 to 39% more in the short flows (table above). Steady state is the card's case of repeated calls
+once the state is held. On 2026-11-26 the light client removed 98.8% of a round's requests cold and
+all of them warm on testing1 (0.07 and 0 left of 6.04 off). 0.07 is the mean of pair differences of
+-2 to +2 requests over 9 rounds, so the measurement cannot tell 98.8% from 99% or 100% there. After
+the mirror removal a round cost 1.11 cold and 2.15 warm of 30.4 off: 96.3% and 92.9% fewer requests.
+With the stack in one pull request and the head from the push it costs 3.19 cold and 3.00 warm of
+30.0 off: 89.4% and 90.0% fewer. About 1.3 of those 3 requests are watch calls made once per key and
+spread over the flow's 9 rounds; the read proofs of each new height are 1.5 to 1.8 per round, which
+alone would be 94 to 95% fewer. No flow longer than 9 rounds was measured, so that figure is not a
+measurement.
 
 ### Capacity with the flows' workload
 
-The 22 Nov ramps above wrote one key per partition and watched nothing. On 2026-11-25 to 2026-11-27
-the ramps ran again with a workload taken from the channel flows on the farm:
+The 22 Nov ramps above wrote one key per partition and watched nothing. On 2026-11-25 to 2026-11-27,
+and again on 2026-11-30, the ramps ran with a workload taken from the channel flows on the farm:
 
 | Item                  | Flows (steadyState and transitions, per peer)  | Workload                                   |
 | --------------------- | ---------------------------------------------- | ------------------------------------------ |
@@ -638,37 +670,46 @@ the ramps ran again with a workload taken from the channel flows on the farm:
 | Watched keys at start | 47 to 55                                       | 50, watched after the first message        |
 | Peers per channel     | 3                                              | shared ramps 3, distinct ramps 1           |
 
-Node: peer3-parachain `6bf84b6` (2026-11-25 ramps) and `827ca0d` (2026-11-26 and 2026-11-27), dev mode, one block
+Node: peer3-parachain `6bf84b6` (2026-11-25 ramps), `827ca0d` (2026-11-26 and 2026-11-27) and
+`cd6e503` (2026-11-30), dev mode, one block
 every 2 s, on testing1 behind a firewall that admits the peer hosts only. Driver on testing1, peers on
 testing2 to testing5. Each step ran 60 s after a 10 s warm-up, and a ramp stopped at its first step
 that was not sustained, twice per model. A step is sustained when every push arrived and no watch
 failed. The table gives the largest step sustained in both rounds, the largest whose end-to-end p95
 stayed within 2 s, and the first step missed.
 
-| Watched set per subscriber                        | Partitions | Sustained     | p95 within 2 s | First miss              |
-| ------------------------------------------------- | ---------- | ------------- | -------------- | ----------------------- |
-| 50 keys, watched again every 65 blocks            | distinct   | 1,000         | 600            | 1,200                   |
-| 50 keys, watched again every 65 blocks            | shared     | 1,800         | 1,200          | 2,400 (peer hosts busy) |
-| 50 keys                                           | distinct   | 1,100         | 600            | 1,200                   |
-| 50 keys                                           | shared     | 1,200 or more | 600            | 1,800 (peer hosts busy) |
-| 1,024 keys                                        | distinct   | 150           | 100            | 200                     |
-| 1,024 keys                                        | shared     | 100           | 100            | 150                     |
-| 50 keys + 96 watched ahead, moved every 16 blocks | distinct   | 400           | 400            | 500 and 600, once each  |
-| 50 keys + 96 watched ahead, moved every 16 blocks | shared     | 450           | 450            | 600                     |
+| Watched set per subscriber                        | Partitions | Sustained | p95 within 2 s | First miss              |
+| ------------------------------------------------- | ---------- | --------- | -------------- | ----------------------- |
+| 50 keys, and one read proof per block             | distinct   | 1,400     | 1,400          | 1,600 and 1,800         |
+| 50 keys, and one read proof per block             | shared     | 1,200     | 1,200          | 1,800 (peer hosts busy) |
+| 50 keys, watched again every 65 blocks            | distinct   | 1,000     | 600            | 1,200                   |
+| 50 keys, watched again every 65 blocks            | shared     | 1,800     | 1,200          | 2,400 (peer hosts busy) |
+| 1,024 keys                                        | distinct   | 150       | 100            | 200                     |
+| 1,024 keys                                        | shared     | 100       | 100            | 150                     |
+| 50 keys + 96 watched ahead, moved every 16 blocks | distinct   | 400       | 400            | 500 and 600, once each  |
+| 50 keys + 96 watched ahead, moved every 16 blocks | shared     | 450       | 450            | 600                     |
 
-On distinct partitions this is about 18 times lower than the 22 Nov ramp (20,000), because a push now
-carries a partition of 110 keys with 3 of them written, and the node builds and sends each subscriber's push one after another
-on a single thread. At 1,100 distinct subscribers building the pushes took 1.77 s of the 2 s block
+**The first two rows are the current model** (2026-11-30: SDK `7f8cd31cb`, the light client stack
+merged into one pull request; node `cd6e503`, PR #3's head with PR #8's incremental push). Each
+subscriber watches its 50 config keys once and keeps them (the node no longer expires watched keys),
+and sends one `state_getReadProof` per block, as a peer proves the per-height commitment slot on its
+first read (`REQ-LC-12-VPAAP0`). Both rounds agreed within one step: distinct partitions sustained
+1,400 and 1,600 and first missed at 1,600 and 1,800; shared partitions sustained 1,200 and first
+missed at 1,800. The peer hosts were the limit: their threads were 82 to 95% busy at 1,400 to 1,600
+distinct subscribers and fully busy at every missed step, while building the pushes took a median
+95 to 116 ms of the 2 s block. No read proof, watch or push failed in any step. A read proof took a
+median 61 to 78 ms at 200 subscribers and 414 to 487 ms at 1,400 to 1,600 (p95 1.13 to 1.36 s).
+Against PR #8's ramps without read proofs (below), the read proof costs about one step of 200 on
+distinct partitions and nothing measurable on shared ones.
+
+On the node of 2026-11-25 (`6bf84b6`), distinct partitions sustained 1,100 with 50 watched keys, about
+18 times lower than the 22 Nov ramp (20,000), because a push then carried a partition of 110 keys
+with 3 of them written, and the node built and sent each subscriber's push one after another on a
+single thread. At 1,100 distinct subscribers building the pushes took 1.77 s of the 2 s block
 (p95 1.97 s); with 1,024 watched keys each subscriber's push re-proved all of them, about 12 ms per
 subscriber and a 92 KB watch push.
 
-Re-run pending: every row above was measured before a key was watched only when read again at a
-later block. The rows with 50 keys that never expire (2026-11-25) hold the watched set a peer keeps
-with that rule; each peer now also sends one read proof per block in place of a watch call, which the
-ramps did not model. A watch answer carries the same proof, so the node's work per block should not
-grow. The capacity rows are re-run once the light client stack is merged into one pull request.
-
-Which row applies: the third and fourth rows (2026-11-25) watched 50 keys that never expired. Before 2026-11-26 every received block made one commitment read, a key never
+Before 2026-11-26 every received block made one commitment read, a key never
 written, and each such key stayed watched, so a long-running peer filled the 1,024 keys that node allowed per subscription (fifth
 and sixth rows). Watching the commitments of the next 32 heights ahead kept them bounded (last two
 rows) but cost about 60% of the node's capacity, and was removed when the read itself was removed:
@@ -677,20 +718,22 @@ expired 64 blocks after the last watch that named them (`--light-client-watched-
 On 2026-11-28 that expiry was reverted for PR #8's model (`bebaa76`): a watched key stays watched until
 its subscription ends, up to 10,000 keys per subscription, and the SDK no longer handles expiry.
 
-The first two rows are the expiry model of 2026-11-27 (SDK `9482cd7d3`, driver `b5f627215`, node `827ca0d`): each
+The third and fourth rows are the expiry model of 2026-11-27 (SDK `9482cd7d3`, driver `b5f627215`, node `827ca0d`): each
 subscriber watches its 50 keys again once the node released them, every 65 blocks. Both rounds of
 each model gave the same limits, with no failed watch. On distinct partitions the node is the limit:
 building the pushes took a median 1.45 to 1.53 s of the 2 s block at 1,000 subscribers and 2.02 to
 3.32 s at 1,200, while the peer threads were at most 66% busy. On shared partitions the peer hosts
 are the limit: their threads were 98 to 99% busy at 1,800 and fully busy at 2,400, while building
 took 1.33 to 1.36 s at 2,400. The steps were 200 apart (distinct) and 600 apart (shared), so 1,000
-against the 1,100 of the third row is within one step. In the first distinct round each step first
+against the 1,100 of 2026-11-25 is within one step. In the first distinct round each step first
 set up 200 new channels, about 50 blocks, and every watch-again fell in that setup, outside the
 measured window; the second round reused the channels and counted 200 to 400 watches per step, at
 the same limits.
 
-For 10,000 players in channels of 3 (the shared rows), one node per 1,800 or more subscribers gives at
-most 6 nodes at the capacity limit, or 9 nodes with the p95 within 2 s (1,200 per node).
+For 10,000 players in channels of 3 (the shared rows), the current model's 1,200 subscribers per node
+gives at most 9 nodes, with the p95 within 2 s. That figure is the four peer hosts' limit, not the
+node's: building the pushes took a median 64 to 67 ms at 1,800 shared subscribers, so the node needs more
+peer hosts than testing2 to testing5 to find its own.
 
 **PR #8's node.** On 2026-11-27 the same ramps ran against PR #8 (`ace9bb2`, the light client code PR #3 has carried since 2026-11-28, with main merged in at `cd6e503`),
 which pushes each block's changes instead of proving every held key again. Building the pushes took
@@ -703,7 +746,7 @@ numbers and needs more peer hosts than testing2 to testing5 to measure. No push 
 watch failed in a sustained step.
 
 Measured with the farm drained of tests; results, logs and scripts are kept outside the repository
-with the bench notes of 2026-11-25 to 2026-11-27.
+with the bench notes of 2026-11-25 to 2026-11-27 and 2026-11-30.
 
 ### Where the data is
 
@@ -717,8 +760,8 @@ names are UTC timestamps.
 | Calls: requests, node CPU, latency, peer work | the 25 runs `current-nolc-1` to `cold-5` in `2026-11-22/farm/paths/` (`paths-series.log` maps each to its directory)                                                           |
 | Pushes and reconnects                         | the 60-round run above, and `...T15-10-05-542Z` (4 channels per transaction)                                                                                                   |
 | Capacity, shared and distinct partitions      | `2026-11-22/driver-runs/light-client-capacity-2026-11-22T17-04-36-271Z`, `...T18-20-11-609Z`, `...T19-06-29-628Z`, `...T19-14-43-360Z`; node samples in `2026-11-22/farm/cap/` |
-| Channel flows and steady state                | `2026-11-25/w4/{before,after,compared}`, `2026-11-25/w6/{farm-onwarm,local-onwarm}`, `2026-11-26/w7/flows`, `2026-11-27/c-farm`                                                |
-| Capacity with the flows' workload             | `2026-11-26/w5/results-w5-*`, `2026-11-27/cap`, and PR #8's node in `2026-11-27/pr8`                                                                                           |
+| Channel flows and steady state                | `2026-11-25/w4/{before,after,compared}`, `2026-11-25/w6/{farm-onwarm,local-onwarm}`, `2026-11-26/w7/flows`, `2026-11-27/c-farm`, `2026-11-30/{flows,flows-head}`               |
+| Capacity with the flows' workload             | `2026-11-26/w5/results-w5-*`, `2026-11-27/cap`, PR #8's node in `2026-11-27/pr8`, and the current model in `2026-11-30/cap`                                                    |
 | Farm validation, Network check                | `2026-11-28/`                                                                                                                                                                  |
 
 Each directory holds the driver's `results.json`; the breakdown tools write `breakdown.json` and
