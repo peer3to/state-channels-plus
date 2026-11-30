@@ -577,19 +577,29 @@ client pays its start-up and gains little:
 (steadyState - transitions) / 9 is the cost of one round once the peers follow their channel. Mean of
 the 3 repeat pairs, requests per round:
 
-| SDK                                                | Node      | Where               | Cold                     | Warm                    |
-| -------------------------------------------------- | --------- | ------------------- | ------------------------ | ----------------------- |
-| light client off                                   | `6bf84b6` | testing1            | 6.04                     |                         |
-| on, before watched keys (`66daf0585`)              | `6bf84b6` | testing1            | 3.44                     |                         |
-| on, watched keys (`69332517e`)                     | `6bf84b6` | testing1            | 1.19 and 0.96            | 1.67                    |
-| on, watched keys (`69332517e`)                     | `6bf84b6` | development machine | 0.89                     | 2.33                    |
-| on, no commitment read when in time (`9482cd7d3`)  | `827ca0d` | testing1            | 0.07 (0.22, -0.22, 0.22) | 0 (-0.33, 0, 0)         |
-| light client off, mirror removed (`e38c97420`)     | `827ca0d` | testing1            | 30.4 (30.7, 30.4, 30.0)  |                         |
-| on, mirror removed (`e38c97420`)                   | `827ca0d` | testing1            | 1.11 (0.89, 1.22, 1.22)  | 2.15 (3.22, 2.44, 0.78) |
-| light client off, stack in one PR (`7f8cd31cb`)    | `cd6e503` | testing1            | 36.0 (35.6, 36.2, 36.2)  |                         |
-| on, stack in one PR (`7f8cd31cb`)                  | `cd6e503` | testing1            | 9.04 (9.44, 8.56, 9.11)  | 9.41 (9.89, 10.0, 8.33) |
-| light client off, head from the push (`a8a1dcd6a`) | `cd6e503` | testing1            | 30.0 (30.0, 30.0, 30.0)  |                         |
-| on, head from the push (`a8a1dcd6a`)               | `cd6e503` | testing1            | 3.19 (4.89, 2.11, 2.56)  | 3.00 (2.89, 3.11, 3.00) |
+| SDK                                                | Node      | Where               | Cold                        | Warm                    |
+| -------------------------------------------------- | --------- | ------------------- | --------------------------- | ----------------------- |
+| light client off                                   | `6bf84b6` | testing1            | 6.04                        |                         |
+| on, before watched keys (`66daf0585`)              | `6bf84b6` | testing1            | 3.44                        |                         |
+| on, watched keys (`69332517e`)                     | `6bf84b6` | testing1            | 1.19 and 0.96               | 1.67                    |
+| on, watched keys (`69332517e`)                     | `6bf84b6` | development machine | 0.89                        | 2.33                    |
+| on, no commitment read when in time (`9482cd7d3`)  | `827ca0d` | testing1            | 0.07 (0.22, -0.22, 0.22)    | 0 (-0.33, 0, 0)         |
+| light client off, mirror removed (`e38c97420`)     | `827ca0d` | testing1            | 30.4 (30.7, 30.4, 30.0)     |                         |
+| on, mirror removed (`e38c97420`)                   | `827ca0d` | testing1            | 1.11 (0.89, 1.22, 1.22)     | 2.15 (3.22, 2.44, 0.78) |
+| light client off, stack in one PR (`7f8cd31cb`)    | `cd6e503` | testing1            | 36.0 (35.6, 36.2, 36.2)     |                         |
+| on, stack in one PR (`7f8cd31cb`)                  | `cd6e503` | testing1            | 9.04 (9.44, 8.56, 9.11)     | 9.41 (9.89, 10.0, 8.33) |
+| light client off, head from the push (`a8a1dcd6a`) | `cd6e503` | testing1            | 30.0 (30.0, 30.0, 30.0)     |                         |
+| on, head from the push (`a8a1dcd6a`)               | `cd6e503` | testing1            | 3.19 (4.89, 2.11, 2.56)     | 3.00 (2.89, 3.11, 3.00) |
+| light client off, rounds 13 to 42 (`9bff3759e`)    | `cd6e503` | testing1            | 30.34 (30.17, 30.23, 30.63) |                         |
+| on, rounds 13 to 42 (`9bff3759e`)                  | `cd6e503` | testing1            | 1.69 (1.73, 1.63, 1.70)     | 1.56 (1.97, 1.30, 1.40) |
+
+The last two rows compare `longSteadyState`, the 12-round flow with 30 more rounds (42 in all),
+with `steadyState`: (longSteadyState - steadyState) / 30. Both flows pay the watch calls a peer
+makes once per key, so the difference is a round of a peer that has followed its channel for 12
+rounds already. Those 30 rounds made no watch call. A round with the light client on was 1.60 read
+proofs and 0.10 `eth_blockNumber` cold (1.38 and 0.11 warm, with 0.08 calls left to the node); off it
+was 30.24 chain calls. All 18 runs passed, with no failed read, refused push or restarted
+subscription; the light client left 11 reads to the node in 4 of the 6 42-round runs with it on.
 
 Warm runs a warm-up flow on the same node before the measured one, so the node has served other
 peers and the state channel manager holds more storage. Warm cost more per round than cold (1.67
@@ -653,9 +663,9 @@ all of them warm on testing1 (0.07 and 0 left of 6.04 off). 0.07 is the mean of 
 the mirror removal a round cost 1.11 cold and 2.15 warm of 30.4 off: 96.3% and 92.9% fewer requests.
 With the stack in one pull request and the head from the push it costs 3.19 cold and 3.00 warm of
 30.0 off: 89.4% and 90.0% fewer. About 1.3 of those 3 requests are watch calls made once per key and
-spread over the flow's 9 rounds; the read proofs of each new height are 1.5 to 1.8 per round, which
-alone would be 94 to 95% fewer. No flow longer than 9 rounds was measured, so that figure is not a
-measurement.
+spread over the flow's 9 rounds. Measured over rounds 13 to 42, after those watch calls, a round
+costs 1.69 cold and 1.56 warm of 30.34 off: 94.4% and 94.9% fewer requests. What is left is the read
+proof of the commitment slot each new channel height brings (`REQ-LC-12-VPAAP0`).
 
 ### Capacity with the flows' workload
 
@@ -760,7 +770,7 @@ names are UTC timestamps.
 | Calls: requests, node CPU, latency, peer work | the 25 runs `current-nolc-1` to `cold-5` in `2026-11-22/farm/paths/` (`paths-series.log` maps each to its directory)                                                           |
 | Pushes and reconnects                         | the 60-round run above, and `...T15-10-05-542Z` (4 channels per transaction)                                                                                                   |
 | Capacity, shared and distinct partitions      | `2026-11-22/driver-runs/light-client-capacity-2026-11-22T17-04-36-271Z`, `...T18-20-11-609Z`, `...T19-06-29-628Z`, `...T19-14-43-360Z`; node samples in `2026-11-22/farm/cap/` |
-| Channel flows and steady state                | `2026-11-25/w4/{before,after,compared}`, `2026-11-25/w6/{farm-onwarm,local-onwarm}`, `2026-11-26/w7/flows`, `2026-11-27/c-farm`, `2026-11-30/{flows,flows-head}`               |
+| Channel flows and steady state                | `2026-11-25/w4/{before,after,compared}`, `2026-11-25/w6/{farm-onwarm,local-onwarm}`, `2026-11-26/w7/flows`, `2026-11-27/c-farm`, `2026-11-30/{flows,flows-head,flows-long}`    |
 | Capacity with the flows' workload             | `2026-11-26/w5/results-w5-*`, `2026-11-27/cap`, PR #8's node in `2026-11-27/pr8`, and the current model in `2026-11-30/cap`                                                    |
 | Farm validation, Network check                | `2026-11-28/`                                                                                                                                                                  |
 
