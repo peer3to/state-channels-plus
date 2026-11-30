@@ -629,6 +629,23 @@ describe("Unit: SpectateService", function () {
             );
         });
 
+        it("responder's own provider lags the logs another node streamed into its storage → the payload names the streamed block, the lagging requester waits for it and accepts; responder kept", async function () {
+            const r = await applySyncFromChainAheadResponder(
+                TestSession.getHarness(),
+                { release: "duringWait", responderHeadLags: true }
+            );
+            // the payload names the streamed block, beyond the responder's head
+            expect(r.payloadChainBlock).to.equal(r.streamedBlock);
+            expect(r.payloadChainBlock).to.be.greaterThan(
+                r.responderPinnedBlock!
+            );
+            expect(r.rejections).to.deep.equal([]);
+            expect(r.accepted).to.equal(true);
+            expect(r.responderBlacklisted).to.equal(false);
+            expect(r.connected).to.equal(true);
+            expect(r.requesterSnapshotHash).to.equal(r.chainSnapshotHash);
+        });
+
         it("requester's sync service stops while it waits for its chain head → not synced at once with no verdict, before the agreement window ends", async function () {
             const r = await applySyncFromChainAheadResponder(
                 TestSession.getHarness(),
