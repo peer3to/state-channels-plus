@@ -27,6 +27,11 @@
  * more subscribers than channels share partitions; BENCH_BUSY_FRACTION (0.5):
  * channels written each block, the rest idle; BENCH_FALLBACK_FRACTION (0.1):
  * peers that also prove one key outside their partition each block;
+ * BENCH_VERIFY_FRACTION (1): peers that verify and apply their pushes; the
+ * others only receive them (capacityPeers.ts), so the peer hosts hold more
+ * peers for the same node work. Verify, accept and end-to-end times come from
+ * the verifying peers; arrival (execution to receipt) and the other stages
+ * from all;
  * BENCH_WORKERS (half the CPUs): peer threads, per host with BENCH_PEER_HOSTS.
  *
  * A workload calibrated from the channel flows (scripts/bench/lightClientFlows.ts):
@@ -95,6 +100,7 @@ const WARMUP_SECONDS = Number(process.env.BENCH_WARMUP_SECONDS ?? 10);
 const CHANNELS = Number(process.env.BENCH_CHANNELS ?? 20);
 const BUSY_FRACTION = Number(process.env.BENCH_BUSY_FRACTION ?? 0.5);
 const FALLBACK_FRACTION = Number(process.env.BENCH_FALLBACK_FRACTION ?? 0.1);
+const VERIFY_FRACTION = Number(process.env.BENCH_VERIFY_FRACTION ?? 1);
 const WORKERS = Number(
     process.env.BENCH_WORKERS ?? Math.max(1, Math.floor(os.cpus().length / 2))
 );
@@ -207,6 +213,8 @@ function stepResult(
                 push.number > firstBlock &&
                 push.number <= lastBlock
         );
+    // a receive-only peer's verifiedAt is when it read the header, so its lag
+    // is its arrival; lag growth and the slowest peer take every peer's
     const endToEnd = (push: PushSample) =>
         push.executedAt === null ? null : push.verifiedAt - push.executedAt;
     const byTime = [...pushes].sort((a, b) => a.receivedAt - b.receivedAt);
@@ -216,6 +224,7 @@ function stepResult(
             const lag = endToEnd(push);
             return lag === null ? [] : [lag];
         });
+    const verifiedOnly = (part: PushSample[]) => part.filter((p) => p.verified);
     const stages = (part: PushSample[]) => ({
         build: spread(
             part.flatMap((p) =>
@@ -224,9 +233,16 @@ function stepResult(
         ),
         dispatch: spread(part.map((p) => p.sentAt - p.builtAt)),
         transit: spread(part.map((p) => p.receivedAt - p.sentAt)),
-        verify: spread(part.map((p) => p.verifiedAt - p.receivedAt)),
-        accept: spread(part.map((p) => p.acceptMs)),
-        endToEnd: spread(lags(part))
+        arrival: spread(
+            part.flatMap((p) =>
+                p.executedAt === null ? [] : [p.receivedAt - p.executedAt]
+            )
+        ),
+        verify: spread(
+            verifiedOnly(part).map((p) => p.verifiedAt - p.receivedAt)
+        ),
+        accept: spread(verifiedOnly(part).map((p) => p.acceptMs)),
+        endToEnd: spread(lags(verifiedOnly(part)))
     });
     // peer id -> its pushes of the step
     const byPeer = new Map<number, PushSample[]>();
@@ -244,7 +260,7 @@ function stepResult(
         pushes: part.length,
         bytesPerPush: spread(part.map((p) => p.bytes)),
         newProofNodesPerPush: spread(part.map((p) => p.newNodes)),
-        acceptMs: spread(part.map((p) => p.acceptMs))
+        acceptMs: spread(verifiedOnly(part).map((p) => p.acceptMs))
     });
     const firstThirdLag = percentile(lags(byTime.slice(0, third)), 0.5);
     const lastThirdLag = percentile(lags(byTime.slice(-third)), 0.5);
@@ -571,6 +587,8 @@ async function main(): Promise<void> {
         }
         const fallbackEvery =
             FALLBACK_FRACTION > 0 ? Math.round(1 / FALLBACK_FRACTION) : 0;
+        const verifyEvery =
+            VERIFY_FRACTION > 0 ? Math.round(1 / VERIFY_FRACTION) : 0;
         const steps = [];
         /** The peer threads' heap at the previous step. */
         let previousHeap: { peers: number; bytes: number } | undefined;
@@ -593,6 +611,9 @@ async function main(): Promise<void> {
                     channel: channelId(channelOf(opened)),
                     ...(fallbackEvery > 0 &&
                         opened % fallbackEvery === 0 && { fallbackKey }),
+                    ...((verifyEvery === 0 || opened % verifyEvery !== 0) && {
+                        receiveOnly: true
+                    }),
                     ...(WATCHED_KEYS > 0 && {
                         watch: {
                             configBase: CONFIG_SLOTS,
@@ -739,6 +760,7 @@ async function main(): Promise<void> {
                             CHANNELS,
                             BUSY_FRACTION,
                             FALLBACK_FRACTION,
+                            VERIFY_FRACTION,
                             PARTITION_KEYS,
                             WRITES_PER_BLOCK,
                             PEERS_PER_CHANNEL,

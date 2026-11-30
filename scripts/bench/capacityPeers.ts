@@ -17,7 +17,10 @@
  * watches it again in one call, as a participant watches the commitments of
  * the coming heights. With `configEvery`, in either mode, it also watches the
  * config slots again every that many blocks, as a participant's read does
- * once the node released them.
+ * once the node released them. A peer with `receiveOnly` takes its pushes
+ * without verifying or applying them: it reads the header for the block's
+ * number and hash and records the push, so that a peer host can hold more
+ * peers while the node's work stays the same.
  *
  * Messages from the main thread: `{ type: "add", peers }` opens peers,
  * `{ type: "take" }` answers with what was recorded since the last take and
@@ -34,6 +37,7 @@ import {
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/lightClientWire";
 import { PEER3_CHAIN_CONSTANTS } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/FrontierChainConstants";
 import FrontierPushedPartition from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/FrontierPushedPartition";
+import SubstrateHeader from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/SubstrateHeader";
 import { contractStorageKey } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/frontierStateKeys";
 import { JsonRpcSocket } from "@test/fixtures/lightClient/node/JsonRpcSocket";
 import { getAddress, toBeHex } from "ethers";
@@ -67,6 +71,8 @@ export type PeerSpec = {
         /** Blocks of its channel between two watches of the config slots. */
         configEvery?: number;
     };
+    /** Take pushes without verifying or applying them (see the file comment). */
+    receiveOnly?: true;
 };
 
 /** One accepted push at one peer; times are Unix milliseconds. */
@@ -90,6 +96,8 @@ export type PushSample = {
     newNodes: number;
     /** Milliseconds the peer's thread spent verifying and applying the push, synchronously. */
     acceptMs: number;
+    /** Whether the peer verified and applied the push; a receive-only peer did not, and its `verifiedAt` is when it read the header. */
+    verified: boolean;
 };
 
 export type PeerReport = {
@@ -230,8 +238,41 @@ function pushSample(
             peer.storagePrefix
         ),
         newNodes: accepted.newNodes,
-        acceptMs
+        acceptMs,
+        verified: !peer.spec.receiveOnly
     };
+}
+
+/**
+ * A push as a receive-only peer takes it: the block's number and hash from
+ * its header, nothing verified, nothing held.
+ */
+function received(result: unknown): AcceptedBlock {
+    // the raw push message is untyped; a receive-only peer trusts its shape
+    const message = result as LightClientStorageBlock;
+    const header = new SubstrateHeader(message.header);
+    return {
+        block: {
+            number: header.number,
+            hash: header.hash,
+            ethereumBlockHash: header.ethereumBlockHash(),
+            stateRoot: header.stateRoot
+        },
+        sync: message.sync,
+        values: message.values.length,
+        newNodes: message.proofNodes.length,
+        heldNodes: 0,
+        stages: message.stages
+    };
+}
+
+/** The push verified and applied to `partition`, or only received by a receive-only peer. */
+function take(
+    peer: Peer,
+    partition: FrontierPushedPartition,
+    result: unknown
+): AcceptedBlock | undefined {
+    return peer.spec.receiveOnly ? received(result) : partition.accept(result);
 }
 
 function onPush(peer: Peer, params: unknown, frameBytes: number): void {
@@ -243,7 +284,7 @@ function onPush(peer: Peer, params: unknown, frameBytes: number): void {
     }
     try {
         const acceptStarted = performance.now();
-        const accepted = peer.partition.accept(result);
+        const accepted = take(peer, peer.partition, result);
         const acceptMs = performance.now() - acceptStarted;
         const verifiedAt = Date.now();
         if (!accepted) return;
@@ -372,7 +413,7 @@ function onWatchPush(peer: Peer, params: unknown, frameBytes: number): void {
     }
     try {
         const acceptStarted = performance.now();
-        const accepted = watch.partition.accept(result);
+        const accepted = take(peer, watch.partition, result);
         const acceptMs = performance.now() - acceptStarted;
         const verifiedAt = Date.now();
         if (!accepted) return;
