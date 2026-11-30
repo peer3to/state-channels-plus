@@ -36,6 +36,7 @@ import type {
     ReductionAttemptResume,
     DetachedCallOutcome,
     BlockWorkHoldPoint,
+    PendingSetPinAtEvent,
     StubService,
     SignatureBlockMatch,
     SnapshotPostHoldPoint,
@@ -4165,6 +4166,20 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
 
     public restorePendingReadRecheckRecording(): boolean {
         this.service.restorePendingReadRecheckRecording();
+        return true;
+    }
+
+    public stubRecordPendingSetPinAtEvents(): boolean {
+        this.service.stubRecordPendingSetPinAtEvents();
+        return true;
+    }
+
+    public getPendingSetPinAtEvents(): PendingSetPinAtEvent[] {
+        return this.service.getPendingSetPinAtEvents();
+    }
+
+    public restorePendingSetPinRecording(): boolean {
+        this.service.restorePendingSetPinRecording();
         return true;
     }
 

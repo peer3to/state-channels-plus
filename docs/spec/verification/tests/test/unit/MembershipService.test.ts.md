@@ -52,6 +52,8 @@ pending set lists is not pending on chain but is on chain. The joiner that never
 inbound event is on chain from the chain's pending set alone. A joiner whose pinned pending-set read rejects
 is not observed: the lookup answers undefined with a warning and its join check does not reject. When that check runs past the join's authorization deadline with the signer still pending on chain, it arms a recheck and the next check observes the join.
 
+Five cases check where the pending-set pin moves, through a stub-service recorder of the pin when each inbound or snapshot bus event runs, which is where the join check reads it. A joiner whose JOIN log was dropped recovers it through the chain membership sync: the pin ends at the read block and the first replayed inbound event ran at that pin with the joiner pending. A joiner that already handled its JOIN replays the inbound run through the sync after a later block was mined, and the replayed event runs at the read block. A sync whose inbound run cannot be recovered returns false and leaves the pin where it was. A live inbound event and a live snapshot update each run at the pin of their own log's block.
+
 One pushed-snapshot case loses one inbound log on a peer, so a new participant's JOIN lands above
 the hole. After a cache reset, `publishOnChainSnapshot` with the chain snapshot makes that
 participant eligible from the one linked block, while the range down to the snapshot stays
@@ -77,6 +79,11 @@ dispute it constructs declares no self-removal.
 - `reset removes both cached sets until a verified chain refresh`: REQ-GOSSIP-4-J5Z4DF.T1.P24, UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P25
 - `a refresh read before a live snapshot update does not overwrite that newer snapshot in membership`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P16, REQ-GOSSIP-4-J5Z4DF.T1.P43, UNIT-TEST-EVENT-HANDLER-1-RZ2C7W.P21
 - `a pending joiner's refresh makes its pinned multicall chain call and one pending-set chain read`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P17, UNIT-TEST-EVENT-HANDLER-1-RZ2C7W.P19, REQ-GOSSIP-4-J5Z4DF.T1.P44
+- `a joiner whose JOIN log was dropped recovers it through the chain membership sync, which pins the pending set at the read block before the handlers run`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P29, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P10
+- `a chain membership sync that replays inbound blocks the joiner holds pins the pending set at the read block before their events run`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P29, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P10
+- `a chain membership sync whose inbound run is unavailable leaves the pending-set pin where it was`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P30
+- `a joiner that handles its JOIN's inbound event has the pin at that event's block when the event runs`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P26, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P10
+- `a joiner that handles a snapshot update has the pin at that update's block when the event runs`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P26, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P10
 - `a pending joiner that handled its JOIN's inbound event reads the pending set from the chain when it applies a snapshot`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P72, UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P80, REQ-SDK-ARCH-1-7H14H6.T1.P9, REQ-MIRROR-6-0WSB4V.T1.P18
 - `a pending joiner that has not handled its JOIN's inbound event reads the pending set from the chain once`: UNIT-TEST-EVENT-HANDLER-1-RZ2C7W.P20, UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P73, REQ-SDK-ARCH-1-7H14H6.T1.P10
 - `a pending JOIN the chain lists but the joiner has not handled is not observed and starts no force-join counters`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P70, REQ-SDK-ARCH-1-7H14H6.T1.P7, INV-TJOIN-2-H7JSQM.T2.P12, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P12

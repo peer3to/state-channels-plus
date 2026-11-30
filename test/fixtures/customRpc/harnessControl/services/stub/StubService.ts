@@ -244,6 +244,20 @@ export type RecordedMembershipReplay = {
     blockTag: BlockTag | null;
 };
 
+/**
+ * The pending-set pin when a handler's bus event ran, where the join check
+ * that event triggers reads it: the event, the block of its log (null for an
+ * inbound block, which carries none), the pin (null before any pending-set
+ * event was handled) and the pinned lookup's answer (null while unanswered or
+ * when the read failed).
+ */
+export type PendingSetPinAtEvent = {
+    event: "onInboundMessagesProcessed" | "onStateSnapshotUpdated";
+    eventBlock: number | null;
+    pinBlock: number | null;
+    isPending: boolean | null;
+};
+
 export type HeldLobbyReplyKind = "pick" | "commit";
 export type HeldNegotiationReplyKind = "exchangeTerms" | "openProposal";
 export type HeldMembershipReceiptKind = "joinChannel" | "topUpBalance";
@@ -757,6 +771,9 @@ export class StubService extends ANetworkRpcService<
     // delays the join service armed its pending-set read rechecks with
     private pendingReadRechecks: number[] = [];
     private restorePendingReadRechecks?: () => void;
+    // the pending-set pin seen at each inbound and snapshot bus event
+    private pendingSetPinAtEvents: PendingSetPinAtEvent[] = [];
+    private restorePendingSetPinAtEvents?: () => void;
     private restoreDisputedForkChecks?: () => void;
     private restoreKillPeriodReads?: () => void;
     // reads of the stubbed kill-period method: rejected, then passed through
@@ -3004,6 +3021,57 @@ export class StubService extends ANetworkRpcService<
     public restorePendingReadRecheckRecording(): void {
         this.restorePendingReadRechecks?.();
         this.restorePendingReadRechecks = undefined;
+    }
+
+    // records the pending-set pin when each inbound or snapshot bus event
+    // runs, until restore: the join check those events trigger reads it
+    public stubRecordPendingSetPinAtEvents(): void {
+        const sm = this.sm;
+        const membership = sm.membershipService;
+        this.pendingSetPinAtEvents = [];
+        const record = (
+            event: PendingSetPinAtEvent["event"],
+            eventBlock: number | null
+        ) => {
+            const entry: PendingSetPinAtEvent = {
+                event,
+                eventBlock,
+                pinBlock:
+                    Reflect.get(membership, "lastPendingSetChangeBlock") ??
+                    null,
+                isPending: null
+            };
+            this.pendingSetPinAtEvents.push(entry);
+            void membership
+                .isSignerPendingAtLastPendingSetChange()
+                .then((isPending) => {
+                    entry.isPending = isPending ?? null;
+                });
+        };
+        const stopInbound = sm.events.on(
+            "eventHandler",
+            "onInboundMessagesProcessed",
+            () => record("onInboundMessagesProcessed", null)
+        );
+        const stopSnapshot = sm.events.on(
+            "eventHandler",
+            "onStateSnapshotUpdated",
+            (_channelId, _snapshot, coordinate) =>
+                record("onStateSnapshotUpdated", coordinate.blockNumber)
+        );
+        this.restorePendingSetPinAtEvents = () => {
+            stopInbound();
+            stopSnapshot();
+        };
+    }
+
+    public getPendingSetPinAtEvents(): PendingSetPinAtEvent[] {
+        return this.pendingSetPinAtEvents.map((entry) => ({ ...entry }));
+    }
+
+    public restorePendingSetPinRecording(): void {
+        this.restorePendingSetPinAtEvents?.();
+        this.restorePendingSetPinAtEvents = undefined;
     }
 
     // every reduceAndFinalize eth_call the requester sends is answered by its

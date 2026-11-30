@@ -247,6 +247,179 @@ describe("Unit: MembershipService", function () {
         ]);
     });
 
+    it("a joiner whose JOIN log was dropped recovers it through the chain membership sync, which pins the pending set at the read block before the handlers run", async () => {
+        const h = TestSession.getHarness();
+        const { joiner } = await stagePendingJoinMissedByJoinerHandler(h);
+        const stub = h.control(joiner).stub;
+        await stub.stubRecordPendingSetPinAtEvents().request();
+        try {
+            const r = await h.execOnHost(joiner, async (sm) => {
+                const membership = sm.membershipService;
+                const pinBefore = Reflect.get(
+                    membership,
+                    "lastPendingSetChangeBlock"
+                );
+                const pinned =
+                    await sm.eventSyncService.readPinnedChainMembership(
+                        sm.channelId
+                    );
+                const synchronized =
+                    await sm.eventSyncService.synchronizeChainMembership(
+                        sm.channelId,
+                        pinned
+                    );
+                return {
+                    pinBefore,
+                    blockNumber: pinned.blockNumber,
+                    synchronized,
+                    pinAfter: Reflect.get(
+                        membership,
+                        "lastPendingSetChangeBlock"
+                    )
+                };
+            });
+            expect(r.synchronized).to.equal(true);
+            expect(
+                r.pinBefore,
+                "premise: the JOIN was not handled"
+            ).to.not.equal(r.blockNumber);
+            expect(r.pinAfter).to.equal(r.blockNumber);
+            // the replayed JOIN's event ran at the new pin, and its join check
+            // finds the joiner pending
+            await waitFor(async () =>
+                (await stub.getPendingSetPinAtEvents().request()).every(
+                    (entry) => entry.isPending !== null
+                )
+            );
+            const events = await stub.getPendingSetPinAtEvents().request();
+            expect(events[0]).to.deep.equal({
+                event: "onInboundMessagesProcessed",
+                eventBlock: null,
+                pinBlock: r.blockNumber,
+                isPending: true
+            });
+        } finally {
+            await stub.restorePendingSetPinRecording().request();
+        }
+    });
+
+    it("a chain membership sync that replays inbound blocks the joiner holds pins the pending set at the read block before their events run", async () => {
+        const h = TestSession.getHarness();
+        const joiner = await stagePendingJoinHandledByJoiner(h);
+        // a later block, so the read block is above the JOIN's
+        await h.rpcStub.mineTransferBlock();
+        const stub = h.control(joiner).stub;
+        await stub.stubRecordPendingSetPinAtEvents().request();
+        try {
+            const r = await h.execOnHost(joiner, async (sm) => {
+                const pinned =
+                    await sm.eventSyncService.readPinnedChainMembership(
+                        sm.channelId
+                    );
+                const synchronized =
+                    await sm.eventSyncService.synchronizeChainMembership(
+                        sm.channelId,
+                        pinned
+                    );
+                return {
+                    blockNumber: pinned.blockNumber,
+                    synchronized,
+                    pinBefore: Reflect.get(
+                        sm.membershipService,
+                        "lastPendingSetChangeBlock"
+                    )
+                };
+            });
+            expect(r.synchronized).to.equal(true);
+            const events = await stub.getPendingSetPinAtEvents().request();
+            // the replayed inbound block's event ran at the read block's pin
+            expect(
+                events.find(
+                    (entry) => entry.event === "onInboundMessagesProcessed"
+                )?.pinBlock
+            ).to.equal(r.blockNumber);
+        } finally {
+            await stub.restorePendingSetPinRecording().request();
+        }
+    });
+
+    it("a chain membership sync whose inbound run is unavailable leaves the pending-set pin where it was", async () => {
+        const observed = await missingInboundEligibility(true);
+        expect(observed.synchronized).to.equal(false);
+        expect(observed.pinAfter).to.equal(observed.pinBefore);
+    });
+
+    it("a joiner that handles its JOIN's inbound event has the pin at that event's block when the event runs", async () => {
+        const h = TestSession.getHarness();
+        const joiner = await stageObservedPendingJoin(
+            h,
+            0,
+            async (peer) =>
+                await h
+                    .control(peer)
+                    .stub.stubRecordPendingSetPinAtEvents()
+                    .request()
+        );
+        const stub = h.control(h.getPeer(joiner.index)).stub;
+        try {
+            const [inboundLog] = (
+                await h.channelManager.queryFilter(
+                    h.channelManager.filters.InboundMessagesProcessed(
+                        h.channelId
+                    )
+                )
+            ).slice(-1);
+            await waitFor(async () =>
+                (await stub.getPendingSetPinAtEvents().request()).some(
+                    (entry) => entry.event === "onInboundMessagesProcessed"
+                )
+            );
+            const events = await stub.getPendingSetPinAtEvents().request();
+            expect(
+                events.find(
+                    (entry) => entry.event === "onInboundMessagesProcessed"
+                )?.pinBlock
+            ).to.equal(inboundLog.blockNumber);
+        } finally {
+            await stub.restorePendingSetPinRecording().request();
+        }
+    });
+
+    it("a joiner that handles a snapshot update has the pin at that update's block when the event runs", async () => {
+        const h = TestSession.getHarness();
+        const joiner = await stagePendingJoinHandledByJoiner(h);
+        const stub = h.control(joiner).stub;
+        await stub.stubRecordPendingSetPinAtEvents().request();
+        try {
+            await h.transition.advanceState({
+                count: 2,
+                waitForFinalization: true
+            });
+            expect(
+                await h.transition.postSnapshotWait(),
+                "the snapshot post must land"
+            ).to.not.equal(undefined);
+            const [snapshotLog] = (
+                await h.channelManager.queryFilter(
+                    h.channelManager.filters.StateSnapshotUpdated(h.channelId)
+                )
+            ).slice(-1);
+            await waitFor(async () =>
+                (await stub.getPendingSetPinAtEvents().request()).some(
+                    (entry) => entry.eventBlock === snapshotLog.blockNumber
+                )
+            );
+            const events = await stub.getPendingSetPinAtEvents().request();
+            expect(
+                events.find(
+                    (entry) => entry.eventBlock === snapshotLog.blockNumber
+                )?.pinBlock
+            ).to.equal(snapshotLog.blockNumber);
+        } finally {
+            await stub.restorePendingSetPinRecording().request();
+        }
+    });
+
     it("a pending joiner that handled its JOIN's inbound event reads the pending set from the chain when it applies a snapshot", async () => {
         const h = TestSession.getHarness();
         const joiner = await stagePendingJoinHandledByJoiner(h);
