@@ -65,6 +65,8 @@
  * price when a run of blocks books more than its target. BENCH_CONTRACT: the
  * partition contract an earlier run on BENCH_NODE_URL set up, with
  * BENCH_CHANNELS_READY of its channels; nothing is deployed or set up again.
+ * BENCH_SETUP_ONLY (0): with 1, the run sets up the channels the last step
+ * needs, prints the contract, and ends without opening a peer.
  *
  * BENCH_PEER_HOSTS: ssh hosts that run the peers instead of this machine, each
  * through capacityPeerHost.ts in its checkout BENCH_PEER_HOST_DIR, with
@@ -129,6 +131,7 @@ const STOP_AT_MISS = process.env.BENCH_STOP_AT_MISS === "1";
 const SETUP_PER_BLOCK = Number(process.env.BENCH_SETUP_PER_BLOCK ?? 0);
 const GIVEN_CONTRACT = process.env.BENCH_CONTRACT;
 const CHANNELS_READY = Number(process.env.BENCH_CHANNELS_READY ?? 0);
+const SETUP_ONLY = process.env.BENCH_SETUP_ONLY === "1";
 const MULTI_SLOT =
     PARTITION_KEYS > 1 || WRITES_PER_BLOCK > 1 || WATCHED_KEYS > 0;
 /** Slots of channel c start at CHANNEL_SLOTS + c * CHANNEL_SLOT_STRIDE. */
@@ -186,6 +189,16 @@ function channelOf(peer: number): number {
     return PEERS_PER_CHANNEL > 0
         ? Math.floor(peer / PEERS_PER_CHANNEL)
         : peer % CHANNELS;
+}
+
+/** The channels a step's subscribers follow. */
+function channelsFor(subscribers: number): number {
+    return Math.min(
+        CHANNELS,
+        PEERS_PER_CHANNEL > 0
+            ? Math.ceil(subscribers / PEERS_PER_CHANNEL)
+            : subscribers
+    );
 }
 
 function channelId(index: number): string {
@@ -528,6 +541,13 @@ async function main(): Promise<void> {
             getAddress(other),
             toBeHex(1, 32)
         );
+        if (SETUP_ONLY) {
+            await setUpChannels(channelsFor(Math.max(...STEPS)));
+            console.log(
+                `set up only: BENCH_CONTRACT=${contract} BENCH_CHANNELS_READY=${channelsReady}`
+            );
+            return;
+        }
 
         // the workload: each block, a random share of the channels is written
         // numbers of the blocks that carried a write
@@ -595,14 +615,7 @@ async function main(): Promise<void> {
         let opened = 0;
         let unopenedTotal = 0;
         for (const subscribers of STEPS) {
-            await setUpChannels(
-                Math.min(
-                    CHANNELS,
-                    PEERS_PER_CHANNEL > 0
-                        ? Math.ceil(subscribers / PEERS_PER_CHANNEL)
-                        : subscribers
-                )
-            );
+            await setUpChannels(channelsFor(subscribers));
             const added: PeerSpec[][] = workers.map(() => []);
             for (; opened < subscribers; opened++)
                 added[opened % workers.length].push({
