@@ -145,3 +145,44 @@ export async function readsReachingNextBlockDoNotLoop(h: Harness) {
     });
     return observed;
 }
+
+/** A peer whose chain view lags reads at its pinned block, not at the head its serving node pushed; once released it reads the pushed head again. */
+export async function readsAtLaggedHeadAskTheNode(h: Harness) {
+    let observed!: {
+        pinned: number;
+        mined: number;
+        laggedRead: number;
+        released: number;
+        minedAfterRelease: number;
+        requestsAfterRelease: number;
+    };
+    await withCounting(h, async ({ reads, mine, untilPushed, requests }) => {
+        const lag = await h.rpcStub.lagChainView(0, { holdLogs: false });
+        try {
+            const mined = await mine();
+            // the real serving node pushed it; the lagging runtime does not see it
+            await waitFor(
+                async () =>
+                    ((await reads.pushedServingNodeHead().request()) ?? -1) >=
+                    mined
+            );
+            const laggedRead = await reads.readAtHead().request();
+            await lag.release();
+            const minedAfterRelease = await mine();
+            await untilPushed(minedAfterRelease);
+            const before = await requests();
+            const released = await reads.readAtHead().request();
+            observed = {
+                pinned: lag.pinnedBlock,
+                mined,
+                laggedRead,
+                released,
+                minedAfterRelease,
+                requestsAfterRelease: (await requests()) - before
+            };
+        } finally {
+            await lag.release();
+        }
+    });
+    return observed;
+}

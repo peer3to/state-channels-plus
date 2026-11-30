@@ -111,6 +111,7 @@ Reading at the chain head
 - [x] `UNIT-TEST-EVENT-READ-AT-HEAD-1-C6TDYC.P2` — the serving node's socket ended and none pushed since: each read asks the node
 - [x] `UNIT-TEST-EVENT-READ-AT-HEAD-1-C6TDYC.P3` — a least block above the pushed head asks the node once; one at or below it asks nothing
 - [x] `UNIT-TEST-EVENT-READ-AT-HEAD-1-C6TDYC.P4` — a read that must reach the next block returns once it is mined, without a request loop
+- [x] `UNIT-TEST-EVENT-READ-AT-HEAD-1-C6TDYC.P5` — a peer whose chain view lags reads at its pinned block although its serving node pushed later heads, and at the pushed head with no request once released
 
 ## UNIT-TEST-LOG-PAGES-1-39HC9S
 

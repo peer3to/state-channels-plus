@@ -59,6 +59,10 @@ export class ChainReadsRpcMethods extends ANetworkRpcMethods<ChainReadsService> 
         return this.service.servingNodeHead();
     }
 
+    public pushedServingNodeHead(): number | null {
+        return this.service.pushedServingNodeHead();
+    }
+
     public askNodeHead(): Promise<number> {
         return this.service.askNodeHead();
     }

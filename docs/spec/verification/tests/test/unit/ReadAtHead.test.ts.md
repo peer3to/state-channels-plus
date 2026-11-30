@@ -18,3 +18,4 @@ the next block returns after it is mined with a bounded number of head requests.
 - `asks the node each time while its socket pushed no head since it reconnected`: UNIT-TEST-EVENT-READ-AT-HEAD-1-C6TDYC.P2
 - `uses the pushed head for an atLeast it reaches and asks the node once for one above it`: UNIT-TEST-EVENT-READ-AT-HEAD-1-C6TDYC.P3, REQ-MIRROR-6-0WSB4V.T1.P35
 - `returns a read that must reach the next block once it is mined, without a request loop`: UNIT-TEST-EVENT-READ-AT-HEAD-1-C6TDYC.P4
+- `reads a lagging peer's head at its pinned block, and at the pushed head again once released`: UNIT-TEST-EVENT-READ-AT-HEAD-1-C6TDYC.P5

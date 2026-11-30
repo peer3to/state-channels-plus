@@ -4368,8 +4368,10 @@ export class StubService extends ANetworkRpcService<
     }
 
     /**
-     * A provider that lags the chain: the head and every `latest` read stay at
-     * `atBlock` (default: the current block) until released. `holdLogs`:
+     * A provider that lags the chain: both head sources stay at `atBlock`
+     * (default: the current block) until released: `eth_blockNumber` answers
+     * it and the serving node's pushed head is hidden, so a read at the head
+     * asks the node; every `latest` read stays at it too. `holdLogs`:
      * streamed logs above that block are held too, as when every node lags;
      * otherwise another node keeps streaming them. Returns the pinned block.
      */
@@ -4377,11 +4379,13 @@ export class StubService extends ANetworkRpcService<
         holdLogs: boolean,
         atBlock?: number
     ): Promise<number> {
-        const provider = this.jsonRpcChainProvider;
+        const provider = this.multiRpcProvider;
         const pinned = atBlock ?? (await provider.getBlockNumber());
         const pinnedTag = toQuantity(pinned);
         const send = provider.send.bind(provider);
         this.stubOriginals.set("chainViewSend", send);
+        // the pushed head is the second head source: hidden, so readAtHead asks
+        provider.servingNodeHead = () => undefined;
         this.laggedHeadReads = 0;
         this.chainHeadWaitsEntered = 0;
         this.chainHeadWaitsSettled = 0;
@@ -4439,6 +4443,7 @@ export class StubService extends ANetworkRpcService<
         if (!send || !waitForChainHead) return false;
         const eventSyncService = this.sm.eventSyncService;
         this.jsonRpcChainProvider.send = send;
+        Reflect.deleteProperty(this.multiRpcProvider, "servingNodeHead");
         eventSyncService.waitForChainHead = waitForChainHead;
         this.stubOriginals.delete("chainViewSend");
         this.stubOriginals.delete("chainViewWait");
@@ -5486,6 +5491,13 @@ export class StubService extends ANetworkRpcService<
     get chainProvider() {
         const provider = this.sm.stateChannelManagerContract.runner?.provider;
         if (!provider) throw new Error("Expected a chain provider");
+        return provider;
+    }
+
+    get multiRpcProvider() {
+        const provider = this.chainProvider;
+        if (!(provider instanceof MultiRpcProvider))
+            throw new Error("Expected the runtime RPC node provider");
         return provider;
     }
 

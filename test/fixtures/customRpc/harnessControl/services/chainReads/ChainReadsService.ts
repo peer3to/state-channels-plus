@@ -285,6 +285,14 @@ export class ChainReadsService extends ANetworkRpcService<
         return this.multiRpcProvider.servingNodeHead() ?? null;
     }
 
+    /** The head the serving node's socket pushed, whatever a stub hides from the runtime. */
+    public pushedServingNodeHead(): number | null {
+        const provider = this.multiRpcProvider;
+        return (
+            MultiRpcProvider.prototype.servingNodeHead.call(provider) ?? null
+        );
+    }
+
     /** The head the node answers a plain head request with. */
     public askNodeHead(): Promise<number> {
         return this.multiRpcProvider.getBlockNumber();

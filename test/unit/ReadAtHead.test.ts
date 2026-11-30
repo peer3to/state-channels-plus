@@ -1,5 +1,6 @@
 import {
     readsAfterSocketEndAskNode,
+    readsAtLaggedHeadAskTheNode,
     readsAtPushedHeadAsksNoNode,
     readsReachingNextBlockDoNotLoop,
     readsWithAtLeastAskNodeOnlyBelowIt
@@ -44,5 +45,15 @@ describe("Unit: EventSyncService.readAtHead", function () {
         expect(seen.reached).to.be.at.least(seen.target);
         // the wait reads the head at its start and at the block, the read at most once
         expect(seen.requests).to.be.at.most(3);
+    });
+
+    it("reads a lagging peer's head at its pinned block, and at the pushed head again once released", async () => {
+        const seen = await readsAtLaggedHeadAskTheNode(
+            TestSession.getHarness()
+        );
+        expect(seen.mined).to.be.greaterThan(seen.pinned);
+        expect(seen.laggedRead).to.equal(seen.pinned);
+        expect(seen.released).to.be.at.least(seen.minedAfterRelease);
+        expect(seen.requestsAfterRelease).to.equal(0);
     });
 });
