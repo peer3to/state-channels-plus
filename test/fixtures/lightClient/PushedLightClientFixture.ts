@@ -1,6 +1,7 @@
 // @spec-test-coverage-ignore: fixture support; executable evidence belongs to its calling test declarations.
 import { LightClient } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClient";
 import { PEER3_LIGHT_CLIENT_CHAIN } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientChain";
+import type AProvenStateReader from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/AProvenStateReader";
 import type { NodeRequest } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/AProvenStateReader";
 import RpcNodeProvider from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
 import type { Logger } from "@/utils/logging/Logger";
@@ -14,7 +15,7 @@ const SUBSCRIPTION = "recorded followed topic";
 const CHAIN_ID = 0x668ean;
 
 /** A node to serve a light client: only its identity matters, since its subscriptions' pushes are the state. */
-async function servingNode(logger: Logger): Promise<RpcNodeProvider> {
+export async function servingNode(logger: Logger): Promise<RpcNodeProvider> {
     const node = new RpcNodeProvider("ws://127.0.0.1:1", logger);
     node.destroy();
     await node.firstAttempt;
@@ -27,8 +28,21 @@ function lightClientOver(
     logger: Logger,
     requestNode: NodeRequest
 ) {
+    return lightClientOverReader(
+        node,
+        logger,
+        PEER3_LIGHT_CLIENT_CHAIN.createReader(requestNode)
+    );
+}
+
+/** A light client that proves state through `reader`. */
+export function lightClientOverReader(
+    node: RpcNodeProvider,
+    logger: Logger,
+    reader: AProvenStateReader
+) {
     return new LightClient({
-        reader: PEER3_LIGHT_CLIENT_CHAIN.createReader(requestNode),
+        reader,
         createPartition: PEER3_LIGHT_CLIENT_CHAIN.createPartition,
         servingNode: () => node,
         chainPrecompiles: PEER3_LIGHT_CLIENT_CHAIN.chainPrecompiles,

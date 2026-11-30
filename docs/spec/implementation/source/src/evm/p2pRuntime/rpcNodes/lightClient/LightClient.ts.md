@@ -12,3 +12,12 @@
 - [`REQ-LC-7-W8WDN3` (A refused or ended subscription syncs again and is made known)](../../../../../../../specification/runtime/light-client.md#req-lc-7-w8wdn3)
 - [`REQ-LC-11-MTCBF9` (With the reads compared, each answer is checked against the endpoint's at its…)](../../../../../../../specification/runtime/light-client.md#req-lc-11-mtcbf9)
 - [`REQ-LC-3-W7RRHM` (A failed read falls back to the endpoint and is made known)](../../../../../../../specification/runtime/light-client.md#req-lc-3-w7rrhm)
+
+## UNIT-TEST-LC-13-CMGH9D
+
+Reads that share the proofs other reads asked for
+
+- Setup: A `LightClient` over a reader whose requests the test holds and settles one at a time, with no node; the contract's code is proven first, then one read asks for a slot, one for the account, and a call asks for both and reuses both in-flight proofs.
+- Oracle: A proof the node's endpoint refuses reaches every read that shares it as its own `StorageProofError`, also a read still waiting for another proof when the refusal comes; no read fails as a proof that is not kept.
+
+- [x] `UNIT-TEST-LC-13-CMGH9D.P1` — a request for the account is refused while a call waits for the slot request it shares

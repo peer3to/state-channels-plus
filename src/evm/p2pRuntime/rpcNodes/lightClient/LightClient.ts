@@ -584,17 +584,21 @@ export class LightClient {
         return await Promise.all(
             reads.map(async ({ address, slots, account, code }) => {
                 const held = address.toLowerCase();
+                // Every kept proof is taken before the first await: one that
+                // fails meanwhile is dropped from the maps, and a lookup after
+                // the await would then hide its error behind "not kept".
+                const storage = slots.map((slot) =>
+                    shared(proofs.slots, slotId(held, slot))
+                );
+                const accountProof = account
+                    ? shared(proofs.accounts, held)
+                    : undefined;
+                const codeProof = code ? shared(proofs.codes, held) : undefined;
                 return {
                     address,
-                    storage: await Promise.all(
-                        slots.map((slot) =>
-                            shared(proofs.slots, slotId(held, slot))
-                        )
-                    ),
-                    ...(account && {
-                        account: await shared(proofs.accounts, held)
-                    }),
-                    ...(code && { code: await shared(proofs.codes, held) })
+                    storage: await Promise.all(storage),
+                    ...(accountProof && { account: await accountProof }),
+                    ...(codeProof && { code: await codeProof })
                 };
             })
         );
