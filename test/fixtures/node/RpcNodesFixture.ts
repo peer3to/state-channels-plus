@@ -619,13 +619,21 @@ async function untilHeadSubscribed(proxies: RpcNodeProxy[]): Promise<void> {
     );
 }
 
+// The head cases hold a proxy's notifications before the provider subscribes:
+// a node that seals blocks on an interval (the peer3 dev node) pushes heads
+// by itself, so "pushed nothing yet" must be made, not waited for.
+
 export async function assertServingNodeHeadIsItsOwnPushedHead(): Promise<void> {
     await withProxiedNodes(1, async ({ node, proxies, nodes, logger }) => {
+        const held = proxies[0].holdNotifications("eth_subscription");
         const provider = new MultiRpcProvider(nodes, logger);
         await untilHeadSubscribed(proxies);
-        expect(provider.servingNodeHead()).to.equal(undefined);
         const block = await mineTransferBlock(node);
-        await waitFor(() => provider.servingNodeHead() === block);
+        // blocks exist, but its socket pushed none
+        expect(provider.servingNodeHead()).to.equal(undefined);
+        held.release();
+        // the head moves on with interval blocks: its socket's, never below the mined block
+        await waitFor(() => (provider.servingNodeHead() ?? -1) >= block);
     });
 }
 
@@ -634,34 +642,32 @@ export async function assertServingNodeHeadClearedWhenItsSocketEnds(): Promise<v
         const provider = new MultiRpcProvider(nodes, logger);
         await untilHeadSubscribed(proxies);
         const first = await mineTransferBlock(node);
-        await waitFor(() => provider.servingNodeHead() === first);
+        await waitFor(() => (provider.servingNodeHead() ?? -1) >= first);
         await cutAndWaitForDrop(proxies[0], nodes[0]);
         expect(provider.servingNodeHead()).to.equal(undefined);
+        // the reopened socket's pushes stay at the proxy
+        const held = proxies[0].holdNotifications("eth_subscription");
         proxies[0].restore();
         await waitFor(() => nodes[0].isConnected);
+        await waitFor(() => proxies[0].forwardedCount("eth_subscribe") >= 2);
+        const second = await mineTransferBlock(node);
         // a reopened socket has pushed nothing yet
         expect(provider.servingNodeHead()).to.equal(undefined);
-        await waitFor(
-            () =>
-                proxies[0].forwardedMethods.filter(
-                    (method) => method === "eth_subscribe"
-                ).length >= 2
-        );
-        const second = await mineTransferBlock(node);
-        await waitFor(() => provider.servingNodeHead() === second);
+        held.release();
+        await waitFor(() => (provider.servingNodeHead() ?? -1) >= second);
     });
 }
 
 export async function assertServingNodeHeadIgnoresOtherNodesPushes(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
+        // the serving node's pushes stay at its proxy; the other node's pass
+        proxies[0].holdNotifications("eth_subscription");
         const provider = new MultiRpcProvider(nodes, logger);
         const received: number[] = [];
         await provider.on("block", (blockNumber: number) =>
             received.push(blockNumber)
         );
         await untilHeadSubscribed(proxies);
-        // the serving node's pushes stay at its proxy; the other node's pass
-        proxies[0].holdNotifications("eth_subscription");
         const block = await mineTransferBlock(node);
         await waitFor(() => received.includes(block));
         expect(provider.servingNodeHead()).to.equal(undefined);
@@ -671,12 +677,12 @@ export async function assertServingNodeHeadIgnoresOtherNodesPushes(): Promise<vo
 
 export async function assertServingNodeHeadNotKeptAcrossAServingNodeSwitch(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
-        const provider = new MultiRpcProvider(nodes, logger);
-        await untilHeadSubscribed(proxies);
         // the next node's pushes stay at its proxy
         proxies[1].holdNotifications("eth_subscription");
+        const provider = new MultiRpcProvider(nodes, logger);
+        await untilHeadSubscribed(proxies);
         const block = await mineTransferBlock(node);
-        await waitFor(() => provider.servingNodeHead() === block);
+        await waitFor(() => (provider.servingNodeHead() ?? -1) >= block);
         await cutAndWaitForDrop(proxies[0], nodes[0]);
         expect(provider.servingNodeHead()).to.equal(undefined);
     });
