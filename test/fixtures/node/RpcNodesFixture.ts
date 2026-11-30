@@ -1395,13 +1395,16 @@ export async function assertUnsubscribeAnsweredAfterDestroyStaysQuiet(): Promise
     await withProxiedNodes(1, async ({ proxies: [proxy], nodes, logger }) => {
         const provider = new MultiRpcProvider(nodes, logger);
         const listener = () => undefined;
-        await provider.on("block", listener);
-        await waitFor(() => proxy.forwardedMethods.includes("eth_subscribe"));
+        // a log subscription: the provider's own head subscription on the
+        // socket stays open for its lifetime, so only this one is unsubscribed
+        const filter = { address: Wallet.createRandom().address };
+        await provider.on(filter, listener);
+        await waitFor(() => proxy.forwardedCount("eth_subscribe") >= 2);
         const unsubscribe = proxy.holdReplies("eth_unsubscribe");
         const rejections = await recordUnhandledRejections(async () => {
-            // the last block listener goes: ethers unsubscribes the node
+            // the last log listener goes: ethers unsubscribes the node
             // socket without awaiting the answer
-            await provider.off("block", listener);
+            await provider.off(filter, listener);
             await waitFor(() => unsubscribe.heldReplies() === 1);
             // the answer reaches the socket after the provider is destroyed
             unsubscribe.release();
@@ -1417,14 +1420,15 @@ export async function assertUnsubscribeErrorAnswerStaysQuiet(): Promise<void> {
         const provider = new MultiRpcProvider(nodes, logger);
         try {
             const listener = () => undefined;
-            await provider.on("block", listener);
-            await waitFor(() =>
-                proxy.forwardedMethods.includes("eth_subscribe")
-            );
+            // a log subscription: the provider's own head subscription on the
+            // socket stays open for its lifetime, so only this one is unsubscribed
+            const filter = { address: Wallet.createRandom().address };
+            await provider.on(filter, listener);
+            await waitFor(() => proxy.forwardedCount("eth_subscribe") >= 2);
             proxy.failNextRequest("eth_unsubscribe");
             const rejections = await recordUnhandledRejections(async () => {
                 // the live node answers the unawaited unsubscribe with an error
-                await provider.off("block", listener);
+                await provider.off(filter, listener);
                 await waitFor(() => proxy.failedCount("eth_unsubscribe") === 1);
             });
 
