@@ -261,13 +261,13 @@ covers the same drop before any dispute. Both are now owner cases of the join se
 
 Luka accepted consolidation into `MembershipService`, preserving three distinct read policies:
 local-only pending-join observation starts force-join counters at local observation; local-first pending
-membership with chain confirmation on absence protects departure; direct-chain seated-plus-pending
+membership with chain confirmation on absence protects departure (revised 2026-11-27: it now reads the chain's pending set only); direct-chain seated-plus-pending
 membership prevents premature join expiry or dropping. These are not identical duplicate operations,
 and the review establishes no correctness bug. Ownership is specified under
 [`REQ-SDK-ARCH-1-7H14H6` (Explicit ownership)](../specification/runtime/sdk.md#req-sdk-arch-1-7h14h6).
 No new cache, outage fallback, or API shape is authorized by this decision.
 
-The consolidation is implemented: `MembershipService` owns the three reads as `isSignerPendingAtLastPendingSetChange` (the chain's pending set pinned at the last handled pending-set event; it was the mirror-only `isSignerPendingInMirror` until 2026-11-27), `isSignerPendingOnChain` (local-first, chain confirms absence) and `isSignerOnChain` (chain seated plus pending), and `ChannelJoinService` and `EventHandler` call them. [`FIND-MEMBERSHIP-READ-OWNER-1-8826AS`](open-findings.md#find-membership-read-owner-1-8826as) is resolved for implementation. The callers' existing cases passed in the recorded full SDK gate. The caller-boundary cases `.P70`–`.P77` had no assigned evidence there; their mappings to existing tests and new cases for the rest are being added in this pass. No engineer fingerprint approval is recorded.
+The consolidation is implemented: `MembershipService` owns the three reads as `isSignerPendingAtLastPendingSetChange` (the chain's pending set pinned at the last handled pending-set event; it was the mirror-only `isSignerPendingInMirror` until 2026-11-27), `isSignerPendingOnChain` (reads the chain's pending set only; a failed read rejects the caller) and `isSignerOnChain` (chain seated plus pending), and `ChannelJoinService` and `EventHandler` call them. [`FIND-MEMBERSHIP-READ-OWNER-1-8826AS`](open-findings.md#find-membership-read-owner-1-8826as) is resolved for implementation. The callers' existing cases passed in the recorded full SDK gate. The caller-boundary cases `.P70`–`.P77` had no assigned evidence there; their mappings to existing tests and new cases for the rest are being added in this pass. No engineer fingerprint approval is recorded.
 
 ## 2026-10-11 — FY2 optional calldata disposition
 

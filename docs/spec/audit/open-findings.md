@@ -355,7 +355,7 @@ that holds for the worst case it can reach, and a test chain that enforces the l
 is implemented:
 [MembershipService](../implementation/source/src/stateManager/membership/MembershipService.ts.md)
 owns `isSignerPendingAtLastPendingSetChange` (the pending observation for the force-join counters, pinned at the last handled pending-set event; formerly the mirror-only `isSignerPendingInMirror`),
-`isSignerPendingOnChain` (local-first pending lookup with chain confirmation on absence) and
+`isSignerPendingOnChain` (chain pending-set lookup; a failed read rejects the caller) and
 `isSignerOnChain` (direct-chain seated-plus-pending lookup).
 [ChannelJoinService](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md)
 and [EventHandler](../implementation/source/src/eventHandlers/EventHandler.ts.md) call them; the

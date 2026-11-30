@@ -187,7 +187,7 @@ reads moved to the chain, each owner once: `ParticipantTimeoutService` (window t
 reads, re-arming the check after a failed chain read), `DisputeValidationService.checkTimeout`
 (window time), `ChannelJoinService` (window time), `DisputeBuilder` (slashed participants),
 `AgreementManager` (construction anchor, and the tier skip), `SpectateService` (the snapshot a sync
-starts from) and `MembershipService.isSignerPendingOnChain` (pending set, a local-first check).
+starts from) and `MembershipService.isSignerPendingOnChain` (the chain's pending set, read on the chain only).
 `ValidationService.isForkDisputedOnChain` is the one owner of the disputed flag outside ingest.
 Local while proven, by the engineer's two exceptions: the join countersigner's membership check and
 the ingest gate `ValidationService.isDisputedFork`. Revised 2026-11-22, when the engineer removed
