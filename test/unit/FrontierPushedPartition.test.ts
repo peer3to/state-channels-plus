@@ -1,6 +1,8 @@
 import StorageProofError from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/StorageProofError";
 import { PEER3_CHAIN_CONSTANTS } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/FrontierChainConstants";
-import FrontierPushedPartition from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/FrontierPushedPartition";
+import FrontierPushedPartition, {
+    pushedBlockOrder
+} from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/FrontierPushedPartition";
 import SubstrateHeader from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/SubstrateHeader";
 import {
     peer3PartitionPushes,
@@ -352,5 +354,80 @@ describe("FrontierPushedPartition", function () {
                     ]
             )
         );
+    });
+
+    it("orders a sync for a partition that holds nothing as accepted", function () {
+        const { number, hash } = blocks[0];
+
+        expect(
+            pushedBlockOrder(undefined, { sync: true, number, hash })
+        ).to.equal("accept");
+    });
+
+    it("orders a sync, of any block, for a partition that holds a block as accepted", function () {
+        const held = blocks[1];
+        const { number, hash } = blocks[0];
+
+        expect(pushedBlockOrder(held, { sync: true, number, hash })).to.equal(
+            "accept"
+        );
+        expect(
+            pushedBlockOrder(held, {
+                sync: true,
+                number: held.number,
+                hash: held.hash
+            })
+        ).to.equal("accept");
+    });
+
+    it("orders a change to a partition that never synced as unsynced", function () {
+        const { number, hash } = blocks[1];
+
+        expect(
+            pushedBlockOrder(undefined, { sync: false, number, hash })
+        ).to.equal("unsynced");
+    });
+
+    it("orders a change of the held block as unchanged", function () {
+        const held = blocks[1];
+
+        expect(
+            pushedBlockOrder(held, {
+                sync: false,
+                number: held.number,
+                hash: held.hash
+            })
+        ).to.equal("unchanged");
+    });
+
+    it("orders a change of a later block, and of another block of the held height, as accepted", function () {
+        const held = blocks[1];
+
+        expect(
+            pushedBlockOrder(held, {
+                sync: false,
+                number: blocks[2].number,
+                hash: blocks[2].hash
+            })
+        ).to.equal("accept");
+        expect(
+            pushedBlockOrder(held, {
+                sync: false,
+                number: held.number,
+                hash: blocks[2].hash
+            })
+        ).to.equal("accept");
+    });
+
+    it("orders a change of an earlier block as earlier", function () {
+        const held = blocks[2];
+
+        expect(
+            pushedBlockOrder(held, {
+                sync: false,
+                number: blocks[1].number,
+                hash: blocks[1].hash
+            })
+        ).to.equal("earlier");
     });
 });

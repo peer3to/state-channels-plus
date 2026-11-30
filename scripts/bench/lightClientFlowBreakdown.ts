@@ -39,6 +39,7 @@ import {
     LOCAL_READ_METHODS,
     parseLocalRead
 } from "../../src/evm/p2pRuntime/rpcNodes/lightClient/LocalReadParser";
+import { pushedBlockOrder } from "../../src/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/FrontierPushedPartition";
 import {
     ACCOUNT_CODES_PREFIX,
     ACCOUNT_STORAGES_PREFIX,
@@ -780,7 +781,12 @@ function analyzePeer(
                 keys: new Set<TrieKey>()
             };
             partitions.set(push.subscription, held);
-            if (!push.sync && !held.block) {
+            const order = pushedBlockOrder(held.block, {
+                sync: push.sync,
+                hash: push.hash,
+                number: push.number
+            });
+            if (order === "unsynced") {
                 refused++;
                 held.keys = new Set();
                 // the light client reopens it after a refusal
@@ -788,14 +794,12 @@ function analyzePeer(
                 partitions.delete(push.subscription);
                 continue;
             }
-            if (!push.sync && held.block) {
-                if (push.hash === held.block.hash) continue;
-                if (push.number < held.block.number) {
-                    refused++;
-                    ended.add(push.subscription);
-                    partitions.delete(push.subscription);
-                    continue;
-                }
+            if (order === "unchanged") continue;
+            if (order === "earlier") {
+                refused++;
+                ended.add(push.subscription);
+                partitions.delete(push.subscription);
+                continue;
             }
             if (push.sync) held.keys = new Set();
             for (const key of push.keys) held.keys.add(key);

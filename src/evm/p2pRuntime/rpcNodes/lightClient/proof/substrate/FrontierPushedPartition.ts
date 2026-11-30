@@ -29,6 +29,39 @@ type StorageValue = string | null;
 /** The held state at one block. */
 type HeldBlock = { block: ProvenBlock; environment: BlockEnvironment };
 
+/** Where a partition stands: the hash and the height of a pushed block. */
+type BlockPosition = { hash: string; number: number };
+
+/** What a partition does with a pushed block, by the block it holds. */
+export type PushedBlockOrder =
+    /** The block is taken; a sync also starts the held state over. */
+    | "accept"
+    /** The block it holds again: nothing changes. */
+    | "unchanged"
+    /** A change to a partition that was never synced: refused. */
+    | "unsynced"
+    /** A block of an earlier height than the one held: refused. */
+    | "earlier";
+
+/**
+ * What a partition holding the block `held` (none before a sync) does with
+ * the block `pushed`, whether or not it is a sync. The one rule of
+ * {@link FrontierPushedPartition}, which the benchmark's replay shares.
+ */
+export function pushedBlockOrder(
+    held: BlockPosition | undefined,
+    pushed: BlockPosition & { sync: boolean }
+): PushedBlockOrder {
+    if (!pushed.sync && !held) return "unsynced";
+    if (!pushed.sync && held) {
+        // the same block again changes nothing
+        if (pushed.hash === held.hash) return "unchanged";
+        // a reorg may push another block of the same height, never an earlier one
+        if (pushed.number < held.number) return "earlier";
+    }
+    return "accept";
+}
+
 /**
  * A partition a Frontier node pushes: raw state trie keys and their values,
  * with the trie nodes that prove them under a Substrate header's state root.
@@ -141,10 +174,6 @@ export default class FrontierPushedPartition extends APushedPartition {
     private take(message: unknown): AcceptedBlock | undefined {
         if (!isStorageBlock(message))
             throw new StorageProofError("The node pushed no storage block");
-        if (!message.sync && !this.held)
-            throw new StorageProofError(
-                "The node pushed a change to a partition it never synced"
-            );
         const header = new SubstrateHeader(message.header);
         const block: ProvenBlock = {
             number: header.number,
@@ -152,16 +181,20 @@ export default class FrontierPushedPartition extends APushedPartition {
             ethereumBlockHash: header.ethereumBlockHash(),
             stateRoot: header.stateRoot
         };
-        if (!message.sync && this.held) {
-            const held = this.held.block;
-            // the same block again changes nothing
-            if (block.hash === held.hash) return undefined;
-            // a reorg may push another block of the same height, never an earlier one
-            if (block.number < held.number)
-                throw new StorageProofError(
-                    `The node pushed block ${block.number} after block ${held.number}`
-                );
-        }
+        const order = pushedBlockOrder(this.held?.block, {
+            sync: message.sync,
+            hash: block.hash,
+            number: block.number
+        });
+        if (order === "unsynced")
+            throw new StorageProofError(
+                "The node pushed a change to a partition it never synced"
+            );
+        if (order === "unchanged") return undefined;
+        if (order === "earlier")
+            throw new StorageProofError(
+                `The node pushed block ${block.number} after block ${this.held?.block.number}`
+            );
         const ethereumHeader = new FrontierEthereumHeader(
             getBytes(message.ethereumHeader)
         );

@@ -29,3 +29,9 @@ recorded message. The suite needs no node, so it runs in the normal CI tier.
 - `refuses a header whose digest names another Ethereum block, and holds nothing until the next sync`: REQ-STPROOF-3-NVJGR0.T1.P29, UNIT-TEST-STPROOF-8-F5SF0T.P13
 - `refuses a header whose state root is not the one its proof leads to, and holds nothing until the next sync`: REQ-STPROOF-3-NVJGR0.T1.P30, UNIT-TEST-STPROOF-8-F5SF0T.P14
 - `takes a change of another block of the height it holds`: REQ-STPROOF-3-NVJGR0.T1.P31, UNIT-TEST-STPROOF-8-F5SF0T.P15
+- `orders a sync for a partition that holds nothing as accepted`: UNIT-TEST-STPROOF-8-F5SF0T.P16
+- `orders a sync, of any block, for a partition that holds a block as accepted`: UNIT-TEST-STPROOF-8-F5SF0T.P17
+- `orders a change to a partition that never synced as unsynced`: UNIT-TEST-STPROOF-8-F5SF0T.P18
+- `orders a change of the held block as unchanged`: UNIT-TEST-STPROOF-8-F5SF0T.P19
+- `orders a change of a later block, and of another block of the held height, as accepted`: UNIT-TEST-STPROOF-8-F5SF0T.P20
+- `orders a change of an earlier block as earlier`: UNIT-TEST-STPROOF-8-F5SF0T.P21

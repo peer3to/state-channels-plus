@@ -29,3 +29,9 @@ Holding the partition a Frontier node pushes to one subscription
 - [x] `UNIT-TEST-STPROOF-8-F5SF0T.P13` — a header whose digest names another Ethereum block; nothing held after; the next sync accepted
 - [x] `UNIT-TEST-STPROOF-8-F5SF0T.P14` — a header whose state root is not the one the proof leads to; nothing held after; the next sync accepted
 - [x] `UNIT-TEST-STPROOF-8-F5SF0T.P15` — a change of another block of the held height is taken
+- [x] `UNIT-TEST-STPROOF-8-F5SF0T.P16` — `pushedBlockOrder` of a sync for a partition that holds nothing is accepted
+- [x] `UNIT-TEST-STPROOF-8-F5SF0T.P17` — `pushedBlockOrder` of a sync, of an earlier block or of the held one, for a partition that holds a block is accepted
+- [x] `UNIT-TEST-STPROOF-8-F5SF0T.P18` — `pushedBlockOrder` of a change to a partition that never synced is unsynced
+- [x] `UNIT-TEST-STPROOF-8-F5SF0T.P19` — `pushedBlockOrder` of a change of the held block is unchanged
+- [x] `UNIT-TEST-STPROOF-8-F5SF0T.P20` — `pushedBlockOrder` of a change of a later block, or of another block of the held height, is accepted
+- [x] `UNIT-TEST-STPROOF-8-F5SF0T.P21` — `pushedBlockOrder` of a change of an earlier block is earlier
