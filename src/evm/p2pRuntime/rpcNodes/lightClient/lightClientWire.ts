@@ -17,7 +17,10 @@ export const LIGHT_CLIENT_METHODS = {
     watch: "lightClient_watchStorage"
 } as const;
 
-/** Most keys one `lightClient_watchStorage` call names. */
+/**
+ * Most keys one `lightClient_watchStorage` call names. A subscription holds
+ * more, up to the node's own cap (10,000), across calls.
+ */
 export const MAX_WATCHED_KEYS_PER_CALL = 1024;
 
 /**

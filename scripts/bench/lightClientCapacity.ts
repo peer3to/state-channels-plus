@@ -39,8 +39,11 @@
  * slots on it; BENCH_WATCH_FRESH (0): the chance, per block of its channel,
  * that a peer then watches one never written slot (1: every block);
  * BENCH_WATCH_PREFILL (0): never written slots each peer watches with the
- * config slots, as a long-running peer has gathered them (50 + 974 reaches
- * the node's 1,024 per subscription); BENCH_WATCH_AHEAD_KEYS (0): instead, a
+ * config slots, as a long-running peer has gathered them (a watch call names
+ * at most 1,024 keys, the node's MAX_WATCHED_KEYS, while a subscription holds
+ * up to 10,000, keys_per_partition; 50 + 974 reproduces the dated 1,024-key
+ * row, measured on an older node whose cap per subscription was 1,024, and
+ * is not a full subscription); BENCH_WATCH_AHEAD_KEYS (0): instead, a
  * window of that many never written slots each peer watches with the config
  * slots and, every BENCH_WATCH_AHEAD_EVERY (16) blocks, moves
  * BENCH_WATCH_AHEAD_STEP (48) slots on and watches again in one call, as

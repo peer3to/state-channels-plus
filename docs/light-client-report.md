@@ -669,7 +669,7 @@ ramps did not model. A watch answer carries the same proof, so the node's work p
 grow. The capacity rows are re-run once the light client stack is merged into one pull request.
 
 Which row applies: the third and fourth rows (2026-11-25) watched 50 keys that never expired. Before 2026-11-26 every received block made one commitment read, a key never
-written, and each such key stayed watched, so a long-running peer filled its 1,024 places (fifth
+written, and each such key stayed watched, so a long-running peer filled the 1,024 keys that node allowed per subscription (fifth
 and sixth rows). Watching the commitments of the next 32 heights ahead kept them bounded (last two
 rows) but cost about 60% of the node's capacity, and was removed when the read itself was removed:
 a block received in time no longer reads its commitment (`REQ-BLOCK-PIPE-8-N529VH`), and watched keys
