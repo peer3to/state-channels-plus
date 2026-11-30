@@ -6,18 +6,26 @@ import { waitFor } from "@test/utils/waitFor";
 type Harness = MathPeerTestHarness;
 
 /** A started two-peer channel whose peer 0 counts its nodes' eth_blockNumber requests. */
-async function startCounting(h: Harness) {
+type CountingChannel = {
+    reads: ReturnType<Harness["control"]>["chainReads"];
+    /** Mines one block with a normal transaction; its number. */
+    mine: () => Promise<number>;
+    /** Until the serving node of peer 0 pushed the head `block` or later. */
+    untilPushed: (block: number) => Promise<void>;
+    /** The eth_blockNumber requests counted so far. */
+    requests: () => Promise<number>;
+};
+
+async function startCounting(h: Harness): Promise<CountingChannel> {
     await h.lifecycle.start(2, 0);
     const peer = h.getPeer(0);
     const reads = h.control(peer).chainReads;
     await reads.countBlockNumberRequests().request();
-    /** Mines one block with a normal transaction. */
     const mine = async () => {
         const signer = h.getPeer(1).p2pInstance.chainSigner;
         await fundForGas(signer, randomAddress());
         return await signer.provider!.getBlockNumber();
     };
-    /** Until the serving node of peer 0 pushed the head `block` or later. */
     const untilPushed = (block: number) =>
         waitFor(async () => {
             const head = await reads.servingNodeHead().request();
@@ -30,7 +38,7 @@ async function startCounting(h: Harness) {
 /** Runs `use` on a counting channel and restores the counting afterwards. */
 async function withCounting(
     h: Harness,
-    use: (channel: Awaited<ReturnType<typeof startCounting>>) => Promise<void>
+    use: (channel: CountingChannel) => Promise<void>
 ): Promise<void> {
     const channel = await startCounting(h);
     try {
