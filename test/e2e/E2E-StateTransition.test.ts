@@ -42,6 +42,14 @@ describe("E2E: State Transitions", function () {
             await h.assert.sync.peersInSyncWait();
             await h.assert.sync.blockHeight({ expectedHeight: 35 });
         });
+
+        it("keeps peers in sync over 42 rotation rounds", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3);
+            await h.transition.advanceState({ rounds: 42 }); // 42 rounds = 126 transitions
+            await h.assert.sync.peersInSyncWait();
+            await h.assert.sync.blockHeight({ expectedHeight: 125 });
+        });
     });
 
     describe("State Modifications", function () {

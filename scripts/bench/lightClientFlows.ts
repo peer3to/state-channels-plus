@@ -60,6 +60,12 @@ const FLOWS: readonly Flow[] = [
         test: "keeps peers in sync over 12 rotation rounds"
     },
     {
+        // steadyState with 30 more rounds: the difference leaves out what both pay once (2026-11-30)
+        name: "longSteadyState",
+        file: "e2e/E2E-StateTransition.test.ts",
+        test: "keeps peers in sync over 42 rotation rounds"
+    },
+    {
         name: "snapshot",
         file: "e2e/E2E-StateSnapshots.test.ts",
         test: "should post updated state snapshot on-chain after 3 transitions"
