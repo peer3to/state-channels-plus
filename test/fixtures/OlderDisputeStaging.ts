@@ -124,7 +124,7 @@ export async function readLocalFinalizedHeight(
         h.getPeer(peerIndex),
         async (sm, args) => {
             const snapshot =
-                await sm.agreementManager.getLocalFinalizedSnapshot(
+                await sm.stateProofModule.getLocalFinalizedSnapshot(
                     args.forkId
                 );
             return snapshot ? snapshot.blockHeight : null;
@@ -236,7 +236,7 @@ export async function buildFinalStateCounter(
         h.getPeer(observerIndex),
         async (sm, args, { ethers }) => {
             const { finalProof, finalizedSnapshot } =
-                await sm.agreementManager.buildFinalProof(
+                await sm.stateProofModule.buildFinalProof(
                     args.forkId,
                     args.height ?? undefined
                 );

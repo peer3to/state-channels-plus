@@ -2,7 +2,6 @@ import ADiamondStateMachine from "../ADiamondStateMachine";
 import AgreementManager from "../agreementManager";
 import DisputeBuilder, { type ConstructDisputeResult } from "./DisputeBuilder";
 import { KillDelivery, planKillDelivery } from "./planKillDelivery";
-import type { BuiltStateProof } from "../agreementManager/AgreementManager";
 import { Address, ChannelId, ForkId, Hash } from "../types/types";
 import P2pEventHooks from "@/P2pEventHooks";
 import {
@@ -12,6 +11,8 @@ import {
 } from "@/stateManager/chainFallback/ParticipantTimeoutService";
 import type EventSyncService from "@/stateManager/eventSync/EventSyncService";
 import type StateManager from "@/stateManager/StateManager";
+import type StateProofModule from "@/stateProof/StateProofModule";
+import type { BuiltStateProof } from "@/stateProof/types";
 import Storage from "@/storage";
 import {
     DisputeFraudProofType,
@@ -105,6 +106,7 @@ class DisputeManager {
         signer: ethers.Signer,
         signerAddress: Address,
         agreementManager: AgreementManager,
+        stateProofModule: StateProofModule,
         stateChannelManagerContract: StateChannelManagerInterface,
         p2pEventHooks: P2pEventHooks,
         storage: Storage,
@@ -129,6 +131,7 @@ class DisputeManager {
             signer,
             signerAddress,
             agreementManager,
+            stateProofModule,
             stateChannelManagerContract,
             storage,
             diamondStateMachine,

@@ -111,7 +111,7 @@ export default class StoredBlockMergeService {
             });
             // late signatures can move our own final point
             if (persisted.forkId === sm.forkId)
-                void sm.agreementManager.advanceStoredProof(persisted.forkId);
+                void sm.stateProofModule.advanceStoredProof(persisted.forkId);
         }
 
         return validationResult;

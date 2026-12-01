@@ -407,7 +407,7 @@ export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
             latestStateSnapshot.latestInboundMessageBlockHash,
             latestStateSnapshot.latestInboundMessageBlockHeight
         );
-        const { stateProof } = await this.agreementManager.buildStateProof(
+        const { stateProof } = await this.sm.stateProofModule.buildStateProof(
             forkId,
             blockHeight
         );

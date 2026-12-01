@@ -4,7 +4,7 @@ Test file: [test/unit/AgreementManagerBuildFallback.test.ts](../../../../../../t
 
 ## Overview
 
-Exercises proof construction when local evidence cannot advance the finalized target and checks the returned fallback proof through the public manager boundary.
+Exercises proof construction when local evidence cannot advance the finalized target and checks the returned fallback proof through StateProofModule's public boundary.
 
 ## Tests
 

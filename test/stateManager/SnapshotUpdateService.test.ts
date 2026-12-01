@@ -286,17 +286,17 @@ describe("SnapshotUpdateService", function () {
             async (sm) => {
                 // record-only: each call still runs the real method
                 const outbound = sm.storage.outboundMessages;
-                const agreement = sm.agreementManager;
+                const stateProofs = sm.stateProofModule;
                 const readRange = outbound.getMessageBlocksInRange;
-                const buildProof = agreement.buildStateProof;
+                const buildProof = stateProofs.buildStateProof;
                 const reads = { rangeReads: 0, proofBuilds: 0 };
                 outbound.getMessageBlocksInRange = (...args) => {
                     reads.rangeReads += 1;
                     return readRange.apply(outbound, args);
                 };
-                agreement.buildStateProof = (...args) => {
+                stateProofs.buildStateProof = (...args) => {
                     reads.proofBuilds += 1;
-                    return buildProof.apply(agreement, args);
+                    return buildProof.apply(stateProofs, args);
                 };
                 try {
                     const prepared = await sm.snapshotUpdateService[
@@ -318,7 +318,7 @@ describe("SnapshotUpdateService", function () {
                 } finally {
                     // the own properties shadow the prototype methods
                     Reflect.deleteProperty(outbound, "getMessageBlocksInRange");
-                    Reflect.deleteProperty(agreement, "buildStateProof");
+                    Reflect.deleteProperty(stateProofs, "buildStateProof");
                 }
             },
             {}

@@ -355,7 +355,7 @@ describe("Unit: AgreementManager history pruning", function () {
                 h.getPeer(peerIndex),
                 async (sm, args) => {
                     // its read waits for the queued stored-proof writes
-                    await sm.agreementManager.getLocalFinalizedSnapshot(
+                    await sm.stateProofModule.getLocalFinalizedSnapshot(
                         args.newForkId
                     );
                     return {

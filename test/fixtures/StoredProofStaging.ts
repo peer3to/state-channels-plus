@@ -66,10 +66,9 @@ export async function storedProofView(
     return h.execOnHost(
         h.getPeer(peerIndex),
         async (sm, args, modules) => {
-            const am = sm.agreementManager;
             const forkId = args.forkId ?? sm.forkId;
             // its read waits for the queued stored-proof writes
-            await am.getLocalFinalizedSnapshot(forkId);
+            await sm.stateProofModule.getLocalFinalizedSnapshot(forkId);
             const stored = sm.storage.storedProofs.get(forkId);
             const genesis =
                 sm.storage.stateSnapshots.getGenesisSnapshotByForkId(forkId);
@@ -84,7 +83,7 @@ export async function storedProofView(
                 hopHeights: stored.hops.map((hop) =>
                     hop.milestone.blockConfirmations.map(
                         (confirmation) =>
-                            am.getLastBlockFromMilestone({
+                            sm.stateProofModule.getLastBlockFromMilestone({
                                 blockConfirmations: [confirmation]
                             })!.height
                     )
@@ -475,7 +474,7 @@ export async function assertOldForkAdvanceKeepsActiveStoredProof(
 
     await h.execOnHost(
         h.getPeer(peerIndex),
-        (sm, args) => sm.agreementManager.advanceStoredProof(args.forkId),
+        (sm, args) => sm.stateProofModule.advanceStoredProof(args.forkId),
         { forkId: originalForkId }
     );
     const after = await storedProofView(h, peerIndex, newForkId);
@@ -768,7 +767,7 @@ export async function assertGenesisResetStartsStoredProof(
             });
             // the install stores the genesis in the same step
             sm.storage.stateSnapshots.storeStateSnapshot(genesis);
-            sm.agreementManager.resetStoredProof(genesis, encodedState);
+            sm.stateProofModule.resetStoredProof(genesis, encodedState);
             return {
                 forkId: String(genesis.forkID),
                 hash: String(genesis.hash)
@@ -832,7 +831,9 @@ export async function readConflictFinalPoints(
             );
             return {
                 evidenceBefore,
-                own: points(await am.getProvableFinalPoints(forkId)),
+                own: points(
+                    await sm.stateProofModule.getProvableFinalPoints(forkId)
+                ),
                 evidence: points(await am.getEvidenceFinalPoints(forkId))
             };
         },
@@ -897,7 +898,9 @@ export async function readEvidenceFinalPoints(
                 height: Number(snapshot.blockHeight)
             }));
         return {
-            own: points(await am.getProvableFinalPoints(sm.forkId)),
+            own: points(
+                await sm.stateProofModule.getProvableFinalPoints(sm.forkId)
+            ),
             evidence: points(await am.getEvidenceFinalPoints(sm.forkId))
         };
     });
@@ -915,7 +918,7 @@ export async function reRootStoredProofAt(
             const snapshot = sm.storage.stateSnapshots.getStateSnapshotByHash(
                 args.anchor
             )!;
-            await sm.agreementManager.reRootStoredProof(snapshot);
+            await sm.stateProofModule.reRootStoredProof(snapshot);
         },
         { anchor: anchorHash }
     );
@@ -952,7 +955,7 @@ export async function queueHeldReRoot(
                 args.anchor
             )!;
             // detached: the re-root waits at its walk until released
-            void sm.agreementManager.reRootStoredProof(snapshot);
+            void sm.stateProofModule.reRootStoredProof(snapshot);
         },
         { anchor: anchor.hash }
     );

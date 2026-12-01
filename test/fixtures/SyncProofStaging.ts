@@ -148,7 +148,7 @@ export async function postSnapshotAt(
 
 /**
  * The peer's own proof through `blockHeight` (default: its head), built by
- * `AgreementManager.buildStateProof` from its local diamond's anchor and
+ * `StateProofModule.buildStateProof` from its local diamond's anchor and
  * walked by the chain.
  */
 export async function constructProof(
@@ -165,7 +165,10 @@ export async function constructProof(
                 args.blockHeight ??
                 sm.storage.blocks.getLatestBlockHeight(forkId);
             try {
-                const built = await am.buildStateProof(forkId, height);
+                const built = await sm.stateProofModule.buildStateProof(
+                    forkId,
+                    height
+                );
                 const chain =
                     await sm.stateChannelManagerContract.verifyMilestones.staticCall(
                         {
@@ -188,7 +191,7 @@ export async function constructProof(
                     milestones: built.stateProof.milestones.map((milestone) =>
                         milestone.blockConfirmations.map(
                             (confirmation) =>
-                                am.getLastBlockFromMilestone({
+                                sm.stateProofModule.getLastBlockFromMilestone({
                                     blockConfirmations: [confirmation]
                                 })!.height
                         )
@@ -436,7 +439,7 @@ export async function applyPayloads(
                         localFinalizedHeights.push(
                             a.readLocalFinality
                                 ? ((
-                                      await sm.agreementManager.getLocalFinalizedSnapshot(
+                                      await sm.stateProofModule.getLocalFinalizedSnapshot(
                                           a.forkId
                                       )
                                   )?.blockHeight ?? null)
@@ -1694,7 +1697,7 @@ export async function stageLowerHopConflictServedByRelay(
     const finalPointHeights = await h.execOnHost(
         requester,
         async (sm, args) =>
-            (await sm.agreementManager.getProvableFinalPoints(args.forkId)).map(
+            (await sm.stateProofModule.getProvableFinalPoints(args.forkId)).map(
                 (point) => point.blockHeight
             ),
         { forkId }
@@ -1788,7 +1791,7 @@ export async function readReceivedFinalHistory(
                 served.stateProof,
                 evidence
             );
-            const history = await am.getReceivedFinalHistory(
+            const history = await sm.stateProofModule.getReceivedFinalHistory(
                 args.forkId,
                 served.stateProof,
                 evidence,

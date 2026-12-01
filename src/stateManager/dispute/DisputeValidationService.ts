@@ -4,14 +4,16 @@ import type StateManager from "../StateManager";
 import DisputeValidationStrategy from "../validationStrategy/DisputeValidationStrategy";
 import ADiamondStateMachine from "@/ADiamondStateMachine";
 import AgreementManager from "@/agreementManager";
+import { getEmptyTimeoutStruct } from "@/disputeManager/DisputeBuilder";
+import { Block, StateSnapshot } from "@/models";
+import { getJoiners } from "@/stateProof/hopSigners";
+import type StateProofModule from "@/stateProof/StateProofModule";
 import {
     type FinalHistory,
     ProofTier,
     type ProofTierWalk,
     type StateProofEvidence
-} from "@/agreementManager/AgreementManager";
-import { getEmptyTimeoutStruct } from "@/disputeManager/DisputeBuilder";
-import { Block, StateSnapshot } from "@/models";
+} from "@/stateProof/types";
 import Storage from "@/storage";
 import type { BlockPredecessor } from "@/storage/QueueStorage";
 import { timeoutWaitTime } from "@/types";
@@ -79,6 +81,7 @@ export default class DisputeValidationService {
     private readonly diamondStateMachine: ADiamondStateMachine;
     private readonly stateChannelManagerContract: StateChannelManagerInterface;
     private readonly agreementManager: AgreementManager;
+    private readonly stateProofModule: StateProofModule;
     private readonly logger: Logger;
     constructor(private readonly stateManager: StateManager) {
         this.logger = stateManager.logger.child({
@@ -89,6 +92,7 @@ export default class DisputeValidationService {
         this.stateChannelManagerContract =
             stateManager.stateChannelManagerContract;
         this.agreementManager = stateManager.agreementManager;
+        this.stateProofModule = stateManager.stateProofModule;
         this.disputeFraudProofService = new DisputeFraudProofService(
             this.storage,
             this.logger
@@ -230,7 +234,7 @@ export default class DisputeValidationService {
         evidence: StateProofEvidence,
         walk: ProofTierWalk
     ): Promise<Address[][]> {
-        const own = await this.agreementManager.tryBuildStateProof(
+        const own = await this.stateProofModule.tryBuildStateProof(
             forkId,
             this.storage.blocks.getLatestBlockHeight(forkId)
         );
@@ -239,7 +243,7 @@ export default class DisputeValidationService {
             forkId,
             own.stateProof,
             own.evidence,
-            await this.agreementManager.getReceivedFinalHistory(
+            await this.stateProofModule.getReceivedFinalHistory(
                 forkId,
                 stateProof,
                 evidence,
@@ -612,9 +616,9 @@ export default class DisputeValidationService {
         // ascending: each block's hash is the next block's previous hash, the
         // last block's is F's inbound head
         const index = skipped.blocks.findIndex((messageBlock) =>
-            this.agreementManager
-                .getJoiners([messageBlock])
-                .some((joiner) => !participants.has(getChecksumAddress(joiner)))
+            getJoiners([messageBlock]).some(
+                (joiner) => !participants.has(getChecksumAddress(joiner))
+            )
         );
         if (index === -1) return undefined;
         const blockHash =
@@ -1568,11 +1572,11 @@ export default class DisputeValidationService {
     ): Promise<boolean> {
         const { forkId, timeout } = dispute.input;
         const finalized =
-            await this.agreementManager.getLocalFinalizedSnapshot(forkId);
+            await this.stateProofModule.getLocalFinalizedSnapshot(forkId);
         if (!finalized || finalized.blockHeight < Number(timeout.blockHeight))
             return false;
         const { finalProof, finalizedSnapshot } =
-            await this.agreementManager.buildFinalProof(forkId);
+            await this.stateProofModule.buildFinalProof(forkId);
         const proof = { finalProof };
         const logMetadata = {
             dispute: LoggerUtils.getDisputeMetadata(dispute),

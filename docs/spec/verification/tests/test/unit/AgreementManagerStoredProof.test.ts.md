@@ -1,7 +1,7 @@
 # AgreementManagerStoredProof.test.ts
 
 Test file: [test/unit/AgreementManagerStoredProof.test.ts](../../../../../../test/unit/AgreementManagerStoredProof.test.ts)
-Exercises: [AgreementManager.ts](../../../../implementation/source/src/agreementManager/AgreementManager.ts.md)
+Exercises: [AgreementManager.ts](../../../../implementation/source/src/agreementManager/AgreementManager.ts.md), [StateProofModule.ts](../../../../implementation/source/src/stateProof/StateProofModule.ts.md)
 
 ## Overview
 

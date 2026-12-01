@@ -4,7 +4,7 @@ Test file: [test/unit/AgreementManager.test.ts](../../../../../../test/unit/Agre
 
 ## Overview
 
-The suite drives AgreementManager through harness queries and its public methods on live channels.
+The suite drives AgreementManager and StateProofModule through harness queries and its public methods on live channels.
 It checks latest signer evidence, everyone-signed predicates, milestone-only `buildStateProof`,
 final and latest snapshot selection, and reduction inputs. Built proofs are checked by the chain
 verifier. The genesis case keeps an unfinalized block-zero run in one milestone and checks the

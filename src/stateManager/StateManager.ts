@@ -45,6 +45,7 @@ import type {
     CustomRpcContext
 } from "@/rpc/network/registry";
 import StateChannelEventListener from "@/StateChannelEventListener";
+import StateProofModule from "@/stateProof/StateProofModule";
 import Storage from "@/storage";
 
 import { Status, TimeConfig } from "@/types";
@@ -85,6 +86,7 @@ class StateManager<
      */
     signer: HostNonceManager;
     signerAddress: Address;
+    stateProofModule: StateProofModule;
     agreementManager: AgreementManager;
     stateChannelEventListener: StateChannelEventListener;
     disputeManager: DisputeManager;
@@ -195,9 +197,19 @@ class StateManager<
             this.eventSyncService,
             logger
         );
+        this.stateProofModule = new StateProofModule(
+            this.storage,
+            this.eventSyncService,
+            this.logger,
+            () => this.channelId,
+            () => this.forkId,
+            this.diamondStateMachine.localDiamondContract,
+            this.stateChannelManagerContract
+        );
         this.agreementManager = new AgreementManager(
             this.storage,
             this.eventSyncService,
+            this.stateProofModule,
             this.logger,
             () => this.channelId,
             () => this.forkId,
@@ -209,6 +221,7 @@ class StateManager<
             signer,
             signerAddress,
             this.agreementManager,
+            this.stateProofModule,
             this.stateChannelManagerContract,
             this.p2pEventHooks,
             this.storage,

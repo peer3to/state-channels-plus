@@ -514,6 +514,37 @@ A missing tail block makes construction fail.
 
 <a id="req-proofstore-6-x7ft2k.t1.p1"></a>`REQ-PROOFSTORE-6-X7FT2K.T1.P1` — A dropped tail block above the stored final point makes construction throw with the missing-block error.
 
+#### <a id="req-proofstore-6-x7ft2k.t2"></a>`REQ-PROOFSTORE-6-X7FT2K.T2`
+
+**Requirements / invariants:**
+
+[`REQ-PROOFSTORE-6-X7FT2K`](proof-store.md#req-proofstore-6-x7ft2k)
+
+**Setup and stimulus:**
+
+Read the final points of a record with hops below and above the local mirror's anchor and of a record
+without hops, and prove exactly one final point with the record's point at that height present,
+unprovable or absent, with other records available.
+
+**Expected result:**
+
+Only points above the anchor are provable, none without a hop. The record's own point decides at its
+height; another record is used only where the record has no point.
+
+**Required permutations:**
+
+<a id="req-proofstore-6-x7ft2k.t2.p1"></a>`REQ-PROOFSTORE-6-X7FT2K.T2.P1` — A record with hop points at, below and above the local mirror's anchor: only the points above it are provable, in hop order.
+
+<a id="req-proofstore-6-x7ft2k.t2.p2"></a>`REQ-PROOFSTORE-6-X7FT2K.T2.P2` — A record without hops: there is no local final point.
+
+<a id="req-proofstore-6-x7ft2k.t2.p3"></a>`REQ-PROOFSTORE-6-X7FT2K.T2.P3` — The record has a point at the height: its hops up to that point prove exactly it, and no other record is read.
+
+<a id="req-proofstore-6-x7ft2k.t2.p4"></a>`REQ-PROOFSTORE-6-X7FT2K.T2.P4` — The record has a point at the height that its hops do not prove from the anchor: there is no proof, and no other record is read.
+
+<a id="req-proofstore-6-x7ft2k.t2.p5"></a>`REQ-PROOFSTORE-6-X7FT2K.T2.P5` — The record has no point at the height: the first other record whose hops prove that point is used.
+
+<a id="req-proofstore-6-x7ft2k.t2.p6"></a>`REQ-PROOFSTORE-6-X7FT2K.T2.P6` — The height is the local mirror's anchor: there is no proof, and no other record is read.
+
 #### <a id="req-proofstore-7-b5pw2p.t1"></a>`REQ-PROOFSTORE-7-B5PW2P.T1`
 
 **Requirements / invariants:**

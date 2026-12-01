@@ -40,7 +40,7 @@ export interface BlockBundle {
 }
 
 /**
- * Projection of this peer's own state proof (AgreementManager.buildStateProof)
+ * Projection of this peer's own state proof (StateProofModule.buildStateProof)
  * plus the chain's verdicts on it (verifyMilestones from the chain's anchor,
  * isMilestoneFinal).
  */

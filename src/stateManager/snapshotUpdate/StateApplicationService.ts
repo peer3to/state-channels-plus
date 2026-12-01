@@ -199,7 +199,7 @@ export default class StateApplicationService {
         // A genesis install starts the fork's stored proof, in this step
         const installed = StateSnapshot.from(stateSnapshot);
         if (installed.isGenesis)
-            sm.agreementManager.resetStoredProof(installed, encodedState);
+            sm.stateProofModule.resetStoredProof(installed, encodedState);
         // Update the forkId to the new fork
         sm.forkId = stateSnapshot.forkId;
         sm.membershipService.publishOffChainEligibility(

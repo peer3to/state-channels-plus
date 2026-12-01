@@ -221,7 +221,7 @@ export async function heldHistoryAt(
         h.getPeer(peerIndex),
         async (sm, args) => {
             // its read waits for the queued stored-proof writes
-            await sm.agreementManager.getLocalFinalizedSnapshot(args.forkId);
+            await sm.stateProofModule.getLocalFinalizedSnapshot(args.forkId);
             return args.points.map(({ snapshotHash, stateHash }, height) => ({
                 height,
                 block:
@@ -369,7 +369,7 @@ export async function peerBlockHeights(
         h.getPeer(peerIndex),
         async (sm, args) => {
             // its read waits for the queued stored-proof writes
-            await sm.agreementManager.getLocalFinalizedSnapshot(args.forkId);
+            await sm.stateProofModule.getLocalFinalizedSnapshot(args.forkId);
             const heights: number[] = [];
             const latestHeight = sm.storage.blocks.getLatestBlockHeight(
                 args.forkId

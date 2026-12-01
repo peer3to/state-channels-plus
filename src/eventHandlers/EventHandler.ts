@@ -142,7 +142,7 @@ export class EventHandler {
         // the anchor moved: the stored proof of its fork is rooted there. Not
         // awaited: the re-root waits for queued proof writes, which can wait
         // for event recovery.
-        void this.stateManager.agreementManager.reRootStoredProof(mirrored);
+        void this.stateManager.stateProofModule.reRootStoredProof(mirrored);
         // a fork the anchor left keeps no proof evidence
         this.stateManager.agreementManager.dropLeftForkEvidence(mirrored);
         await this.processStateSnapshotUpdated(channelId, stateSnapshot);
@@ -711,7 +711,7 @@ export class EventHandler {
         // resolves undefined and the dispute builds its own
         const latestStateProof = this.storage.disputes.didIDispute(forkId)
             ? undefined
-            : this.stateManager.agreementManager
+            : this.stateManager.stateProofModule
                   .buildStateProof(
                       forkId,
                       this.storage.blocks.getLatestBlockHeight(forkId)

@@ -1415,7 +1415,7 @@ export class StubService extends ANetworkRpcService<
 
     /** Turn this host's history pruning (`PRUNE_HISTORY`) on or off. */
     public setHistoryPruning(isPruned: boolean): void {
-        this.sm.agreementManager.pruneHistory = isPruned;
+        this.sm.stateProofModule.pruneHistory = isPruned;
     }
 
     public restoreMaxTransactionBytes(): void {
@@ -4396,10 +4396,10 @@ export class StubService extends ANetworkRpcService<
      * checked against storage, so an edit alone does not move it.
      */
     public async rebuildStoredProof(forkId: ForkId): Promise<void> {
-        const agreementManager = this.sm.agreementManager;
-        await agreementManager.advanceStoredProof(forkId);
+        const stateProofModule = this.sm.stateProofModule;
+        await stateProofModule.advanceStoredProof(forkId);
         this.sm.storage.storedProofs.delete(forkId);
-        await agreementManager.advanceStoredProof(forkId);
+        await stateProofModule.advanceStoredProof(forkId);
     }
 
     /**
@@ -5123,22 +5123,22 @@ export class StubService extends ANetworkRpcService<
 
     /**
      * Park the next walk from the trusted start `startHash` that a stored
-     * proof read or write runs (`AgreementManager.walkFromStart`: an
+     * proof read or write runs (`StateProofModule.walkFromStart`: an
      * advance's fold, a re-root, a proof build) until
      * `releaseStoredProofWalk`. A held write keeps the stored-proof write
      * queue waiting behind it. Later walks run unheld.
      */
     public holdStoredProofWalkFrom(startHash: Hash): void {
-        const agreementManager = this.sm.agreementManager;
-        const original = agreementManager["walkFromStart"];
+        const stateProofModule = this.sm.stateProofModule;
+        const original = stateProofModule["walkFromStart"];
         let release!: () => void;
         const gate = new Promise<void>((resolve) => (release = resolve));
         const restore = () => {
-            agreementManager["walkFromStart"] = original;
+            stateProofModule["walkFromStart"] = original;
         };
         const hold = { entered: 0, release, restore };
         this.storedProofWalkHold = hold;
-        agreementManager["walkFromStart"] = async function (
+        stateProofModule["walkFromStart"] = async function (
             forkId,
             stateProof,
             evidence,
@@ -5150,7 +5150,7 @@ export class StubService extends ANetworkRpcService<
                 await gate;
             }
             return original.call(
-                agreementManager,
+                stateProofModule,
                 forkId,
                 stateProof,
                 evidence,

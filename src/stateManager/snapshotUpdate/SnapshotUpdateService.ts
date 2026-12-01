@@ -456,8 +456,8 @@ export default class SnapshotUpdateService {
             // diamond's anchor (a lagging mirror only lengthens it). Its target
             // is the snapshot the last milestone's first block commits to;
             // the unfinalized tail is never the target.
-            const agreementManager = this.stateManager.agreementManager;
-            const tried = await agreementManager.tryBuildStateProof(
+            const stateProofModule = this.stateManager.stateProofModule;
+            const tried = await stateProofModule.tryBuildStateProof(
                 forkId,
                 latestBlockHeight,
                 { finalizedOnly: true }
@@ -484,7 +484,7 @@ export default class SnapshotUpdateService {
             // on the active fork a failed build throws why
             const built =
                 tried ??
-                (await agreementManager.buildStateProof(
+                (await stateProofModule.buildStateProof(
                     forkId,
                     latestBlockHeight,
                     { finalizedOnly: true }

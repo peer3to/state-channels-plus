@@ -3018,17 +3018,17 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
      * reads are not counted). `failFirst` rejects the first counted build.
      */
     public stubCountStateProofBuilds(options: { failFirst: boolean }): boolean {
-        const agreementManager = this.service.sm.agreementManager;
+        const stateProofModule = this.service.sm.stateProofModule;
         if (!this.service.stubOriginals.has("stateProofBuilds"))
             this.service.stubOriginals.set(
                 "stateProofBuilds",
-                agreementManager.tryBuildStateProof.bind(agreementManager)
+                stateProofModule.tryBuildStateProof.bind(stateProofModule)
             );
         const build = this.service.stubOriginals.get(
             "stateProofBuilds"
-        ) as typeof agreementManager.tryBuildStateProof;
+        ) as typeof stateProofModule.tryBuildStateProof;
         this.service.stateProofBuildCount = 0;
-        agreementManager.tryBuildStateProof = async (
+        stateProofModule.tryBuildStateProof = async (
             forkId,
             blockHeight,
             buildOptions
@@ -3157,12 +3157,12 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
      * caller can never take it instead and leave the test's race unstaged.
      */
     public stubPauseConstructDisputeAtStateProof(forkId: ForkId): boolean {
-        const agreementManager = this.service.sm.agreementManager;
+        const stateProofModule = this.service.sm.stateProofModule;
         const disputeManager = this.service.sm.disputeManager;
         if (!this.service.stubOriginals.has("constructDisputeStateProof")) {
             this.service.stubOriginals.set(
                 "constructDisputeStateProof",
-                agreementManager.tryBuildStateProof.bind(agreementManager)
+                stateProofModule.tryBuildStateProof.bind(stateProofModule)
             );
         }
         if (!this.service.stubOriginals.has("constructDisputeEntry")) {
@@ -3173,7 +3173,7 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         }
         const originalStateProof = this.service.stubOriginals.get(
             "constructDisputeStateProof"
-        ) as typeof agreementManager.tryBuildStateProof;
+        ) as typeof stateProofModule.tryBuildStateProof;
         const originalConstruct = this.service.stubOriginals.get(
             "constructDisputeEntry"
         ) as typeof disputeManager.constructDispute;
@@ -3210,7 +3210,7 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
             });
         };
 
-        agreementManager.tryBuildStateProof = async (
+        stateProofModule.tryBuildStateProof = async (
             requestedForkId,
             blockHeight,
             options
@@ -3251,9 +3251,9 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
             "constructDisputeStateProof"
         );
         if (originalStateProof === undefined) return false;
-        const agreementManager = this.service.sm.agreementManager;
-        agreementManager.tryBuildStateProof =
-            originalStateProof as typeof agreementManager.tryBuildStateProof;
+        const stateProofModule = this.service.sm.stateProofModule;
+        stateProofModule.tryBuildStateProof =
+            originalStateProof as typeof stateProofModule.tryBuildStateProof;
         this.service.stubOriginals.delete("constructDisputeStateProof");
 
         const originalConstruct = this.service.stubOriginals.get(

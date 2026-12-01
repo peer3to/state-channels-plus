@@ -192,7 +192,7 @@ dispute never reaches the chain).
 
 The window after that check is closed too. An exit snapshot that lands while the self-removal dispute is
 built moves the leaver's anchor past its latest block; in the
-[AgreementManager report](../implementation/source/src/agreementManager/AgreementManager.ts.md)
+[StateProofModule report](../implementation/source/src/stateProof/StateProofModule.ts.md)
 the sibling `tryBuildStateProof` returns no proof below the anchor (this view is behind the chain), as
 `tryBuildFinalProofAt` and `computeLocalFinalizedSnapshot` already did, and `buildStateProof` delegates to it and
 keeps the one "below its anchor at height …" throw. In the
@@ -206,7 +206,7 @@ early proof build in `EventHandler` still resolves any failed build to undefined
 [`UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P56`](../implementation/source/src/stateManager/membership/LeaveChannelService.ts.md#unit-test-leave-channel-service-1-cx6qh9) (the watchdog's check finds the exit pending, the
 construction is parked, the exit snapshot lands, then it is released),
 [`UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P55`](../implementation/source/src/disputeManager/DisputeManager.ts.md#unit-test-dispute-manager-1-sqv6zd) and
-[`UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P66`](../implementation/source/src/agreementManager/AgreementManager.ts.md#unit-test-agreement-manager-1-kj6q9d). Switching `constructDispute` back to `buildStateProof`
+[`UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P66`](../implementation/source/src/stateProof/StateProofModule.ts.md#unit-test-agreement-manager-1-kj6q9d). Switching `constructDispute` back to `buildStateProof`
 makes the first two fail with "below its anchor". [`FIND-LEAVE-5-7071C7`](open-findings.md#find-leave-5-7071c7) is resolved.
 
 ## Still-syncing responder answers at once — 2026-10-26

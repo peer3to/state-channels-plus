@@ -19,19 +19,19 @@ export async function constructDisputeWithLatestStateProof(
             const latestStateProof =
                 args.blocksBehind === null
                     ? Promise.resolve(undefined)
-                    : sm.agreementManager.buildStateProof(
+                    : sm.stateProofModule.buildStateProof(
                           forkId,
                           sm.storage.blocks.getLatestBlockHeight(forkId) -
                               args.blocksBehind
                       );
             await latestStateProof;
             // record-only: count the builds construction makes itself
-            const agreementManager = sm.agreementManager;
-            const tryBuildStateProof = agreementManager.tryBuildStateProof;
+            const stateProofModule = sm.stateProofModule;
+            const tryBuildStateProof = stateProofModule.tryBuildStateProof;
             let builds = 0;
-            agreementManager.tryBuildStateProof = (...buildArgs) => {
+            stateProofModule.tryBuildStateProof = (...buildArgs) => {
                 builds++;
-                return tryBuildStateProof.apply(agreementManager, buildArgs);
+                return tryBuildStateProof.apply(stateProofModule, buildArgs);
             };
             try {
                 const { dispute, auditingData } =
@@ -55,7 +55,7 @@ export async function constructDisputeWithLatestStateProof(
                     ));
                 return { builds, verified };
             } finally {
-                agreementManager.tryBuildStateProof = tryBuildStateProof;
+                stateProofModule.tryBuildStateProof = tryBuildStateProof;
             }
         },
         { blocksBehind },

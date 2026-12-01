@@ -128,7 +128,7 @@ export class QueryService extends ANetworkRpcService<QueryRpcMethods> {
         const height =
             blockHeight ??
             Math.max(0, this.storage.blocks.getLatestBlockHeight(forkId));
-        const built = await agreementManager.buildStateProof(forkId, height);
+        const built = await sm.stateProofModule.buildStateProof(forkId, height);
         const proof = built.stateProof;
 
         const chainWalk = await agreementManager.walkFromChainAnchor(

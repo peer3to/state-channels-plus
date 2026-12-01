@@ -263,7 +263,9 @@ describe("Unit: AgreementManager proof construction", function () {
                         args.forkId,
                         args.headHeight
                     );
-                    const view = await am.buildFinalProof(args.forkId);
+                    const view = await sm.stateProofModule.buildFinalProof(
+                        args.forkId
+                    );
                     const chainWalk = above
                         ? await sm.stateChannelManagerContract.verifyMilestones.staticCall(
                               above

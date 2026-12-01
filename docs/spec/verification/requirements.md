@@ -771,7 +771,7 @@ Specification cases tested: 4/4.
 Specification cases tested: 2/2.
 
 [`REQ-PROOFSTORE-6-X7FT2K` (Readers use the stored proof)](../specification/storage/proof-store.md#req-proofstore-6-x7ft2k)
-Specification cases tested: 1/1.
+Specification cases tested: 7/7.
 
 [`REQ-PROOFSTORE-7-B5PW2P` (Proof evidence outside block history)](../specification/storage/proof-store.md#req-proofstore-7-b5pw2p)
 Specification cases tested: 11/11.

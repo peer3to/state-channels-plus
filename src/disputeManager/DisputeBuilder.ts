@@ -1,9 +1,10 @@
 import ADiamondStateMachine from "../ADiamondStateMachine";
 import AgreementManager from "../agreementManager";
-import type { BuiltStateProof } from "../agreementManager/AgreementManager";
 import { StateSnapshot } from "../models";
 import { Address, ChannelId, ForkId, Hash } from "../types/types";
 import type EventSyncService from "@/stateManager/eventSync/EventSyncService";
+import type StateProofModule from "@/stateProof/StateProofModule";
+import type { BuiltStateProof } from "@/stateProof/types";
 import Storage from "@/storage";
 import { FraudProofType, toSolidityFraudProofType } from "@/types/sol-enums";
 import {
@@ -113,6 +114,7 @@ export default class DisputeBuilder {
         private readonly signer: ethers.Signer,
         private readonly signerAddress: Address,
         private readonly agreementManager: AgreementManager,
+        private readonly stateProofModule: StateProofModule,
         private readonly stateChannelManagerContract: StateChannelManagerInterface,
         private readonly storage: Storage,
         private readonly diamondStateMachine: ADiamondStateMachine,
@@ -195,7 +197,7 @@ export default class DisputeBuilder {
         const builtStateProof =
             latestStateProof?.blockHeight === inputs.latestBlockHeight
                 ? latestStateProof
-                : await this.agreementManager.tryBuildStateProof(
+                : await this.stateProofModule.tryBuildStateProof(
                       forkId,
                       inputs.latestBlockHeight
                   );
@@ -232,7 +234,7 @@ export default class DisputeBuilder {
                 `reconstructAuditingData - no stored snapshot ${input.latestStateSnapshotHash}`
             );
         // the genesis has the empty proof
-        const built = await this.agreementManager.buildStateProof(
+        const built = await this.stateProofModule.buildStateProof(
             forkId,
             latestStateSnapshot.isGenesis ? -1 : latestStateSnapshot.blockHeight
         );
@@ -276,7 +278,7 @@ export default class DisputeBuilder {
             // search stops, as no proof of this height can be built
             if (!this.storage.blocks.getBlock(forkId, height)) break;
             const builtStateProof =
-                await this.agreementManager.tryBuildStateProof(forkId, height, {
+                await this.stateProofModule.tryBuildStateProof(forkId, height, {
                     heldTailOnly: true
                 });
             // below the anchor, or a block of the run this height's proof

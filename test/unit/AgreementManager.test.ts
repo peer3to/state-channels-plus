@@ -235,7 +235,7 @@ describe("Unit: AgreementManager", function () {
                 async (sm, args) => {
                     let thrownMessage = "";
                     try {
-                        await sm.agreementManager.buildStateProof(
+                        await sm.stateProofModule.buildStateProof(
                             args.bogusForkId,
                             0
                         );
@@ -272,7 +272,7 @@ describe("Unit: AgreementManager", function () {
                 async (sm, args) => {
                     let thrownMessage = "";
                     try {
-                        await sm.agreementManager.buildStateProof(
+                        await sm.stateProofModule.buildStateProof(
                             args.forkId,
                             args.requestedHeight
                         );
@@ -311,7 +311,7 @@ describe("Unit: AgreementManager", function () {
                 h.getPeer(0),
                 async (sm, args) => ({
                     isBuilt:
-                        (await sm.agreementManager.tryBuildStateProof(
+                        (await sm.stateProofModule.tryBuildStateProof(
                             args.forkId,
                             args.requestedHeight
                         )) !== undefined

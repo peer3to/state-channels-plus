@@ -29,7 +29,7 @@ import { expect } from "chai";
 
 // A fresh requester (a held spectator with no history of its own) applies
 // served payloads through the real `applySyncResponse`, then rebuilds its
-// own proof with `AgreementManager.buildStateProof` and walks it on chain.
+// own proof with `StateProofModule.buildStateProof` and walks it on chain.
 describe("Unit: SpectateService sync persistence and reconstruction", function () {
     describe("proof start below the receiver's finalized state", function () {
         it("U54/U56: a proof from the anchor reaching the receiver's own finalized head → accepted again without installing its state again or re-running a block, stored blocks, signers and state unchanged", async function () {

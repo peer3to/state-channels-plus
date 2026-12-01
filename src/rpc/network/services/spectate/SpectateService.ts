@@ -1,9 +1,4 @@
 import SpectateServiceRpcMethods from "./SpectateRpcMethods";
-import {
-    ProofTier,
-    type ProofTierWalk,
-    type StateProofEvidence
-} from "@/agreementManager/AgreementManager";
 import { DisconnectPolicy } from "@/DisconnectPolicy";
 import { END_OF_BLOCK_LOG_INDEX } from "@/eventHandlers/EventHandler";
 import { Block, StateSnapshot } from "@/models";
@@ -12,6 +7,11 @@ import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
 import { HandshakeCompletedGuard } from "@/rpc/network/guards";
 import type { ReductionComputation } from "@/stateManager/reduction/ReductionComputationService";
 import { findDoubleSigners } from "@/stateManager/utils/findDoubleSigners";
+import {
+    ProofTier,
+    type ProofTierWalk,
+    type StateProofEvidence
+} from "@/stateProof/types";
 import NetworkTransport from "@/transport/NetworkTransport";
 import { DisputeWindowVerification, SyncPayload } from "@/types";
 import { isCommittedParticipantStatus } from "@/types/flags";
@@ -1247,7 +1247,10 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
         // A computed, uninstalled successor has no local blocks or milestones:
         // its proof is empty and its genesis is the final point.
         const built = hasInstalledGenesis
-            ? await agreementManager.buildStateProof(forkId, targetBlockHeight)
+            ? await stateManager.stateProofModule.buildStateProof(
+                  forkId,
+                  targetBlockHeight
+              )
             : undefined;
         const latestStateProof: StateProofStruct = built?.stateProof ?? {
             milestones: []
@@ -1459,7 +1462,7 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
                 if (!persistProof) return { shouldAbort: true, isStale: false };
                 // the stored proof the walk proves, written with the history
                 const storedProof =
-                    await stateManager.agreementManager.stageSyncedStoredProof(
+                    await stateManager.stateProofModule.stageSyncedStoredProof(
                         syncPayload.stateProof,
                         evidence,
                         walk,

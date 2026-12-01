@@ -1,8 +1,8 @@
 // @spec-test-coverage-ignore: proof-owner staging shared by mapped AgreementManager and snapshot-update tests
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
-import type { BuiltStateProof } from "@/agreementManager/AgreementManager";
 import Block from "@/models/Block";
 import type StateSnapshot from "@/models/StateSnapshot";
+import type { BuiltStateProof } from "@/stateProof/types";
 import { BlockOrigin } from "@/storage/QueueStorage";
 import { Status } from "@/types";
 import type { BlockHeight, ForkId } from "@/types/types";
@@ -27,7 +27,7 @@ export type SnapshotRef = {
     stateHash: string;
 };
 
-/** One tier's walk of a proof (`AgreementManager.ProofTierWalk`). */
+/** One tier's walk of a proof (`ProofTierWalk`). */
 export type TierWalkView = {
     tier: string;
     /** null: the tier walked from the fork genesis */
@@ -38,7 +38,7 @@ export type TierWalkView = {
     replayBlockIndex: number;
 };
 
-/** A proof built by `AgreementManager.buildStateProof`, with the chain's walk of it. */
+/** A proof built by `StateProofModule.buildStateProof`, with the chain's walk of it. */
 export type BuiltProofView = {
     /** the proof itself, strings only */
     stateProof: StateProofStruct;
@@ -95,9 +95,13 @@ export async function tryBuildProofView(
             });
             let built: BuiltStateProof;
             try {
-                built = await am.buildStateProof(forkId, height, {
-                    finalizedOnly: args.finalizedOnly ?? false
-                });
+                built = await sm.stateProofModule.buildStateProof(
+                    forkId,
+                    height,
+                    {
+                        finalizedOnly: args.finalizedOnly ?? false
+                    }
+                );
             } catch (error) {
                 return {
                     thrown:
@@ -115,7 +119,7 @@ export async function tryBuildProofView(
             }) =>
                 milestone.blockConfirmations.map(
                     (confirmation) =>
-                        am.getLastBlockFromMilestone({
+                        sm.stateProofModule.getLastBlockFromMilestone({
                             blockConfirmations: [confirmation]
                         })!
                 );
@@ -164,8 +168,9 @@ export async function tryBuildProofView(
                     milestoneParticipants: built.stateProof.milestones.map(
                         (milestone) =>
                             (
-                                am.getSnapshotFromMilestone(milestone)
-                                    ?.snapshotData.participants ?? []
+                                sm.stateProofModule.getSnapshotFromMilestone(
+                                    milestone
+                                )?.snapshotData.participants ?? []
                             ).map(String)
                     ),
                     start: ref(built.startSnapshot),
@@ -311,7 +316,7 @@ export async function localFinalizedView(
         h.getPeer(peerIndex),
         async (sm, args) => {
             const snapshot =
-                await sm.agreementManager.getLocalFinalizedSnapshot(
+                await sm.stateProofModule.getLocalFinalizedSnapshot(
                     args.forkId ?? sm.forkId
                 );
             return snapshot
@@ -355,7 +360,7 @@ export async function prepareSameForkView(
             milestoneHeights: prepared.milestoneProofs.map((milestone) =>
                 milestone.blockConfirmations.map((confirmation) =>
                     Number(
-                        sm.agreementManager.getLastBlockFromMilestone({
+                        sm.stateProofModule.getLastBlockFromMilestone({
                             blockConfirmations: [confirmation]
                         })!.height
                     )
@@ -682,7 +687,7 @@ export async function restoreStoredBlocks(
         (sm, args) => {
             let stored = 0;
             for (const confirmation of args.confirmations) {
-                const block = sm.agreementManager.getLastBlockFromMilestone({
+                const block = sm.stateProofModule.getLastBlockFromMilestone({
                     blockConfirmations: [confirmation]
                 })!;
                 if (
@@ -1678,9 +1683,10 @@ export async function exactFinalProofView(
                     finalHeight: Number(walk.finalizedSnapshot.blockHeight),
                     milestones: proof.stateProof.milestones.map((milestone) =>
                         milestone.blockConfirmations.map((confirmation) => {
-                            const block = am.getLastBlockFromMilestone({
-                                blockConfirmations: [confirmation]
-                            })!;
+                            const block =
+                                sm.stateProofModule.getLastBlockFromMilestone({
+                                    blockConfirmations: [confirmation]
+                                })!;
                             return {
                                 height: block.height,
                                 signers: [...block.allSignerAddresses]

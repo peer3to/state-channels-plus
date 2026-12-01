@@ -636,7 +636,7 @@ harmless: replay chains by block object and snapshot hash, not by the stored coo
 
 ### FIND-STORE-REROOT-1-CR2QVD — A re-root that cannot restart keeps an anchor below the chain's
 
-`AgreementManager.tryReRootStoredProof` first re-roots the record's own hops above the new chain
+`StateProofModule.tryReRootStoredProof` first re-roots the record's own hops above the new chain
 anchor; that path needs no block history and no state at the anchor, and it passes for own hops
 (test [`REQ-PROOFSTORE-4-XB8Z9W.T1.P3`](../specification/storage/proof-store.md#req-proofstore-4-xb8z9w.t1.p3)). When those hops do not verify from the new
 anchor, the fallback restarts the record at the anchor and needs the state there. When that state
@@ -1545,7 +1545,7 @@ a live chain.
 participants' snapshot with the exit landed, but before the leaver's membership check observed it,
 started the self-removal dispute anyway. The snapshot event moves the local diamond's anchor first;
 the check that drops the leaver runs after the handler and reads the chain. A leaver behind that
-snapshot then failed to build its proof (`AgreementManager.buildStateProof`: below its anchor), and
+snapshot then failed to build its proof (`StateProofModule.buildStateProof`: below its anchor), and
 the dispute error was fatal for the runtime although the leave settled, against the watchdog bound
 of [`REQ-TJOIN-7-NNGTAY` (Terminal channel leave)](../specification/peer-communication/targeted-channel-join.md#req-tjoin-7-nngtay).
 `LeaveChannelService.onWatchdog` now runs the membership check before it disputes: a settled exit
@@ -1553,13 +1553,13 @@ ends there and starts no dispute
 ([`REQ-LIF-10-QR8NQ9.T1.P37`](../specification/settlement/lifecycle.md#req-lif-10-qr8nq9.t1.p37),
 [`UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P53`](../implementation/source/src/stateManager/membership/LeaveChannelService.ts.md#unit-test-leave-channel-service-1-cx6qh9)).
 An exit snapshot that lands after that check, while the dispute is built, leaves the leaver's latest
-block below its anchor: `AgreementManager.tryBuildStateProof`, which only dispute construction uses,
+block below its anchor: `StateProofModule.tryBuildStateProof`, which only dispute construction uses,
 returns no proof for a view behind the chain, and `DisputeManager.dispute` treats that as it treats `ErrorCantParticipateInDispute` (marker
 rolled back, no upload), while the check the snapshot requested settles the leave
 ([`REQ-LIF-10-QR8NQ9.T1.P38`](../specification/settlement/lifecycle.md#req-lif-10-qr8nq9.t1.p38),
 [`UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P56`](../implementation/source/src/stateManager/membership/LeaveChannelService.ts.md#unit-test-leave-channel-service-1-cx6qh9),
 [`UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P55`](../implementation/source/src/disputeManager/DisputeManager.ts.md#unit-test-dispute-manager-1-sqv6zd),
-[`UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P66`](../implementation/source/src/agreementManager/AgreementManager.ts.md#unit-test-agreement-manager-1-kj6q9d)).
+[`UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P66`](../implementation/source/src/stateProof/StateProofModule.ts.md#unit-test-agreement-manager-1-kj6q9d)).
 
 **Proposed direction:** None — fixed. With dispute construction switched back to the throwing
 `buildStateProof`, the build-race and behind-view cases fail with "below its anchor".
@@ -1595,7 +1595,7 @@ the exit snapshot (it drops the leaver) at about the time the watchdog fires,
 `LeaveChannelService.onWatchdog` (src/stateManager/membership/LeaveChannelService.ts) starts the
 dispute before the membership check queued by that snapshot finished. The dispute builds a proof at
 the leaver's tip, which is now below the local diamond anchor the snapshot moved, so
-`AgreementManager.buildStateProof` throws "Cannot build a state proof … below its anchor". The
+`StateProofModule.buildStateProof` throws "Cannot build a state proof … below its anchor". The
 watchdog's detached promise makes that a fatal error, although the leave then settles normally
 ("Left the channel"). Seen twice in the unit test "U72: a leaver whose exit the remaining
 participants post while it sees no further block settles the leave, and the leave watchdog starts
