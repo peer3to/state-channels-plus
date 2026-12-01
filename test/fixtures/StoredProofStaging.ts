@@ -175,8 +175,8 @@ export async function assertSyncAdvancesStoredProof(
 /**
  * The spectator stands below the served final point and syncs from its own
  * final point; no hop since the fork genesis changes membership. The served
- * final point replaces the spectator's last hop, which changes none, so the
- * stored proof holds one hop: the served final point.
+ * final point's run carries every signer of the direct hop to it, so it
+ * replaces the spectator's own hop: the stored proof holds one hop.
  */
 export async function assertSyncFoldsNonChangeHop(
     h: MathPeerTestHarness
@@ -203,9 +203,9 @@ export async function assertSyncFoldsNonChangeHop(
 }
 
 /**
- * Three participants finalize four blocks with no membership change: each
- * later final point replaces the last hop, so a participant's stored proof
- * holds one hop, at its latest final point.
+ * Three participants finalize four blocks with no membership change: the
+ * run of each later final point covers the hop before it, so a participant's
+ * stored proof holds one hop, at its latest final point.
  */
 export async function assertNonChangeAdvanceKeepsOneHop(
     h: MathPeerTestHarness

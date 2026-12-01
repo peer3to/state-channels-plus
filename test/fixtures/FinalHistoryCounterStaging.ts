@@ -17,6 +17,7 @@ import {
     type SeatedJoinerHistory,
     stageSeatedJoinerHistory
 } from "@test/fixtures/OmittedInboundJoinerStaging";
+import { leaveUnposted } from "@test/fixtures/UnpostedExitStaging";
 import type { BlockConfirmationStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 import { expect } from "chai";
 
@@ -143,7 +144,26 @@ export async function appendTailAboveBypassHop(
 }
 
 /**
- * `stageSeatedJoinerHistory`, three more final blocks, then the bypass hop
+ * Bob leaves above Charlie's JOIN and his exit snapshot is never posted: the
+ * exit hop stays in Charlie's minimal stored proof, so the exit is a final
+ * point past the JOIN below every later one. Bob still signs the colluders'
+ * hops as a member of the chain anchor. Returns the exit's height.
+ */
+export async function stageExitPointAboveJoin(
+    h: MathPeerTestHarness,
+    history: SeatedJoinerHistory
+): Promise<number> {
+    const { exitHeight } = await leaveUnposted(h, history.bobIndex, [
+        history.aliceIndex,
+        history.bobIndex,
+        history.charlieIndex
+    ]);
+    return exitHeight;
+}
+
+/**
+ * `stageSeatedJoinerHistory`, Bob's exit above the JOIN
+ * (`stageExitPointAboveJoin`), three more final blocks, then the bypass hop
  * one block below Charlie's latest final point, whose conflict he cannot
  * prove, and a tail block at that final point
  * (`appendTailAboveBypassHop`). The dispute carries two counters: the tail
@@ -152,7 +172,12 @@ export async function appendTailAboveBypassHop(
 export async function stageTailConflictAboveBypassHop(h: MathPeerTestHarness) {
     const history = await stageSeatedJoinerHistory(h);
     const charlie = h.getPeer(history.charlieIndex);
-    await h.transition.advanceState({ count: 3, waitForFinalization: true });
+    const exitHeight = await stageExitPointAboveJoin(h, history);
+    await h.transition.advanceState({
+        count: 3,
+        waitForPeers: [history.aliceIndex, charlie.index],
+        waitForFinalization: true
+    });
     const latestFinal = await readLocalFinalSnapshot(
         h,
         charlie.index,
@@ -162,7 +187,7 @@ export async function stageTailConflictAboveBypassHop(h: MathPeerTestHarness) {
     expect(
         hopHeight - 1,
         "a final point past the JOIN lies below G"
-    ).to.be.at.least(history.charlieFinal.blockHeight);
+    ).to.be.at.least(exitHeight);
     const bypass = await constructJoinerBypassDispute(h, history, {
         height: hopHeight
     });

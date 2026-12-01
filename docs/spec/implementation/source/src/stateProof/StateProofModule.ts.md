@@ -35,12 +35,12 @@ Proof construction
 - [ ] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P6` — proof requested at the exact join-block height, raised threshold completed only above it → tops out at the requested height
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P7` — A participant retaining its anchor after pruning older history can rebuild both its latest proof and anchor proof and retain replay state
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P8` — A spectator synced with the anchor as latest final stores its block, snapshot and exact full state and rebuilds a valid anchor proof
-- [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P9` — A compact spectator with later finality and overlapping join evidence rebuilds its latest proof and retains the latest final state without history below the join
+- [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P9` — A compact spectator with later finality and overlapping exit evidence rebuilds its latest proof and retains the latest final state without history below the exit
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P10` — After persistence-only replay above the active view, the auditor constructs its own dispute ending at its frozen height and snapshot; the newer replayed head and full state remain stored without its signature
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P11` — The same disconnected peer reconnects and progresses live; its own constructed dispute uses its latest active snapshot and the new head carries its author or confirmation signature
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P12` — An audit-verified final block above the active view, kept as proof evidence, supports an explicit-height chain-valid final proof; default construction remains bounded by the active view
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P13` — Backward search finds the latest final point and retains its unfinalized tail inside one chain-valid milestone
-- [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P14` — A join hop whose supporting run overlaps a later final point keeps that point as a separate last milestone and the chain verifies both
+- [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P14` — An exit hop whose supporting run overlaps a later final point keeps that point as a separate last milestone and the chain verifies both
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P15` — Two membership changes each retain minimum forward signer coverage; the latest fully signed head becomes a separate final milestone found backward
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P16` — When backward search finds no later final start than the preceding join milestone, construction extends that milestone through the latest block without duplicating its start
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P17` — When block n+1 supplies finality evidence for n, both full and finalized-only proofs keep n+1; snapshot preparation targets n and has update calldata
@@ -68,14 +68,14 @@ Proof construction
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P42` — An unlinked block causes all three tiers to return false; shared verification returns the chain invalid verdict without throwing
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P44` — A local EVM connection failure during mirror walk throws with no chain fallback
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P45` — A node RPC failure after the mirror cannot verify throws without an invalid-proof verdict
-- [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P46` — A later joiner synced past a finalized join retains its participant-change hop, rebuilds a genesis-start proof after joining and progress, and constructs a dispute whose proof verifies on chain
-- [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P47` — After a departure and later join, a synced peer retains both change hops, serves a rebuilt proof that synchronizes a fresh spectator to the same state, and posts a chain snapshot with the departed member absent and the joiner present
+- [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P46` — A later joiner synced past a finalized exit retains its exit hop, rebuilds a genesis-start proof after joining and progress, and constructs a dispute whose proof verifies on chain
+- [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P47` — After a departure and later join, a synced peer retains the departure hop and one later hop past the join, serves a rebuilt proof that synchronizes a fresh spectator to the same state, and posts a chain snapshot with the departed member absent and the joiner present
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P48` — With its mirror held behind the chain anchor, a builder produces a larger genesis-start proof accepted by chain verification and real spectator sync; after mirror release it rebuilds from the current anchor
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P49` — A spectator synced across an unposted departure retains the departure hop and verifies reconstructed proofs before and after progress; after adopting the exit snapshot it rebuilds from that anchor without older proof blocks
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P50` — After exit-anchor adoption and explicit deletion of older blocks and snapshots, a synced spectator rebuilds and serves a verified proof, constructs a chain-verified dispute proof, then posts a newer snapshot
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P51` — A sync-only observer persists separated milestone runs supported by several-block virtual voting, leaves every gap block absent, reconstructs the same runs and constructs a chain-verified dispute proof
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P52` — A sync-only observer accepts overlapping compact milestones, retains matching shared-block hashes and signer sets with no gap history, and rebuilds the same chain-verified runs and a chain-verified dispute proof
-- [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P53` — A peer reconstructs chain-valid proofs while synced, pending, participating and after progress, retains the finalized join hop, then rebuilds from a moved anchor and constructs a chain-verified dispute proof
+- [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P53` — A peer reconstructs chain-valid proofs while synced, pending, participating and after progress, holds one hop at or past the join, then rebuilds from a moved anchor and constructs a chain-verified dispute proof
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P54` — A former spectator now participating deletes older blocks and snapshots after anchor movement yet rebuilds and serves a verified proof, constructs a chain-verified dispute proof and posts a newer snapshot
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P55` — Before successor adoption a participant and a fresh synced spectator build chain-valid proofs from successor genesis while the chain snapshot stays on the source fork; after adoption and progress the spectator rebuilds from the successor anchor
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P56` — A build preflight rejected by the local trusted-start walk because consumed inbound evidence is missing falls through to the canonical walk; when it accepts, construction returns a proof independently accepted by the chain view
@@ -86,12 +86,12 @@ Proof construction
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P61` — a mirror anchor advance during verification returns the checked start and skips malformed old history in persistence
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P62` — Exact construction at a join height is the stored proof's prefix to its join hop, verifies on chain at exactly that height without moving the view, and does not change when a stored block's sole later vote is removed
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P63` — Exact construction at an exit height is the stored proof's prefix to its exit hop, verifies on chain at exactly that height without the leaver, and does not change when a stored block's sole later confirmation is removed
-- [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P64` — A spectator audits a real join proof above its frozen view, then constructs exactly the join point with later union votes; canonical verification accepts, the join is the only milestone, and the view stays frozen
-- [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P65` — For an exact target after an earlier join, audit-persisted evidence above a frozen view produces both overlapping hops with their full union signatures; canonical verification ends at exactly the target and the view stays frozen
+- [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P64` — A spectator audits a real exit proof above its frozen view, then constructs exactly the exit point with later union votes; canonical verification accepts, the exit is the only milestone, and the view stays frozen
+- [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P65` — For an exact target after an earlier exit, audit-persisted evidence above a frozen view produces both overlapping hops with their full union signatures; canonical verification ends at exactly the target and the view stays frozen
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P66` — `tryBuildStateProof` below the mirrored anchor returns no proof: this view is behind the chain, and no proof is built from history below the anchor
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P67` — A missing participant-change block above the anchor and below the stored final point leaves construction building the stored hops
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P68` — A missing tail block above the stored final point makes construction throw the missing-block error
-- [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P69` — A missing stored snapshot of a join block below the stored final point leaves construction building the stored hops
+- [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P69` — A missing stored snapshot of an exit block below the stored final point leaves construction building the stored hops
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P70` — Snapshot posting over a missing participant-change block below the stored final point still sends the update, and the chain adopts the stored final point
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P71` — Storage that lacks a participant-change block below the stored final point leaves the local final tier walking the proof and accepting it; no later tier runs
 
@@ -111,7 +111,7 @@ The stored proof is written only by the own advance, the sync install, the re-ro
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P7` — a stored block dropped at the stored final point leaves the final point and the proof built over it unchanged
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P8` — a re-root at a snapshot below the final point moves the anchor there and keeps the hop above it and the final point with its state
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P9` — a reset at a genesis of a fork with no stored proof makes that genesis, with its state and no hop, the stored proof and drops the old fork's
-- [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P10` — a sync from the own final point whose last hop changes no membership replaces that hop with the served final point
+- [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P10` — a sync from the own final point whose last hop changes no membership drops that hop, which the served final point covers
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P11` — own final points with no membership change keep one hop, at the latest final point
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P12` — a side chain kept out of a sync is kept as sync evidence under the chain's upload cap, with its start, conflicting hop and final point with its state
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P13` — a side chain whose hops exceed the upload cap is not kept as sync evidence
@@ -159,3 +159,27 @@ A left fork's release reports whether its history may go; with pruning off it is
 - Oracle: The release answers true and the stored block heights are unchanged
 
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-3-YZWQQG.P1` — pruning off: released, every block kept
+
+## UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A
+
+The stored proof is kept minimal: covered hops are dropped, each run is cut to its hop's signers, and a form that does not verify is not written.
+
+- Setup: Factory-built signed blocks and snapshots over a genesis with three participants, with listed members and signers for each block, stored at a peer and advanced or re-rooted there; JOINs held or hidden; an installed record that was kept uncompacted; three seeded random histories
+- Oracle: Each stored hop's final height and the signers of its run, against hand-written lists; the stored record unchanged where nothing is written; the canonical walk of the stored hops from the anchor ends at the last final block
+
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P1` — a join hop, then a final point above it: the join hop is gone
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P2` — an exit hop, then final points above it: the exit hop stays, the last hop is replaced
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P3` — a member that joins and exits inside one hop: that hop stays
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P4` — two join hops in a row, proven in one advance: both are gone
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P5` — the leaver signed a block above its exit: the exit hop is gone and that signature is kept
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P6` — a run of a dropped hop holds a signature of no signer of the direct hop: the kept run drops it
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P7` — a drop makes an earlier hop droppable: the pass runs again
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P8` — the JOINs a hop consumes are not held: the hop stays, until they are held
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P9` — the minimal form does not verify from the anchor: the proof advances without it
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P10` — an advance with no later final point: nothing is written
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P11` — joins and two exits: one hop per exit, and the last one
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P12` — a random history, seed 5: the proof walks to the last final block, with at most one hop per exit plus one
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P13` — a random history, seed 6: the proof walks to the last final block, with at most one hop per exit plus one
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P14` — a random history, seed 9: the proof walks to the last final block, with at most one hop per exit plus one
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P15` — a re-root inside a hop: the hop stays, cut to the signers from the new anchor
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P16` — a re-root below a join hop that the next hop covers: the join hop is gone

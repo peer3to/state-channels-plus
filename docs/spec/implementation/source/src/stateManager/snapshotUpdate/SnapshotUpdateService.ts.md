@@ -35,7 +35,7 @@ Walk, gates, and submission
 - [x] `UNIT-TEST-SNAPSHOT-UPDATE-SERVICE-1-A4B38N.P15` — A threshold-final block zero yields one-block update evidence and replaces genesis with its resulting snapshot even though both have numeric height zero
 - [x] `UNIT-TEST-SNAPSHOT-UPDATE-SERVICE-1-A4B38N.P16` — An unfinalized block zero yields no update target/calldata; posting resolves with zero sends and unchanged genesis anchor
 - [x] `UNIT-TEST-SNAPSHOT-UPDATE-SERVICE-1-A4B38N.P17` — When the only final point is the current anchor and all later blocks are unfinalized, snapshot preparation has no target/calldata and posting sends nothing or changes no anchor
-- [x] `UNIT-TEST-SNAPSHOT-UPDATE-SERVICE-1-A4B38N.P18` — Overlapping join support and a later finalized point remain separate milestones in finalized-only update evidence; the submitted update adopts the later point, not the join block
+- [x] `UNIT-TEST-SNAPSHOT-UPDATE-SERVICE-1-A4B38N.P18` — Overlapping exit support and a later finalized point remain separate milestones in finalized-only update evidence; the submitted update adopts the later point, not the exit block
 - [x] `UNIT-TEST-SNAPSHOT-UPDATE-SERVICE-1-A4B38N.P19` — a mined post resolves with the snapshot it posted: its hash is the chain's new snapshot hash and its participants are the chain snapshot's participants
 - [x] `UNIT-TEST-SNAPSHOT-UPDATE-SERVICE-1-A4B38N.P20` — a post with no admissible calldata resolves with `undefined`, not a snapshot
 - [x] `UNIT-TEST-SNAPSHOT-UPDATE-SERVICE-1-A4B38N.P21` — a walk that reaches a final reduced fork whose genesis this node has not installed yet waits for its own reduction: no fork calldata, and the post resolves `undefined` without throwing

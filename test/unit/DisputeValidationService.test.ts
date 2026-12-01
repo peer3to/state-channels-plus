@@ -18,7 +18,10 @@ import {
     postTimelyNextWriterTimeout,
     stageBlindPendingAuditor
 } from "@test/fixtures/DisputeAuditStaging";
-import { stageTailConflictAboveBypassHop } from "@test/fixtures/FinalHistoryCounterStaging";
+import {
+    stageExitPointAboveJoin,
+    stageTailConflictAboveBypassHop
+} from "@test/fixtures/FinalHistoryCounterStaging";
 import { stageMissingParticipantSignature } from "@test/fixtures/LateSignatureStaging";
 import {
     constructJoinerBypassDispute,
@@ -27,6 +30,10 @@ import {
     stageSeatedJoinerHistory
 } from "@test/fixtures/OmittedInboundJoinerStaging";
 import { storedFinalPointHeights } from "@test/fixtures/StoredProofStaging";
+import {
+    authorUntilTurnOf,
+    leaveUnposted
+} from "@test/fixtures/UnpostedExitStaging";
 import {
     MathTestSession as TestSession,
     resolveTestTimeConfig
@@ -1357,8 +1364,10 @@ describe("Unit: DisputeValidationService", function () {
             const h = TestSession.getHarness();
             const history = await stageSeatedJoinerHistory(h);
             const charlie = h.getPeer(history.charlieIndex);
+            const exitHeight = await stageExitPointAboveJoin(h, history);
             await h.transition.advanceState({
                 count: 3,
+                waitForPeers: [history.aliceIndex, charlie.index],
                 waitForFinalization: true
             });
             const latestFinal = await readLocalFinalSnapshot(
@@ -1369,7 +1378,7 @@ describe("Unit: DisputeValidationService", function () {
             expect(
                 latestFinal.blockHeight,
                 "a final point past the JOIN lies below the latest one"
-            ).to.be.greaterThan(history.charlieFinal.blockHeight);
+            ).to.be.greaterThan(exitHeight);
             const { dispute, auditingData, hopSnapshot } =
                 await constructJoinerBypassDispute(h, history, {
                     height: latestFinal.blockHeight
@@ -1418,27 +1427,27 @@ describe("Unit: DisputeValidationService", function () {
             ).to.equal(true);
         });
 
-        it("G at Charlie's latest final height, where he cannot prove the conflict, and two final points of his stored proof below G past his JOIN (his JOIN's and Dave's) -> both regressions kill: false + the DisputeFinalPointRegression over the point with fewer hops", async function () {
+        it("G at Charlie's latest final height, where he cannot prove the conflict, and two final points of his stored proof below G past his JOIN (Bob's exit and Dave's) -> both regressions kill: false + the DisputeFinalPointRegression over the point with fewer hops", async function () {
             const h = TestSession.getHarness();
             const history = await stageSeatedJoinerHistory(h);
             const charlie = h.getPeer(history.charlieIndex);
-            const seated = [
-                history.aliceIndex,
-                history.bobIndex,
-                charlie.index
-            ];
+            // Bob leaves, then Dave joins and leaves: both exit hops stay
+            await stageExitPointAboveJoin(h, history);
+            const remaining = [history.aliceIndex, charlie.index];
             const { peer: dave } = await h.join.addSpectatorAuthoring({
-                authoringPeerIndices: seated,
+                authoringPeerIndices: remaining,
                 minimumBlocks: 1,
                 maximumBlocks: 20,
                 waitForFinalization: true
             });
             await h.scenario.joinUntilPromotedWait({
                 joiner: dave,
-                authoringPeerIndices: seated
+                authoringPeerIndices: remaining
             });
+            await leaveUnposted(h, dave.index, [...remaining, dave.index]);
             await h.transition.advanceState({
                 count: 3,
+                waitForPeers: remaining,
                 waitForFinalization: true
             });
             const latestFinal = await readLocalFinalSnapshot(
@@ -1447,9 +1456,11 @@ describe("Unit: DisputeValidationService", function () {
                 history.forkId
             );
             expect(
-                latestFinal.snapshotData.participants,
+                latestFinal.latestInboundMessageBlockHeight,
                 "Charlie's latest final point consumed Dave's JOIN"
-            ).to.include(dave.address);
+            ).to.equal(
+                history.charlieFinal.latestInboundMessageBlockHeight + 1
+            );
             const { dispute, auditingData, hopSnapshot } =
                 await constructJoinerBypassDispute(h, history, {
                     height: latestFinal.blockHeight
@@ -1487,12 +1498,8 @@ describe("Unit: DisputeValidationService", function () {
             const final = StateSnapshot.from(walk.finalizedSnapshot);
             expect(final.blockHeight).to.be.lessThan(hopSnapshot.blockHeight);
             expect(
-                final.snapshotData.participants,
-                "F is the point before Dave's join hop"
-            ).to.not.include(dave.address);
-            expect(
                 final.latestInboundMessageBlockHash,
-                "F is past Charlie's JOIN"
+                "F is Bob's exit: past Charlie's JOIN, before Dave's"
             ).to.equal(history.charlieFinal.latestInboundMessageBlockHash);
         });
 
@@ -1670,6 +1677,13 @@ describe("Unit: DisputeValidationService", function () {
             const h = TestSession.getHarness();
             const history = await stageSeatedJoinerHistory(h);
             const charlie = h.getPeer(history.charlieIndex);
+            const seated = [
+                history.aliceIndex,
+                history.bobIndex,
+                charlie.index
+            ];
+            // Bob writes the first block of the parked audit: his exit
+            await authorUntilTurnOf(h, history.bobIndex, seated);
             const height =
                 (await h
                     .control(charlie)
@@ -1710,8 +1724,10 @@ describe("Unit: DisputeValidationService", function () {
                     (await regressions.observation()).chain.reads,
                     "before the hold, Charlie proves no final point below the hop: no chain read"
                 ).to.equal(0);
+                await stageExitPointAboveJoin(h, history);
                 await h.transition.advanceState({
-                    count: 3,
+                    count: 2,
+                    waitForPeers: [history.aliceIndex, charlie.index],
                     waitForFinalization: true
                 });
                 const stored = await h

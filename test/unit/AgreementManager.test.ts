@@ -7,7 +7,8 @@ import { stageHeadKeptOnlyAsAuditEvidence } from "@test/fixtures/MilestoneProofS
 import { suppressTimeoutChecks } from "@test/fixtures/OlderDisputeStaging";
 import {
     blockSnapshotHashAt,
-    localFinalizedView
+    localFinalizedView,
+    stageTwoExits
 } from "@test/fixtures/ProofOwnerStaging";
 import {
     forkEvidenceCount,
@@ -576,43 +577,19 @@ describe("Unit: AgreementManager", function () {
         // on-chain first
         it.skip("empty milestone throws", function () {});
 
-        // two participant joins -> a change point per join -> >=2 milestones.
-        // (leaves post their exit snapshot, an anchor above both changes.)
+        // two unposted exits -> a change point per exit -> >=2 milestones.
+        // (a posted exit snapshot is an anchor above the change.)
         it("multi-milestone proof → snapshot per milestone tracks its first block; finalized + latest select the LAST", async function () {
             const h = TestSession.getHarness();
-            await h.lifecycle.start(2, 0);
-            for (const authors of [
-                [0, 1],
-                [0, 1, 2]
-            ]) {
-                const { peer: joiner } = await h.join.addSpectatorAuthoring({
-                    authoringPeerIndices: authors,
-                    minimumBlocks: 2,
-                    maximumBlocks: 20
-                });
-                const members = [...authors, joiner.index];
-                await h.assert.sync.peersInSyncWait({ peerIndices: members });
-                await h.join.joinChannelWait({ joiner });
-                await h.assert.storage.honestPeersObserveInboundMessageWait();
-                // the join's block, then enough for the raised set to prove it
-                await h.transition.advanceState({
-                    count: members.length + 1,
-                    waitForPeers: members
-                });
-            }
-            expect(
-                await h
-                    .control(h.getPeer(0))
-                    .query.getParticipantChangeHeights(h.activeForkId!)
-                    .request()
-            ).to.have.length(2);
+            const { changeHeights } = await stageTwoExits(h);
+            expect(changeHeights).to.have.length(2);
 
             const v = await h
                 .control(h.getPeer(0))
                 .query.getStateProofVerification(h.activeForkId!)
                 .request();
 
-            // 2 joins = 2 change-point milestones + the latest milestone = 3
+            // 2 exits = 2 change-point milestones + the latest milestone = 3
             expect(v!.milestoneCount).to.equal(3);
             // getSnapshotFromMilestone reads the milestone's FIRST confirmation,
             // so milestones sharing a first block share a snapshot. the latest

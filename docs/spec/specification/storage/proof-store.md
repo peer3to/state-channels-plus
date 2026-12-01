@@ -37,10 +37,14 @@ Terms used in this document:
   final. A hop's height is the height of its final block.
 - **Final point.** The point the stored proof proves final: the last hop's snapshot, or the anchor
   when there is no hop. The stored proof holds the full state at it.
-- **Membership change.** A hop changes membership unless its required signer union
-  ([`REQ-SP-3-SP1JG4`](../disputes/state-proofs.md#req-sp-3-sp1jg4)) is exactly the participant set
-  at its start and the participant set at its end. A joiner that joins and leaves inside the hop
-  is in the union, so that hop changes membership although both ends have the same set.
+- **Covered hop.** A hop that the next hop replaces: the run of the next hop holds a signature of
+  every signer of the direct hop from the start of the first to the end of the second. Those signers
+  are the union of [`REQ-SP-3-SP1JG4`](../disputes/state-proofs.md#req-sp-3-sp1jg4) over that whole
+  range. When the consumed inbound run of the range is not held, the hop is not covered.
+- **Minimal form.** The stored proof with no covered hop left, and each hop's run cut to its shortest
+  prefix that carries the signatures of that hop's signers, with no other signature. Fewest hops
+  come first, then fewest bytes. That this is the meaning of a minimal proof is assumed, not approved
+  ([`OQ-SPEC-PROOFSTORE-3-GB6462` (Which membership hops the stored proof keeps)](../open-questions.md#oq-spec-proofstore-3-gb6462)).
 - **Tail.** The executed blocks above the final point. They are block history, not part of the
   stored proof.
 
@@ -57,11 +61,13 @@ proof's final point snapshot. The two key spaces never collide.
 For example, the anchor is the genesis of fork F with participants A, B and C. Blocks 0 to 4 are
 executed and each becomes final with no membership change: the stored proof has one hop, whose
 final block is 4, and holds the state at 4. D joins at block 6, which becomes final with D's
-signature on block 7: the hop at 6 changes membership, so it is appended and the record holds the
-hops at 4 and 6. When 8 becomes final, the hop at 6 is kept and the hop at 8 is appended; when 9
-becomes final with no change, the hop at 9 replaces the hop at 8. When the chain adopts the
-snapshot at 6, the record is re-rooted there: the hops at 4 and 6 are dropped and the hop at 9 is
-kept.
+signature on block 7. The run of the hop at 6 holds the signatures of A, B, C and D, so the hop at 4
+is covered and the record holds the hop at 6 alone. When 8 becomes final with the signatures of all
+four, the hop at 6 is covered too. C leaves at block 10, which becomes final with C's signature:
+the hop at 10 is the only hop. When 11 becomes final with the signatures of A, B and D, its run
+holds no signature of C, so the hop at 10 stays and the hop at 11 follows it; when 12 becomes
+final, the hop at 11 is covered. When the chain adopts the snapshot at 10, the record is re-rooted
+there: the hop at 10 is dropped and the hop at 12 is kept.
 
 ## Requirements and invariants
 
@@ -110,13 +116,15 @@ After a block commits on the active fork, and after late signatures merge into a
 the active fork, the node MUST advance the stored proof. Without a record it first starts one at
 the anchor, only when it holds the state there. It then derives, over its executed block history
 from the record's final point upward, each later point that can be proved final
-([`REQ-SP-8-9ZCCEJ`](../disputes/state-proofs.md#req-sp-8-9zccej)). Each new final point replaces
-the last hop when that hop changes no membership; otherwise it is appended as a new hop. The result
-is written only when it verifies from the anchor and the node holds the state at its new final
-point. The walk runs on the local mirror first and asks the chain only when the local walk completes
-with a false result; an error is no result and keeps the record. When the result with replacements
-does not verify, the node MUST try again with every new final point appended, so one failed
-replacement never stops the advance. The dispute audit never writes the stored proof.
+([`REQ-SP-8-9ZCCEJ`](../disputes/state-proofs.md#req-sp-8-9zccej)), appends them as hops and
+brings the record to its minimal form: covered hops are dropped from the first to the last but one,
+and again until none is covered, and then every run is cut. The minimal form is assumed, not
+approved. The result is written only when a walk from the anchor verifies it and ends at exactly the
+new final point, and the node holds the state there. The walk runs on the local mirror first and
+asks the chain only when the local walk completes with a false result; an error is no result and
+keeps the record. When the minimal form does not verify, the node MUST try the hops as appended and
+log it, so one bad drop or cut never stops the advance. An advance with no later final point writes
+nothing. The dispute audit never writes the stored proof.
 
 **<a id="req-proofstore-3-fdnjyn"></a>`REQ-PROOFSTORE-3-FDNJYN` — Seeding from a verified
 synchronization.** After a received proof verifies in synchronization
@@ -124,15 +132,15 @@ synchronization.** After a received proof verifies in synchronization
 stored proof it yields and write it in the persist step
 ([`INV-PROOFSTORE-1-0N80S6`](proof-store.md#inv-proofstore-1-0n80s6)). When the proof verified from
 the node's own final point, the record keeps its anchor and its hops and gains the received hops
-above that final point, folded as an own advance folds them
-([`REQ-PROOFSTORE-2-DBN7SY`](proof-store.md#req-proofstore-2-dbn7sy)): a received final point replaces the last hop when that hop
-changes no membership, and when the folded record does not verify from the anchor the received hops
-are appended. A proof that verified from the anchor or the fork genesis installs only for a node
+above that final point, in the minimal form an own advance gives
+([`REQ-PROOFSTORE-2-DBN7SY`](proof-store.md#req-proofstore-2-dbn7sy)); when that form does not
+verify from the anchor, the received hops are appended as they are. A proof that verified from the anchor or the fork genesis installs only for a node
 without an own final point, or with one at or below that start
 ([`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](../peer-communication/synchronization.md#req-sync-5-m7w6jx)); the
-record is then the received hops rooted at that start, and a proof kept out writes nothing to it. Received hops are kept as received, since a verified hop
-needs no other evidence; the last one is cut to the run that carries its required signatures,
-because its tail is replayed as block history. The record is written only when its final point is
+record is then the received hops rooted at that start, and a proof kept out writes nothing to it.
+Such a record keeps the received hops, since a verified hop needs no other evidence, and gets its
+minimal form at the next advance; its last hop is cut to the run that carries its required
+signatures, because its tail is replayed as block history. The record is written only when its final point is
 later than the stored one, and only when the node holds the state at the walk's final point; a
 received proof that ends at the stored final point changes nothing. When the run consumed by the
 last hop is not held, so that hop cannot be cut, nothing is written. How a received proof merges
@@ -142,8 +150,9 @@ with a stored proof it does not extend is
 **<a id="req-proofstore-4-xb8z9w"></a>`REQ-PROOFSTORE-4-XB8Z9W` — Re-rooting on a chain anchor
 advance.** When the local mirror adopts a snapshot of the record's fork that is later than the
 record's anchor, the node MUST re-root the stored proof there. Hops whose final point is at or
-below the new anchor are dropped. The remaining hops are kept when they verify from the new anchor
-to the same final point. Otherwise the record restarts at the new anchor with the state there and
+below the new anchor are dropped. The remaining hops are kept, in the minimal form from the new
+anchor, when that form or else the hops as they are verify from the new anchor to the same final
+point. Otherwise the record restarts at the new anchor with the state there and
 then advances over block history
 ([`REQ-PROOFSTORE-2-DBN7SY`](proof-store.md#req-proofstore-2-dbn7sy)). When the node holds no state
 at the new anchor and no kept hop verifies, the record is kept unchanged. Re-rooting the kept hops
@@ -172,7 +181,8 @@ unlinked tail block MUST make construction fail; an incomplete proof is never re
 local final point is the record's final point when the record holds a hop, and none otherwise. The
 final points the node can prove for a counter are the record's hop points above the local mirror's
 anchor, fewest hops first; the exact final proof at such a point is the record's hops up to that
-hop. At any other height the node has no final proof of its own; agreeing audit evidence may add a
+hop. A hop that the minimal form dropped is no longer such a point. At any other height the node has
+no final proof of its own; agreeing audit evidence may add a
 point there ([`REQ-PROOFSTORE-7-B5PW2P`](proof-store.md#req-proofstore-7-b5pw2p)).
 
 **<a id="req-proofstore-7-b5pw2p"></a>`REQ-PROOFSTORE-7-B5PW2P` — Proof evidence outside block
@@ -317,9 +327,11 @@ trust boundary is proof intake: a received proof is untrusted until it verifies.
   anchor leaves through a cross-fork adoption still carries its dispute in the mirror at that
   moment, so its history is kept; it is deleted only at a later anchor event at which the mirror
   holds no dispute on it.
-- **Growth.** Hops that change membership accumulate between anchor advances, and a participant
-  that forces many membership changes grows every peer's stored proof and the disputes built from
-  it. The bound is the snapshot update and the dispute size limits
+- **Growth.** The hop of a leave stays until the chain anchor passes it, unless a later run carries
+  the leaver's signature. With the consumed inbound runs held and a minimal form that verifies, the
+  record has at most one hop for each leave since the anchor, plus one; a join adds none, and a JOIN that is consumed without seating counts like a join and a leave. A
+  participant that forces many leaves still grows every peer's stored proof and the disputes built
+  from it. The bound is the snapshot update and the dispute size limits
   ([`OQ-SPEC-PROOFSTORE-10-66ZDB2` (Snapshot updates that bound the stored proof)](../open-questions.md#oq-spec-proofstore-10-66zdb2)).
 
 ## Verification and test plan
@@ -406,23 +418,54 @@ since its read is dropped; no writer outside the node's own history moves the fi
 
 **Setup and stimulus:**
 
-Finalize blocks with and without membership changes, including a join and an exit; finalize a later
-block above a re-rooted anchor.
+Finalize blocks with and without membership changes, including joins, exits, a join and an exit in
+one hop, and a leaver that signs above its exit; hide the JOINs a hop consumes; give a hop whose
+minimal form does not verify; advance with no later final point; finalize a later block above a
+re-rooted anchor.
 
 **Expected result:**
 
-A hop that changes membership stays as its own hop; a hop that changes none is replaced by the next
-final point; every advance verifies from the anchor.
+A covered hop is dropped and every other hop stays; each run carries only its hop's signers; every
+advance verifies from the anchor and ends at the new final point; nothing is written without a later
+final point.
 
 **Required permutations:**
 
-<a id="req-proofstore-2-dbn7sy.t1.p1"></a>`REQ-PROOFSTORE-2-DBN7SY.T1.P1` — A join hop is kept as its own final point of the stored proof, and its exact final proof is the stored hops up to it.
+<a id="req-proofstore-2-dbn7sy.t1.p1"></a>`REQ-PROOFSTORE-2-DBN7SY.T1.P1` — A join hop that is the last hop is the final point of the stored proof, and its exact final proof is the stored hops up to it.
 
 <a id="req-proofstore-2-dbn7sy.t1.p2"></a>`REQ-PROOFSTORE-2-DBN7SY.T1.P2` — An exit hop is kept as its own final point of the stored proof, and its exact final proof is the stored hops up to it.
 
 <a id="req-proofstore-2-dbn7sy.t1.p3"></a>`REQ-PROOFSTORE-2-DBN7SY.T1.P3` — With no membership change, each later final point replaces the last hop, so the record holds one hop.
 
 <a id="req-proofstore-2-dbn7sy.t1.p4"></a>`REQ-PROOFSTORE-2-DBN7SY.T1.P4` — A final block after a re-root advances the record above the new anchor.
+
+<a id="req-proofstore-2-dbn7sy.t1.p5"></a>`REQ-PROOFSTORE-2-DBN7SY.T1.P5` — A join hop followed by a final point above it is dropped: the one hop left carries the joiner's signature.
+
+<a id="req-proofstore-2-dbn7sy.t1.p6"></a>`REQ-PROOFSTORE-2-DBN7SY.T1.P6` — An exit hop followed by final points above it stays; the last hop is replaced by each later final point.
+
+<a id="req-proofstore-2-dbn7sy.t1.p7"></a>`REQ-PROOFSTORE-2-DBN7SY.T1.P7` — A member that joins and exits inside one hop: that hop stays when a later final point follows.
+
+<a id="req-proofstore-2-dbn7sy.t1.p8"></a>`REQ-PROOFSTORE-2-DBN7SY.T1.P8` — Two join hops in a row, proven in one advance: both are dropped.
+
+<a id="req-proofstore-2-dbn7sy.t1.p9"></a>`REQ-PROOFSTORE-2-DBN7SY.T1.P9` — The leaver signed a block above its exit: the exit hop is dropped and the kept run carries that signature.
+
+<a id="req-proofstore-2-dbn7sy.t1.p10"></a>`REQ-PROOFSTORE-2-DBN7SY.T1.P10` — A run that holds a signature of no signer of the direct hop after a drop loses that signature.
+
+<a id="req-proofstore-2-dbn7sy.t1.p11"></a>`REQ-PROOFSTORE-2-DBN7SY.T1.P11` — A drop that makes an earlier hop covered: the pass runs again and drops that hop too.
+
+<a id="req-proofstore-2-dbn7sy.t1.p12"></a>`REQ-PROOFSTORE-2-DBN7SY.T1.P12` — The JOINs a hop consumes are not held: the hop the next one would cover stays, and is dropped at the first advance after they are held.
+
+<a id="req-proofstore-2-dbn7sy.t1.p13"></a>`REQ-PROOFSTORE-2-DBN7SY.T1.P13` — The minimal form does not verify from the anchor: the record advances to the new final point with the hops as appended.
+
+<a id="req-proofstore-2-dbn7sy.t1.p14"></a>`REQ-PROOFSTORE-2-DBN7SY.T1.P14` — An advance with no later final point writes nothing, so the record stays as it was.
+
+<a id="req-proofstore-2-dbn7sy.t1.p15"></a>`REQ-PROOFSTORE-2-DBN7SY.T1.P15` — Joins and two exits above one anchor: the record has one hop per exit and the last hop.
+
+<a id="req-proofstore-2-dbn7sy.t1.p16"></a>`REQ-PROOFSTORE-2-DBN7SY.T1.P16` — A random history of joins, exits and plain blocks (first seed): the record walks from the anchor to the last final block and holds at most one hop per exit plus one.
+
+<a id="req-proofstore-2-dbn7sy.t1.p17"></a>`REQ-PROOFSTORE-2-DBN7SY.T1.P17` — The same for a second seed.
+
+<a id="req-proofstore-2-dbn7sy.t1.p18"></a>`REQ-PROOFSTORE-2-DBN7SY.T1.P18` — The same for a third seed.
 
 #### <a id="req-proofstore-3-fdnjyn.t1"></a>`REQ-PROOFSTORE-3-FDNJYN.T1`
 
@@ -433,12 +476,12 @@ final point; every advance verifies from the anchor.
 **Setup and stimulus:**
 
 Synchronize a node to a later final point than its own, and to the final point it already holds;
-synchronize from the own final point with a last hop that changes no membership.
+synchronize from the own final point with a last hop that the served final point covers.
 
 **Expected result:**
 
-A later final point is written with its state; the same final point changes nothing; a received
-final point replaces a last hop that changes no membership.
+A later final point is written with its state; the same final point changes nothing; a last hop that
+the received final point covers is dropped.
 
 **Required permutations:**
 
@@ -446,7 +489,7 @@ final point replaces a last hop that changes no membership.
 
 <a id="req-proofstore-3-fdnjyn.t1.p2"></a>`REQ-PROOFSTORE-3-FDNJYN.T1.P2` — A synchronization to the final point already stored leaves the stored proof unchanged.
 
-<a id="req-proofstore-3-fdnjyn.t1.p3"></a>`REQ-PROOFSTORE-3-FDNJYN.T1.P3` — A synchronization from the own final point whose last hop changes no membership replaces that hop with the served final point: the stored proof holds one hop.
+<a id="req-proofstore-3-fdnjyn.t1.p3"></a>`REQ-PROOFSTORE-3-FDNJYN.T1.P3` — A synchronization from the own final point whose last hop changes no membership drops that hop, which the served final point covers: the stored proof holds one hop.
 
 #### <a id="req-proofstore-4-xb8z9w.t1"></a>`REQ-PROOFSTORE-4-XB8Z9W.T1`
 
@@ -461,8 +504,8 @@ live channel.
 
 **Expected result:**
 
-The anchor moves to the new anchor; hops above it and the final point with its state are kept;
-every peer re-roots on the chain update.
+The anchor moves to the new anchor; hops above it, in the minimal form from there, and the final
+point with its state are kept; every peer re-roots on the chain update.
 
 **Required permutations:**
 
@@ -473,6 +516,10 @@ every peer re-roots on the chain update.
 <a id="req-proofstore-4-xb8z9w.t1.p3"></a>`REQ-PROOFSTORE-4-XB8Z9W.T1.P3` — With the state at the new anchor and the blocks below the final point absent, a re-root at the snapshot below the final point still passes from the record's own hop: the anchor moves there, the hop and the final point with its state are kept.
 
 <a id="req-proofstore-4-xb8z9w.t1.p4"></a>`REQ-PROOFSTORE-4-XB8Z9W.T1.P4` — Pruning on, a re-root at a snapshot no kept hop verifies from (the stored final point) whose state is not held: the record is kept unchanged and nothing below that snapshot is deleted.
+
+<a id="req-proofstore-4-xb8z9w.t1.p5"></a>`REQ-PROOFSTORE-4-XB8Z9W.T1.P5` — A re-root at a snapshot inside a hop: the hop stays, its run cut to the signers from the new anchor.
+
+<a id="req-proofstore-4-xb8z9w.t1.p6"></a>`REQ-PROOFSTORE-4-XB8Z9W.T1.P6` — A re-root below a join hop that was kept although the next hop covers it: the join hop is dropped, the last hop and the final point are kept.
 
 #### <a id="req-proofstore-5-zh56d4.t1"></a>`REQ-PROOFSTORE-5-ZH56D4.T1`
 

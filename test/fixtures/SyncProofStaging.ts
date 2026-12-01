@@ -25,6 +25,7 @@ import {
     postAnchor
 } from "@test/fixtures/ProofOwnerStaging";
 import { runtimeIsClosed } from "@test/fixtures/RuntimeRootObservation";
+import { leaveUnposted } from "@test/fixtures/UnpostedExitStaging";
 import type { MirrorUpdateHold } from "@test/harness/actions/MirrorActions";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -1671,9 +1672,9 @@ export async function stageDoubleSignedCopyBelowOwnFinalPoint(
 }
 
 /**
- * Alice of {@link stageSeatedJoinerHistory} after two more final blocks:
- * her stored proof keeps the hop that seated Charlie (it changes
- * membership) below her own final point. A spectator relays her payload
+ * Alice of {@link stageSeatedJoinerHistory} after Bob's unposted exit and two
+ * more final blocks: her stored proof keeps Bob's exit hop (no later block
+ * carries his signature) below her own final point. A spectator relays her payload
  * with a threshold-final block at that hop's height committing another
  * snapshot ({@link servingSignedConflictAt}): the proof ends below Alice's
  * final point and conflicts with a lower final point of her history.
@@ -1683,13 +1684,14 @@ export async function stageLowerHopConflictServedByRelay(
 ) {
     const history = await stageSeatedJoinerHistory(h);
     const forkId = String(history.forkId);
+    const { remaining } = await leaveUnposted(h, history.bobIndex, [
+        history.aliceIndex,
+        history.bobIndex,
+        history.charlieIndex
+    ]);
     await h.transition.advanceState({
         count: 2,
-        waitForPeers: [
-            history.aliceIndex,
-            history.bobIndex,
-            history.charlieIndex
-        ],
+        waitForPeers: remaining,
         waitForFinalization: true
     });
     const requester = h.getPeer(history.aliceIndex);

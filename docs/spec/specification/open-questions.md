@@ -911,7 +911,10 @@ participant set at both its ends changes nothing, so a joiner that joins and lea
 keeps that hop. Rejected: (b) always append, which grows every proof with each final point; (c)
 rebuild lazily on read, which re-walks history on every read and depends on history the node may
 prune. Consequences: hops that change membership accumulate until the chain anchor passes them
-([`OQ-SPEC-PROOFSTORE-10-66ZDB2`](open-questions.md#oq-spec-proofstore-10-66zdb2)). Recorded as [`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](storage/proof-store.md#req-proofstore-2-dbn7sy); tests [`REQ-PROOFSTORE-2-DBN7SY.T1.P1`](storage/proof-store.md#req-proofstore-2-dbn7sy.t1.p1),
+([`OQ-SPEC-PROOFSTORE-10-66ZDB2`](open-questions.md#oq-spec-proofstore-10-66zdb2)). **Rule replaced (2026-12-01, assumed, not approved):** the design owner's review of 2026-11-30
+asks for one effective stored proof that is minimal. The node now reads that as: fewest hops first,
+then fewest bytes, so a hop that the next hop covers is dropped, a join hop included, and only the
+hop of a leave can stay. The engineer's confirmation of that meaning is open. Recorded as [`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](storage/proof-store.md#req-proofstore-2-dbn7sy); tests [`REQ-PROOFSTORE-2-DBN7SY.T1.P1`](storage/proof-store.md#req-proofstore-2-dbn7sy.t1.p1),
 [`REQ-PROOFSTORE-2-DBN7SY.T1.P2`](storage/proof-store.md#req-proofstore-2-dbn7sy.t1.p2) and [`REQ-PROOFSTORE-2-DBN7SY.T1.P3`](storage/proof-store.md#req-proofstore-2-dbn7sy.t1.p3). Affected layers: state proofs.
 
 <a id="oq-spec-proofstore-4-wjwvvw"></a>
@@ -920,11 +923,12 @@ prune. Consequences: hops that change membership accumulate until the chain anch
 
 Open. Synchronization writes a received proof only when it extends the node's own final point or
 replaces the record from an anchor with a later final point ([`REQ-PROOFSTORE-3-FDNJYN` (Seeding from a verified synchronization)](storage/proof-store.md#req-proofstore-3-fdnjyn)). A received proof can also
-agree with the record below its final point without extending it, carry more hops than the node's
-own fold would keep, or conflict with it. Owner: [storage/proof-store.md](./storage/proof-store.md). Alternatives: (1) replace only on a later
-final point (current); (2) merge the agreeing prefix and fold the received hops with the rule of
-[`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](storage/proof-store.md#req-proofstore-2-dbn7sy); (3) keep a conflicting proof only as sync evidence ([`REQ-PROOFSTORE-7-B5PW2P` (Proof evidence outside block history)](storage/proof-store.md#req-proofstore-7-b5pw2p)). Blocking effect: received
-hops are kept as received, so they can grow the record toward the dispute size limits. Affected
+agree with the record below its final point without extending it, carry more hops than the
+minimal form keeps, or conflict with it. Owner: [storage/proof-store.md](./storage/proof-store.md). Alternatives: (1) replace only on a later
+final point (current); (2) merge the agreeing prefix and bring the result to the minimal form of
+[`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](storage/proof-store.md#req-proofstore-2-dbn7sy); (3) keep a conflicting proof only as sync evidence ([`REQ-PROOFSTORE-7-B5PW2P` (Proof evidence outside block history)](storage/proof-store.md#req-proofstore-7-b5pw2p)). Blocking effect: a
+record rooted at an anchor keeps the received hops until the next advance, so until then they can grow it
+toward the dispute size limits. Affected
 layers: synchronization.
 
 <a id="oq-spec-proofstore-5-kcs7yg"></a>

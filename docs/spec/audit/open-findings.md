@@ -637,7 +637,7 @@ harmless: replay chains by block object and snapshot hash, not by the stored coo
 ### FIND-STORE-REROOT-1-CR2QVD — A re-root that cannot restart keeps an anchor below the chain's
 
 `StateProofModule.tryReRootStoredProof` first re-roots the record's own hops above the new chain
-anchor; that path needs no block history and no state at the anchor, and it passes for own hops
+anchor, in their minimal form and else as they are; that path needs no block history and no state at the anchor, and it passes for own hops
 (test [`REQ-PROOFSTORE-4-XB8Z9W.T1.P3`](../specification/storage/proof-store.md#req-proofstore-4-xb8z9w.t1.p3)). When those hops do not verify from the new
 anchor, the fallback restarts the record at the anchor and needs the state there. When that state
 is not held (for example after pruning), the record is kept unchanged with its older anchor
@@ -2853,7 +2853,9 @@ only when the chain's check agrees
 ([`REQ-FP-7-4DD0D7.T10`](../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7.t10)).
 
 An auditor whose latest final point is not below G uses the final points of its stored proof below G
-instead, the one with the fewest hops first; it never rebuilds a final proof from block history. Under a genesis start whose block zero is not final, G is the fork's start state, so an
+instead, the one with the fewest hops first; it never rebuilds a final proof from block history. The
+stored proof keeps only its minimal form
+([`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](../specification/storage/proof-store.md#req-proofstore-2-dbn7sy)), so a point that a later hop covers is no such point. Under a genesis start whose block zero is not final, G is the fork's start state, so an
 unfinalized block zero never raises the conflict's inbound check.
 
 **Residual:** when the dispute omits its auditing data, the auditor reads G's snapshot from its

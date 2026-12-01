@@ -14,4 +14,4 @@ Builds snapshot updates at the latest provable final point. Checks no update whe
 - `U67: a threshold-final block zero → its resulting snapshot is the update target`: REQ-SP-8-9ZCCEJ.T4.P4, UNIT-TEST-SNAPSHOT-UPDATE-SERVICE-1-A4B38N.P15
 - `U67: an unfinalized block zero → no update calldata, no transaction, the chain keeps the genesis`: REQ-SP-8-9ZCCEJ.T4.P5, UNIT-TEST-SNAPSHOT-UPDATE-SERVICE-1-A4B38N.P16
 - `U109: the last milestone starts at the chain anchor and every later block is unfinalized → no update calldata, no transaction`: REQ-SP-8-9ZCCEJ.T4.P6, UNIT-TEST-SNAPSHOT-UPDATE-SERVICE-1-A4B38N.P17
-- `U118: a join milestone runs past a later final point → the last milestone stays separate and the update targets its first block, not the join block`: REQ-SP-8-9ZCCEJ.T4.P7, UNIT-TEST-SNAPSHOT-UPDATE-SERVICE-1-A4B38N.P18
+- `U118: an exit milestone runs past a later final point → the last milestone stays separate and the update targets its first block, not the exit block`: REQ-SP-8-9ZCCEJ.T4.P7, UNIT-TEST-SNAPSHOT-UPDATE-SERVICE-1-A4B38N.P18

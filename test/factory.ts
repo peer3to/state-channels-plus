@@ -29,7 +29,8 @@ import {
     BlockConfirmationStruct,
     StateSnapshotStruct,
     SnapshotDataStruct,
-    MessageBlockStruct
+    MessageBlockStruct,
+    MessageStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
 import { DisputeNotLatestStateStruct } from "@typechain-types/contracts/V1/types/DisputeFraudProofTypes";
 import {
@@ -300,6 +301,18 @@ export function joinChannel(
 
     return { ...defaultJoinChannel, ...overrides };
 }
+
+/** The inbound message by which `participant` joins. */
+export function joinMessage(participant: Address): MessageStruct {
+    const join = joinChannel({ participant });
+    return {
+        messageType: ethers.id("JOIN_CHANNEL_MESSAGE"),
+        participant,
+        balance: join.balance,
+        data: Codec.encode(join, Type.JoinChannel)
+    };
+}
+
 export function signedBlock(
     overrides: Partial<SignedBlockStruct> = {},
     signer?: HardhatEthersSigner

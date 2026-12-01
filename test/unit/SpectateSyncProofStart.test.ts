@@ -935,7 +935,7 @@ describe("Unit: SpectateService sync proof verification order", function () {
             });
         });
 
-        it("a relay serves a proof that ends below the participant's own final point, whose threshold-final block conflicts with a lower final point of its history (the hop that seated a joiner) → walked from the anchor, the conflict kill holds: not installed, kept as sync evidence, and the relay is not rejected or blacklisted", async function () {
+        it("a relay serves a proof that ends below the participant's own final point, whose threshold-final block conflicts with a lower final point of its history (the exit hop of a member that left) → walked from the anchor, the conflict kill holds: not installed, kept as sync evidence, and the relay is not rejected or blacklisted", async function () {
             const h = TestSession.getHarness();
             const staged = await stageLowerHopConflictServedByRelay(h);
             const { requester, forkId, localFinalized, lowerHopHeight } =

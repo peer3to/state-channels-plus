@@ -13,6 +13,10 @@ import {
     syncSpectatorOnServedPayload
 } from "@test/fixtures/MilestoneSyncStaging";
 import { suppressTimeoutChecks } from "@test/fixtures/OlderDisputeStaging";
+import {
+    authorUntilTurnOf,
+    leaveUnposted
+} from "@test/fixtures/UnpostedExitStaging";
 import { waitFor } from "@test/utils/waitFor";
 import type { BlockConfirmationStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 import type { StateProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
@@ -785,6 +789,119 @@ export async function stageJoinHopWithLaterFinalPoint(
         await authorIndexAt(h, observerIndex, joinHeight),
         "the join block's author is the expected writer"
     ).to.equal(observerIndex);
+    const latestHeight = await stageLateSignerAbove(h, {
+        forkId,
+        changeHeight: joinHeight,
+        observerIndex,
+        muted
+    });
+    return { forkId, anchor, joinHeight, observerIndex, latestHeight };
+}
+
+/**
+ * The exit variant of `stageJoinHopWithLaterFinalPoint`: four peers; with
+ * `postAnchor` peer 0 posts the final point as the chain anchor. Peer 3
+ * leaves at `k` and its exit snapshot post never runs. Peers 1 and 2 are
+ * muted before `k`, so peer 0 (the observer) holds `k` with the leaver's and
+ * its own signature. The remaining peers then author as in the join variant:
+ * the observer holds the late signer's signature only on `t`, and `t - 1`
+ * signed by both other participants. The exit hop needs the leaver's
+ * signature, which only `k` carries, so it stays in the stored proof.
+ */
+export async function stageExitHopWithLaterFinalPoint(
+    h: MathPeerTestHarness,
+    options: { postAnchor: boolean; beforeExit?: () => Promise<void> }
+): Promise<{
+    forkId: ForkId;
+    anchor: { hash: string; height: number } | null;
+    exitHeight: number;
+    observerIndex: number;
+    leaverIndex: number;
+    latestHeight: number;
+}> {
+    const members = [0, 1, 2, 3];
+    const leaverIndex = 3;
+    const observerIndex = 0;
+    const muted = [1, 2];
+    await h.lifecycle.start(members.length, 0);
+    await suppressTimeoutChecks(h, members);
+    await h.dispute.suppressDisputeInitiation([leaverIndex]);
+    await h.transition.advanceState({
+        count: 2,
+        waitForPeers: members,
+        waitForFinalization: true
+    });
+    let anchor: { hash: string; height: number } | null = null;
+    if (options.postAnchor) {
+        anchor = await postAnchor(h);
+        // the post idled the writer slot: a fresh block before the exit
+        await h.transition.advanceState({
+            count: 1,
+            waitForPeers: members,
+            waitForFinalization: true
+        });
+    }
+    const forkId = h.activeForkId!;
+    // Keep the deliberately missing votes absent even when fallback posts
+    // these blocks on chain while a caller connects a later spectator.
+    for (const index of members)
+        await h
+            .control(h.getPeer(index))
+            .stub.stubHoldCalldataPostedEvents()
+            .request();
+    await options.beforeExit?.();
+    await authorUntilTurnOf(h, leaverIndex, members);
+    for (const index of muted) await h.byzantine.stubBroadcast(index);
+    const { exitHeight } = await leaveUnposted(h, leaverIndex, members, {
+        waitForFinalization: false
+    });
+    expect(
+        await h
+            .control(h.getPeer(observerIndex))
+            .query.getParticipantChangeHeights(forkId)
+            .request(),
+        "the exit lands in the leaver's block"
+    ).to.include(exitHeight);
+    expect(
+        await authorIndexAt(h, observerIndex, exitHeight),
+        "the leaver authors its own exit"
+    ).to.equal(leaverIndex);
+    const latestHeight = await stageLateSignerAbove(h, {
+        forkId,
+        changeHeight: exitHeight,
+        observerIndex,
+        muted
+    });
+    return {
+        forkId,
+        anchor,
+        exitHeight,
+        observerIndex,
+        leaverIndex,
+        latestHeight
+    };
+}
+
+/**
+ * After the membership change at `changeHeight` (peers 0..2 remain, the two
+ * `muted` ones mute since before it) the writers author in turn; the first
+ * muted peer whose turn comes is unmuted and authors normally. The other
+ * muted (late) peer authors its first block `t` while muted, and only the
+ * observer (muted too) ingests it. The observer then holds the late signer's
+ * signature only on `t`, and `t - 1` signed by both other participants.
+ * Returns `t`.
+ */
+async function stageLateSignerAbove(
+    h: MathPeerTestHarness,
+    staged: {
+        forkId: ForkId;
+        changeHeight: number;
+        observerIndex: number;
+        muted: number[];
+    }
+): Promise<number> {
+    const { forkId, changeHeight, observerIndex, muted } = staged;
+    const observer = h.control(h.getPeer(observerIndex)).query;
     // writers author in turn until the second muted peer's turn; the first
     // muted peer to get a turn is unmuted first
     let unmutedIndex: number | undefined;
@@ -857,14 +974,14 @@ export async function stageJoinHopWithLaterFinalPoint(
         h.event.protocolEventTimeoutMs()
     );
     // the observer holds the late signer's signature only on t
-    for (let height = joinHeight; height < latestHeight; height++) {
+    for (let height = changeHeight; height < latestHeight; height++) {
         const block = await observer.getBlockByHeight(forkId, height).request();
         expect(
             [block!.author, ...block!.confirmationSignerAddresses],
             `block ${height} lacks the late signer`
         ).to.not.include(h.getPeer(lateIndex).address);
     }
-    return { forkId, anchor, joinHeight, observerIndex, latestHeight };
+    return latestHeight;
 }
 
 /**
@@ -1251,29 +1368,23 @@ export async function addStoredSignature(
 }
 
 /**
- * Two peers, then two spectators join one after the other (peers 2 and 3);
- * each join is followed by enough fully signed blocks to prove it, so the
- * latest block is final on its own.
+ * Four peers, two final blocks, then peers 3 and 2 leave one after the other
+ * and no exit snapshot is posted; each exit is followed by enough fully
+ * signed blocks to prove it, so the latest block is final on its own.
  */
-export async function stageTwoJoins(h: MathPeerTestHarness): Promise<{
+export async function stageTwoExits(h: MathPeerTestHarness): Promise<{
     forkId: ForkId;
     changeHeights: number[];
     latestHeight: number;
 }> {
-    await h.lifecycle.start(2, 0);
-    for (const authors of [
-        [0, 1],
-        [0, 1, 2]
-    ]) {
-        const { peer: joiner } = await h.join.addSpectatorAuthoring({
-            authoringPeerIndices: authors,
-            minimumBlocks: 2,
-            maximumBlocks: 20
-        });
-        const members = [...authors, joiner.index];
-        await h.assert.sync.peersInSyncWait({ peerIndices: members });
-        await h.join.joinChannelWait({ joiner });
-        await h.assert.storage.honestPeersObserveInboundMessageWait();
+    await h.lifecycle.start(4, 0);
+    await suppressTimeoutChecks(h, [0, 1, 2, 3]);
+    await h.dispute.suppressDisputeInitiation([2, 3]);
+    await h.transition.advanceState({ count: 2, waitForFinalization: true });
+    let members = [0, 1, 2, 3];
+    for (const leaverIndex of [3, 2]) {
+        const { remaining } = await leaveUnposted(h, leaverIndex, members);
+        members = remaining;
         await h.transition.advanceState({
             count: members.length + 1,
             waitForPeers: members,
@@ -1776,18 +1887,18 @@ export async function stageExactExitWithLaterVote(h: MathPeerTestHarness) {
     }
 }
 
-/** Audit a real join proof above a spectator's older installed view. */
-export async function stageExactJoinAboveView(h: MathPeerTestHarness) {
+/** Audit a real exit proof above a spectator's older installed view. */
+export async function stageExactExitAboveView(h: MathPeerTestHarness) {
     let encodedSyncPayload = "";
-    const staged = await stageJoinHopWithLaterFinalPoint(h, {
+    const staged = await stageExitHopWithLaterFinalPoint(h, {
         postAnchor: false,
-        beforeJoin: async () => {
+        beforeExit: async () => {
             const served = await h
                 .control(h.getPeer(0))
                 .spectate.generateSyncPayload(h.channelId, h.activeForkId!, 0)
                 .request();
             if (!served)
-                throw new Error("The pre-join sync payload is missing");
+                throw new Error("The pre-exit sync payload is missing");
             encodedSyncPayload = served.encodedSyncPayload;
         }
     });
@@ -1800,7 +1911,7 @@ export async function stageExactJoinAboveView(h: MathPeerTestHarness) {
     const spectator = await syncSpectatorOnServedPayload(
         h,
         encodedSyncPayload,
-        [0, 1, 2],
+        [0, 1, 2, staged.leaverIndex],
         [],
         async (peer) => {
             await h.rpcStub.dropNetworkConfirmations(peer.index);
@@ -1824,9 +1935,9 @@ export async function stageExactJoinAboveView(h: MathPeerTestHarness) {
                     Block.fromBlockConfirmation(confirmation).height
             )
         ),
-        "the served proof still has the join hop and later virtual-final point"
+        "the served proof has the exit hop and later virtual-final point"
     ).to.deep.equal([
-        heightRange(staged.joinHeight, staged.latestHeight),
+        heightRange(staged.exitHeight, staged.latestHeight),
         [staged.latestHeight - 1, staged.latestHeight]
     ]);
     const audit = await h.dispute.auditDispute(
@@ -1849,8 +1960,8 @@ export async function stageExactJoinAboveView(h: MathPeerTestHarness) {
         after,
         "audit persistence leaves the installed view unchanged"
     ).to.equal(before);
-    expect(before, "the join evidence is above the frozen view").to.be.at.most(
-        staged.joinHeight
+    expect(before, "the exit evidence is above the frozen view").to.be.at.most(
+        staged.exitHeight
     );
     return {
         ...staged,

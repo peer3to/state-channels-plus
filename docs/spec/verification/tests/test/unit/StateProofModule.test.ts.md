@@ -12,8 +12,12 @@ listed and the provable heights. One queues a re-root of a real stored proof who
 (`stub.holdStoredProofWalkFrom`) and reads the held final point meanwhile; one reads it over a
 stored proof without hops. Four call `tryProveFinalPoint` with the stored hops kept, unsigned or
 removed and with other records of the real or the unsigned hops, counting the reads of those
-records and checking the proved point by the canonical walk's final hash. The last releases a fork
-with history pruning off and reads the block heights before and after.
+records and checking the proved point by the canonical walk's final hash. One releases a fork
+with history pruning off and reads the block heights before and after. The minimal stored proof cases
+(staging in `test/fixtures/MinimalProofStaging.ts`) store a factory-built history with listed members
+and signers for each block, advance or re-root the stored proof, and compare each hop's final height
+and run signers with hand-written lists; three seeded random histories check that the stored hops
+walk from the anchor to the last final block.
 
 ## Tests
 
@@ -25,4 +29,20 @@ with history pruning off and reads the block heights before and after.
 - `the stored proof has a point at the height that does not prove from the anchor → no proof, no other record is read`: UNIT-TEST-STATE-PROOF-MODULE-2-PW7PY7.P2, REQ-PROOFSTORE-6-X7FT2K.T2.P4
 - `the stored proof has no point at the height and the first other record there does not prove it → the next record's hops prove it`: UNIT-TEST-STATE-PROOF-MODULE-2-PW7PY7.P3, REQ-PROOFSTORE-6-X7FT2K.T2.P5
 - `the height is the mirrored anchor's → no proof, no other record is read`: UNIT-TEST-STATE-PROOF-MODULE-2-PW7PY7.P4, REQ-PROOFSTORE-6-X7FT2K.T2.P6
+- `a join hop, then a final point above it → the join hop is gone`: UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P1, REQ-PROOFSTORE-2-DBN7SY.T1.P5
+- `an exit hop, then final points above it → the exit hop stays, the last hop is replaced`: UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P2, REQ-PROOFSTORE-2-DBN7SY.T1.P6
+- `a member that joins and exits inside one hop → that hop stays`: UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P3, REQ-PROOFSTORE-2-DBN7SY.T1.P7
+- `two join hops in a row, proven in one advance → both are gone`: UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P4, REQ-PROOFSTORE-2-DBN7SY.T1.P8
+- `the leaver signed a block above its exit → the exit hop is gone and that signature is kept`: UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P5, REQ-PROOFSTORE-2-DBN7SY.T1.P9
+- `a run of a dropped hop holds a signature of no signer of the direct hop → the kept run drops it`: UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P6, REQ-PROOFSTORE-2-DBN7SY.T1.P10
+- `a drop makes an earlier hop droppable → the pass runs again`: UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P7, REQ-PROOFSTORE-2-DBN7SY.T1.P11
+- `the JOINs a hop consumes are not held → the hop stays, until they are held`: UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P8, REQ-PROOFSTORE-2-DBN7SY.T1.P12
+- `the minimal form does not verify from the anchor → the proof advances without it`: UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P9, REQ-PROOFSTORE-2-DBN7SY.T1.P13
+- `an advance with no later final point → nothing is written`: UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P10, REQ-PROOFSTORE-2-DBN7SY.T1.P14
+- `joins and two exits → one hop per exit, and the last one`: UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P11, REQ-PROOFSTORE-2-DBN7SY.T1.P15
+- `a random history, seed 5 → the proof walks to the last final block, with at most one hop per exit plus one`: UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P12, REQ-PROOFSTORE-2-DBN7SY.T1.P16
+- `a random history, seed 6 → the proof walks to the last final block, with at most one hop per exit plus one`: UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P13, REQ-PROOFSTORE-2-DBN7SY.T1.P17
+- `a random history, seed 9 → the proof walks to the last final block, with at most one hop per exit plus one`: UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P14, REQ-PROOFSTORE-2-DBN7SY.T1.P18
+- `a re-root inside a hop → the hop stays, cut to the signers from the new anchor`: UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P15, REQ-PROOFSTORE-4-XB8Z9W.T1.P5
+- `a re-root below a join hop that the next hop covers → the join hop is gone`: UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P16, REQ-PROOFSTORE-4-XB8Z9W.T1.P6
 - `pruning off, a left fork is released → released, its history is kept`: UNIT-TEST-STATE-PROOF-MODULE-3-YZWQQG.P1

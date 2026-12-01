@@ -509,7 +509,7 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-10-jmvhtb.t1.p2"></a>`REQ-SP-10-JMVHTB.T1.P2` — A spectator synced with the anchor as latest final stores its block, snapshot and exact full state and rebuilds a valid anchor proof.
 
-<a id="req-sp-10-jmvhtb.t1.p3"></a>`REQ-SP-10-JMVHTB.T1.P3` — A compact spectator with later finality and overlapping join evidence rebuilds its latest proof and retains the latest final state without history below the join.
+<a id="req-sp-10-jmvhtb.t1.p3"></a>`REQ-SP-10-JMVHTB.T1.P3` — A compact spectator with later finality and overlapping exit evidence rebuilds its latest proof and retains the latest final state without history below the exit.
 
 #### <a id="req-sp-8-9zccej.t1"></a>`REQ-SP-8-9ZCCEJ.T1`
 
@@ -817,7 +817,7 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-8-9zccej.t2.p2"></a>`REQ-SP-8-9ZCCEJ.T2.P2` — Backward search finds the latest final point and retains its unfinalized tail inside one chain-valid milestone.
 
-<a id="req-sp-8-9zccej.t2.p3"></a>`REQ-SP-8-9ZCCEJ.T2.P3` — A join hop whose supporting run overlaps a later final point keeps that point as a separate last milestone and the chain verifies both.
+<a id="req-sp-8-9zccej.t2.p3"></a>`REQ-SP-8-9ZCCEJ.T2.P3` — An exit hop whose supporting run overlaps a later final point keeps that point as a separate last milestone and the chain verifies both.
 
 <a id="req-sp-8-9zccej.t2.p4"></a>`REQ-SP-8-9ZCCEJ.T2.P4` — Two membership changes each retain minimum forward signer coverage; the latest fully signed head becomes a separate final milestone found backward.
 
@@ -837,7 +837,7 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-8-9zccej.t2.p12"></a>`REQ-SP-8-9ZCCEJ.T2.P12` — Loss of a required join confirmation lowers the proved final point to the preceding block and retains the join in a chain-valid unfinalized tail.
 
-<a id="req-sp-8-9zccej.t2.p13"></a>`REQ-SP-8-9ZCCEJ.T2.P13` — The stored snapshot of a join block above the anchor but below the stored final point is missing: construction still builds the stored hops.
+<a id="req-sp-8-9zccej.t2.p13"></a>`REQ-SP-8-9ZCCEJ.T2.P13` — The stored snapshot of an exit block above the anchor but below the stored final point is missing: construction still builds the stored hops.
 
 <a id="req-sp-8-9zccej.t2.p14"></a>`REQ-SP-8-9ZCCEJ.T2.P14` — Required proof-block absence makes dispute construction throw and leaves the chain dispute window without commitments.
 
@@ -1015,9 +1015,9 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-10-jmvhtb.t4.p1"></a>`REQ-SP-10-JMVHTB.T4.P1` — A participant missing unfinalized genesis-linked block zero syncs and replays it from genesis, reaches the same block and state, then authors onward; the progressed proof verifies on chain.
 
-<a id="req-sp-10-jmvhtb.t4.p2"></a>`REQ-SP-10-JMVHTB.T4.P2` — A later joiner synced past a finalized join retains its participant-change hop, rebuilds a genesis-start proof after joining and progress, and constructs a dispute whose proof verifies on chain.
+<a id="req-sp-10-jmvhtb.t4.p2"></a>`REQ-SP-10-JMVHTB.T4.P2` — A later joiner synced past a finalized exit retains its exit hop, rebuilds a genesis-start proof after joining and progress, and constructs a dispute whose proof verifies on chain.
 
-<a id="req-sp-10-jmvhtb.t4.p3"></a>`REQ-SP-10-JMVHTB.T4.P3` — After a departure and later join, a synced peer retains both change hops, serves a rebuilt proof that synchronizes a fresh spectator to the same state, and posts a chain snapshot with the departed member absent and the joiner present.
+<a id="req-sp-10-jmvhtb.t4.p3"></a>`REQ-SP-10-JMVHTB.T4.P3` — After a departure and later join, a synced peer retains the departure hop and one later hop past the join, serves a rebuilt proof that synchronizes a fresh spectator to the same state, and posts a chain snapshot with the departed member absent and the joiner present.
 
 <a id="req-sp-10-jmvhtb.t4.p4"></a>`REQ-SP-10-JMVHTB.T4.P4` — Two unfinalized participant changes remain inside the final milestone tail rather than starting milestones; a sync-only observer replays them, obtains the same state and participants, and reconstructs a verified proof.
 
@@ -1035,7 +1035,7 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-10-jmvhtb.t4.p11"></a>`REQ-SP-10-JMVHTB.T4.P11` — A forged transition in a repeated tail block passes proof persistence but is executed during tail replay; a fresh spectator reaches SYNCED then returns to OPENED and closes, while the honest responder proof remains valid.
 
-<a id="req-sp-10-jmvhtb.t4.p12"></a>`REQ-SP-10-JMVHTB.T4.P12` — A peer reconstructs chain-valid proofs while synced, pending, participating and after progress, retains the finalized join hop, then rebuilds from a moved anchor and constructs a chain-verified dispute proof.
+<a id="req-sp-10-jmvhtb.t4.p12"></a>`REQ-SP-10-JMVHTB.T4.P12` — A peer reconstructs chain-valid proofs while synced, pending, participating and after progress, holds one hop at or past the join, then rebuilds from a moved anchor and constructs a chain-verified dispute proof.
 
 <a id="req-sp-10-jmvhtb.t4.p13"></a>`REQ-SP-10-JMVHTB.T4.P13` — A former spectator now participating deletes older blocks and snapshots after anchor movement yet rebuilds and serves a verified proof, constructs a chain-verified dispute proof and posts a newer snapshot.
 
@@ -1185,7 +1185,7 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-8-9zccej.t4.p6"></a>`REQ-SP-8-9ZCCEJ.T4.P6` — When the only final point is the current anchor and all later blocks are unfinalized, snapshot preparation has no target/calldata and posting sends nothing or changes no anchor.
 
-<a id="req-sp-8-9zccej.t4.p7"></a>`REQ-SP-8-9ZCCEJ.T4.P7` — Overlapping join support and a later finalized point remain separate milestones in finalized-only update evidence; the submitted update adopts the later point, not the join block.
+<a id="req-sp-8-9zccej.t4.p7"></a>`REQ-SP-8-9ZCCEJ.T4.P7` — Overlapping exit support and a later finalized point remain separate milestones in finalized-only update evidence; the submitted update adopts the later point, not the exit block.
 
 #### <a id="req-sp-9-rnxp56.t5"></a>`REQ-SP-9-RNXP56.T5`
 

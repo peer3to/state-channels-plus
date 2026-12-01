@@ -1,5 +1,9 @@
 import { storedProof } from "@test/factory";
 import {
+    assertRandomHistoryProof,
+    StagedHistory
+} from "@test/fixtures/MinimalProofStaging";
+import {
     heldFinalPoint,
     installStoredProof,
     proveFinalPointWith,
@@ -122,6 +126,219 @@ describe("Unit: StateProofModule", function () {
             });
 
             expect(outcome).to.deep.equal({ otherReads: 0, provedHash: null });
+        });
+    });
+
+    describe("minimal stored proof", function () {
+        it("a join hop, then a final point above it → the join hop is gone", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+            await history.appendAndAdvance([
+                { members: "ABC" },
+                { members: "ABCD", joins: "D" }
+            ]);
+            expect(await history.hops()).to.deep.equal(["1 ABCD"]);
+
+            await history.appendAndAdvance([{ members: "ABCD" }]);
+
+            expect(await history.hops()).to.deep.equal(["2 ABCD"]);
+        });
+
+        it("an exit hop, then final points above it → the exit hop stays, the last hop is replaced", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+
+            await history.appendAndAdvance([
+                { members: "ABC" },
+                { members: "AB", signers: "CAB" },
+                { members: "AB" },
+                { members: "AB" }
+            ]);
+
+            expect(await history.hops()).to.deep.equal(["1 ABC", "3 AB"]);
+        });
+
+        it("a member that joins and exits inside one hop → that hop stays", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+
+            await history.appendAll([
+                { members: "ABCD", joins: "D" },
+                { members: "ABC", signers: "DABC" },
+                { members: "ABC" }
+            ]);
+            await history.advance();
+
+            expect(await history.hops()).to.deep.equal(["1 ABCD", "2 ABC"]);
+        });
+
+        it("two join hops in a row, proven in one advance → both are gone", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+
+            await history.appendAll([
+                { members: "ABC" },
+                { members: "ABCD", joins: "D" },
+                { members: "ABCDE", joins: "E" },
+                { members: "ABCDE" }
+            ]);
+            await history.advance();
+
+            expect(await history.hops()).to.deep.equal(["3 ABCDE"]);
+        });
+
+        it("the leaver signed a block above its exit → the exit hop is gone and that signature is kept", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+
+            await history.appendAndAdvance([
+                { members: "ABC" },
+                { members: "AB", signers: "CAB" },
+                { members: "AB", signers: "ABC" }
+            ]);
+
+            expect(await history.hops()).to.deep.equal(["2 ABC"]);
+        });
+
+        it("a run of a dropped hop holds a signature of no signer of the direct hop → the kept run drops it", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+
+            await history.appendAndAdvance([
+                { members: "ABCD", joins: "D" },
+                { members: "ABC", signers: "DABC" },
+                { members: "ABC", signers: "ABCDE" }
+            ]);
+
+            expect(await history.hops()).to.deep.equal(["2 ABCD"]);
+        });
+
+        it("a drop makes an earlier hop droppable → the pass runs again", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+
+            await history.appendAll([
+                { members: "ABC" },
+                { members: "AB", signers: "CAB" },
+                { members: "ABD", joins: "D" },
+                { members: "ABDC", joins: "C" }
+            ]);
+            await history.advance();
+
+            expect(await history.hops()).to.deep.equal(["3 ABCD"]);
+        });
+
+        it("the JOINs a hop consumes are not held → the hop stays, until they are held", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+            await history.append({ members: "ABC" });
+            await history.append(
+                { members: "ABCD", joins: "D" },
+                "mirrored only"
+            );
+            await history.installHops([1]);
+
+            await history.appendAndAdvance([{ members: "ABCD" }]);
+            const whileMissing = await history.hops();
+            await history.holdJoinsOf(1);
+            await history.appendAndAdvance([{ members: "ABCD" }]);
+
+            expect(whileMissing).to.deep.equal(["1 ABCD", "2 ABCD"]);
+            expect(await history.hops()).to.deep.equal(["3 ABCD"]);
+        });
+
+        it("the minimal form does not verify from the anchor → the proof advances without it", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+            // the node counts no joiner for D's JOIN, the contract counts D
+            await history.append(
+                { members: "ABCD", joins: "D" },
+                "held without messages"
+            );
+            await history.appendAll([
+                { members: "ABC", signers: "DABC" },
+                { members: "ABC" }
+            ]);
+
+            await history.advance();
+
+            expect(await history.hops()).to.deep.equal([
+                "0 ABCD",
+                "1 ABCD",
+                "2 ABC"
+            ]);
+            expect(await history.finalizedHeight()).to.equal(2);
+        });
+
+        it("a re-root inside a hop → the hop stays, cut to the signers from the new anchor", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+            await history.appendAndAdvance([
+                { members: "ABC" },
+                { members: "AB", signers: "CAB" },
+                { members: "AB", signers: "ABC" }
+            ]);
+
+            await history.reRoot(1);
+
+            expect(await history.hops()).to.deep.equal(["2 AB"]);
+            expect(await history.finalizedHeight()).to.equal(2);
+        });
+
+        it("a re-root below a join hop that the next hop covers → the join hop is gone", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+            await history.appendAll([
+                { members: "ABC" },
+                { members: "ABCD", joins: "D" },
+                { members: "ABCD" }
+            ]);
+            await history.installHops([1, 2]);
+
+            await history.reRoot(0);
+
+            expect(await history.hops()).to.deep.equal(["2 ABCD"]);
+        });
+
+        it("an advance with no later final point → nothing is written", async function () {
+            const h = TestSession.getHarness();
+            const history = await StagedHistory.start(h);
+            await history.appendAndAdvance([
+                { members: "ABC" },
+                { members: "ABC" },
+                { members: "ABC" }
+            ]);
+            await h
+                .control(h.getPeer(0))
+                .stub.setHistoryPruning(true)
+                .request();
+
+            await history.advance();
+
+            // a write prunes the blocks below the final point
+            expect(await history.heldHeights()).to.deep.equal([0, 1, 2]);
+        });
+
+        it("joins and two exits → one hop per exit, and the last one", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+
+            await history.appendAndAdvance([
+                { members: "ABC" },
+                { members: "ABCD", joins: "D" },
+                { members: "ABD", signers: "CABD" },
+                { members: "ABDE", joins: "E" },
+                { members: "ABDE" },
+                { members: "ABE", signers: "DABE" },
+                { members: "ABEF", joins: "F" },
+                { members: "ABEF" }
+            ]);
+
+            expect(await history.hops()).to.deep.equal([
+                "2 ABCD",
+                "5 ABDE",
+                "7 ABEF"
+            ]);
+        });
+
+        it("a random history, seed 5 → the proof walks to the last final block, with at most one hop per exit plus one", async function () {
+            await assertRandomHistoryProof(TestSession.getHarness(), 5);
+        });
+
+        it("a random history, seed 6 → the proof walks to the last final block, with at most one hop per exit plus one", async function () {
+            await assertRandomHistoryProof(TestSession.getHarness(), 6);
+        });
+
+        it("a random history, seed 9 → the proof walks to the last final block, with at most one hop per exit plus one", async function () {
+            await assertRandomHistoryProof(TestSession.getHarness(), 9);
         });
     });
 

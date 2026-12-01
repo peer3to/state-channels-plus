@@ -169,9 +169,8 @@ class StateProofModule {
      * Brings the stored proof of `forkId` up to this node's own final point
      * over its executed block history. Without a stored proof it starts one
      * at the local diamond's anchor (the fork genesis without one) when that
-     * state is held. Each new final point replaces the last hop when that hop
-     * changes no membership (its union is its start's and its end's
-     * participants), else it is appended. The result is written only when it
+     * state is held. Each new final point is appended, and the result is
+     * brought to its minimal form (`tryMinimize`). It is written only when it
      * verifies from its anchor and nothing else wrote the stored proof
      * meanwhile. Called for the active fork only; never by the dispute audit.
      */
@@ -189,10 +188,10 @@ class StateProofModule {
 
     /**
      * Re-roots the stored proof at a newer anchor of its fork: hops at or
-     * below `anchor` are dropped and the rest is kept when it verifies from
-     * `anchor`. Otherwise the stored proof restarts at `anchor` (its state
-     * held) and advances over block history. Without the state at `anchor`
-     * and nothing above it the stored proof is kept.
+     * below `anchor` are dropped and the rest is kept, in its minimal form,
+     * when it verifies from `anchor`. Otherwise the stored proof restarts at
+     * `anchor` (its state held) and advances over block history. Without the
+     * state at `anchor` and nothing above it the stored proof is kept.
      */
     public reRootStoredProof(anchor: StateSnapshot): Promise<void> {
         return this.enqueueStoredProofWrite(() =>
@@ -217,15 +216,14 @@ class StateProofModule {
     /**
      * The stored proof a verified sync proof gives, for `write` to store in
      * the install's synchronous step. From this node's own final point it is
-     * the stored hops plus the received hops above it, folded as an own
-     * advance folds them; from an anchor (or the genesis) the received hops
-     * alone. `write` stores only a later
-     * final point than the one then stored. `isStale` is true when a proof
-     * that extends the stored one finds the stored proof changed since: the
-     * install then aborts, so it never commits without its proof. Nothing
-     * is staged without the state at the walk's final point
-     * (`encodedFinalizedState`). `genesis` is the proof's fork genesis,
-     * which the install may store.
+     * the stored hops plus the received hops above it, in the minimal form an
+     * own advance gives; from an anchor (or the genesis) the received hops
+     * alone. `write` stores only a later final point than the one then
+     * stored. `isStale` is true when a proof that extends the stored one
+     * finds the stored proof changed since: the install then aborts, so it
+     * never commits without its proof. Nothing is staged without the state
+     * at the walk's final point (`encodedFinalizedState`). `genesis` is the
+     * proof's fork genesis, which the install may store.
      */
     public async stageSyncedStoredProof(
         stateProof: StateProofStruct,
@@ -270,19 +268,10 @@ class StateProofModule {
             finalizedSnapshot: finalized.toStruct(),
             encodedFinalizedState
         };
-        // an extension folds like an own advance: a received final point
-        // replaces the last hop when that hop changes no membership. The
-        // plain append is the fallback when the fold does not verify
+        // an extension is brought to its minimal form like an own advance.
+        // The plain append is the fallback when that does not verify
         const candidate =
-            (extendsStored &&
-                (await this.foldFinalPoints(
-                    forkId,
-                    read!,
-                    received,
-                    true,
-                    encodedFinalizedState
-                ))) ||
-            appended;
+            (extendsStored && (await this.tryMinimize(appended))) || appended;
         const isKept = (current: StoredProof | undefined) =>
             !!current && !this.isLaterFinalPoint(finalized, current);
         return {
@@ -562,13 +551,10 @@ class StateProofModule {
             milestone,
             snapshot: this.getSnapshotFromMilestone(milestone)!.toStruct()
         }));
-        // appending every final point is the fallback when a replacement
-        // does not verify, so one bad fold never stalls the advance
         const advanced =
             hops.length === 0
                 ? stored
-                : ((await this.foldFinalPoints(forkId, stored, hops, true)) ??
-                  (await this.foldFinalPoints(forkId, stored, hops, false)));
+                : await this.tryAppendFinalPoints(stored, hops);
         if (!advanced || (read && advanced === read)) return;
         // the fork changed meanwhile: writing would drop the new fork's proof
         if (forkId !== this.getActiveForkId()) return;
@@ -589,66 +575,183 @@ class StateProofModule {
     }
 
     /**
-     * `stored` with each final point of `newHops` (in order, each proven
-     * from the one before): with `replacesNonChange` it replaces the last hop
-     * when that hop changes no membership, else it is appended. Undefined
-     * when the result does not verify from the anchor or the state at its
-     * final point is not held: `encodedFinalizedState` when given (a synced
-     * state not stored yet), else the stored one.
+     * `stored` with the final points of `newHops` (in order, each proven from
+     * the one before), in its minimal form. Undefined when the result does
+     * not verify from the anchor or the state at its final point is not held.
      */
-    private async foldFinalPoints(
-        forkId: ForkId,
+    private async tryAppendFinalPoints(
         stored: StoredProof,
-        newHops: StoredProofHop[],
-        replacesNonChange: boolean,
-        encodedFinalizedState?: Bytes
+        newHops: StoredProofHop[]
     ): Promise<StoredProof | undefined> {
-        const hops = [...stored.hops];
-        for (const hop of newHops) {
-            const last = hops.at(-1);
-            const lastStart = hops.at(-2)?.snapshot ?? stored.anchorSnapshot;
-            const replacesLast =
-                replacesNonChange &&
-                !!last &&
-                !(await this.isMembershipChange(
-                    StateSnapshot.from(lastStart),
-                    StateSnapshot.from(last.snapshot)
-                ));
-            if (replacesLast) hops[hops.length - 1] = hop;
-            else hops.push(hop);
-        }
-        const finalized = StateSnapshot.from(hops.at(-1)!.snapshot);
+        const finalized = StateSnapshot.from(newHops.at(-1)!.snapshot);
         const finalizedState =
-            encodedFinalizedState ??
             this.storage.stateMachineStates.getStateMachineState(
                 finalized.stateMachineStateHash
             );
-        const { stateProof, evidence } = this.toProofInput(forkId, hops);
-        // trusted only when the walk itself proves it from the anchor
-        const walk = await this.walkFromStart(
-            forkId,
-            stateProof,
-            evidence,
-            StateSnapshot.from(stored.anchorSnapshot)
-        );
-        const isProven =
-            walk.valid &&
-            StateSnapshot.from(walk.finalizedSnapshot).hash === finalized.hash;
-        if (!isProven || !finalizedState) {
+        const advanced =
+            finalizedState === undefined
+                ? undefined
+                : await this.tryProveMinimal({
+                      anchorSnapshot: stored.anchorSnapshot,
+                      hops: [...stored.hops, ...newHops],
+                      finalizedSnapshot: finalized.toStruct(),
+                      encodedFinalizedState: finalizedState
+                  });
+        if (!advanced)
             this.logger.warn("Stored proof not advanced", {
-                forkId,
+                forkId: finalized.forkID,
                 finalized: LoggerUtils.getSnapshotMetadata(finalized),
-                replacesNonChange,
-                isProven,
                 isStateHeld: finalizedState !== undefined
             });
-            return undefined;
+        return advanced;
+    }
+
+    /**
+     * The minimal form of `proof`, else `proof` itself, whichever verifies
+     * from its anchor first: one bad drop or cut never stalls a write.
+     */
+    private async tryProveMinimal(
+        proof: StoredProof
+    ): Promise<StoredProof | undefined> {
+        const minimal = await this.tryMinimize(proof);
+        if (minimal) return minimal;
+        return (await this.isProvenFromAnchor(proof)) ? proof : undefined;
+    }
+
+    /**
+     * `proof` with the fewest hops its runs allow, then each run cut to the
+     * shortest prefix that proves its hop. Undefined, and logged, when that
+     * does not verify from the anchor.
+     */
+    private async tryMinimize(
+        proof: StoredProof
+    ): Promise<StoredProof | undefined> {
+        const anchor = StateSnapshot.from(proof.anchorSnapshot);
+        const hops = await this.cutRuns(
+            anchor,
+            await this.dropCoveredHops(anchor, proof.hops)
+        );
+        const minimal = { ...proof, hops };
+        if (await this.isProvenFromAnchor(minimal)) return minimal;
+        this.logger.warn("Stored proof kept uncompacted", {
+            forkId: anchor.forkID,
+            hopCount: proof.hops.length,
+            compactedHopCount: hops.length
+        });
+        return undefined;
+    }
+
+    /** Whether a walk of `proof` from its anchor proves exactly its final point. */
+    private async isProvenFromAnchor(proof: StoredProof): Promise<boolean> {
+        const anchor = StateSnapshot.from(proof.anchorSnapshot);
+        const { stateProof, evidence } = this.toProofInput(
+            anchor.forkID,
+            proof.hops
+        );
+        // trusted only when the walk itself proves it from the anchor
+        const walk = await this.walkFromStart(
+            anchor.forkID,
+            stateProof,
+            evidence,
+            anchor
+        );
+        return (
+            walk.valid &&
+            StateSnapshot.from(walk.finalizedSnapshot).hash ===
+                StateSnapshot.from(proof.finalizedSnapshot).hash
+        );
+    }
+
+    /**
+     * `hops` from `anchor` without each hop the run of the next one covers:
+     * that run holds a signature of every signer of the direct hop. Repeated
+     * until none can be dropped, since a drop changes the next check's run.
+     */
+    private async dropCoveredHops(
+        anchor: StateSnapshot,
+        hops: StoredProofHop[]
+    ): Promise<StoredProofHop[]> {
+        const kept = [...hops];
+        for (let isStable = false; !isStable; ) {
+            isStable = true;
+            for (let i = 0; i < kept.length - 1; ) {
+                const signers = await this.getHopSignersAt(
+                    anchor,
+                    kept,
+                    i,
+                    i + 1
+                );
+                if (signers && this.isSignedBy(kept[i + 1], signers)) {
+                    kept.splice(i, 1);
+                    isStable = false;
+                } else i++;
+            }
         }
+        return kept;
+    }
+
+    /**
+     * Each hop's run cut to the shortest prefix that carries its signers'
+     * signatures, and no other signature. A run whose signers are unknown
+     * (its consumed inbound run is not held) is kept.
+     */
+    private async cutRuns(
+        anchor: StateSnapshot,
+        hops: StoredProofHop[]
+    ): Promise<StoredProofHop[]> {
+        const cut: StoredProofHop[] = [];
+        for (const [i, hop] of hops.entries()) {
+            const signers = await this.getHopSignersAt(anchor, hops, i, i);
+            cut.push(
+                signers && this.isSignedBy(hop, signers)
+                    ? this.cutRun(hop, signers)
+                    : hop
+            );
+        }
+        return cut;
+    }
+
+    /** The signers of one direct hop: from the start of `hops[startOf]` to the end of `hops[endOf]`. */
+    private getHopSignersAt(
+        anchor: StateSnapshot,
+        hops: StoredProofHop[],
+        startOf: number,
+        endOf: number
+    ): Promise<Set<Address> | undefined> {
+        return getHopSigners(
+            this.eventSyncService,
+            startOf === 0
+                ? anchor
+                : StateSnapshot.from(hops[startOf - 1].snapshot),
+            StateSnapshot.from(hops[endOf].snapshot)
+        );
+    }
+
+    /** Whether the run of `hop` holds a signature of every one of `signers`. */
+    private isSignedBy(hop: StoredProofHop, signers: Set<Address>): boolean {
+        const runSigners = new Set<Address>(
+            hop.milestone.blockConfirmations.flatMap((confirmation) => [
+                ...Block.fromBlockConfirmation(confirmation).allSignerAddresses
+            ])
+        );
+        return difference(signers, runSigners).size === 0;
+    }
+
+    /** `hop` with its run cut to `signers`' shortest prefix and signatures. */
+    private cutRun(hop: StoredProofHop, signers: Set<Address>): StoredProofHop {
+        const signatureRun = this.filterBlocksForMilestoneThreshold(
+            hop.milestone.blockConfirmations.map((confirmation) =>
+                Block.fromBlockConfirmation(confirmation)
+            ),
+            signers
+        );
         return {
-            anchorSnapshot: stored.anchorSnapshot,
-            hops,
-            finalizedSnapshot: finalized.toStruct(),
-            encodedFinalizedState: finalizedState
+            milestone: {
+                blockConfirmations: signatureRun.map(
+                    (block) => block.blockConfirmationStruct
+                )
+            },
+            snapshot: hop.snapshot
         };
     }
 
@@ -661,21 +764,12 @@ class StateProofModule {
         );
         let reRooted: StoredProof | undefined;
         let isRestart = false;
-        if (hops.length > 0) {
-            const { stateProof, evidence } = this.toProofInput(forkId, hops);
-            const walk = await this.walkFromStart(
-                forkId,
-                stateProof,
-                evidence,
-                anchor
-            );
-            if (
-                walk.valid &&
-                StateSnapshot.from(walk.finalizedSnapshot).hash ===
-                    StateSnapshot.from(read.finalizedSnapshot).hash
-            )
-                reRooted = { ...read, anchorSnapshot: anchor.toStruct(), hops };
-        }
+        if (hops.length > 0)
+            reRooted = await this.tryProveMinimal({
+                ...read,
+                anchorSnapshot: anchor.toStruct(),
+                hops
+            });
         if (!reRooted) {
             reRooted = this.tryStartStoredProof(anchor);
             isRestart = true;
@@ -790,27 +884,15 @@ class StateProofModule {
         const hops = selectReceivedHops(stateProof, evidence, walk, start);
         const last = hops.at(-1);
         if (!last) return hops;
-        const previous = hops.at(-2)?.snapshot;
-        const signers = await getHopSigners(
-            this.eventSyncService,
-            previous ? StateSnapshot.from(previous) : start,
-            StateSnapshot.from(last.snapshot)
+        const lastIndex = hops.length - 1;
+        const signers = await this.getHopSignersAt(
+            start,
+            hops,
+            lastIndex,
+            lastIndex
         );
         if (!signers) return undefined;
-        const signatureRun = this.filterBlocksForMilestoneThreshold(
-            last.milestone.blockConfirmations.map((confirmation) =>
-                Block.fromBlockConfirmation(confirmation)
-            ),
-            signers
-        );
-        hops[hops.length - 1] = {
-            milestone: {
-                blockConfirmations: signatureRun.map(
-                    (block) => block.blockConfirmationStruct
-                )
-            },
-            snapshot: last.snapshot
-        };
+        hops[lastIndex] = this.cutRun(last, signers);
         return hops;
     }
 
@@ -917,20 +999,6 @@ class StateProofModule {
         );
     }
 
-    /** Whether the hop from `start` to `end` changes membership: its union is not both ends' participants. */
-    private async isMembershipChange(
-        start: StateSnapshot,
-        end: StateSnapshot
-    ): Promise<boolean> {
-        const union = await getHopSigners(this.eventSyncService, start, end);
-        const startCount = start.snapshotData.participants.length;
-        return (
-            !union ||
-            union.size !== startCount ||
-            end.snapshotData.participants.length !== startCount
-        );
-    }
-
     /** Whether `finalized` is later than `stored`'s final point. */
     private isLaterFinalPoint(
         finalized: StateSnapshot,
@@ -1017,10 +1085,11 @@ class StateProofModule {
     /**
      * Forward: one milestone per participant change from `fromHeight` (above
      * the final point `from`) while each builds (its proven set proves the
-     * next), each the minimum run that
-     * proves its hop. Backward: the last milestone from `blockHeight` down to
-     * the first block whose finality the collected signatures establish; it
-     * stays separate even when its run overlaps the previous one.
+     * next), each the shortest run whose signatures prove its hop, uncut
+     * (`cutRuns` cuts it). Backward: the last milestone from `blockHeight`
+     * down to the first block whose finality the collected signatures
+     * establish; it stays separate even when its run overlaps the previous
+     * one.
      */
     private async buildThresholdMilestones(
         forkId: ForkId,
@@ -1198,15 +1267,10 @@ class StateProofModule {
             }
 
             if (difference(thresholdSigners, collectedSigners).size === 0) {
-                const filteredBlocks = this.filterBlocksForMilestoneThreshold(
-                    collectedBlocks.sort((a, b) => a.height - b.height),
-                    thresholdSigners
-                );
-
                 return {
-                    blockConfirmations: filteredBlocks.map(
-                        (block) => block.blockConfirmationStruct
-                    )
+                    blockConfirmations: collectedBlocks
+                        .sort((a, b) => a.height - b.height)
+                        .map((block) => block.blockConfirmationStruct)
                 };
             }
         }
