@@ -653,6 +653,95 @@ describe("Unit: StateProofModule", function () {
         });
     });
 
+    describe("held points", function () {
+        it("blocks are appended above the genesis → the genesis and every block are held with snapshot and state", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+
+            await history.appendAll([
+                { members: "ABC", signers: "A" },
+                { members: "ABC", signers: "B" }
+            ]);
+
+            expect(await history.heldPoints()).to.deep.equal([
+                "genesis snapshot state",
+                "0 block snapshot state",
+                "1 block snapshot state"
+            ]);
+        });
+
+        it("an advance → below the final point nothing but the genesis is held", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+            await history.appendAll([
+                { members: "ABC" },
+                { members: "ABC", signers: "A" },
+                { members: "ABC" },
+                { members: "ABC", signers: "A" }
+            ]);
+
+            await history.advance();
+
+            expect(await history.heldPoints()).to.deep.equal([
+                "genesis snapshot state",
+                "2 block snapshot state",
+                "3 block snapshot state"
+            ]);
+        });
+
+        it("an exit hop stays below the final point → its block and snapshot are held, its state is not", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+
+            await history.appendAndAdvance([
+                { members: "ABC" },
+                { members: "AB", signers: "CAB" },
+                { members: "AB" },
+                { members: "AB" },
+                { members: "AB", signers: "A" }
+            ]);
+
+            expect(await history.heldPoints()).to.deep.equal([
+                "genesis snapshot state",
+                "1 block snapshot",
+                "3 block snapshot state",
+                "4 block snapshot state"
+            ]);
+        });
+
+        it("a re-root at a tail block → nothing between the genesis and the anchor is held", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+            await history.appendAndAdvance([
+                { members: "ABC" },
+                { members: "ABC", signers: "A" },
+                { members: "ABC", signers: "A" }
+            ]);
+
+            await history.reRoot(1);
+
+            expect(await history.heldPoints()).to.deep.equal([
+                "genesis snapshot state",
+                "1 block snapshot state",
+                "2 block snapshot state"
+            ]);
+        });
+
+        it("a dispute audit replayed a block that the final point passes → that block stays held with its snapshot and state", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+            await history.replayAtNextHeight({ members: "ABC", signers: "B" });
+
+            await history.appendAndAdvance([
+                { members: "ABC" },
+                { members: "ABC" }
+            ]);
+
+            // both blocks at height 0 commit one snapshot; the executed one is gone
+            expect(await history.heldPoints()).to.deep.equal([
+                "genesis snapshot state",
+                "0 snapshot state",
+                "1 block snapshot state"
+            ]);
+            expect(await history.readBelow([1])).to.deep.equal(["block 0"]);
+        });
+    });
+
     describe("reads", function () {
         it("the snapshot at a height → that of the genesis, the final point, a tail block or the head; none below the final point or above the head", async function () {
             const history = await StagedHistory.start(TestSession.getHarness());

@@ -1252,6 +1252,7 @@ class StateProofModule {
             if (this.findTailIndex(view, blockHash) === -1)
                 this.onChainTimestamps.delete(blockHash);
         this.holdPoints(view);
+        this.prune(forkId, view);
     }
 
     /** Holds the snapshots of `view`'s stored proof by hash, with the states at its final point and its head. */
@@ -1274,6 +1275,28 @@ class StateProofModule {
                     hash
                 });
         }
+    }
+
+    /**
+     * Deletes every snapshot of `forkId` that is neither a point of `view`'s
+     * stored proof nor of its tail, and every state that is not at its final
+     * point, in its tail or at the fork genesis.
+     */
+    private prune(forkId: ForkId, { stored }: StoredProofView): void {
+        const pruned = this.storage.prunePoints(
+            forkId,
+            new Set([
+                this.hashOf(stored.finalizedSnapshot),
+                this.hashOf(stored.latestSnapshot),
+                ...stored.tail.map(
+                    (confirmation) =>
+                        this.decode(confirmation).stateSnapshotHash
+                )
+            ]),
+            new Set(this.getPoints(stored).map((struct) => this.hashOf(struct)))
+        );
+        if (pruned.snapshotCount > 0 || pruned.stateCount > 0)
+            this.logger.debug("History pruned", { forkId, ...pruned });
     }
 
     /** The snapshots `stored` names: its anchor, hop points, final point and head. */

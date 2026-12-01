@@ -11,7 +11,10 @@ import { MessageBlockStorage } from "./MessageBlockStorage";
 import { ProofEvidenceStorage } from "./ProofEvidenceStorage";
 import { QueueStorage } from "./QueueStorage";
 import { StateMachineStateStorage } from "./StateMachineStateStorage";
-import { StateSnapshotStorage } from "./StateSnapshotStorage";
+import {
+    type StateSnapshotHash,
+    StateSnapshotStorage
+} from "./StateSnapshotStorage";
 import { StoredProofStorage } from "./StoredProofStorage";
 
 import { TimeoutStorage } from "./TimeoutStorage";
@@ -74,6 +77,46 @@ export class Storage {
             new ProofEvidenceStorage(this.queues.maxChannelParticipants, logger)
         );
         return deepCopyProxy(this);
+    }
+
+    /**
+     * Deletes the snapshots of `forkId` in neither set and the states no
+     * held snapshot needs: those of `statefulHashes` keep their state, the
+     * others of `pointHashes` do not. The fork genesis and the points of the
+     * blocks dispute audits replayed are kept with their states.
+     */
+    prunePoints(
+        forkId: ForkId,
+        statefulHashes: ReadonlySet<StateSnapshotHash>,
+        pointHashes: ReadonlySet<StateSnapshotHash>
+    ): PrunedPoints {
+        const genesis = this.stateSnapshots.getGenesisSnapshotByForkId(forkId);
+        const stateful = new Set([
+            ...statefulHashes,
+            ...this.blocks.getStateSnapshotHashes(forkId),
+            ...(genesis ? [genesis.hash] : [])
+        ]);
+        const stateless = new Set(
+            [...pointHashes].filter(
+                (snapshotHash) => !stateful.has(snapshotHash)
+            )
+        );
+        const statelessStateHashes = [...stateless].flatMap(
+            (snapshotHash) =>
+                this.stateSnapshots.getStateSnapshotByHash(snapshotHash)
+                    ?.stateMachineStateHash ?? []
+        );
+        const deletedStateHashes = this.stateSnapshots.deleteSnapshotsExcept(
+            forkId,
+            new Set([...stateful, ...stateless])
+        );
+        return {
+            snapshotCount: deletedStateHashes.length,
+            stateCount: this.deleteUnreferencedStates(
+                [...deletedStateHashes, ...statelessStateHashes],
+                stateless
+            )
+        };
     }
 
     /**
