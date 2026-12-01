@@ -351,12 +351,15 @@ Observed 2026-11-27/29 on peer3-testnet, poker table `game2`
   participant's signatures never match. `didntSign` uses the checksum-normalized snapshot union,
   so the extra address must come from `getMilestoneThresholdSigners`: a consumed joiner, or its raw
   (not normalized) address comparison. Neither is proven.
-- Not reproduced: four cases that build a one-block proof on the deployed and the current SDK. They
-  are the three lone-survivor cases in `AgreementManager.test.ts` and "a lone survivor of a timeout
-  keeps writing" in poker-contracts `timeout-eviction.spec.ts`.
+- Not reproduced: four scenarios built a one-block proof on the deployed and the current SDK: a
+  lone survivor of a timeout, a lone participant whose joiner times out before its first block, a
+  timeout after a consumed JOIN and a snapshot post, and "a lone survivor of a timeout keeps
+  writing" in poker-contracts `timeout-eviction.spec.ts`.
 - Diagnostic: "No final point in a long block run", once per fork, with the required, collected
   and missing signers. The bots deployed on 2026-11-29 log it at 100 or more blocks; the SDK in
-  this tree logs it at 32 or more (`UNPROVEN_RUN_WARNING_LENGTH`).
+  this tree logs it at 32 or more (`UNPROVEN_RUN_WARNING_LENGTH`). It has no test: no known
+  scenario leaves a required signer unsigned while the others write, so it stays a diagnostic
+  until the root cause is found.
 
 **Proposed direction (Luka, 2026-11-29):** give a state proof a maximum size. When the next proof
 would pass it, post a state snapshot so the anchor moves up and the history below is pruned.
