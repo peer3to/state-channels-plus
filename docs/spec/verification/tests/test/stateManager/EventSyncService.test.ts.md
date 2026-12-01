@@ -54,6 +54,9 @@ listener is left behind.
 - `authoritative slash recovery returns no change for an empty chain set`: REQ-DISPUTE-PIPE-9-TDWQPV.T1.P34, UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P5
 - `authoritative slash recovery exposes a failed source read`: REQ-DISPUTE-PIPE-9-TDWQPV.T1.P35, UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P6, REQ-CHAINOBS-3-N137ZP.T1.P33
 - `authoritative slash recovery rejects a missing chain head`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P8
+- `the pinned membership read rejects a failed head block read with a ChainReadFailedError that carries the cause`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P31, REQ-MIRROR-7-W4ADP7.T1.P30
+- `the pinned membership read rejects a failed multicall with a ChainReadFailedError that carries the cause`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P32, REQ-MIRROR-7-W4ADP7.T1.P31
+- `the pinned membership read passes a revert with data through unchanged`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P33, REQ-MIRROR-7-W4ADP7.T1.P32
 - `authoritative slash recovery rejects exhausted chain log queries`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P9
 - `joins concurrent calldata recovery onto one chain query`: none
 - `run already held → returned with no chain query`: none

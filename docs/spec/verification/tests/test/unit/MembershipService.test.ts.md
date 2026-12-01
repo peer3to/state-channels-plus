@@ -63,6 +63,8 @@ Two own-exit cases follow a participant's exit block to `SYNCED`. The exit keeps
 after the membership ends. When the same runtime joins again and participates, the flag reads off, and the
 dispute it constructs declares no self-removal.
 
+Ten cases check the pinned read that no earlier step answers, with the joiner's node discarding the state at the pin through the stub service's block-bounded read failure. The synchronization at a later head block moves the pin and observes the join, answers false once a snapshot consumed it, recovers a missing inbound block through the handlers, leaves the pin when the run's log is hidden (the join check past the deadline then arms its recheck, with no second read at the unmoved pin), leaves it when the head block read or the multicall gets no answer (one warning per pin over three checks), rejects when a handler fails, answers after a failed read at the block below the watermark, makes no read when the pin is readable, and is shared by two checks at once. The four recheck cases above also fail the synchronization's head block read, so that only the pinned read decides.
+
 ## Tests
 
 - `an authoritative slash survives failed slash log recovery and repeated lookups`: none
@@ -90,11 +92,21 @@ dispute it constructs declares no self-removal.
 - `the pending lookup follows the last handled inbound block: before the JOIN's block it lists nothing, at it the JOIN, and an older event handled later does not move it back`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P82, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P10
 - `a JOIN that a later handled snapshot consumed is no longer pending at the pin`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P83, UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P26, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P11
 - `a failed pinned pending-set read is not observed: the lookup resolves undefined and warns, and the join check does not reject`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P84, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P13
-- `a join check past the authorization deadline whose pinned read failed arms a recheck, and the next check observes the join`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P85, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P14
+- `a join check past the authorization deadline whose pinned read failed and whose synchronization got no answer arms a recheck, and the next check observes the join`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P85, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P14
 - `a pinned read that rejects at the pin moves the pin to the newest fully handled block and observes the join there`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P86, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P15
-- `a pinned read that keeps failing with no later handled block is not observed, warns once for the pin and doubles its recheck delay up to 8 s`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P87, UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P118, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P16
+- `a pinned read that keeps failing with no later handled block and no synchronization answer is not observed, warns once for the pin and doubles its recheck delay up to 8 s`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P87, UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P118, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P16
 - `a pinned read that answers the join is not pending yet starts the recheck delay over`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P119, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P17
 - `a fresh join submission resets the recheck delay that failed pinned reads grew`: none
+- `a pinned read that no step answers synchronizes the chain membership: the pin moves to the head block and the join is observed there`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P88, REQ-MIRROR-7-W4ADP7.T1.P20
+- `a pinned read that no step answers is answered false at the head block when the chain no longer lists the signer, and the pin moves there`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P89, REQ-MIRROR-7-W4ADP7.T1.P21
+- `a pinned read that no step answers recovers the inbound block the node lacks through the handlers, which run at the head block's pin`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P90, REQ-MIRROR-7-W4ADP7.T1.P22
+- `a pinned read that no step answers, with an inbound run that cannot be recovered, leaves the pin and the join unobserved, and the join check past the deadline arms its recheck`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P91, REQ-MIRROR-7-W4ADP7.T1.P23
+- `a pinned read whose synchronization gets no head block answer is not observed, leaves the pin and warns once for it over repeated checks`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P92, REQ-MIRROR-7-W4ADP7.T1.P24
+- `a pinned read whose synchronization gets no multicall answer is not observed, leaves the pin and warns once for it over repeated checks`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P93, REQ-MIRROR-7-W4ADP7.T1.P25
+- `a handler failure inside the synchronization of a pinned read rejects the lookup: it is not taken as a failed read`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P94, REQ-MIRROR-7-W4ADP7.T1.P26
+- `a pinned read whose watermark read at the block below it fails too runs the synchronization and answers at the head block`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P95, REQ-MIRROR-7-W4ADP7.T1.P27
+- `a readable pin is answered by the read at the pin and makes no synchronization read`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P96, REQ-MIRROR-7-W4ADP7.T1.P28
+- `two pinned lookups at once over a discarded pin share one synchronization`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P97, REQ-MIRROR-7-W4ADP7.T1.P29
 - `a seated participant absent from the pinned and the head pending sets is not pending on chain`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P74
 - `a participant seated on chain with no pending entry is on chain`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P75
 - `a joiner pending on chain whose inbound event it has not handled is on chain`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P76

@@ -85,6 +85,9 @@ Ordering and recovery
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P28` — a replayed ChainSlashed or DisputeKilled log fills the handled slashes, and ChannelStorageCleared empties them
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P29` — membership synchronization sets the pending-set pin to the pinned read's block before it replays the inbound blocks: the replayed events run at that pin, and the join check they trigger finds a recovered pending JOIN pending
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P30` — membership synchronization that cannot recover the inbound run returns false and leaves the pending-set pin where it was
+- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P31` — the pinned membership read whose head block read gets no answer rejects with a chain read failure that carries the cause
+- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P32` — the pinned membership read whose multicall gets no answer rejects with a chain read failure that carries the cause
+- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P33` — the pinned membership read passes a revert with revert data through unchanged
 
 ## UNIT-TEST-EVENT-CHAIN-HEAD-1-8TJAS6
 
