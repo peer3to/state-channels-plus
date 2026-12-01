@@ -12,6 +12,7 @@ import {
     Codec,
     Type
 } from "@/utils";
+import { ChainReadFailedError } from "@/utils/chainRead";
 import { errorMessage } from "@/utils/errorMessage";
 import type {
     MessageBlockStruct,
@@ -196,12 +197,16 @@ export default class MembershipService {
      * snapshot update). The join service starts its force-join bounds from
      * this observation: a read at the head could list a JOIN whose inbound
      * messages this peer has not handled, and must not start them early.
-     * False before any such event was handled. Undefined when the pinned
-     * read failed: not observed, but not known to be unlisted either.
-     * A failed read moves the pin to the newest fully handled block (below
-     * the completed-block watermark) when that is later, and reads once there:
-     * no pending-set event was handled between the two, so the answer is the
-     * same at a block the node still holds.
+     * False before any such event was handled. Undefined when no read
+     * answered: not observed, but not known to be unlisted either.
+     * A failed read at the pin moves the pin to the newest fully handled block
+     * (below the completed-block watermark) when that is later, and reads
+     * there: no pending-set event was handled between the two, so the answer
+     * is the same at a block the node still holds. When that read fails too
+     * (or the watermark is not past the pin), the node synchronizes its chain
+     * membership at the chain's head block, which moves the pin there, and
+     * reads at the new pin. A failed head read or an inbound run that cannot
+     * be recovered leaves the pin, and the join is not observed.
      */
     public async isSignerPendingAtLastPendingSetChange(
         channelId: ChannelId = this.stateManager.channelId
@@ -217,10 +222,27 @@ export default class MembershipService {
             this.stateManager.storage.eventSync.getLatestProcessedBlock(
                 channelId
             );
-        if (watermark === undefined || watermark - 1 <= pinBlock)
+        if (watermark !== undefined && watermark - 1 > pinBlock) {
+            this.observePendingSetChangedAt(watermark - 1);
+            const isPendingAtWatermark = await this.readSignerPendingAt(
+                watermark - 1,
+                channelId
+            );
+            if (isPendingAtWatermark !== undefined) return isPendingAtWatermark;
+        }
+        const failedPin = this.lastPendingSetChangeBlock ?? pinBlock;
+        try {
+            await this.refreshOnChainEligibility();
+        } catch (error) {
+            // a handler failure is not a failed read: it rejects
+            if (!(error instanceof ChainReadFailedError)) throw error;
+            this.warnPinUnread(failedPin, error);
             return undefined;
-        this.observePendingSetChangedAt(watermark - 1);
-        return this.readSignerPendingAt(watermark - 1, channelId);
+        }
+        // judged by the pin: the refresh answers false also after it moved the pin
+        const movedPin = this.lastPendingSetChangeBlock;
+        if (movedPin === undefined || movedPin <= failedPin) return undefined;
+        return this.readSignerPendingAt(movedPin, channelId);
     }
 
     private async readSignerPendingAt(
@@ -239,15 +261,18 @@ export default class MembershipService {
             return !!pending && this.includesSigner(pending as Address[]);
         } catch (error) {
             // e.g. a node that no longer holds the state at the pin: not observed there
-            if (this.lastWarnedPinBlock !== blockNumber) {
-                this.lastWarnedPinBlock = blockNumber;
-                this.logger.warn(
-                    "The pending set could not be read at the last pending-set change; the join is not observed yet",
-                    { blockNumber, error: errorMessage(error) }
-                );
-            }
+            this.warnPinUnread(blockNumber, error);
             return undefined;
         }
+    }
+
+    private warnPinUnread(blockNumber: BlockNumber, error: unknown): void {
+        if (this.lastWarnedPinBlock === blockNumber) return;
+        this.lastWarnedPinBlock = blockNumber;
+        this.logger.warn(
+            "The pending set could not be read at the last pending-set change; the join is not observed yet",
+            { blockNumber, error: errorMessage(error) }
+        );
     }
 
     /**

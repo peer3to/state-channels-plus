@@ -704,7 +704,11 @@ export default class ChannelJoinService {
         sm.disputeManager.requestDispute(forkId);
     }
 
-    /** Checks the join again after a failed chain read (a failed pinned read included), with a doubling delay. */
+    /**
+     * Checks the join again after a failed chain read, with a doubling delay.
+     * A pinned read that no step answered (watermark move, chain membership
+     * synchronization at the head) is one of them.
+     */
     private armReadRecheck(join: JoinRecord): void {
         if (!this.isActive(join)) return;
         this.cancelReadRecheck();
