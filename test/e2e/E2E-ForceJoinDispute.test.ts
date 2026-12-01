@@ -5,9 +5,10 @@ import {
     readForceJoinBounds
 } from "@test/fixtures/ForceJoinCountingStaging";
 import {
+    authorWhileMiningPast,
     discardJoinerStateAhead,
     joinDeadlineIn,
-    mineBlocksPast
+    readLandedJoinBlock
 } from "@test/fixtures/PinnedPendingSetExitStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
@@ -146,24 +147,24 @@ describe("E2E: Force Join Dispute", function () {
             joiner,
             jcOverrides: { deadlineTimestamp: await joinDeadlineIn(30) }
         });
-        const { joinBlock, head } = await mineBlocksPast(
-            h,
-            joiner,
+        const joinBlock = await readLandedJoinBlock(h);
+        expect(joinBlock, "the JOIN landed in a discarded block").to.be.lte(
             discardedUpTo
         );
-        expect(joinBlock, "the JOIN landed in a discarded block").to.be.lte(
+
+        const forkId = h.activeForkId!;
+        // the writers keep authoring while blocks are mined past the
+        // discarded range, so no setup idles their window
+        const head = await authorWhileMiningPast(
+            h,
+            joiner.index,
+            [0, 1],
             discardedUpTo
         );
         expect(head, "the chain's head holds its state").to.be.gt(
             discardedUpTo
         );
-
-        const forkId = h.activeForkId!;
-        const bounds = await authorUntilForceJoinCountingStarted(
-            h,
-            joiner.index,
-            [0, 1]
-        );
+        const bounds = await readForceJoinBounds(h, h.getPeer(joiner.index));
         const remaining =
             bounds.countingFromHeight! +
             bounds.participantCount +

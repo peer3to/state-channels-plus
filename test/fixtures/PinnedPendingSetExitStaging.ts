@@ -7,6 +7,7 @@ import {
     stagePendingJoinMissedByJoinerHandler
 } from "./PendingJoinEligibilityStaging";
 import Clock from "@/Clock";
+import { readTrackedJoin } from "@test/fixtures/ForceJoinCountingStaging";
 import { waitFor } from "@test/utils/waitFor";
 
 type Joiner = Awaited<ReturnType<typeof stagePendingJoinHandledByJoiner>>;
@@ -14,7 +15,7 @@ type Joiner = Awaited<ReturnType<typeof stagePendingJoinHandledByJoiner>>;
 type HarnessPeer = Parameters<MathPeerTestHarness["control"]>[0];
 
 // the blocks above the head that the JOIN of a staged joiner can land in
-const JOIN_LANDING_BLOCKS = 8;
+const JOIN_LANDING_BLOCKS = 4;
 
 const ALWAYS = Number.MAX_SAFE_INTEGER;
 
@@ -451,18 +452,39 @@ export async function joinDeadlineIn(seconds: number): Promise<bigint> {
     return BigInt((await Clock.getBlockchainTime()).timestamp + seconds);
 }
 
+/** The block of the JOIN's inbound log: it must be at or below the discarded range. */
+export async function readLandedJoinBlock(h: MathPeerTestHarness) {
+    return readJoinBlock(h);
+}
+
 /**
- * Normal transactions until the chain's head is past `block`: the node still
- * holds the state there, and the JOIN's block must be at or below it.
+ * The writers keep authoring until the joiner's force-join counting starts;
+ * each wait step also mines one block while the chain's head is not past
+ * `block`, so the node still holds the state at the head the joiner reads
+ * and no blocking setup idles the authoring window. Returns the head.
  */
-export async function mineBlocksPast(
+export async function authorWhileMiningPast(
     h: MathPeerTestHarness,
-    joiner: HarnessPeer,
+    joinerIndex: number,
+    writers: number[],
     block: number
 ) {
-    const joinBlock = await readJoinBlock(h);
+    const joiner = h.getPeer(joinerIndex);
     const provider = h.getPeer(0).p2pInstance.chainSigner.provider!;
-    while ((await provider.getBlockNumber()) <= block)
-        await mineBlocks(h, joiner);
-    return { joinBlock, head: await provider.getBlockNumber() };
+    await h.transition.keepAuthoringUntil({
+        until: async () => {
+            if ((await provider.getBlockNumber()) <= block)
+                await mineBlocks(h, joiner);
+            return (
+                (await readTrackedJoin(h, joiner))?.countingFromHeight !==
+                undefined
+            );
+        },
+        waitForPeers: [...writers, joinerIndex],
+        maximumBlocks: 20
+    });
+    await h.assert.sync.peersInSyncWait({
+        peerIndices: [...writers, joinerIndex]
+    });
+    return await provider.getBlockNumber();
 }

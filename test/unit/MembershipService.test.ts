@@ -515,7 +515,7 @@ describe("Unit: MembershipService", function () {
         });
     });
 
-    it("a failed pinned pending-set read is not observed: the lookup resolves undefined and warns, and the join check does not reject", async () => {
+    it("a pinned pending-set read that no step answers is not observed: the lookup resolves undefined and warns, and the join check does not reject", async () => {
         const h = TestSession.getHarness();
         const { joiner } = await stagePendingJoinMissedByJoinerHandler(h);
         const [joinLog] = (
@@ -523,6 +523,14 @@ describe("Unit: MembershipService", function () {
                 h.channelManager.filters.InboundMessagesProcessed(h.channelId)
             )
         ).slice(-1);
+        // the synchronization of the failed pinned read gets no answer either
+        await h
+            .control(joiner)
+            .chainReads.failMembershipReads(
+                "headBlock",
+                Number.MAX_SAFE_INTEGER
+            )
+            .request();
         const stub = h.control(joiner).stub;
         await stub
             .stubFailChainReads(
