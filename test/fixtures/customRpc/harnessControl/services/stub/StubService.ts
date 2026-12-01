@@ -2932,7 +2932,10 @@ export class StubService extends ANetworkRpcService<
     // the next `times` chain reads of `method` reject (an RPC outage); later
     // reads, and every read after restore, reach the chain. With
     // `pinnedOnly`, only reads at a block (`blockTag` set) are counted and
-    // rejected; the others reach the chain.
+    // rejected; the others reach the chain. With `atOrBelowBlock`, only reads
+    // pinned at that block or below are counted and rejected (a node that
+    // discarded the state there); reads at later blocks and unpinned reads
+    // reach the chain.
     public stubFailChainReads(
         method:
             | "getBlockCallDataCommitment"
@@ -2941,7 +2944,7 @@ export class StubService extends ANetworkRpcService<
             | "getReducedResult"
             | "getStateSnapshot",
         times: number,
-        options: { pinnedOnly?: boolean } = {}
+        options: { pinnedOnly?: boolean; atOrBelowBlock?: number } = {}
     ): void {
         const contract =
             this.p2pManager.stateManager.stateChannelManagerContract;
@@ -2954,6 +2957,14 @@ export class StubService extends ANetworkRpcService<
                 -1
             ) as { blockTag?: unknown } | undefined;
             if (options.pinnedOnly && overrides?.blockTag === undefined)
+                return Reflect.apply(original, contract, args);
+            if (
+                options.atOrBelowBlock !== undefined &&
+                !(
+                    typeof overrides?.blockTag === "number" &&
+                    overrides.blockTag <= options.atOrBelowBlock
+                )
+            )
                 return Reflect.apply(original, contract, args);
             if (remaining > 0) {
                 remaining -= 1;

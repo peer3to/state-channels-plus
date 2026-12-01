@@ -4,7 +4,8 @@ import type {
     ObservableRead,
     ChainReadFault,
     ChainReadObservation,
-    ChainReadsService
+    ChainReadsService,
+    MembershipRead
 } from "./ChainReadsService";
 import ANetworkRpcMethods from "@/rpc/network/ANetworkRpcMethods";
 import type NetworkTransport from "@/transport/NetworkTransport";
@@ -43,6 +44,16 @@ export class ChainReadsRpcMethods extends ANetworkRpcMethods<ChainReadsService> 
 
     public failNextHeadRead(): boolean {
         this.service.failNextHeadRead();
+        return true;
+    }
+
+    public failMembershipReads(read: MembershipRead, times: number): boolean {
+        this.service.failMembershipReads(read, times);
+        return true;
+    }
+
+    public restoreMembershipReads(): boolean {
+        this.service.restoreMembershipReads();
         return true;
     }
 

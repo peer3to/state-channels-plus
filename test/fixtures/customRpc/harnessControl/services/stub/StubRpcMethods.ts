@@ -4127,7 +4127,7 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
             | "getReducedResult"
             | "getStateSnapshot",
         times: number,
-        options: { pinnedOnly?: boolean } = {}
+        options: { pinnedOnly?: boolean; atOrBelowBlock?: number } = {}
     ): boolean {
         this.service.stubFailChainReads(method, times, options);
         return true;

@@ -24,6 +24,17 @@ import {
     stagePendingJoinMissedByJoinerHandler
 } from "@test/fixtures/PendingJoinEligibilityStaging";
 import {
+    lookUpAfterConsumedPinDiscarded,
+    lookUpAfterPinDiscarded,
+    lookUpConcurrentlyAfterPinDiscarded,
+    lookUpWhenWatermarkReadFails,
+    lookUpWhileHeadReadFails,
+    lookUpWhileRunHandlerFails,
+    lookUpWithReadablePin,
+    lookUpWithRecoverableRun,
+    lookUpWithUnrecoverableRun
+} from "@test/fixtures/PinnedPendingSetExitStaging";
+import {
     assertSlashAdmission,
     assertSlashRefreshFailure,
     refreshWithFailedRecoveredSlash
@@ -546,7 +557,7 @@ describe("Unit: MembershipService", function () {
         });
     });
 
-    it("a join check past the authorization deadline whose pinned read failed arms a recheck, and the next check observes the join", async () => {
+    it("a join check past the authorization deadline whose pinned read failed and whose synchronization got no answer arms a recheck, and the next check observes the join", async () => {
         const h = TestSession.getHarness();
         const { joiner } = await stagePendingJoinMissedByJoinerHandler(h);
         const [joinLog] = (
@@ -554,6 +565,14 @@ describe("Unit: MembershipService", function () {
                 h.channelManager.filters.InboundMessagesProcessed(h.channelId)
             )
         ).slice(-1);
+        // the synchronization of the failed pinned read gets no answer either
+        await h
+            .control(joiner)
+            .chainReads.failMembershipReads(
+                "headBlock",
+                Number.MAX_SAFE_INTEGER
+            )
+            .request();
         await h
             .control(joiner)
             .stub.stubFailChainReads("getPendingParticipants", 1, {
@@ -653,7 +672,7 @@ describe("Unit: MembershipService", function () {
         });
     });
 
-    it("a pinned read that keeps failing with no later handled block is not observed, warns once for the pin and doubles its recheck delay up to 8 s", async () => {
+    it("a pinned read that keeps failing with no later handled block and no synchronization answer is not observed, warns once for the pin and doubles its recheck delay up to 8 s", async () => {
         const h = TestSession.getHarness();
         const { joiner } = await stagePendingJoinMissedByJoinerHandler(h);
         const [joinLog] = (
@@ -661,6 +680,14 @@ describe("Unit: MembershipService", function () {
                 h.channelManager.filters.InboundMessagesProcessed(h.channelId)
             )
         ).slice(-1);
+        // the synchronization of the failed pinned read gets no answer either
+        await h
+            .control(joiner)
+            .chainReads.failMembershipReads(
+                "headBlock",
+                Number.MAX_SAFE_INTEGER
+            )
+            .request();
         // the first six pinned reads fail; the seventh reaches the chain
         const stub = h.control(joiner).stub;
         await stub
@@ -724,6 +751,14 @@ describe("Unit: MembershipService", function () {
                 h.channelManager.filters.InboundMessagesProcessed(h.channelId)
             )
         ).slice(-1);
+        // the synchronization of the failed pinned read gets no answer either
+        await h
+            .control(joiner)
+            .chainReads.failMembershipReads(
+                "headBlock",
+                Number.MAX_SAFE_INTEGER
+            )
+            .request();
         const stub = h.control(joiner).stub;
         // five pinned reads fail, growing the delay to its 8 s cap;
         // the sixth reaches the chain
@@ -794,6 +829,14 @@ describe("Unit: MembershipService", function () {
                 h.channelManager.filters.InboundMessagesProcessed(h.channelId)
             )
         ).slice(-1);
+        // the synchronization of the failed pinned read gets no answer either
+        await h
+            .control(joiner)
+            .chainReads.failMembershipReads(
+                "headBlock",
+                Number.MAX_SAFE_INTEGER
+            )
+            .request();
         const stub = h.control(joiner).stub;
         await stub
             .stubFailChainReads(
@@ -827,6 +870,116 @@ describe("Unit: MembershipService", function () {
         expect(
             await stub.getPendingReadRecheckDelays().request()
         ).to.deep.equal([1000, 2000, 4000, 1000]);
+    });
+
+    it("a pinned read that no step answers synchronizes the chain membership: the pin moves to the head block and the join is observed there", async () => {
+        const h = TestSession.getHarness();
+        const r = await lookUpAfterPinDiscarded(h);
+        expect(r.before.pin).to.equal(r.joinBlock);
+        expect(
+            r.before.head,
+            "premise: a block above the pin"
+        ).to.be.greaterThan(r.joinBlock);
+        expect(r.isPending).to.equal(true);
+        expect(r.after.pin).to.equal(r.before.head);
+    });
+
+    it("a pinned read that no step answers is answered false at the head block when the chain no longer lists the signer, and the pin moves there", async () => {
+        const h = TestSession.getHarness();
+        const r = await lookUpAfterConsumedPinDiscarded(h);
+        expect(
+            r.after.head,
+            "premise: a block above the pin"
+        ).to.be.greaterThan(r.snapshotBlock);
+        expect(r.isPending).to.equal(false);
+        expect(r.after.pin).to.equal(r.after.head);
+    });
+
+    it("a pinned read that no step answers recovers the inbound block the node lacks through the handlers, which run at the head block's pin", async () => {
+        const h = TestSession.getHarness();
+        const r = await lookUpWithRecoverableRun(h);
+        expect(r.before.pin).to.equal(r.joinBlock - 1);
+        expect(r.isPending).to.equal(true);
+        expect(r.after.pin).to.equal(r.before.head);
+        expect(
+            r.events.some(
+                (entry) =>
+                    entry.event === "onInboundMessagesProcessed" &&
+                    entry.pinBlock === r.before.head
+            )
+        ).to.equal(true);
+    });
+
+    it("a pinned read that no step answers, with an inbound run that cannot be recovered, leaves the pin and the join unobserved, and the join check past the deadline arms its recheck", async () => {
+        const h = TestSession.getHarness();
+        const r = await lookUpWithUnrecoverableRun(h);
+        expect(r.isPending).to.equal(undefined);
+        expect(r.after.pin).to.equal(r.before.pin);
+        expect(r.isCounting).to.equal(false);
+        expect(r.delays).to.deep.equal([1000]);
+        // one read at the pin per check (the lookup, then the join check): the
+        // pin did not move, so the failed read is not made again
+        expect(r.readsAtDiscardedBlocks).to.equal(2);
+    });
+
+    it("a pinned read whose synchronization gets no head block answer is not observed, leaves the pin and warns once for it over repeated checks", async () => {
+        const h = TestSession.getHarness();
+        const r = await lookUpWhileHeadReadFails(h, "headBlock");
+        expect(r.results).to.deep.equal([
+            "not observed",
+            "not observed",
+            "not observed"
+        ]);
+        expect(r.after.pin).to.equal(r.before.pin);
+        expect(r.warnings).to.equal(1);
+    });
+
+    it("a pinned read whose synchronization gets no multicall answer is not observed, leaves the pin and warns once for it over repeated checks", async () => {
+        const h = TestSession.getHarness();
+        const r = await lookUpWhileHeadReadFails(h, "multicall");
+        expect(r.results).to.deep.equal([
+            "not observed",
+            "not observed",
+            "not observed"
+        ]);
+        expect(r.after.pin).to.equal(r.before.pin);
+        expect(r.warnings).to.equal(1);
+    });
+
+    it("a handler failure inside the synchronization of a pinned read rejects the lookup: it is not taken as a failed read", async () => {
+        const h = TestSession.getHarness();
+        const r = await lookUpWhileRunHandlerFails(h);
+        expect(r.rejected).to.equal(true);
+        expect(r.name).to.not.equal("ChainReadFailedError");
+        expect(r.warnings).to.equal(1);
+    });
+
+    it("a pinned read whose watermark read at the block below it fails too runs the synchronization and answers at the head block", async () => {
+        const h = TestSession.getHarness();
+        const r = await lookUpWhenWatermarkReadFails(h);
+        expect(
+            r.head - 1,
+            "premise: a handled block above the pin"
+        ).to.be.greaterThan(r.joinBlock);
+        expect(r.isPending).to.equal(true);
+        expect(r.after.pin).to.equal(r.head);
+    });
+
+    it("a readable pin is answered by the read at the pin and makes no synchronization read", async () => {
+        const h = TestSession.getHarness();
+        const r = await lookUpWithReadablePin(h);
+        expect(r.isPending).to.equal(true);
+        expect(r.after.pin).to.equal(r.before.pin);
+        expect(r.calls).to.deep.equal(["getPendingParticipants"]);
+    });
+
+    it("two pinned lookups at once over a discarded pin share one synchronization", async () => {
+        const h = TestSession.getHarness();
+        const r = await lookUpConcurrentlyAfterPinDiscarded(h);
+        expect(r.results).to.deep.equal([true, true]);
+        expect(r.calls.filter((call) => call === "multicall")).to.have.length(
+            1
+        );
     });
 
     it("a force-join check whose window read fails arms a recheck after 1 s, and the recheck requests the dispute once the chain answers", async () => {

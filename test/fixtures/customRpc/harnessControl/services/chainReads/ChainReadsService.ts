@@ -101,6 +101,13 @@ export type ChainReadObservation = {
     chain: ChainReadSide;
 };
 
+/**
+ * The chain reads of `readPinnedChainMembership` a fault can fail: the head
+ * block read, the multicall (no answer), or the multicall answered by a
+ * revert (its ABI arguments cut off, as in `ChainReadFault` `revert`).
+ */
+export type MembershipRead = "headBlock" | "multicall" | "multicallRevert";
+
 type StaticCallArgs = unknown[];
 
 type ObservedRead = {
@@ -154,6 +161,7 @@ export class ChainReadsService extends ANetworkRpcService<
     // eth_blockNumber requests the nodes' sockets sent since counting began
     private blockNumberRequests = 0;
     private stopCountingRequests: (() => void)[] = [];
+    private restoreMembershipReadFaults: (() => void)[] = [];
 
     constructor(p2pManager: P2PManager<HarnessControlRpcShape>) {
         super(
@@ -335,6 +343,82 @@ export class ChainReadsService extends ANetworkRpcService<
             Reflect.deleteProperty(provider, "getBlockNumber");
             throw new Error("stubbed head read failure");
         };
+    }
+
+    /**
+     * The next `times` `read` calls of `readPinnedChainMembership` fail as an
+     * RPC outage does (the head block read or its multicall); other reads of
+     * the provider and the contract are untouched. Restore with
+     * `restoreMembershipReads`.
+     */
+    public failMembershipReads(read: MembershipRead, times: number): void {
+        const service = this.sm.eventSyncService;
+        const readMembership = service.readPinnedChainMembership;
+        let isReading = false;
+        let remaining = times;
+        const fails = () => isReading && remaining-- > 0;
+        service.readPinnedChainMembership = async (...args) => {
+            isReading = true;
+            try {
+                return await readMembership.apply(service, args);
+            } finally {
+                isReading = false;
+            }
+        };
+        this.restoreMembershipReadFaults.push(() => {
+            service.readPinnedChainMembership = readMembership;
+        });
+        if (read === "headBlock") {
+            const provider = this.multiRpcProvider;
+            const getBlock = provider.getBlock.bind(provider);
+            provider.getBlock = async (...args) => {
+                if (fails()) throw new Error("stubbed head block read failure");
+                return getBlock(...args);
+            };
+            this.restoreMembershipReadFaults.push(() =>
+                Reflect.deleteProperty(provider, "getBlock")
+            );
+            return;
+        }
+        const contract: BaseContract = this.sm.stateChannelManagerContract;
+        const previous = Object.getOwnPropertyDescriptor(contract, "multicall");
+        const original = contract.getFunction("multicall");
+        const method = (...args: StaticCallArgs) => original(...args);
+        const descriptors = Object.getOwnPropertyDescriptors(original);
+        Reflect.deleteProperty(descriptors, "staticCall");
+        Object.defineProperties(method, descriptors);
+        Object.defineProperty(method, "staticCall", {
+            value: async (...args: StaticCallArgs) => {
+                if (fails()) {
+                    if (read === "multicall")
+                        throw new Error("stubbed multicall read failure");
+                    return this.runnerOf(contract).call!({
+                        to: await contract.getAddress(),
+                        data: original.fragment.selector
+                    });
+                }
+                return original.staticCall(...args);
+            },
+            configurable: true,
+            writable: true
+        });
+        Object.defineProperty(contract, "multicall", {
+            value: method,
+            configurable: true,
+            writable: true
+        });
+        this.restoreMembershipReadFaults.push(() => {
+            if (previous)
+                Object.defineProperty(contract, "multicall", previous);
+            else Reflect.deleteProperty(contract, "multicall");
+        });
+    }
+
+    public restoreMembershipReads(): void {
+        for (const restore of this.restoreMembershipReadFaults
+            .splice(0)
+            .reverse())
+            restore();
     }
 
     /** Close the serving node's open WebSocket; the node reconnects. */

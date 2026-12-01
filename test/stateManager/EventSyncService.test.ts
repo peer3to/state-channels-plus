@@ -5,6 +5,7 @@ import {
     assertRecoveredSlashTimestampAndDedup,
     assertRecoveredSlashQueriesExhausted
 } from "@test/fixtures/DisputeSlashRecoveryStaging";
+import { readPinnedMembershipOutcome } from "@test/fixtures/PinnedPendingSetExitStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -56,6 +57,37 @@ describe("EventSyncService", function () {
         expect(error?.message).to.contain(
             "Membership read could not read the chain head"
         );
+    });
+
+    it("the pinned membership read rejects a failed head block read with a ChainReadFailedError that carries the cause", async function () {
+        const h = TestSession.getHarness();
+        await h.lifecycle.start(2, 0);
+        const error = await readPinnedMembershipOutcome(h, {
+            fault: "headBlock"
+        });
+        expect(error?.name).to.equal("ChainReadFailedError");
+        expect(error?.message).to.contain("stubbed head block read failure");
+    });
+
+    it("the pinned membership read rejects a failed multicall with a ChainReadFailedError that carries the cause", async function () {
+        const h = TestSession.getHarness();
+        await h.lifecycle.start(2, 0);
+        const error = await readPinnedMembershipOutcome(h, {
+            fault: "multicall"
+        });
+        expect(error?.name).to.equal("ChainReadFailedError");
+        expect(error?.message).to.contain("stubbed multicall read failure");
+    });
+
+    it("the pinned membership read passes a revert with data through unchanged", async function () {
+        const h = TestSession.getHarness();
+        await h.lifecycle.start(2, 0);
+        const error = await readPinnedMembershipOutcome(h, {
+            fault: "multicallRevert"
+        });
+        expect(error?.name).to.not.equal("ChainReadFailedError");
+        expect(error?.code).to.equal("CALL_EXCEPTION");
+        expect(error?.hasRevertData).to.equal(true);
     });
 
     it("authoritative slash recovery rejects exhausted chain log queries", async function () {
