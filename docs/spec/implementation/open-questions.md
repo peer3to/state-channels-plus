@@ -233,7 +233,7 @@ next-author refusal clause marked as this open decision.
 
 Grouped smaller items, each a code TODO or observed race: the TypeScript
 `onStateSnapshotUpdated` handler is not `(blockNumber, logIndex)`-ordered, unlike the
-LocalDiamond mirror; and kill/counter-dispute sequencing (see [`OQ-1-NTJBA1` (Remaining dispute economics and timing policy)](../specification/open-questions.md#oq-1-ntjba1)). See
+local mirror; and kill/counter-dispute sequencing (see [`OQ-1-NTJBA1` (Remaining dispute economics and timing policy)](../specification/open-questions.md#oq-1-ntjba1)). See
 [runtime/sdk.md](../specification/runtime/sdk.md) and
 [disputes/dispute-processing.md](../specification/disputes/dispute-processing.md).
 

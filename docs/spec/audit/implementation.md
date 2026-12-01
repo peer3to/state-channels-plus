@@ -3,6 +3,26 @@
 > **Agent assessment:** In progress.
 > **Engineer disposition:** Pending.
 
+## LocalDiamond is deleted — 2026-12-01
+
+For [`INV-MIRROR-1-VAF778` (Single implementation)](../specification/enforcement/local-mirror.md#inv-mirror-1-vaf778)
+and [`REQ-MIRROR-4-H9C4YS` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-h9c4ys).
+`LocalDiamond` and its merged binding offered every chain getter against a local storage the mirror
+removal left empty. The three pure checks (`hasDisputeReason`, `isDisputeInboundAnchorBehindLatestState`,
+`isBlockAuthorParticipant`) are now `public pure` entries on
+[UtilityFacet.sol](../implementation/source/contracts/V1/StateChannelDiamondProxy/UtilityFacet.sol.md), with a routing
+exclusion each, and the runtime calls them on the UtilityFacet it deploys into its local VM. The seven
+functions that run the state machine live on
+[LocalDisputeExecutor.sol](../implementation/source/contracts/V1/StateChannelDiamondProxy/LocalDisputeExecutor.sol.md),
+which inherits `StateChannelCommon` only (no routes, no fallback, no chain getter) and sets exactly the
+storage those functions read: the state machine, the dispute verification, state proof and utility facet
+addresses, and the dispute execution gas limit. The four plain delegations are not `view` (a delegatecall
+cannot be), so the runtime calls them with `staticCall`. The `LocalDiamond` forwarder of
+`checkDisputeAuditingDataCommitment`, `getLatestBlockFromStateProof`, the `_isBlockAuthentic` override that
+only added `console.log` and a commented-out `isCorrectAuditingData` block are not carried over.
+Residual: the generated `UtilityFacet` type still declares the chain getters the facet owns; the runtime
+calls none of them on it, and no test asserts that it never will.
+
 ## Watched keys — 2026-11-25
 
 For [`REQ-LC-12-VPAAP0` (Keys a read had proven are kept current on the subscription of the contract…)](../specification/runtime/light-client.md#req-lc-12-vpaap0).
@@ -917,7 +937,7 @@ wrong boot time. The runner's `workerBootMs` marker summing now has no emitter (
 
 ## PR #520 third-review and CI corrections (2026-10-07)
 
-The [localDiamond report](../implementation/source/src/utils/localDiamond.ts.md) now anchors its
+The `localDiamond.ts` report (removed with that file) now anchored its
 conformance claims to the current declarations and expressions. The
 [stale-membership test report](../verification/tests/test/e2e/E2E-StaleMembershipDispute.test.ts.md)
 records direct malicious-dispute submission instead of a double-sign trigger that also opened an
@@ -936,7 +956,7 @@ now names separate fatal-revert permutations for the four audit predicates and d
 Their existing declarations are mapped in the
 [audit-read report](../verification/tests/test/unit/DisputeValidationServiceChainReads.test.ts.md)
 and [construction report](../verification/tests/test/unit/DisputeManagerChainReads.test.ts.md).
-The [local binding report](../implementation/source/src/utils/localDiamond.ts.md) also removes
+The `localDiamond.ts` report (removed with that file) also removed
 obsolete revert-fallback claims and gives the helper's two revert tests explicit obligations.
 This repairs traceability, not the deferred sync-reduction gas finding; that finding remains open.
 Runtime validation is recorded in the private round-two assessment; this paragraph makes no
@@ -1731,14 +1751,14 @@ default is 3M,
 Residual: correctness now depends on no call between the load and the read changing the loaded
 state; the existing forge reduction and fraud-proof suites passed on the new code.
 
-**A used-up local dispute budget is named.** `LocalDiamond` reverts
+**A used-up local dispute budget is named.** `LocalDisputeExecutor` (formerly `LocalDiamond`) reverts
 `ErrorDisputeExecutionOutOfGas(gasLimit, gasUsed)` when a gas-capped dispute computation used up
 the gas it was forwarded and returned no data, and re-throws every other failure unchanged
-([LocalDiamond.sol.md](../implementation/source/contracts/V1/StateChannelDiamondProxy/LocalDiamond.sol.md)).
+([LocalDisputeExecutor.sol.md](../implementation/source/contracts/V1/StateChannelDiamondProxy/LocalDisputeExecutor.sol.md)).
 The error stays an error, never an answer
 ([`REQ-MIRROR-4-H9C4YS` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-h9c4ys)). The
 detection counts the 1/64 that the facet keeps when a nested call runs out of gas
-([LocalDiamond.sol](../../../contracts/V1/StateChannelDiamondProxy/LocalDiamond.sol#L161):
+([LocalDisputeExecutor.sol](../../../contracts/V1/StateChannelDiamondProxy/LocalDisputeExecutor.sol):
 `returnData.length == 0 && gasUsed + forwarded / 64 + 5_000 >= forwarded`), so an exhausted budget
 is never an empty revert, also when the gas runs out inside a state machine call. A facet revert
 within the budget keeps its bytes, and an empty revert within the budget stays an empty revert,

@@ -280,7 +280,7 @@ specification and the builder report. The future optimization is
 The generic generated unresolved-question count includes future questions too; that count does not
 reclassify this explicitly non-blocking optimization as a required change.
 
-Reviewer correction, separate from Luka's cost-priority decision: `LocalDiamond.hasDisputeReason` is pure
+Reviewer correction, separate from Luka's cost-priority decision: `UtilityFacet.hasDisputeReason` (formerly `LocalDiamond.hasDisputeReason`) is pure
 and delegates to `_hasDisputeReason`. The helper checks timeout, eligible slashes, self-removal, forced
 inbound and the flag, not a live window. The builder starts with a false flag and sets
 `requireExistingDisputeWindow` from absence of an independent reason. Merely opening a window changes

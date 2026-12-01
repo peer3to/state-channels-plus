@@ -59,6 +59,7 @@ Classification
 - [x] `UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P44` — a mined revert retried without a caller `gasLimit` preflights without a limit and is resent at a fresh estimate
 - [x] `UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P45` — `replayMinedCall` runs the call again at the block the failed receipt names
 - [x] `UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P46` — `replayMinedCall` runs the call again at the latest block when the error names no receipt
+- [x] `UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P47` — `ErrorDisputeExecutionOutOfGas`, which only the local dispute executor raises, decodes with its gas limit and gas used
 
 ## UNIT-TEST-EVM-ERROR-HANDLER-2-9FDW1W
 
