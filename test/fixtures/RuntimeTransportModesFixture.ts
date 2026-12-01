@@ -25,15 +25,12 @@ import {
 import { RootCreationControl } from "@test/fixtures/runtimeRpc/RootCreationControl";
 import { MathTestSession } from "@test/harness";
 import {
+    accountWallet,
     slotAccountIndex,
     slotDeployerIndex,
     slotDeployerSigner
 } from "@test/harness/core/slotAccounts";
-import {
-    startHardhatNode,
-    waitForHardhatNode,
-    type NodeHandle
-} from "@test/utils/nodeInfra";
+import { slotNodeOrOwn } from "@test/utils/nodeInfra";
 import { waitFor } from "@test/utils/waitFor";
 import { MathStateMachine, MathStateMachine__factory } from "@typechain-types";
 import { expect } from "chai";
@@ -47,8 +44,6 @@ import path from "node:path";
 const UPLOAD_WAIT_MS = 20_000;
 
 let hardhatNodeUrl = process.env.HARDHAT_NODE_URL;
-const DEFAULT_HARDHAT_MNEMONIC =
-    "test test test test test test test test test test test junk";
 
 /**
  * Deploy the manager stack for one runtime instance and return what
@@ -75,18 +70,10 @@ export async function prepareRuntimeSetup(options: {
     } = options;
     if (!hardhatNodeUrl) throw new Error("Hardhat node URL is not initialized");
     const provider = new ethers.JsonRpcProvider(hardhatNodeUrl);
-    const deployerWallet = ethers.HDNodeWallet.fromPhrase(
-        DEFAULT_HARDHAT_MNEMONIC,
-        undefined,
-        `m/44'/60'/0'/0/${slotDeployerIndex()}`
+    const deployerSigner = slotDeployerSigner(
+        accountWallet(slotDeployerIndex(), provider)
     );
-    const runtimeWallet = ethers.HDNodeWallet.fromPhrase(
-        DEFAULT_HARDHAT_MNEMONIC,
-        undefined,
-        `m/44'/60'/0'/0/${slotAccountIndex(0)}`
-    );
-    const deployerSigner = slotDeployerSigner(deployerWallet.connect(provider));
-    const runtimeSigner = runtimeWallet.connect(provider);
+    const runtimeSigner = accountWallet(slotAccountIndex(0), provider);
 
     const scmDeployment = await deployFullStack(deployerSigner, {
         stateMachineArtifact:
@@ -142,7 +129,7 @@ export async function prepareRuntimeSetup(options: {
                 ? crashLogUploadOverrides(crashLogUploadEndpoint)
                 : {})
         },
-        signerSecret: generateSigner ? undefined : runtimeWallet.privateKey,
+        signerSecret: generateSigner ? undefined : runtimeSigner.privateKey,
         customRpcManifest: readyOptions
             ? {
                   module: path.resolve(
@@ -235,19 +222,16 @@ export async function setupWatchdogP2pInstance(options: {
     );
 }
 
-let nodeHandle: NodeHandle | undefined;
+let stopNode = (): void => {};
 
 export async function startRuntimeTransportModesFixture(): Promise<void> {
-    if (hardhatNodeUrl) {
-        await waitForHardhatNode(hardhatNodeUrl);
-    } else {
-        nodeHandle = await startHardhatNode();
-        hardhatNodeUrl = nodeHandle.url;
-    }
+    const node = await slotNodeOrOwn();
+    hardhatNodeUrl = node.url;
+    stopNode = node.stop;
 }
 
 export function stopRuntimeTransportModesFixture(): void {
-    nodeHandle?.stop();
+    stopNode();
 }
 
 export async function assertContractRoundTrip(

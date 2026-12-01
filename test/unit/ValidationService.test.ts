@@ -1555,7 +1555,7 @@ describe("Unit: ValidationService", function () {
                     p2pTime: 3,
                     agreementTime: 2,
                     chainFallbackTime: 2,
-                    evidenceTime: 3
+                    evidenceTime: MIN_TEST_TIME_CONFIG.evidenceTime
                 }
             });
             const forkId = h.activeForkId!;
@@ -1776,7 +1776,7 @@ describe("Unit: ValidationService", function () {
                     p2pTime: 3,
                     agreementTime: 2,
                     chainFallbackTime: 2,
-                    evidenceTime: 3
+                    evidenceTime: MIN_TEST_TIME_CONFIG.evidenceTime
                 }
             });
             const forkId = h.activeForkId!;
