@@ -45,12 +45,14 @@ const {
 type Frame = { kind: string; payload: Record<string, unknown> };
 
 /**
- * The environment the real `isolatedGuest.js` forks its worker with. The guest
- * is driven through setup, a one-file workspace and RUN_CONFIG, with `extraEnv`
- * added to its own environment. `fork()` passes the guest's `execArgv` on, so a
- * `--require` probe runs first inside the forked worker, records its
- * `process.env` and exits before the worker does anything. Dependency
- * installation meets a `pnpm` that succeeds without installing anything.
+ * The environment the real `isolatedGuest.js` forks its worker with, and the
+ * START message it sends it. The guest is driven through setup, a one-file
+ * workspace and RUN_CONFIG, with `extraEnv` added to its own environment.
+ * `fork()` passes the guest's `execArgv` on, so a `--require` probe runs first
+ * inside the forked worker: it records `process.env` with the first message
+ * the worker receives and exits before the worker acts on it. Dependency
+ * installation meets a `pnpm` that installs only the empty Hardhat CLI file the
+ * worker resolves as it loads.
  */
 export async function forkedWorkerEnvironment(
     extraEnv: Record<string, string>
@@ -61,13 +63,20 @@ export async function forkedWorkerEnvironment(
     fs.writeFileSync(
         probe,
         `if (/[\\\\/]worker\\.js$/.test(process.argv[1] || "")) {\n` +
-            `    require("fs").writeFileSync(${JSON.stringify(record)}, JSON.stringify(process.env));\n` +
-            `    process.exit(0);\n` +
+            `    const env = { ...process.env };\n` +
+            `    process.once("message", (message) => {\n` +
+            `        require("fs").writeFileSync(${JSON.stringify(record)}, JSON.stringify({ env, message }));\n` +
+            `        process.exit(0);\n` +
+            `    });\n` +
             `}\n`
     );
     const bin = path.join(root, "bin");
     fs.mkdirSync(bin);
-    fs.writeFileSync(path.join(bin, "pnpm"), "#!/bin/sh\nexit 0\n");
+    // the worker resolves the project's Hardhat CLI as it loads
+    fs.writeFileSync(
+        path.join(bin, "pnpm"),
+        "#!/bin/sh\nmkdir -p node_modules/hardhat/internal/cli && : > node_modules/hardhat/internal/cli/cli.js\n"
+    );
     fs.chmodSync(path.join(bin, "pnpm"), 0o755);
 
     // A project and a separate runner repository, so the worker's module path
@@ -219,11 +228,16 @@ export async function forkedWorkerEnvironment(
                 );
             await new Promise((resolve) => setTimeout(resolve, 50));
         }
+        const recorded = JSON.parse(fs.readFileSync(record, "utf8")) as {
+            env: Record<string, string>;
+            message: {
+                kind: string;
+                config: { projectRoot: string; runnerRoot: string };
+            };
+        };
         return {
-            env: JSON.parse(fs.readFileSync(record, "utf8")) as Record<
-                string,
-                string
-            >,
+            env: recorded.env,
+            start: recorded.message,
             guestRoot: path.join(root, "guest")
         };
     } finally {

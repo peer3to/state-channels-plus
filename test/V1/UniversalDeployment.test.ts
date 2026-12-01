@@ -16,10 +16,7 @@ import { connectLocalDiamond } from "@/utils/localDiamond";
 import { routedFacetArtifacts } from "@/utils/routedFacets";
 import { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
 import * as factory from "@test/factory";
-import {
-    minedNonce,
-    withPlainWallet
-} from "@test/fixtures/node/PlainWalletDeployFixture";
+import { withPlainWallet } from "@test/fixtures/node/PlainWalletDeployFixture";
 import {
     createSdkOwnedExecutor,
     disposeSdkExecutorFixtures
@@ -374,8 +371,8 @@ describe("Universal Deployment", () => {
     // so back-to-back deploys reuse one nonce unless the entry counts them.
     describe("plain wallet deployment", () => {
         it("deploys the full stack from a plain wallet, one nonce per transaction, bound to the wallet", async () => {
-            await withPlainWallet(async (wallet) => {
-                const before = await minedNonce(wallet);
+            await withPlainWallet(async ({ wallet, minedNonce }) => {
+                const before = await minedNonce();
                 const { address, contract } = await deployFullStack(wallet, {
                     stateMachineArtifact: MathStateMachineArtifact,
                     consumerFacetArtifact: MathConsumerFacetArtifact,
@@ -386,7 +383,7 @@ describe("Universal Deployment", () => {
                     consumerFacetArgs: []
                 });
 
-                expect(await minedNonce(wallet)).to.equal(
+                expect(await minedNonce()).to.equal(
                     before + 2 + routedFacetArtifacts.length + 1
                 );
                 expect(await wallet.provider!.getCode(address)).to.not.equal(
@@ -397,7 +394,7 @@ describe("Universal Deployment", () => {
         });
 
         it("deploys the facets and the proxy from a plain wallet, one nonce per transaction, bound to the wallet", async () => {
-            await withPlainWallet(async (wallet, setup) => {
+            await withPlainWallet(async ({ wallet, setup, minedNonce }) => {
                 const { address: stateMachine } = await deployArtifact(
                     MathStateMachineArtifact,
                     setup,
@@ -407,14 +404,14 @@ describe("Universal Deployment", () => {
                     MathConsumerFacetArtifact,
                     setup
                 );
-                const before = await minedNonce(wallet);
+                const before = await minedNonce();
                 const { contract } = await deploy(
                     stateMachine,
                     consumerFacet,
                     wallet
                 );
 
-                expect(await minedNonce(wallet)).to.equal(
+                expect(await minedNonce()).to.equal(
                     before + routedFacetArtifacts.length + 1
                 );
                 expect(contract.runner).to.equal(wallet);
@@ -422,7 +419,7 @@ describe("Universal Deployment", () => {
         });
 
         it("deploys every routed facet from a plain wallet", async () => {
-            await withPlainWallet(async (wallet) => {
+            await withPlainWallet(async ({ wallet }) => {
                 const facets = await deployFacets(wallet);
 
                 expect(facets).to.have.length(routedFacetArtifacts.length);

@@ -1,7 +1,8 @@
 // @spec-test-coverage-ignore: node ownership helper; executable evidence belongs to its calling test declarations
 import { jsonRpc, startHardhatNode } from "../../utils/nodeInfra";
+import { accountWallet } from "@test/harness/core/slotAccounts";
 import {
-    HDNodeWallet,
+    type HDNodeWallet,
     JsonRpcProvider,
     type JsonRpcSigner,
     toQuantity
@@ -10,10 +11,6 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-
-/** The test mnemonic, whose accounts the peer3 test chain funds. */
-const TEST_MNEMONIC =
-    "test test test test test test test test test test test junk";
 
 /** How long the private node gets to start listening. */
 const NODE_STARTUP_BUDGET_MS = 15_000;
@@ -92,11 +89,7 @@ export async function testAccount(
     index: number
 ): Promise<JsonRpcSigner | HDNodeWallet> {
     if (process.env.PARACHAIN !== "1") return await node.getSigner(index);
-    return HDNodeWallet.fromPhrase(
-        TEST_MNEMONIC,
-        undefined,
-        `m/44'/60'/0'/0/${index}`
-    ).connect(node);
+    return accountWallet(index, node);
 }
 
 /**

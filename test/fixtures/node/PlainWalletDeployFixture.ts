@@ -1,61 +1,47 @@
 // @spec-test-coverage-ignore: fixture support; executable evidence belongs to its calling test declarations.
-import { slotAccountIndex, SLOT_STRIDE } from "@test/harness/core/slotAccounts";
-import {
-    startHardhatNode,
-    waitForHardhatNode,
-    type NodeHandle
-} from "@test/utils/nodeInfra";
-import { ethers } from "ethers";
+import { slotWallet, SLOT_STRIDE } from "@test/harness/core/slotAccounts";
+import { slotNodeOrOwn } from "@test/utils/nodeInfra";
+import { ethers, NonceManager, type Signer } from "ethers";
 
-const HARDHAT_MNEMONIC =
-    "test test test test test test test test test test test junk";
-
-/** The slot account at `localIndex`, connected to `provider`. */
-function slotWallet(
-    localIndex: number,
-    provider: ethers.Provider
-): ethers.HDNodeWallet {
-    return ethers.HDNodeWallet.fromPhrase(
-        HARDHAT_MNEMONIC,
-        undefined,
-        `m/44'/60'/0'/0/${slotAccountIndex(localIndex)}`
-    ).connect(provider);
-}
+/** What `withPlainWallet` hands a test. */
+export type PlainWalletDeployment = {
+    /**
+     * A plain ethers wallet through a `JsonRpcProvider`: it fills every nonce
+     * from the provider's cached pending read, as a consumer's deploy wallet
+     * does. It sends nothing but the deploy under test.
+     */
+    wallet: ethers.HDNodeWallet;
+    /** Another account, with its own nonce counter, for what a test deploys first. */
+    setup: Signer;
+    /** The wallet's mined transaction count, read past the provider's cache. */
+    minedNonce: () => Promise<number>;
+};
 
 /**
- * Runs `use` with a plain ethers wallet on the slot node (its own node in a
- * direct Hardhat run) through a `JsonRpcProvider`: a signer that fills every
- * nonce from the provider's cached pending read, as a consumer's deploy wallet
- * does. `setup` is a second account for the contracts a test needs first, so
- * the wallet sends nothing but the deploy under test. Nothing else in the
- * suite sends from these two accounts of its slot.
+ * Runs `use` on the slot node (its own interval-mined node in a direct Hardhat
+ * run, like the slot nodes). Nothing else in the suite sends from the two
+ * accounts of its slot it uses.
  */
 export async function withPlainWallet(
-    use: (
-        wallet: ethers.HDNodeWallet,
-        setup: ethers.HDNodeWallet
-    ) => Promise<void>
+    use: (deployment: PlainWalletDeployment) => Promise<void>
 ): Promise<void> {
-    let node: NodeHandle | undefined;
-    let url = process.env.HARDHAT_NODE_URL;
-    if (url) await waitForHardhatNode(url);
-    else {
-        node = await startHardhatNode();
-        url = node.url;
-    }
-    const provider = new ethers.JsonRpcProvider(url);
+    const node = await slotNodeOrOwn({ env: { E2E_INTERVAL_MINING: "1" } });
+    const provider = new ethers.JsonRpcProvider(node.url);
     try {
-        await use(
-            slotWallet(SLOT_STRIDE - 3, provider),
-            slotWallet(SLOT_STRIDE - 4, provider)
-        );
+        const wallet = slotWallet(SLOT_STRIDE - 3, provider);
+        await use({
+            wallet,
+            setup: new NonceManager(slotWallet(SLOT_STRIDE - 4, provider)),
+            minedNonce: async () =>
+                Number(
+                    await provider.send("eth_getTransactionCount", [
+                        wallet.address,
+                        "latest"
+                    ])
+                )
+        });
     } finally {
         provider.destroy();
-        node?.stop();
+        node.stop();
     }
-}
-
-/** The number of transactions `wallet`'s account has had mined. */
-export function minedNonce(wallet: ethers.HDNodeWallet): Promise<number> {
-    return wallet.provider!.getTransactionCount(wallet.address, "latest");
 }

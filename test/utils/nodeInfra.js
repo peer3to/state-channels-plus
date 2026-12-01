@@ -591,8 +591,24 @@ function startGasMonitor(slots, onNewPeak, intervalMs = 1000) {
     return { stop: () => clearInterval(timer), gasPeak };
 }
 
+/**
+ * The run's slot node (HARDHAT_NODE_URL), or a node of our own started with
+ * `options` when there is none, as `{ url, stop }`: `stop` ends only a node
+ * this call started.
+ */
+async function slotNodeOrOwn(options) {
+    const url = process.env.HARDHAT_NODE_URL;
+    if (url) {
+        await waitForHardhatNode(url);
+        return { url, stop: () => {} };
+    }
+    const node = await startHardhatNode(options);
+    return { url: node.url, stop: () => node.stop() };
+}
+
 module.exports = {
     feeQuoteNodeOptions,
+    slotNodeOrOwn,
     getFreePort,
     startDhtBootstrapper,
     waitForHardhatNode,

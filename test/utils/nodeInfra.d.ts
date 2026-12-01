@@ -82,6 +82,10 @@ export function jsonRpc(
 ): Promise<unknown>;
 export function resetSlotCacheDir(dir: string): void;
 
+export function slotNodeOrOwn(
+    options?: StartInfraOptions
+): Promise<{ url: string; stop: () => void }>;
+
 // Runner-only slot orchestration.
 export function feeQuoteNodeOptions(
     nodeOptions: string | undefined,
