@@ -812,7 +812,8 @@ those unreachable blocks. A cleared throttle lets a sender upload once more per 
 newer signed milestone as its own same-fork clear, so the bound is one extra upload per newer milestone, not one per
 `evidenceTime`; an upload on the current fork blocks further same-fork clears, and windows on other forks are wiped by
 the next clear. Until [`FIND-JOIN-UNOPENED-1-BN4QYM`](open-findings.md#find-join-unopened-1-bn4qym) is fixed, a join
-on a closed channel ID writes channel state back. The proxy's own code now reads four configuration words from
-immutables set in its constructor, the same values the storage words hold. Only the constructor writes those
-words, so the two copies differ only if a consumer facet writes manager configuration storage, which adapter
+on a closed channel ID writes channel state back. The proxy's own code now reads four configuration values from
+immutables set in its constructor. Three of them, the state machine, the utility facet and the participant maximum,
+also stay in storage for the facets; the consumer facet is held only as an immutable. Only the constructor writes
+those three storage words, so the two copies differ only if a consumer facet writes manager configuration storage, which adapter
 confinement already forbids. This assessment grants no human approval.

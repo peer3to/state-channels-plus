@@ -67,8 +67,8 @@ hash at height 1 with total deposits `500`, no participant is pending, and the b
 as uncommitted. State-diff cases record a valid two-seat open: on an empty list it writes exactly 19 fresh manager
 slots (17 for the snapshot, the balance tracker and the genesis inbound record, plus the first list entry and the
 count); into a list position a closed channel freed, with another channel still listed, it writes exactly 17; and it touches none of the manager's
-configuration storage words 5, 6, 14 and 15 while the channel opens with its deposits; that case first reads
-those words and requires the configured participant maximum, state machine, consumer and utility facet there.
+configuration storage words 5, 6 and 14 while the channel opens with its deposits; that case first reads
+those words and requires the configured participant maximum, state machine and utility facet there; the consumer facet has no storage word.
 
 ## Tests
 

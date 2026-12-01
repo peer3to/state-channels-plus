@@ -5,7 +5,7 @@ Exercises: [StateChannelCommon.sol](../../../../../implementation/source/contrac
 
 ## Overview
 
-The Foundry harness opens real manager channels and submits threshold-signed zero-participant final snapshots through the real snapshot entry point. The cases cover first, middle, and last removal by moving the last entry into the freed position, moved-index repair, repeated close, and clean ID reuse. Storage reads at the list's slots (positions under slot 19, the count at slot 20) show a close leaving the freed tail slot holding its old ID while pages stop at the count, and a state diff shows the next open overwriting that written slot with its own ID. Closing the only channel empties the list and the next open takes position 0. A channel's position shares a slot with its inbound height: deposits before and after a move keep both values, and the moved position is the one a later close reads.
+The Foundry harness opens real manager channels and submits threshold-signed zero-participant final snapshots through the real snapshot entry point. The cases cover first, middle, and last removal by moving the last entry into the freed position, moved-index repair, repeated close, and clean ID reuse. Storage reads at the list's slots (positions under slot 18, the count at slot 19) show a close leaving the freed tail slot holding its old ID while pages stop at the count, and a state diff shows the next open overwriting that written slot with its own ID. Closing the only channel empties the list and the next open takes position 0. A channel's position shares a slot with its inbound height: deposits before and after a move keep both values, and the moved position is the one a later close reads.
 
 ## Tests
 
