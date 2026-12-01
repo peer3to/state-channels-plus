@@ -173,10 +173,11 @@ function rejectPending(error) {
 async function start(config) {
     configuration = config;
     // the run's test chain decides what the slot nodes run; on the parachain
-    // every test process and its SDK threads preload the fee quote
+    // every test process and its SDK threads preload the fee quote, from the
+    // runner's repository: a consumer project has no copy of its own
     if (config.baseEnv.PARACHAIN) {
         process.env.PARACHAIN = config.baseEnv.PARACHAIN;
-        config.baseEnv.NODE_OPTIONS += ` -r ${path.join(config.projectRoot, "test/utils/peer3FeeData.js")}`;
+        config.baseEnv.NODE_OPTIONS += ` -r ${path.join(config.runnerRoot, "test/utils/peer3FeeData.js")}`;
     }
     const provisioned = await provisionSlots(
         config.slotCount,
