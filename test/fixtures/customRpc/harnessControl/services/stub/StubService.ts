@@ -771,6 +771,7 @@ export class StubService extends ANetworkRpcService<
     // delays the join service armed its pending-set read rechecks with
     private pendingReadRechecks: number[] = [];
     private restorePendingReadRechecks?: () => void;
+    private restoreBlockchainTimeReads?: () => void;
     // fork ids (as strings) of the dispute requests the dispute manager received since they were recorded
     private disputeRequests: string[] = [];
     private restoreDisputeRequests?: () => void;
@@ -2944,6 +2945,7 @@ export class StubService extends ANetworkRpcService<
             | "getBlockCallDataCommitment"
             | "getDisputeWindowCreationTimestamp"
             | "isKillPeriodExpired"
+            | "getParticipants"
             | "getPendingParticipants"
             | "getReducedResult"
             | "getStateSnapshot",
@@ -2979,6 +2981,36 @@ export class StubService extends ANetworkRpcService<
             return Reflect.apply(original, contract, args);
         });
         this.restoreChainReads = () => Reflect.set(contract, method, original);
+    }
+
+    // the next `times` reads of the chain's time (`Clock.getBlockchainTime`)
+    // reject; later reads, and every read after restore, reach the chain.
+    // Counted in the observation `getChainReadObservation` returns. The
+    // Clock is shared by the runtimes of one process: restore it in a finally.
+    public stubFailBlockchainTimeReads(times: number): void {
+        const original = Clock.getBlockchainTime;
+        let remaining = times;
+        const observation = { failed: 0, passed: 0 };
+        this.chainReadObservation = observation;
+        Clock.getBlockchainTime = async () => {
+            if (remaining > 0) {
+                remaining -= 1;
+                observation.failed += 1;
+                throw new Error(
+                    "stubbed chain read failure: getBlockchainTime"
+                );
+            }
+            observation.passed += 1;
+            return original.call(Clock);
+        };
+        this.restoreBlockchainTimeReads = () => {
+            Clock.getBlockchainTime = original;
+        };
+    }
+
+    public restoreBlockchainTimeReadFailures(): void {
+        this.restoreBlockchainTimeReads?.();
+        this.restoreBlockchainTimeReads = undefined;
     }
 
     public getChainReadObservation(): { failed: number; passed: number } {

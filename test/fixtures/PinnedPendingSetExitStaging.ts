@@ -366,6 +366,47 @@ export async function lookUpWithReadablePin(h: MathPeerTestHarness) {
     }
 }
 
+/**
+ * The pinned pending-set read is answered by a revert: the lookup rejects
+ * with the revert, it is not a failed read, and no later step reads again.
+ */
+export async function lookUpWhilePinnedReadReverts(h: MathPeerTestHarness) {
+    const joiner = await stagePendingJoinHandledByJoiner(h);
+    await mineBlocks(h, joiner);
+    const observed = await h.chainReads.observe(
+        joiner.index,
+        "getPendingParticipants"
+    );
+    try {
+        await h.chainReads.failNextChainRead(
+            joiner.index,
+            "getPendingParticipants",
+            "revert"
+        );
+        const outcome = await h.execOnHost(joiner, async (sm) => {
+            try {
+                await sm.membershipService.isSignerPendingAtLastPendingSetChange();
+                return { rejected: false, name: "", code: "" };
+            } catch (error) {
+                return {
+                    rejected: true,
+                    name: error instanceof Error ? error.name : "",
+                    code:
+                        typeof error === "object" &&
+                        error !== null &&
+                        "code" in error &&
+                        typeof error.code === "string"
+                            ? error.code
+                            : ""
+                };
+            }
+        });
+        return { ...outcome, observation: await observed.observation() };
+    } finally {
+        await observed.restore();
+    }
+}
+
 /** Two lookups at once over a discarded pin: one synchronization answers both. */
 export async function lookUpConcurrentlyAfterPinDiscarded(
     h: MathPeerTestHarness

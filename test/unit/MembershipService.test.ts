@@ -13,6 +13,7 @@ import {
     runForceJoinChecksAroundAGoodRead,
     runForceJoinRecheckAfterFailedWindowRead
 } from "@test/fixtures/ForceJoinReadFailureStaging";
+import { runJoinCheckWithFailingRead } from "@test/fixtures/JoinCheckReadFailureStaging";
 import {
     readSignerMembershipLookups,
     recordPendingJoinerChainCalls,
@@ -29,6 +30,7 @@ import {
     lookUpConcurrentlyAfterPinDiscarded,
     lookUpWhenWatermarkReadFails,
     lookUpWhileHeadReadFails,
+    lookUpWhilePinnedReadReverts,
     lookUpWhileRunHandlerFails,
     lookUpWithReadablePin,
     lookUpWithRecoverableRun,
@@ -954,6 +956,18 @@ describe("Unit: MembershipService", function () {
         expect(r.warnings).to.equal(1);
     });
 
+    it("a pinned read that the chain answers with a revert rejects the lookup with the revert: it is not a failed read and no later step reads again", async () => {
+        const h = TestSession.getHarness();
+        const r = await lookUpWhilePinnedReadReverts(h);
+        expect(r.rejected).to.equal(true);
+        expect(r.name).to.not.equal("ChainReadFailedError");
+        expect(r.code).to.equal("CALL_EXCEPTION");
+        expect(r.observation.chain.failureCodes).to.deep.equal([
+            "CALL_EXCEPTION"
+        ]);
+        expect(r.observation.chain.reads).to.equal(1);
+    });
+
     it("a handler failure inside the synchronization of a pinned read rejects the lookup: it is not taken as a failed read", async () => {
         const h = TestSession.getHarness();
         const r = await lookUpWhileRunHandlerFails(h);
@@ -1017,6 +1031,51 @@ describe("Unit: MembershipService", function () {
         expect(r.isRecheckArmed).to.equal(true);
         expect(r.isDeadlineTimerKept).to.equal(true);
         expect(r.isDisputeStarted).to.equal(false);
+        expect(r.requests).to.deep.equal([]);
+    });
+
+    it("an observed join whose dropped-check read of the chain's signer lists gets no answer arms a recheck after one second and keeps the join, and the check that is answered keeps it, as the chain lists the signer", async () => {
+        const h = TestSession.getHarness();
+        const r = await runJoinCheckWithFailingRead(h, "droppedSignerOnChain");
+        expect(r.failed.read.failed).to.equal(1);
+        expect(r.delays).to.deep.equal([1000]);
+        expect(r.failed.isRecheckArmed).to.equal(true);
+        expect(r.failed.isExpiryTimerKept).to.equal(true);
+        expect(r.failed.isJoinKept).to.equal(true);
+        expect(r.failed.status).to.equal(r.before.status);
+        // the chain lists the joiner: the answered check keeps the join
+        expect(r.answered.isJoinKept).to.equal(true);
+        expect(r.answered.status).to.equal(r.before.status);
+        expect(r.requests).to.deep.equal([]);
+    });
+
+    it("an unobserved join past its authorization deadline whose read of the chain's time gets no answer arms a recheck after one second and keeps the join and its expiry timer, and the check that is answered keeps them, as the chain lists the signer", async () => {
+        const h = TestSession.getHarness();
+        const r = await runJoinCheckWithFailingRead(h, "landedBlockchainTime");
+        expect(r.failed.read.failed).to.equal(1);
+        expect(r.delays).to.deep.equal([1000]);
+        expect(r.failed.isRecheckArmed).to.equal(true);
+        expect(r.failed.isExpiryTimerKept).to.equal(true);
+        expect(r.failed.isJoinKept).to.equal(true);
+        expect(r.failed.status).to.equal(r.before.status);
+        // the chain lists the joiner: the answered check keeps the join
+        expect(r.answered.isJoinKept).to.equal(true);
+        expect(r.answered.status).to.equal(r.before.status);
+        expect(r.requests).to.deep.equal([]);
+    });
+
+    it("an unobserved join past its authorization deadline whose read of the chain's signer lists gets no answer arms a recheck after one second and keeps the join and its expiry timer, and the check that is answered keeps them, as the chain lists the signer", async () => {
+        const h = TestSession.getHarness();
+        const r = await runJoinCheckWithFailingRead(h, "landedSignerOnChain");
+        expect(r.failed.read.failed).to.equal(1);
+        expect(r.delays).to.deep.equal([1000]);
+        expect(r.failed.isRecheckArmed).to.equal(true);
+        expect(r.failed.isExpiryTimerKept).to.equal(true);
+        expect(r.failed.isJoinKept).to.equal(true);
+        expect(r.failed.status).to.equal(r.before.status);
+        // the chain lists the joiner: the answered check keeps the join
+        expect(r.answered.isJoinKept).to.equal(true);
+        expect(r.answered.status).to.equal(r.before.status);
         expect(r.requests).to.deep.equal([]);
     });
 
