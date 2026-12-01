@@ -8,10 +8,10 @@
 
 ## UNIT-TEST-CHAIN-READ-1-62SBGC
 
-A read through `readChain` rethrows a revert that carries data and turns any other failure into a `ChainReadFailedError` that keeps the failure as its cause.
+A read through `readChain` rethrows a revert that carries data and a refusal of the chain access, and turns any other failure into a `ChainReadFailedError` that keeps the failure as its cause.
 
-- Setup: Read through a private node's provider whose node answers with a revert that carries data, with -32000, with -32603 and no data, or has no node left to serve.
-- Oracle: The revert reaches the caller as the contract exception it is; every other failure reaches it as a `ChainReadFailedError` whose cause is the failure.
+- Setup: Read through a private node's provider whose node answers with a revert that carries data, with -32000, with -32603 and no data, or has no node left to serve; or whose provider was destroyed before the read.
+- Oracle: The revert reaches the caller as the contract exception it is, and the destroyed provider's refusal unchanged; every other failure reaches it as a `ChainReadFailedError` whose cause is the failure.
 
 - [x] `UNIT-TEST-CHAIN-READ-1-62SBGC.P1` — a revert that carries data passes through unchanged
 - [x] `UNIT-TEST-CHAIN-READ-1-62SBGC.P2` — a transport failure with no node left to serve becomes a `ChainReadFailedError`
