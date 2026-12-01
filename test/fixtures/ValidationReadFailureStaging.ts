@@ -8,29 +8,51 @@ import type { ChainReadFault } from "@test/fixtures/customRpc/harnessControl/ser
 export type ValidationRead =
     | "head"
     | "getBlockCallDataCommitment"
-    | "hasInvalidTimestamp";
+    | "hasInvalidTimestamp"
+    | "recovery";
+
+// wide enough that the wait for the parent's post stays clear of the timeouts
+const RECOVERY_TIME_CONFIG = {
+    p2pTime: 2,
+    agreementTime: 8,
+    chainFallbackTime: 10,
+    evidenceTime: 20
+};
 
 /**
  * A real next block, authored off the wire, is queued on the observer and
  * drained by hand. Its validation `read` fails once with `fault`; then the
  * queue timeout and the executor run by hand again, as the restored entry's
- * timeout would run them.
+ * timeout would run them. The "recovery" read is the recovery of the
+ * previous block's calldata: the chain holds the previous block's calldata,
+ * the observer does not, and the recovery's commitment read (the validation's
+ * own read of it passes first) fails.
  */
 export async function runExecutorWithFailingValidationRead(
     read: ValidationRead,
     fault: ChainReadFault
 ) {
     const f = new QueueIntakeFixture();
-    // two stored blocks: the candidate's previous block has no on-chain timestamp
-    await f.h.lifecycle.start(3, 2);
-    const { observer, authored, startHeight, forkId } =
-        await f.h.transition.authorNextBlockOffWireWait();
+    const { observer, authored, startHeight, forkId, source } =
+        read === "recovery"
+            ? await stageNextBlockAfterUnrecoveredParent(f)
+            : await stageNextBlock(f);
+    const observedRead =
+        read === "recovery" ? "getBlockCallDataCommitment" : read;
     const observed =
-        read === "head"
+        observedRead === "head"
             ? undefined
-            : await f.h.chainReads.observe(observer.index, read);
-    if (read === "head") await f.h.chainReads.failNextHeadRead(observer.index);
-    else await f.h.chainReads.failNextChainRead(observer.index, read, fault);
+            : await f.h.chainReads.observe(observer.index, observedRead);
+    if (observedRead === "head")
+        await f.h.chainReads.failNextHeadRead(observer.index);
+    else
+        await f.h.chainReads.failNextChainRead(
+            observer.index,
+            observedRead,
+            fault,
+            // the validation's own commitment read passes, the recovery's fails
+            read === "recovery" ? 1 : 0
+        );
     // one host call: the entry's agreement time must not run out between the steps
     const result = await f.h.execOnHost(
         observer,
@@ -94,11 +116,34 @@ export async function runExecutorWithFailingValidationRead(
             encoded: authored.encodedBlockConfirmation,
             hash: authored.hash,
             origin: BlockOrigin.NETWORK as const,
-            source: f.h.getPeer(1).address,
+            source,
             forkId
         }
     );
     const observation = await observed?.observation();
     await observed?.restore();
     return { ...result, startHeight, observation };
+}
+
+/** A real next block, authored off the wire after two stored blocks; its previous block has no on-chain timestamp. */
+async function stageNextBlock(f: QueueIntakeFixture) {
+    await f.h.lifecycle.start(3, 2);
+    const staged = await f.h.transition.authorNextBlockOffWireWait();
+    return { ...staged, source: f.h.getPeer(1).address };
+}
+
+/**
+ * The previous block is posted on chain and its calldata event is held from
+ * the observer. The next writer authors its block off the wire after the
+ * post, so its timestamp is valid only once the observer has recovered the
+ * post time.
+ */
+async function stageNextBlockAfterUnrecoveredParent(f: QueueIntakeFixture) {
+    const { observer } = await f.h.scenario.previousBlockUnsignedByNextWriter({
+        timeConfig: RECOVERY_TIME_CONFIG
+    });
+    const staged = await f.h.transition.authorNextBlockOffWireWait({
+        observerIndex: observer.index
+    });
+    return { ...staged, source: staged.leader.address };
 }

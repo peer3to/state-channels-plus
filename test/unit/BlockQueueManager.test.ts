@@ -398,6 +398,25 @@ describe("Unit: BlockQueueManager", () => {
         expect(r.nextHeightAfterRetry).to.equal(r.startHeight + 1);
     });
 
+    it("a calldata recovery read of the block's validation that fails puts the dequeued block back under its queue timeout, and the block is applied when the read answers", async () => {
+        const r = await runExecutorWithFailingValidationRead(
+            "recovery",
+            "transport"
+        );
+        // the validation's read passed, the recovery's was refused at the transport, then both answered
+        expect(r.observation!.chain.failureCodes).to.deep.equal([
+            "ECONNREFUSED"
+        ]);
+        expect(r.observation!.chain.reads).to.equal(4);
+        expect(r.dequeued).to.equal(true);
+        expect(r.afterFailure.threw).to.equal(false);
+        expect(r.afterFailure.isQueued).to.equal(true);
+        expect(r.afterFailure.queueTimeoutsArmed).to.equal(1);
+        expect(r.afterFailure.nextHeight).to.equal(r.startHeight);
+        expect(r.isQueuedAfterRetry).to.equal(false);
+        expect(r.nextHeightAfterRetry).to.equal(r.startHeight + 1);
+    });
+
     it("a timestamp check of the block's validation that reverts is an answer: the dequeued block stays out of the queue and the executor throws", async () => {
         const r = await runExecutorWithFailingValidationRead(
             "hasInvalidTimestamp",
