@@ -16,7 +16,7 @@ Drive the real merge service under live, spectating, calldata and dispute strate
 - `a block this peer never stored → undefined, nothing persisted`: UNIT-TEST-STORED-BLOCK-MERGE-SERVICE-32-NJ5TZ6.P1
 - `an identical stored confirmation → DUPLICATE, signature set untouched`: UNIT-TEST-STORED-BLOCK-MERGE-SERVICE-32-NJ5TZ6.P2
 - `a genuine new participant signature → BROADCAST and the signature is persisted`: UNIT-TEST-STORED-BLOCK-MERGE-SERVICE-32-NJ5TZ6.P3
-- `a genuine new participant signature that block history already holds, as a dispute audit stores it → the final point moves only once a live copy arrives`: UNIT-TEST-STORED-BLOCK-MERGE-SERVICE-32-NJ5TZ6.P16, REQ-PROOFSTORE-9-H50Z18.T1.P16
+- `a genuine new participant signature merged in a dispute audit → not stored; the final point moves only once a live copy arrives`: UNIT-TEST-STORED-BLOCK-MERGE-SERVICE-32-NJ5TZ6.P16, REQ-PROOFSTORE-9-H50Z18.T1.P16
 - `stray signature only → stripped, post-strip re-check lands DUPLICATE`: UNIT-TEST-STORED-BLOCK-MERGE-SERVICE-32-NJ5TZ6.P4
 - `stray + a real new signature → stray stripped, the real one merges, BROADCAST`: UNIT-TEST-STORED-BLOCK-MERGE-SERVICE-32-NJ5TZ6.P5
 - `a committed participant using SpectatingValidationStrategy broadcasts genuine signature growth`: UNIT-TEST-STORED-BLOCK-MERGE-SERVICE-32-NJ5TZ6.P14

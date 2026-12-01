@@ -76,6 +76,6 @@ peer 1's `onDisputeReducedResultCommitted`, and asserts peer 1 keeps no built di
 - `the final point's state held only in the stored proof → the dispute is built and its auditing data carries that state`: UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P19
 - `a dispute naming a snapshot absent from storage → rejects naming that snapshot, no auditing data`: UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P9
 - `a dispute above the deployed upload cap at every height this peer may dispute → no dispute is built`: REQ-DIS-2-PKVZ7E.T1.P36, UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P17
-- `a dispute above the upload cap whose cut search reaches a height this peer holds no block at → no dispute is built`: REQ-DIS-2-PKVZ7E.T1.P40, UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P20
-- `a dispute above the upload cap whose cut height is held while its proof needs a lower block this peer does not hold → no dispute is built`: REQ-DIS-2-PKVZ7E.T1.P41, UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P21
+- `the final point passes the cut height while its proof is built → no dispute is built`: REQ-DIS-2-PKVZ7E.T1.P40, UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P20
+- `a dispute above the upload cap whose cut height is held by its block alone, below the final point → no dispute is built`: REQ-DIS-2-PKVZ7E.T1.P41, UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P21
 - `the latest dispute above the upload cap while the height this peer last signed fits → the dispute is cut to that height and the chain walks its proof`: REQ-DIS-2-PKVZ7E.T1.P37, UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P18

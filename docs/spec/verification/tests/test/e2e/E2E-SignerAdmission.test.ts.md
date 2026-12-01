@@ -8,4 +8,4 @@ Three real peers stage a joiner that joins and leaves; the leaver's snapshot pos
 
 ## Tests
 
-- `a joiner added and removed in one hop signs the block after its exit → peers admit its relayed signature without cutting the sender, and the chain's milestone walk from the genesis proves the hop final only with that signature`: REQ-BLOCK-PIPE-11-DCHAJ2.T1.P13, REQ-FIN-7-RTZWQZ.T1.P21
+- `a joiner added and removed in one hop signs the latest block above its exit → peers admit its relayed signature without cutting the sender, and the chain's milestone walk from the genesis proves the hop final only with that signature`: REQ-BLOCK-PIPE-11-DCHAJ2.T1.P13, REQ-FIN-7-RTZWQZ.T1.P21

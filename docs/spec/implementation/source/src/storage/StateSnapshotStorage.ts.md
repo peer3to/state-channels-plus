@@ -26,9 +26,9 @@ Content addressing and genesis index
 
 Snapshot deletes keep the genesis unless the whole fork goes, and report the states they referenced.
 
-- Setup: Store a fork genesis and snapshots 0..n of two forks; call `deleteSnapshotsBelow`, `deleteFork` and `getReferencedStateHashes` with excluded snapshots.
+- Setup: Store a fork genesis and snapshots 0..n of two forks; call `deleteSnapshotsExcept`, `deleteFork` and `getReferencedStateHashes` with excluded snapshots.
 - Oracle: The held snapshots per height, the genesis index, and the returned state hashes.
 
-- [x] `UNIT-TEST-STATE-SNAPSHOT-STORAGE-2-HXYQSW.P1` — `deleteSnapshotsBelow` height 2: the fork's snapshots 0 and 1 are gone and their state hashes returned; 2, 3, the fork genesis and another fork's snapshots stay
+- [x] `UNIT-TEST-STATE-SNAPSHOT-STORAGE-2-HXYQSW.P1` — `deleteSnapshotsExcept` the genesis, 2 and 3: the fork's snapshots 0 and 1 are gone and their state hashes returned; the kept ones and another fork's snapshots stay
 - [x] `UNIT-TEST-STATE-SNAPSHOT-STORAGE-2-HXYQSW.P2` — `deleteFork`: every snapshot of the fork, its genesis too, is gone and their state hashes returned; another fork's snapshots stay
 - [x] `UNIT-TEST-STATE-SNAPSHOT-STORAGE-2-HXYQSW.P3` — `getReferencedStateHashes` with excluded snapshots: the state hashes of every other held snapshot, the genesis included

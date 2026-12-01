@@ -30,3 +30,5 @@ Spectator spawns in this suite go through the shared `addSpectatorAuthoring` hel
 - `a block on a fork where a synced proof showed this participant's own history to be the side chain → not signed; a peer without that stop signs it`: UNIT-TEST-BLOCK-COMMIT-SERVICE-1-V6TP9S.P10, REQ-SYNC-5-M7W6JX.T2.P4
 - `a PENDING joiner's first committed block includes it → PARTICIPATING and the recorded forceJoin height cleared`: UNIT-TEST-BLOCK-COMMIT-SERVICE-1-V6TP9S.P1
 - `a leaver relays its own leave block but nothing committed after it while its exit is pending`: UNIT-TEST-BLOCK-COMMIT-SERVICE-1-V6TP9S.P6, REQ-GOSSIP-3-HQZNQX.T1.P9
+- `the stored proof refuses an executed block → the commit throws, nothing is gossiped, the stored proof does not change and the runtime aborts`: UNIT-TEST-BLOCK-COMMIT-SERVICE-1-V6TP9S.P11, REQ-PROOFSTORE-9-H50Z18.T1.P22
+- `another block a dispute audit replayed at the next height → the writer's block is committed there and the peer stays in step`: UNIT-TEST-BLOCK-COMMIT-SERVICE-1-V6TP9S.P12, REQ-PROOFSTORE-9-H50Z18.T1.P23

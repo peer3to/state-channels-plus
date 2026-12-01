@@ -20,7 +20,7 @@ Stored confirmation strategy outcomes
 - [x] `UNIT-TEST-STORED-BLOCK-MERGE-SERVICE-32-NJ5TZ6.P1` — a block this peer never stored → undefined, nothing persisted
 - [x] `UNIT-TEST-STORED-BLOCK-MERGE-SERVICE-32-NJ5TZ6.P2` — an identical stored confirmation → DUPLICATE, signature set untouched
 - [x] `UNIT-TEST-STORED-BLOCK-MERGE-SERVICE-32-NJ5TZ6.P3` — a genuine new participant signature → BROADCAST and the signature is persisted
-- [x] `UNIT-TEST-STORED-BLOCK-MERGE-SERVICE-32-NJ5TZ6.P16` — a genuine new participant signature that only block history holds → BROADCAST, and only then the final point moves
+- [x] `UNIT-TEST-STORED-BLOCK-MERGE-SERVICE-32-NJ5TZ6.P16` — a genuine new participant signature merged in a dispute audit: not stored; the final point moves only once a live copy arrives
 - [x] `UNIT-TEST-STORED-BLOCK-MERGE-SERVICE-32-NJ5TZ6.P4` — stray signature only → stripped, post-strip re-check lands DUPLICATE
 - [x] `UNIT-TEST-STORED-BLOCK-MERGE-SERVICE-32-NJ5TZ6.P5` — stray + a real new signature → stray stripped, the real one merges, BROADCAST
 - [ ] `UNIT-TEST-STORED-BLOCK-MERGE-SERVICE-32-NJ5TZ6.P6` — under SpectatingValidationStrategy a genuine new signature → BROADCAST and persisted

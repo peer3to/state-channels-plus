@@ -127,7 +127,7 @@ Audit order and evidence
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P103` — A disconnected auditor's proof-confirmation work is held while its fork gossip queue is cleared, then released; a posted unfinalized-proof dispute with random latest-state hash still yields stored InvalidStateProof, observed kill and channel resolution
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P104` — Audit accepts from its known local final point, produces no counter, and calls neither mirror-anchor nor chain walk
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P105` — Substituting block-one snapshot for the posted block-zero milestone snapshot makes audit reject with InvalidStateProof after one mirror walk and one chain walk
-- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P106` — A participant-change block missing from storage below the local final point is not needed: the audit takes its final point from the stored proof, accepts at the first tier without a mirror-anchor or chain walk, and produces no counter
+- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P106` — The pruned block below a participant change, below the local final point, is not needed: the audit takes its final point from the stored proof, accepts at the first tier without a mirror-anchor or chain walk, and produces no counter
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P107` — After the local mirror cannot establish a consumed-inbound hop, a chain transport failure makes audit throw with no counter
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P108` — An unproven prefix below the local final point is skipped: trusted-start walk accepts without mirror-anchor or chain walk and without counter
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P109` — An unproven prefix above the genesis trusted start produces InvalidStateProof pointing inside that prefix without a block index; canonical step verification accepts it, and the auditor kills the dispute and slashes submitter
@@ -180,6 +180,11 @@ Audit order and evidence
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P157` — Of two final points of the stored proof below G whose regressions give the same slash set, the audit stores the counter from the one with fewer hops
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P158` — An honest dispute that fails only from the auditor's final point is accepted at the chain's tier; no final proof is built and no final-history check is sent
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P159` — A dispute block that conflicts with audit evidence at a height that is no final point of that evidence offers no conflict check
+- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P160` — An invalid block after the auditor's final point, omitted data, the last milestone's first block below that final point: the replay from the own final point stores the invalid-block counter at the block's position, which the chain accepts
+- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P161` — The block after the auditor's final point is authored by an outsider and commits a snapshot the auditor holds: the invalid-block counter, which the chain accepts and which slashes the disputer
+- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P162` — An invalid block between the auditor's own final point and a chain anchor its mirror misses: the replay from the own final point accuses nobody and the chain tier replays from the anchor
+- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P163` — A dispute older than the auditor's head bound, the auditor's head below the block before the timeout height, the window created before that block's wait time: the too-early counter
+- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P164` — The same, the window created after that block's wait time: the timeout checks pass and no counter is stored
 
 ## UNIT-TEST-DISPUTE-VALIDATION-SERVICE-2-7H4K2D
 

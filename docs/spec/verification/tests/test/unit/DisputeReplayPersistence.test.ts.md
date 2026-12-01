@@ -4,7 +4,7 @@ Test file: [test/unit/DisputeReplayPersistence.test.ts](../../../../../../test/u
 
 ## Overview
 
-Replays dispute evidence with explicit predecessor state. Checks persisted results while live membership, force-join scheduling and view remain unchanged, including overlapping stored support. The audit evidence cases check that unexecuted support never enters block history, that a side dispute's replayed tail is executed history, that another author's block stored above the view without moving it raises no conflict against the honest tail, and that each reader of audit material finds it in proof evidence. Expected blocks and snapshots come from the disputer's own history or the forged dispute, not from the auditor's store.
+Replays dispute evidence with explicit predecessor state. Checks persisted results while live membership, force-join scheduling and view remain unchanged, including overlapping stored support. The audit evidence cases check that unexecuted support is never stored as history, that a side dispute's replayed tail is stored, that another author's block stored above the view without moving it raises no conflict against the honest tail, and that each reader of audit material finds it in proof evidence. Expected blocks and snapshots come from the disputer's own history or the forged dispute, not from the auditor's store.
 
 ## Tests
 
@@ -24,9 +24,9 @@ Replays dispute evidence with explicit predecessor state. Checks persisted resul
 - `U143: a dispute carrying a block forged by the honest tail block's own author is audited, then the honest dispute → the honest dispute is valid with no dispute counter and history holds the real block`: REQ-SP-10-JMVHTB.T2.P9
 - `a side dispute replays a re-signed copy of the honest tail block at a free height, then the honest dispute replays the real block there → the honest dispute is valid with no dispute counter, the copy's author is proven a double signer, and the honest latest state is held for reduction`: REQ-SP-10-JMVHTB.T2.P10
 - `another author's block a side replay persisted at a free height above the view, linked to the honest tail, then the honest dispute replays the real block there → the honest dispute is valid with no dispute counter, no proof against the real block's author, and the honest latest state is held for reduction`: REQ-SP-10-JMVHTB.T2.P18
-- `another author's block a side replay persisted in a gap below the auditor's head, linked to the honest final block, then the honest dispute replays the real block there → the honest dispute is valid with no dispute counter and no proof against the real block's author`: REQ-BLOCK-PIPE-2-PCXNT6.T2.P14
-- `control: another author's block on the run that ends at the auditor's head, at the height the honest dispute's tail replays → that stored block is agreed history: the linked conflict stores a dispute counter, false`: REQ-BLOCK-PIPE-2-PCXNT6.T2.P15
-- `a threshold-final head an audit verified and never executed → block history holds neither its block, snapshot nor state; the evidence holds the block and the state`: REQ-SP-10-JMVHTB.T2.P11
+- `another author's block a side replay persisted beside the executed block below the auditor's head, linked to the honest final block, then the honest dispute replays the real block there → the honest dispute is valid with no dispute counter and no proof against the real block's author`: REQ-BLOCK-PIPE-2-PCXNT6.T2.P14
+- `control: another author's block as the auditor's executed block, at the height the honest dispute's tail replays → that block is agreed history: the linked conflict stores a dispute counter, false`: REQ-BLOCK-PIPE-2-PCXNT6.T2.P15
+- `a threshold-final head an audit verified and never executed → no store of blocks holds its block, snapshot or state; the evidence holds the block and the state`: REQ-SP-10-JMVHTB.T2.P11
 - `a head an audit kept only as evidence → the walk evidence of that dispute's proof ends at the head's snapshot`: REQ-SP-10-JMVHTB.T2.P12
 - `a head an audit kept only as evidence → that dispute's latest snapshot and state for a final dispute are the head's`: REQ-SP-10-JMVHTB.T2.P13
 - `the same proof audited again with posted data that lacks the finalized state → the replay base state comes from the first audit's evidence: valid, no counter`: REQ-SP-10-JMVHTB.T2.P14

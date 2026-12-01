@@ -874,7 +874,11 @@ rule replaces; (3) a fixed delay, since the card prunes when the anchor advances
 late signature on the anchor block reads its union without the block below; a fork left through a
 cross-fork adoption is still disputed in the mirror and keeps its history. Recorded in
 [`REQ-PROOFSTORE-8-R38KY5` (History pruning)](storage/proof-store.md#req-proofstore-8-r38ky5) and [`REQ-STOR-4-MF6FT6` (Obligation-bounded retention)](storage/durability.md#req-stor-4-mf6ft6); tests
-[`REQ-PROOFSTORE-8-R38KY5.T1.P3`](storage/proof-store.md#req-proofstore-8-r38ky5.t1.p3) to [`REQ-PROOFSTORE-8-R38KY5.T1.P6`](storage/proof-store.md#req-proofstore-8-r38ky5.t1.p6).
+[`REQ-PROOFSTORE-8-R38KY5.T1.P3`](storage/proof-store.md#req-proofstore-8-r38ky5.t1.p3) and [`REQ-PROOFSTORE-8-R38KY5.T1.P5`](storage/proof-store.md#req-proofstore-8-r38ky5.t1.p5).
+**Rule replaced (2026-12-01, assumed, not approved):** the design owner's review of 2026-11-30 asks for no setting and
+no retention besides the stored proof. The node now deletes, with every write of the stored proof, everything of the
+fork that the proof and its tail do not hold, also while the mirror holds a dispute; a left fork is
+released when the chain anchor leaves it and the node no longer executes it. The engineer's confirmation is open.
 
 Original question: the stored proof starts at the mirrored chain anchor, so history below it is no
 longer needed by it, while other readers may still need it (open windows, synchronization duty,
@@ -893,8 +897,10 @@ snapshot references it. A pruned height is absent, never evidence
 ([`OQ-SPEC-PROOFSTORE-11-9X8JFG`](open-questions.md#oq-spec-proofstore-11-9x8jfg)). Rejected: (1) never prune above the anchor, which the card's
 Phase 2 replaces; (2) gaps between hops only, since the first hop skips history too. Consequences:
 same-height conflict detection, double-sign detection and exact final proofs are lost at pruned
-heights; provable heights are the stored proof's hop points and its latest point. Recorded in
-[`REQ-PROOFSTORE-8-R38KY5` (History pruning)](storage/proof-store.md#req-proofstore-8-r38ky5); tests [`REQ-PROOFSTORE-8-R38KY5.T1.P1`](storage/proof-store.md#req-proofstore-8-r38ky5.t1.p1),
+heights; provable heights are the stored proof's hop points and its latest point. **Rule replaced
+(2026-12-01, assumed, not approved):** below the final point only the anchor and the hops with their runs
+stay, and no snapshot besides theirs ([`OQ-SPEC-PROOFSTORE-1-H52WPZ`](open-questions.md#oq-spec-proofstore-1-h52wpz)). Recorded in
+[`REQ-PROOFSTORE-8-R38KY5` (History pruning)](storage/proof-store.md#req-proofstore-8-r38ky5); tests
 [`REQ-PROOFSTORE-8-R38KY5.T1.P2`](storage/proof-store.md#req-proofstore-8-r38ky5.t1.p2) and [`REQ-PROOFSTORE-8-R38KY5.T1.P7`](storage/proof-store.md#req-proofstore-8-r38ky5.t1.p7) to [`REQ-PROOFSTORE-8-R38KY5.T1.P10`](storage/proof-store.md#req-proofstore-8-r38ky5.t1.p10).
 
 Original question: executed blocks between two hops, which no hop needs, could be pruned, losing
@@ -954,8 +960,9 @@ restart needs the state at the new anchor ([`REQ-PROOFSTORE-2-DBN7SY` (Advance w
 proof's final point and at the latest point it saw, each as empty bytes when not held; a state is
 used only when its hash matches its snapshot ([`REQ-PROOFSTORE-7-B5PW2P` (Proof evidence outside block history)](storage/proof-store.md#req-proofstore-7-b5pw2p)). The state at an older anchor or hop is not
 kept. Rejected: keeping the full state at every hop, which multiplies storage for no reader.
-Recorded as [`REQ-PROOFSTORE-1-V5KEYP` (One stored proof, for the active fork)](storage/proof-store.md#req-proofstore-1-v5keyp) and [`REQ-PROOFSTORE-7-B5PW2P` (Proof evidence outside block history)](storage/proof-store.md#req-proofstore-7-b5pw2p); tests [`REQ-PROOFSTORE-3-FDNJYN.T1.P1`](storage/proof-store.md#req-proofstore-3-fdnjyn.t1.p1), [`REQ-PROOFSTORE-4-XB8Z9W.T1.P1`](storage/proof-store.md#req-proofstore-4-xb8z9w.t1.p1), [`REQ-PROOFSTORE-5-ZH56D4.T1.P1`](storage/proof-store.md#req-proofstore-5-zh56d4.t1.p1) and
-[`REQ-PROOFSTORE-7-B5PW2P.T1.P4`](storage/proof-store.md#req-proofstore-7-b5pw2p.t1.p4).
+Recorded as [`REQ-PROOFSTORE-1-V5KEYP` (One stored proof, for the active fork)](storage/proof-store.md#req-proofstore-1-v5keyp) and [`REQ-PROOFSTORE-7-B5PW2P` (Proof evidence outside block history)](storage/proof-store.md#req-proofstore-7-b5pw2p); tests [`REQ-PROOFSTORE-3-FDNJYN.T1.P1`](storage/proof-store.md#req-proofstore-3-fdnjyn.t1.p1), [`REQ-PROOFSTORE-4-XB8Z9W.T1.P2`](storage/proof-store.md#req-proofstore-4-xb8z9w.t1.p2), [`REQ-PROOFSTORE-5-ZH56D4.T1.P1`](storage/proof-store.md#req-proofstore-5-zh56d4.t1.p1) and
+[`REQ-PROOFSTORE-7-B5PW2P.T1.P4`](storage/proof-store.md#req-proofstore-7-b5pw2p.t1.p4). **Rule extended (2026-12-01, assumed, not approved):** the stored proof also keeps
+the state at the executed head.
 
 <a id="oq-spec-proofstore-7-sqgb7c"></a>
 
@@ -974,11 +981,11 @@ history each read and depends on data the node may prune. Recorded as [`REQ-PROO
 
 Open. The record is re-rooted when the local mirror observes a later same-fork snapshot ([`REQ-PROOFSTORE-4-XB8Z9W` (Re-rooting on a chain anchor advance)](storage/proof-store.md#req-proofstore-4-xb8z9w)).
 If the base layer later reverts that adoption, the dropped hops are gone and the record starts at an
-anchor the chain no longer holds; verification then falls back to the chain tier. With pruning below
-the anchor this loss becomes permanent. Owner: [storage/proof-store.md](./storage/proof-store.md). Alternatives: (1) re-root on observation
+anchor the chain no longer holds; verification then falls back to the chain tier. History below
+the anchor is always pruned, so this loss is permanent. Owner: [storage/proof-store.md](./storage/proof-store.md). Alternatives: (1) re-root on observation
 (current); (2) re-root only after base-layer finality of the adoption; (3) re-root on observation and
-keep the dropped hops until that finality. Blocking effect: none while nothing below the anchor is
-pruned. Affected layers: local mirror.
+keep the dropped hops until that finality. Blocking effect: a reverted adoption leaves a proof that the
+chain tier alone can verify. Affected layers: local mirror.
 
 <a id="oq-spec-proofstore-9-7cnc80"></a>
 
@@ -1010,9 +1017,9 @@ snapshot adoption, fraud proofs.
 ## OQ-SPEC-PROOFSTORE-11-9X8JFG — Missing-evidence policy with pruned storage
 
 **Resolved (Ljuba, 2026-11-28, recommendation accepted):** absent data is never evidence, and each
-reader has its own rule. The conflict check treats as agreed history only a stored block on the
-hash-linked run that ends at the executed head, found by walking down from the head on the conflict
-path only; a block off that run gets no linked-conflict verdict, and no stored block is no
+reader has its own rule. The conflict check treats as agreed history only an executed block (since
+2026-12-01 those the stored proof holds; before, the hash-linked run of stored blocks that ends at the
+executed head); any other block gets no linked-conflict verdict, and no held block is no
 conflict. A dispute audit that cannot judge a proof because this peer lacks a milestone snapshot the
 omitted-data counter needs, or lacks the chain tier's replay base state, logs it and stores no
 counter from that proof; the state-free not-latest-state check and the peer's own dispute upload
@@ -1021,7 +1028,7 @@ unchanged. A re-root of the stored proof first re-roots its own hops; when that 
 at the new anchor is not held, the record is kept unchanged, and no extra history is retained for
 it. Rejected: (1) a reader fails on absent data, which turned missing local data into a failed
 audit or a throw a pruned peer could not recover from; (2) skipping every check, which would also
-drop the state-free checks. Consequences: a conflict inside a real gap of block history is not
+drop the state-free checks. Consequences: a conflict at a height whose block is not held is not
 detected; an auditor without the data defers to auditors that hold it. Recorded in
 [`REQ-BLOCK-PIPE-2-PCXNT6` (Complete pre-execution validation)](block-progression/block-processing.md#req-block-pipe-2-pcxnt6), [`REQ-SP-9-RNXP56`](disputes/state-proofs.md#req-sp-9-rnxp56) and
 [storage/proof-store.md](./storage/proof-store.md); tests [`REQ-BLOCK-PIPE-2-PCXNT6.T2.P14`](block-progression/block-processing.md#req-block-pipe-2-pcxnt6.t2.p14), [`REQ-BLOCK-PIPE-2-PCXNT6.T2.P15`](block-progression/block-processing.md#req-block-pipe-2-pcxnt6.t2.p15),

@@ -38,4 +38,4 @@ owned by `test/rpc/joinChannel/JoinChannelSignatureRequest.test.ts`.
 - `one dispute replays a pending join before self-removing that joiner`: REQ-DISPUTE-PIPE-7-76N72X.T1.P1
 - `omitting the newest pending join from a self-removal dispute is refused at upload`: REQ-DISPUTE-PIPE-7-76N72X.T1.P4
 - `refuses existing and pending participants' top-ups during a dispute and converges after reduction`: REQ-ENFADM-2-K6K9SP.T1.P7, UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P25
-- `returns false for a stale top-up guard without aborting participation`: UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P16
+- `a top-up guarded by a snapshot the chain never had: the chain refuses that guard, the top-up lands once with a fresh confirmation, and no peer is punished`: UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P16

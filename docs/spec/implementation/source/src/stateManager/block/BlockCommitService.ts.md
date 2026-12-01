@@ -29,3 +29,5 @@ Later cooperative inclusion
 - [x] `UNIT-TEST-BLOCK-COMMIT-SERVICE-1-V6TP9S.P8` — A pending auditor replays a tail whose resulting participant set seats it; replayed head is stored without its confirmation, but local status, active height and force-join fields stay unchanged
 - [x] `UNIT-TEST-BLOCK-COMMIT-SERVICE-1-V6TP9S.P9` — A pending auditor replays a tail that leaves its join unconsumed; latest full state becomes available while pending status, active height and force-join fields stay unchanged
 - [x] `UNIT-TEST-BLOCK-COMMIT-SERVICE-1-V6TP9S.P10` — a block on a fork where a synced proof showed the participant's own history to be the side chain is not signed; a peer without that stop signs it
+- [x] `UNIT-TEST-BLOCK-COMMIT-SERVICE-1-V6TP9S.P11` — the stored proof refuses an executed block: the commit throws, nothing is gossiped, the stored proof does not change and the runtime aborts
+- [x] `UNIT-TEST-BLOCK-COMMIT-SERVICE-1-V6TP9S.P12` — another block a dispute audit replayed at the next height: the writer's block is committed there and the peer stays in step

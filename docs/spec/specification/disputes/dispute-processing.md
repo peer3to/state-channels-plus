@@ -385,7 +385,7 @@ that predecessor's slot judges it instead.
 **<a id="req-dispute-pipe-13-r2qjzn"></a>`REQ-DISPUTE-PIPE-13-R2QJZN` — Time out only the next height.** A timeout
 claim is linked ([`REQ-DIS-10-SAHJBN`](disputes.md#req-dis-10-sahjbn)) only when its height is the
 latest proved height + 1. A timeout check MUST stand down unless its height is the next unfilled
-height of the node's latest local state, read atomically against block storage and state
+height of the node's latest local state, read atomically against the stored proof and state
 installation. A check armed before a synchronization installed a later state that skipped its
 height submits and stores nothing, even when the skipped height's predecessor is still stored. The
 node MUST repeat that height check atomically with storing the claim, so a block or a later state

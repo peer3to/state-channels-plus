@@ -15,7 +15,7 @@ strength, never observable semantics.
 
 - **Owned state.** All locally stored protocol data, organized as modules with disjoint key spaces:
   the block store, the pre-execution queue, message-block stores (one inbound, one outbound),
-  snapshot and state-machine-state stores, participant-set change points, dispute and fraud-proof
+  snapshot and state-machine-state stores, dispute and fraud-proof
   evidence, the stored proof of the active fork and proof evidence kept from audits and
   synchronization, block-calldata records, timeout candidates, and progress/intent markers.
 - **Public inputs.** Store, merge, and update operations from every producing system; every write
@@ -65,11 +65,10 @@ what is specific to that module: its key space, data model, merge/update rules, 
 | Document | Module(s) | Defines |
 | --- | --- | --- |
 | [durability.md](./durability.md) | shared | Durable data classes, commit-aligned durability, restart recovery without trust, obligation-bounded retention, integrity and versioning. |
-| [blocks.md](./blocks.md) | Block store | Dual keying (hash and fork/height), signature merge, tip tracking, deletion consistency, bounded traversal. |
+| [blocks.md](./blocks.md) | Block store | The blocks of dispute replays: dual keying (hash and fork/height), signature merge, deletion consistency. |
 | [queue.md](./queue.md) | Pre-execution queue | Queued-entry model, monotone signature/source attribution with structural caps, coordinate index, dequeue rules, fork clearing. |
 | [message-blocks.md](./message-blocks.md) | Inbound & outbound message-block stores | Hash-linked stream storage, tip pointers, backward range reads. |
 | [snapshots-and-states.md](./snapshots-and-states.md) | Snapshot store, state-machine-state store | Content-addressed snapshots and encoded states, genesis-by-fork index, the derived snapshot/state read paths. |
-| [participant-changes.md](./participant-changes.md) | Participant-set change points | Membership-change heights per fork and ordered range reads for milestone-hop construction. |
 | [proof-store.md](./proof-store.md) | Stored-proof store, proof-evidence store | The one stored proof of the active fork (anchor, hops, final point and its full state) and how it is advanced, seeded, re-rooted and reset; audit and sync proof evidence outside block history, bounded and dropped with its fork. Both are in memory; disk persistence comes with the storage medium change. |
 | [dispute-evidence.md](./dispute-evidence.md) | Dispute store, fraud-proof store, dispute-fraud-proof store | Dispute confirmations with signature merge, disputed-fork and own-dispute flags, content-addressed proofs and their indexes. |
 | [calldata-and-timeouts.md](./calldata-and-timeouts.md) | Block-calldata store, timeout store | Calldata records keyed by fork/height/author with exact-hash matching; newest timeout candidate per fork. |

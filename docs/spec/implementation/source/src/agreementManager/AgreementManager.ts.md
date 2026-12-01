@@ -58,7 +58,7 @@ The final points a conflict counter rests on: the stored proof's own points, and
 
 The proof evidence of a fork the chain anchor left lives until the node no longer executes that fork.
 
-- Setup: A pending auditor that holds a dispute's reduced head only as audit evidence gets an anchor event on its fork and then one on another fork while it still executes the first; four peers with pruning off adopt a snapshot, a dispute reduces the channel to the next fork while one honest peer's reduction attempts are held, the adoption reaches that peer, its reduction is released, and the chain adopts a snapshot of the next fork
+- Setup: A pending auditor that holds a dispute's reduced head only as audit evidence gets an anchor event on its fork and then one on another fork while it still executes the first; four peers adopt a snapshot, a dispute reduces the channel to the next fork while one honest peer's reduction attempts are held, the adoption reaches that peer, its reduction is released, and the chain adopts a snapshot of the next fork
 - Oracle: The left fork's reduce data and its proof evidence records at the held peer right after the anchor left the fork, and its record count after the next anchor event
 
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-7-GJPZDX.P1` — the anchor leaves the fork the auditor still executes: the reduced head held only as audit evidence still gives reduce data

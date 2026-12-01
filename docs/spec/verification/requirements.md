@@ -221,9 +221,6 @@ Specification cases tested: 3/3.
 [`REQ-BLKSTORE-2-VWXP2C` (Monotone signature merge)](../specification/storage/blocks.md#req-blkstore-2-vwxp2c)
 Specification cases tested: 1/3. Untested: T1.P2, T1.P3.
 
-[`REQ-BLKSTORE-3-S9V2KC` (Tip tracking and bounded traversal)](../specification/storage/blocks.md#req-blkstore-3-s9v2kc)
-Specification cases tested: 2/3. Untested: T1.P2.
-
 [`REQ-BLOCK-PIPE-1-SS24D1` (Unified work item)](../specification/block-progression/block-processing.md#req-block-pipe-1-ss24d1)
 Specification cases tested: 9/12. Untested: T1.P1, T1.P3, T1.P4.
 
@@ -756,7 +753,7 @@ Specification cases tested: 3/7. Untested: T1.P1, T1.P2, T1.P3, T1.P4.
 Specification cases tested: 17/18. Untested: T1.P6.
 
 [`REQ-PROOFSTORE-1-V5KEYP` (One stored proof, for the active fork)](../specification/storage/proof-store.md#req-proofstore-1-v5keyp)
-Specification cases tested: 3/3.
+Specification cases tested: 2/2.
 
 [`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](../specification/storage/proof-store.md#req-proofstore-2-dbn7sy)
 Specification cases tested: 18/18.
@@ -765,7 +762,7 @@ Specification cases tested: 18/18.
 Specification cases tested: 3/3.
 
 [`REQ-PROOFSTORE-4-XB8Z9W` (Re-rooting on a chain anchor advance)](../specification/storage/proof-store.md#req-proofstore-4-xb8z9w)
-Specification cases tested: 6/6.
+Specification cases tested: 5/5.
 
 [`REQ-PROOFSTORE-5-ZH56D4` (Reset on a fork change)](../specification/storage/proof-store.md#req-proofstore-5-zh56d4)
 Specification cases tested: 2/2.
@@ -777,13 +774,10 @@ Specification cases tested: 7/7.
 Specification cases tested: 11/11.
 
 [`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../specification/storage/proof-store.md#req-proofstore-8-r38ky5)
-Specification cases tested: 16/16.
+Specification cases tested: 24/24.
 
 [`REQ-PROOFSTORE-9-H50Z18` (The tail and the head)](../specification/storage/proof-store.md#req-proofstore-9-h50z18)
-Specification cases tested: 16/16.
-
-[`REQ-PSCSTORE-1-7BDTEV` (Complete ordered change points)](../specification/storage/participant-changes.md#req-pscstore-1-7bdtev)
-Specification cases tested: 7/7.
+Specification cases tested: 28/28.
 
 [`REQ-QSTORE-1-PS769J`](../specification/peer-communication/block-gossip.md#req-qstore-1-ps769j)
 Specification cases tested: 6/6.
@@ -939,7 +933,7 @@ Specification cases tested: 1/7. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1
 Specification cases tested: 1/3. Untested: T1.P2, T1.P3.
 
 [`REQ-SNAPSTORE-2-Q7E6TQ` (Derived reads fail explicitly)](../specification/storage/snapshots-and-states.md#req-snapstore-2-q7e6tq)
-Specification cases tested: 4/6. Untested: T1.P4, T1.P5.
+Specification cases tested: 5/6. Untested: T1.P5.
 
 [`REQ-SP-1-9YABY1` (A milestone normally proves its first block final, directly or through…)](../specification/disputes/state-proofs.md#req-sp-1-9yaby1)
 Specification cases tested: 18/25. Untested: T1.P1, T1.P2, T1.P4, T1.P5, T1.P6, T1.P7, T1.P8.
@@ -963,7 +957,7 @@ Specification cases tested: 34/48. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, 
 Specification cases tested: 32/32.
 
 [`REQ-SP-9-RNXP56` (Both synchronization and dispute audit try the peer's latest finalized state,…)](../specification/disputes/state-proofs.md#req-sp-9-rnxp56)
-Specification cases tested: 84/84.
+Specification cases tested: 87/87.
 
 [`REQ-SP-10-JMVHTB` (After successful synchronization, persist the verified start and retained…)](../specification/disputes/state-proofs.md#req-sp-10-jmvhtb)
 Specification cases tested: 56/56.

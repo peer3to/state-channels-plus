@@ -191,8 +191,9 @@ Ordered verification rejects invalid evidence. Thrown internal or chain-read fai
     whether or not it ever computed the state at the installed point: a node that moved past that
     point through another synchronization never moves back to it, so an install never lowers the
     executed height on the same fork. Otherwise the installed state and the served history become visible in
-    one step. Abort on any conflict with locally stored blocks, whether it is found before the install
-    or appears between preparing the install and making it visible; an abort found that late restores
+    one step. Abort on any conflict with a locally executed block, found before the install. A block that
+    only a dispute replay executed is no conflict. An abort found between preparing the install and
+    making it visible restores
     the prior state, and nothing of the payload is published. The stored proof that the verified
     proof yields is written in that same step
     ([`REQ-PROOFSTORE-3-FDNJYN` (Seeding from a verified synchronization)](../storage/proof-store.md#req-proofstore-3-fdnjyn),

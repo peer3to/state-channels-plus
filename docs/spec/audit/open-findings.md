@@ -475,8 +475,7 @@ evidence-store details 2026-11-27). Sync path narrowed (2026-11-27): a proof tha
 a start below the requester's own final point is not installed
 ([`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](../specification/peer-communication/synchronization.md#req-sync-5-m7w6jx)); it writes nothing to
 block history or the stored proof, and a side chain among them is kept only as sync evidence in
-the same store. A proof that installs still persists its verified support into block history; that
-part stays open, high. Details, the resolution and the remaining regressions below.
+the same store. A proof that installs seeds the stored proof alone, with no block outside it. Details, the resolution and the remaining regressions below.
 
 **Resolution (audit path, 2026-11-27).** Block history holds only executed or proven blocks.
 "Executed" includes the blocks an audit replays from a dispute's last-milestone tail: they are
@@ -493,8 +492,12 @@ when the chain anchor leaves that fork. Evidence:
 [evidence lookups](../verification/tests/test/storage/ProofEvidenceStorage.test.ts.md) and
 [sync replay base](../verification/tests/test/unit/SpectateServiceReplayBase.test.ts.md).
 
-**Residual (audit path).** A side dispute's replayed tail is executed history and stays in block
-history until its fork is pruned. An honest later tail block at that height by the same author
+**Update (2026-12-01).** A node's own executed blocks are in its stored proof only. The block store
+holds only the blocks that a dispute replay executed, until their fork is left; nothing there is
+agreed history or says what the next block is ([`REQ-PROOFSTORE-9-H50Z18` (The tail and the head)](../specification/storage/proof-store.md#req-proofstore-9-h50z18)).
+
+**Residual (audit path).** A side dispute's replayed tail stays in the block store until its fork is
+left. An honest later tail block at that height by the same author
 yields a correct double-sign proof. By another author, linked to this peer's stored previous block,
 the conflict check now raises no conflict while the side block is above the executed head (fixed
 2026-11-27, decided by Ljuba: [`REQ-BLOCK-PIPE-2-PCXNT6` (Complete pre-execution validation)](../specification/block-progression/block-processing.md#req-block-pipe-2-pcxnt6),
@@ -603,7 +606,7 @@ updated specification and mappings.
 
 **Current defect:** _Resolved (2026-11-28)._ The conflict check now treats as agreed history only a
 stored block on the hash-linked run that ends at the executed head, found by walking down from the
-head on the conflict path only (decided by Ljuba, 2026-11-28;
+head on the conflict path only (since 2026-12-01 the executed blocks of the stored proof; decided by Ljuba, 2026-11-28;
 [`REQ-BLOCK-PIPE-2-PCXNT6` (Complete pre-execution validation)](../specification/block-progression/block-processing.md#req-block-pipe-2-pcxnt6), tests
 [`REQ-BLOCK-PIPE-2-PCXNT6.T2.P14`](../specification/block-progression/block-processing.md#req-block-pipe-2-pcxnt6.t2.p14) gap and
 [`REQ-BLOCK-PIPE-2-PCXNT6.T2.P15`](../specification/block-progression/block-processing.md#req-block-pipe-2-pcxnt6.t2.p15) control). A side block a replay stored in a
@@ -628,6 +631,12 @@ mirrored, and the fork stays disputed until the dispute's resolution ends it. Th
 executed and the head does not move on that fork, by design. A dispute replay's refused store is
 harmless: replay chains by block object and snapshot hash, not by the stored coordinate.
 
+**Update (2026-12-01).** No height of the stored proof above its final point can be missing: an append
+takes the next height only, and a synchronization installs its tail without a gap. A replayed block at
+the next height does not stop the node's own block there. Both are tested
+([`REQ-PROOFSTORE-8-R38KY5.T1.P23`](../specification/storage/proof-store.md#req-proofstore-8-r38ky5.t1.p23),
+[`REQ-PROOFSTORE-9-H50Z18.T1.P20`](../specification/storage/proof-store.md#req-proofstore-9-h50z18.t1.p20)). Below the final point only the blocks of the hop runs are compared.
+
 **Status:** _Resolved (2026-11-28)._
 
 ## Stored proof re-root without the restart state
@@ -637,10 +646,11 @@ harmless: replay chains by block object and snapshot hash, not by the stored coo
 ### FIND-STORE-REROOT-1-CR2QVD — A re-root that cannot restart keeps an anchor below the chain's
 
 `StateProofModule.tryReRootStoredProof` first re-roots the record's own hops above the new chain
-anchor, in their minimal form and else as they are; that path needs no block history and no state at the anchor, and it passes for own hops
+anchor, in their minimal form and else as they are; that path needs no state at the anchor, and it passes for own hops
 (test [`REQ-PROOFSTORE-4-XB8Z9W.T1.P3`](../specification/storage/proof-store.md#req-proofstore-4-xb8z9w.t1.p3)). When those hops do not verify from the new
-anchor, the fallback restarts the record at the anchor and needs the state there. When that state
-is not held (for example after pruning), the record is kept unchanged with its older anchor
+anchor, the fallback restarts the record at the anchor and needs the state there, which only the
+final point and the points above it have. When that state
+is not held, the record is kept unchanged with its older anchor
 below the chain's ([`REQ-PROOFSTORE-4-XB8Z9W` (Re-rooting on a chain anchor advance)](../specification/storage/proof-store.md#req-proofstore-4-xb8z9w)). A synchronization to a final point
 equal to the record's does not replace it, so a node with no later final point can keep that
 older anchor. The kept record is unit-tested
@@ -677,16 +687,48 @@ a counter for them), not selected.
 
 ### FIND-STORE-PRUNE-1-C47MRR — A reopen refuses the gaps that pruning between hops leaves
 
-With `PRUNE_HISTORY` on, the node deletes the blocks a proven final hop skips
-([`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../specification/storage/proof-store.md#req-proofstore-8-r38ky5)), so the head fork's stored blocks have gaps between the
-anchor block and the final point. The persistence layer of PR #596 (not on this branch) checks the
+Pruning is always on (2026-12-01): after every write of the stored proof the node holds, of the
+executed history of its fork, only what that proof and its tail hold
+([`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../specification/storage/proof-store.md#req-proofstore-8-r38ky5)). Below the final point that is the anchor, the hops and their runs; the block
+store holds no executed block at all. The persistence layer of PR #596 (not on this branch) checks the
 head fork on reopen with `Storage.verifyHeadFork`, which throws "misses block" for any gap above
-the lowest stored block (its test "refuses a gap in the head fork's stored blocks"). Pruning plus
-persistence therefore fails closed on reopen. Both switches are off by default, so no default
-setup is affected. Reported from the review of #596; not traced in this tree.
+the lowest stored block (its test "refuses a gap in the head fork's stored blocks"). That check fails
+closed on every reopen now. The persistence work must handle the missing history: persist the stored
+proof, rebuild the points of the tail by replay from the final state, and drop the gap check. Reported
+from the review of #596; not traced in this tree.
 
 **Status:** Open (2026-11-28); for the persistence owner (Luke). Direction: the reopen check
 accepts the gaps below the stored proof's final point, since their absence is never evidence.
+
+## Pruned milestone snapshots of an omitted-data dispute
+
+<a id="find-prune-milestone-1-5e7x27"></a>
+
+### FIND-PRUNE-MILESTONE-1-5E7X27 — The omitted-data counter needs a snapshot only the disputer may hold
+
+A dispute that omits its auditing data is countered with the snapshot that the first block of each of
+its milestones commits. When such a milestone starts below an auditor's own final point, that snapshot
+is pruned at the auditor, so the final-point regression counter cannot be built there
+([`REQ-SP-9-RNXP56` (Both synchronization and dispute audit try the peer's latest finalized state,…)](../specification/disputes/state-proofs.md#req-sp-9-rnxp56)). Human decision (Ljuba, 2026-11-30), assumed in the specification, not approved
+by the design owner: (A) an omitting dispute also posts the first-block snapshot of every kept
+milestone, bound by hash, a later contract change; (B) the replay from the own final point may store
+the invalid-block counter when the chain accepts a challenge of that block, done. Until A, three tests
+of that counter are red.
+
+**Status:** Open (2026-12-01); A is planned.
+
+## Forks left without an anchor
+
+<a id="find-left-fork-1-5kn298"></a>
+
+### FIND-LEFT-FORK-1-5KN298 — A fork that never held the chain anchor is not released
+
+A left fork is released when the chain anchor leaves it and the node no longer executes it
+([`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../specification/storage/proof-store.md#req-proofstore-8-r38ky5)). A fork between two reductions that never held the chain anchor gets no such event, so
+its genesis, its replayed blocks and their points stay until the node stops. Its stored proof is gone
+with the next fork's. Memory only; no verdict reads them. Code-traced.
+
+**Status:** Open (2026-12-01); known limit.
 
 ## Atomic state updates across the VM and storage
 
@@ -1839,7 +1881,7 @@ then posts nothing (2026-11-28; before, that read threw on a pruned block below)
 presumes the predecessor exists, as
 [`REQ-SNAPSTORE-2-Q7E6TQ` (Derived reads fail explicitly)](../specification/storage/snapshots-and-states.md#req-snapstore-2-q7e6tq)
 allows for a read whose join links the pipeline maintains: the producer builds on its own stored
-head, which pruning keeps. Was: both reads were
+head, which the stored proof holds. Was: both reads were
 taken to throw an unclassified error on an absent predecessor
 ([Storage.ts.md](../implementation/source/src/storage/Storage.ts.md)).
 
@@ -1893,7 +1935,8 @@ wrapped generator when the caller stops early, satisfying
 `MessageBlockStorage` no longer has a generator read; `BlockStorage.getIterator` was the only
 generator behind the proxy. No consumer mutated a yielded block or compared it by identity with
 stored state (`AgreementManager.getLatestSignedBlockByParticipant` and test fixtures only read it),
-so no consumer needed repointing. Was: the proxy returned generator results unwrapped, so a caller
+so no consumer needed repointing. Since 2026-12-01 `getIterator` is gone with the block history; no store
+yields its results now, and the proxy keeps the behavior. Was: the proxy returned generator results unwrapped, so a caller
 that mutated a block yielded by `blocks.getIterator` changed what `blocks.getBlock` read back.
 
 **Proposed direction:** Covered by
@@ -3034,8 +3077,8 @@ pipeline proves every signer of both blocks at one coordinate except the node it
 ([`REQ-BLOCK-PIPE-2-PCXNT6` (Complete pre-execution validation)](../specification/block-progression/block-processing.md#req-block-pipe-2-pcxnt6)), and a sync proof kept out does the same against the node's own blocks
 ([`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](../specification/peer-communication/synchronization.md#req-sync-5-m7w6jx)): live and forward sync dispute at once, dispute replay's proofs ride
 with the auditor's own upload, only-reverse sync only keeps them. Residual: only the node's own
-stored blocks are compared, so a pruned or never-held height shows no double sign, and a
-non-participant only keeps the proofs.
+held blocks are compared: below its final point only those of the hop runs are held, so another height
+there shows no double sign, and a non-participant only keeps the proofs.
 
 **Evidence:**
 [FraudProofFacet.t.sol](../verification/tests/test/V1/StateChannelDiamondProxy/FraudProofFacet.t.sol.md)
@@ -3335,8 +3378,8 @@ with a forge case that joins an unopened channel ID.
 `onDisputeCommitted` and `persistDisputeWindow` wrote windows but never recorded the fork, so on
 `ChannelStorageCleared` the mirror kept every dispute window the chain deleted, against
 [`REQ-MIRROR-1-XCY9CB` (Constrained equivalence)](../specification/enforcement/local-mirror.md#req-mirror-1-xcy9cb).
-With pruning on, a fork the chain anchor left then stayed disputed in the mirror and was never
-deleted ([`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../specification/storage/proof-store.md#req-proofstore-8-r38ky5); a four-peer pool run, 2026-11-28).
+A fork the chain anchor left then stayed disputed in the mirror and, while the release waited for that, was never
+deleted (since 2026-12-01 the release does not wait; [`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../specification/storage/proof-store.md#req-proofstore-8-r38ky5); a four-peer pool run, 2026-11-28).
 
 **Fix (2026-11-29, commit `9d46648bf`):** both mirror writers list the fork in `disputedForks` when
 they first create its window, as the facet does. The forge cases

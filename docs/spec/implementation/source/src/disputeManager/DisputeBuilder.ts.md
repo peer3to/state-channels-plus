@@ -45,8 +45,8 @@ Dispute construction reuses a built dispute only while its inputs are unchanged 
 - [x] `UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P17` — a dispute above the deployed upload cap at every height from the latest down to this peer's own latest signed block: construction returns no dispute
 - [x] `UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P18` — the latest dispute above the cap while the one at this peer's latest signed height fits: construction returns that dispute and the chain accepts its proof
 - [x] `UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P19` — the final point's state held only in the stored proof (gone from state storage, the latest state above it held): construction builds the dispute, and its auditing data carries that state
-- [x] `UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P20` — a dispute above the deployed upload cap whose cut search reaches a height whose block this peer does not hold (every block below the latest dropped, so no signed block bounds the search): construction returns no dispute and does not throw
-- [x] `UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P21` — a dispute above the deployed upload cap whose cut search reaches a held height while every stored hop ends above it and a lower block its proof needs is not held: construction returns no dispute and does not throw
+- [x] `UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P20` — the final point passes the cut height while its proof is built: construction returns no dispute and does not throw
+- [x] `UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P21` — a dispute above the deployed upload cap whose cut height is held by its block alone (a hop-run block below the final point): construction returns no dispute and does not throw
 
 ## UNIT-TEST-DISPUTE-MANAGER-2-FB6G5R
 

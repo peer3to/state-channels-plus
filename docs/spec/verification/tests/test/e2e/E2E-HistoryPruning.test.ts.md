@@ -4,7 +4,7 @@ Test file: [test/e2e/E2E-HistoryPruning.test.ts](../../../../../../test/e2e/E2E-
 
 ## Overview
 
-Every case runs with `PRUNE_HISTORY` on for all peers through the session config. Two cases
+Two cases
 finalize blocks, post a snapshot and finalize more before they act: a new spectator then syncs from
 the pruned participants, or honest peers dispute an invalid transition and the dispute reduces to
 the next fork; the chain then adopts two snapshots of that fork, after which every honest peer holds
@@ -13,18 +13,23 @@ dispute; the joiner's real audit stores and sends the final-point regression kil
 case leaves the writer without one signature on its block, so the silenced peer's final point is
 later and its pruning removes the state at the writer's final point; the writer goes offline, the
 others author one more block, and the writer's own self-removal dispute omits its auditing data.
-The fall-behind case runs three peers, one pruning nothing as the reference for held hashes; after
+The fall-behind case runs three peers, with the hashes kept outside the peers as they executed them as the reference; after
 five final blocks a pruned participant that is not the next writer stops receiving blocks and
 calldata with writer-timeout checks off, the next writer authors one block, and the pruned peer then
 runs the real sync request toward it.
 Oracles are each peer's held blocks and stored proof, counters, recorded kills and uploads, chain
 dispute logs, slashes, the peers' local fork, and the sync outcome with the requester's rejections,
-blacklist, proof evidence count and held heights.
+blacklist, proof evidence count and held heights. One case sends every old block again from a
+peer, one delivers the signature a final block misses late, and one stops the next writer past a chain
+anchor and follows the timeout to the reduced fork.
 
 ## Tests
 
-- `past several final points and a chain anchor advance, every participant keeps only the anchor block below its final point, and a new spectator syncs from the pruned peers and follows the channel`: REQ-PROOFSTORE-8-R38KY5.T1.P7, REQ-STOR-4-MF6FT6.T1.P4
+- `past several final points and a chain anchor advance, every participant keeps no block below its final point, and a new spectator syncs from the pruned peers and follows the channel`: REQ-PROOFSTORE-8-R38KY5.T1.P7, REQ-STOR-4-MF6FT6.T1.P4
 - `past several final points and a chain anchor advance, honest peers dispute an invalid transition: no auditor stores a counter, the dispute reduces to the next fork and every honest peer follows it; once the chain adopts snapshots of that fork, every honest peer deletes the left fork's history and the channel goes on`: REQ-PROOFSTORE-8-R38KY5.T1.P8
-- `pruning on, the colluders' dispute that hops from the chain anchor above seated Charlie's final point without his JOIN is still killed by Charlie's DisputeFinalPointRegression, and exactly Alice and Bob are slashed`: REQ-PROOFSTORE-8-R38KY5.T1.P9, REQ-STOR-4-MF6FT6.T1.P5
-- `pruning on, an auditor whose state at the disputer's final point is pruned (its own final point and latest state are later) stores no counter for that proof, sends no kill, and its own dispute upload lands on chain`: REQ-PROOFSTORE-8-R38KY5.T1.P10
-- `pruning on, a participant that pruned the history its final hop skips falls behind and syncs from a peer whose proof hops over those heights → the served head is installed, nothing is a conflict, the responder is neither rejected nor blacklisted, no proof evidence is kept, and the pruned heights stay deleted`: REQ-PROOFSTORE-8-R38KY5.T1.P15
+- `the colluders' dispute that hops from the chain anchor above seated Charlie's final point without his JOIN is still killed by Charlie's DisputeFinalPointRegression, and exactly Alice and Bob are slashed`: REQ-PROOFSTORE-8-R38KY5.T1.P9, REQ-STOR-4-MF6FT6.T1.P5
+- `an auditor whose state at the disputer's final point is pruned (its own final point and latest state are later) stores no counter for that proof, sends no kill, and its own dispute upload lands on chain`: REQ-PROOFSTORE-8-R38KY5.T1.P10
+- `a participant that pruned the history its final hop skips falls behind and syncs from a peer whose proof hops over those heights → the served head is installed, nothing is a conflict, the responder is neither rejected nor blacklisted, no proof evidence is kept, and the pruned heights stay deleted`: REQ-PROOFSTORE-8-R38KY5.T1.P15
+- `a peer sends again every block below and at a pruned participant's final point → nothing is stored, no counter is kept, the sender stays connected and the channel goes on`: REQ-PROOFSTORE-8-R38KY5.T1.P24
+- `the signature missing on a participant's final block reaches it late → the stored proof does not take it and the sender stays connected`: REQ-PROOFSTORE-8-R38KY5.T1.P25
+- `the next writer of a channel pruned past a chain anchor stays silent → the others time it out with no counter stored, and the reduced fork leaves it out and goes on`: REQ-PROOFSTORE-8-R38KY5.T1.P26
