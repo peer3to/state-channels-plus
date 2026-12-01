@@ -1,13 +1,14 @@
 import { ContractFactory, NonceManager, Signer, ethers } from "ethers";
 
 import StateChannelManagerProxyArtifact from "../../artifacts/contracts/V1/StateChannelDiamondProxy/StateChannelManagerProxy.sol/StateChannelManagerProxy.json";
-import LocalDiamondArtifact from "../../artifacts/contracts/V1/StateChannelDiamondProxy/LocalDiamond.sol/LocalDiamond.json";
+import LocalDisputeExecutorArtifact from "../../artifacts/contracts/V1/StateChannelDiamondProxy/LocalDisputeExecutor.sol/LocalDisputeExecutor.json";
 
 import { StateChannelManagerInterface } from "@typechain-types/index";
 import { Artifact } from "hardhat/types";
+import { deployArtifactLocal, linkLibraries } from "./deployLocal";
 import { config } from "@/utils/config";
 import type { Address } from "@/types/types";
-import { routedFacetArtifacts } from "@/utils/routedFacets";
+import { routedFacetArtifacts, routedFacets } from "@/utils/routedFacets";
 import { connectStateChannelManager } from "@/utils/stateChannelManager";
 import {
     assertArtifactRuntimeSize,
@@ -126,33 +127,6 @@ async function deployedAddress(
         gasUsed: receipt.gasUsed
     });
     return address;
-}
-
-async function deployArtifactLocal(
-    artifact: Artifact,
-    signer: Signer,
-    options?: {
-        libs?: Record<string, string>;
-        args?: any[];
-    }
-): Promise<Address> {
-    const linkedArtifact = linkLibraries(artifact, options?.libs || {});
-    const factory = new ContractFactory(
-        artifact.abi,
-        linkedArtifact.bytecode,
-        signer
-    );
-    const response = await signer.sendTransaction(
-        await factory.getDeployTransaction(...(options?.args || []))
-    );
-    const receipt = await response.wait();
-    const address = receipt?.contractAddress;
-    if (!address) {
-        throw new Error(
-            `Local deployment failed: missing contractAddress in receipt for ${artifact.contractName}`
-        );
-    }
-    return address as Address;
 }
 
 /**
@@ -324,100 +298,78 @@ export async function deployFullStack(
     return { address, contract: connectStateChannelManager(address, signer) };
 }
 
-export async function deployLocalDiamond(
-    deployStateMachine: LocalStateMachineDeployer,
+/** The address of `facetName` among `facetAddresses`, which are in `routedFacets` order. */
+function localFacetAddress(
+    facetAddresses: string[],
+    facetName: (typeof routedFacets)[number]["facetName"]
+): string {
+    return facetAddresses[
+        routedFacets.findIndex((facet) => facet.facetName === facetName)
+    ];
+}
+
+/**
+ * Deploys the local executor over `facetAddresses`. `utilityFacetAddress` is
+ * the local UtilityFacet the SDK calls its pure checks on.
+ */
+async function deployLocalDisputeExecutorOverFacets(
+    stateMachineAddress: string,
+    facetAddresses: string[],
     signer: Signer,
-    timeConfigOverrides?: TimeConfig,
-    disputeExecutionGasLimit: number = DEFAULT_DISPUTE_EXECUTION_GAS_LIMIT,
-    maxChannelParticipants: number = DEFAULT_MAX_CHANNEL_PARTICIPANTS
-): Promise<DeploymentResult> {
-    const facetAddresses = await deployFacetsLocal(signer);
-
-    const stateMachineAddress = (await deployStateMachine(signer)).toString();
-
-    const timeConfig = getTimeConfig(timeConfigOverrides);
-
-    const diamondAddress = await deployArtifactLocal(
-        LocalDiamondArtifact,
+    disputeExecutionGasLimit: number
+): Promise<DeploymentResult & { utilityFacetAddress: Address }> {
+    const utilityFacetAddress = localFacetAddress(
+        facetAddresses,
+        "UtilityFacet"
+    ) as Address;
+    const executorAddress = await deployArtifactLocal(
+        LocalDisputeExecutorArtifact,
         signer,
         {
             args: [
                 stateMachineAddress,
-                ...facetAddresses,
-                timeConfig.p2pTime,
-                timeConfig.agreementTime,
-                timeConfig.chainFallbackTime,
-                timeConfig.evidenceTime,
-                disputeExecutionGasLimit,
-                maxChannelParticipants
+                localFacetAddress(facetAddresses, "DisputeVerificationFacet"),
+                localFacetAddress(facetAddresses, "StateProofFacet"),
+                utilityFacetAddress,
+                disputeExecutionGasLimit
             ]
         }
     );
 
-    return { address: diamondAddress, signer };
+    return { address: executorAddress, signer, utilityFacetAddress };
 }
 
-export async function deployLocalDiamondWithStateMachineAddress(
+export async function deployLocalDisputeExecutor(
+    deployStateMachine: LocalStateMachineDeployer,
+    signer: Signer,
+    disputeExecutionGasLimit: number = DEFAULT_DISPUTE_EXECUTION_GAS_LIMIT
+): Promise<DeploymentResult & { utilityFacetAddress: Address }> {
+    const facetAddresses = await deployFacetsLocal(signer);
+
+    const stateMachineAddress = (await deployStateMachine(signer)).toString();
+
+    return deployLocalDisputeExecutorOverFacets(
+        stateMachineAddress,
+        facetAddresses,
+        signer,
+        disputeExecutionGasLimit
+    );
+}
+
+export async function deployLocalDisputeExecutorWithStateMachineAddress(
     stateMachineAddress: Address,
     signer: Signer,
-    timeConfigOverrides?: TimeConfig,
-    disputeExecutionGasLimit: number = DEFAULT_DISPUTE_EXECUTION_GAS_LIMIT,
-    maxChannelParticipants: number = DEFAULT_MAX_CHANNEL_PARTICIPANTS
-): Promise<DeploymentResult> {
+    disputeExecutionGasLimit: number = DEFAULT_DISPUTE_EXECUTION_GAS_LIMIT
+): Promise<DeploymentResult & { utilityFacetAddress: Address }> {
     const facetAddresses = await deployFacetsLocal(signer);
-    const timeConfig = getTimeConfig(timeConfigOverrides);
 
-    const diamondAddress = await deployArtifactLocal(
-        LocalDiamondArtifact,
+    return deployLocalDisputeExecutorOverFacets(
+        stateMachineAddress.toString(),
+        facetAddresses,
         signer,
-        {
-            args: [
-                stateMachineAddress.toString(),
-                ...facetAddresses,
-                timeConfig.p2pTime,
-                timeConfig.agreementTime,
-                timeConfig.chainFallbackTime,
-                timeConfig.evidenceTime,
-                disputeExecutionGasLimit,
-                maxChannelParticipants
-            ]
-        }
+        disputeExecutionGasLimit
     );
-
-    return { address: diamondAddress, signer };
 }
 
-export function linkLibraries(
-    artifact: Artifact,
-    libs: Record<string, string>
-): Artifact {
-    let linkedBytecode = artifact.bytecode;
-
-    // Iterate over each source path in linkReferences
-    for (const sourcePath in artifact.linkReferences) {
-        const libraries = artifact.linkReferences[sourcePath];
-
-        // Iterate over each library name under the source path
-        for (const libName in libraries) {
-            const deployedAddress = libs[libName];
-            if (!deployedAddress) {
-                throw new Error(
-                    `Missing deployed address for library '${libName}'`
-                );
-            }
-
-            // Replace each occurrence using the exact byte positions
-            for (const { start, length } of libraries[libName]) {
-                const addressWithoutPrefix = deployedAddress
-                    .toLowerCase()
-                    .replace(/^0x/, "");
-                linkedBytecode =
-                    linkedBytecode.substring(0, 2 + start * 2) +
-                    addressWithoutPrefix +
-                    linkedBytecode.substring(2 + (start + length) * 2);
-            }
-        }
-    }
-
-    return { ...artifact, bytecode: linkedBytecode };
-}
+// kept on the package root; deployArtifactLocal stays off it
+export { linkLibraries } from "./deployLocal";

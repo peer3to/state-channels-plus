@@ -19,7 +19,7 @@ placement. The chain-read cases hold every `eth_call` of the host at a proxy in 
 and release the reads after the disposal began (for a worker, once the host's port closed): the
 disposal settles within five seconds of the release. The build cases load
 [HeldBuildHostRoot](../../../../../../test/fixtures/hostRoot/HeldBuildHostRoot.ts) by manifest; it holds the result of the
-local diamond deployment, the build's last executor call before the runtime is constructed. The
+local dispute executor deployment, the build's last executor call before the runtime is constructed. The
 disposal settles within five seconds while the build is held. A worker host lets the
 build through at its own cut, an inline host only after the disposal settled; the host then
 reports, when the setup request settles, that the runtime the build constructed is cut and

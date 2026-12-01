@@ -36,12 +36,11 @@ describe("E2E: dispute validation / disputeInputFields / timeout", function () {
         // Peer 2 submits a timeout dispute with the wrong blockHeight.
         await h.tamper.stubConstructDispute(2, async (dispute, sm) => {
             const svc = sm.p2pManager.localRpc.dispute;
-            const [hasBlock, latestBlock] =
-                await svc.getLatestBlockFromStateProof(
-                    dispute.input.stateProof
-                );
-            const expectedHeight = hasBlock
-                ? Number(latestBlock.transaction.header.transactionCnt) + 1
+            const latestBlock = svc.getLatestBlockFromStateProof(
+                dispute.input.stateProof
+            );
+            const expectedHeight = latestBlock
+                ? Number(latestBlock.height) + 1
                 : 0;
             dispute.input.timeout.blockHeight = expectedHeight + 1;
         });

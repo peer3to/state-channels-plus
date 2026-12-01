@@ -24,7 +24,7 @@ const facets = [
     "StateSnapshotFacet",
     "StateProofFacet",
     "UtilityFacet",
-    "LocalDiamond"
+    "LocalDisputeExecutor"
 ];
 const stateMachineContracts = ["AStateMachine"];
 

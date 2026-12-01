@@ -31,17 +31,6 @@ export default class ReductionComputationService {
         return this.computeFromOutput(forkId, reducedOutput);
     }
 
-    public async computeLocally(
-        forkId: ForkId,
-        disputes: DisputeStruct[]
-    ): Promise<ReductionComputation | undefined> {
-        const reducedOutput =
-            await this.stateManager.diamondStateMachine.localDiamondContract.reduce.staticCall(
-                disputes
-            );
-        return this.computeFromOutput(forkId, reducedOutput);
-    }
-
     public buildReduceAndFinalizeCalldata(
         disputes: DisputeStruct[],
         latestStateSnapshot: ReduceData["latestStateSnapshot"],
@@ -78,7 +67,7 @@ export default class ReductionComputationService {
             reducedEncodedStateMachineState,
             reducedOutboundMessageBlock
         ] =
-            await this.stateManager.diamondStateMachine.localDiamondContract.reduceOutputToSnapshotData.staticCall(
+            await this.stateManager.diamondStateMachine.localDisputeExecutor.reduceOutputToSnapshotData.staticCall(
                 forkId,
                 reducedOutput,
                 reduceData.latestStateSnapshot,

@@ -77,7 +77,7 @@ export class ContractExecutorService extends AInternalRpcService<ContractExecuto
             })
         ]);
         const evm = await createEvm(
-            // local-only: LocalDiamond never deploys on chain -> no EIP-170/3860 limit
+            // local-only: LocalDisputeExecutor never deploys on chain -> no EIP-170/3860 limit
             {
                 allowUnlimitedContractSize: true,
                 allowUnlimitedInitCodeSize: true,

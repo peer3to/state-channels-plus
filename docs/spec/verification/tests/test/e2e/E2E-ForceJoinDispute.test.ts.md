@@ -9,6 +9,7 @@ produced blocks, and the omission threshold triggers the force-join dispute. Red
 joiner's status from `PENDING_PARTICIPANT` to `PARTICIPATING`, and every peer reports the same
 three-player successor participant set. The test then advances one complete authoring cycle and
 checks that the joiner receives a scheduled turn and authors the accepted successor-fork block.
+The pruned-pin case gives the joiner a node that discards the state at every block its JOIN can land in, a short authorization, and blocks mined past that range; the joiner's pending-set read at the pin of its JOIN never answers, the synchronization at the later head block observes the join, and the force-join dispute ends in the reduced fork with the joiner seated.
 The late-leave case starts leave only after that force-join dispute is submitted. It proves no
 parallel dispute starts on the old fork and that leave resumes on the successor when the joiner
 remains present.
@@ -29,5 +30,6 @@ Spectator spawns in this suite go through the shared `addSpectatorAuthoring` hel
 ## Tests
 
 - `should force an omitted join into the reduced fork and schedule the joiner as an author`: REQ-DIS-1-XAJ1VA.T1.P3, REQ-MSG-11-VS3ZGC.T2.P2, REQ-MSG-11-VS3ZGC.T2.P3
+- `an omitted join whose pin the joiner's node no longer holds is still observed through the chain membership synchronization, and its force-join dispute ends in the reduced fork`: REQ-MIRROR-7-W4ADP7.T1.P33
 - `late leave waits for the submitted force-join dispute before retrying on its successor`: REQ-DISPUTE-PIPE-7-76N72X.T1.P3, UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P6
 - `a leave requested through the public leaveChannel before the joiner's own force-join dispute puts its self-removal into that dispute; once the reduction consumes the join and removes the joiner from the local state and the chain, the join ends: SYNCED, one onLeftChannel, no watchdog re-armed, and the runtime disposes itself`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P80

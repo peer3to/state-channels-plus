@@ -22,6 +22,124 @@ explicit black-box plan and permutation set; the newly added clock-boundary, sep
 and opened-non-participant permutations are planned but not yet covered by executable evidence;
 engineer disposition remains pending.
 
+## 2026-11-25 — Watched keys
+
+[`REQ-LC-12-VPAAP0` (Keys a read had proven are kept current on the subscription of the contract…)](../specification/runtime/light-client.md#req-lc-12-vpaap0) is new, on the engineer's decisions of 2026-11-24 and 2026-11-25 (W-1 to W-4, D-W3-1 to
+D-W3-3): the chain access follows its state channel manager for itself from the participant's start,
+the proof a read needs from the endpoint is a watch on that contract's subscription where the endpoint
+lists it and the subscription has had its first message, and every new subscription of the contract is
+asked to watch the kept keys again. [`REQ-LC-5-MM0BM9` (A followed channel is subscribed on every connection)](../specification/runtime/light-client.md#req-lc-5-mm0bm9) keeps a
+contract followed for itself subscribed without channels, [`REQ-LC-8-BBYC51` (A participant follows the channel it has selected)](../specification/runtime/light-client.md#req-lc-8-bbyc51)
+adds the follow at start, [`REQ-LC-9-KWXV43` (A read takes from the pushed partitions what they prove at its block)](../specification/runtime/light-client.md#req-lc-9-kwxv43) names the watch
+as its request, and [`REQ-STPROOF-5-HRDXEG` (A read from a node yields only what its proof decides, at one block)](../specification/runtime/storage-proofs.md#req-stproof-5-hrdxeg) checks a
+watch's proof as a read proof. The watch goes beyond the card:
+[`OQ-SPEC-LC-2-XQ3PR7` (Where the light client departs from card 399)](../specification/open-questions.md#oq-spec-lc-2-xq3pr7) item 9. No requirement was deleted.
+
+## 2026-11-22 — Departures from the light client card
+
+[`OQ-SPEC-LC-2-XQ3PR7` (Where the light client departs from card 399)](../specification/open-questions.md#oq-spec-lc-2-xq3pr7) lists where the light client departs from the card it was built to: six departures
+the engineer decided, which the card's owner has not accepted, and two that stay open until the
+benchmark and channel-flow runs. Item 6, strategy 3 without a second node, was decided later the same
+day: the dev node takes no peers, and the per-path runs measure the remote simulation apart. It also records that the earlier slot-collection departures no longer
+apply. [`OQ-SPEC-LC-1-VKHDPN` (Light client choices the engineer has not confirmed)](../specification/open-questions.md#oq-spec-lc-1-vkhdpn) gains one choice: the node proves every subscribed key at each
+block and keeps no branch between blocks. No requirement changed.
+
+## 2026-11-18 — Contract storage proven against a state root
+
+New subject [storage-proofs.md](../specification/runtime/storage-proofs.md), the first part of the light
+client card (Trello 399, Luka). [`REQ-STPROOF-1-J20P5Y` (A slot value is accepted only when the proof decides it)](../specification/runtime/storage-proofs.md#req-stproof-1-j20p5y) states the rule every verifier keeps: a slot value
+is accepted only when the proof decides it, a slot the root commits to hold nothing reads as zero, and an
+undecided slot never reads as empty. [`REQ-STPROOF-2-ABCQR7` (One verifier per proof representation)](../specification/runtime/storage-proofs.md#req-stproof-2-abcqr7) puts verifiers behind one interface (Luka,
+2026-11-18: "each node has a different proof representation", one implementation per representation)
+and names the first one, the Substrate read proof of a Frontier chain. The document covers the check
+alone. Where the state root comes from, how a participant learns that a slot changed, and what it does
+after a failed check are named as separate subjects and are not specified yet. Residual risk recorded in
+the document: a root taken from the same endpoint as the proof catches that endpoint's faults and
+omissions, not a consistent lie.
+
+[`REQ-STPROOF-3-NVJGR0` (A pushed partition is accepted only as its proof decides it under its own header)](../specification/runtime/storage-proofs.md#req-stproof-3-nvjgr0) was added the same day for a block an endpoint pushes: the writes are accepted
+only under the state root of the header pushed with them, the block is identified by the header hash and
+by the Ethereum block hash the chain wrote into the header, and a rejected block yields no write. The
+shape of the pushed block (header, written slots, proof, matching logs) follows the engineer's decisions of
+2026-11-18 and 2026-11-19; Luka reviews it in the pull requests. Which blocks an endpoint must push, and how
+a participant notices a write an endpoint left out, are specified with the subscription.
+
+Added on 2026-11-19 on the engineer's decisions of that day: pushed logs are hints whose content is not
+proven and that never change what a participant holds; only the header hash binds a pushed block to a
+block the participant trusts; a pushed block of the wrong shape is rejected. They are stated as
+assumptions of [storage-proofs.md](../specification/runtime/storage-proofs.md). Which blocks an endpoint
+pushes, and which writes, is decided too and specified with the subscription.
+
+[`REQ-STPROOF-4-XK5S64` (An account's nonce, balance and code are accepted only when the proof decides…)](../specification/runtime/storage-proofs.md#req-stproof-4-xk5s64) and [`REQ-STPROOF-5-HRDXEG` (A read from a node yields only what its proof decides, at one block)](../specification/runtime/storage-proofs.md#req-stproof-5-hrdxeg) were added on 2026-11-19 for the read a participant makes itself.
+[`REQ-STPROOF-4-XK5S64` (An account's nonce, balance and code are accepted only when the proof decides…)](../specification/runtime/storage-proofs.md#req-stproof-4-xk5s64) extends the rule of [`REQ-STPROOF-1-J20P5Y` (A slot value is accepted only when the proof decides it)](../specification/runtime/storage-proofs.md#req-stproof-1-j20p5y) to an account's nonce, balance and code, which a
+local EVM needs next to storage and which a pushed block does not carry (user decision of 2026-11-19: prove
+them through the same read, no unverified answers). The Frontier balance is not a stored value: it is the free
+balance less what the chain keeps back, with the existential deposit supplied by the caller because it is a
+runtime constant the state does not hold; the document records that a wrong deposit gives a wrong balance
+only. [`REQ-STPROOF-5-HRDXEG` (A read from a node yields only what its proof decides, at one block)](../specification/runtime/storage-proofs.md#req-stproof-5-hrdxeg) states the read: the node's best block, one proof for everything asked at that block's
+hash, and only proven values returned. The best block is taken on the node's word, like a pushed header;
+binding a block to the chain stays future work. On 2026-11-20 the user decided how a node's own error
+fails a read, and [`REQ-STPROOF-5-HRDXEG` (A read from a node yields only what its proof decides, at one block)](../specification/runtime/storage-proofs.md#req-stproof-5-hrdxeg) was amended: a JSON-RPC error from the node fails the read with that error, not with
+the failure of a proof, because a node that could not answer has not been shown to lie; a read at a block
+obtained earlier holds only while the node still keeps that block's state. Not specified yet: when a
+participant reads, what it keeps, and which node it turns to after a failed read.
+
+New subject [light-client.md](../specification/runtime/light-client.md), added on 2026-11-19: chain reads at
+the latest block answered from proven state. [`REQ-LC-1-JT5PKT` (Reads at the latest block, or at the number of the block they would read, are…)](../specification/runtime/light-client.md#req-lc-1-jt5pkt) states the answer a caller gets, equal to the
+endpoint's own for the block, with a call run in a local EVM. [`REQ-LC-2-PMY1VG` (What cannot be answered from proven state goes to the endpoint)](../specification/runtime/light-client.md#req-lc-2-pmy1vg) lists what stays with the
+endpoint by design. [`REQ-LC-3-W7RRHM` (A failed read falls back to the endpoint and is made known)](../specification/runtime/light-client.md#req-lc-3-w7rrhm) and [`REQ-LC-4-E29Y46` (The light client is on when the endpoint serves it)](../specification/runtime/light-client.md#req-lc-4-e29y46) follow Luka's rule of 2026-11-18: the light client is an optional
+black box, the SDK keeps working over plain RPC when the endpoint lacks the light client endpoints or the
+light client fails, and a failure must be known. The document turns "known" into an error log per failed
+read and a counter. Choices of the implementing agent that the engineer has not confirmed: the light client
+is switched on by a configuration key and then checked against the endpoint's method list, instead of
+being on wherever an endpoint lists the methods; proven state is kept for one block only until pushed
+blocks are used; calls with a gas limit, fee fields, an earlier block's hash or a chain precompile go to
+the endpoint. [`REQ-STPROOF-6-CASBQP` (The block values a call reads are accepted only as the block commits to them)](../specification/runtime/storage-proofs.md#req-stproof-6-casbqp) in [storage-proofs.md](../specification/runtime/storage-proofs.md) adds the block
+values a call reads, taken from the Ethereum block header in the chain's state. The base fee is not in that
+header and is a supplied constant, like the existential deposit.
+
+Reworked on 2026-11-20 to the card's design (Trello 399) and Luka's chat of that day, after the
+engineer's decisions on the review of #603: the light client is on when the endpoint lists the light
+client endpoints, with no configuration key; reads of a followed channel come from the partition the
+endpoint pushes at every block, every state key the channel's transactions touched, reads included, and
+what the partition does not hold is proven at the same block. [`REQ-LC-4-E29Y46` (The light client is on when the endpoint serves it)](../specification/runtime/light-client.md#req-lc-4-e29y46), [`REQ-LC-5-MM0BM9` (A followed channel is subscribed on every connection)](../specification/runtime/light-client.md#req-lc-5-mm0bm9) and
+[`REQ-LC-7-W8WDN3` (A refused or ended subscription syncs again and is made known)](../specification/runtime/light-client.md#req-lc-7-w8wdn3) were rewritten, the re-proof interval's requirement was deleted, and
+[`REQ-LC-9-KWXV43` (A read takes from the pushed partitions what they prove at its block)](../specification/runtime/light-client.md#req-lc-9-kwxv43) (reads take what the partitions prove) and [`REQ-LC-10-YCP80W` (The stages of each accepted pushed block are kept)](../specification/runtime/light-client.md#req-lc-10-ycp80w) (the stages of each
+pushed block) were added. [`REQ-STPROOF-3-NVJGR0` (A pushed partition is accepted only as its proof decides it under its own header)](../specification/runtime/storage-proofs.md#req-stproof-3-nvjgr0) now checks a pushed partition: the held keys under the
+header's state root with the held and new trie nodes, and the Ethereum header against the hash in the
+header's digest; its permutations of the earlier pushed block were deleted and the header permutations
+stay. The decisions of 2026-11-20 are in the requirements. The agent's own choices the engineer has not
+confirmed are [`OQ-SPEC-LC-1-VKHDPN` (Light client choices the engineer has not confirmed)](../specification/open-questions.md#oq-spec-lc-1-vkhdpn).
+
+## 2026-11-21 — Compared reads and proven chain reads (S4)
+
+Two requirements, on the engineer's decisions of 2026-11-21. [`REQ-LC-11-MTCBF9` (With the reads compared, each answer is checked against the endpoint's at its…)](../specification/runtime/light-client.md#req-lc-11-mtcbf9) adds a compare mode for tests: each
+answer the light client gives is asked of the endpoint at the same block and the two are compared.
+The requirement of that day (retired 2026-11-27, see the revision below) said that while the chain access answers contract reads from proven state, the chain answers
+local-first predicates alone, the mirror's state-proof tier is skipped and reads of replicated chain
+state go to the chain. The decisions: replace only the reads of replicated state; the mirror keeps
+replicating; one owner decides whether reads are proven, at each read, and an endpoint that has not
+said whether it serves the light client counts as not proven; the replicated reads that go to the
+chain are the dispute window's creation time, the block calldata commitment, the slashed participants
+for a dispute, the anchor a built proof starts from, the snapshot a spectator's sync starts from, and
+whether the chain's pending set lists the signer. Two exceptions, decided the same day: a join
+countersigner's threshold-membership check keeps the local-view-first rule of
+[`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v)
+(liveness while chain reads are held, and the bound on what a peer's probe costs), and the per-block
+ingest gate "is this fork disputed" keeps reading the node's own dispute record or the mirror (it runs
+for every block inside the state mutex, and a chain read there could wait a block time or fail and
+lose the block). Revised 2026-11-22: the engineer removed both exceptions, so while proven the
+threshold-membership check and the ingest gate (after the node's own dispute record) read the chain
+alone, at the availability cost the local-mirror specification states. [`REQ-SP-8-9ZCCEJ` (Construct proofs from the chain's anchor, read on the chain, never from the…)](../specification/disputes/state-proofs.md#req-sp-8-9zccej) and
+[`REQ-SP-9-RNXP56` (Both synchronization and dispute audit try the peer's latest finalized state,…)](../specification/disputes/state-proofs.md#req-sp-9-rnxp56) now state the chain
+anchor and the skipped mirror tier for proven reads. After the second review of the same day,
+[`REQ-LC-1-JT5PKT` (Reads at the latest block, or at the number of the block they would read, are…)](../specification/runtime/light-client.md#req-lc-1-jt5pkt) raises the serving endpoint's block floor from the logs it delivers
+and its log-search and block answers, and excepts a pending block, which is not mined.
+
+Revised 2026-11-27, on the engineer's decision to replace the event-built mirror with chain reads: the proven-reads requirement, and the local-first requirement it modified, are retired. [`REQ-MIRROR-6-0WSB4V` (Replicated channel state is read from the chain, proven when the light client…)](../specification/enforcement/local-mirror.md#req-mirror-6-0wsb4v) now says that the reads of replicated channel state (the dispute window's creation time, the block calldata commitment, the slashed participants, the proof anchor, the spectator snapshot, the pending and threshold sets, the disputed flag and the dispute-audit predicates) are made on the chain whether or not the light client serves, proven when it does. The state-proof tiers lose the mirror tier whether reads are proven or not ([`REQ-SP-9-RNXP56` (Both synchronization and dispute audit try the peer's latest finalized state,…)](../specification/disputes/state-proofs.md#req-sp-9-rnxp56)), and a join countersigner reads its threshold membership on the chain ([`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v)). The local-evaluation rules that stay, the loud failure and the bounded gas, remain in [`REQ-MIRROR-4-H9C4YS` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-h9c4ys). Reads that stay on the mirror (the event-order checks, slash recovery, the leave probe, the local pending lookup, the window commitments and timestamp check of the event hooks, and local reduction) wait for later steps; their specification is unchanged.
+
+Revised 2026-11-27, step 3: the reads left on the mirror in that note now go to the chain. [`REQ-MIRROR-6-0WSB4V` (Replicated channel state is read from the chain, proven when the light client…)](../specification/enforcement/local-mirror.md#req-mirror-6-0wsb4v) adds the walk of a proof from a given start, reduction, the window commitments, the objective timestamp check and the leave probe; [`REQ-TIME-4-83V27Z` (Timeouts/fraud proofs/slashing use only objectively validated timestamps)](../specification/protocol-model/time.md#req-time-4-83v27z) states that the calldata recovery runs before the chain is asked; [`REQ-GOSSIP-4-J5Z4DF` (Eligible transport contribution)](../specification/peer-communication/block-gossip.md#req-gossip-4-j5z4df) (snapshot publication compares with the chain at its head, closing snapshots excepted), [`REQ-DISPUTE-PIPE-9-TDWQPV` (Existing-window state contributions)](../specification/disputes/dispute-processing.md#req-dispute-pipe-9-tdwqpv) (slash recovery against the handled slashes) and [`INV-MEMBERSHIP-PENDING-1-2H1T75` (Submitted joins are locally pending before acknowledgement)](../specification/peer-communication/join-authorization.md#inv-membership-pending-1-2h1t75) (the pending set pinned at the last handled pending-set event) state the three behaviour changes the engineer approved. Only the mirror writes and the spectator's local reduce-and-finalize remain.
+
 ## 2026-10-26 — Application chain access, local join-signature answers, closed-transport frames
 
 Luka decided these in the shared poker client manager plan (poker-contracts
@@ -143,13 +261,13 @@ covers the same drop before any dispute. Both are now owner cases of the join se
 
 Luka accepted consolidation into `MembershipService`, preserving three distinct read policies:
 local-only pending-join observation starts force-join counters at local observation; local-first pending
-membership with chain confirmation on absence protects departure; direct-chain seated-plus-pending
+membership with chain confirmation on absence protects departure (revised 2026-11-27: it now reads the chain's pending set only); direct-chain seated-plus-pending
 membership prevents premature join expiry or dropping. These are not identical duplicate operations,
 and the review establishes no correctness bug. Ownership is specified under
 [`REQ-SDK-ARCH-1-7H14H6` (Explicit ownership)](../specification/runtime/sdk.md#req-sdk-arch-1-7h14h6).
 No new cache, outage fallback, or API shape is authorized by this decision.
 
-The consolidation is implemented: `MembershipService` owns the three reads as `isSignerPendingInMirror` (local-only), `isSignerPendingOnChain` (local-first, chain confirms absence) and `isSignerOnChain` (chain seated plus pending), and `ChannelJoinService` and `EventHandler` call them. [`FIND-MEMBERSHIP-READ-OWNER-1-8826AS`](open-findings.md#find-membership-read-owner-1-8826as) is resolved for implementation. The callers' existing cases passed in the recorded full SDK gate. The caller-boundary cases `.P70`–`.P77` had no assigned evidence there; their mappings to existing tests and new cases for the rest are being added in this pass. No engineer fingerprint approval is recorded.
+The consolidation is implemented: `MembershipService` owns the three reads as `isSignerPendingAtLastPendingSetChange` (the chain's pending set pinned at the last handled pending-set event; it was the mirror-only `isSignerPendingInMirror` until 2026-11-27), `isSignerPendingOnChain` (reads the chain's pending set only; a failed read rejects the caller) and `isSignerOnChain` (chain seated plus pending), and `ChannelJoinService` and `EventHandler` call them. [`FIND-MEMBERSHIP-READ-OWNER-1-8826AS`](open-findings.md#find-membership-read-owner-1-8826as) is resolved for implementation. The callers' existing cases passed in the recorded full SDK gate. The caller-boundary cases `.P70`–`.P77` had no assigned evidence there; their mappings to existing tests and new cases for the rest are being added in this pass. No engineer fingerprint approval is recorded.
 
 ## 2026-10-11 — FY2 optional calldata disposition
 
@@ -162,7 +280,7 @@ specification and the builder report. The future optimization is
 The generic generated unresolved-question count includes future questions too; that count does not
 reclassify this explicitly non-blocking optimization as a required change.
 
-Reviewer correction, separate from Luka's cost-priority decision: `LocalDiamond.hasDisputeReason` is pure
+Reviewer correction, separate from Luka's cost-priority decision: `UtilityFacet.hasDisputeReason` (formerly `LocalDiamond.hasDisputeReason`) is pure
 and delegates to `_hasDisputeReason`. The helper checks timeout, eligible slashes, self-removal, forced
 inbound and the flag, not a live window. The builder starts with a false flag and sets
 `requireExistingDisputeWindow` from absence of an independent reason. Merely opening a window changes
@@ -286,9 +404,9 @@ Engineer decision (Luka): applying an inbound message block to the local mirror 
 source, the mirror's inbound head only moves forward, the membership refresh applies the whole pending run at
 the chain position of its pinned read, and the refresh's apply step makes no chain read its pinned read already
 answers ("query the RPC node the fewest times possible").
-[`REQ-MIRROR-2-E9F3TM` (Unconditional replication)](../specification/enforcement/local-mirror.md#req-mirror-2-e9f3tm) and
+The mirror's replication requirement (retired 2026-11-27, see below) and
 [`REQ-GOSSIP-4-J5Z4DF` (Eligible transport contribution)](../specification/peer-communication/block-gossip.md#req-gossip-4-j5z4df) state it, with
-new permutations [`REQ-MIRROR-2-E9F3TM.T1.P4`](../specification/enforcement/local-mirror.md#req-mirror-2-e9f3tm.t1.p4)–`.P6` and [`REQ-GOSSIP-4-J5Z4DF.T1.P41`](../specification/peer-communication/block-gossip.md#req-gossip-4-j5z4df.t1.p41)–`.P44`; each has a test that
+new permutations (the replication ones and GOSSIP-4 P41 and P42 retired 2026-11-27) and [`REQ-GOSSIP-4-J5Z4DF.T1.P43`](../specification/peer-communication/block-gossip.md#req-gossip-4-j5z4df.t1.p43)–`.P44`; each has a test that
 fails on the old code. The local diamond's inbound family no longer has an event-coordinate gate (a recovered
 older log must still be stored); the chain contract's duplicate revert is unchanged. A pending joiner's refresh now makes one multicall and no separate pending-set read: the pending check reads the local diamond, which the refresh filled with its pinned inbound run before it applies the snapshot; the same local-first check spares the chain read on a live snapshot log when the local diamond lists the signer. Residuals: when the local diamond's pending set does not list the signer, the apply step still reads the chain, because a JOIN that landed after the local diamond's inbound head may already be observed; a snapshot the mirror drops as older no longer reaches membership (the
 handler compares the mirrored snapshot after applying, a local read, no chain call); Luka decided the spectate
@@ -296,6 +414,7 @@ path's apply of a current on-chain read at the trusted coordinate stays, because
 state when it is made; a late or recovered log for
 a block the chain already pruned is stored again below the snapshot head; and an equal-height block with another
 hash does not move the mirror head, where the TypeScript store accepts it. Engineer review remains pending.
+Revised 2026-11-27, on the engineer's decision to remove the mirror ([`REQ-MIRROR-6-0WSB4V` (Replicated channel state is read from the chain, proven when the light client…)](../specification/enforcement/local-mirror.md#req-mirror-6-0wsb4v)): the replication and cache requirements and the mirror-only permutations are retired.
 
 ## 2026-10-10 — Countersigners do not check the join pins; membership refresh applies each inbound block once
 

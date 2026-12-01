@@ -63,6 +63,7 @@ The SDK abstracts away most of the complexities of the system and is designed to
 - The `requestJoinSignature` peer RPC no longer carries the joiner's snapshot and fork pins, and countersigners no longer check them. Mixed SDK versions cannot sign joins: an old countersigner refuses a new collector's request.
 - `ContractExecutorInitialization` no longer has a `config` field. A worker root gets its creator's config from the worker bootstrap; a consumer that builds executor roots directly must drop the field.
 - `LocalDiamond.onInboundMessagesProcessed` now takes `(channelId, messageBlock)` only. Rebuild any bundled local-diamond ABI.
+- `LocalDiamond`, `connectLocalDiamond` and `LocalDiamondContract` are removed. The local dispute computations and verifications run on `LocalDisputeExecutor`, and the pure checks on the local `UtilityFacet`. The `LocalDiamondSigner` export is renamed to `LocalContractExecutorSigner`. Rebuild any bundled local ABI.
 - `P2pInstance.leaveChannel()` now returns `void`: it only starts the departure. Returning does not mean the runtime has left. Subscribe to the `onLeftChannel` hook to learn when the membership has ended. After that hook fires, the instance disposes itself; a separate `dispose()` call is not needed. The internal signer's `leaveChannel()` still returns a promise, but that promise only confirms that the leave request was accepted, not that the departure is settled.
 - `getOwnJoinState` is removed from the instance and the signer. To follow your own join, read the status changes (`onStatusChanged`) and `onLeftChannel`. `onLeftChannel` fires once for every membership or pending join that ends, including a join that is refused or expires.
 
@@ -95,6 +96,10 @@ yarn && yarn build
 ```
 
 `PROVIDER_URLS` lists several RPC endpoints of the same chain in priority order, for example `["wss://primary.example", "wss://backup.example"]`. Requests go to the first connected endpoint and fail over to the next; events are observed on every endpoint. When the list is empty, `PROVIDER_URL` is the only endpoint. Every listed endpoint is trusted. `LOG_QUERY_MAX_BLOCKS` is the most blocks one `eth_getLogs` read may span; set it at or below the smallest range limit of your endpoints (default 1000).
+
+When the RPC endpoint serves the light client endpoints, which a peer3 node does with `--light-client`, the SDK answers chain reads at the latest block (`eth_call`, storage, code, balance and transaction count) from state the endpoint proves, instead of trusting the endpoint's answer. A contract call then runs in a local EVM over the proven state. The endpoint's block header is still taken on its word: the light client catches answers that do not match that header, not an endpoint that makes up a consistent header and the state under it. With an endpoint that does not serve the light client endpoints, the reads go to it as before. When a proof fails, the read goes to the endpoint and an error is logged.
+
+For the channel the runtime has selected, the endpoint pushes the channel's partition with its proof at every block: every state key the transactions that logged the channel's id touched, reads included. The SDK reads that state without a request and has the endpoint prove only what the partition does not hold. `LightClientRpcProvider` (exported from the package) counts how reads were answered in `lightClientCounters`, the pushed blocks it accepted and refused and the subscriptions it opened again in `pushedStateCounters`, and keeps the stages of the last pushed blocks in `pushedBlockTimings`; a runtime logs its counts once when it is disposed.
 
 ## Run Tests
 Install local dependencies
@@ -380,6 +385,34 @@ the fields are `durationMs`, `cores` and `rssGb`, plus an optional string
 before anything is built, in either schedule. The defaults are placeholders in
 `scripts/e2e-parallel/shared/constants.js`, to be tuned from
 `run-metrics.json`. Workers on protocol 13/14 keep the old admission.
+
+### Light client tests
+
+A light client test needs an RPC node that serves the light client endpoints,
+which the Hardhat node does not. Such a test file carries
+`// @distributed-requires: lightClient` in its leading comments and is
+discovered only with `--lc-tests`; the legacy `yarn test` leaves
+`test/lightClient` out.
+
+```shell
+PEER3_NODE_BIN=/path/to/zero-fee-node yarn test:parallel --lc-tests --no-forge --mocha-test-pattern "lightClient/*.ts"
+```
+
+The node binary is the one `PEER3_NODE_BIN` names, else `zero-fee-node` on
+`PATH`, the same rule as `--parachain` (`zero-fee-node` of `peer3-parachain`,
+built with the light client endpoints). Each test starts a dev node of its own
+from it with `--light-client` (`startPeer3Node` in `test/utils/nodeInfra.js`,
+which also starts the `--parachain` slot nodes), so the tests share no chain
+state. When no node binary can be found, or against a node that does not list
+the endpoints, a test fails at once with `RPC node doesn't support LC endpoints`.
+
+These tests run on the local runner only. No distributed worker protocol
+advertises `lightClient`, because the runner image's pinned node
+(`PEER3_NODE_IMAGE` in
+`scripts/e2e-parallel/distributed/runner-image.Dockerfile`) has no light client,
+so a distributed run skips them with a warning that lists them. The remaining
+step is to pin a node with the light client in that image, advertise
+`lightClient` again from the worker protocol, and pass `--lc-tests` in CI.
 
 ### Distributed parallel tests
 
@@ -748,15 +781,18 @@ See the [persistent PR review service guide](docs/pr-review-bot.md) for setup, a
 
 ### Optional test groups
 
-Normal parallel runs omit `e2eParallel*.test.*` runner self-tests and browser
-checks (both browser gates and Mocha files marked `@distributed-requires: browser`).
+Normal parallel runs omit `e2eParallel*.test.*` runner self-tests, browser
+checks (both browser gates and Mocha files marked `@distributed-requires: browser`)
+and light client tests (Mocha files marked `@distributed-requires: lightClient`, local runner only).
 Enable them explicitly, including when using `--grep`:
 
 ```shell
 yarn test:parallel:distributed --test-parallel-script
 yarn test:parallel:distributed --test-browser
 yarn test:parallel:distributed --test-parallel-script --test-browser
+PEER3_NODE_BIN=/path/to/zero-fee-node yarn test:parallel --lc-tests --no-forge --mocha-test-pattern "lightClient/*.ts"
 ```
 
-CI passes both flags, and `--parachain`, for the full test gate. `--browser-only` still selects only
+CI passes the first two flags, and `--parachain`, for the full test gate; see
+[Light client tests](#light-client-tests) for `--lc-tests`. `--browser-only` still selects only
 browser gates. `--e2e-only` retains its existing tier restrictions.

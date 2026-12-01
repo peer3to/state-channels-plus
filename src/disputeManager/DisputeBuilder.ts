@@ -18,7 +18,6 @@ import {
     tryDecodeCustomError
 } from "@/utils";
 import { errorMessage } from "@/utils/errorMessage";
-import { preferLocal } from "@/utils/localDiamond";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import { StateChannelManagerInterface } from "@typechain-types";
 import {
@@ -211,8 +210,7 @@ export default class DisputeBuilder {
     /**
      * Whether a built dispute still holds on chain. Posted auditing data stays
      * valid. An omission holds only while the chain still allows it: a moved
-     * anchor or threshold set can take it back. Only the chain answers: a
-     * lagging mirror cannot confirm an omission.
+     * anchor or threshold set can take it back. Only the chain answers.
      */
     private async isReusable({
         dispute
@@ -244,13 +242,14 @@ export default class DisputeBuilder {
         try {
             // Compare reduced disputes to see if we have more evidence
             const singleDisputeReduction =
-                await this.diamondStateMachine.localDiamondContract.reduce.staticCall(
-                    [dispute]
-                );
+                await this.stateChannelManagerContract.reduce.staticCall([
+                    dispute
+                ]);
             const combinedDisputeReduction =
-                await this.diamondStateMachine.localDiamondContract.reduce.staticCall(
-                    [ourDispute, dispute]
-                );
+                await this.stateChannelManagerContract.reduce.staticCall([
+                    ourDispute,
+                    dispute
+                ]);
             isEvidenceAdded = !isEqual(
                 singleDisputeReduction,
                 combinedDisputeReduction
@@ -280,7 +279,7 @@ export default class DisputeBuilder {
                     forkId,
                     height: latestBlockHeight
                 }),
-                this.diamondStateMachine.localDiamondContract.getOnChainSlashedParticipants(
+                this.stateChannelManagerContract.getOnChainSlashedParticipants(
                     this.channelId
                 ),
                 this.storage.getParticipantsUnion({
@@ -478,14 +477,14 @@ export default class DisputeBuilder {
             lastInboundMessageBlockHeight: inboundHead.height
         };
         disputeInput.requireExistingDisputeWindow =
-            !(await this.diamondStateMachine.localDiamondContract.hasDisputeReason(
+            !(await this.diamondStateMachine.localUtilityChecks.hasDisputeReason(
                 disputeInput,
                 auditingData.latestStateSnapshot
             ));
         let outputSnapshotData: SnapshotDataStruct;
         try {
             outputSnapshotData =
-                await this.diamondStateMachine.localDiamondContract.computeDisputeOutputSnapshotData.staticCall(
+                await this.diamondStateMachine.localDisputeExecutor.computeDisputeOutputSnapshotData.staticCall(
                     disputeInput,
                     auditingData.latestStateSnapshot,
                     latestStateMachineState,
@@ -515,21 +514,10 @@ export default class DisputeBuilder {
             postedAuditingData: false
         };
 
-        // Posting the auditing data is never wrong, only costlier, so a local
-        // "must post" posts it without asking the chain. A local "may omit"
-        // leaves it out, which is slashable if the lagging mirror was wrong, so
-        // the chain confirms that answer.
-        const isOmissionAllowed = await preferLocal(
-            () =>
-                this.diamondStateMachine.localDiamondContract.isAuditingDataOmissionAllowed.staticCall(
-                    draftDispute
-                ),
-            () =>
-                this.stateChannelManagerContract.isAuditingDataOmissionAllowed.staticCall(
-                    draftDispute
-                ),
-            (isAllowed) => !isAllowed
-        );
+        const isOmissionAllowed =
+            await this.stateChannelManagerContract.isAuditingDataOmissionAllowed.staticCall(
+                draftDispute
+            );
         const postedAuditingData = !isOmissionAllowed;
 
         const dispute: DisputeStruct = {

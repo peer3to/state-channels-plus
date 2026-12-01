@@ -1,6 +1,7 @@
 // @spec-test-coverage-ignore: developer test-orchestration tooling; not protocol behavior, no specification or implementation IDs apply
 import {
     CHROMIUM_MOCHA_TASKS,
+    LIGHT_CLIENT_MOCHA_TASKS,
     MIXED_TIER_TASKS,
     runAgainstProtocolWorkers,
     sortedLabels,
@@ -14,6 +15,7 @@ const {
 const {
     DISTRIBUTED_PROTOCOL_VERSION,
     MIN_COMPATIBLE_DISTRIBUTED_PROTOCOL,
+    minimumProtocolForTask,
     runnersForDistributedProtocol,
     workerCanRunTask
 } = require("../../scripts/e2e-parallel/distributed/protocol.js");
@@ -283,6 +285,56 @@ describe("distributed mixed-protocol pool", function () {
             gateOn13: false,
             gateOn14: true
         });
+    });
+
+    it("lets no worker protocol run a task that requires lightClient", function () {
+        const lightClient = { runner: "hardhat", requires: ["lightClient"] };
+        expect({
+            on15: workerCanRunTask(
+                runnersForDistributedProtocol(15),
+                lightClient
+            ),
+            on16: workerCanRunTask(
+                runnersForDistributedProtocol(16),
+                lightClient
+            ),
+            minimum: minimumProtocolForTask(lightClient)
+        }).to.deep.equal({ on15: false, on16: false, minimum: null });
+    });
+
+    it("a pool of protocol 15 and 16 hosts leases no Mocha task marked for lightClient and skips them with a notice, without failing", async function () {
+        const run = await runAgainstProtocolWorkers(
+            [
+                { name: "host-15", distributedProtocol: 15 },
+                { name: "host-16", distributedProtocol: 16 }
+            ],
+            { tasks: [...MIXED_TIER_TASKS, ...LIGHT_CLIENT_MOCHA_TASKS] }
+        );
+        expect(run.failure).to.equal(null);
+        const marked = LIGHT_CLIENT_MOCHA_TASKS.map((task) => task.label);
+        for (const host of ["host-15", "host-16"]) {
+            expect(
+                workerNamed(run.workers, host).labels.filter((label) =>
+                    marked.includes(label)
+                )
+            ).to.deep.equal([]);
+        }
+        expect({
+            completed: run.result.completed,
+            skipped: sortedLabels(
+                run.result.skipped.map((task: { label: string }) => task.label)
+            ),
+            failed: run.result.failed.length
+        }).to.deep.equal({
+            completed: 5,
+            skipped: sortedLabels(marked),
+            failed: 0
+        });
+        const notice = run.warnings.join("\n");
+        expect(notice).to.include(
+            "Skipping 2 hardhat task(s) that need lightClient: no connected worker provides lightClient."
+        );
+        expect(notice).to.include("light client mocha 1");
     });
 
     it("rejects a worker host older than the minimum or newer than the orchestrator", function () {

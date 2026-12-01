@@ -135,7 +135,7 @@ is timed out.
 - `RO2: the block bound passing while the deadline awaits membership requests only one dispute`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P47
 - `RO2: reduction seats the pending join on a successor fork while its old deadline read is held`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P48
 - `disposing a joiner while its force-join check is held at its membership read and another check waits behind it submits no dispute and emits no membership event`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P83
-- `AO4: a force-join deadline reads a real expired evidence window and retains the pending join without submitting`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P49, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P9, INV-TJOIN-2-H7JSQM.T1.P7, INV-TJOIN-2-H7JSQM.T2.P10, UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P70
+- `AO4: a force-join deadline reads a real expired evidence window and retains the pending join without submitting`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P49, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P9, INV-TJOIN-2-H7JSQM.T1.P7, INV-TJOIN-2-H7JSQM.T2.P10, UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P70, REQ-MIRROR-6-0WSB4V.T1.P3
 - `U74: observing its own join arms the force-join deadline at once, one full turn window per pending turn, while the counting grace still runs`: INV-TJOIN-2-H7JSQM.T2.P1, UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P35
 - `U74: a submitted join not yet observed on chain starts neither force-join bound while blocks arrive`: INV-TJOIN-2-H7JSQM.T2.P2, UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P36
 - `U74: the force-join deadline passing with no new block requests the force-join dispute`: INV-TJOIN-2-H7JSQM.T2.P3, UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P37

@@ -452,8 +452,8 @@ export default class SnapshotUpdateService {
                     outboundMessageBlocks: []
                 };
             }
-            // The proof of the latest final point, built from the local
-            // diamond's anchor (a lagging mirror only lengthens it). Its target
+            // The proof of the latest final point, built from the chain's
+            // anchor. Its target
             // is the snapshot the last milestone's first block commits to;
             // the unfinalized tail is never the target.
             const built =

@@ -1,6 +1,8 @@
 import { getReconnectDelayMs } from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
 import {
     assertBlockEventsComeFromNodeSockets,
+    assertChainIdAskedOncePerConnection,
+    assertChainIdAskedOnlyByNodeSockets,
     assertDestroyAfterLogSubscriptionStaysQuiet,
     assertDestroyDuringPendingAttemptStaysQuiet,
     assertFailedLogPageAnsweredForRetry,
@@ -25,6 +27,10 @@ import {
     assertDestroyRejectsWaitingRead,
     assertNodeOnAnotherChainRefused,
     assertSilentNodeMarkedDeadAndReadFailsOver,
+    assertServingNodeHeadClearedWhenItsSocketEnds,
+    assertServingNodeHeadIgnoresOtherNodesPushes,
+    assertServingNodeHeadIsItsOwnPushedHead,
+    assertServingNodeHeadNotKeptAcrossAServingNodeSwitch,
     assertStopReconnectingRejectsWaitingRead,
     assertStartupDoesNotWaitForASilentNode,
     assertTransactionFailsOverAfterFirstNodeForwardedIt,
@@ -101,6 +107,10 @@ describe("RpcNodeProvider", () => {
 
     it("refuses a node that serves another chain than the first connected node", async () => {
         await assertNodeOnAnotherChainRefused();
+    });
+
+    it("asks its node for the chain id once per connection and knows it while the node is down", async () => {
+        await assertChainIdAskedOncePerConnection();
     });
 });
 
@@ -233,6 +243,22 @@ describe("MultiRpcProvider", () => {
         await assertBlockEventsComeFromNodeSockets();
     });
 
+    it("knows the serving node's head only once its own socket pushed one", async () => {
+        await assertServingNodeHeadIsItsOwnPushedHead();
+    });
+
+    it("forgets the serving node's head when its socket ends and until the reopened one pushes", async () => {
+        await assertServingNodeHeadClearedWhenItsSocketEnds();
+    });
+
+    it("does not take a head another node pushed for the serving node's", async () => {
+        await assertServingNodeHeadIgnoresOtherNodesPushes();
+    });
+
+    it("does not keep the old serving node's head after the next node serves", async () => {
+        await assertServingNodeHeadNotKeptAcrossAServingNodeSwitch();
+    });
+
     it("relays each matching log once from the node sockets", async () => {
         await assertLogsComeOnceFromNodeSockets();
     });
@@ -279,6 +305,10 @@ describe("MultiRpcProvider", () => {
 
     it("starts the runtime chain context without waiting for a silent node", async () => {
         await assertStartupDoesNotWaitForASilentNode();
+    });
+
+    it("asks no node for the chain id beyond each node socket's own detection", async () => {
+        await assertChainIdAskedOnlyByNodeSockets();
     });
 });
 
