@@ -22,6 +22,17 @@ const { DISTRIBUTED_PROTOCOL_VERSION } =
     require("../../../scripts/e2e-parallel/distributed/protocol.js") as {
         DISTRIBUTED_PROTOCOL_VERSION: number;
     };
+const { deriveEnvironmentKey, workspacePaths } =
+    require("../../../scripts/e2e-parallel/distributed/workspaceCache.js") as {
+        deriveEnvironmentKey: (
+            orchestratorPublicKey: string,
+            workspaceId: string
+        ) => string;
+        workspacePaths: (
+            workRoot: string,
+            environmentKey: string
+        ) => { workspace: string };
+    };
 const {
     ENVIRONMENT_PROTOCOL_VERSION,
     EnvironmentFrameParser,
@@ -51,8 +62,8 @@ type Frame = { kind: string; payload: Record<string, unknown> };
  * `fork()` passes the guest's `execArgv` on, so a `--require` probe runs first
  * inside the forked worker: it records `process.env` with the first message
  * the worker receives and exits before the worker acts on it. Dependency
- * installation meets a `pnpm` that installs only the empty Hardhat CLI file the
- * worker resolves as it loads.
+ * installation meets a `pnpm` that succeeds without installing anything; the
+ * project gets only the empty Hardhat CLI file the worker resolves as it loads.
  */
 export async function forkedWorkerEnvironment(
     extraEnv: Record<string, string>
@@ -72,11 +83,7 @@ export async function forkedWorkerEnvironment(
     );
     const bin = path.join(root, "bin");
     fs.mkdirSync(bin);
-    // the worker resolves the project's Hardhat CLI as it loads
-    fs.writeFileSync(
-        path.join(bin, "pnpm"),
-        "#!/bin/sh\nmkdir -p node_modules/hardhat/internal/cli && : > node_modules/hardhat/internal/cli/cli.js\n"
-    );
+    fs.writeFileSync(path.join(bin, "pnpm"), "#!/bin/sh\nexit 0\n");
     fs.chmodSync(path.join(bin, "pnpm"), 0o755);
 
     // A project and a separate runner repository, so the worker's module path
@@ -217,6 +224,15 @@ export async function forkedWorkerEnvironment(
             })
         );
         await waitFrame("PREPARED");
+        const hardhatCli = path.join(
+            workspacePaths(
+                path.join(root, "guest"),
+                deriveEnvironmentKey("b".repeat(64), "c".repeat(64))
+            ).workspace,
+            "project/node_modules/hardhat/internal/cli/cli.js"
+        );
+        fs.mkdirSync(path.dirname(hardhatCli), { recursive: true });
+        fs.writeFileSync(hardhatCli, "");
         child.stdin!.write(
             encodeEnvironmentFrame("RUN_CONFIG", { config: {} })
         );
