@@ -4,6 +4,7 @@
 
 ## Requirements
 
+- [`REQ-ENFDIS-3-04V0Y9` (Dispute-window deadline event)](../../../../../specification/enforcement/dispute-window.md#req-enfdis-3-04v0y9)
 - [`REQ-CONTRACT-ARCH-2-BE651C` (Shared validation)](../../../../../specification/enforcement/contracts.md#req-contract-arch-2-be651c)
 - [`INV-ENFFP-1-BGVZN4` (Slash set integrity)](../../../../../specification/enforcement/fraud-slashing.md#inv-enffp-1-bgvzn4)
 - [`REQ-DIS-2-PKVZ7E` (Upload is limited to eligible disputers)](../../../../../specification/disputes/disputes.md#req-dis-2-pkvz7e)

@@ -1,7 +1,7 @@
 # ChannelCleanClose.t.sol
 
 Test file: [test/V1/StateChannelDiamondProxy/ChannelCleanClose.t.sol](../../../../../../../test/V1/StateChannelDiamondProxy/ChannelCleanClose.t.sol)
-Exercises: [StateChannelCommon.sol](../../../../../implementation/source/contracts/V1/StateChannelDiamondProxy/StateChannelCommon.sol.md), [StateSnapshotFacet.sol](../../../../../implementation/source/contracts/V1/StateChannelDiamondProxy/StateSnapshotFacet.sol.md)
+Exercises: [DisputeManagerFacet.sol](../../../../../implementation/source/contracts/V1/StateChannelDiamondProxy/DisputeManagerFacet.sol.md), [StateChannelCommon.sol](../../../../../implementation/source/contracts/V1/StateChannelDiamondProxy/StateChannelCommon.sol.md), [StateSnapshotFacet.sol](../../../../../implementation/source/contracts/V1/StateChannelDiamondProxy/StateSnapshotFacet.sol.md)
 
 ## Overview
 
@@ -27,6 +27,10 @@ production writers: a slash record and a committed reduced result on the current
 written across the lifecycle reads zero except slots the top-up wrote; the top-up's inbound block stays, while the
 window, the slash record, both throttles, the snapshot and the balance tracker are gone.
 
+The `DisputeWindowUpdated` cases check the event the parachain's free lane reads: a first and a later upload report
+the window's evidence and kill ends, a threshold-final upload reports the upload time as both, and a same-fork clear
+or a final close of two windows reports `(0, 0)` exactly once per window, each with its own fork id.
+
 ## Tests
 
 - `test_finalClose_emitsOneZeroParticipantSnapshotEvent`: REQ-LIF-8-2HDG3A.T1.P10
@@ -36,5 +40,8 @@ window, the slash record, both throttles, the snapshot and the balance tracker a
 - `test_cleanClose_sixSeats_leavesNoChannelSlotButCalldataCommitments`: REQ-LIF-13-0MH9JW.T1.P2
 - `test_forkAdoptionClose_leavesNoChannelSlotButTheInboundBlockAboveTheAdoptedHead`: REQ-LIF-13-0MH9JW.T1.P7
 - `test_midLifeClear_endsAnUnexpiredThrottle_disputerUploadsAgainAtOnce`: REQ-DIS-2-PKVZ7E.T1.P33, REQ-DIS-2-PKVZ7E.T1.P34
-- `test_disputeWindowUpdated_reportsEachUploadsEnds_andZerosWhenTheWindowIsCleared`: UNIT-TEST-MANAGER-PROXY-1-NTYR71.P33
+- `test_disputeWindowUpdated_reportsEachUploadsEnds_andZerosWhenTheWindowIsCleared`: REQ-ENFDIS-3-04V0Y9.T1.P1, REQ-ENFDIS-3-04V0Y9.T1.P2
+- `test_disputeWindowUpdated_thresholdFinalUploadReportsBothEndsAtTheUploadTime`: REQ-ENFDIS-3-04V0Y9.T1.P3
+- `test_disputeWindowUpdated_sameForkClearOfTwoWindowsZerosEachOnce`: REQ-ENFDIS-3-04V0Y9.T1.P4
+- `test_disputeWindowUpdated_finalCloseOfTwoWindowsZerosEachOnce`: REQ-ENFDIS-3-04V0Y9.T1.P5
 - `test_finalClose_endsEveryThrottle_reopenedChannelAcceptsTheOldDisputerAtOnce`: REQ-LIF-13-0MH9JW.T1.P4, REQ-LIF-13-0MH9JW.T1.P5, UNIT-TEST-MANAGER-PROXY-1-NTYR71.P30

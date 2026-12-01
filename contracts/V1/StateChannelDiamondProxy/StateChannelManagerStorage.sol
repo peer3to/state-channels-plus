@@ -55,7 +55,6 @@ contract StateChannelManagerStorage {
     address stateSnapshotFacetAddress;
     address joinChannelFacetAddress;
     address stateProofFacetAddress;
-    address consumerFacetAddress;
     address utilityFacetAddress;
 
     // =================== State on chain storage ==================

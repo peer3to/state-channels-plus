@@ -64,7 +64,6 @@ contract StateChannelManagerProxy is StateChannelCommon {
         joinChannelFacetAddress = _joinChannelFacet;
         stateProofFacetAddress = _stateProofFacet;
         utilityFacetAddress = _utilityFacet;
-        consumerFacetAddress = _consumerFacet;
 
         _registerRoute(DisputeManagerFacet.uploadDispute.selector, _disputeManagerFacet);
         _registerRoute(DisputeManagerFacet.uploadDisputeWithCalldata.selector, _disputeManagerFacet);

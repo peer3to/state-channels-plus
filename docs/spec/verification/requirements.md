@@ -446,6 +446,9 @@ Specification cases tested: 3/9. Untested: T1.P1, T1.P2, T1.P3, T1.P5, T1.P6, T1
 [`REQ-ENFDIS-2-VV9FPR` (Bounded participation)](../specification/enforcement/dispute-window.md#req-enfdis-2-vv9fpr)
 Specification cases tested: 2/5. Untested: T1.P2, T1.P3, T1.P5.
 
+[`REQ-ENFDIS-3-04V0Y9` (Dispute-window deadline event)](../specification/enforcement/dispute-window.md#req-enfdis-3-04v0y9)
+Specification cases tested: 5/5.
+
 [`REQ-ENFFP-1-BREACW` (Symmetric stake on submission)](../specification/enforcement/fraud-slashing.md#req-enffp-1-breacw)
 Specification cases tested: 2/4. Untested: T1.P2, T1.P4.
 

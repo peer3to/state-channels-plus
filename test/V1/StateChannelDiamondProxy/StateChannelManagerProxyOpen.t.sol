@@ -306,13 +306,13 @@ contract StateChannelManagerProxyOpenTest is DiamondHarness {
     }
 
     // the proxy's own code reads its configuration from code: no access to the storage words
-    // maxChannelParticipants (5), stateMachineImplementation (6), consumerFacetAddress (14), utilityFacetAddress (15)
+    // maxChannelParticipants (5), stateMachineImplementation (6), utilityFacetAddress (14); the consumer facet has no
+    // storage word
     function test_open_readsNoConfigurationWordFromStorage() public {
         // a layout change fails here, not by checking unrelated slots
         assertEq(uint256(vm.load(address(diamond), bytes32(uint256(5)))), MAX_CHANNEL_PARTICIPANTS, "slot 5");
         assertEq(vm.load(address(diamond), bytes32(uint256(6))), _word(address(stateMachine)), "slot 6");
-        assertEq(vm.load(address(diamond), bytes32(uint256(14))), _word(address(consumerFacet)), "slot 14");
-        assertEq(vm.load(address(diamond), bytes32(uint256(15))), _word(address(utilityFacet)), "slot 15");
+        assertEq(vm.load(address(diamond), bytes32(uint256(14))), _word(address(utilityFacet)), "slot 14");
         vm.startStateDiffRecording();
         diamond.open(_deadlineOpenConfirmation());
         Vm.AccountAccess[] memory accesses = vm.stopAndReturnStateDiff();
@@ -323,7 +323,7 @@ contract StateChannelManagerProxyOpenTest is DiamondHarness {
                 if (access.account != address(diamond)) continue;
                 storageAccesses += 1;
                 uint256 slot = uint256(access.slot);
-                assertTrue(slot != 5 && slot != 6 && slot != 14 && slot != 15, "configuration word read from storage");
+                assertTrue(slot != 5 && slot != 6 && slot != 14, "configuration word read from storage");
             }
         }
         assertGt(storageAccesses, 0, "the open touched channel storage");

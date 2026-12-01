@@ -16,8 +16,8 @@ contract StateSnapshotFacetOpenChannelRegistryTest is DiamondHarness {
     bytes32 internal constant CHANNEL_B = keccak256("registry-channel-b");
     bytes32 internal constant CHANNEL_C = keccak256("registry-channel-c");
     // the manager's storage slots of `openChannelIds` and `openChannelCount`
-    uint256 internal constant OPEN_CHANNEL_IDS_SLOT = 19;
-    uint256 internal constant OPEN_CHANNEL_COUNT_SLOT = 20;
+    uint256 internal constant OPEN_CHANNEL_IDS_SLOT = 18;
+    uint256 internal constant OPEN_CHANNEL_COUNT_SLOT = 19;
 
     function setUp() public {
         diamond = deployDiamond();

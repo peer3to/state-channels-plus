@@ -193,6 +193,48 @@ contract ChannelCleanCloseTest is DiamondHarness {
         diamond.updateStateSnapshotSameFork(CHANNEL, proofs, snapshots, new MessageBlock[](0));
     }
 
+    // a threshold-final upload expires its window at once -> both ends are the upload time
+    function test_disputeWindowUpdated_thresholdFinalUploadReportsBothEndsAtTheUploadTime() public {
+        uint256[] memory pks = _privateKeys();
+        bytes32 fork = keccak256("disputed fork 1");
+        _openChannel(CHANNEL, pks);
+        DisputeConfirmation memory confirmation = _disputeConfirmation(CHANNEL, fork, ALICE_PK, pks);
+        confirmation.signatures = new bytes[](1);
+        confirmation.signatures[0] = _sign(BOB_PK, confirmation.signedDispute.encodedDispute);
+        // literal time: via-IR may reread block.timestamp
+        uint256 uploaded = 1_000_000;
+
+        vm.expectEmit(true, true, false, true, address(diamond));
+        emit StateChannelManagerEvents.DisputeWindowUpdated(CHANNEL, fork, uploaded, uploaded);
+        vm.prank(vm.addr(ALICE_PK));
+        diamond.uploadDispute(confirmation);
+    }
+
+    // a clear of two windows reports 0, 0 once per window, with its own fork id
+    function test_disputeWindowUpdated_sameForkClearOfTwoWindowsZerosEachOnce() public {
+        uint256[] memory pks = _privateKeys();
+        _openChannel(CHANNEL, pks);
+        _upload(CHANNEL, keccak256("disputed fork 1"), ALICE_PK, pks);
+        _upload(CHANNEL, keccak256("disputed fork 2"), BOB_PK, pks);
+        (MilestoneProof[] memory proofs, StateSnapshot[] memory snapshots) =
+            _makeSameForkSnapshot(CHANNEL, _addrs(pks), pks);
+
+        vm.recordLogs();
+        diamond.updateStateSnapshotSameFork(CHANNEL, proofs, snapshots, new MessageBlock[](0));
+        _assertZeroedWindows(vm.getRecordedLogs(), keccak256("disputed fork 1"), keccak256("disputed fork 2"));
+    }
+
+    function test_disputeWindowUpdated_finalCloseOfTwoWindowsZerosEachOnce() public {
+        uint256[] memory pks = _privateKeys();
+        _openChannel(CHANNEL, pks);
+        _upload(CHANNEL, keccak256("disputed fork 1"), ALICE_PK, pks);
+        _upload(CHANNEL, keccak256("disputed fork 2"), BOB_PK, pks);
+
+        vm.recordLogs();
+        _closeChannel(CHANNEL, pks);
+        _assertZeroedWindows(vm.getRecordedLogs(), keccak256("disputed fork 1"), keccak256("disputed fork 2"));
+    }
+
     function test_finalClose_endsEveryThrottle_reopenedChannelAcceptsTheOldDisputerAtOnce() public {
         uint256[] memory pks = _privateKeys();
         _openChannel(CHANNEL, pks);
@@ -312,10 +354,10 @@ contract ChannelCleanCloseTest is DiamondHarness {
             for (uint256 j = 0; j < storageAccesses.length; j++) {
                 Vm.StorageAccess memory access = storageAccesses[j];
                 if (access.account != address(diamond) || !access.isWrite || access.reverted) continue;
-                // the open-channel list is shared by every channel: its count (20) and the entry slot at position 0
-                // (19) stay written for the next open; the list's own tests cover them
+                // the open-channel list is shared by every channel: its count (19) and the entry slot at position 0
+                // (18) stay written for the next open; the list's own tests cover them
                 if (
-                    access.slot == bytes32(uint256(20)) || access.slot == keccak256(abi.encode(uint256(0), uint256(19)))
+                    access.slot == bytes32(uint256(19)) || access.slot == keccak256(abi.encode(uint256(0), uint256(18)))
                 ) {
                     continue;
                 }
@@ -391,6 +433,26 @@ contract ChannelCleanCloseTest is DiamondHarness {
         JoinChannelConfirmation memory confirmation = _joinConfirmation(join, participantPk, signerPks);
         vm.prank(vm.addr(participantPk));
         diamond.topUpBalance(confirmation, keccak256(abi.encode(snapshot)), snapshot.forkId);
+    }
+
+    /// exactly two `DisputeWindowUpdated` logs from the diamond, both 0, 0: one for `forkA`, then one for `forkB`
+    function _assertZeroedWindows(Vm.Log[] memory logs, bytes32 forkA, bytes32 forkB) internal view {
+        bytes32[2] memory forks = [forkA, forkB];
+        uint256 found;
+        for (uint256 i = 0; i < logs.length; i++) {
+            if (
+                logs[i].emitter != address(diamond)
+                    || logs[i].topics[0] != StateChannelManagerEvents.DisputeWindowUpdated.selector
+            ) continue;
+            assertLt(found, 2, "more than one event per window");
+            assertEq(logs[i].topics[1], CHANNEL, "channel");
+            assertEq(logs[i].topics[2], forks[found], "fork");
+            (uint256 evidenceEnd, uint256 killEnd) = abi.decode(logs[i].data, (uint256, uint256));
+            assertEq(evidenceEnd, 0, "evidence end");
+            assertEq(killEnd, 0, "kill end");
+            found++;
+        }
+        assertEq(found, 2, "one event per window");
     }
 
     /// `disputerPk` uploads a dispute on `forkId` at the chain's inbound head, its milestone signed by `pks`

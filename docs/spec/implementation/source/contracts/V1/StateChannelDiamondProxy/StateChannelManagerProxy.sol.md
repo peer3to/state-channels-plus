@@ -32,8 +32,8 @@
 
 Opening and calldata posting
 
-- Setup: Open with valid/dup/zero ids, unanimous and short signatures, one participant, succeeding and failing deposits, a consumer whose genesis hook reverts, non-empty opening data, terms at and past their opening deadline, a duplicate open after the deadline and a reopen after a full close; record a state diff of a valid two-seat open; upload twice and clear the window for the free lane's dispute-window event; post calldata within/after the window, as non-author, and twice
-- Oracle: Only valid unanimous opens within their deadline store genesis; an open stores the genesis inbound record under the full emitted block's hash; posting guards enforce author/no-overwrite/deadline; with valid unanimous signatures, fewer balances than participants reverts the open with panic `0x32`, and an `address(0)` participant slot reverts at the unanimous signature check; either way no channel opens ([`DEF-1-92NTAG`](../../../../../audit/open-findings.md#def-1-92ntag)); a two-seat open writes exactly 17 fresh manager slots and reads none of the configuration words the proxy holds as immutables; slots 3, 18 and 20 hold the evidence time, the snapshot's participants and a window's evidence timestamps
+- Setup: Open with valid/dup/zero ids, unanimous and short signatures, one participant, succeeding and failing deposits, a consumer whose genesis hook reverts, non-empty opening data, terms at and past their opening deadline, a duplicate open after the deadline and a reopen after a full close; record a state diff of a valid two-seat open; post calldata within/after the window, as non-author, and twice
+- Oracle: Only valid unanimous opens within their deadline store genesis; an open stores the genesis inbound record under the full emitted block's hash; posting guards enforce author/no-overwrite/deadline; with valid unanimous signatures, fewer balances than participants reverts the open with panic `0x32`, and an `address(0)` participant slot reverts at the unanimous signature check; either way no channel opens ([`DEF-1-92NTAG`](../../../../../audit/open-findings.md#def-1-92ntag)); a two-seat open writes exactly 19 fresh manager slots on an empty list and 17 into a freed list position, and reads none of the configuration words the proxy holds as immutables
 
 - [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P1` — valid open
 - [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P2` — duplicate channel id
@@ -63,8 +63,7 @@ Opening and calldata posting
 - [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P29` — `ChannelOpened` carries the stored snapshot and the opening data
 - [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P30` — the already-open check passes after a full close, so the ID opens again
 - [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P31` — a two-seat open on an empty list writes exactly 19 fresh manager slots: 17 for the snapshot, the balance tracker and the genesis inbound record, plus the first list entry and the count
-- [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P32` — an open reads none of the configuration words its own code uses (participant maximum, state machine, consumer and utility facets) from manager storage
-- [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P33` — the free lane's dispute-window event: each upload emits `DisputeWindowUpdated` with the window's evidence and kill ends, and clearing the channel's dispute data emits it with 0, 0
+- [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P32` — an open reads none of the configuration words its own code uses (participant maximum, state machine, utility facet) from manager storage
 - [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P34` — a two-seat open into a freed list position, with another channel listed, writes exactly 17 fresh manager slots
 
 ## UNIT-TEST-MANAGER-PROXY-2-KJRMB8
