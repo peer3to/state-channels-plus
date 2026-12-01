@@ -7,9 +7,10 @@ import {
     DisputeAuditingDataEthersType,
     MessageBlockEthersType
 } from "./ethers";
-import { Bytes, ForkId } from "./types";
+import { Address, Bytes, ForkId } from "./types";
 
 import {
+    BlockConfirmationStruct,
     MessageBlockStruct,
     StateSnapshotStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
@@ -29,16 +30,27 @@ export const StoredProofHopEthersType = `tuple(
     ${StateSnapshotEthersType} snapshot
 )`;
 
-export const StoredProofEthersType = `tuple(
+export const ProvenHistoryEthersType = `tuple(
     ${StateSnapshotEthersType} anchorSnapshot,
     ${StoredProofHopEthersType}[] hops,
     ${StateSnapshotEthersType} finalizedSnapshot,
     bytes encodedFinalizedState
 )`;
 
+export const StoredProofEthersType = `tuple(
+    ${StateSnapshotEthersType} anchorSnapshot,
+    ${StoredProofHopEthersType}[] hops,
+    ${StateSnapshotEthersType} finalizedSnapshot,
+    bytes encodedFinalizedState,
+    address[] lastRunSigners,
+    ${BlockConfirmationEthersType}[] tail,
+    ${StateSnapshotEthersType} latestSnapshot,
+    bytes encodedLatestState
+)`;
+
 export const ProofEvidenceEthersType = `tuple(
     bytes32 forkId,
-    ${StoredProofEthersType} proof,
+    ${ProvenHistoryEthersType} proof,
     ${StateSnapshotEthersType} latestSnapshot,
     bytes encodedLatestState
 )`;
@@ -165,11 +177,11 @@ export type StoredProofHop = {
 };
 
 /**
- * The state proof a node keeps for its active fork: the anchor it starts
- * from, its hops in order, and the final point they prove with the full
- * state there. The tail above the final point is not part of it.
+ * What a state proof proves: the anchor it starts from, its hops in order,
+ * and the final point they prove with the full state there. The tail above
+ * the final point is not part of it.
  */
-export type StoredProof = {
+export type ProvenHistory = {
     /** the same-fork chain anchor, else the fork genesis */
     anchorSnapshot: StateSnapshotStruct;
     hops: StoredProofHop[];
@@ -179,13 +191,39 @@ export type StoredProof = {
     encodedFinalizedState: Bytes;
 };
 
+/** The executed history above a final point, and where it ends. */
+export type ProofHead = {
+    /**
+     * the hash-linked blocks that end at the head, each with every admitted
+     * signature; they start right above the final block, unless a sync
+     * installed a state above blocks this node does not hold
+     */
+    tail: BlockConfirmationStruct[];
+    /** the snapshot after the last tail block (the final point without one) */
+    latestSnapshot: StateSnapshotStruct;
+    /** the state machine state at `latestSnapshot` */
+    encodedLatestState: Bytes;
+};
+
+/**
+ * The state proof a node keeps for its active fork: what it proves and the
+ * head above its final point. The run of the last hop is stored once: its
+ * milestone holds the final block and only the run blocks that the tail does
+ * not hold (blocks of a synced proof that are not executed yet).
+ */
+export type StoredProof = ProvenHistory &
+    ProofHead & {
+        /** the signers whose signatures the run of the last hop carries; a read cuts the run to them */
+        lastRunSigners: Address[];
+    };
+
 /**
  * A proof kept as evidence (audit or sync), outside the stored proof: the
  * proven run and the latest point seen on `forkId` with its state there.
  */
 export type ProofEvidence = {
     forkId: ForkId;
-    proof: StoredProof;
+    proof: ProvenHistory;
     latestSnapshot: StateSnapshotStruct;
     /** the state machine state at `latestSnapshot`; `0x` when not held */
     encodedLatestState: Bytes;

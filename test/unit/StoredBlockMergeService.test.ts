@@ -2,7 +2,9 @@ import { randomWallet } from "../factory";
 import { BlockOrigin } from "@/storage/QueueStorage";
 import { BlockValidationResult } from "@/types";
 import { Codec, Type } from "@/utils";
+import { stageMissingParticipantSignature } from "@test/fixtures/LateSignatureStaging";
 import {
+    addStoredSignature,
     decodeConfirmation,
     localFinalizedView,
     stageJoinThenLeave
@@ -18,6 +20,7 @@ import {
     stageSpectatorWithoutGenesisRun
 } from "@test/fixtures/SignerAdmissionStaging";
 import { assertSpectatorStoredMerge } from "@test/fixtures/SpectatorSilenceFixture";
+import { storedProofView } from "@test/fixtures/StoredProofStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { expect } from "chai";
 import { ethers } from "ethers";
@@ -169,6 +172,33 @@ describe("Unit: StoredBlockMergeService", function () {
         });
         expect(r.result).to.equal(BlockValidationResult.BROADCAST);
         expect(r.persistedSignatures).to.include.members(newSignatures);
+    });
+
+    it("a genuine new participant signature that block history already holds, as a dispute audit stores it → the final point moves only once a live copy arrives", async function () {
+        const h = TestSession.getHarness();
+        const {
+            forkId,
+            writer,
+            silenced,
+            height,
+            signedBlock,
+            lateSignatures
+        } = await stageMissingParticipantSignature(h);
+        await addStoredSignature(h, writer.index, height, silenced.index);
+        await h.execOnHost(writer, (sm) =>
+            sm.stateProofModule.advanceStoredProof(sm.forkId)
+        );
+        const beforeLive = await storedProofView(h, writer.index, forkId);
+
+        const merge = await h.transition.runStoredBlockMerge({
+            peerIndex: writer.index,
+            confirmation: { signedBlock, signatures: lateSignatures }
+        });
+        const afterLive = await storedProofView(h, writer.index, forkId);
+
+        expect(beforeLive!.finalized.height).to.equal(height - 1);
+        expect(merge.result).to.equal(BlockValidationResult.BROADCAST);
+        expect(afterLive!.finalized.height).to.equal(height);
     });
 
     it("stray signature only → stripped, post-strip re-check lands DUPLICATE", async function () {
@@ -651,7 +681,9 @@ describe("Unit: StoredBlockMergeService", function () {
             await stub.stubCountChainLogQueries().request();
 
             const first = await mergeWithStraySignature();
-            const scansAfterFirst = await stub.getChainLogQueryCount().request();
+            const scansAfterFirst = await stub
+                .getChainLogQueryCount()
+                .request();
             const second = await mergeWithStraySignature();
 
             expect(first.result).to.equal(BlockValidationResult.DUPLICATE);

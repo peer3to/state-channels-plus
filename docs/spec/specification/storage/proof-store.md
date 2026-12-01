@@ -4,7 +4,8 @@
 > **Engineer verification:** Pending.
 > **Status:** Draft.
 > **Scope:** The two in-memory modules that keep proofs outside block history: the stored proof of
-> the active fork (what it holds, how it is started, advanced, seeded by synchronization, re-rooted
+> the active fork (what it holds, how it is started, extended with executed blocks and signatures,
+> advanced, seeded by synchronization, re-rooted
 > and reset, and how readers use it), the proof evidence kept from audits and synchronization, and
 > the pruning of block history that the stored proof makes possible.
 > Proof semantics: [state-proofs.md](../disputes/state-proofs.md). Shared storage rules:
@@ -23,8 +24,9 @@
 
 Proof construction ([`REQ-SP-8-9ZCCEJ`](../disputes/state-proofs.md#req-sp-8-9zccej)) needs the
 membership hops above the construction anchor and the latest point that can be proved final. The
-node keeps them in one **stored proof** for its active fork, so a reader takes the proven part from
-it and reads only the unfinalized tail from block history. Proofs the node verifies for other
+node keeps them in one **stored proof** for its active fork, together with the executed blocks above
+that point and the state at the head, so a reader takes the proven part, the unfinalized tail and the
+head from it. Proofs the node verifies for other
 purposes (a dispute audit, a synchronization) are kept apart as **proof evidence**; they never
 enter block history or the stored proof.
 
@@ -45,15 +47,19 @@ Terms used in this document:
   prefix that carries the signatures of that hop's signers, with no other signature. Fewest hops
   come first, then fewest bytes. That this is the meaning of a minimal proof is assumed, not approved
   ([`OQ-SPEC-PROOFSTORE-3-GB6462` (Which membership hops the stored proof keeps)](../open-questions.md#oq-spec-proofstore-3-gb6462)).
-- **Tail.** The executed blocks above the final point. They are block history, not part of the
-  stored proof.
+- **Tail.** The executed blocks above the final point, hash-linked from the final block to the head,
+  each with every signature this node admitted for it.
+- **Head.** The latest point the node executed or installed on the fork: its snapshot and the full
+  state after it. Without a block above it the head is the final point or an installed point.
 
 The **stored proof record** holds: the anchor snapshot; the hops in order, each with its milestone
-and its snapshot; the final point snapshot; and the encoded full state at the final point. It is
-keyed by fork, and at most one record exists: storing a record for another fork replaces it.
+and its snapshot; the final point snapshot; the encoded full state at the final point; the tail; the
+head snapshot with its encoded full state; and the signers of the last hop's run. It is keyed by
+fork, and at most one record exists: storing a record for another fork replaces it. The record is
+memory only. Its encoding has no version: bytes written with an earlier set of fields do not decode.
 
-A **proof evidence record** holds the fork it belongs to, a proof of the stored-proof shape (its
-start, its hops, its final point and the state there), the latest point seen on that fork and the
+A **proof evidence record** holds the fork it belongs to, a proof of the stored proof's proven part
+(its start, its hops, its final point and the state there), the latest point seen on that fork and the
 state at that latest point. A state the node does not hold is recorded as empty bytes (`0x`).
 Audit evidence is keyed by the audited dispute's hash; sync evidence is keyed by the hash of the
 proof's final point snapshot. The two key spaces never collide.
@@ -74,11 +80,15 @@ there: the hop at 10 is dropped and the hop at 12 is kept.
 **<a id="req-proofstore-1-v5keyp"></a>`REQ-PROOFSTORE-1-V5KEYP` — One stored proof, for the
 active fork.** A node MUST hold at most one stored proof, and only for one fork; storing a proof for
 another fork MUST replace the previous one. The record holds exactly the anchor, the hops, the
-final point and the full state at the final point; the tail MUST NOT be stored in it. Only data
-that a walk from the record's anchor verified enters it
-([`REQ-SP-2-ST4JJ4`](../disputes/state-proofs.md#req-sp-2-st4jj4)). The record is never checked
+final point and the full state at it, the tail, the head and its full state, and the signers of the
+last hop's run. Only data
+that a walk from the record's anchor verified enters its anchor, hops and final point
+([`REQ-SP-2-ST4JJ4`](../disputes/state-proofs.md#req-sp-2-st4jj4)); the rules of
+the tail and the head are in [`REQ-PROOFSTORE-9-H50Z18`](proof-store.md#req-proofstore-9-h50z18).
+The record is never checked
 against block storage on read: a block, snapshot or signature missing or changed below the final
-point after the record was written does not change it or what readers build from it. Storage
+point after the record was written does not change it or what readers build from it, and a signature
+only block storage holds does not enter the tail. Storage
 grants no validity: a record read back after a restart re-enters verification
 ([`REQ-STOR-3-4RJGER` (Restart recovery without trust)](durability.md#req-stor-3-4rjger)).
 
@@ -114,8 +124,8 @@ history already proves; it then builds from that lower final point, which is sti
 **<a id="req-proofstore-2-dbn7sy"></a>`REQ-PROOFSTORE-2-DBN7SY` — Advance with own finality.**
 After a block commits on the active fork, and after late signatures merge into a stored block of
 the active fork, the node MUST advance the stored proof. Without a record it first starts one at
-the anchor, only when it holds the state there. It then derives, over its executed block history
-from the record's final point upward, each later point that can be proved final
+the anchor, only when it holds the state there. It then derives, over the record's tail
+(block history where the tail has a gap), each later point that can be proved final
 ([`REQ-SP-8-9ZCCEJ`](../disputes/state-proofs.md#req-sp-8-9zccej)), appends them as hops and
 brings the record to its minimal form: covered hops are dropped from the first to the last but one,
 and again until none is covered, and then every run is cut. The minimal form is assumed, not
@@ -140,9 +150,10 @@ without an own final point, or with one at or below that start
 record is then the received hops rooted at that start, and a proof kept out writes nothing to it.
 Such a record keeps the received hops, since a verified hop needs no other evidence, and gets its
 minimal form at the next advance; its last hop is cut to the run that carries its required
-signatures, because its tail is replayed as block history. The record is written only when its final point is
+signatures, because its tail is replayed as executed blocks. The record is written only when its final point is
 later than the stored one, and only when the node holds the state at the walk's final point; a
-received proof that ends at the stored final point changes nothing. When the run consumed by the
+received proof that ends at the stored final point changes nothing it proves; the blocks replayed above
+it enter the tail as executed blocks. When the run consumed by the
 last hop is not held, so that hop cannot be cut, nothing is written. How a received proof merges
 with a stored proof it does not extend is
 [`OQ-SPEC-PROOFSTORE-4-WJWVVW`](../open-questions.md#oq-spec-proofstore-4-wjwvvw).
@@ -153,9 +164,10 @@ record's anchor, the node MUST re-root the stored proof there. Hops whose final 
 below the new anchor are dropped. The remaining hops are kept, in the minimal form from the new
 anchor, when that form or else the hops as they are verify from the new anchor to the same final
 point. Otherwise the record restarts at the new anchor with the state there and
-then advances over block history
+then advances over its tail
 ([`REQ-PROOFSTORE-2-DBN7SY`](proof-store.md#req-proofstore-2-dbn7sy)). When the node holds no state
-at the new anchor and no kept hop verifies, the record is kept unchanged. Re-rooting the kept hops
+at the new anchor and no kept hop verifies, or the new anchor is above the head and no kept hop
+verifies, the record is kept unchanged. The tail above the record's final point and the head stay. Re-rooting the kept hops
 needs neither block history nor the state at the new anchor, and no history is retained only for
 the restart. Only a chain anchor
 advance re-roots the record; a later own final point never does. Whether re-rooting waits for
@@ -164,7 +176,8 @@ base-layer finality of the adoption is
 
 **<a id="req-proofstore-5-zh56d4"></a>`REQ-PROOFSTORE-5-ZH56D4` — Reset on a fork change.** When the
 node installs the genesis of a fork for which it holds no stored proof, the stored proof MUST become
-that genesis alone, as anchor and final point with no hop, with the installed state. This replaces
+that genesis alone, as anchor, final point and head with no hop and no tail, with the installed
+state. This replaces
 the previous fork's record; nothing of the old record enters the new one. A stored proof the node
 already holds for that fork is kept. A proof the node needs for an old fork comes only from proof
 evidence ([`REQ-PROOFSTORE-7-B5PW2P`](proof-store.md#req-proofstore-7-b5pw2p)).
@@ -175,7 +188,7 @@ proof: the synchronization responder, the node's own dispute, the snapshot updat
 audit's local final tier ([`REQ-SP-9-RNXP56`](../disputes/state-proofs.md#req-sp-9-rnxp56)) and the
 counters that need a proved final point. A proof at a requested height holds the record's hops whose
 milestones end at or below that height, leaving out hops wholly below the local mirror's anchor, then
-the linked tail from executed block history: appended to the last hop, or starting at the anchor
+the linked tail from the record (block history where the tail has a gap): appended to the last hop, or starting at the anchor
 block when no hop is left. A proof of the final point only leaves out the tail. A missing or
 unlinked tail block MUST make construction fail; an incomplete proof is never returned. The node's
 local final point is the record's final point when the record holds a hop, and none otherwise. The
@@ -241,6 +254,31 @@ entries, fraud proofs, proof evidence or the stored proof. Pruned data is absent
 ([`OQ-SPEC-PROOFSTORE-11-9X8JFG` (Missing-evidence policy with pruned storage)](../open-questions.md#oq-spec-proofstore-11-9x8jfg)); a later verified proof that carries a pruned hop merges
 without restoring the dropped history. The retention bounds are
 [`REQ-STOR-4-MF6FT6` (Obligation-bounded retention)](durability.md#req-stor-4-mf6ft6).
+
+**<a id="req-proofstore-9-h50z18"></a>`REQ-PROOFSTORE-9-H50Z18` — The tail and the head.** When a
+block commits on the active fork, its block MUST join the record's tail, and the snapshot and state
+after it MUST become the head, in the synchronous step that commits it. A block the tail already
+holds, a block that is not at the height above the head, and a block that does not link to the head
+MUST be refused, with nothing written. Without a record nothing is written either; the advance that
+starts the record then takes the tail and the head from block history. A newly admitted signature of
+a tail block MUST join that block, and the next advance
+([`REQ-PROOFSTORE-2-DBN7SY`](proof-store.md#req-proofstore-2-dbn7sy)) can then move the final point.
+A signature of any other block, the final block included, changes nothing in the record. A dispute
+replay writes neither a block nor a signature, so a signature that only a dispute audit stored is
+still new to the record and enters it with the first live copy.
+
+An advance that moves the final point leaves in the tail exactly the blocks above it, also those that
+were appended while it ran, and keeps the head. When a state above the head is installed, that point
+becomes the head and the tail is empty: the executed blocks below it are not linked to it. A state
+installed at or below the head changes nothing. The blocks of the last hop's run that the tail holds
+are stored in the tail only, with the signatures of both; a reader gets the hop's run whole, cut to
+the signers it was proven with, so a later signature on a run block does not change the proof.
+
+The node reads its next height, the block and snapshot below the next block, the head state and the
+latest signature of a participant from the record first, and from block history where the record
+holds nothing there. Block history still keeps every executed block, snapshot and state, under
+[`REQ-PROOFSTORE-8-R38KY5`](proof-store.md#req-proofstore-8-r38ky5); today it alone holds the
+snapshots and states between the final point and the head.
 
 ## Assumptions and constraints
 
@@ -692,6 +730,58 @@ final-point block whose block below is deleted and fails no operation.
 <a id="req-proofstore-8-r38ky5.t1.p15"></a>`REQ-PROOFSTORE-8-R38KY5.T1.P15` — Pruning on, a participant that deleted the history its final hop skips falls behind and synchronizes from a peer whose proof hops over those heights: the served head is installed, the missing history is no conflict, the responder is neither rejected nor blacklisted, no proof evidence is kept, and the deleted heights stay deleted.
 
 <a id="req-proofstore-8-r38ky5.t1.p16"></a>`REQ-PROOFSTORE-8-R38KY5.T1.P16` — Pruning on, a late signature advances the final point while the local mirror holds a dispute on the active fork: the blocks and states the new final hop skips are still deleted.
+
+#### <a id="req-proofstore-9-h50z18.t1"></a>`REQ-PROOFSTORE-9-H50Z18.T1`
+
+**Requirements / invariants:**
+
+[`REQ-PROOFSTORE-9-H50Z18`](proof-store.md#req-proofstore-9-h50z18)
+
+**Setup and stimulus:**
+
+Append executed blocks, in order, twice, out of order and unlinked; advance, also while a block is
+appended; add signatures to tail blocks and to blocks at and below the final point; re-root below the
+final point and at a tail block; install states above and below the head and another fork's genesis;
+let a signature reach only block history.
+
+**Expected result:**
+
+The tail is the linked blocks above the final point and the head is the state after the last of them;
+a refused block or signature leaves the record as it was; no appended block is lost.
+
+**Required permutations:**
+
+<a id="req-proofstore-9-h50z18.t1.p1"></a>`REQ-PROOFSTORE-9-H50Z18.T1.P1` — Executed blocks are appended: they are the tail, and the head is the state after the last one.
+
+<a id="req-proofstore-9-h50z18.t1.p2"></a>`REQ-PROOFSTORE-9-H50Z18.T1.P2` — An advance: the tail starts above the new final point, and the head stays.
+
+<a id="req-proofstore-9-h50z18.t1.p3"></a>`REQ-PROOFSTORE-9-H50Z18.T1.P3` — The run of the final point goes on into the tail: its blocks are stored in the tail only, and the hop proves with them.
+
+<a id="req-proofstore-9-h50z18.t1.p4"></a>`REQ-PROOFSTORE-9-H50Z18.T1.P4` — A late signature on a tail block: the next advance moves the final point.
+
+<a id="req-proofstore-9-h50z18.t1.p5"></a>`REQ-PROOFSTORE-9-H50Z18.T1.P5` — A signature on the final block and one on a block below it: the record does not change.
+
+<a id="req-proofstore-9-h50z18.t1.p6"></a>`REQ-PROOFSTORE-9-H50Z18.T1.P6` — A block above the next height that names the head as the block below it is refused.
+
+<a id="req-proofstore-9-h50z18.t1.p7"></a>`REQ-PROOFSTORE-9-H50Z18.T1.P7` — A block at the next height that does not link to the head is refused.
+
+<a id="req-proofstore-9-h50z18.t1.p8"></a>`REQ-PROOFSTORE-9-H50Z18.T1.P8` — A first block that does not link to the genesis is refused.
+
+<a id="req-proofstore-9-h50z18.t1.p9"></a>`REQ-PROOFSTORE-9-H50Z18.T1.P9` — The same block appended again is refused.
+
+<a id="req-proofstore-9-h50z18.t1.p10"></a>`REQ-PROOFSTORE-9-H50Z18.T1.P10` — A block appended while an advance runs stays above the new final point.
+
+<a id="req-proofstore-9-h50z18.t1.p11"></a>`REQ-PROOFSTORE-9-H50Z18.T1.P11` — A re-root below the final point keeps the tail and the head.
+
+<a id="req-proofstore-9-h50z18.t1.p12"></a>`REQ-PROOFSTORE-9-H50Z18.T1.P12` — A re-root at a tail block restarts the proof there and keeps the tail above it and the head.
+
+<a id="req-proofstore-9-h50z18.t1.p13"></a>`REQ-PROOFSTORE-9-H50Z18.T1.P13` — A state above the head is installed: the head is there without a tail, and the next block goes on it.
+
+<a id="req-proofstore-9-h50z18.t1.p14"></a>`REQ-PROOFSTORE-9-H50Z18.T1.P14` — A state at the head or below it is installed: the record does not change.
+
+<a id="req-proofstore-9-h50z18.t1.p15"></a>`REQ-PROOFSTORE-9-H50Z18.T1.P15` — The genesis of another fork is installed: the old tail is gone, and the head is that genesis.
+
+<a id="req-proofstore-9-h50z18.t1.p16"></a>`REQ-PROOFSTORE-9-H50Z18.T1.P16` — A signature that only block history holds, as a dispute audit stores it: the final point moves only with the first live copy.
 
 ## Future Work
 

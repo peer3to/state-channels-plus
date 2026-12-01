@@ -1229,7 +1229,20 @@ export async function dropStoredBlock(
 ): Promise<void> {
     const dropped = await h.execOnHost(
         h.getPeer(peerIndex),
-        (sm, args) => sm.storage.blocks.deleteBlock(sm.forkId, args.height),
+        (sm, args) => {
+            const { stateProofModule, storage } = sm;
+            if (stateProofModule.tailBlock(sm.forkId, args.height)) {
+                // a tail is linked: the blocks below go with it
+                const stored = storage.storedProofs.get(sm.forkId)!;
+                const keptCount =
+                    stateProofModule.nextHeight(sm.forkId) - 1 - args.height;
+                storage.storedProofs.set(sm.forkId, {
+                    ...stored,
+                    tail: stored.tail.slice(stored.tail.length - keptCount)
+                });
+            }
+            return storage.blocks.deleteBlock(sm.forkId, args.height);
+        },
         { height }
     );
     expect(dropped, `a stored block at height ${height}`).to.equal(true);

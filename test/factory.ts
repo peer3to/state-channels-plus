@@ -4,7 +4,12 @@
 // boots the whole Hardhat runtime — incl. hardhat-foundry's sync `forge config`
 // exec — blocking the worker's event loop for ~800ms.
 import { Block, StateSnapshot } from "@/models";
-import type { ProofEvidence, ReduceData, StoredProof } from "@/types/disputes";
+import type {
+    ProofEvidence,
+    ProvenHistory,
+    ReduceData,
+    StoredProof
+} from "@/types/disputes";
 import {
     DisputeFraudProofType,
     FraudProofType,
@@ -750,11 +755,9 @@ export function milestoneProof(
 }
 
 /**
- * A stored proof of `forkId`: an anchor at `anchorHeight`, then `hopCount`
- * hops at the next heights. Each hop's block commits to its snapshot, and the
- * final state hashes to the final snapshot's state hash. With `signers`, the
- * first authors each hop block and the others co-sign it (as
- * `coSignedBlock`); the proof then resolves once every hop is signed.
+ * A stored proof of `forkId`: a proven history (see `provenHistory`) with one
+ * tail block above its final point. The latest snapshot is that block's, with
+ * the state there (hashing to its state hash).
  */
 export function storedProof(
     forkId: ForkId,
@@ -773,16 +776,69 @@ export function storedProof(
     anchorHeight: number = 0,
     signers?: ethers.Signer[]
 ): StoredProof | Promise<StoredProof> {
-    if (!signers) return unsignedStoredProof(forkId, hopCount, anchorHeight);
-    return signedStoredProof(forkId, hopCount, anchorHeight, signers);
+    const height = anchorHeight + hopCount + 1;
+    const encodedLatestState = hexString(64);
+    const latestSnapshot = stateSnapshot({
+        forkId,
+        blockHeight: height,
+        snapshotData: {
+            stateMachineStateHash: ethers.keccak256(encodedLatestState)
+        }
+    });
+    const tailBlock = block({
+        header: transactionHeader({ forkId, transactionCnt: height }),
+        stateSnapshotHash: latestSnapshot.hash
+    });
+    const withHead = (proven: ProvenHistory): StoredProof => ({
+        ...proven,
+        lastRunSigners: [ethers.Wallet.createRandom().address],
+        tail: [
+            { signedBlock: tailBlock.signedBlock, signatures: [signature()] }
+        ],
+        latestSnapshot: latestSnapshot.toStruct(),
+        encodedLatestState
+    });
+    if (!signers)
+        return withHead(provenHistory(forkId, hopCount, anchorHeight));
+    return provenHistory(forkId, hopCount, anchorHeight, signers).then(
+        withHead
+    );
 }
 
-function unsignedStoredProof(
+/**
+ * A proven history of `forkId`: an anchor at `anchorHeight`, then `hopCount`
+ * hops at the next heights. Each hop's block commits to its snapshot, and the
+ * final state hashes to the final snapshot's state hash. With `signers`, the
+ * first authors each hop block and the others co-sign it (as
+ * `coSignedBlock`); the proof then resolves once every hop is signed.
+ */
+export function provenHistory(
+    forkId: ForkId,
+    hopCount: number,
+    anchorHeight?: number
+): ProvenHistory;
+export function provenHistory(
+    forkId: ForkId,
+    hopCount: number,
+    anchorHeight: number,
+    signers: ethers.Signer[]
+): Promise<ProvenHistory>;
+export function provenHistory(
+    forkId: ForkId,
+    hopCount: number,
+    anchorHeight: number = 0,
+    signers?: ethers.Signer[]
+): ProvenHistory | Promise<ProvenHistory> {
+    if (!signers) return unsignedProvenHistory(forkId, hopCount, anchorHeight);
+    return signedProvenHistory(forkId, hopCount, anchorHeight, signers);
+}
+
+function unsignedProvenHistory(
     forkId: ForkId,
     hopCount: number,
     anchorHeight: number,
     author?: Address
-): StoredProof {
+): ProvenHistory {
     const encodedFinalizedState = hexString(64);
     const finalStateHash = ethers.keccak256(encodedFinalizedState);
     // the final point is the last hop, or the anchor when there is none
@@ -828,13 +884,13 @@ function unsignedStoredProof(
     };
 }
 
-async function signedStoredProof(
+async function signedProvenHistory(
     forkId: ForkId,
     hopCount: number,
     anchorHeight: number,
     [author, ...coSigners]: ethers.Signer[]
-): Promise<StoredProof> {
-    const proof = unsignedStoredProof(
+): Promise<ProvenHistory> {
+    const proof = unsignedProvenHistory(
         forkId,
         hopCount,
         anchorHeight,
@@ -859,7 +915,7 @@ export function syncEvidenceKey(evidence: ProofEvidence): string {
 }
 
 /**
- * Proof evidence of `forkId`: a stored proof (see `storedProof`, signed by
+ * Proof evidence of `forkId`: a proven history (see `provenHistory`, signed by
  * `signers` when given) and a latest snapshot one height above its final
  * point, with the state there (hashing to the latest snapshot's state hash).
  */
@@ -875,7 +931,7 @@ export function proofEvidence(
     signers?: ethers.Signer[]
 ): ProofEvidence | Promise<ProofEvidence> {
     const encodedLatestState = hexString(64);
-    const withProof = (proof: StoredProof): ProofEvidence => ({
+    const withProof = (proof: ProvenHistory): ProofEvidence => ({
         forkId,
         proof,
         latestSnapshot: stateSnapshot({
@@ -887,6 +943,6 @@ export function proofEvidence(
         }).toStruct(),
         encodedLatestState
     });
-    if (!signers) return withProof(storedProof(forkId, hopCount));
-    return storedProof(forkId, hopCount, 0, signers).then(withProof);
+    if (!signers) return withProof(provenHistory(forkId, hopCount));
+    return provenHistory(forkId, hopCount, 0, signers).then(withProof);
 }

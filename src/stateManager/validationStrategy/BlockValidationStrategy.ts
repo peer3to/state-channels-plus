@@ -144,6 +144,11 @@ export default class BlockValidationStrategy extends AValidationStrategy {
         // whose exit is pending persists later growth without relaying it.
         this.storage.blocks.storeBlock(block);
         const sm = this.p2pManager.stateManager;
+        sm.stateProofModule.addSignatures(
+            block.forkId,
+            block.hash,
+            block.confirmationSignatures
+        );
         if (
             sm.status !== Status.PARTICIPATING ||
             !sm.membershipService.isSignerInBlockUnion(block)

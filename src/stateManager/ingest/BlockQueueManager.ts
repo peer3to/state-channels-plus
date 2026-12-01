@@ -243,7 +243,7 @@ export default class BlockQueueManager {
         // landed since; the entries drain via the post-transition call.
         if (activeForkId !== this.stateManager.forkId) return;
         const maxHeight =
-            this.stateManager.storage.blocks.getNextBlockHeight(activeForkId);
+            this.stateManager.stateProofModule.nextHeight(activeForkId);
 
         const entries = this.stateManager.storage.queues.tryDequeuePriority(
             activeForkId,
@@ -546,7 +546,7 @@ export default class BlockQueueManager {
             return;
         }
 
-        const nextHeight = this.stateManager.storage.blocks.getNextBlockHeight(
+        const nextHeight = this.stateManager.stateProofModule.nextHeight(
             entry.block.forkId
         );
 
@@ -758,10 +758,10 @@ export default class BlockQueueManager {
     }
 
     private isFreeHeightBelowInstalledHistory(block: Block): boolean {
-        const blocks = this.stateManager.storage.blocks;
+        const { stateProofModule, storage } = this.stateManager;
         return (
-            block.height < blocks.getNextBlockHeight(block.forkId) &&
-            !blocks.getBlock(block.forkId, block.height)
+            block.height < stateProofModule.nextHeight(block.forkId) &&
+            !storage.blocks.getBlock(block.forkId, block.height)
         );
     }
 
@@ -773,8 +773,10 @@ export default class BlockQueueManager {
     }
 
     private isBlockStored(block: Block): boolean {
+        const { stateProofModule, storage } = this.stateManager;
         return (
-            this.stateManager.storage.blocks.getBlock(block.hash) !== undefined
+            (stateProofModule.tailBlock(block.forkId, block.hash) ??
+                storage.blocks.getBlock(block.hash)) !== undefined
         );
     }
 }

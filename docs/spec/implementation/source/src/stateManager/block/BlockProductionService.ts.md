@@ -10,6 +10,7 @@
 - [`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](../../../../../specification/peer-communication/synchronization.md#req-sync-5-m7w6jx)
 - [`REQ-MSGSTORE-1-6ME9D7` (Content-addressed store with tip tracking)](../../../../../specification/storage/message-blocks.md#req-msgstore-1-6me9d7)
 - [`REQ-SM-12-J6QD9B` (Every chain-accepted inbound message MUST be processed successfully)](../../../../../specification/protocol-model/state-machines.md#req-sm-12-j6qd9b)
+- [`REQ-PROOFSTORE-9-H50Z18` (The tail and the head)](../../../../../specification/storage/proof-store.md#req-proofstore-9-h50z18)
   Missing: `playTransaction` carries the whole pending inbound run and never retries with fewer blocks after an out-of-gas failure; tracked by [`FIND-INBOUND-GAS-1-2BZ8DE`](../../../../../audit/open-findings.md#find-inbound-gas-1-2bz8de).
 
 ## UNIT-TEST-BLOCK-PRODUCTION-1-5ED0EB

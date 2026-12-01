@@ -10,6 +10,7 @@
 - [`REQ-GOSSIP-3-HQZNQX` (Re-broadcast on growth)](../../../../../specification/peer-communication/block-gossip.md#req-gossip-3-hqznqx)
 - [`REQ-DISPUTE-PIPE-8-BVR8XV` (Dispute admission orders block signatures)](../../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-8-bvr8xv)
 - [`REQ-BLOCK-PIPE-11-DCHAJ2` (Signature admission by participant union)](../../../../../specification/block-progression/block-processing.md#req-block-pipe-11-dchaj2)
+- [`REQ-PROOFSTORE-9-H50Z18` (The tail and the head)](../../../../../specification/storage/proof-store.md#req-proofstore-9-h50z18)
 
 ## UNIT-TEST-BLOCKVALIDATION-STRATEGY-1-TXXZHH
 

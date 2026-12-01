@@ -779,6 +779,9 @@ Specification cases tested: 11/11.
 [`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../specification/storage/proof-store.md#req-proofstore-8-r38ky5)
 Specification cases tested: 16/16.
 
+[`REQ-PROOFSTORE-9-H50Z18` (The tail and the head)](../specification/storage/proof-store.md#req-proofstore-9-h50z18)
+Specification cases tested: 16/16.
+
 [`REQ-PSCSTORE-1-7BDTEV` (Complete ordered change points)](../specification/storage/participant-changes.md#req-pscstore-1-7bdtev)
 Specification cases tested: 7/7.
 

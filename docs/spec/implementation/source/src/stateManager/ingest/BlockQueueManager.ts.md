@@ -11,6 +11,7 @@
 - [`REQ-BLOCK-PIPE-9-QA66GT` (Dead-fork containment)](../../../../../specification/block-progression/block-processing.md#req-block-pipe-9-qa66gt)
 - [`REQ-LIF-7-0XZBDM` (A committed dispute suspends off-chain execution on the disputed fork)](../../../../../specification/settlement/lifecycle.md#req-lif-7-0xzbdm)
 - [`REQ-GOSSIP-4-J5Z4DF` (Eligible transport contribution)](../../../../../specification/peer-communication/block-gossip.md#req-gossip-4-j5z4df)
+- [`REQ-PROOFSTORE-9-H50Z18` (The tail and the head)](../../../../../specification/storage/proof-store.md#req-proofstore-9-h50z18)
   Contradicts: `ingestBlockConfirmation`'s catch swallows local faults (logs, drops the copy, returns the accepting verdict) instead of failing, though this requirement's refresh failure is fatal and sdk.md requires unexpected errors to surface — accepted under the loose-policy decision (engineer, 2026-10-16): local intake failures are tolerated and nobody is blacklisted for them; the general rate limit is the spam bound, [`FIND-RUNTIME-2-4B0D0Q`](../../../../../audit/open-findings.md#find-runtime-2-4b0d0q)
 - [`REQ-GOSSIP-2-9PMMNH` (Verdict-mapped consequences)](../../../../../specification/peer-communication/block-gossip.md#req-gossip-2-9pmmnh)
 - [`INV-MIRROR-1-VAF778` (Single implementation)](../../../../../specification/enforcement/local-mirror.md#inv-mirror-1-vaf778)

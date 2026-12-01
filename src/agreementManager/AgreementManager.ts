@@ -15,7 +15,7 @@ import {
     type ProofTierWalk,
     type StateProofEvidence
 } from "@/stateProof/types";
-import Storage, { SortOrder } from "@/storage";
+import Storage from "@/storage";
 import type { EvidenceKey } from "@/storage/keys";
 import { ReduceData } from "@/types";
 import type { StoredProofHop } from "@/types/disputes";
@@ -116,9 +116,7 @@ class AgreementManager {
         forkId: ForkId,
         participantAdr: Address
     ): { block: Block; signature: Signature } | undefined {
-        const blocks = this.storage.blocks.getIterator(forkId, SortOrder.DESC);
-
-        for (const block of blocks) {
+        for (const block of this.stateProofModule.executedBlocksDown(forkId)) {
             const signature = block.findSignature(participantAdr);
 
             if (signature) {

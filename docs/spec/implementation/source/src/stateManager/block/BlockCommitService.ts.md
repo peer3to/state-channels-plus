@@ -10,6 +10,7 @@
 - [`REQ-DISPUTE-PIPE-8-BVR8XV` (Dispute admission orders block signatures)](../../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-8-bvr8xv)
 - [`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](../../../../../specification/storage/proof-store.md#req-proofstore-2-dbn7sy)
 - [`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](../../../../../specification/peer-communication/synchronization.md#req-sync-5-m7w6jx)
+- [`REQ-PROOFSTORE-9-H50Z18` (The tail and the head)](../../../../../specification/storage/proof-store.md#req-proofstore-9-h50z18)
 
 ## UNIT-TEST-BLOCK-COMMIT-SERVICE-1-V6TP9S
 

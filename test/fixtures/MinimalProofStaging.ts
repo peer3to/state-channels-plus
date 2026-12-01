@@ -1,17 +1,20 @@
 // @spec-test-coverage-ignore: staged block histories exercised by explicit StateProofModule declarations
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
 import { Block, StateSnapshot } from "@/models";
+import { toProvenHistory, toStoredProof } from "@/stateProof/storedTail";
 import type { StoredProofHop } from "@/types/disputes";
-import type { Address, BlockHeight, Bytes, Hash } from "@/types/types";
+import type { Address, BlockHeight, Bytes, ForkId, Hash } from "@/types/types";
 import { Codec, Type } from "@/utils";
 import * as factory from "@test/factory";
 import { suppressTimeoutChecks } from "@test/fixtures/OlderDisputeStaging";
 import { installStoredProof } from "@test/fixtures/StateProofModuleStaging";
 import {
     reRootStoredProofAt,
+    resetToReducedFork,
     storedProofView
 } from "@test/fixtures/StoredProofStaging";
 import { SeededRng } from "@test/utils/SeededRng";
+import { waitFor } from "@test/utils/waitFor";
 import type { MessageBlockStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 import { expect } from "chai";
 import { ethers } from "ethers";
@@ -38,6 +41,17 @@ export type HistoryBlock = {
  * the message block without its messages.
  */
 export type JoinRecord = "held" | "mirrored only" | "held without messages";
+
+/** What peer 0's stored proof holds at and above its final point. */
+export type HeadView = {
+    finalizedHeight: BlockHeight;
+    /** Each tail block as "<height> <signers>". */
+    tail: string[];
+    /** The height of the latest snapshot; -1 at the genesis. */
+    latestHeight: BlockHeight;
+    /** The latest state as text: "state at <height>". */
+    latestState: string;
+};
 
 type Member = { signer: ethers.Signer; address: Address };
 
@@ -105,8 +119,8 @@ export class StagedHistory {
         joinRecord: JoinRecord = "held"
     ): Promise<void> {
         const previous = this.lastSnapshot();
-        const staged = await this.buildNext(block);
-        this.blocks.push(staged);
+        await this.stage(block);
+        const staged = this.blocks.at(-1)!;
         if (staged.inbound) await this.storeInbound(staged.inbound, joinRecord);
         await this.h.execOnHost(
             this.h.getPeer(0),
@@ -118,14 +132,13 @@ export class StagedHistory {
                     )!;
                 const snapshotType =
                     genesis.constructor as typeof StateSnapshot;
-                storage.stateSnapshots.storeStateSnapshot(
-                    snapshotType.from(
-                        modules.Codec.decode(
-                            args.encodedSnapshot,
-                            modules.Type.StateSnapshot
-                        )
+                const snapshot = snapshotType.from(
+                    modules.Codec.decode(
+                        args.encodedSnapshot,
+                        modules.Type.StateSnapshot
                     )
                 );
+                storage.stateSnapshots.storeStateSnapshot(snapshot);
                 storage.stateMachineStates.storeStateMachineState(
                     args.encodedState
                 );
@@ -134,28 +147,22 @@ export class StagedHistory {
                         sm.forkId,
                         args.height
                     );
-                storage.blocks.storeBlock(
-                    sm.stateProofModule.getLastBlockFromMilestone({
-                        blockConfirmations: [
-                            modules.Codec.decode(
-                                args.encodedConfirmation,
-                                modules.Type.BlockConfirmation
-                            )
-                        ]
-                    })!
-                );
+                const block = sm.stateProofModule.getLastBlockFromMilestone({
+                    blockConfirmations: [
+                        modules.Codec.decode(
+                            args.encodedConfirmation,
+                            modules.Type.BlockConfirmation
+                        )
+                    ]
+                })!;
+                storage.blocks.storeBlock(block);
+                sm.stateProofModule.appendBlock(block, {
+                    snapshot,
+                    encodedState: args.encodedState
+                });
             },
             {
-                encodedSnapshot: String(
-                    Codec.encode(staged.snapshot.toStruct(), Type.StateSnapshot)
-                ),
-                encodedState: String(staged.encodedState),
-                encodedConfirmation: String(
-                    Codec.encode(
-                        staged.block.blockConfirmationStruct,
-                        Type.BlockConfirmation
-                    )
-                ),
+                ...encodeStaged(staged),
                 isChangePoint:
                     this.membersOf(previous) !==
                     this.membersOf(staged.snapshot),
@@ -166,6 +173,173 @@ export class StagedHistory {
 
     async appendAll(blocks: HistoryBlock[]): Promise<void> {
         for (const block of blocks) await this.append(block);
+    }
+
+    /** The next block of the history, which no peer holds; it names `previousHash` as the block below it. */
+    async stage(
+        block: HistoryBlock,
+        previousHash: Hash = this.blocks.at(-1)?.block.hash ?? this.genesis.hash
+    ): Promise<void> {
+        this.blocks.push(await this.buildNext(block, previousHash));
+    }
+
+    /** The hash of the block at `height`. */
+    hashOf(height: BlockHeight): Hash {
+        return this.blocks[height].block.hash;
+    }
+
+    /** Peer 0 appends the block at `height` to its stored proof alone; whether it was appended. */
+    async appendToTail(height: BlockHeight): Promise<boolean> {
+        const staged = this.blocks[height];
+        return this.h.execOnHost(
+            this.h.getPeer(0),
+            (sm, args, modules) => {
+                const genesis =
+                    sm.storage.stateSnapshots.getGenesisSnapshotByForkId(
+                        sm.forkId
+                    )!;
+                const snapshotType =
+                    genesis.constructor as typeof StateSnapshot;
+                const block = sm.stateProofModule.getLastBlockFromMilestone({
+                    blockConfirmations: [
+                        modules.Codec.decode(
+                            args.encodedConfirmation,
+                            modules.Type.BlockConfirmation
+                        )
+                    ]
+                })!;
+                return sm.stateProofModule.appendBlock(block, {
+                    snapshot: snapshotType.from(
+                        modules.Codec.decode(
+                            args.encodedSnapshot,
+                            modules.Type.StateSnapshot
+                        )
+                    ),
+                    encodedState: args.encodedState
+                });
+            },
+            encodeStaged(staged)
+        );
+    }
+
+    /** Peer 0 installs the state of the block at `height` in its stored proof. */
+    async install(height: BlockHeight): Promise<void> {
+        await this.h.execOnHost(
+            this.h.getPeer(0),
+            (sm, args, modules) => {
+                const genesis =
+                    sm.storage.stateSnapshots.getGenesisSnapshotByForkId(
+                        sm.forkId
+                    )!;
+                sm.stateProofModule.resetStoredProof(
+                    (genesis.constructor as typeof StateSnapshot).from(
+                        modules.Codec.decode(
+                            args.encodedSnapshot,
+                            modules.Type.StateSnapshot
+                        )
+                    ),
+                    args.encodedState
+                );
+            },
+            encodeStaged(this.blocks[height])
+        );
+    }
+
+    /** Peer 0 installs the genesis of a fork reduced to the state of the block at `height`. Returns that fork. */
+    async installReducedFork(height: BlockHeight): Promise<ForkId> {
+        const { forkId } = await resetToReducedFork(
+            this.h,
+            0,
+            this.genesis.forkID,
+            height
+        );
+        return forkId;
+    }
+
+    /** Peer 0 receives `letters`' signatures of the block at `height`; whether its tail took one. */
+    async sign(height: BlockHeight, letters: MemberLetters): Promise<boolean> {
+        const { block } = this.blocks[height];
+        return this.h.execOnHost(
+            this.h.getPeer(0),
+            (sm, args) =>
+                sm.stateProofModule.addSignatures(
+                    sm.forkId,
+                    args.blockHash,
+                    args.signatures
+                ),
+            {
+                blockHash: block.hash,
+                signatures: await Promise.all(
+                    [...letters].map((letter) =>
+                        block.sign(this.member(letter).signer)
+                    )
+                )
+            }
+        );
+    }
+
+    /** Peer 0 appends `block` while an advance of its stored proof waits at its walk. */
+    async appendDuringAdvance(block: HistoryBlock): Promise<void> {
+        const { stub } = this.h.control(this.h.getPeer(0));
+        await stub.holdStoredProofWalkFrom(this.genesis.hash).request();
+        await this.h.execOnHost(this.h.getPeer(0), (sm) => {
+            // detached: the advance waits at its walk until released
+            void sm.stateProofModule.advanceStoredProof(sm.forkId);
+        });
+        await waitFor(
+            async () =>
+                (await stub.getStoredProofWalkHoldEntered().request()) === 1
+        );
+        await this.append(block);
+        await stub.releaseStoredProofWalk().request();
+    }
+
+    /** Peer 0's final point, tail and head once its queued stored-proof writes are done. */
+    async head(forkId?: ForkId): Promise<HeadView> {
+        const view = (await storedProofView(this.h, 0, forkId))!;
+        const stored = Codec.decode(view.encoded, Type.StoredProof);
+        const latest = StateSnapshot.from(stored.latestSnapshot);
+        return {
+            finalizedHeight: view.finalized.height,
+            tail: stored.tail.map((confirmation) =>
+                this.describe(Block.fromBlockConfirmation(confirmation))
+            ),
+            latestHeight: latest.isGenesis ? -1 : latest.blockHeight,
+            latestState: ethers.toUtf8String(stored.encodedLatestState)
+        };
+    }
+
+    /** The block heights of the last hop's run as peer 0 stores it, without its tail. */
+    async storedRunHeights(): Promise<BlockHeight[]> {
+        const view = (await storedProofView(this.h, 0))!;
+        const stored = Codec.decode(view.encoded, Type.StoredProof);
+        return stored.hops
+            .at(-1)!
+            .milestone.blockConfirmations.map(
+                (confirmation) =>
+                    Block.fromBlockConfirmation(confirmation).height
+            );
+    }
+
+    /** Peer 0's head as its readers see it: the next height, and the block and state there. */
+    async readHead(): Promise<{
+        nextHeight: BlockHeight;
+        blockHeight: BlockHeight | null;
+        state: string;
+    }> {
+        const read = await this.h.execOnHost(this.h.getPeer(0), (sm) => {
+            const latest = sm.stateProofModule.latest(sm.forkId)!;
+            return {
+                nextHeight: sm.stateProofModule.nextHeight(sm.forkId),
+                blockHeight: latest.block?.height ?? null,
+                encodedState: String(latest.encodedState)
+            };
+        });
+        return {
+            nextHeight: read.nextHeight,
+            blockHeight: read.blockHeight,
+            state: ethers.toUtf8String(read.encodedState)
+        };
     }
 
     /** Peer 0's inbound storage receives the JOINs of the block at `height`. */
@@ -199,7 +373,8 @@ export class StagedHistory {
     /** Peer 0's stored proof has one hop per block of `heights`, one block each. */
     async installHops(heights: BlockHeight[]): Promise<void> {
         const points = heights.map((height) => this.blocks[height]);
-        await installStoredProof(this.h, 0, {
+        const latest = this.blocks.at(-1)!;
+        const proven = {
             anchorSnapshot: this.genesis.toStruct(),
             hops: points.map(
                 ({ block, snapshot }): StoredProofHop => ({
@@ -211,7 +386,18 @@ export class StagedHistory {
             ),
             finalizedSnapshot: points.at(-1)!.snapshot.toStruct(),
             encodedFinalizedState: points.at(-1)!.encodedState
-        });
+        };
+        await installStoredProof(
+            this.h,
+            0,
+            toStoredProof(proven, {
+                tail: this.blocks
+                    .slice(heights.at(-1)! + 1)
+                    .map(({ block }) => block.blockConfirmationStruct),
+                latestSnapshot: latest.snapshot.toStruct(),
+                encodedLatestState: latest.encodedState
+            })
+        );
     }
 
     /**
@@ -220,13 +406,14 @@ export class StagedHistory {
      */
     async hops(): Promise<string[]> {
         const view = (await storedProofView(this.h, 0))!;
-        const stored = Codec.decode(view.encoded, Type.StoredProof);
-        return stored.hops.map(({ milestone }) =>
+        const { hops } = toProvenHistory(
+            Codec.decode(view.encoded, Type.StoredProof)
+        );
+        return hops.map(({ milestone }) =>
             milestone.blockConfirmations
-                .map((confirmation) => {
-                    const block = Block.fromBlockConfirmation(confirmation);
-                    return `${block.height} ${this.lettersOf(block.allSignerAddresses)}`;
-                })
+                .map((confirmation) =>
+                    this.describe(Block.fromBlockConfirmation(confirmation))
+                )
                 .join(", ")
         );
     }
@@ -266,6 +453,10 @@ export class StagedHistory {
         return this.lettersOf(snapshot.snapshotData.participants as Address[]);
     }
 
+    private describe(block: Block): string {
+        return `${block.height} ${this.lettersOf(block.allSignerAddresses)}`;
+    }
+
     private lettersOf(addresses: Iterable<Address>): MemberLetters {
         const held = new Set<Address>(addresses);
         return [...this.members]
@@ -278,11 +469,10 @@ export class StagedHistory {
         return this.members.get(letter)!;
     }
 
-    private async buildNext({
-        members,
-        signers = members,
-        joins
-    }: HistoryBlock): Promise<StagedBlock> {
+    private async buildNext(
+        { members, signers = members, joins }: HistoryBlock,
+        previousBlockHash: Hash
+    ): Promise<StagedBlock> {
         const previous = this.lastSnapshot();
         const height = this.blocks.length;
         const encodedState = ethers.hexlify(
@@ -326,8 +516,7 @@ export class StagedHistory {
                 participant: this.member(author).address,
                 timestamp: snapshot.timestamp
             }),
-            previousBlockHash:
-                this.blocks.at(-1)?.block.hash ?? this.genesis.hash,
+            previousBlockHash,
             stateSnapshotHash: snapshot.hash
         });
         const block = await unsigned.signAsAuthor(this.member(author).signer);
@@ -378,6 +567,19 @@ export class StagedHistory {
             }
         );
     }
+}
+
+/** `staged` as a peer's host takes it. */
+function encodeStaged({ block, snapshot, encodedState }: StagedBlock) {
+    return {
+        encodedSnapshot: String(
+            Codec.encode(snapshot.toStruct(), Type.StateSnapshot)
+        ),
+        encodedState: String(encodedState),
+        encodedConfirmation: String(
+            Codec.encode(block.blockConfirmationStruct, Type.BlockConfirmation)
+        )
+    };
 }
 
 /** A block of a random history, with what it adds to the expected proof. */

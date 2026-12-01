@@ -140,9 +140,8 @@ export default class ValidationService {
         }
 
         // isNext
-        const expectedNextHeight = this.storage.blocks.getNextBlockHeight(
-            block.forkId
-        );
+        const expectedNextHeight =
+            this.stateManager.stateProofModule.nextHeight(block.forkId);
         if (
             strategy.enforcesLiveForkAndOrderingGates &&
             block.height > expectedNextHeight
@@ -327,7 +326,7 @@ export default class ValidationService {
     } {
         return (
             entry.predecessor ??
-            this.storage.getPreviousBlockAndSnapshot(entry.block.coordinates)
+            this.stateManager.stateProofModule.previous(entry.block.coordinates)
         );
     }
 

@@ -28,7 +28,9 @@ export default class CalldataPostingService {
     public maybePostBlockOnChain(blockHash: Hash) {
         const sm = this.stateManager;
         // Retrieve the latest version of the block from storage (with all collected signatures)
-        const block = sm.storage.blocks.getBlock(blockHash);
+        const block =
+            sm.stateProofModule.tailBlock(sm.forkId, blockHash) ??
+            sm.storage.blocks.getBlock(blockHash);
         if (!block) {
             return;
         }

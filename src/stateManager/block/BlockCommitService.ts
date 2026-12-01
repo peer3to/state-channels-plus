@@ -80,6 +80,13 @@ export default class BlockCommitService {
             justPersist: isDisputeReplay
         });
         if (!isDisputeReplay) {
+            // the stored proof's tail and head move with the block; a fork
+            // left meanwhile has no stored proof
+            if (block.forkId === sm.forkId)
+                sm.stateProofModule.appendBlock(block, {
+                    snapshot: stateSnapshot,
+                    encodedState: encodedStateMachineState
+                });
             sm.membershipService.publishOffChainEligibility(
                 sm.storage.getParticipantsUnion(
                     block.coordinates,

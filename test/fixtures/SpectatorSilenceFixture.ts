@@ -3,6 +3,7 @@ import * as factory from "../factory";
 import { Block } from "@/models";
 import { BlockValidationResult, Status } from "@/types";
 import { Codec, Type } from "@/utils";
+import { storedProofView } from "@test/fixtures/StoredProofStaging";
 import { MathTestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -285,6 +286,10 @@ export async function assertSpectatorStoredMerge(pending = false) {
         expect(result.persistedSignatures).to.include.members(
             complete.confirmationSignatures
         );
+        // every participant signed the block now: it is the final point
+        expect(
+            (await storedProofView(h, spectator.index))?.finalized.height
+        ).to.equal(before.height);
         expect(await h.control(spectator).query.getStatus().request()).to.equal(
             pending ? Status.PENDING_PARTICIPANT : Status.SYNCED
         );

@@ -8,6 +8,7 @@
 - [`REQ-QSTORE-2-VYWJAQ` (Independent source allowances)](../../../../../specification/storage/queue.md#req-qstore-2-vywjaq)
 - [`REQ-BLOCK-PIPE-11-DCHAJ2` (Signature admission by participant union)](../../../../../specification/block-progression/block-processing.md#req-block-pipe-11-dchaj2)
 - [`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](../../../../../specification/storage/proof-store.md#req-proofstore-2-dbn7sy)
+- [`REQ-PROOFSTORE-9-H50Z18` (The tail and the head)](../../../../../specification/storage/proof-store.md#req-proofstore-9-h50z18)
 
 ## UNIT-TEST-STORED-BLOCK-MERGE-SERVICE-32-NJ5TZ6
 
@@ -19,6 +20,7 @@ Stored confirmation strategy outcomes
 - [x] `UNIT-TEST-STORED-BLOCK-MERGE-SERVICE-32-NJ5TZ6.P1` — a block this peer never stored → undefined, nothing persisted
 - [x] `UNIT-TEST-STORED-BLOCK-MERGE-SERVICE-32-NJ5TZ6.P2` — an identical stored confirmation → DUPLICATE, signature set untouched
 - [x] `UNIT-TEST-STORED-BLOCK-MERGE-SERVICE-32-NJ5TZ6.P3` — a genuine new participant signature → BROADCAST and the signature is persisted
+- [x] `UNIT-TEST-STORED-BLOCK-MERGE-SERVICE-32-NJ5TZ6.P16` — a genuine new participant signature that only block history holds → BROADCAST, and only then the final point moves
 - [x] `UNIT-TEST-STORED-BLOCK-MERGE-SERVICE-32-NJ5TZ6.P4` — stray signature only → stripped, post-strip re-check lands DUPLICATE
 - [x] `UNIT-TEST-STORED-BLOCK-MERGE-SERVICE-32-NJ5TZ6.P5` — stray + a real new signature → stray stripped, the real one merges, BROADCAST
 - [ ] `UNIT-TEST-STORED-BLOCK-MERGE-SERVICE-32-NJ5TZ6.P6` — under SpectatingValidationStrategy a genuine new signature → BROADCAST and persisted

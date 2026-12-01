@@ -1,8 +1,11 @@
 // @spec-test-coverage-ignore: stored proof staging exercised by explicit AgreementManagerStoredProof and E2E-StoredProof declarations
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
+import Block from "@/models/Block";
 import StateSnapshot from "@/models/StateSnapshot";
+import { toProvenHistory } from "@/stateProof/storedTail";
 import type { ProofEvidence, StoredProof, SyncPayload } from "@/types";
-import type { ForkId, Hash } from "@/types/types";
+import type { ProvenHistory } from "@/types/disputes";
+import type { BlockHeight, ForkId, Hash } from "@/types/types";
 import { Codec, Type } from "@/utils";
 import {
     evidenceBlockHashesAt,
@@ -63,7 +66,7 @@ export async function storedProofView(
     peerIndex: number,
     forkId?: ForkId
 ): Promise<StoredProofView | null> {
-    return h.execOnHost(
+    const view = await h.execOnHost(
         h.getPeer(peerIndex),
         async (sm, args, modules) => {
             const forkId = args.forkId ?? sm.forkId;
@@ -80,14 +83,6 @@ export async function storedProofView(
             });
             return {
                 anchor: point(stored.anchorSnapshot),
-                hopHeights: stored.hops.map((hop) =>
-                    hop.milestone.blockConfirmations.map(
-                        (confirmation) =>
-                            sm.stateProofModule.getLastBlockFromMilestone({
-                                blockConfirmations: [confirmation]
-                            })!.height
-                    )
-                ),
                 finalized: point(stored.finalizedSnapshot),
                 isStateHeld:
                     modules.ethers.keccak256(stored.encodedFinalizedState) ===
@@ -99,6 +94,19 @@ export async function storedProofView(
         },
         { forkId: forkId ?? null }
     );
+    if (!view) return null;
+    const { hops } = toProvenHistory(
+        Codec.decode(view.encoded, Type.StoredProof)
+    );
+    return {
+        ...view,
+        hopHeights: hops.map(({ milestone }) =>
+            milestone.blockConfirmations.map(
+                (confirmation) =>
+                    Block.fromBlockConfirmation(confirmation).height
+            )
+        )
+    };
 }
 
 /**
@@ -135,6 +143,11 @@ export async function storedFinalPointHeights(
 ): Promise<number[]> {
     const view = await storedProofView(h, peerIndex, forkId);
     return (view?.hopHeights ?? []).map(([pointHeight]) => pointHeight);
+}
+
+/** What the stored proof of `view` proves: all of it but its tail and head. */
+function provenBy(view: StoredProofView): ProvenHistory {
+    return toProvenHistory(Codec.decode(view.encoded, Type.StoredProof));
 }
 
 /** The final point a sync payload proves: its last milestone's first block. */
@@ -322,7 +335,9 @@ export async function assertSyncKeepsNotNewerStoredProof(
     const after = await storedProofView(h, spectator.index, forkId);
 
     expect(sync.synced).to.equal(true);
-    expect(after).to.deep.equal(before);
+    // the sync replays the blocks above the final point: only the tail and
+    // the head move
+    expect(provenBy(after!)).to.deep.equal(provenBy(before!));
 }
 
 /**
@@ -749,12 +764,34 @@ export async function assertGenesisResetStartsStoredProof(
     // premise - the old fork holds a stored proof
     expect(await storedProofView(h, peer.index, oldForkId)).to.not.equal(null);
 
-    const newGenesis = await h.execOnHost(
-        peer,
+    const newGenesis = await resetToReducedFork(h, peer.index, oldForkId, 1);
+    const after = await storedProofView(h, peer.index, newGenesis.forkId);
+
+    expect(after, "the new fork's stored proof").to.not.equal(null);
+    expect(after!.anchor).to.deep.equal({ hash: newGenesis.hash, height: 0 });
+    expect(after!.hopHeights).to.deep.equal([]);
+    expect(after!.finalized).to.deep.equal(after!.anchor);
+    expect(after!.isStateHeld).to.equal(true);
+    expect(await storedProofView(h, peer.index, oldForkId)).to.equal(null);
+}
+
+/**
+ * Peer `peerIndex` stores the genesis of a fork reduced to the state at
+ * `height` of `oldForkId` (as a reduction installs it) and resets its stored
+ * proof there. Returns that genesis.
+ */
+export async function resetToReducedFork(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    oldForkId: ForkId,
+    height: BlockHeight
+): Promise<{ forkId: ForkId; hash: Hash }> {
+    return h.execOnHost(
+        h.getPeer(peerIndex),
         async (sm, args) => {
             const reduced = sm.storage.getStateSnapshot({
                 forkId: args.oldForkId,
-                height: 1
+                height: args.height
             })!;
             const encodedState =
                 sm.storage.stateMachineStates.getStateMachineState(
@@ -773,16 +810,8 @@ export async function assertGenesisResetStartsStoredProof(
                 hash: String(genesis.hash)
             };
         },
-        { oldForkId }
+        { oldForkId, height }
     );
-    const after = await storedProofView(h, peer.index, newGenesis.forkId);
-
-    expect(after, "the new fork's stored proof").to.not.equal(null);
-    expect(after!.anchor).to.deep.equal({ hash: newGenesis.hash, height: 0 });
-    expect(after!.hopHeights).to.deep.equal([]);
-    expect(after!.finalized).to.deep.equal(after!.anchor);
-    expect(after!.isStateHeld).to.equal(true);
-    expect(await storedProofView(h, peer.index, oldForkId)).to.equal(null);
 }
 
 /**

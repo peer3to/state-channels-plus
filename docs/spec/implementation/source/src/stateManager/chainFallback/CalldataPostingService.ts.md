@@ -6,6 +6,7 @@
 
 - [`REQ-DA-1-NVV85Z` (Block data whose calldata commitment is posted MUST be recoverable from the…)](../../../../../specification/security/data-availability.md#req-da-1-nvv85z)
 - [`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../../../../../specification/storage/proof-store.md#req-proofstore-8-r38ky5)
+- [`REQ-PROOFSTORE-9-H50Z18` (The tail and the head)](../../../../../specification/storage/proof-store.md#req-proofstore-9-h50z18)
 
 ## UNIT-TEST-CALLDATA-POSTING-SERVICE-1-P42419
 

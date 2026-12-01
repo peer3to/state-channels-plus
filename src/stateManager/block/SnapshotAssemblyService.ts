@@ -111,7 +111,7 @@ export default class SnapshotAssemblyService {
         coordinates: BlockCoordinates
     ): StateSnapshot {
         const previousStateSnapshot =
-            this.stateManager.storage.getPreviousStateSnapshot(coordinates);
+            this.stateManager.stateProofModule.previous(coordinates).snapshot;
         if (!previousStateSnapshot)
             throw new Error(
                 "createStateSnapshot for block - previousStateSnapshot undefined"

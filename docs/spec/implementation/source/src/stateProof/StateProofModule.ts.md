@@ -19,6 +19,7 @@
 - [`REQ-PROOFSTORE-6-X7FT2K` (Readers use the stored proof)](../../../../specification/storage/proof-store.md#req-proofstore-6-x7ft2k)
 - [`INV-PROOFSTORE-2-4K6815` (The record may lag history but never lead it)](../../../../specification/storage/proof-store.md#inv-proofstore-2-4k6815)
 - [`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../../../../specification/storage/proof-store.md#req-proofstore-8-r38ky5)
+- [`REQ-PROOFSTORE-9-H50Z18` (The tail and the head)](../../../../specification/storage/proof-store.md#req-proofstore-9-h50z18)
 
 ## UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D
 
@@ -183,3 +184,26 @@ The stored proof is kept minimal: covered hops are dropped, each run is cut to i
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P14` — a random history, seed 9: the proof walks to the last final block, with at most one hop per exit plus one
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P15` — a re-root inside a hop: the hop stays, cut to the signers from the new anchor
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P16` — a re-root below a join hop that the next hop covers: the join hop is gone
+
+## UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD
+
+The tail and the head follow executed blocks, admitted signatures and installs, and no write loses a block.
+
+- Setup: The staged histories of the minimal-proof cases, appended to a peer's stored proof in order, twice, out of order or unlinked, signed late, advanced, re-rooted, and installed above and below the head or on another fork
+- Oracle: The final height, the heights and signers of the tail, the head height and the state at it, against hand-written values; the encoded record unchanged where a write is refused
+
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P1` — an executed block is appended: it is the tail, and the head is the state after it
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P2` — an advance: the tail starts above the new final point, the head stays
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P3` — the run of the final point goes on into the tail: its blocks are stored in the tail only, and the hop proves with them
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P4` — a late signature on a tail block: the next advance moves the final point
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P5` — a signature on a block at or below the final point: the stored proof does not change
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P6` — a block above the next height that links to the head: refused, the stored proof does not change
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P7` — a block at the next height that does not link to the head: refused, the stored proof does not change
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P8` — a first block that does not link to the genesis: refused, the stored proof does not change
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P9` — the same block appended again: refused, the stored proof does not change
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P10` — a block appended while an advance runs: it stays above the new final point
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P11` — a re-root below the final point: the tail and the head stay
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P12` — a re-root at a tail block: the proof restarts there, the tail above it and the head stay
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P13` — a state above the head is installed: the head is there without a tail, and the next block goes on it
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P14` — a state at the head or below it is installed: the stored proof does not change
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P15` — the genesis of another fork is installed: the old tail is gone, the head is that genesis

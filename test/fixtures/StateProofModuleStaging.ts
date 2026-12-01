@@ -146,7 +146,12 @@ export async function proveFinalPointWith(
                 unproven: unprovenHops,
                 none: []
             }[args.ownHops];
-            sm.storage.storedProofs.set(forkId, { ...stored, hops: ownHops });
+            // without its tail: the last hop's run is then the hop's own
+            sm.storage.storedProofs.set(forkId, {
+                ...stored,
+                hops: ownHops,
+                tail: args.ownHops === "kept" ? stored.tail : []
+            });
             let otherReads = 0;
             try {
                 const proof = await proofs.tryProveFinalPoint(

@@ -28,7 +28,11 @@ export default class StoredBlockMergeService {
     ): Promise<BlockValidationResult | undefined> {
         const sm = this.stateManager;
         const block = entry.block;
-        const existingBlock = sm.storage.blocks.getBlock(block.hash);
+        // the stored proof's own copy: a signature that only a dispute audit
+        // stored is still new to it
+        const existingBlock =
+            sm.stateProofModule.tailBlock(block.forkId, block.hash) ??
+            sm.storage.blocks.getBlock(block.hash);
         if (!existingBlock) return undefined;
 
         if (block.onChainTimestamp !== undefined) {

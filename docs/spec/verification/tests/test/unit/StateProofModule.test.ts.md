@@ -17,7 +17,10 @@ with history pruning off and reads the block heights before and after. The minim
 (staging in `test/fixtures/MinimalProofStaging.ts`) store a factory-built history with listed members
 and signers for each block, advance or re-root the stored proof, and compare each hop's final height
 and run signers with hand-written lists; three seeded random histories check that the stored hops
-walk from the anchor to the last final block.
+walk from the anchor to the last final block. The tail and head cases use the same
+staging to append blocks to the stored proof (in order, twice, out of order, unlinked, and while an
+advance waits at its walk), sign them late, re-root and install, and compare the final height, the
+tail and the head with hand-written values, or the whole encoded record where a write is refused.
 
 ## Tests
 
@@ -45,4 +48,19 @@ walk from the anchor to the last final block.
 - `a random history, seed 9 → the proof walks to the last final block, with at most one hop per exit plus one`: UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P14, REQ-PROOFSTORE-2-DBN7SY.T1.P18
 - `a re-root inside a hop → the hop stays, cut to the signers from the new anchor`: UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P15, REQ-PROOFSTORE-4-XB8Z9W.T1.P5
 - `a re-root below a join hop that the next hop covers → the join hop is gone`: UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P16, REQ-PROOFSTORE-4-XB8Z9W.T1.P6
+- `an executed block is appended → it is the tail, and the head is the state after it`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P1, REQ-PROOFSTORE-9-H50Z18.T1.P1
+- `an advance → the tail starts above the new final point, the head stays`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P2, REQ-PROOFSTORE-9-H50Z18.T1.P2
+- `the run of the final point goes on into the tail → its blocks are stored in the tail only, and the hop proves with them`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P3, REQ-PROOFSTORE-9-H50Z18.T1.P3
+- `a late signature on a tail block → the next advance moves the final point`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P4, REQ-PROOFSTORE-9-H50Z18.T1.P4
+- `a signature on a block at or below the final point → the stored proof does not change`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P5, REQ-PROOFSTORE-9-H50Z18.T1.P5
+- `a block above the next height that links to the head → refused, the stored proof does not change`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P6, REQ-PROOFSTORE-9-H50Z18.T1.P6
+- `a block at the next height that does not link to the head → refused, the stored proof does not change`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P7, REQ-PROOFSTORE-9-H50Z18.T1.P7
+- `a first block that does not link to the genesis → refused, the stored proof does not change`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P8, REQ-PROOFSTORE-9-H50Z18.T1.P8
+- `the same block appended again → refused, the stored proof does not change`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P9, REQ-PROOFSTORE-9-H50Z18.T1.P9
+- `a block appended while an advance runs → it stays above the new final point`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P10, REQ-PROOFSTORE-9-H50Z18.T1.P10
+- `a re-root below the final point → the tail and the head stay`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P11, REQ-PROOFSTORE-9-H50Z18.T1.P11
+- `a re-root at a tail block → the proof restarts there, the tail above it and the head stay`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P12, REQ-PROOFSTORE-9-H50Z18.T1.P12
+- `a state above the head is installed → the head is there without a tail, and the next block goes on it`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P13, REQ-PROOFSTORE-9-H50Z18.T1.P13
+- `a state at the head or below it is installed → the stored proof does not change`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P14, REQ-PROOFSTORE-9-H50Z18.T1.P14
+- `the genesis of another fork is installed → the old tail is gone, the head is that genesis`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P15, REQ-PROOFSTORE-9-H50Z18.T1.P15
 - `pruning off, a left fork is released → released, its history is kept`: UNIT-TEST-STATE-PROOF-MODULE-3-YZWQQG.P1

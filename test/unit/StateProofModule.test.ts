@@ -1,4 +1,4 @@
-import { storedProof } from "@test/factory";
+import { hash, storedProof } from "@test/factory";
 import {
     assertRandomHistoryProof,
     StagedHistory
@@ -12,7 +12,10 @@ import {
     stageOwnFinalPoint,
     waitForConstructionStart
 } from "@test/fixtures/StateProofModuleStaging";
-import { queueHeldReRoot } from "@test/fixtures/StoredProofStaging";
+import {
+    queueHeldReRoot,
+    storedProofView
+} from "@test/fixtures/StoredProofStaging";
 import { stageAnchoredHistory } from "@test/fixtures/SyncProofStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { expect } from "chai";
@@ -339,6 +342,269 @@ describe("Unit: StateProofModule", function () {
 
         it("a random history, seed 9 → the proof walks to the last final block, with at most one hop per exit plus one", async function () {
             await assertRandomHistoryProof(TestSession.getHarness(), 9);
+        });
+    });
+
+    describe("tail and head", function () {
+        it("an executed block is appended → it is the tail, and the head is the state after it", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+
+            await history.appendAll([
+                { members: "ABC", signers: "A" },
+                { members: "ABC", signers: "B" }
+            ]);
+
+            expect(await history.head()).to.deep.equal({
+                finalizedHeight: 0,
+                tail: ["0 A", "1 B"],
+                latestHeight: 1,
+                latestState: "state at 1"
+            });
+            expect(await history.readHead()).to.deep.equal({
+                nextHeight: 2,
+                blockHeight: 1,
+                state: "state at 1"
+            });
+        });
+
+        it("an advance → the tail starts above the new final point, the head stays", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+            await history.appendAll([
+                { members: "ABC" },
+                { members: "ABC" },
+                { members: "ABC", signers: "A" },
+                { members: "ABC", signers: "B" }
+            ]);
+
+            await history.advance();
+
+            expect(await history.head()).to.deep.equal({
+                finalizedHeight: 1,
+                tail: ["2 A", "3 B"],
+                latestHeight: 3,
+                latestState: "state at 3"
+            });
+        });
+
+        it("the run of the final point goes on into the tail → its blocks are stored in the tail only, and the hop proves with them", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+            await history.appendAll([
+                { members: "ABC", signers: "A" },
+                { members: "ABC", signers: "B" },
+                { members: "ABC", signers: "C" },
+                { members: "ABC", signers: "A" },
+                { members: "ABC", signers: "A" }
+            ]);
+
+            await history.advance();
+
+            expect(await history.hops()).to.deep.equal(["1 B, 2 C, 3 A"]);
+            expect(await history.storedRunHeights()).to.deep.equal([1]);
+            expect((await history.head()).tail).to.deep.equal([
+                "2 C",
+                "3 A",
+                "4 A"
+            ]);
+        });
+
+        it("a late signature on a tail block → the next advance moves the final point", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+            await history.appendAndAdvance([
+                { members: "ABC" },
+                { members: "ABC", signers: "AB" }
+            ]);
+            const before = await history.head();
+
+            const isAdded = await history.sign(1, "C");
+            await history.advance();
+
+            expect(before.finalizedHeight).to.equal(0);
+            expect(isAdded).to.equal(true);
+            expect(await history.head()).to.deep.equal({
+                finalizedHeight: 1,
+                tail: [],
+                latestHeight: 1,
+                latestState: "state at 1"
+            });
+        });
+
+        it("a signature on a block at or below the final point → the stored proof does not change", async function () {
+            const h = TestSession.getHarness();
+            const history = await StagedHistory.start(h);
+            await history.appendAndAdvance([
+                { members: "ABC", signers: "AB" },
+                { members: "ABC" },
+                { members: "ABC", signers: "A" }
+            ]);
+            const before = await storedProofView(h, 0);
+
+            const added = [
+                await history.sign(0, "C"),
+                await history.sign(1, "D")
+            ];
+
+            expect(before!.finalized.height).to.equal(1);
+            expect(added).to.deep.equal([false, false]);
+            expect(await storedProofView(h, 0)).to.deep.equal(before);
+        });
+
+        it("a block above the next height that links to the head → refused, the stored proof does not change", async function () {
+            const h = TestSession.getHarness();
+            const history = await StagedHistory.start(h);
+            await history.append({ members: "ABC", signers: "A" });
+            await history.stage({ members: "ABC" });
+            await history.stage({ members: "ABC" }, history.hashOf(0));
+            const before = await storedProofView(h, 0);
+
+            const isAppended = await history.appendToTail(2);
+
+            expect(isAppended).to.equal(false);
+            expect(await storedProofView(h, 0)).to.deep.equal(before);
+        });
+
+        it("a block at the next height that does not link to the head → refused, the stored proof does not change", async function () {
+            const h = TestSession.getHarness();
+            const history = await StagedHistory.start(h);
+            await history.append({ members: "ABC", signers: "A" });
+            await history.stage({ members: "ABC" }, hash());
+            const before = await storedProofView(h, 0);
+
+            const isAppended = await history.appendToTail(1);
+
+            expect(isAppended).to.equal(false);
+            expect(await storedProofView(h, 0)).to.deep.equal(before);
+        });
+
+        it("a first block that does not link to the genesis → refused, the stored proof does not change", async function () {
+            const h = TestSession.getHarness();
+            const history = await StagedHistory.start(h);
+            await history.stage({ members: "ABC" }, hash());
+            const before = await storedProofView(h, 0);
+
+            const isAppended = await history.appendToTail(0);
+
+            expect(isAppended).to.equal(false);
+            expect(await storedProofView(h, 0)).to.deep.equal(before);
+        });
+
+        it("the same block appended again → refused, the stored proof does not change", async function () {
+            const h = TestSession.getHarness();
+            const history = await StagedHistory.start(h);
+            await history.stage({ members: "ABC", signers: "A" });
+            const isFirstAppended = await history.appendToTail(0);
+            const before = await storedProofView(h, 0);
+
+            const isSecondAppended = await history.appendToTail(0);
+
+            expect(isFirstAppended).to.equal(true);
+            expect(isSecondAppended).to.equal(false);
+            expect(await storedProofView(h, 0)).to.deep.equal(before);
+        });
+
+        it("a block appended while an advance runs → it stays above the new final point", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+            await history.appendAll([{ members: "ABC" }]);
+
+            await history.appendDuringAdvance({ members: "ABC", signers: "A" });
+
+            expect(await history.head()).to.deep.equal({
+                finalizedHeight: 0,
+                tail: ["1 A"],
+                latestHeight: 1,
+                latestState: "state at 1"
+            });
+        });
+
+        it("a re-root below the final point → the tail and the head stay", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+            await history.appendAndAdvance([
+                { members: "ABC" },
+                { members: "AB", signers: "CAB" },
+                { members: "AB", signers: "ABC" },
+                { members: "AB", signers: "A" }
+            ]);
+
+            await history.reRoot(1);
+
+            expect(await history.head()).to.deep.equal({
+                finalizedHeight: 2,
+                tail: ["3 A"],
+                latestHeight: 3,
+                latestState: "state at 3"
+            });
+        });
+
+        it("a re-root at a tail block → the proof restarts there, the tail above it and the head stay", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+            await history.appendAndAdvance([
+                { members: "ABC" },
+                { members: "ABC", signers: "A" },
+                { members: "ABC", signers: "A" }
+            ]);
+
+            await history.reRoot(1);
+
+            expect(await history.head()).to.deep.equal({
+                finalizedHeight: 1,
+                tail: ["2 A"],
+                latestHeight: 2,
+                latestState: "state at 2"
+            });
+        });
+
+        it("a state above the head is installed → the head is there without a tail, and the next block goes on it", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+            await history.append({ members: "ABC", signers: "A" });
+            await history.stage({ members: "ABC" });
+            await history.stage({ members: "ABC" });
+            await history.stage({ members: "ABC", signers: "B" });
+
+            await history.install(2);
+            const installed = await history.head();
+            const isAppended = await history.appendToTail(3);
+
+            expect(installed).to.deep.equal({
+                finalizedHeight: 0,
+                tail: [],
+                latestHeight: 2,
+                latestState: "state at 2"
+            });
+            expect(isAppended).to.equal(true);
+            expect((await history.head()).tail).to.deep.equal(["3 B"]);
+        });
+
+        it("a state at the head or below it is installed → the stored proof does not change", async function () {
+            const h = TestSession.getHarness();
+            const history = await StagedHistory.start(h);
+            await history.appendAll([
+                { members: "ABC", signers: "A" },
+                { members: "ABC", signers: "B" }
+            ]);
+            const before = await storedProofView(h, 0);
+
+            await history.install(1);
+            await history.install(0);
+
+            expect(await storedProofView(h, 0)).to.deep.equal(before);
+        });
+
+        it("the genesis of another fork is installed → the old tail is gone, the head is that genesis", async function () {
+            const h = TestSession.getHarness();
+            const history = await StagedHistory.start(h);
+            await history.appendAll([
+                { members: "ABC", signers: "A" },
+                { members: "ABC", signers: "B" }
+            ]);
+
+            const forkId = await history.installReducedFork(1);
+
+            expect(await history.head(forkId)).to.deep.equal({
+                finalizedHeight: 0,
+                tail: [],
+                latestHeight: -1,
+                latestState: "state at 1"
+            });
+            expect(await storedProofView(h, 0, h.activeForkId!)).to.equal(null);
         });
     });
 
