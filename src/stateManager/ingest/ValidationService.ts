@@ -562,20 +562,23 @@ export default class ValidationService {
                 // The chain reads the previous block's on-chain timestamp from the
                 // proof (0 = unknown): when the chain holds that block's calldata
                 // but this peer has not recovered it, recover it before asking.
+                const chainPrevious = previous.block;
                 if (
-                    previous.block &&
-                    previous.block.onChainTimestamp === undefined &&
+                    chainPrevious &&
+                    chainPrevious.onChainTimestamp === undefined &&
                     (
-                        await this.stateChannelManagerContract.getBlockCallDataCommitment(
-                            block.channelId,
-                            previous.block.forkId,
-                            previous.block.height,
-                            previous.block.author,
-                            { blockTag }
+                        await readChain(() =>
+                            this.stateChannelManagerContract.getBlockCallDataCommitment(
+                                block.channelId,
+                                chainPrevious.forkId,
+                                chainPrevious.height,
+                                chainPrevious.author,
+                                { blockTag }
+                            )
                         )
                     ).found
                 )
-                    await this.recoverPreviousOnChainTimestamp(previous.block);
+                    await this.recoverPreviousOnChainTimestamp(chainPrevious);
                 if (previous.block) {
                     previousBlock = previous.block;
                     previousTimestamp = previousBlock.getRelevantTimestamp(
@@ -595,11 +598,12 @@ export default class ValidationService {
                         block,
                         previous
                     );
-                const isValidTimestamp =
-                    !(await this.stateChannelManagerContract.hasInvalidTimestamp.staticCall(
+                const isValidTimestamp = !(await readChain(() =>
+                    this.stateChannelManagerContract.hasInvalidTimestamp.staticCall(
                         invalidTimestampProof,
                         { blockTag }
-                    ));
+                    )
+                ));
                 return {
                     previousTimestamp,
                     previousOriginalTimestamp,

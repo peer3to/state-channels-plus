@@ -27,6 +27,7 @@ import {
     Type
 } from "@/utils";
 import { indexedTopic } from "@/utils/bytes32";
+import { asChainReadError, readChain } from "@/utils/chainRead";
 import { ChannelKey, channelKey as toChannelKey } from "@/utils/channelKey";
 import { assertLogQueryMaxBlocks, config } from "@/utils/config";
 import { LoggerUtils } from "@/utils/LoggerUtils";
@@ -463,7 +464,7 @@ export default class EventSyncService {
         const blockNumber =
             pushed !== undefined && pushed >= (atLeast ?? 0)
                 ? pushed
-                : await provider.getBlockNumber();
+                : await readChain(() => provider.getBlockNumber());
         return { blockNumber, value: await read(blockNumber) };
     }
 
@@ -625,7 +626,7 @@ export default class EventSyncService {
                 const woken = new Promise<void>(
                     (resolve) => (nextBlock = resolve)
                 );
-                const read = provider.getBlockNumber();
+                const read = readChain(() => provider.getBlockNumber());
                 // the read can outlive the wait
                 read.catch(() => {});
                 const head = await Promise.race([read, stopped]);
@@ -848,13 +849,14 @@ export default class EventSyncService {
         blockAuthor: Address
     ): Promise<BlockCalldataRecoveryResult> {
         const channelId = this.channelId;
-        const commitmentResult =
-            await this.stateChannelManagerContract.getBlockCallDataCommitment(
+        const commitmentResult = await readChain(() =>
+            this.stateChannelManagerContract.getBlockCallDataCommitment(
                 channelId,
                 forkId,
                 blockHeight,
                 blockAuthor
-            );
+            )
+        );
         if (!commitmentResult.found) {
             return { validationScheduled: false };
         }
@@ -872,7 +874,7 @@ export default class EventSyncService {
             const logs = await this.readRecentLogs(
                 channelId,
                 ["BlockCalldataPosted"],
-                await this.getProvider().getBlockNumber(),
+                await readChain(() => this.getProvider().getBlockNumber()),
                 this.getBlockSpan(
                     timeoutWaitTime(this.timeConfig, blockHeight)
                 ),
@@ -941,7 +943,7 @@ export default class EventSyncService {
             },
             config.LOG_QUERY_MAX_BLOCKS
         );
-        if (failure) throw failure.error;
+        if (failure) throw asChainReadError(failure.error);
         return logs;
     }
 

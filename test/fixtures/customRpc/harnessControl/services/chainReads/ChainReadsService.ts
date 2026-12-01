@@ -31,6 +31,7 @@ export const CHAIN_READS = [
     "hasStateProofHeaderMismatch",
     "verifyMilestones",
     "verifyMilestonesFromTrustedStart",
+    "hasInvalidTimestamp",
     "reduce"
 ] as const satisfies readonly (keyof StateChannelManagerInterface)[];
 export type ChainRead = (typeof CHAIN_READS)[number];
@@ -55,6 +56,7 @@ export const REPLICATED_READS = [
     "getOnChainSlashedParticipants",
     "getStateSnapshot",
     "getDisputeWindowCreationTimestamp",
+    "getBlockCallDataCommitment",
     "getOnChainThresholdSet",
     "getWindowCommitments"
 ] as const satisfies readonly (keyof LocalDiamondContract &
@@ -320,6 +322,21 @@ export class ChainReadsService extends ANetworkRpcService<
         return result as number;
     }
 
+    /**
+     * The next head request of the runtime's provider fails once, as it does
+     * when the provider has been stopped. The pushed head is hidden until
+     * then, so a read at the head asks the node.
+     */
+    public failNextHeadRead(): void {
+        const provider = this.multiRpcProvider;
+        provider.servingNodeHead = () => undefined;
+        provider.getBlockNumber = async () => {
+            Reflect.deleteProperty(provider, "servingNodeHead");
+            Reflect.deleteProperty(provider, "getBlockNumber");
+            throw new Error("stubbed head read failure");
+        };
+    }
+
     /** Close the serving node's open WebSocket; the node reconnects. */
     public endServingSocket(): void {
         const provider = this.multiRpcProvider;
@@ -463,6 +480,18 @@ export class ChainReadsService extends ANetworkRpcService<
         return runner;
     }
 
+    /** The call's ABI arguments: a trailing overrides object (a `blockTag`) is no argument. */
+    private abiArguments(
+        contract: BaseContract,
+        read: ObservableRead,
+        args: StaticCallArgs
+    ): StaticCallArgs {
+        return args.slice(
+            0,
+            contract.interface.getFunction(read)!.inputs.length
+        );
+    }
+
     /** The same function with its ABI arguments cut off: a real EVM revert. */
     private async revertingCall(
         contract: BaseContract,
@@ -470,7 +499,10 @@ export class ChainReadsService extends ANetworkRpcService<
         args: StaticCallArgs
     ): Promise<string> {
         const selector = ethers.dataSlice(
-            contract.interface.encodeFunctionData(read, args),
+            contract.interface.encodeFunctionData(
+                read,
+                this.abiArguments(contract, read, args)
+            ),
             0,
             4
         );
@@ -495,7 +527,10 @@ export class ChainReadsService extends ANetworkRpcService<
         try {
             return await refusing.call({
                 to: await contract.getAddress(),
-                data: contract.interface.encodeFunctionData(read, args)
+                data: contract.interface.encodeFunctionData(
+                    read,
+                    this.abiArguments(contract, read, args)
+                )
             });
         } finally {
             refusing.destroy();

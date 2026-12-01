@@ -61,6 +61,11 @@ export class ChainReadsActions<
             .request();
     }
 
+    /** The peer's next head request fails once (the pushed head is hidden meanwhile). */
+    async failNextHeadRead(peerIndex: number): Promise<void> {
+        await this.chainReads(peerIndex).failNextHeadRead().request();
+    }
+
     /**
      * Serve the peer's chain `read` calls from the chain state one block
      * before the channel's latest `event` log. Returns that block.

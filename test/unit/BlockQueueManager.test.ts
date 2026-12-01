@@ -26,6 +26,7 @@ import {
     assertSyncingAbsentSenderTakesOneStrike,
     stageAbsentGossipAcrossUnreducedWindow
 } from "@test/fixtures/QueueNetworkRetentionFixture";
+import { runExecutorWithFailingValidationRead } from "@test/fixtures/ValidationReadFailureStaging";
 import { MathTestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -343,6 +344,73 @@ describe("Unit: BlockQueueManager", () => {
                 name.startsWith("BlockQueueManager.tryExecuteFromQueue")
             )
         ).to.have.length(1);
+    });
+
+    it("a head read of the block's validation that fails puts the dequeued block back under its queue timeout, and the block is applied when the read answers", async () => {
+        const r = await runExecutorWithFailingValidationRead(
+            "head",
+            "transport"
+        );
+        expect(r.dequeued).to.equal(true);
+        expect(r.afterFailure.threw).to.equal(false);
+        expect(r.afterFailure.isQueued).to.equal(true);
+        expect(r.afterFailure.queueTimeoutsArmed).to.equal(1);
+        expect(r.afterFailure.nextHeight).to.equal(r.startHeight);
+        expect(r.isQueuedAfterRetry).to.equal(false);
+        expect(r.nextHeightAfterRetry).to.equal(r.startHeight + 1);
+    });
+
+    it("a commitment read of the block's validation that fails puts the dequeued block back under its queue timeout, and the block is applied when the read answers", async () => {
+        const r = await runExecutorWithFailingValidationRead(
+            "getBlockCallDataCommitment",
+            "transport"
+        );
+        // the first read was refused at the transport; the retry answered
+        expect(r.observation!.chain.failureCodes).to.deep.equal([
+            "ECONNREFUSED"
+        ]);
+        expect(r.observation!.chain.reads).to.equal(2);
+        expect(r.dequeued).to.equal(true);
+        expect(r.afterFailure.threw).to.equal(false);
+        expect(r.afterFailure.isQueued).to.equal(true);
+        expect(r.afterFailure.queueTimeoutsArmed).to.equal(1);
+        expect(r.afterFailure.nextHeight).to.equal(r.startHeight);
+        expect(r.isQueuedAfterRetry).to.equal(false);
+        expect(r.nextHeightAfterRetry).to.equal(r.startHeight + 1);
+    });
+
+    it("a timestamp check of the block's validation that fails puts the dequeued block back under its queue timeout, and the block is applied when the read answers", async () => {
+        const r = await runExecutorWithFailingValidationRead(
+            "hasInvalidTimestamp",
+            "transport"
+        );
+        // the first read was refused at the transport; the retry answered
+        expect(r.observation!.chain.failureCodes).to.deep.equal([
+            "ECONNREFUSED"
+        ]);
+        expect(r.observation!.chain.reads).to.equal(2);
+        expect(r.dequeued).to.equal(true);
+        expect(r.afterFailure.threw).to.equal(false);
+        expect(r.afterFailure.isQueued).to.equal(true);
+        expect(r.afterFailure.queueTimeoutsArmed).to.equal(1);
+        expect(r.afterFailure.nextHeight).to.equal(r.startHeight);
+        expect(r.isQueuedAfterRetry).to.equal(false);
+        expect(r.nextHeightAfterRetry).to.equal(r.startHeight + 1);
+    });
+
+    it("a timestamp check of the block's validation that reverts is an answer: the dequeued block stays out of the queue and the executor throws", async () => {
+        const r = await runExecutorWithFailingValidationRead(
+            "hasInvalidTimestamp",
+            "revert"
+        );
+        expect(r.observation!.chain.failureCodes).to.deep.equal([
+            "CALL_EXCEPTION"
+        ]);
+        expect(r.dequeued).to.equal(true);
+        expect(r.afterFailure.threw).to.equal(true);
+        expect(r.afterFailure.isQueued).to.equal(false);
+        expect(r.afterFailure.queueTimeoutsArmed).to.equal(0);
+        expect(r.nextHeightAfterRetry).to.equal(r.startHeight);
     });
 
     it("a stale-fork check that fails in a queue timeout after the disputed-fork check passed puts the block back and runs the timeout again after the recheck delay", async () => {

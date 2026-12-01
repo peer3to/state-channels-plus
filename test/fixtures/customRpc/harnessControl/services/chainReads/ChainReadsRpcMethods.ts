@@ -41,6 +41,11 @@ export class ChainReadsRpcMethods extends ANetworkRpcMethods<ChainReadsService> 
         return true;
     }
 
+    public failNextHeadRead(): boolean {
+        this.service.failNextHeadRead();
+        return true;
+    }
+
     public countBlockNumberRequests(): boolean {
         this.service.countBlockNumberRequests();
         return true;
