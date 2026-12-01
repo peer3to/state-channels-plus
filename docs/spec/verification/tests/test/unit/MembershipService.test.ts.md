@@ -126,3 +126,4 @@ dispute it constructs declares no self-removal.
 - `a handler failure applying a recovered inbound log during a refresh throws instead of reporting the refresh unavailable`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P68, UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P19, REQ-GOSSIP-4-J5Z4DF.T1.P46
 - `a force-join check whose window read fails arms a recheck after 1 s, and the recheck requests the dispute once the chain answers`: REQ-MIRROR-7-W4ADP7.T1.P14
 - `a force-join check that reads successfully starts the recheck delay over`: REQ-MIRROR-7-W4ADP7.T1.P15
+- `a force-join check whose window read fails with the force-join deadline armed arms the recheck and keeps the deadline timer`: REQ-MIRROR-7-W4ADP7.T1.P18

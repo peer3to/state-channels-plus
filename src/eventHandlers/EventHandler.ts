@@ -804,7 +804,8 @@ export class EventHandler {
                     CHAIN_READ_RECHECK_MAX_DELAY_MS,
                     failedReads
                 );
-                this.logger.warn(
+                // one warning per wait, not one per attempt
+                this.logger[failedReads === 0 ? "warn" : "debug"](
                     "A chain read of the event got no answer; reading again",
                     { blockNumber, delayMs, error: errorMessage(error) }
                 );

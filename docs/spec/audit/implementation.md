@@ -209,7 +209,9 @@ head read, previous-block commitment read, calldata recovery reads and timestamp
 reads again after the doubling delay (1 s, doubling to 8 s) for it, until the node answers or the handler is
 disposed; its other caller, the dispute event's window read, waits the same way. `ChannelJoinService.checkJoin`
 reads the chain through it and arms `armReadRecheck` (the former pending-set recheck, with the same delay and
-counter) while the join is active; a check that reads successfully resets the counter. Not covered: the other
+counter) while the join is active; a check that reads successfully resets the counter. The recheck has its own
+timer, so it never replaces the join's authorization expiry or force-join deadline. A wait of
+`readAtHeadReaching` warns once and logs its later attempts at debug level. Not covered: the other
 reads of the block validation (`isUncommittedInboundMessageBlock`, `getParticipants`, `getPendingParticipants`,
 `wrongGenesisDetected`), the pinned pending-set read, the dispute audit reads, spectate and the calldata
 recovery and dispute-window event reads have no test of their own.

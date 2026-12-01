@@ -65,6 +65,9 @@ export default class ChannelJoinService {
     private toppingUp?: Promise<boolean>;
     // the authorization expiry before the join is observed, the force-join deadline after
     private timer?: ReturnType<typeof setTimeout>;
+    // the recheck after a failed chain read: apart from `timer`, so it never
+    // replaces the authorization expiry or the force-join deadline
+    private readRecheckTimer?: ReturnType<typeof setTimeout>;
     // one join check runs at a time; at most one more waits behind it
     private checks: Promise<void> = Promise.resolve();
     private isCheckQueued = false;
@@ -704,14 +707,18 @@ export default class ChannelJoinService {
     /** Checks the join again after a failed chain read (a failed pinned read included), with a doubling delay. */
     private armReadRecheck(join: JoinRecord): void {
         if (!this.isActive(join)) return;
-        this.armTimer(
+        this.cancelReadRecheck();
+        this.readRecheckTimer = this.stateManager.timeoutManager.scheduleTask(
+            () => {
+                this.readRecheckTimer = undefined;
+                this.requestCheck();
+            },
             getDoublingDelayMs(
                 TIMEOUT_RECHECK_DELAY_MS,
                 CHAIN_READ_RECHECK_MAX_DELAY_MS,
                 this.failedReads++
             ),
-            "join read recheck",
-            () => this.requestCheck()
+            "join read recheck"
         );
     }
 
@@ -763,7 +770,7 @@ export default class ChannelJoinService {
     }
 
     private armTimer(delayMs: number, name: string, onFire: () => void): void {
-        this.cancelTimer();
+        this.cancelLifecycleTimer();
         this.timer = this.stateManager.timeoutManager.scheduleTask(
             () => {
                 this.timer = undefined;
@@ -774,10 +781,22 @@ export default class ChannelJoinService {
         );
     }
 
+    /** Cancels the join's timers: its expiry or deadline, and a pending read recheck. */
     private cancelTimer(): void {
+        this.cancelLifecycleTimer();
+        this.cancelReadRecheck();
+    }
+
+    private cancelLifecycleTimer(): void {
         if (!this.timer) return;
         this.stateManager.timeoutManager.cancelTask(this.timer);
         this.timer = undefined;
+    }
+
+    private cancelReadRecheck(): void {
+        if (!this.readRecheckTimer) return;
+        this.stateManager.timeoutManager.cancelTask(this.readRecheckTimer);
+        this.readRecheckTimer = undefined;
     }
 
     /**

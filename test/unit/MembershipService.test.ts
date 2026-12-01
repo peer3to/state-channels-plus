@@ -9,6 +9,7 @@ import {
     waitForJoinChecks
 } from "@test/fixtures/ForceJoinCountingStaging";
 import {
+    runFailedWindowReadWithForceJoinDeadlineArmed,
     runForceJoinChecksAroundAGoodRead,
     runForceJoinRecheckAfterFailedWindowRead
 } from "@test/fixtures/ForceJoinReadFailureStaging";
@@ -842,6 +843,17 @@ describe("Unit: MembershipService", function () {
         const h = TestSession.getHarness();
         const r = await runForceJoinChecksAroundAGoodRead(h);
         expect(r.delays).to.deep.equal([1000, 2000, 1000]);
+    });
+
+    it("a force-join check whose window read fails with the force-join deadline armed arms the recheck and keeps the deadline timer", async () => {
+        const h = TestSession.getHarness();
+        const r = await runFailedWindowReadWithForceJoinDeadlineArmed(h);
+        expect(r.hadDeadlineTimer).to.equal(true);
+        expect(r.read).to.deep.equal({ failed: 1, passed: 0 });
+        expect(r.delays).to.deep.equal([1000]);
+        expect(r.isRecheckArmed).to.equal(true);
+        expect(r.isDeadlineTimerKept).to.equal(true);
+        expect(r.isDisputeStarted).to.equal(false);
     });
 
     it("a JOIN that a later handled snapshot consumed is no longer pending at the pin", async () => {
