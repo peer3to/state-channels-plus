@@ -28,7 +28,8 @@ import {
 } from "@test/fixtures/QueueNetworkRetentionFixture";
 import {
     runAuthorCheckWithFailingChainRead,
-    runExecutorWithFailingValidationRead
+    runExecutorWithFailingValidationRead,
+    runWrongGenesisWithFailingChainRead
 } from "@test/fixtures/ValidationReadFailureStaging";
 import { MathTestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
@@ -431,6 +432,50 @@ describe("Unit: BlockQueueManager", () => {
     it("an author check whose chain read of the participants reverts is an answer: the revert propagates", async () => {
         const r = await runAuthorCheckWithFailingChainRead("revert");
         expect(r.runs[0]).to.not.equal("ChainReadFailedError");
+        expect(r.observation.chain.failureCodes).to.deep.equal([
+            "CALL_EXCEPTION"
+        ]);
+    });
+
+    it("the participant strategy's wrong-genesis read of the chain's snapshot that gets no answer fails with the chain read failure", async () => {
+        const r = await runWrongGenesisWithFailingChainRead(
+            "participant",
+            "transport"
+        );
+        expect(r.outcome).to.equal("ChainReadFailedError:");
+        expect(r.observation.chain.failureCodes).to.deep.equal([
+            "ECONNREFUSED"
+        ]);
+    });
+
+    it("the participant strategy's wrong-genesis read of the chain's snapshot that reverts is an answer: the revert propagates", async () => {
+        const r = await runWrongGenesisWithFailingChainRead(
+            "participant",
+            "revert"
+        );
+        expect(r.outcome).to.equal("Error:CALL_EXCEPTION");
+        expect(r.observation.chain.failureCodes).to.deep.equal([
+            "CALL_EXCEPTION"
+        ]);
+    });
+
+    it("the spectating strategy's wrong-genesis read of the chain's snapshot that gets no answer fails with the chain read failure", async () => {
+        const r = await runWrongGenesisWithFailingChainRead(
+            "spectating",
+            "transport"
+        );
+        expect(r.outcome).to.equal("ChainReadFailedError:");
+        expect(r.observation.chain.failureCodes).to.deep.equal([
+            "ECONNREFUSED"
+        ]);
+    });
+
+    it("the spectating strategy's wrong-genesis read of the chain's snapshot that reverts is an answer: the revert propagates", async () => {
+        const r = await runWrongGenesisWithFailingChainRead(
+            "spectating",
+            "revert"
+        );
+        expect(r.outcome).to.equal("Error:CALL_EXCEPTION");
         expect(r.observation.chain.failureCodes).to.deep.equal([
             "CALL_EXCEPTION"
         ]);

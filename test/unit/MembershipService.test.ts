@@ -13,7 +13,10 @@ import {
     runForceJoinChecksAroundAGoodRead,
     runForceJoinRecheckAfterFailedWindowRead
 } from "@test/fixtures/ForceJoinReadFailureStaging";
-import { runJoinCheckWithFailingRead } from "@test/fixtures/JoinCheckReadFailureStaging";
+import {
+    runJoinCheckWithFailingRead,
+    runUnlistedJoinCheckWithFailingRead
+} from "@test/fixtures/JoinCheckReadFailureStaging";
 import {
     readSignerMembershipLookups,
     recordPendingJoinerChainCalls,
@@ -1077,6 +1080,34 @@ describe("Unit: MembershipService", function () {
         expect(r.answered.isJoinKept).to.equal(true);
         expect(r.answered.status).to.equal(r.before.status);
         expect(r.requests).to.deep.equal([]);
+    });
+
+    it("a join the chain does not list, past its authorization deadline, whose read of the chain's time gets no answer arms a recheck and keeps the join, and ends only when the check is answered", async () => {
+        const h = TestSession.getHarness();
+        const r = await runUnlistedJoinCheckWithFailingRead(
+            h,
+            "landedBlockchainTime"
+        );
+        expect(r.failed.read.failed).to.equal(1);
+        expect(r.delays).to.deep.equal([1000]);
+        expect(r.failed.isRecheckArmed).to.equal(true);
+        expect(r.failed.isJoinKept).to.equal(true);
+        expect(r.failed.endings).to.equal(0);
+        expect(r.answered.endings).to.equal(1);
+    });
+
+    it("a join the chain does not list, past its authorization deadline, whose read of the chain's signer lists gets no answer arms a recheck and keeps the join, and ends only when the check is answered", async () => {
+        const h = TestSession.getHarness();
+        const r = await runUnlistedJoinCheckWithFailingRead(
+            h,
+            "landedSignerOnChain"
+        );
+        expect(r.failed.read.failed).to.equal(1);
+        expect(r.delays).to.deep.equal([1000]);
+        expect(r.failed.isRecheckArmed).to.equal(true);
+        expect(r.failed.isJoinKept).to.equal(true);
+        expect(r.failed.endings).to.equal(0);
+        expect(r.answered.endings).to.equal(1);
     });
 
     it("a JOIN that a later handled snapshot consumed is no longer pending at the pin", async () => {

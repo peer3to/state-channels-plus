@@ -5,6 +5,7 @@ import { Block } from "@/models";
 import { BlockOrigin } from "@/storage/QueueStorage";
 import { BlockConfirmationEthersType } from "@/types/ethers";
 import { Codec, Type } from "@/utils";
+import * as factory from "@test/factory";
 import type { ChainReadFault } from "@test/fixtures/customRpc/harnessControl/services/chainReads/ChainReadsService";
 import type {
     BalanceStruct,
@@ -267,5 +268,103 @@ export async function runAuthorCheckWithFailingChainRead(
     } finally {
         await observed.restore();
         await f.close();
+    }
+}
+
+/**
+ * A queued future block on the active fork reaches `wrongGenesisDetected` of
+ * the participant or the spectating strategy, whose read of the chain's
+ * snapshot fails once with `fault`. Returns what the call threw (its error
+ * name and code, joined by a colon), or "returned", and the failures the read saw. The failed call
+ * decides nothing: the chain read is its first side effect.
+ */
+export async function runWrongGenesisWithFailingChainRead(
+    strategy: "participant" | "spectating",
+    fault: ChainReadFault
+) {
+    const f = new QueueIntakeFixture();
+    let observerIndex: number;
+    let encoded: string;
+    let source: string;
+    if (strategy === "participant") {
+        await f.start();
+        observerIndex = 0;
+        encoded = f.encodedBlockConfirmation;
+        source = f.h.getPeer(1).address;
+    } else {
+        await f.h.lifecycle.start(3, 1);
+        const spectator = await f.h.join.addSpectatorWait();
+        observerIndex = spectator.index;
+        encoded = await factory.buildAndEncodeBlock(f.h.getPeer(1).signer, {
+            header: {
+                channelId: f.h.channelId,
+                forkId: f.h.activeForkId!,
+                transactionCnt: 20,
+                participant: f.h.getPeer(1).address
+            }
+        });
+        source = f.h.getPeer(1).address;
+    }
+    const observer = f.h.getPeer(observerIndex);
+    const hash = Block.fromBlockConfirmation(
+        Codec.decode(encoded, Type.BlockConfirmation)
+    ).hash;
+    const observed = await f.h.chainReads.observe(
+        observer.index,
+        "getStateSnapshot"
+    );
+    try {
+        const outcome = await f.h.execOnHost(
+            observer,
+            async (sm, args, { ethers }) => {
+                const block = ethers.AbiCoder.defaultAbiCoder().decode(
+                    [args.blockType],
+                    args.encoded
+                )[0];
+                await sm.blockQueueManager.ingestBlockConfirmation(block, {
+                    origin: args.origin,
+                    senderAddress: args.source
+                });
+                const entry = sm.storage.queues.getQueuedEntry(args.hash);
+                if (!entry) throw new Error("the block is not queued");
+                const target =
+                    args.strategy === "participant"
+                        ? sm.blockValidationStrategy
+                        : sm.spectatingValidationStrategy;
+                // armed last: nothing else may consume the failure
+                sm.p2pManager.localRpc.chainReads.failNextChainRead(
+                    "getStateSnapshot",
+                    args.fault
+                );
+                try {
+                    await target.wrongGenesisDetected(entry);
+                    return "returned";
+                } catch (error) {
+                    const code =
+                        typeof error === "object" &&
+                        error !== null &&
+                        "code" in error &&
+                        typeof error.code === "string"
+                            ? error.code
+                            : "";
+                    return `${error instanceof Error ? error.name : "unknown"}:${code}`;
+                }
+            },
+            {
+                blockType: BlockConfirmationEthersType,
+                encoded,
+                hash,
+                origin: BlockOrigin.NETWORK as const,
+                source,
+                strategy,
+                fault
+            }
+        );
+        return { outcome, observation: await observed.observation() };
+    } finally {
+        await observed.restore();
+        await f.h.execOnHost(observer, (sm) => {
+            sm.blockQueueManager.clearFork(sm.forkId);
+        });
     }
 }
