@@ -1010,3 +1010,52 @@ export async function assertChainReadFailureRearms(
         await tasks.restore();
     }
 }
+
+/**
+ * The observer's read of the dispute window's creation time reverts once: the
+ * revert is an answer, so the timeout check fails and arms no recheck, and
+ * nothing is uploaded. Returns whether a recheck was armed, the uploads and
+ * the failures the read saw.
+ */
+export async function runTimeoutCheckWithRevertingWindowRead(
+    h: MathPeerTestHarness
+) {
+    await h.lifecycle.timeoutSetup(3);
+    const observer = h.getPeer(2);
+    // peer 0 authors height 0; observer 2 will time out writer 1
+    await h.transition.advanceState();
+    await h.dispute.suppressDisputeInitiation([h.getPeer(0).index]);
+    const tasks = await h.rpcStub.recordScheduledTasks(observer.index);
+    const uploads = await h.rpcStub.recordDisputeSubmissions(observer.index, {
+        forward: true
+    });
+    const observed = await h.chainReads.observe(
+        observer.index,
+        "getDisputeWindowCreationTimestamp"
+    );
+    await h.chainReads.failNextChainRead(
+        observer.index,
+        "getDisputeWindowCreationTimestamp",
+        "revert"
+    );
+    try {
+        await waitFor(
+            async () =>
+                (await observed.observation()).chain.failures.length > 0,
+            h.event.hostExecTimeoutMs()
+        );
+        // a recheck would be armed within its one second delay
+        await sleep(3000);
+        return {
+            isRecheckArmed: (await tasks.tasks()).some((task) =>
+                task.taskName.startsWith(CHAIN_READ_FAILED_RECHECK_REASON)
+            ),
+            submissions: await uploads.submissions(),
+            failureCodes: (await observed.observation()).chain.failureCodes
+        };
+    } finally {
+        await observed.restore();
+        await uploads.restore();
+        await tasks.restore();
+    }
+}

@@ -15,6 +15,7 @@ import {
     assertUnsignedPredecessorPostDelaysCheck,
     checkTimeoutAfterDeadline,
     assertChainReadFailureRearms,
+    runTimeoutCheckWithRevertingWindowRead,
     skipHeightOnObserver,
     stageWindowBeforeTimeoutDeadline
 } from "@test/fixtures/EarlyTimeoutRetryStaging";
@@ -972,6 +973,15 @@ describe("Unit: ParticipantTimeoutService", function () {
                 TestSession.getHarness(),
                 "getDisputeWindowCreationTimestamp"
             );
+        });
+
+        it("a revert of the chain read of the dispute window's creation time is an answer: the check fails, arms no recheck and uploads nothing", async function () {
+            const r = await runTimeoutCheckWithRevertingWindowRead(
+                TestSession.getHarness()
+            );
+            expect(r.failureCodes).to.deep.equal(["CALL_EXCEPTION"]);
+            expect(r.isRecheckArmed).to.equal(false);
+            expect(r.submissions).to.deep.equal([]);
         });
 
         it("a failed chain read of the block's calldata commitment re-arms the check and the timeout still commits", async function () {

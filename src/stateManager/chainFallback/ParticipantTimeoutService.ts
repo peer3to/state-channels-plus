@@ -5,7 +5,11 @@ import Clock from "@/Clock";
 import { timeoutWaitTime as timeoutWaitTimeSeconds } from "@/types";
 import { Address, BlockHeight, Bytes, ForkId, Timestamp } from "@/types/types";
 import { Logger } from "@/utils";
-import { TIMEOUT_RECHECK_DELAY_MS } from "@/utils/chainRead";
+import {
+    ChainReadFailedError,
+    readChain,
+    TIMEOUT_RECHECK_DELAY_MS
+} from "@/utils/chainRead";
 import { errorMessage } from "@/utils/errorMessage";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import type { StateChannelManagerInterface } from "@typechain-types";
@@ -141,7 +145,7 @@ export default class ParticipantTimeoutService {
         // window's original creation time, not the new transaction timestamp.
         // Do not submit if that window opened before this timeout became valid;
         // the on-chain race-condition guard repeats this check authoritatively.
-        const doesWindowPredate = await this.readChain(
+        const doesWindowPredate = await this.readOrRecheck(
             (contract) =>
                 this.doesWindowPredateTimeout(
                     contract,
@@ -244,7 +248,7 @@ export default class ParticipantTimeoutService {
 
         // check if the current block's calldata slot is occupied on-chain
         const readCommitment = () =>
-            this.readChain(
+            this.readOrRecheck(
                 (contract) =>
                     contract.getBlockCallDataCommitment(
                         sm.channelId,
@@ -603,10 +607,12 @@ export default class ParticipantTimeoutService {
     }
 
     /**
-     * `read` of chain state. A failed chain read re-arms the check and
-     * gives `undefined`, so a due timeout survives an RPC outage.
+     * `read` of chain state. A chain read that gets no answer
+     * (`ChainReadFailedError`) re-arms the check and gives `undefined`, so a
+     * due timeout survives an RPC outage; a revert with data or a refusal of
+     * the chain access is an answer and propagates.
      */
-    private async readChain<T>(
+    private async readOrRecheck<T>(
         read: (contract: StateChannelManagerInterface) => Promise<T>,
         forkId: ForkId,
         blockHeight: BlockHeight,
@@ -614,8 +620,11 @@ export default class ParticipantTimeoutService {
         isForced: boolean
     ): Promise<T | undefined> {
         try {
-            return await read(this.stateManager.stateChannelManagerContract);
+            return await readChain(() =>
+                read(this.stateManager.stateChannelManagerContract)
+            );
         } catch (error) {
+            if (!(error instanceof ChainReadFailedError)) throw error;
             this.recheckAfterFailedChainRead(
                 error,
                 forkId,
