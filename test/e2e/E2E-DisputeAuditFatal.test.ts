@@ -141,7 +141,7 @@ describe("E2E: fatal dispute audits", function () {
         ).to.equal(height);
     });
 
-    it("E21: an auditor that cannot build the on-chain evidence for a proof it cannot verify (a milestone snapshot it must hold is missing) does not judge the proof: no unsupported counter, no kill; the dispute is stored as audited and its own dispute build runs, which stops on the same missing snapshot", async function () {
+    it("E21: an auditor that cannot build the on-chain evidence for a proof it cannot verify (a milestone snapshot it must hold is missing) does not judge the proof: no unsupported counter, no kill; the dispute is stored as audited and its own dispute build, whose snapshot the stored proof holds, runs and adds no evidence", async function () {
         const h = TestSession.getHarness();
         const { forkId, writer, auditor, authored, height } =
             await stageAuditorBehindLastFinalBlock(h);
@@ -166,7 +166,10 @@ describe("E2E: fatal dispute audits", function () {
             auditor.index,
             "isCorrectLatestState"
         );
-        // the auditor signed the block but no longer holds its snapshot
+        const evidence = await h.rpcStub.recordEvidenceComparisons(
+            auditor.index
+        );
+        // the auditor signed the block but its snapshot store lost the snapshot
         expect(
             await h
                 .control(auditor)
@@ -190,10 +193,23 @@ describe("E2E: fatal dispute audits", function () {
             h.event.protocolEventTimeoutMs()
         );
         // the audit passes the dispute on; the own dispute build that
-        // follows needs this peer's latest snapshot, which is the missing one
-        await TestSession.settleDetached({
-            expectedErrorIncludes: "createDispute - missing state snapshot"
-        });
+        // follows reads this peer's latest snapshot from the stored proof
+        await waitFor(
+            async () =>
+                (await evidence.audits()).some(
+                    ({ outcome }) => outcome !== "pending"
+                ),
+            h.event.protocolEventTimeoutMs()
+        );
+        expect(
+            (await evidence.audits()).map(({ outcome, answer }) => ({
+                outcome,
+                answer
+            }))
+        ).to.deep.equal([{ outcome: "resolved", answer: false }]);
+        expect(
+            (await evidence.comparisons()).map(({ outcome }) => outcome)
+        ).to.deep.equal(["resolved"]);
 
         expect(
             await h
