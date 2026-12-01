@@ -197,7 +197,7 @@ own dispute record does not answer. A failed read of that gate no longer loses q
 `BlockQueueManager.tryExecuteFromQueue` puts the dequeued entries back through `restoreQueuedEntry`,
 and `queueTimeout` puts its entry back and runs again after `TIMEOUT_RECHECK_DELAY_MS`. Revised 2026-11-28
 for the second reads of the gate: `executeQueuedEntry` puts its entry back through `restoreQueuedEntry`
-when `onBlockConfirmation` throws an `IngestGateReadError` (the validation's gate read, which
+when `onBlockConfirmation` throws a `ChainReadFailedError` (the validation's gate read, which
 `ValidationService.isDisputedFork` wraps in that type; any other error leaves the entry out of the queue), and `queueTimeout` puts its entry back and runs again after the same delay when its
 `isKnownStaleFork` read fails, as it does for its first read.
 

@@ -3,7 +3,6 @@ import type AValidationStrategy from "../validationStrategy/AValidationStrategy"
 import Clock from "@/Clock";
 import { Block } from "@/models";
 import { TIMEOUT_RECHECK_DELAY_MS } from "@/stateManager/chainFallback/ParticipantTimeoutService";
-import { IngestGateReadError } from "@/stateManager/ingest/ValidationService";
 import { SourceEligibility } from "@/stateManager/membership/MembershipService";
 import {
     BlockOrigin,
@@ -23,6 +22,7 @@ import {
     Timestamp
 } from "@/types/types";
 import { DetachedPromises, Logger } from "@/utils";
+import { ChainReadFailedError } from "@/utils/chainRead";
 import { channelKey } from "@/utils/channelKey";
 import { errorMessage } from "@/utils/errorMessage";
 import { LoggerUtils } from "@/utils/LoggerUtils";
@@ -732,10 +732,10 @@ export default class BlockQueueManager {
                     );
             } catch (error) {
                 // any other error is not ours to handle here
-                if (!(error instanceof IngestGateReadError)) throw error;
-                // a failed chain read (the ingest gate's second read) is no
-                // verdict: the entry goes back to the queue, as at the first
-                // gate read in `tryExecuteFromQueue`
+                if (!(error instanceof ChainReadFailedError)) throw error;
+                // a failed chain read of the validation is no verdict: the
+                // entry goes back to the queue, as at the first gate read in
+                // `tryExecuteFromQueue`
                 this.restoreQueuedEntry(entry);
                 restoredAfterFailedRead = true;
                 this.logger.warn(

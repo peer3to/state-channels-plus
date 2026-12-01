@@ -66,7 +66,7 @@ Predicate chain
 - [x] `UNIT-TEST-VALIDATION-SERVICE-1-3EJ7YV.P43` — the objective timestamp check of a later block whose previous block has no calldata on the chain is asked of the chain: a timestamp before its parent's is disputed with an invalid-timestamp proof
 - [x] `UNIT-TEST-VALIDATION-SERVICE-1-3EJ7YV.P44` — the previous block's calldata is recovered and the block is still invalid under the recovered posting time: the chain's check disputes it
 - [x] `UNIT-TEST-VALIDATION-SERVICE-1-3EJ7YV.P45` — the previous block's commitment read and the chain's timestamp check run at the same block
-- [x] `UNIT-TEST-VALIDATION-SERVICE-1-3EJ7YV.P46` — `isDisputedFork` whose chain read fails rejects with an `IngestGateReadError` that keeps the chain's error as its cause
+- [x] `UNIT-TEST-VALIDATION-SERVICE-1-3EJ7YV.P46` — `isDisputedFork` whose chain read fails rejects with an `ChainReadFailedError` that keeps the chain's error as its cause
 
 ## UNIT-TEST-SM-VALIDATION-1-1GFNNY
 

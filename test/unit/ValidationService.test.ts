@@ -1627,7 +1627,7 @@ describe("Unit: ValidationService", function () {
             expect(r.bogus).to.equal(false);
         });
 
-        it("a failed chain read of the gate → rejects with an IngestGateReadError that keeps the chain's error as its cause", async function () {
+        it("a failed chain read of the gate → rejects with an ChainReadFailedError that keeps the chain's error as its cause", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 1);
 
@@ -1662,7 +1662,7 @@ describe("Unit: ValidationService", function () {
             );
 
             expect(r).to.deep.equal({
-                name: "IngestGateReadError",
+                name: "ChainReadFailedError",
                 cause: "chain read failed"
             });
         });

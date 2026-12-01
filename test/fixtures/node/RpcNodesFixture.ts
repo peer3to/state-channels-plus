@@ -41,7 +41,7 @@ import {
  */
 const ABSENCE_WINDOW_MS = 1_000;
 
-type ProxiedNodes = {
+export type ProxiedNodes = {
     /** Direct HTTP access to the private node, bypassing every proxy. */
     node: JsonRpcProvider;
     proxies: RpcNodeProxy[];
@@ -57,7 +57,7 @@ function quietLogger() {
  * `count` proxies in front of one private node, and one RPC node provider
  * over each, in order. A proxy stands in for a separate node of one chain.
  */
-async function withProxiedNodes(
+export async function withProxiedNodes(
     count: number,
     use: (context: ProxiedNodes) => Promise<void>,
     options: {
