@@ -27,6 +27,9 @@ The reduced-head case reads reduce data on a spectator that never received the w
 - `out-of-range blockHeight from a sync request`: none
 - `fully-signed latest block → milestones-only proof, verifyMilestones passes`: none
 - `U22 (genesis): latest block missing a signature → one unfinalized genesis-linked milestone, the chain walk accepts it`: REQ-SP-8-9ZCCEJ.T6.P1, UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P58
+- `a timeout reduces the channel to one participant who keeps writing → the proof is that participant's latest block alone`: none
+- `a lone participant's joiner times out before its first block → the reduced fork's proof is the lone participant's latest block alone`: none
+- `a timeout after a consumed JOIN and a snapshot post reduces the channel to one participant who keeps writing → the proof is that participant's latest block alone`: none
 - `unknown fork → buildStateProof throws 'Fork not found', the verification projection → null`: none
 - `proof requested below the on-chain anchor (a leave the exits' snapshot covers) → buildStateProof throws, no proof from history below the anchor`: none
 - `proof requested below the on-chain anchor (a leave the exits' snapshot covers) → tryBuildStateProof returns undefined, no proof from history below the anchor`: UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P66

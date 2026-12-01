@@ -36,6 +36,8 @@ import {
 import { getAddress, id, ZeroHash } from "ethers";
 
 const MESSAGE_TYPE_JOIN = id("JOIN_CHANNEL_MESSAGE");
+// a walk this long without a final point makes the proof grow with the fork
+const UNPROVEN_RUN_WARNING_LENGTH = 32;
 
 /** Where a proof of a fork starts: its same-fork non-genesis anchor, else its genesis. */
 type ProofStart = {
@@ -108,6 +110,8 @@ class AgreementManager {
         string,
         Promise<StateSnapshot | undefined>
     >();
+    // forks already reported by `warnUnprovenRun`: one warning per fork
+    private unprovenRunForkIds = new Set<ForkId>();
 
     constructor(
         private storage: Storage,
@@ -1046,7 +1050,65 @@ class AgreementManager {
             }
         }
 
+        if (collectedBlocks.length >= UNPROVEN_RUN_WARNING_LENGTH)
+            this.warnUnprovenRun(
+                collectedBlocks,
+                previousThresholdSnapshot,
+                thresholdBlock,
+                thresholdSigners,
+                collectedSigners
+            );
         return undefined;
+    }
+
+    /** Names the required signers a long run never collected; once per fork. */
+    private warnUnprovenRun(
+        blocks: Block[],
+        previousThresholdSnapshot: StateSnapshot,
+        thresholdBlock: Block | undefined,
+        thresholdSigners: Set<Address>,
+        collectedSigners: Set<Address>
+    ): void {
+        const forkId = blocks[0].forkId;
+        if (this.unprovenRunForkIds.has(forkId)) return;
+        this.unprovenRunForkIds.add(forkId);
+        const heights = blocks.map((block) => block.height);
+        const thresholdSnapshot =
+            thresholdBlock &&
+            this.storage.stateSnapshots.getStateSnapshotByHash(
+                thresholdBlock.stateSnapshotHash
+            );
+        this.logger.warn(
+            "No final point in a long block run: the state proof carries every block",
+            {
+                forkId,
+                blockCount: blocks.length,
+                lowestHeight: Math.min(...heights),
+                highestHeight: Math.max(...heights),
+                previousFinalPoint: {
+                    height: previousThresholdSnapshot.blockHeight,
+                    hash: previousThresholdSnapshot.hash,
+                    isGenesis: previousThresholdSnapshot.isGenesis,
+                    participants:
+                        previousThresholdSnapshot.snapshotData.participants,
+                    latestInboundMessageBlockHash:
+                        previousThresholdSnapshot.snapshotData
+                            .latestInboundMessageBlockHash
+                },
+                thresholdBlock: thresholdBlock && {
+                    height: thresholdBlock.height,
+                    participants: thresholdSnapshot?.snapshotData.participants,
+                    latestInboundMessageBlockHash:
+                        thresholdSnapshot?.snapshotData
+                            .latestInboundMessageBlockHash
+                },
+                thresholdSigners: [...thresholdSigners],
+                collectedSigners: [...collectedSigners],
+                missingSigners: [
+                    ...difference(thresholdSigners, collectedSigners)
+                ]
+            }
+        );
     }
 
     /**
