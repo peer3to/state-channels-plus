@@ -15,6 +15,9 @@ import {
     localFinalizedHeight,
     makeProofUnjudgeable,
     makeReplayBaseUnheld,
+    postEarlyTimeoutOnCopyOfPostedBlock,
+    postEarlyTimeoutOnPrunedBlock,
+    postEarlyTimeoutWithForfeitSignature,
     postTimelyNextWriterTimeout,
     postTimeoutAboveAuditorHead,
     stageBlindPendingAuditor
@@ -2095,7 +2098,7 @@ describe("Unit: DisputeValidationService", function () {
             expect(run.disputeFraudProofCount).to.equal(1);
         });
 
-        it("the auditor's head is below the block before the timeout height, window created before that block's wait time -> false + TimeoutTooEarly", async function () {
+        it("the auditor's head is below the block before the timeout height, window created before that block's wait time -> false + TimeoutTooEarly, which the chain accepts and which slashes the disputer", async function () {
             const h = TestSession.getHarness();
             const posted = await postTimeoutAboveAuditorHead(h, {
                 isWaitElapsed: false
@@ -2112,6 +2115,79 @@ describe("Unit: DisputeValidationService", function () {
             expect(run.storedProof?.disputeFraudProofType).to.equal(
                 DisputeFraudProofType.TimeoutTooEarly
             );
+            expect((await posted.kill()).appliedProofTypes).to.deep.equal([
+                DisputeFraudProofType.TimeoutTooEarly
+            ]);
+            await h.assert.dispute.slashedOnChainExactly([
+                h.getPeer(0).address
+            ]);
+        });
+
+        it("the auditor pruned the block before the timeout height (an older dispute), window created before that block's wait time -> false + TimeoutTooEarly, which the chain accepts and which slashes the disputer", async function () {
+            const h = TestSession.getHarness();
+            const posted = await postEarlyTimeoutOnPrunedBlock(h);
+
+            const run = await h.dispute.auditDispute(
+                posted.auditorIndex,
+                posted.dispute,
+                posted.auditingData
+            );
+
+            expect(run).to.include({ outcome: "returned", isValid: false });
+            expect(run.storedProof?.disputeFraudProofType).to.equal(
+                DisputeFraudProofType.TimeoutTooEarly
+            );
+            expect((await posted.kill()).appliedProofTypes).to.deep.equal([
+                DisputeFraudProofType.TimeoutTooEarly
+            ]);
+            await h.assert.dispute.slashedOnChainExactly([
+                posted.disputer.address
+            ]);
+        });
+
+        it("the dispute ends at the author's copy of the block the auditor holds, the held block's calldata is posted and its wait not over -> no TimeoutTooEarly, which the chain refuses and slashes its sender for", async function () {
+            const h = TestSession.getHarness();
+            const posted = await postEarlyTimeoutOnCopyOfPostedBlock(h);
+
+            const run = await h.dispute.auditDispute(
+                posted.auditorIndex,
+                posted.dispute
+            );
+
+            expect(run.outcome).to.equal("returned");
+            expect(run.disputeFraudProofCount).to.equal(0);
+            await h.tamper.submitForgedFraudProof(
+                posted.auditorIndex,
+                DisputeFraudProofType.TimeoutTooEarly,
+                ({ genesisSnapshot }) => ({
+                    genesisStateSnapshotData:
+                        genesisSnapshot.toStruct().snapshotData,
+                    previousBlockOnChainTimestamp: posted.heldOnChainTimestamp
+                }),
+                { dispute: posted.dispute }
+            );
+            // another peer's own dispute may slash the copy's double signer too
+            await h.assert.dispute.slashedOnChain(
+                h.getPeer(posted.auditorIndex).address
+            );
+        });
+
+        it("timeout.participantSignatureOnPreviousBlock = malformed bytes, window created before the wait time -> no throw, false + TimeoutTooEarly, which the chain accepts", async function () {
+            const h = TestSession.getHarness();
+            const posted = await postEarlyTimeoutWithForfeitSignature(
+                h,
+                "0x1234"
+            );
+
+            const run = await h.dispute.auditDispute(1, posted.dispute);
+
+            expect(run).to.include({ outcome: "returned", isValid: false });
+            expect(run.storedProof?.disputeFraudProofType).to.equal(
+                DisputeFraudProofType.TimeoutTooEarly
+            );
+            expect((await posted.kill()).appliedProofTypes).to.deep.equal([
+                DisputeFraudProofType.TimeoutTooEarly
+            ]);
         });
 
         it("the auditor's head is below the block before the timeout height, window created after that block's wait time -> timeout checks pass, true", async function () {

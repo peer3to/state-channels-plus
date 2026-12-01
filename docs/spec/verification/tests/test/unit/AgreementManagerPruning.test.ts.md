@@ -28,6 +28,7 @@ the first block's snapshot of each milestone with the stored proof.
 - `a late signature advances the final point while the local diamond mirrors a dispute on the active fork → the blocks and states the new final hop skips are still deleted`: REQ-PROOFSTORE-8-R38KY5.T1.P16
 - `a re-root at a snapshot no stored hop lies above (the stored final point) whose state is not held → the stored proof is kept unchanged and nothing is deleted`: REQ-PROOFSTORE-4-XB8Z9W.T1.P4
 - `a dispute reduces the fork → each honest peer holds no block of the left fork once it follows the reduced fork; after the next chain anchor of the reduced fork its genesis is gone too`: REQ-PROOFSTORE-8-R38KY5.T1.P11
+- `an audit runs while the fork it audits is left and the chain anchor moves on → it ends without an error and the fork is released when it ends`: REQ-PROOFSTORE-8-R38KY5.T1.P29, UNIT-TEST-AGREEMENT-MANAGER-7-GJPZDX.P3
 - `the snapshots and states of an unfinalized tail are lost → the rebuild replays them from the final state: each is held again as it was, and the head does not move`: REQ-PROOFSTORE-8-R38KY5.T1.P22
 - `a sync install ahead of the own head → the installed final point, its hop and the blocks above it are held without a gap, and nothing below`: REQ-PROOFSTORE-8-R38KY5.T1.P23
 - `a pruned participant's own dispute omits its auditing data → its stored proof holds the snapshot the first block of every milestone commits`: REQ-PROOFSTORE-8-R38KY5.T1.P27

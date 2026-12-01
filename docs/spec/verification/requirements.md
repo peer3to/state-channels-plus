@@ -774,7 +774,7 @@ Specification cases tested: 7/7.
 Specification cases tested: 11/11.
 
 [`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../specification/storage/proof-store.md#req-proofstore-8-r38ky5)
-Specification cases tested: 24/24.
+Specification cases tested: 25/25.
 
 [`REQ-PROOFSTORE-9-H50Z18` (The tail and the head)](../specification/storage/proof-store.md#req-proofstore-9-h50z18)
 Specification cases tested: 28/28.
@@ -960,7 +960,7 @@ Specification cases tested: 32/32.
 Specification cases tested: 87/87.
 
 [`REQ-SP-10-JMVHTB` (After successful synchronization, persist the verified start and retained…)](../specification/disputes/state-proofs.md#req-sp-10-jmvhtb)
-Specification cases tested: 56/56.
+Specification cases tested: 57/57.
 
 [`REQ-SPC-3-AZBKR1` (No permanent exclusion for can't-prove-yet)](../specification/peer-communication/synchronization.md#req-spc-3-azbkr1)
 Specification cases tested: 7/8. Untested: T1.P1.

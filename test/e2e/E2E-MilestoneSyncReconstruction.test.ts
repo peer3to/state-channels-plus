@@ -1026,6 +1026,68 @@ describe("E2E: Milestone sync and reconstruction", function () {
         ).to.equal(true);
     });
 
+    it("E31 (replay not finished): between the install of a synced final point whose evidence run ends above it and the replay of that run, the observer builds no dispute and answers a sync request with no state, which is no verdict; after the replay it proves the head", async function () {
+        const h = TestSession.getHarness();
+        const { forkId, observer, tip, participants } =
+            await stageExitedChannel(h, {
+                remainingCount: 3,
+                postExitBlocks: 6,
+                syncOnlyObserver: true
+            });
+        // the channel idles while the observer syncs and is inspected
+        for (const index of participants)
+            await h.rpcStub.suppressTimeoutCheck(index);
+        const responder = h.getPeer(0);
+        // The head's finality now comes from the authors of three blocks.
+        await keepOnlyAuthorSignatures(h, 0, forkId, [tip - 2, tip - 1, tip]);
+        // the stored proof was advanced over the fully signed blocks
+        await h.control(responder).stub.rebuildStoredProof(forkId).request();
+        const replay = await h.rpcStub.holdBlockWork(
+            observer!.index,
+            "proofConfirmationValidation"
+        );
+        const syncing = syncFromResponder(h, observer!, responder, forkId, tip);
+        await replay.waitUntilEntered();
+        // premise - installed at the final point, below the end of its run
+        expect(await latestHeight(h, observer!, forkId)).to.equal(tip - 2);
+
+        const isDisputeBuilt = await h.execOnHost(
+            observer!,
+            async (sm, args) =>
+                !!(await sm.disputeManager.constructDispute(args.forkId)),
+            { forkId }
+        );
+        const asked = await syncFromResponder(
+            h,
+            h.getPeer(1),
+            observer!,
+            forkId,
+            tip - 2
+        );
+        await replay.release();
+
+        expect(isDisputeBuilt).to.equal(false);
+        expect(asked).to.deep.equal({
+            synced: false,
+            rejections: [],
+            blacklisted: false,
+            latestHeight: tip
+        });
+        expect(await syncing).to.deep.equal({
+            synced: true,
+            rejections: [],
+            blacklisted: false,
+            latestHeight: tip
+        });
+        expect(
+            (await reconstructedProof(h, observer!.index, forkId)).verified
+        ).to.equal(true);
+        expect(
+            (await constructedDisputeOnChain(h, observer!.index, forkId))
+                .verified
+        ).to.equal(true);
+    });
+
     it("E31 (overlapping proof): the chain verifies an overlapping compact proof; a sync-only observer persists each shared block once with its evidence, stores no gap history, and reconstructs a proof and dispute the chain verifies", async function () {
         const h = TestSession.getHarness();
         const staged = await stageOverlappingSupport(h, {

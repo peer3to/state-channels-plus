@@ -216,9 +216,8 @@ Applies to `src/stateManager/validationStrategy/*` and their call sites
   past.
 - **Exception: unagreed stored blocks.** In
   `ValidationService.checkConflictingBlock` (its `judgeConflictingAuthor`
-  step), a stored block that is not on the executed-head run (a dispute
-  replay's persistence-only write, or a block below a gap in that run) is not
-  agreed history. So an incoming block raises no conflict there, and the check
+  step), a block the stored proof does not hold (a dispute replay's
+  persistence-only write) is not agreed history. So an incoming block raises no conflict there, and the check
   returns `SUCCESS` before the strategy. The rule is the same for every
   pipeline, and no side effect differs. The specification states it in
   `docs/spec/specification/block-progression/block-processing.md`: pipeline

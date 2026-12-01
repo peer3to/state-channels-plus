@@ -2303,8 +2303,8 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
     }
 
     /** Park this peer's audit proof walks before the walk and its persistence. */
-    public stubHoldProofWalks(): boolean {
-        this.service.installProofWalkHold();
+    public stubHoldProofWalks(firstOnly: boolean): boolean {
+        this.service.installProofWalkHold(firstOnly);
         return true;
     }
 

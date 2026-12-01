@@ -5133,8 +5133,9 @@ export class StubService extends ANetworkRpcService<
      * Park every proof walk of this peer's audits (after their pre-walk
      * checks, before the walk, its replay and the persistence of what it
      * verified) until the test releases it by the proof's latest block hash.
+     * With `firstOnly` the walks after the first one run unheld.
      */
-    public installProofWalkHold(): void {
+    public installProofWalkHold(firstOnly: boolean): void {
         const agreementManager = this.sm.agreementManager;
         if (!this.stubOriginals.has("proofWalkHold"))
             this.stubOriginals.set(
@@ -5145,6 +5146,7 @@ export class StubService extends ANetworkRpcService<
             "proofWalkHold"
         ) as typeof agreementManager.walkStateProofTiers;
         const held = this.heldProofWalks;
+        let parkedCount = 0;
         agreementManager.walkStateProofTiers = async function* (
             forkId,
             stateProof,
@@ -5153,12 +5155,13 @@ export class StubService extends ANetworkRpcService<
         ) {
             const latest =
                 agreementManager.getLatestBlockFromStateProof(stateProof);
-            await new Promise<void>((release) =>
-                held.push({
-                    latestBlockHash: String(latest?.hash ?? ""),
-                    release
-                })
-            );
+            if (!firstOnly || parkedCount++ === 0)
+                await new Promise<void>((release) =>
+                    held.push({
+                        latestBlockHash: String(latest?.hash ?? ""),
+                        release
+                    })
+                );
             yield* original(forkId, stateProof, evidence, fromTier);
         };
     }

@@ -96,6 +96,7 @@ Proof construction
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P69` — A missing stored snapshot of an exit block below the stored final point leaves construction building the stored hops
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P70` — Snapshot posting with the block below a participant change, below the stored final point, pruned still sends the update, and the chain adopts the stored final point
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P71` — The pruned block below a participant change, below the stored final point, leaves the local final tier walking the proof and accepting it; no later tier runs
+- [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P72` — The run of the stored final point ends above the head (a synced run not replayed to its end): construction gives no proof, and a proof once the replay ends
 
 ## UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB
 

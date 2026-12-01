@@ -184,8 +184,8 @@ export default class DisputeBuilder {
      * This peer's dispute of `forkId` from its active view: the proof
      * through its latest block (persistence-only replay never moves it).
      * `latestStateProof` is used when it still reaches the latest block.
-     * undefined when the latest block is below the anchor: this view is
-     * behind the chain.
+     * undefined when the latest block is below the anchor (this view is
+     * behind the chain) or the replay of a synced run is not finished.
      */
     public async constructDispute(
         forkId: ForkId,

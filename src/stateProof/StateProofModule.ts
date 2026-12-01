@@ -147,6 +147,10 @@ class StateProofModule {
             throw new Error(
                 `Cannot build a state proof for fork ${forkId} at height ${blockHeight ?? "latest"}: no stored proof`
             );
+        if (this.isReplayPending(forkId))
+            throw new Error(
+                `Cannot build a state proof for fork ${forkId} at height ${blockHeight ?? "latest"}: the run that proves its final point is not replayed to its end`
+            );
         throw await this.belowAnchorError(
             forkId,
             blockHeight ?? this.nextHeight(forkId) - 1
@@ -155,9 +159,10 @@ class StateProofModule {
 
     /**
      * `buildStateProof`, but undefined when its height is below the anchor
-     * (this view is behind the chain) or no proof is stored. With
-     * `heldTailOnly`, also undefined when a block of the run at its height is
-     * not held (pruned) instead of throwing.
+     * (this view is behind the chain) or no proof is stored. Also undefined,
+     * instead of throwing, when a block of the run at its height is not held
+     * (pruned), with `heldTailOnly` or while the replay of a synced run is
+     * not finished: that run proves the state only at its end.
      */
     public async tryBuildStateProof(
         forkId: ForkId,
@@ -195,7 +200,7 @@ class StateProofModule {
             const lastBlock = last && this.getLastBlockFromMilestone(last)!;
             const tailStart = lastBlock ? lastBlock.height + 1 : startHeight;
             if (
-                options?.heldTailOnly &&
+                (options?.heldTailOnly || this.isReplayPending(forkId)) &&
                 !this.isRunHeld(forkId, tailStart, blockHeight)
             )
                 return undefined;
@@ -1756,6 +1761,20 @@ class StateProofModule {
             previousKey = key;
         });
         return indexes;
+    }
+
+    /**
+     * Whether the run that proves the stored final point of `forkId` ends
+     * above the head: a sync installed the point and has not replayed the
+     * run to its end.
+     */
+    private isReplayPending(forkId: ForkId): boolean {
+        const last = this.storage.storedProofs.get(forkId)?.hops.at(-1);
+        return (
+            !!last &&
+            this.getLastBlockFromMilestone(last.milestone)!.height >=
+                this.nextHeight(forkId)
+        );
     }
 
     /** Whether every block of `forkId` from `from` through `to` is held. */

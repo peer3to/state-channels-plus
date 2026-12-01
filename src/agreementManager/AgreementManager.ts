@@ -47,8 +47,10 @@ import { dataLength, ZeroHash } from "ethers";
 // the most genesis-hop misses remembered for one fork
 const MAX_GENESIS_HOP_MISSES = 256;
 
-/** A fork the chain anchor left that this node still executes. */
+/** A fork the chain anchor left that this node still executes or audits. */
 type LeftForkId = ForkId;
+/** How many dispute audits of one fork run now. */
+type AuditCount = number;
 
 /**
  * A block's signatures outside its admission union, by kind
@@ -81,9 +83,11 @@ export function hasStraySignatures(admission: SignerAdmission): boolean {
 class AgreementManager {
     // the fork of the latest chain anchor this peer applied
     private anchorForkId?: ForkId;
-    // forks the chain anchor left that this node still executed: retried at
-    // every anchor event
+    // forks the chain anchor left that this node still executed or audited:
+    // retried at every anchor event and when the last audit ends
     private readonly leftForks = new Set<LeftForkId>();
+    // how many running dispute audits hold each fork
+    private readonly auditCountsByFork = new Map<ForkId, AuditCount>();
     // the upper inbound hashes of hops from `forkId`'s genesis whose run event
     // recovery could not supply: a later signer on such a hop is stripped
     // without another chain log scan. Reset on another fork.
@@ -433,8 +437,8 @@ class AgreementManager {
     /**
      * The chain anchor is now `anchor`: when it left the fork of the anchor
      * before it, that fork's proof evidence and everything else held of it
-     * are dropped once this node no longer executes it. A fork not released
-     * yet is retried at every later anchor event.
+     * are dropped once this node no longer executes or audits it. A fork not
+     * released yet is retried at every later anchor event.
      */
     public dropLeftForkEvidence(anchor: StateSnapshot): void {
         const left = this.anchorForkId;
@@ -443,6 +447,28 @@ class AgreementManager {
             this.leftForks.add(left);
         for (const forkId of [...this.leftForks])
             this.tryReleaseLeftFork(forkId);
+    }
+
+    /**
+     * Runs a dispute `audit` of `forkId` and keeps everything held of that
+     * fork until it ends: the fork can be left meanwhile.
+     */
+    public async holdForkDuring<T>(
+        forkId: ForkId,
+        audit: () => Promise<T>
+    ): Promise<T> {
+        const auditCounts = this.auditCountsByFork;
+        auditCounts.set(forkId, (auditCounts.get(forkId) ?? 0) + 1);
+        try {
+            return await audit();
+        } finally {
+            const remaining = auditCounts.get(forkId)! - 1;
+            if (remaining > 0) auditCounts.set(forkId, remaining);
+            else {
+                auditCounts.delete(forkId);
+                if (this.leftForks.has(forkId)) this.tryReleaseLeftFork(forkId);
+            }
+        }
     }
 
     /** The final blocks (each hop's first block) at `height` that audit evidence of `forkId` holds. */
@@ -752,11 +778,15 @@ class AgreementManager {
     // PRIVATE
 
     /**
-     * Releases the left fork `forkId` unless this node still executes it:
-     * drops its proof evidence and prunes it.
+     * Releases the left fork `forkId` unless this node still executes or
+     * audits it: drops its proof evidence and prunes it.
      */
     private tryReleaseLeftFork(forkId: LeftForkId): void {
-        if (forkId === this.getActiveForkId()) return;
+        if (
+            forkId === this.getActiveForkId() ||
+            this.auditCountsByFork.has(forkId)
+        )
+            return;
         this.storage.proofEvidence.dropFork(forkId);
         this.logger.debug("Left fork pruned", {
             forkId,

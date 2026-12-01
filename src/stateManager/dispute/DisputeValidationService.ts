@@ -28,7 +28,8 @@ import {
     ChecksumAddress,
     ForkId,
     Hash,
-    Signature
+    Signature,
+    Timestamp
 } from "@/types/types";
 import {
     Codec,
@@ -127,7 +128,77 @@ export default class DisputeValidationService {
      * read errors throw, unless a final-history counter too large to send
      * was found: that counter is then stored.
      */
-    public async validateDispute(
+    public validateDispute(
+        dispute: DisputeStruct,
+        onChainDisputeAuditingData?: DisputeAuditingDataStruct
+    ): Promise<boolean> {
+        return this.agreementManager.holdForkDuring(dispute.input.forkId, () =>
+            this.auditDispute(dispute, onChainDisputeAuditingData)
+        );
+    }
+
+    /** The chain's eligibility of the last milestone's block at `blockIndex` for a block-specific challenge. */
+    public isBlockChallengeEligible(
+        dispute: DisputeStruct,
+        blockIndex: number
+    ): Promise<boolean> {
+        return this.stateChannelManagerContract.isBlockChallengeEligible.staticCall(
+            dispute,
+            blockIndex
+        );
+    }
+
+    /**
+     * The final-history kills a proof this peer did not build meets against
+     * this peer's final history, none stored: the slash set of each counter
+     * the chain accepts (`findFinalHistoryCounters`). Empty when no kill
+     * holds: the proof then shows no conflict with this peer's final history.
+     */
+    public async findFinalHistoryKills(
+        forkId: ForkId,
+        stateProof: StateProofStruct,
+        evidence: StateProofEvidence
+    ): Promise<Address[][]> {
+        return await this.findSyntheticDisputeKills(
+            forkId,
+            stateProof,
+            evidence,
+            await this.agreementManager.getOwnFinalHistory(forkId)
+        );
+    }
+
+    /**
+     * The reverse direction: the final-history kills the final history of
+     * a received `stateProof` that `walk` verified meets against this
+     * peer's own proof, none stored. This peer's proof is the one its
+     * dispute would carry, through its latest block with the tail
+     * (`tryBuildStateProof`); F comes from the received hops
+     * (`getReceivedFinalHistory`). A holding kill shows this peer's own
+     * history is the side chain. Empty without an own proof.
+     */
+    public async findReverseFinalHistoryKills(
+        forkId: ForkId,
+        stateProof: StateProofStruct,
+        evidence: StateProofEvidence,
+        walk: ProofTierWalk
+    ): Promise<Address[][]> {
+        const own = await this.stateProofModule.tryBuildStateProof(forkId);
+        if (!own) return [];
+        return await this.findSyntheticDisputeKills(
+            forkId,
+            own.stateProof,
+            own.evidence,
+            await this.stateProofModule.getReceivedFinalHistory(
+                forkId,
+                stateProof,
+                evidence,
+                walk
+            )
+        );
+    }
+
+    /** `validateDispute` while its fork is held. */
+    private async auditDispute(
         dispute: DisputeStruct,
         onChainDisputeAuditingData?: DisputeAuditingDataStruct
     ): Promise<boolean> {
@@ -202,66 +273,6 @@ export default class DisputeValidationService {
         }
         finalHistory.storeUnsendable();
         return false;
-    }
-
-    /** The chain's eligibility of the last milestone's block at `blockIndex` for a block-specific challenge. */
-    public isBlockChallengeEligible(
-        dispute: DisputeStruct,
-        blockIndex: number
-    ): Promise<boolean> {
-        return this.stateChannelManagerContract.isBlockChallengeEligible.staticCall(
-            dispute,
-            blockIndex
-        );
-    }
-
-    /**
-     * The final-history kills a proof this peer did not build meets against
-     * this peer's final history, none stored: the slash set of each counter
-     * the chain accepts (`findFinalHistoryCounters`). Empty when no kill
-     * holds: the proof then shows no conflict with this peer's final history.
-     */
-    public async findFinalHistoryKills(
-        forkId: ForkId,
-        stateProof: StateProofStruct,
-        evidence: StateProofEvidence
-    ): Promise<Address[][]> {
-        return await this.findSyntheticDisputeKills(
-            forkId,
-            stateProof,
-            evidence,
-            await this.agreementManager.getOwnFinalHistory(forkId)
-        );
-    }
-
-    /**
-     * The reverse direction: the final-history kills the final history of
-     * a received `stateProof` that `walk` verified meets against this
-     * peer's own proof, none stored. This peer's proof is the one its
-     * dispute would carry, through its latest block with the tail
-     * (`tryBuildStateProof`); F comes from the received hops
-     * (`getReceivedFinalHistory`). A holding kill shows this peer's own
-     * history is the side chain. Empty without an own proof.
-     */
-    public async findReverseFinalHistoryKills(
-        forkId: ForkId,
-        stateProof: StateProofStruct,
-        evidence: StateProofEvidence,
-        walk: ProofTierWalk
-    ): Promise<Address[][]> {
-        const own = await this.stateProofModule.tryBuildStateProof(forkId);
-        if (!own) return [];
-        return await this.findSyntheticDisputeKills(
-            forkId,
-            own.stateProof,
-            own.evidence,
-            await this.stateProofModule.getReceivedFinalHistory(
-                forkId,
-                stateProof,
-                evidence,
-                walk
-            )
-        );
     }
 
     /**
@@ -1454,30 +1465,30 @@ export default class DisputeValidationService {
                 "Timeout timestamp not found, dispute state not synced locally"
             );
         // TODO - cross-audit race: calldata may be posted after the kill decision
-        const held =
-            this.stateProofModule.getPreviousBlockOrSnapshot(coordinates);
-        // the linked timeout names the height after the proof's latest
-        // block: that block is the previous one when none is held there
-        const previousBlockOrSnapshot: BlockOrSnapshot =
-            held.block || held.stateSnapshot || !latestBlock
-                ? held
-                : { block: this.withPostedTimestamp(latestBlock) };
-        const previousBlock = previousBlockOrSnapshot.block;
+        // the chain judges the previous block by the dispute's own latest
+        // block; without one, the timeout is at the genesis
+        const previousBlockOrSnapshot: BlockOrSnapshot = latestBlock
+            ? { block: latestBlock }
+            : this.stateProofModule.getPreviousBlockOrSnapshot(coordinates);
         const genesisStateSnapshotData =
             postedGenesisStateSnapshotData ??
             this.storage.stateSnapshots.getGenesisSnapshotByForkId(forkId)!
                 .snapshotData;
+        const previousTimestamp = this.getTimeoutPreviousTimestamp(
+            dispute,
+            previousBlockOrSnapshot
+        );
         if (
-            this.isTimeoutTooEarly(
-                dispute,
-                timeoutTimestamp,
-                previousBlockOrSnapshot
-            )
+            previousTimestamp !== undefined &&
+            this.isTimeoutTooEarly(dispute, timeoutTimestamp, previousTimestamp)
         ) {
             this.disputeFraudProofService.createTimeoutTooEarly(
                 dispute,
                 genesisStateSnapshotData,
-                previousBlock?.onChainTimestamp
+                previousBlockOrSnapshot.block &&
+                    this.storage.blockCalldata.getMatchingBlockCalldata(
+                        previousBlockOrSnapshot.block
+                    )?.onChainTimestamp
             );
             return false;
         }
@@ -1625,40 +1636,61 @@ export default class DisputeValidationService {
         return true;
     }
 
-    /** A copy of `block` with the timestamp of its on-chain post, when the mirror has one. */
-    private withPostedTimestamp(block: Block): Block {
-        const copy = block
-            .authorSignedCopy()
-            .expandSignatures(block.confirmationSignatures);
-        copy.onChainTimestamp =
-            this.storage.blockCalldata.getMatchingBlockCalldata(
-                block
-            )?.onChainTimestamp;
-        return copy;
+    /**
+     * The timestamp the timed-out participant's turn counts from, by the
+     * rules of DisputeFraudProofFacet._handleTimeoutTooEarly: the time of the
+     * previous block's on-chain post (unless the participant's on-chain
+     * signature on that block forfeits its extra time), else the previous
+     * block's own, else the genesis'. Undefined when the post at the previous
+     * block's coordinates is of another signed block: the chain then accepts
+     * no counter.
+     */
+    private getTimeoutPreviousTimestamp(
+        dispute: DisputeStruct,
+        { block, stateSnapshot }: BlockOrSnapshot
+    ): Timestamp | undefined {
+        if (!block) return stateSnapshot!.timestamp;
+        const { timeout } = dispute.input;
+        // only the timed-out participant's on-chain signature on the
+        // previous block forfeits its extra time
+        const isTimeForfeited = this.isSignatureOn(
+            block,
+            timeout.participantSignatureOnPreviousBlock as Signature,
+            timeout.participant as Address
+        );
+        if (isTimeForfeited) return block.timestamp;
+        const posted = this.storage.blockCalldata.getBlockCalldata(
+            block.forkId,
+            block.height,
+            block.author
+        );
+        if (!posted) return block.timestamp;
+        return Codec.encode(posted.signedBlock, Type.SignedBlock) ===
+            Codec.encode(block.signedBlock, Type.SignedBlock)
+            ? posted.onChainTimestamp
+            : undefined;
     }
 
-    /** The timeout window had not elapsed after the previous block (or snapshot) when the dispute window opened. */
+    /** Whether `signature` is `signer`'s on `block`; one the contracts reject is nobody's. */
+    private isSignatureOn(
+        block: Block,
+        signature: Signature,
+        signer: Address
+    ): boolean {
+        try {
+            return block.signatureToAddress(signature) === signer;
+        } catch {
+            return false;
+        }
+    }
+
+    /** The timeout window had not elapsed after `previousTimestamp` when the dispute window opened. */
     private isTimeoutTooEarly(
         dispute: DisputeStruct,
         timeoutTimestamp: number,
-        previousBlockOrSnapshot: BlockOrSnapshot
+        previousTimestamp: Timestamp
     ): boolean {
         const { timeout } = dispute.input;
-        const previousBlock = previousBlockOrSnapshot.block;
-        const onChainSignature =
-            timeout.participantSignatureOnPreviousBlock as Signature;
-        // only the timed-out participant's on-chain signature on the
-        // previous block forfeits its extra time
-        const isTimeForfeited =
-            !!onChainSignature &&
-            onChainSignature !== "0x" &&
-            previousBlock?.signatureToAddress(onChainSignature) ==
-                timeout.participant;
-        const previousTimestamp =
-            previousBlockOrSnapshot.stateSnapshot?.timestamp ??
-            (isTimeForfeited
-                ? previousBlock!.timestamp
-                : previousBlock!.currentTimestamp);
         // Strict `<` mirrors DisputeFraudProofFacet._handleTimeoutTooEarly:
         // contract slashes when timeoutTimestamp < previousTimestamp + waitTime;
         // at equality the contract accepts the timeout, so we must too.

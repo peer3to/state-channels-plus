@@ -183,8 +183,11 @@ Audit order and evidence
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P160` — An invalid block after the auditor's final point, omitted data, the last milestone's first block below that final point: the replay from the own final point stores the invalid-block counter at the block's position, which the chain accepts
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P161` — The block after the auditor's final point is authored by an outsider and commits a snapshot the auditor holds: the invalid-block counter, which the chain accepts and which slashes the disputer
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P162` — An invalid block between the auditor's own final point and a chain anchor its mirror misses: the replay from the own final point accuses nobody and the chain tier replays from the anchor
-- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P163` — A dispute older than the auditor's head bound, the auditor's head below the block before the timeout height, the window created before that block's wait time: the too-early counter
+- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P163` — A dispute older than the auditor's head bound, the auditor's head below the block before the timeout height, the window created before that block's wait time: the too-early counter, which the chain accepts and which slashes the disputer
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P164` — The same, the window created after that block's wait time: the timeout checks pass and no counter is stored
+- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P165` — An older dispute whose latest block the auditor pruned, the window created before that block's wait time: the too-early counter, which the chain accepts and which slashes the disputer
+- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P166` — The dispute ends at the author's copy of the block the auditor holds, that held block's calldata is posted and its wait not over: no too-early counter; the chain refuses one and slashes its sender
+- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P167` — A malformed forfeit signature on an early timeout: the audit does not throw and stores the too-early counter, which the chain accepts
 
 ## UNIT-TEST-DISPUTE-VALIDATION-SERVICE-2-7H4K2D
 

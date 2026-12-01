@@ -3,7 +3,7 @@ import type { MathPeerTestHarness } from "./MathPeerTestHarness";
 import Block from "@/models/Block";
 import StateSnapshot from "@/models/StateSnapshot";
 import type { P2pRuntimeHostRoot } from "@/rpc/internal/roots/P2pRuntimeHostRoot";
-import { timeoutWaitTime } from "@/types";
+import { timeoutWaitTime, type TimeConfig } from "@/types";
 import { DisputeFraudProofType } from "@/types/sol-enums";
 import type { Address, ForkId, Hash } from "@/types/types";
 import { Codec, hash, Type } from "@/utils";
@@ -52,6 +52,9 @@ import type {
 import type { MilestoneProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
 import { expect } from "chai";
 import { MaxUint256, Wallet, ZeroAddress } from "ethers";
+
+/** A timeout posted at once is too early: the wait is far above a staging's duration. */
+const WIDE_WAIT_TIME_CONFIG: Partial<TimeConfig> = { chainFallbackTime: 30 };
 
 /**
  * Makes `dispute`, which omits its auditing data, one `auditorIndex` cannot
@@ -622,8 +625,15 @@ export async function stageAnchorBehindLaggingMirror(h: MathPeerTestHarness) {
  * the final block 1 and the unfinalized tail 2, 3; it is returned with its
  * auditing data marked posted.
  */
-export async function stageFrozenViewBehindDisputeTail(h: MathPeerTestHarness) {
-    await h.scenario.preDisputeSetup({ peerCount: 4, transitionCount: 2 });
+export async function stageFrozenViewBehindDisputeTail(
+    h: MathPeerTestHarness,
+    options: { timeConfig?: Partial<TimeConfig> } = {}
+) {
+    await h.scenario.preDisputeSetup({
+        peerCount: 4,
+        transitionCount: 2,
+        timeConfig: options.timeConfig
+    });
     const forkId: ForkId = h.activeForkId!;
     for (const peer of h.peers)
         await h.rpcStub.suppressTimeoutCheck(peer.index);
@@ -736,28 +746,21 @@ export async function stageForgedSupportBelowHonestTail(
 }
 
 /**
- * {@link stageFrozenViewBehindDisputeTail} plus a side dispute X: the honest
- * dispute Y with its last tail block replaced by the same author's re-signed
- * copy one second later (a double sign committing the same state at that
- * timestamp), its auditing data omitted. Auditing X replays that copy at a height the frozen
- * view leaves free. Returns X, the copy and the real block it shadows.
+ * `shadowed`'s author's re-signed copy of it one second later (a double sign
+ * committing the same state at that timestamp), and the snapshot the copy
+ * commits. `holderIndex` holds the snapshot of `shadowed`.
  */
-export async function stageSideReplayBelowHonestTail(h: MathPeerTestHarness) {
-    const staged = await stageFrozenViewBehindDisputeTail(h);
-    const run =
-        staged.dispute.input.stateProof.milestones.at(-1)!.blockConfirmations;
-    const [, , shadowed] = disputeTailBlocks(staged.dispute);
-    expect(shadowed.height).to.equal(staged.frozenHeight + 2);
+async function resignedCopyOneSecondLater(
+    h: MathPeerTestHarness,
+    holderIndex: number,
+    shadowed: Block
+) {
     const author = h.peers.find((peer) => peer.address === shadowed.author)!;
     const header = shadowed.blockStruct.transaction.header;
     const timestamp = BigInt(header.timestamp) + 1n;
     // the snapshot commits the block timestamp; the block emits no outbound
     // message, so the timestamp is the only other change
-    const shadowedSnapshot = await snapshotAt(
-        h,
-        staged.disputerIndex,
-        shadowed.height
-    );
+    const shadowedSnapshot = await snapshotAt(h, holderIndex, shadowed.height);
     const copySnapshot = StateSnapshot.from({
         ...shadowedSnapshot.toStruct(),
         timestamp
@@ -772,6 +775,27 @@ export async function stageSideReplayBelowHonestTail(h: MathPeerTestHarness) {
             stateSnapshotHash: copySnapshot.hash
         },
         author.signer
+    );
+    return { copy, copySnapshot };
+}
+
+/**
+ * {@link stageFrozenViewBehindDisputeTail} plus a side dispute X: the honest
+ * dispute Y with its last tail block replaced by the same author's re-signed
+ * copy one second later (a double sign committing the same state at that
+ * timestamp), its auditing data omitted. Auditing X replays that copy at a height the frozen
+ * view leaves free. Returns X, the copy and the real block it shadows.
+ */
+export async function stageSideReplayBelowHonestTail(h: MathPeerTestHarness) {
+    const staged = await stageFrozenViewBehindDisputeTail(h);
+    const run =
+        staged.dispute.input.stateProof.milestones.at(-1)!.blockConfirmations;
+    const [, , shadowed] = disputeTailBlocks(staged.dispute);
+    expect(shadowed.height).to.equal(staged.frozenHeight + 2);
+    const { copy } = await resignedCopyOneSecondLater(
+        h,
+        staged.disputerIndex,
+        shadowed
     );
     const sideDispute = Codec.decode(
         Codec.encode(staged.dispute, Type.Dispute),
@@ -1612,20 +1636,18 @@ async function joinLateAuditorAwayFrom(
 
 /**
  * Three participants whose authors leave every JOIN unconsumed, so the chain
- * anchor stays the genesis and joiners stay pending. A first spectator joins
- * (the pending disputer); its view is then frozen (it ingests no later block)
- * while the participants finalize two more blocks. A second spectator syncs
- * past the disputer's state, never from the disputer, and joins (the
- * pending auditor). The disputer never signs (pending peers do not), its own
- * dispute initiation is suppressed, and its constructed dispute names its
- * frozen latest state with the unconsumed JOIN as its reason.
+ * anchor stays the genesis. A spectator joins (the pending disputer); its
+ * view is then frozen (it ingests no later block) while the participants
+ * finalize two more blocks. It never signs and its own dispute initiation is
+ * suppressed.
  */
-export async function stagePendingDisputerBehindLateAuditor(
-    h: MathPeerTestHarness
+async function stageFrozenPendingDisputer(
+    h: MathPeerTestHarness,
+    timeConfig: Partial<TimeConfig>
 ) {
     // The disputer's join idles the authors longer than p2pTime +
     // agreementTime under load, and the next block fails the time check.
-    await h.lifecycle.start(3, 0, { timeConfig: { p2pTime: 15 } });
+    await h.lifecycle.start(3, 0, { timeConfig });
     const forkId = h.activeForkId!;
     for (const index of [0, 1, 2]) {
         await h.rpcStub.suppressTimeoutCheck(index);
@@ -1653,6 +1675,26 @@ export async function stagePendingDisputerBehindLateAuditor(
         waitForPeers: [0, 1, 2],
         waitForFinalization: true
     });
+    return { forkId, disputer, olderHeight };
+}
+
+/**
+ * Three participants whose authors leave every JOIN unconsumed, so the chain
+ * anchor stays the genesis and joiners stay pending. A first spectator joins
+ * (the pending disputer); its view is then frozen (it ingests no later block)
+ * while the participants finalize two more blocks. A second spectator syncs
+ * past the disputer's state, never from the disputer, and joins (the
+ * pending auditor). The disputer never signs (pending peers do not), its own
+ * dispute initiation is suppressed, and its constructed dispute names its
+ * frozen latest state with the unconsumed JOIN as its reason.
+ */
+export async function stagePendingDisputerBehindLateAuditor(
+    h: MathPeerTestHarness
+) {
+    const { forkId, disputer, olderHeight } = await stageFrozenPendingDisputer(
+        h,
+        { p2pTime: 15 }
+    );
     const auditorIndex = await joinLateAuditorAwayFrom(
         h,
         [0, 1, 2],
@@ -2311,15 +2353,10 @@ export async function postTimeoutAboveAuditorHead(
 ) {
     const timeConfig = options.isWaitElapsed
         ? undefined
-        : { chainFallbackTime: 30 };
-    await h.lifecycle.start(3, 3, { timeConfig });
-    await h.assert.sync.peersInSyncWait();
+        : WIDE_WAIT_TIME_CONFIG;
+    await h.scenario.preDisputeSetup({ transitionCount: 3, timeConfig });
     const forkId = h.activeForkId!;
-    for (const peer of h.peers) {
-        await h.rpcStub.holdReductionRace(peer.index);
-        await h.rpcStub.suppressDisputeKill(peer.index);
-        await h.rpcStub.suppressTimeoutCheck(peer.index);
-    }
+    const { kill } = await holdOutcomesForAudit(h, 1);
     const auditor = h.control(h.getPeer(1));
     const head = (await auditor.query.getLatestBlockInfo(forkId).request())!;
     const { header } = Codec.decode(head.encodedBlock, Type.Block).transaction;
@@ -2353,7 +2390,168 @@ export async function postTimeoutAboveAuditorHead(
             forkId
         )
     );
-    return { dispute, auditingData: postedAuditingData, windowTs, deadline };
+    return {
+        dispute,
+        auditingData: postedAuditingData,
+        windowTs,
+        deadline,
+        kill: () => kill(h.getPeer(0).address)
+    };
+}
+
+/**
+ * Every peer's reduction and kill are held and its timeout check is off.
+ * `kill` lets `auditorIndex` kill the dispute of `disputer` it stored a
+ * counter for, and returns the kill.
+ */
+async function holdOutcomesForAudit(
+    h: MathPeerTestHarness,
+    auditorIndex: number
+) {
+    let heldKill: { restore: () => Promise<void> } | undefined;
+    for (const peer of h.peers) {
+        await h.rpcStub.holdReductionRace(peer.index);
+        const held = await h.rpcStub.suppressDisputeKill(peer.index);
+        if (peer.index === auditorIndex) heldKill = held;
+        await h.rpcStub.suppressTimeoutCheck(peer.index);
+    }
+    return {
+        kill: async (disputer: Address) => {
+            await heldKill!.restore();
+            await killSpamDispute(h, auditorIndex, disputer, h.activeForkId!);
+            return readDisputeKill(h, disputer);
+        }
+    };
+}
+
+/**
+ * {@link stageFrozenViewBehindDisputeTail} with a wide wait; a live auditor
+ * holds the tail's latest block, whose author posted its calldata. Another
+ * live peer times out the next writer at once, with a proof that ends at the
+ * same author's re-signed copy of that block, one second later. Every
+ * reduction and kill is held.
+ */
+export async function postEarlyTimeoutOnCopyOfPostedBlock(
+    h: MathPeerTestHarness
+) {
+    const staged = await stageFrozenViewBehindDisputeTail(h, {
+        timeConfig: WIDE_WAIT_TIME_CONFIG
+    });
+    const { forkId, disputerIndex } = staged;
+    const run =
+        staged.dispute.input.stateProof.milestones.at(-1)!.blockConfirmations;
+    const [, , shadowed] = disputeTailBlocks(staged.dispute);
+    const { copy, copySnapshot } = await resignedCopyOneSecondLater(
+        h,
+        disputerIndex,
+        shadowed
+    );
+    const auditorIndex = staged.live.find(
+        (index) =>
+            index !== disputerIndex &&
+            h.getPeer(index).address !== shadowed.author
+    )!;
+    await holdOutcomesForAudit(h, auditorIndex);
+    // the author posts it once the frozen peer's signature stays missing
+    const heldBlock = () =>
+        h
+            .control(h.getPeer(auditorIndex))
+            .query.getBlockByHeight(forkId, shadowed.height)
+            .request();
+    await waitFor(
+        async () => !!(await heldBlock())?.onChainTimestamp,
+        h.event.protocolEventTimeoutMs()
+    );
+    expect(
+        Block.fromBlockConfirmation(
+            Codec.decode(
+                (await heldBlock())!.encodedBlockConfirmation,
+                Type.BlockConfirmation
+            )
+        ).hash,
+        "the auditor holds the posted block, not its copy"
+    ).to.equal(shadowed.hash);
+    const heldOnChainTimestamp = (await heldBlock())!.onChainTimestamp!;
+    await h.tamper.plantFreshTimeoutForNextWriter(disputerIndex);
+    const { dispute } = await h.tamper.postTamperedDispute(
+        disputerIndex,
+        (posted) => {
+            replaceStateProof(posted, [
+                ...posted.input.stateProof.milestones.slice(0, -1),
+                {
+                    blockConfirmations: [
+                        run[0]!,
+                        run[1]!,
+                        copy.blockConfirmationStruct
+                    ]
+                }
+            ]);
+            expect(posted.input.latestStateSnapshotHash).to.equal(
+                copySnapshot.hash
+            );
+        }
+    );
+    expect(Number(dispute.input.timeout.blockHeight)).to.equal(copy.height + 1);
+    return { dispute, auditorIndex, heldOnChainTimestamp };
+}
+
+/**
+ * Three participants and a pending disputer ({@link stageFrozenPendingDisputer})
+ * with a wide wait: the participants finalized two more blocks, so a
+ * participant pruned the block the disputer's view ends at. The disputer
+ * times out the next writer at once. Every reduction and kill is held.
+ */
+export async function postEarlyTimeoutOnPrunedBlock(h: MathPeerTestHarness) {
+    const { forkId, disputer, olderHeight } = await stageFrozenPendingDisputer(
+        h,
+        { ...WIDE_WAIT_TIME_CONFIG, p2pTime: 15 }
+    );
+    const auditorIndex = 0;
+    const { kill } = await holdOutcomesForAudit(h, auditorIndex);
+    expect(
+        await h
+            .control(h.getPeer(auditorIndex))
+            .query.isBlockHeld(forkId, olderHeight)
+            .request(),
+        "the auditor pruned the block before the timeout height"
+    ).to.equal(false);
+    const accused = await h.control(disputer).query.getNextToWrite().request();
+    await h.tamper.plantFreshTimeoutForParticipant(disputer.index, accused);
+    let postedAuditingData: DisputeAuditingDataStruct | undefined;
+    const { dispute } = await h.tamper.postTamperedDispute(
+        disputer.index,
+        (_dispute, _confirmation, auditingData) => {
+            postedAuditingData = auditingData;
+        }
+    );
+    expect(Number(dispute.input.timeout.blockHeight)).to.equal(olderHeight + 1);
+    return {
+        dispute,
+        auditingData: dispute.postedAuditingData
+            ? postedAuditingData
+            : undefined,
+        disputer,
+        auditorIndex,
+        kill: () => kill(disputer.address)
+    };
+}
+
+/**
+ * Three peers with a wide wait; peer 0 times out the next writer at once,
+ * with `signature` as the forfeit signature. Every reduction and kill is
+ * held; `kill` sends peer 1's.
+ */
+export async function postEarlyTimeoutWithForfeitSignature(
+    h: MathPeerTestHarness,
+    signature: string
+) {
+    await h.scenario.preDisputeSetup({ timeConfig: WIDE_WAIT_TIME_CONFIG });
+    const { kill } = await holdOutcomesForAudit(h, 1);
+    await h.tamper.plantFreshTimeoutForNextWriter(0);
+    const { dispute } = await h.tamper.postTamperedDispute(0, (posted) => {
+        posted.input.timeout.participantSignatureOnPreviousBlock = signature;
+    });
+    return { dispute, kill: () => kill(h.getPeer(0).address) };
 }
 
 /**

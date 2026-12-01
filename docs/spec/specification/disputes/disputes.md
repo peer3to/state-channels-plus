@@ -445,7 +445,10 @@ firstBlockGrace + p2pTime + agreementTime + chainFallbackTime`, where `previousT
   the latest proved block's timestamp (or the fork's genesis timestamp, adding
   `firstBlockGrace = evidenceTime` for the first block), replaced by the on-chain posting
   timestamp when the previous block was posted as calldata — unless the target itself signed the
-  previous block, which forfeits the extra on-chain time. See [time.md](../protocol-model/time.md) for the time
+  previous block, which forfeits the extra on-chain time. The previous block is the dispute's own latest
+  proved block, also for an auditor that holds another block at that height or none. When the calldata
+  posted at that block's height and author is of another signed block, the chain accepts no too-early
+  counter, so an auditor stores none. A forfeit signature the chain rejects forfeits nothing. See [time.md](../protocol-model/time.md) for the time
   model.
 - **Linkage (`TimeoutNotLinkedToLatestState`):** the timeout height MUST be exactly the latest
   proved block's height + 1 (or 0 at genesis).

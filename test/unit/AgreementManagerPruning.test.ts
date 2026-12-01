@@ -389,4 +389,55 @@ describe("Unit: AgreementManager history pruning", function () {
             ).to.equal(true);
         }
     });
+
+    it("an audit runs while the fork it audits is left and the chain anchor moves on → it ends without an error and the fork is released when it ends", async function () {
+        const h = TestSession.getHarness();
+        const { forkId: leftForkId } = await stagePrunedChannelPastAnchor(h, {
+            peerCount: 4,
+            blocksBefore: 2,
+            blocksAfter: 1
+        });
+        const maliciousPeerIndex = (await h.query.getNextPeerToWrite()).index;
+        const auditorIndex = h.peers.find(
+            (peer) => peer.index !== maliciousPeerIndex
+        )!.index;
+        const older = await h.dispute.fetchConstructedDispute(auditorIndex);
+        const lastBlock = Block.fromBlockConfirmation(
+            older.dispute.input.stateProof.milestones
+                .at(-1)!
+                .blockConfirmations.at(-1)!
+        );
+        const walks = await h.rpcStub.holdProofWalks(auditorIndex, {
+            firstOnly: true
+        });
+        const audit = h.dispute.auditDispute(
+            auditorIndex,
+            older.dispute,
+            older.auditingData
+        );
+        await walks.waitUntilHeld([String(lastBlock.hash)]);
+
+        const { newForkId, honestPeerIndices } =
+            await h.scenario.disputeWithReduction({ maliciousPeerIndex });
+        await h.assert.snapshot.localSnapshotsChangedWait({
+            expectedForkId: newForkId
+        });
+        await postAnchorPastLeftFork(h, newForkId, honestPeerIndices);
+        expect(
+            await holdsForkGenesis(h, auditorIndex, leftForkId),
+            "the left fork is held for its audit"
+        ).to.equal(true);
+        await walks.restore();
+
+        const run = await audit;
+        expect(run.outcome, JSON.stringify(run)).to.equal("returned");
+        expect(await holdsForkGenesis(h, auditorIndex, leftForkId)).to.equal(
+            false
+        );
+        expect(
+            (await heldHistory(h, auditorIndex, leftForkId)).filter(
+                ({ block, snapshot, state }) => block || snapshot || state
+            )
+        ).to.deep.equal([]);
+    });
 });

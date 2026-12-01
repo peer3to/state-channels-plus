@@ -83,7 +83,10 @@ finality ([`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](../storage/pro
 at a lower requested height keeps the stored hops that end at or below it and appends the linked
 tail; it does not search for a lower final point
 ([`REQ-PROOFSTORE-6-X7FT2K` (Readers use the stored proof)](../storage/proof-store.md#req-proofstore-6-x7ft2k)). Missing material
-makes construction fail only in that tail: blocks below a proven point may be absent. Add that final point as a separate last
+makes construction fail only in that tail: blocks below a proven point may be absent. A peer that
+installed a synchronized final point and has not replayed the run that proves it to its end has no
+proof at its head yet: that run proves the state only at its end. It builds no dispute and proves no
+state to a requester until then, and that is no fault of either side. Add that final point as a separate last
 milestone when its start differs from the preceding hop, even if the runs overlap. Extend an
 existing milestone only when its first block is the same. Append the linked tail inside the last
 milestone. Missing signatures can lower the proved final point while leaving a valid unfinalized
@@ -121,8 +124,9 @@ One exception is assumed, not approved: a replay that starts at this peer's own 
 the invalid-block counter also when the proof starts elsewhere. The audit stores it only for a block
 whose challenge the chain accepts at that position; the peer asks the chain for that before it stores
 the counter. A block the chain protects (a chain anchor this peer's mirror misses lies above it)
-accuses nobody there, and the audit goes on to the next tier. The other faults that such a replay finds
-accuse nobody: the audit replays again from the next tier. A replay that starts at the local mirror's
+accuses nobody there, and the audit goes on to the next tier. A block authored by
+an address outside the channel gets the invalid-block counter there too: its author is not the next one to
+write. The other faults that such a replay finds accuse nobody: the audit replays again from the next tier. A replay that starts at the local mirror's
 anchor never accuses, since that anchor can lie below the chain's. The chain tier stays the one that
 gives every other replay counter.
 
@@ -501,7 +505,7 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-9-rnxp56.t1.p9"></a>`REQ-SP-9-RNXP56.T1.P9` — Replay failing below the chain anchor restarts from the verified anchor state and accepts without accusation.
 
-<a id="req-sp-9-rnxp56.t1.p10"></a>`REQ-SP-9-RNXP56.T1.P10` — A fault after the chain anchor is accused only by the canonical replay, at its actual position.
+<a id="req-sp-9-rnxp56.t1.p10"></a>`REQ-SP-9-RNXP56.T1.P10` — A run with a fault below and a fault after a chain anchor that the peer's mirror misses: only the canonical replay accuses, at the position of the fault after the anchor.
 
 #### <a id="req-sp-10-jmvhtb.t1"></a>`REQ-SP-10-JMVHTB.T1`
 
@@ -1054,6 +1058,8 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 <a id="req-sp-10-jmvhtb.t4.p13"></a>`REQ-SP-10-JMVHTB.T4.P13` — A former spectator now participating holds no older blocks and snapshots after anchor movement, yet rebuilds and serves a verified proof, constructs a chain-verified dispute proof and posts a newer snapshot.
 
 <a id="req-sp-10-jmvhtb.t4.p14"></a>`REQ-SP-10-JMVHTB.T4.P14` — A peer frozen by its own dispute audits and stores a higher replay chain with its snapshots and full states, adds no own confirmation or active-view advance, keeps its own constructed dispute at the frozen commitment, and resolves using the higher state.
+
+<a id="req-sp-10-jmvhtb.t4.p15"></a>`REQ-SP-10-JMVHTB.T4.P15` — Between the install of a synchronized final point whose run ends above it and the replay of that run, the observer builds no dispute and answers a synchronization request with no state, with no verdict on either side; after the replay it rebuilds a chain-verified proof and dispute.
 
 #### <a id="req-sp-8-9zccej.t3"></a>`REQ-SP-8-9ZCCEJ.T3`
 

@@ -230,9 +230,9 @@ no dispute can carry a larger history. Only audit evidence adds final points for
 the conflict check of later audit evidence; sync evidence serves snapshot and state lookups; a record that would
 exceed that bound is refused and the refusal is logged, while a record replacing one with the same
 final point is accepted. A fork's audit and sync records stay until the local mirror's chain anchor
-has left that fork and the node no longer executes it: a fork the anchor leaves while the node is
-still on it keeps its records, and they are dropped at the first later anchor event at which the
-node is on another fork. The proof evidence also keeps the forks on which a synchronization showed the node's
+has left that fork and the node no longer executes or audits it: a fork the anchor leaves while the
+node is still on it keeps its records, and they are dropped at the first later anchor event at which
+the node is on another fork. A fork whose dispute audit still runs keeps them until that audit ends. The proof evidence also keeps the forks on which a synchronization showed the node's
 own history to be the side chain, so that the node signs nothing more there
 ([`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](../peer-communication/synchronization.md#req-sync-5-m7w6jx)). Such a stop holds only for its fork; no later
 record, refusal or other fork's drop lifts it, and it is removed with the fork's records. A state is read from evidence only by its hash, and an empty state is never
@@ -257,7 +257,8 @@ of the record or of the held points. A dispute on the fork does not delay it. Wh
 A fork the node left has no record any more ([`REQ-PROOFSTORE-5-ZH56D4`](proof-store.md#req-proofstore-5-zh56d4)),
 so nothing of it can be proven from the node's own history. What is still held by hash of it, its
 genesis included, MUST be deleted in one step once the local mirror's chain anchor has left it and the
-node no longer executes it. A dispute that the mirror holds on the fork does not delay that. A fork
+node no longer executes it and runs no dispute audit of it: an audit that outlasts its window ends
+without a missing read, and the fork is released when the last one ends. A dispute that the mirror holds on the fork does not delay that. A fork
 that the chain anchor never entered is not released. That is a known limit: its genesis and its held
 points stay until the process ends.
 
@@ -779,6 +780,8 @@ final-point block whose block below is deleted and fails no operation.
 <a id="req-proofstore-8-r38ky5.t1.p27"></a>`REQ-PROOFSTORE-8-R38KY5.T1.P27` — A pruned participant's own dispute that omits its auditing data: its record holds the snapshot the first block of every milestone commits.
 
 <a id="req-proofstore-8-r38ky5.t1.p28"></a>`REQ-PROOFSTORE-8-R38KY5.T1.P28` — A pruned participant without a final point above its anchor: its own proof starts at the anchor block, whose snapshot is its record's anchor.
+
+<a id="req-proofstore-8-r38ky5.t1.p29"></a>`REQ-PROOFSTORE-8-R38KY5.T1.P29` — A dispute audit runs while its fork is reduced and the chain anchor moves on: the fork is held, the audit ends without an error, and the fork is released when it ends.
 
 #### <a id="req-proofstore-9-h50z18.t1"></a>`REQ-PROOFSTORE-9-H50Z18.T1`
 

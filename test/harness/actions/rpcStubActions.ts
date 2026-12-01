@@ -1411,15 +1411,21 @@ export class RpcStubActions<
      * before the walk, its replay and persistence). `waitUntilHeld` resolves
      * once walks of proofs ending at every given block hash are parked (a
      * hash listed twice needs two parked walks); `release` lets one of them
-     * continue; `restore` releases the rest.
+     * continue; `restore` releases the rest. With `firstOnly` the walks
+     * after the first one run unheld.
      */
-    async holdProofWalks(peerIndex: number): Promise<{
+    async holdProofWalks(
+        peerIndex: number,
+        options: { firstOnly?: boolean } = {}
+    ): Promise<{
         waitUntilHeld: (latestBlockHashes: string[]) => Promise<void>;
         release: (latestBlockHash: string) => Promise<void>;
         restore: () => Promise<void>;
     }> {
         const ctl = () => this.peerStub(peerIndex);
-        await ctl().stubHoldProofWalks().request();
+        await ctl()
+            .stubHoldProofWalks(options.firstOnly ?? false)
+            .request();
         return {
             waitUntilHeld: (latestBlockHashes) =>
                 waitFor(async () => {
