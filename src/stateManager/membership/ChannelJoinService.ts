@@ -2,7 +2,6 @@ import Clock from "@/Clock";
 import { StateSnapshot } from "@/models";
 import type { PreparedJoinChannelConfirmation } from "@/rpc/network/services";
 import { JoinCollectionError } from "@/rpc/network/services/joinChannel/JoinCollectionError";
-import { TIMEOUT_RECHECK_DELAY_MS } from "@/stateManager/chainFallback/ParticipantTimeoutService";
 import type StateManager from "@/stateManager/StateManager";
 import type { JoinRecord, JoinUpdate } from "@/storage/ForceJoinStorage";
 import { Status, timeoutWaitTime } from "@/types";
@@ -18,7 +17,8 @@ import {
 import {
     CHAIN_READ_RECHECK_MAX_DELAY_MS,
     ChainReadFailedError,
-    readChain
+    readChain,
+    TIMEOUT_RECHECK_DELAY_MS
 } from "@/utils/chainRead";
 import { errorMessage } from "@/utils/errorMessage";
 import {

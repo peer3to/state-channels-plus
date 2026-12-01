@@ -2,7 +2,6 @@ import type StateManager from "../StateManager";
 import type AValidationStrategy from "../validationStrategy/AValidationStrategy";
 import Clock from "@/Clock";
 import { Block } from "@/models";
-import { TIMEOUT_RECHECK_DELAY_MS } from "@/stateManager/chainFallback/ParticipantTimeoutService";
 import { SourceEligibility } from "@/stateManager/membership/MembershipService";
 import {
     BlockOrigin,
@@ -22,7 +21,10 @@ import {
     Timestamp
 } from "@/types/types";
 import { DetachedPromises, Logger } from "@/utils";
-import { ChainReadFailedError } from "@/utils/chainRead";
+import {
+    ChainReadFailedError,
+    TIMEOUT_RECHECK_DELAY_MS
+} from "@/utils/chainRead";
 import { channelKey } from "@/utils/channelKey";
 import { errorMessage } from "@/utils/errorMessage";
 import { LoggerUtils } from "@/utils/LoggerUtils";

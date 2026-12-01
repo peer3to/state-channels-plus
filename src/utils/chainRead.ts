@@ -1,6 +1,9 @@
 import { errorMessage } from "@/utils/errorMessage";
 import { isError } from "ethers";
 
+/** Base of the doubling recheck delay after a failed chain read, and the delay of a fixed recheck. */
+export const TIMEOUT_RECHECK_DELAY_MS = 1000;
+
 /** Upper bound of the doubling recheck delay after a failed chain read: four of the peer3 chain's 2 s blocks. */
 export const CHAIN_READ_RECHECK_MAX_DELAY_MS = 8_000;
 

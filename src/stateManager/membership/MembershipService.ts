@@ -12,7 +12,7 @@ import {
     Codec,
     Type
 } from "@/utils";
-import { ChainReadFailedError } from "@/utils/chainRead";
+import { ChainReadFailedError, readChain } from "@/utils/chainRead";
 import { errorMessage } from "@/utils/errorMessage";
 import type {
     MessageBlockStruct,
@@ -253,13 +253,17 @@ export default class MembershipService {
             const pending = await this.stateManager.eventHandler.readAtBlock(
                 blockNumber,
                 (blockTag) =>
-                    this.stateManager.stateChannelManagerContract.getPendingParticipants(
-                        channelId,
-                        { blockTag }
+                    readChain(() =>
+                        this.stateManager.stateChannelManagerContract.getPendingParticipants(
+                            channelId,
+                            { blockTag }
+                        )
                     )
             );
             return !!pending && this.includesSigner(pending as Address[]);
         } catch (error) {
+            // a revert with data or a refusal is an answer: it propagates
+            if (!(error instanceof ChainReadFailedError)) throw error;
             // e.g. a node that no longer holds the state at the pin: not observed there
             this.warnPinUnread(blockNumber, error);
             return undefined;

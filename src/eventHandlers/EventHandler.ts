@@ -2,7 +2,6 @@ import ADiamondStateMachine from "@/ADiamondStateMachine";
 import { Block, StateSnapshot } from "@/models";
 import P2pEventHooks from "@/P2pEventHooks";
 import type StateManager from "@/stateManager";
-import { TIMEOUT_RECHECK_DELAY_MS } from "@/stateManager/chainFallback/ParticipantTimeoutService";
 import type { ReductionGenesis } from "@/stateManager/reduction";
 import Storage from "@/storage";
 import { Status } from "@/types";
@@ -27,7 +26,8 @@ import {
 import {
     CHAIN_READ_RECHECK_MAX_DELAY_MS,
     ChainReadFailedError,
-    readChain
+    readChain,
+    TIMEOUT_RECHECK_DELAY_MS
 } from "@/utils/chainRead";
 import { errorMessage } from "@/utils/errorMessage";
 import { tryHandleEvmError } from "@/utils/evmErrorHandler";
@@ -842,7 +842,7 @@ export class EventHandler {
      * while its event waited to be handled. Logs arrive from every RPC node
      * but the read goes to one: a missing window counts only at a read at or
      * after the event's block, so a node behind it is waited for, never
-     * trusted. A window that exists is acted on at once.
+     * trusted. A window that exists at such a read is acted on at once.
      */
     private async getRelevantWindow(
         channelId: ChannelId,
@@ -856,8 +856,6 @@ export class EventHandler {
                 this.stateManager.reductionManager.hasOperation(forkId));
         if (!isTracked) return undefined;
         const contract = this.stateManager.stateChannelManagerContract;
-        const latest = await contract.isKillPeriodExpired(channelId, forkId);
-        if (latest.windowExists) return latest;
         const window = await this.readAtHeadReaching(
             coordinate.blockNumber,
             (blockTag) =>
