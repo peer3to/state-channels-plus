@@ -4,12 +4,13 @@ import { stagePendingJoinMissedByJoinerHandler } from "./PendingJoinEligibilityS
 
 /**
  * A pending joiner whose JOIN the chain lists, with the delays of its read
- * rechecks recorded. The tests make its force-join dispute due on the host.
+ * rechecks and its dispute requests (each still forwarded) recorded. The tests make its force-join dispute due on the host.
  */
 async function stageForceJoinDue(h: MathPeerTestHarness) {
     const { joiner } = await stagePendingJoinMissedByJoinerHandler(h);
     const stub = h.control(joiner).stub;
     await stub.stubRecordPendingReadRechecks().request();
+    await stub.stubRecordDisputeRequests().request();
     return { joiner, stub };
 }
 
@@ -30,37 +31,28 @@ export async function runForceJoinRecheckAfterFailedWindowRead(
             countingStartsAt: 1,
             isForceJoinDeadlinePassed: true
         });
-        // record-only: the dispute request is not forwarded
-        const disputes = sm.disputeManager;
-        const requestDispute = disputes.requestDispute;
-        let requested!: () => void;
-        const isRequested = new Promise<void>((resolve) => {
-            requested = resolve;
-        });
-        const requests: string[] = [];
-        disputes.requestDispute = (forkId) => {
-            requests.push(String(forkId));
-            requested();
-        };
         stub.stubFailChainReads("getDisputeWindowCreationTimestamp", 1);
         try {
             const service = sm.channelJoinService;
             const checkJoin = Reflect.get(service, "checkJoin");
             await Reflect.apply(checkJoin, service, []);
-            const requestsAfterFailure = requests.length;
-            await isRequested;
+            const requestsAfterFailure =
+                stub.getRecordedDisputeRequests().length;
+            // the recheck runs on its own timer
+            while (stub.getRecordedDisputeRequests().length === 0)
+                await new Promise((resolve) => setTimeout(resolve, 20));
             return {
                 requestsAfterFailure,
-                requests,
+                requests: stub.getRecordedDisputeRequests(),
                 forkId: String(sm.forkId),
                 read: stub.getChainReadObservation(),
                 isDisputeStarted: forceJoin.getJoin()?.isDisputeStarted ?? false
             };
         } finally {
-            disputes.requestDispute = requestDispute;
             stub.restoreChainReadFailures();
         }
     });
+    await stub.restoreDisputeRequestRecording().request();
     return {
         ...result,
         delays: await stub.getPendingReadRecheckDelays().request()
@@ -80,10 +72,6 @@ export async function runForceJoinChecksAroundAGoodRead(
         const { stub } = sm.p2pManager.localRpc;
         const forceJoin = sm.storage.forceJoin;
         const service = sm.channelJoinService;
-        const disputes = sm.disputeManager;
-        const requestDispute = disputes.requestDispute;
-        // record-only: the dispute request is not forwarded
-        disputes.requestDispute = () => undefined;
         const checkJoin = Reflect.get(service, "checkJoin");
         const check = () => Reflect.apply(checkJoin, service, []);
         const makeDue = () =>
@@ -107,11 +95,15 @@ export async function runForceJoinChecksAroundAGoodRead(
             await check();
             Reflect.apply(Reflect.get(service, "cancelTimer"), service, []);
         } finally {
-            disputes.requestDispute = requestDispute;
             stub.restoreChainReadFailures();
         }
     });
-    return { delays: await stub.getPendingReadRecheckDelays().request() };
+    const requests = await stub.getRecordedDisputeRequests().request();
+    await stub.restoreDisputeRequestRecording().request();
+    return {
+        delays: await stub.getPendingReadRecheckDelays().request(),
+        requests
+    };
 }
 
 /**
@@ -127,10 +119,6 @@ export async function runFailedWindowReadWithForceJoinDeadlineArmed(
         const { stub } = sm.p2pManager.localRpc;
         const forceJoin = sm.storage.forceJoin;
         const service = sm.channelJoinService;
-        const disputes = sm.disputeManager;
-        const requestDispute = disputes.requestDispute;
-        // record-only: the dispute request is not forwarded
-        disputes.requestDispute = () => undefined;
         try {
             forceJoin.updateJoin(forceJoin.getJoin()!.id, {
                 countingStartsAt: 1
@@ -160,12 +148,14 @@ export async function runFailedWindowReadWithForceJoinDeadlineArmed(
             };
         } finally {
             Reflect.apply(Reflect.get(service, "cancelTimer"), service, []);
-            disputes.requestDispute = requestDispute;
             stub.restoreChainReadFailures();
         }
     });
+    const requests = await stub.getRecordedDisputeRequests().request();
+    await stub.restoreDisputeRequestRecording().request();
     return {
         ...result,
+        requests,
         delays: await stub.getPendingReadRecheckDelays().request()
     };
 }

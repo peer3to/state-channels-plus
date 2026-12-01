@@ -31,31 +31,17 @@ export async function runExecutorWithFailingValidationRead(
             : await f.h.chainReads.observe(observer.index, read);
     if (read === "head") await f.h.chainReads.failNextHeadRead(observer.index);
     else await f.h.chainReads.failNextChainRead(observer.index, read, fault);
+    // one host call: the entry's agreement time must not run out between the steps
     const result = await f.h.execOnHost(
         observer,
         async (sm, args, { ethers }) => {
-            const queue = sm.blockQueueManager;
-            const schedule = sm.timeoutManager.scheduleTask.bind(
-                sm.timeoutManager
-            );
-            const queueTimeouts: (() => void | Promise<void>)[] = [];
-            const executors: (() => void | Promise<void>)[] = [];
-            const scheduled: string[] = [];
+            const { stub } = sm.p2pManager.localRpc;
             // the drain, the queue timeout and the executor run by hand, below
-            sm.timeoutManager.scheduleTask = (task, delay, name) => {
-                scheduled.push(name ?? "");
-                if (name?.startsWith("BlockQueueManager.executeQueuedEntry")) {
-                    executors.push(task);
-                    return schedule(() => undefined, delay, name);
-                }
-                if (name?.startsWith("BlockQueueManager.queueTimeout -")) {
-                    queueTimeouts.push(task);
-                    return schedule(() => undefined, delay, name);
-                }
-                return name?.startsWith("BlockQueueManager.tryExecuteFromQueue")
-                    ? schedule(() => undefined, delay, name)
-                    : schedule(task, delay, name);
-            };
+            const drain = "BlockQueueManager.tryExecuteFromQueue";
+            const queueTimeout = "BlockQueueManager.queueTimeout -";
+            const executor = "BlockQueueManager.executeQueuedEntry";
+            const prefixes = [drain, queueTimeout, executor];
+            for (const prefix of prefixes) stub.stubHoldScheduledTasks(prefix);
             const isQueued = () =>
                 !!sm.storage.queues.getQueuedEntry(args.hash);
             try {
@@ -63,33 +49,31 @@ export async function runExecutorWithFailingValidationRead(
                     [args.blockType],
                     args.encoded
                 )[0];
-                await queue.ingestBlockConfirmation(block, {
+                await sm.blockQueueManager.ingestBlockConfirmation(block, {
                     origin: args.origin,
                     senderAddress: args.source
                 });
-                await queue.tryExecuteFromQueue();
+                await sm.blockQueueManager.tryExecuteFromQueue();
                 const dequeued = !isQueued();
-                if (executors.length !== 1)
+                if (stub.getHeldScheduledTaskCount(executor) !== 1)
                     throw new Error("the drain scheduled no executor");
-                const timeoutsBefore = queueTimeouts.length;
-                let threw = false;
-                try {
-                    await executors[0]();
-                } catch {
-                    threw = true;
-                }
+                const timeoutsBefore =
+                    stub.getHeldScheduledTaskCount(queueTimeout);
+                const failed = await stub.runNextHeldScheduledTask(executor);
                 const afterFailure = {
-                    threw,
+                    threw: failed.errors.length > 0,
                     isQueued: isQueued(),
-                    queueTimeoutsArmed: queueTimeouts.length - timeoutsBefore,
+                    queueTimeoutsArmed:
+                        stub.getHeldScheduledTaskCount(queueTimeout) -
+                        timeoutsBefore,
                     nextHeight: sm.storage.blocks.getNextBlockHeight(
                         args.forkId
                     )
                 };
-                // the restored entry's timeout runs, and the executor with it
+                // the restored entry's timeout runs, and the executor it schedules with it
                 if (afterFailure.isQueued) {
-                    await queueTimeouts.at(-1)!();
-                    await executors.at(-1)!();
+                    await stub.runNextHeldScheduledTask(queueTimeout);
+                    await stub.runNextHeldScheduledTask(executor);
                 }
                 return {
                     dequeued,
@@ -97,11 +81,12 @@ export async function runExecutorWithFailingValidationRead(
                     isQueuedAfterRetry: isQueued(),
                     nextHeightAfterRetry: sm.storage.blocks.getNextBlockHeight(
                         args.forkId
-                    ),
-                    scheduledAfter: scheduled
+                    )
                 };
             } finally {
-                sm.timeoutManager.scheduleTask = schedule;
+                // the drain is released without running
+                for (const prefix of prefixes)
+                    stub.restoreHeldScheduledTasks(prefix, false);
             }
         },
         {

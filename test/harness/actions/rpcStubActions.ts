@@ -81,6 +81,11 @@ export type HeldScheduledTasks = {
     release: (runHeld: boolean) => Promise<void>;
     /** Release and run every held task to completion: count and errors. */
     runHeld: () => Promise<{ ran: number; errors: string[] }>;
+    /**
+     * Run the oldest held task its owner has not cancelled to completion and
+     * keep holding the rest: count and errors.
+     */
+    runNext: () => Promise<{ ran: number; errors: string[] }>;
 };
 
 /** A peer's lost event deliveries, as {@link RpcStubActions.dropEventLogs} stages them. */
@@ -179,7 +184,9 @@ export class RpcStubActions<
                     .request();
             },
             runHeld: async () =>
-                await ctl().runHeldScheduledTasks(prefix).request()
+                await ctl().runHeldScheduledTasks(prefix).request(),
+            runNext: async () =>
+                await ctl().runNextHeldScheduledTask(prefix).request()
         };
     }
 

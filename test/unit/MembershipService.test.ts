@@ -1004,6 +1004,8 @@ describe("Unit: MembershipService", function () {
         const h = TestSession.getHarness();
         const r = await runForceJoinChecksAroundAGoodRead(h);
         expect(r.delays).to.deep.equal([1000, 2000, 1000]);
+        // only the check that read successfully requested the dispute
+        expect(r.requests).to.have.length(1);
     });
 
     it("a force-join check whose window read fails with the force-join deadline armed arms the recheck and keeps the deadline timer", async () => {
@@ -1015,6 +1017,7 @@ describe("Unit: MembershipService", function () {
         expect(r.isRecheckArmed).to.equal(true);
         expect(r.isDeadlineTimerKept).to.equal(true);
         expect(r.isDisputeStarted).to.equal(false);
+        expect(r.requests).to.deep.equal([]);
     });
 
     it("a JOIN that a later handled snapshot consumed is no longer pending at the pin", async () => {

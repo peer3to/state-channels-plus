@@ -771,6 +771,9 @@ export class StubService extends ANetworkRpcService<
     // delays the join service armed its pending-set read rechecks with
     private pendingReadRechecks: number[] = [];
     private restorePendingReadRechecks?: () => void;
+    // fork ids (as strings) of the dispute requests the dispute manager received since they were recorded
+    private disputeRequests: string[] = [];
+    private restoreDisputeRequests?: () => void;
     // the pending-set pin seen at each inbound and snapshot bus event
     private pendingSetPinAtEvents: PendingSetPinAtEvent[] = [];
     private restorePendingSetPinAtEvents?: () => void;
@@ -3033,6 +3036,149 @@ export class StubService extends ANetworkRpcService<
     public restorePendingReadRecheckRecording(): void {
         this.restorePendingReadRechecks?.();
         this.restorePendingReadRechecks = undefined;
+    }
+
+    /**
+     * Capture timer tasks whose name starts with `prefix` instead of
+     * scheduling them. Holds for different prefixes chain; each is released
+     * by its own restore call.
+     */
+    public stubHoldScheduledTasks(prefix: string): boolean {
+        const timeoutManager = this.sm.timeoutManager;
+        if (this.heldScheduledTasks.has(prefix)) return false;
+        this.heldScheduledTasks.set(prefix, []);
+        if (this.heldScheduledTaskBase) return true;
+        // One dispatcher for every active prefix: a task is held by the first
+        // prefix it matches, everything else reaches the real scheduler.
+        const base = timeoutManager.scheduleTask.bind(timeoutManager);
+        const cancelBase = timeoutManager.cancelTask.bind(timeoutManager);
+        this.heldScheduledTaskBase = base;
+        this.heldScheduledTaskCancelBase = cancelBase;
+        timeoutManager.scheduleTask = (task, delayMs, taskName = "unnamed") => {
+            for (const [held, tasks] of this.heldScheduledTasks) {
+                if (taskName.startsWith(held)) {
+                    const handle = {} as ReturnType<typeof setTimeout>;
+                    tasks.push({ taskName, task, handle, isCancelled: false });
+                    return handle;
+                }
+            }
+            return base(task, delayMs, taskName);
+        };
+        // A cancel of a held task is recorded; the task stays held.
+        timeoutManager.cancelTask = (timeoutId) => {
+            for (const tasks of this.heldScheduledTasks.values()) {
+                const held = tasks.find((entry) => entry.handle === timeoutId);
+                if (held) {
+                    held.isCancelled = true;
+                    return;
+                }
+            }
+            cancelBase(timeoutId);
+        };
+        return true;
+    }
+
+    /** Held task count for `prefix` so far. */
+    public getHeldScheduledTaskCount(prefix: string): number {
+        return this.heldScheduledTasks.get(prefix)?.length ?? 0;
+    }
+
+    /** Held tasks for `prefix` their owner cancelled so far. */
+    public getCancelledHeldScheduledTaskCount(prefix: string): number {
+        return (
+            this.heldScheduledTasks
+                .get(prefix)
+                ?.filter((entry) => entry.isCancelled).length ?? 0
+        );
+    }
+
+    /**
+     * Restore scheduling for `prefix`; optionally run the held tasks
+     * (fire-and-forget).
+     */
+    public restoreHeldScheduledTasks(
+        prefix: string,
+        runHeld: boolean
+    ): boolean {
+        const timeoutManager = this.sm.timeoutManager;
+        const held = this.heldScheduledTasks.get(prefix);
+        if (held === undefined) return false;
+        this.heldScheduledTasks.delete(prefix);
+        if (this.heldScheduledTasks.size === 0 && this.heldScheduledTaskBase) {
+            timeoutManager.scheduleTask = this.heldScheduledTaskBase;
+            this.heldScheduledTaskBase = undefined;
+            if (this.heldScheduledTaskCancelBase)
+                timeoutManager.cancelTask = this.heldScheduledTaskCancelBase;
+            this.heldScheduledTaskCancelBase = undefined;
+        }
+        if (runHeld) for (const { task } of held) void task();
+        return true;
+    }
+
+    /**
+     * Restore scheduling for `prefix`, run its held tasks and wait for each to
+     * finish. Like TimeoutManager.scheduleTask, a failing task does not reject
+     * the call; its error is returned so the caller can require a clean run.
+     */
+    public async runHeldScheduledTasks(
+        prefix: string
+    ): Promise<{ ran: number; errors: string[] }> {
+        const held = this.heldScheduledTasks.get(prefix) ?? [];
+        this.restoreHeldScheduledTasks(prefix, false);
+        const errors: string[] = [];
+        for (const { task } of held) {
+            try {
+                await task();
+            } catch (error) {
+                errors.push(errorMessage(error));
+            }
+        }
+        return { ran: held.length, errors };
+    }
+
+    /**
+     * Run the oldest held task for `prefix` its owner has not cancelled, wait
+     * for it to finish and remove it; the hold stays, so later tasks of the
+     * prefix stay held. Like `runHeldScheduledTasks`, a failing task does not
+     * reject the call: its error is returned.
+     */
+    public async runNextHeldScheduledTask(
+        prefix: string
+    ): Promise<{ ran: number; errors: string[] }> {
+        const held = this.heldScheduledTasks.get(prefix);
+        const index = held?.findIndex((entry) => !entry.isCancelled) ?? -1;
+        if (held === undefined || index < 0) return { ran: 0, errors: [] };
+        const [{ task }] = held.splice(index, 1);
+        try {
+            await task();
+        } catch (error) {
+            return { ran: 1, errors: [errorMessage(error)] };
+        }
+        return { ran: 1, errors: [] };
+    }
+
+    // records the fork of each dispute request the dispute manager receives,
+    // until restore; each is still forwarded to the real `requestDispute`
+    public stubRecordDisputeRequests(): void {
+        const disputes = this.sm.disputeManager;
+        const requestDispute = disputes.requestDispute;
+        this.disputeRequests = [];
+        disputes.requestDispute = (forkId) => {
+            this.disputeRequests.push(String(forkId));
+            return Reflect.apply(requestDispute, disputes, [forkId]);
+        };
+        this.restoreDisputeRequests = () => {
+            disputes.requestDispute = requestDispute;
+        };
+    }
+
+    public getRecordedDisputeRequests(): string[] {
+        return [...this.disputeRequests];
+    }
+
+    public restoreDisputeRequestRecording(): void {
+        this.restoreDisputeRequests?.();
+        this.restoreDisputeRequests = undefined;
     }
 
     // records the pending-set pin when each inbound or snapshot bus event
