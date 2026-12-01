@@ -184,8 +184,41 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
         return stateSnapshots[channelId];
     }
 
+    function _appendOpenChannel(bytes32 channelId) internal {
+        StoredChannelBalance storage channelBalance = channelBalances[channelId];
+        if (channelBalance.openChannelPositionPlusOne != 0) return;
+        uint256 count = openChannelCount;
+        openChannelIds[count] = channelId;
+        openChannelCount = count + 1;
+        channelBalance.openChannelPositionPlusOne = uint128(count + 1);
+    }
+
+    /// runs before the close deletes the channel's balance tracker, which holds its position
+    function _removeOpenChannel(bytes32 channelId) internal {
+        uint256 positionPlusOne = channelBalances[channelId].openChannelPositionPlusOne;
+        if (positionPlusOne == 0) return;
+
+        uint256 position = positionPlusOne - 1;
+        uint256 last = openChannelCount - 1;
+        if (position != last) {
+            bytes32 lastChannelId = openChannelIds[last];
+            openChannelIds[position] = lastChannelId;
+            channelBalances[lastChannelId].openChannelPositionPlusOne = uint128(positionPlusOne);
+        }
+        // the slot at `last` keeps its value -> the next open overwrites it instead of creating a slot
+        openChannelCount = last;
+        channelBalances[channelId].openChannelPositionPlusOne = 0;
+    }
+
     function _getChannelBalance(bytes32 channelId) internal view virtual returns (ChannelBalance memory) {
-        return channelBalances[channelId];
+        StoredChannelBalance storage stored = channelBalances[channelId];
+        return ChannelBalance({
+            latestInboundMessageBlockHash: stored.latestInboundMessageBlockHash,
+            latestInboundMessageBlockHeight: stored.latestInboundMessageBlockHeight,
+            latestOutboundMessageBlockHeight: stored.latestOutboundMessageBlockHeight,
+            totalDeposits: stored.totalDeposits,
+            totalWithdrawals: stored.totalWithdrawals
+        });
     }
 
     function _isChannelOpen(bytes32 channelId) internal view virtual returns (bool) {
@@ -253,7 +286,7 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
     {
         if (messages.length == 0) revert ErrorNoInboundMessagesProvided();
 
-        ChannelBalance storage channelBalance = channelBalances[channelId];
+        StoredChannelBalance storage channelBalance = channelBalances[channelId];
         messageBlock.previousBlockHash = channelBalance.latestInboundMessageBlockHash;
         uint256 nextBlockHeight = channelBalance.latestInboundMessageBlockHeight + 1;
         messageBlock.blockHeight = nextBlockHeight;
@@ -271,7 +304,7 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
 
         _persistInboundMessageBlock(channelId, blockHash, messageBlock);
         channelBalance.latestInboundMessageBlockHash = blockHash;
-        channelBalance.latestInboundMessageBlockHeight = nextBlockHeight;
+        channelBalance.latestInboundMessageBlockHeight = uint128(nextBlockHeight);
         channelBalance.totalDeposits = newTotalDeposits;
         emit InboundMessagesProcessed(channelId, messageBlock);
     }
@@ -635,7 +668,7 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
         }
 
         bytes32 channelId = dispute.input.channelId;
-        ChannelBalance memory channelBalance = channelBalances[channelId];
+        StoredChannelBalance storage channelBalance = channelBalances[channelId];
         bytes32 walkHash = channelBalance.latestInboundMessageBlockHash;
 
         // Follow inbound blocks from latest toward genesis until we find the dispute's hash.

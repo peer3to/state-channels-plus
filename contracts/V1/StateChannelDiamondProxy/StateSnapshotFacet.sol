@@ -117,6 +117,7 @@ contract StateSnapshotFacet is StateChannelCommon {
 
         // Check if channel should be closed (0 participants remaining)
         if (newSnapshot.snapshotData.participants.length == 0) {
+            _removeOpenChannel(channelId);
             // Clear storage when channel is closed (0 participants)
             _clearStorage(channelId, newSnapshot.snapshotData.latestInboundMessageBlockHash, true);
             // Clear the state snapshot and the balance tracker -> a same-fork close keeps only fallback commitments;
@@ -161,7 +162,7 @@ contract StateSnapshotFacet is StateChannelCommon {
         MessageBlock[] memory outboundMessageBlocks,
         SnapshotData memory newSnapshotData
     ) internal {
-        ChannelBalance storage cb = channelBalances[channelId];
+        StoredChannelBalance storage cb = channelBalances[channelId];
         Balance memory totalDeposits = _resolveTotalDeposits(channelId, newSnapshotData.latestInboundMessageBlockHash);
         Balance memory totalWithdrawals = cb.totalWithdrawals;
         for (uint256 i = 0; i < outboundMessageBlocks.length; i++) {

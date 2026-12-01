@@ -15,7 +15,7 @@ close reverts with `RaceConditionSnapshotForkMismatch` at the zeroed chain fork 
 The clean-close cases record a state diff over a whole lifecycle at two and six seats: open, a fallback
 `postBlockCalldata`, a `topUpBalance`, two real `uploadDispute` calls on another fork, a same-fork snapshot update
 that clears the dispute data mid-life, a later upload and the final close. Every diamond slot the lifecycle wrote is
-then read: all are zero except one, whose value is the posted calldata commitment. The throttle cases show the
+then read, except the open-channel list's shared count and entry slots: all are zero except one, whose value is the posted calldata commitment, and the list is empty. The throttle cases show the
 first disputer refused with `ErrorDisputeThrottled` and its exact expiry, then uploading again at once, still inside
 that expiry, after the mid-life clear; and a disputer throttled before the final close uploading at once into the
 reopened channel, which starts from inbound height 1 and none of the old deposit. One case lands a deposit above the open's inbound block, closes and checks that exactly one
@@ -29,7 +29,7 @@ window, the slash record, both throttles, the snapshot and the balance tracker a
 
 ## Tests
 
-- `test_finalClose_emitsOneZeroParticipantSnapshotEvent`: REQ-LIF-8-2HDG3A.T1.P1, REQ-LOBBY-1-PZTPKD.T1.P4
+- `test_finalClose_emitsOneZeroParticipantSnapshotEvent`: REQ-LIF-8-2HDG3A.T1.P10
 - `test_finalClose_repeatedCloseReverts_channelStaysEmpty`: UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P17, REQ-ENFSNAP-4-ESP98F.T1.P3, REQ-LIF-13-0MH9JW.T1.P3
 - `test_updateStateSnapshotSameFork_finalClosePrunesTheInboundHeadWithOneStorageClear`: UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P53
 - `test_cleanClose_twoSeats_leavesNoChannelSlotButCalldataCommitments`: REQ-LIF-13-0MH9JW.T1.P1

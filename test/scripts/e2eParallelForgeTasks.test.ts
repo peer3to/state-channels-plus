@@ -488,13 +488,14 @@ describe("parallel forge task discovery", function () {
             "StateChannelManagerProxyRegistrationTest",
             "StateProofChallengesTest",
             "StateProofWalkTest",
+            "StateSnapshotFacetOpenChannelRegistryTest",
             "StateSnapshotFacetSameForkTest",
             "StateSnapshotFacetUpdateForkTest",
             "StateSnapshotProofTargetTest",
             "TimeoutSupersededByFinalStateTest",
             "UtilityFacetTest"
         ]);
-        expect(tasks).to.have.lengthOf(31);
+        expect(tasks).to.have.lengthOf(32);
     });
 
     it("includes a test contract declared in a .test.sol file", function () {

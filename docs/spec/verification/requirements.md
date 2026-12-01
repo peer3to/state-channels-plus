@@ -614,8 +614,8 @@ Specification cases tested: 0/6.
 [`REQ-LIF-7-0XZBDM` (A committed dispute suspends off-chain execution on the disputed fork)](../specification/settlement/lifecycle.md#req-lif-7-0xzbdm)
 Specification cases tested: 6/6.
 
-[`REQ-LIF-8-2HDG3A` (Open-channel set from lifecycle events)](../specification/settlement/lifecycle.md#req-lif-8-2hdg3a)
-Specification cases tested: 1/1.
+[`REQ-LIF-8-2HDG3A` (Enumerable open-channel lifecycle)](../specification/settlement/lifecycle.md#req-lif-8-2hdg3a)
+Specification cases tested: 14/14.
 
 [`REQ-LIF-10-QR8NQ9` (Terminal runtime departure)](../specification/settlement/lifecycle.md#req-lif-10-qr8nq9)
 Specification cases tested: 41/41.

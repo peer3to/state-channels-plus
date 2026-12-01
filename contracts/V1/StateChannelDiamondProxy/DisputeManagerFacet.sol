@@ -47,7 +47,7 @@ contract DisputeManagerFacet is StateChannelCommon {
             _canParticipateInDisputesNow(dispute.input.channelId, msg.sender),
             ErrorCantParticipateInDispute(dispute.input.channelId, msg.sender)
         );
-        ChannelBalance storage inboundHead = channelBalances[dispute.input.channelId];
+        StoredChannelBalance storage inboundHead = channelBalances[dispute.input.channelId];
         require(
             dispute.input.latestInboundMessageBlockHash == inboundHead.latestInboundMessageBlockHash
                 && dispute.input.lastInboundMessageBlockHeight == inboundHead.latestInboundMessageBlockHeight,

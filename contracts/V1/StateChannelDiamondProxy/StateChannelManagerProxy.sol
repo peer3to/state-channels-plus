@@ -106,6 +106,8 @@ contract StateChannelManagerProxy is StateChannelCommon {
         _registerRoute(UtilityFacet.getOnChainThresholdSet.selector, _utilityFacet);
         _registerRoute(UtilityFacet.canParticipateInDisputes.selector, _utilityFacet);
         _registerRoute(UtilityFacet.getStateSnapshot.selector, _utilityFacet);
+        _registerRoute(UtilityFacet.getOpenChannelCount.selector, _utilityFacet);
+        _registerRoute(UtilityFacet.getOpenChannelIds.selector, _utilityFacet);
         _registerRoute(UtilityFacet.getChannelBalance.selector, _utilityFacet);
         _registerRoute(UtilityFacet.isChannelOpen.selector, _utilityFacet);
         _registerRoute(UtilityFacet.isForkDisputed.selector, _utilityFacet);
@@ -236,7 +238,7 @@ contract StateChannelManagerProxy is StateChannelCommon {
         // set zero balance for on-chain deposits/withdrawals
         Balance memory zeroBalance = _getStateMachine().getZeroBalance();
         {
-            ChannelBalance storage channelBalance = channelBalances[openChannelData.channelId];
+            StoredChannelBalance storage channelBalance = channelBalances[openChannelData.channelId];
             channelBalance.totalDeposits = zeroBalance;
             channelBalance.totalWithdrawals = zeroBalance;
             channelBalance.latestInboundMessageBlockHash = bytes32(0);
@@ -283,6 +285,8 @@ contract StateChannelManagerProxy is StateChannelCommon {
         });
 
         stateSnapshots[openChannelData.channelId] = genesisStateSnapshot;
+
+        _appendOpenChannel(openChannelData.channelId);
 
         emit ChannelOpened(openChannelData.channelId, genesisStateSnapshot, openChannelData.data);
     }

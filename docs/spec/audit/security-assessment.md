@@ -796,12 +796,14 @@ unless separately revalidated. Documentation and mappings remain pending enginee
 assessment grants no human approval and does not claim the repository's baseline coverage queues
 are empty.
 
-## Clean close, event-derived open set and throttle lifetime — 2026-11-28
+## Clean close, cheaper open-channel list and throttle lifetime — 2026-11-28
 
-The manager no longer keeps an open-channel registry; the open set is rebuilt from `ChannelOpened` and
-zero-participant `StateSnapshotUpdated` events ([`REQ-LIF-8-2HDG3A` (Open-channel set from lifecycle events)](../specification/settlement/lifecycle.md#req-lif-8-2hdg3a)).
-No production reader used the registry; an external lobby that paged it must read the events instead.
-The final close now also deletes the balance tracker, and every clear of a channel's dispute data deletes the
+The manager keeps its enumerable open-channel list ([`REQ-LIF-8-2HDG3A` (Enumerable open-channel lifecycle)](../specification/settlement/lifecycle.md#req-lif-8-2hdg3a)),
+with two storage changes. A close moves the last entry into the freed position and lowers a separate count but
+leaves the old value above the count, so the next open overwrites a written slot; pages read only below the count, so
+a stale ID above it is never returned. Each channel's position sits beside its inbound height in the balance
+tracker's slot, which the open writes anyway; the height is a `uint128` there, and `getChannelBalance` still returns
+the full `ChannelBalance` without the position. The final close now also deletes the balance tracker, and every clear of a channel's dispute data deletes the
 throttle of each sender in the cleared windows ([`REQ-LIF-13-0MH9JW` (A clean close leaves no channel state)](../specification/settlement/lifecycle.md#req-lif-13-0mh9jw),
 [`REQ-DIS-2-PKVZ7E` (Upload is limited to eligible disputers)](../specification/disputes/disputes.md#req-dis-2-pkvz7e)).
 A reopened ID therefore reads no stale head, total or throttle. Residual risk: one fallback calldata commitment

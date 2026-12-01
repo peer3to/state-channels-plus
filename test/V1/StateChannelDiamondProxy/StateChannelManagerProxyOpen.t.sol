@@ -275,11 +275,34 @@ contract StateChannelManagerProxyOpenTest is DiamondHarness {
         );
     }
 
-    // the snapshot, the balance tracker and the genesis inbound record
-    function test_open_twoSeats_writesSeventeenFreshSlots() public {
+    // 17 for the snapshot, the balance tracker and the genesis inbound record; the first list entry and the count
+    function test_open_twoSeats_onAnEmptyList_writesNineteenFreshSlots() public {
+        vm.startStateDiffRecording();
+        diamond.open(_deadlineOpenConfirmation());
+        assertEq(_freshSlotsOf(address(diamond), vm.stopAndReturnStateDiff()), 19, "fresh slots");
+    }
+
+    // a closed channel left its list position written and another channel keeps the count above zero -> the next
+    // open lists itself without a fresh slot
+    function test_open_twoSeats_intoAFreedListPosition_writesSeventeenFreshSlots() public {
+        uint256[] memory pks = new uint256[](2);
+        pks[0] = SIGNER_PK;
+        pks[1] = SECOND_SIGNER_PK;
+        bytes32 kept = keccak256("open-throughout");
+        bytes32 closed = keccak256("closed-before-the-open");
+        _openChannel(kept, pks);
+        _openChannel(closed, pks);
+        (MilestoneProof[] memory proofs, StateSnapshot[] memory snapshots) =
+            _makeSameForkSnapshot(closed, new address[](0), pks);
+        diamond.updateStateSnapshotSameFork(closed, proofs, snapshots, new MessageBlock[](0));
+        assertEq(diamond.getOpenChannelCount(), 1, "one channel listed");
+
         vm.startStateDiffRecording();
         diamond.open(_deadlineOpenConfirmation());
         assertEq(_freshSlotsOf(address(diamond), vm.stopAndReturnStateDiff()), 17, "fresh slots");
+        bytes32[] memory listed = diamond.getOpenChannelIds(0, 10);
+        assertEq(listed.length, 2, "two listed channels");
+        assertEq(listed[1], DEADLINE_CHANNEL_ID, "the new channel took the freed position");
     }
 
     // the proxy's own code reads its configuration from code: no access to the storage words
@@ -308,7 +331,7 @@ contract StateChannelManagerProxyOpenTest is DiamondHarness {
     }
 
     // the parachain free lane reads these manager slots by number (its `set_target` deployment record): evidenceTime (3),
-    // stateSnapshots (18) for the snapshot's participants and disputeData (20) for a window's evidence timestamps
+    // stateSnapshots (18) for the snapshot's participants and disputeData (22) for a window's evidence timestamps
     function test_freeLaneSlots_holdEvidenceTimeSnapshotParticipantsAndWindowTimestamps() public {
         diamond.open(_deadlineOpenConfirmation());
         address d = address(diamond);
@@ -338,7 +361,7 @@ contract StateChannelManagerProxyOpenTest is DiamondHarness {
         vm.prank(vm.addr(SIGNER_PK));
         diamond.uploadDispute(confirmation);
 
-        bytes32 windows = bytes32(uint256(keccak256(abi.encode(DEADLINE_CHANNEL_ID, uint256(20)))) + 1);
+        bytes32 windows = bytes32(uint256(keccak256(abi.encode(DEADLINE_CHANNEL_ID, uint256(22)))) + 1);
         uint256 window = uint256(keccak256(abi.encode(snapshot.forkId, windows)));
         assertEq(uint256(vm.load(d, bytes32(window + 1))), block.timestamp, "window creation slot");
         assertEq(uint256(vm.load(d, bytes32(window + 2))), block.timestamp, "window last evidence slot");

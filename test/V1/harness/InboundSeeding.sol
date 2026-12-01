@@ -41,6 +41,6 @@ abstract contract InboundSeeding is StateChannelCommon {
     function _seedInboundBlock(bytes32 channelId, bytes32 hash, MessageBlock memory inbound) internal {
         _persistInboundMessageBlock(channelId, hash, inbound);
         channelBalances[channelId].latestInboundMessageBlockHash = hash;
-        channelBalances[channelId].latestInboundMessageBlockHeight = inbound.blockHeight;
+        channelBalances[channelId].latestInboundMessageBlockHeight = uint128(inbound.blockHeight);
     }
 }

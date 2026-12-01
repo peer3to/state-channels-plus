@@ -469,7 +469,7 @@ contract DisputeVerificationFacet is StateChannelCommon {
         SnapshotData memory snapshotData,
         bytes memory encodedStateMachineState
     ) public returns (bool) {
-        ChannelBalance storage channelBalance = channelBalances[channelId];
+        StoredChannelBalance storage channelBalance = channelBalances[channelId];
         console.log("BALANCE 1");
         Balance memory onChainDeposits = _resolveTotalDeposits(channelId, snapshotData.latestInboundMessageBlockHash);
         Balance memory onChainWithdrawals = channelBalance.totalWithdrawals;

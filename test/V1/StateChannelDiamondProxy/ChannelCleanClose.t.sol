@@ -282,6 +282,13 @@ contract ChannelCleanCloseTest is DiamondHarness {
             for (uint256 j = 0; j < storageAccesses.length; j++) {
                 Vm.StorageAccess memory access = storageAccesses[j];
                 if (access.account != address(diamond) || !access.isWrite || access.reverted) continue;
+                // the open-channel list is shared by every channel: its count (20) and the entry slot at position 0
+                // (19) stay written for the next open; the list's own tests cover them
+                if (
+                    access.slot == bytes32(uint256(20)) || access.slot == keccak256(abi.encode(uint256(0), uint256(19)))
+                ) {
+                    continue;
+                }
                 if (seenSlot[access.slot]) continue;
                 seenSlot[access.slot] = true;
                 writtenSlots.push(access.slot);
@@ -315,6 +322,7 @@ contract ChannelCleanCloseTest is DiamondHarness {
         assertEq(balance.totalWithdrawals.amount, 0, "withdrawals cleared");
         assertEq(balance.latestOutboundMessageBlockHeight, 0, "outbound height cleared");
         assertFalse(diamond.hasInboundMessageBlock(channelId, closedHead), "closed head pruned");
+        assertEq(diamond.getOpenChannelCount(), 0, "off the open-channel list");
     }
 
     /// closes through a zero-participant same-fork update; returns the inbound head it consumed
