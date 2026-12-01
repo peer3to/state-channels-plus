@@ -21,12 +21,24 @@ import {
 } from "@typechain-types/contracts/V1/types/DataTypes";
 import { DisputeStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
 
+/** The counters a replay may store. */
+export enum ReplayAccusation {
+    /** none: the failure falls through to the next tier */
+    None,
+    /** only `DisputeInvalidBlockInStateProofApplyFraudProof` */
+    InvalidBlock,
+    /** every block-specific counter */
+    Any
+}
+
 export default class DisputeValidationStrategy extends AValidationStrategy {
     readonly fraudProofService: FraudProofService;
     readonly disputeFraudProofService: DisputeFraudProofService;
     private readonly logger: Logger;
     /** The chain did not make the failing block challengeable. */
     public isIneligible = false;
+    /** The replay stored a counter against the failing block. */
+    public isAccused = false;
 
     constructor(
         private readonly storage: Storage,
@@ -40,10 +52,12 @@ export default class DisputeValidationStrategy extends AValidationStrategy {
             "isBlockChallengeEligible"
         >,
         /**
-         * Only a replay from the chain's anchor establishes a fault: a lower
-         * tier's failure falls through to the next tier, so it builds no proof.
+         * Only a replay from the chain's anchor may store every counter; one
+         * from this peer's own final point only the invalid-block counter. A
+         * lagging mirror's failure falls through to the next tier, so it
+         * builds no proof.
          */
-        private readonly establishesFault: boolean,
+        private readonly accusation: ReplayAccusation,
         logger: Logger
     ) {
         super();
@@ -68,10 +82,13 @@ export default class DisputeValidationStrategy extends AValidationStrategy {
      * Stores a block allegation. The chain-tier replay starts at the first
      * block the chain makes eligible; for a block the chain protects nothing
      * is built or stored and the caller checks whether the anchor advanced.
-     * A lower tier only reports the failure.
+     * A replay without this `accusation` only reports the failure.
      */
-    private async allege(store: () => void): Promise<BlockValidationResult> {
-        if (!this.establishesFault) return BlockValidationResult.DISPUTE;
+    private async allege(
+        store: () => void,
+        accusation = ReplayAccusation.Any
+    ): Promise<BlockValidationResult> {
+        if (this.accusation < accusation) return BlockValidationResult.DISPUTE;
         const isEligible =
             await this.disputeValidation.isBlockChallengeEligible(
                 this.dispute,
@@ -82,6 +99,7 @@ export default class DisputeValidationStrategy extends AValidationStrategy {
             return BlockValidationResult.DISPUTE;
         }
         store();
+        this.isAccused = true;
         return BlockValidationResult.DISPUTE;
     }
 
@@ -99,7 +117,7 @@ export default class DisputeValidationStrategy extends AValidationStrategy {
                 fraudProof,
                 this.blockIndex
             );
-        });
+        }, ReplayAccusation.InvalidBlock);
     }
 
     public async interpretFinalValidationResult(
@@ -199,8 +217,14 @@ export default class DisputeValidationStrategy extends AValidationStrategy {
                 block.stateSnapshotHash
             );
         // the resulting snapshot is not held yet: the replay executes the
-        // block and the participant-union check judges the author
-        if (!resultingStateSnapshot) return BlockValidationResult.SUCCESS;
+        // block and the participant-union check judges the author. A replay
+        // that may store only the invalid-block counter also executes it: the
+        // author is not the next one to write
+        if (
+            !resultingStateSnapshot ||
+            this.accusation === ReplayAccusation.InvalidBlock
+        )
+            return BlockValidationResult.SUCCESS;
         return this.allege(() =>
             this.disputeFraudProofService.createDisputeBlockAuthorNotParticipant(
                 this.dispute,

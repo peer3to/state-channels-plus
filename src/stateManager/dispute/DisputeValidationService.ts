@@ -1,7 +1,9 @@
 import { chooseFinalHistoryCounter } from "./chooseFinalHistoryCounter";
 import DisputeFraudProofService from "./DisputeFraudProofService";
 import type StateManager from "../StateManager";
-import DisputeValidationStrategy from "../validationStrategy/DisputeValidationStrategy";
+import DisputeValidationStrategy, {
+    ReplayAccusation
+} from "../validationStrategy/DisputeValidationStrategy";
 import ADiamondStateMachine from "@/ADiamondStateMachine";
 import AgreementManager from "@/agreementManager";
 import { getEmptyTimeoutStruct } from "@/disputeManager/DisputeBuilder";
@@ -73,8 +75,18 @@ enum ReplayOutcome {
     /** the chain protects the failing block now: walk again from the new anchor */
     AnchorMoved,
     /** the chain tier's replay base state is not held: the tail is not judged */
-    NotJudged
+    NotJudged,
+    /** the replay from this peer's own final point stored a counter */
+    Countered
 }
+
+/** The counters a replay from each trusted start may store. */
+const REPLAY_ACCUSATIONS: Record<ProofTier, ReplayAccusation> = {
+    [ProofTier.LocalFinalized]: ReplayAccusation.InvalidBlock,
+    // a lagging mirror can start below the chain anchor
+    [ProofTier.LocalDiamond]: ReplayAccusation.None,
+    [ProofTier.Chain]: ReplayAccusation.Any
+};
 
 export default class DisputeValidationService {
     private readonly disputeFraudProofService: DisputeFraudProofService;
@@ -104,8 +116,10 @@ export default class DisputeValidationService {
      * Audits `dispute`. True when no counter applies; false when a dispute
      * fraud proof is stored. The proof is verified and its tail replayed from
      * the latest locally finalized state, then the local diamond's anchor,
-     * then the chain's anchor; only the chain tier establishes a fault. A
-     * dispute that ends below the trusted final point is not replayed
+     * then the chain's anchor. Only the chain tier establishes a fault, but a
+     * replay from this peer's own final point that finds an invalid block the
+     * chain makes challengeable does too: it needs no milestone snapshot of
+     * the proof. A dispute that ends below the trusted final point is not replayed
      * backward. Absent local data is never evidence: a proof this peer
      * cannot judge for a missing own snapshot or replay base state stores no
      * counter from the proof, only the checks that need no state
@@ -631,8 +645,9 @@ export default class DisputeValidationService {
      * by tier. The first tier whose walk and replay both succeed is accepted:
      * the latest state is then proved, so its posted outbound run is judged
      * (`verifyOutboundRun`) and the verified material persisted. A failure at
-     * a lower tier falls through; at the chain tier it stores the counter
-     * (false). A proof the chain tier cannot judge for absent local data
+     * a lower tier falls through, except that the replay from this peer's own
+     * final point stores the invalid-block counter for a block the chain makes
+     * challengeable (false); at the chain tier it stores the counter (false). A proof the chain tier cannot judge for absent local data
      * stores no counter from the proof (`concludeNotJudged`, true when none
      * of the checks that need no state applies).
      */
@@ -662,8 +677,7 @@ export default class DisputeValidationService {
             const outcome = await this.replayLastMilestoneTail(
                 dispute,
                 walk,
-                data,
-                isChain
+                data
             );
             if (outcome === ReplayOutcome.Valid) {
                 // a forged latest state never reaches this check: the walk or
@@ -696,6 +710,7 @@ export default class DisputeValidationService {
                     : this.verifyAndReplay(dispute, evidence, data);
             if (outcome === ReplayOutcome.NotJudged)
                 return this.concludeNotJudged(dispute);
+            if (outcome === ReplayOutcome.Countered) return false;
             if (isChain) return false;
         }
         throw new Error("Dispute audit: the chain tier did not answer");
@@ -771,17 +786,19 @@ export default class DisputeValidationService {
      * Replays the last milestone's tail from `walk`'s final point on the
      * dispute's own chain, each block judged from the block before it.
      * Every replayed block, snapshot and state is persisted without moving
-     * this peer's view. False when a block fails; only `establishesFault`
-     * stores its counter. A base state this peer does not hold is no
+     * this peer's view. Invalid when a block fails; only the chain tier, and
+     * for the invalid-block counter this peer's own final point, stores its
+     * counter. A base state this peer does not hold is no
      * evidence: the tail is then not judged.
      */
     private async replayLastMilestoneTail(
         dispute: DisputeStruct,
         walk: ProofTierWalk,
-        data: DisputeAuditingDataStruct | undefined,
-        establishesFault: boolean
+        data: DisputeAuditingDataStruct | undefined
     ): Promise<ReplayOutcome> {
         const { forkId } = dispute.input;
+        const accusation = REPLAY_ACCUSATIONS[walk.tier];
+        const establishesFault = walk.tier === ProofTier.Chain;
         const tail =
             dispute.input.stateProof.milestones.at(-1)?.blockConfirmations ??
             [];
@@ -814,7 +831,7 @@ export default class DisputeValidationService {
                 blockIndex,
                 predecessor,
                 this,
-                establishesFault,
+                accusation,
                 this.logger
             );
             const isOk =
@@ -823,7 +840,9 @@ export default class DisputeValidationService {
                     { validationStrategy: strategy, predecessor }
                 );
             if (!isOk) {
-                if (strategy.isIneligible) {
+                if (strategy.isAccused && !establishesFault)
+                    return ReplayOutcome.Countered;
+                if (strategy.isIneligible && establishesFault) {
                     // the chain protects the failing block: only an advanced
                     // anchor explains that; anything else is a bug
                     const anchor =

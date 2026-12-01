@@ -9,7 +9,9 @@ import { Block, StateSnapshot } from "@/models";
 import type P2PManager from "@/P2PManager";
 import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
 import type AValidationStrategy from "@/stateManager/validationStrategy/AValidationStrategy";
-import DisputeValidationStrategy from "@/stateManager/validationStrategy/DisputeValidationStrategy";
+import DisputeValidationStrategy, {
+    ReplayAccusation
+} from "@/stateManager/validationStrategy/DisputeValidationStrategy";
 import { BlockOrigin, getSourcePeers } from "@/storage/QueueStorage";
 import type {
     BlockPredecessor,
@@ -264,7 +266,7 @@ export class ValidationProbeService extends ANetworkRpcService<
             0,
             predecessor,
             this.sm.disputeValidationService,
-            true,
+            ReplayAccusation.Any,
             this.sm.logger
         );
     }

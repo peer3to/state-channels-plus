@@ -1445,6 +1445,130 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         assertTrue(diamond.isParticipantSlashedOnChain(CHANNEL_ID, participants[1]));
     }
 
+    /// A's omitted-data dispute keeps a last milestone that starts at block 1, above the genesis: the challenger has
+    /// neither the snapshot of block 1 nor the state there, only block 2's. Block 3, after the final blocks, is invalid.
+    function test_invalidBlockInStateProof_stateOfTheBlockBeforeAlone_killsAndSlashesTheDisputer() public {
+        (Dispute memory dispute, DisputeFraudProof[] memory proofs) =
+            _faultAfterFinalBlocks(keccak256("not the snapshot block 3 gives"));
+
+        vm.prank(vm.addr(2));
+        diamond.applyDisputeFraudProofs(proofs);
+
+        assertEq(diamond.getWindowCommitments(CHANNEL_ID, dispute.input.forkId).length, 0, "dispute killed");
+        assertTrue(diamond.isParticipantSlashedOnChain(CHANNEL_ID, vm.addr(1)), "disputer slashed");
+        assertFalse(diamond.isParticipantSlashedOnChain(CHANNEL_ID, vm.addr(2)), "challenger keeps its seat");
+    }
+
+    /// the same proof over the honest block 3 is no fault
+    function test_invalidBlockInStateProof_honestBlockAfterTheFinalBlocks_keepsTheDispute() public {
+        (Dispute memory dispute, DisputeFraudProof[] memory proofs) = _faultAfterFinalBlocks(bytes32(0));
+
+        vm.prank(vm.addr(2));
+        diamond.applyDisputeFraudProofs(proofs);
+
+        assertEq(diamond.getWindowCommitments(CHANNEL_ID, dispute.input.forkId).length, 1, "dispute kept");
+        assertFalse(diamond.isParticipantSlashedOnChain(CHANNEL_ID, vm.addr(1)), "disputer keeps its seat");
+    }
+
+    /// Participant 1's committed omitted-data dispute: one milestone of the blocks 1 to 3, where everyone signed block
+    /// 1, so block 1 is its latest finalized point. Block 3 is an `add(1)` by participant 1, whose turn it is, that
+    /// commits `blockThreeSnapshotHash`, or with zero the snapshot its replay gives. The challenge of block 3 carries
+    /// block 2 and the snapshot and state after it.
+    function _faultAfterFinalBlocks(bytes32 blockThreeSnapshotHash)
+        internal
+        returns (Dispute memory dispute, DisputeFraudProof[] memory proofs)
+    {
+        address[] memory participants = new address[](2);
+        participants[0] = vm.addr(1);
+        participants[1] = vm.addr(2);
+        _openChannel(participants);
+        (, StateSnapshot memory genesis) = diamond.isChannelOpen(CHANNEL_ID);
+
+        MathState memory state;
+        state.participants = participants;
+        state.balances = new uint256[](2);
+        bytes memory encodedTwoState = abi.encode(state);
+        StateSnapshot memory two = abi.decode(abi.encode(genesis), (StateSnapshot));
+        two.blockHeight = 2;
+        two.timestamp = genesis.timestamp + 2;
+        two.snapshotData.stateMachineStateHash = keccak256(encodedTwoState);
+        if (blockThreeSnapshotHash == bytes32(0)) {
+            state.number = 1;
+            state.currentTurnIndex = 1;
+            StateSnapshot memory three = abi.decode(abi.encode(two), (StateSnapshot));
+            three.blockHeight = 3;
+            three.timestamp = genesis.timestamp + 3;
+            three.snapshotData.stateMachineStateHash = keccak256(abi.encode(state));
+            blockThreeSnapshotHash = keccak256(abi.encode(three));
+        }
+
+        MilestoneProof memory run;
+        run.blockConfirmations = new BlockConfirmation[](3);
+        run.blockConfirmations[0].signedBlock =
+            _runBlock(2, 1, genesis, keccak256("block 0"), keccak256("the snapshot of block 1"));
+        run.blockConfirmations[0].signatures = new bytes[](1);
+        run.blockConfirmations[0].signatures[0] = _sign(1, run.blockConfirmations[0].signedBlock.encodedBlock);
+        run.blockConfirmations[1].signedBlock = _runBlock(
+            2, 2, genesis, keccak256(run.blockConfirmations[0].signedBlock.encodedBlock), keccak256(abi.encode(two))
+        );
+        run.blockConfirmations[2].signedBlock = _runBlock(
+            1, 3, genesis, keccak256(run.blockConfirmations[1].signedBlock.encodedBlock), blockThreeSnapshotHash
+        );
+
+        dispute.input.channelId = CHANNEL_ID;
+        dispute.input.forkId = genesis.forkId;
+        dispute.input.disputer = participants[0];
+        dispute.input.latestInboundMessageBlockHash = genesis.snapshotData.latestInboundMessageBlockHash;
+        dispute.input.lastInboundMessageBlockHeight = genesis.snapshotData.latestInboundMessageBlockHeight;
+        dispute.input.latestStateSnapshotHash = blockThreeSnapshotHash;
+        dispute.input.stateProof.milestones = new MilestoneProof[](1);
+        dispute.input.stateProof.milestones[0] = run;
+        vm.prank(participants[0]);
+        diamond.uploadDispute(_confirmation(dispute));
+        assertEq(diamond.getWindowCommitments(CHANNEL_ID, genesis.forkId).length, 1, "dispute committed");
+
+        FraudProof memory fault = FraudProof({
+            proofType: FraudProofType.BlockInvalidStateTransition,
+            participant: participants[0],
+            encodedProof: abi.encode(
+                BlockInvalidStateTransitionProof({
+                    invalidBlock: run.blockConfirmations[2].signedBlock,
+                    previousBlock: run.blockConfirmations[1].signedBlock,
+                    previousBlockStateSnapshot: two,
+                    previousStateStateMachineState: encodedTwoState
+                })
+            )
+        });
+        proofs = new DisputeFraudProof[](1);
+        proofs[0] = DisputeFraudProof({
+            proofType: DisputeFraudProofType.DisputeInvalidBlockInStateProofApplyFraudProof,
+            participant: participants[0],
+            dispute: dispute,
+            encodedProof: abi.encode(DisputeInvalidBlockInStateProofApplyFraudProof({fraudProof: fault, blockIndex: 2}))
+        });
+    }
+
+    /// `authorPk`'s signed `add(1)` block at `height` of the genesis fork
+    function _runBlock(
+        uint256 authorPk,
+        uint256 height,
+        StateSnapshot memory genesis,
+        bytes32 previousBlockHash,
+        bytes32 stateSnapshotHash
+    ) internal pure returns (SignedBlock memory) {
+        Block memory b;
+        b.transaction.header.channelId = CHANNEL_ID;
+        b.transaction.header.participant = vm.addr(authorPk);
+        b.transaction.header.forkId = genesis.forkId;
+        b.transaction.header.transactionCnt = height;
+        b.transaction.header.timestamp = genesis.timestamp + height;
+        b.transaction.body.data = abi.encodeCall(MathStateMachine.add, (1));
+        b.previousBlockHash = previousBlockHash;
+        b.stateSnapshotHash = stateSnapshotHash;
+        bytes memory encodedBlock = abi.encode(b);
+        return SignedBlock({encodedBlock: encodedBlock, signature: _sign(authorPk, encodedBlock)});
+    }
+
     /// invalid-transition proof over an `add(1)` first block by `authorPk` committing to `resultingSnapshotHash`
     function _addOneProof(
         uint256 authorPk,

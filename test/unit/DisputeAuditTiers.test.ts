@@ -10,6 +10,8 @@ import {
     stageFrozenAuditorWithEvidence,
     craftInvalidBlockAfter,
     craftInvalidLinkedBlock,
+    craftOutsiderBlockAfter,
+    postFaultAfterFinalPoint,
     postForgedFinalHopDispute,
     hasLocalAnchor,
     holdsEvidenceState,
@@ -30,6 +32,7 @@ import { stageMirrorMissingConsumedTopUp } from "@test/fixtures/MirrorDivergence
 import { readDisputeKill } from "@test/fixtures/OmittedInboundJoinerStaging";
 import {
     craftConflictingAnchorRun,
+    keepFinalPointThrough,
     stageFinalBlocks,
     stageFinalityFromNextBlock,
     stageJoinHopWithLaterFinalPoint,
@@ -1182,6 +1185,55 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             }
         });
 
+        it("an invalid block after the auditor's final point, omitted data, the last milestone's first block below that final point and above the fork genesis -> false + DisputeInvalidBlockInStateProofApplyFraudProof at the block's position, which the chain accepts and which slashes the disputer", async function () {
+            const h = TestSession.getHarness();
+            const staged = await postFaultAfterFinalPoint(
+                h,
+                craftInvalidBlockAfter
+            );
+
+            const audit = await h.dispute.auditDispute(1, staged.dispute);
+
+            expect(audit).to.include({ outcome: "returned", isValid: false });
+            expect(audit.storedProof?.disputeFraudProofType).to.equal(
+                DisputeFraudProofType.DisputeInvalidBlockInStateProofApplyFraudProof
+            );
+            const evidence = Codec.decode(
+                audit.storedProof!.encodedProof,
+                DisputeFraudProofType.DisputeInvalidBlockInStateProofApplyFraudProof
+            );
+            expect(Number(evidence.blockIndex)).to.equal(staged.faultIndex);
+            const kill = await staged.kill();
+            expect(kill.appliedProofTypes).to.deep.equal([
+                DisputeFraudProofType.DisputeInvalidBlockInStateProofApplyFraudProof
+            ]);
+            await h.assert.dispute.slashedOnChainExactly([
+                staged.disputer.address
+            ]);
+        });
+
+        it("the block after the auditor's final point is authored by an outsider and commits a snapshot the auditor holds -> false + DisputeInvalidBlockInStateProofApplyFraudProof, which the chain accepts and which slashes the disputer", async function () {
+            const h = TestSession.getHarness();
+            const staged = await postFaultAfterFinalPoint(
+                h,
+                craftOutsiderBlockAfter
+            );
+
+            const audit = await h.dispute.auditDispute(1, staged.dispute);
+
+            expect(audit).to.include({ outcome: "returned", isValid: false });
+            expect(audit.storedProof?.disputeFraudProofType).to.equal(
+                DisputeFraudProofType.DisputeInvalidBlockInStateProofApplyFraudProof
+            );
+            const kill = await staged.kill();
+            expect(kill.appliedProofTypes).to.deep.equal([
+                DisputeFraudProofType.DisputeInvalidBlockInStateProofApplyFraudProof
+            ]);
+            await h.assert.dispute.slashedOnChainExactly([
+                staged.disputer.address
+            ]);
+        });
+
         it("U88: an invalid block below the chain anchor inside one genesis-linked last milestone -> the genesis-start mirror replays into it and fails, the chain tier replays from the anchor; neither mirror challenges, true", async function () {
             const h = TestSession.getHarness();
             const { anchor, currentIndex, laggingIndex } =
@@ -1302,6 +1354,41 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             const { local, chain } = await walks.observation();
             expect(local.reads).to.equal(1);
             expect(chain.reads).to.equal(1);
+        });
+
+        it("an invalid block between the auditor's own final point and a chain anchor its mirror misses -> the chain protects it, so the replay from the own final point does not accuse and the chain tier replays from the anchor, true", async function () {
+            const h = TestSession.getHarness();
+            await stageMirrorMissingConsumedTopUp(h, 1, {
+                keepFinalPointBelowTopUp: true
+            });
+            await keepFinalPointThrough(h, 1, 0);
+            expect(await localFinalizedHeight(h, 1)).to.equal(0);
+            const anchor = await postSnapshotPastLaggingMirrors(h, [1]);
+            const { dispute } = await h.dispute.fetchConstructedDispute(0);
+            const run = await runWithInvalidBlock(h, {
+                fromHeight: 0,
+                invalidHeight: 1,
+                toHeight: anchor.blockHeight
+            });
+            replaceStateProof(dispute, [{ blockConfirmations: run }]);
+            const eligibility = await h.mirror.observe(
+                1,
+                "isBlockChallengeEligible"
+            );
+            const walks = await h.mirror.observe(1, "verifyMilestones");
+
+            const audit = await h.dispute.auditDispute(1, dispute);
+
+            expect(audit).to.include({ outcome: "returned", isValid: true });
+            expect(audit.disputeFraudProofCount).to.equal(0);
+            // the replay from the own final point asked the chain, which
+            // protects the block
+            expect(
+                (await eligibility.observation()).chain.answers
+            ).to.deep.equal([false]);
+            const { local, chain } = await walks.observation();
+            expect(local.answers).to.deep.equal([true]);
+            expect(chain.answers).to.deep.equal([true]);
         });
 
         it("the same run with a fault after the chain anchor -> only the chain tier's replay accuses, at the fault's position", async function () {
