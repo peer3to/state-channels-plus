@@ -723,7 +723,7 @@ Specification cases tested: 2/3. Untested: T1.P8.
 Specification cases tested: 41/41.
 
 [`REQ-MIRROR-7-W4ADP7` (A chain read that gets no answer is no verdict)](../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7)
-Specification cases tested: 31/33. Untested: T1.P16, T1.P17.
+Specification cases tested: 42/42.
 
 [`REQ-MSG-1-AY3A77` (Snapshots MUST commit both stream tips + totals)](../specification/settlement/cross-layer-messages.md#req-msg-1-ay3a77)
 Specification cases tested: 0/12.

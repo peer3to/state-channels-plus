@@ -35,3 +35,5 @@ the chain reverts the read: the handler throws, waits for nothing and publishes 
 - `a snapshot event whose read gets no answer three times waits one, two and four seconds, reads again and publishes the snapshot the chain holds`: REQ-MIRROR-7-W4ADP7.T1.P10
 - `a snapshot event whose read gets no answer ends without publishing when the handler is disposed during the wait`: REQ-MIRROR-7-W4ADP7.T1.P11
 - `a snapshot event whose read reverts is an answer: the handler throws and publishes nothing`: REQ-MIRROR-7-W4ADP7.T1.P12
+- `a snapshot event whose wait for the chain head gets no answer waits one second, reads the head again and publishes the snapshot the chain holds`: REQ-MIRROR-7-W4ADP7.T1.P34
+- `a dispute event whose window read gets no answer twice waits one and two seconds, reads again and acts on the window without failing the event`: REQ-MIRROR-7-W4ADP7.T1.P16

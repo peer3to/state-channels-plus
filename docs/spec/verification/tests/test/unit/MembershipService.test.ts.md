@@ -104,6 +104,7 @@ Ten cases check the pinned read that no earlier step answers, with the joiner's 
 - `a pinned read whose synchronization gets no head block answer is not observed, leaves the pin and warns once for it over repeated checks`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P92, REQ-MIRROR-7-W4ADP7.T1.P24
 - `a pinned read whose synchronization gets no multicall answer is not observed, leaves the pin and warns once for it over repeated checks`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P93, REQ-MIRROR-7-W4ADP7.T1.P25
 - `a handler failure inside the synchronization of a pinned read rejects the lookup: it is not taken as a failed read`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P94, REQ-MIRROR-7-W4ADP7.T1.P26
+- `a pinned read that the chain answers with a revert rejects the lookup with the revert: it is not a failed read and no later step reads again`: REQ-MIRROR-7-W4ADP7.T1.P38
 - `a pinned read whose watermark read at the block below it fails too runs the synchronization and answers at the head block`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P95, REQ-MIRROR-7-W4ADP7.T1.P27
 - `a readable pin is answered by the read at the pin and makes no synchronization read`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P96, REQ-MIRROR-7-W4ADP7.T1.P28
 - `two pinned lookups at once over a discarded pin share one synchronization`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P97, REQ-MIRROR-7-W4ADP7.T1.P29
@@ -139,3 +140,6 @@ Ten cases check the pinned read that no earlier step answers, with the joiner's 
 - `a force-join check whose window read fails arms a recheck after 1 s, and the recheck requests the dispute once the chain answers`: REQ-MIRROR-7-W4ADP7.T1.P14
 - `a force-join check that reads successfully starts the recheck delay over`: REQ-MIRROR-7-W4ADP7.T1.P15
 - `a force-join check whose window read fails with the force-join deadline armed arms the recheck and keeps the deadline timer`: REQ-MIRROR-7-W4ADP7.T1.P18
+- `an observed join whose dropped-check read of the chain's signer lists gets no answer arms a recheck after one second and keeps the join, and the check that is answered keeps it, as the chain lists the signer`: REQ-MIRROR-7-W4ADP7.T1.P35
+- `an unobserved join past its authorization deadline whose read of the chain's time gets no answer arms a recheck after one second and keeps the join and its expiry timer, and the check that is answered keeps them, as the chain lists the signer`: REQ-MIRROR-7-W4ADP7.T1.P36
+- `an unobserved join past its authorization deadline whose read of the chain's signer lists gets no answer arms a recheck after one second and keeps the join and its expiry timer, and the check that is answered keeps them, as the chain lists the signer`: REQ-MIRROR-7-W4ADP7.T1.P37
