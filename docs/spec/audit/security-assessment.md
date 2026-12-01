@@ -816,4 +816,11 @@ on a closed channel ID writes channel state back. The proxy's own code now reads
 immutables set in its constructor. Three of them, the state machine, the utility facet and the participant maximum,
 also stay in storage for the facets; the consumer facet is held only as an immutable. Only the constructor writes
 those three storage words, so the two copies differ only if a consumer facet writes manager configuration storage, which adapter
-confinement already forbids. This assessment grants no human approval.
+confinement already forbids. The peer3 parachain's free lane takes dispute deadlines from `DisputeWindowUpdated`
+([`REQ-ENFDIS-3-04V0Y9`](../specification/enforcement/dispute-window.md#req-enfdis-3-04v0y9)) instead of manager
+storage. Every upload emits it after its window writes, and every clear of the channel's dispute data emits `(0, 0)`
+once per deleted window; nothing else changes a window's ends. The emitter is the manager address, so trusting the
+event rests on the deployer-trust assumption, as for `ChannelOpened` and `StateSnapshotUpdated`: a consumer facet runs
+under delegatecall and could emit the same log. The runtime reads these logs inside block execution, in order, so it
+holds a stale deadline only if an emit point is missing; the event is only as complete as those emit points. This
+assessment grants no human approval.
