@@ -568,13 +568,14 @@ export async function constructJoinerBypassDispute(
 }
 
 /**
- * {@link constructJoinerBypassDispute}'s default hop, uploaded by Alice;
+ * {@link constructJoinerBypassDispute}'s hop of `options`, uploaded by Alice;
  * `edit` changes the dispute after the hop is forged.
  */
 export async function postJoinerBypassDispute(
     h: MathPeerTestHarness,
     history: SeatedJoinerHistory,
-    edit: (dispute: DisputeStruct) => void = () => {}
+    edit: (dispute: DisputeStruct) => void = () => {},
+    options: JoinerBypassHopOptions = {}
 ): Promise<JoinerBypassDispute> {
     h.contextApi.markMaliciousPeer({ maliciousPeerIndex: history.bobIndex });
     let forged: Omit<JoinerBypassDispute, "dispute"> | undefined;
@@ -586,7 +587,7 @@ export async function postJoinerBypassDispute(
                 h,
                 history,
                 { dispute, auditingData },
-                {}
+                options
             );
             edit(dispute);
             forged = { auditingData, ...hop };
