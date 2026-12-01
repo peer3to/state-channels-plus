@@ -68,6 +68,9 @@ type Frame = { kind: string; payload: Record<string, unknown> };
 export async function forkedWorkerEnvironment(
     extraEnv: Record<string, string>
 ) {
+    // the guest's workspace directory derives from these two
+    const orchestratorPublicKey = "b".repeat(64);
+    const workspaceId = "c".repeat(64);
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "forked-worker-env-"));
     const record = path.join(root, "worker-env.json");
     const probe = path.join(root, "probe.js");
@@ -167,7 +170,7 @@ export async function forkedWorkerEnvironment(
         child.stdin!.write(
             encodeEnvironmentFrame("ENVIRONMENT_SETUP", {
                 environmentKey: "a".repeat(64),
-                orchestratorPublicKey: "b".repeat(64),
+                orchestratorPublicKey,
                 profile: { diskBytes: 1024 ** 2, pidsLimit: 64 },
                 limits: {
                     maxCompressedBytes: 1024 ** 2,
@@ -182,7 +185,7 @@ export async function forkedWorkerEnvironment(
                     version: 3,
                     packageManager: "pnpm",
                     distributedProtocol: DISTRIBUTED_PROTOCOL_VERSION,
-                    workspaceId: "c".repeat(64),
+                    workspaceId,
                     sourceDigest: "d".repeat(64),
                     rootProjectPath: "project",
                     runnerEntry:
@@ -227,7 +230,7 @@ export async function forkedWorkerEnvironment(
         const hardhatCli = path.join(
             workspacePaths(
                 path.join(root, "guest"),
-                deriveEnvironmentKey("b".repeat(64), "c".repeat(64))
+                deriveEnvironmentKey(orchestratorPublicKey, workspaceId)
             ).workspace,
             "project/node_modules/hardhat/internal/cli/cli.js"
         );

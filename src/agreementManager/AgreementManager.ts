@@ -1072,7 +1072,8 @@ class AgreementManager {
         const forkId = blocks[0].forkId;
         if (this.unprovenRunForkIds.has(forkId)) return;
         this.unprovenRunForkIds.add(forkId);
-        const heights = blocks.map((block) => block.height);
+        // the run is linked, so its ends are its lowest and highest heights
+        const ends = [blocks[0].height, blocks[blocks.length - 1].height];
         const thresholdSnapshot =
             thresholdBlock &&
             this.storage.stateSnapshots.getStateSnapshotByHash(
@@ -1083,8 +1084,8 @@ class AgreementManager {
             {
                 forkId,
                 blockCount: blocks.length,
-                lowestHeight: Math.min(...heights),
-                highestHeight: Math.max(...heights),
+                lowestHeight: Math.min(ends[0], ends[1]),
+                highestHeight: Math.max(ends[0], ends[1]),
                 previousFinalPoint: {
                     height: previousThresholdSnapshot.blockHeight,
                     hash: previousThresholdSnapshot.hash,

@@ -354,8 +354,9 @@ Observed 2026-11-27/29 on peer3-testnet, poker table `game2`
 - Not reproduced: four cases that build a one-block proof on the deployed and the current SDK. They
   are the three lone-survivor cases in `AgreementManager.test.ts` and "a lone survivor of a timeout
   keeps writing" in poker-contracts `timeout-eviction.spec.ts`.
-- Diagnostic: since 2026-11-29 the bots log "No final point in a long block run" (once per fork,
-  100 or more blocks) with the required, collected and missing signers.
+- Diagnostic: "No final point in a long block run", once per fork, with the required, collected
+  and missing signers. The bots deployed on 2026-11-29 log it at 100 or more blocks; the SDK in
+  this tree logs it at 32 or more (`UNPROVEN_RUN_WARNING_LENGTH`).
 
 **Proposed direction (Luka, 2026-11-29):** give a state proof a maximum size. When the next proof
 would pass it, post a state snapshot so the anchor moves up and the history below is pruned.
