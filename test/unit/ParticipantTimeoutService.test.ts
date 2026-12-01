@@ -15,6 +15,7 @@ import {
     assertUnsignedPredecessorPostDelaysCheck,
     checkTimeoutAfterDeadline,
     assertChainReadFailureRearms,
+    runTimeoutCheckWithFailingRecoveryRead,
     runTimeoutCheckWithRevertingWindowRead,
     skipHeightOnObserver,
     stageWindowBeforeTimeoutDeadline
@@ -989,6 +990,26 @@ describe("Unit: ParticipantTimeoutService", function () {
                 TestSession.getHarness(),
                 "getBlockCallDataCommitment"
             );
+        });
+
+        it("a failed calldata recovery read of the timeout check re-arms the check and the timeout still commits", async function () {
+            const r = await runTimeoutCheckWithFailingRecoveryRead(
+                TestSession.getHarness(),
+                "transport"
+            );
+            expect(r.failureCodes).to.deep.equal(["ECONNREFUSED"]);
+            expect(r.isRecheckArmed).to.equal(true);
+            expect(r.submissions.length).to.be.greaterThan(0);
+        });
+
+        it("a revert of the calldata recovery read of the timeout check is an answer: the check fails, arms no recheck and uploads nothing", async function () {
+            const r = await runTimeoutCheckWithFailingRecoveryRead(
+                TestSession.getHarness(),
+                "revert"
+            );
+            expect(r.failureCodes).to.deep.equal(["CALL_EXCEPTION"]);
+            expect(r.isRecheckArmed).to.equal(false);
+            expect(r.submissions).to.deep.equal([]);
         });
 
         it("a commitment the chain shows before its calldata-posted event is applied → the check recovers the calldata and re-arms, and the block is stored once the event arrives", async function () {

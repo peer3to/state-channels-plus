@@ -1059,3 +1059,75 @@ export async function runTimeoutCheckWithRevertingWindowRead(
         await tasks.restore();
     }
 }
+
+/**
+ * The timeout check's own read of the height's commitment finds no calldata;
+ * the calldata recovery that follows reads the commitment again, and that
+ * read fails once with `fault`. Returns whether a recheck was armed, the
+ * uploads (after the timeout committed when the failure was a transport
+ * failure) and the failures the read saw.
+ */
+export async function runTimeoutCheckWithFailingRecoveryRead(
+    h: MathPeerTestHarness,
+    fault: "transport" | "revert"
+) {
+    await h.lifecycle.timeoutSetup(3);
+    const observer = h.getPeer(2);
+    // the writer of height 0 stays silent; only the observer disputes
+    await h.dispute.suppressDisputeInitiation([
+        h.getPeer(0).index,
+        h.getPeer(1).index
+    ]);
+    const tasks = await h.rpcStub.recordScheduledTasks(observer.index);
+    const uploads = await h.rpcStub.recordDisputeSubmissions(observer.index, {
+        forward: true
+    });
+    const observed = await h.chainReads.observe(
+        observer.index,
+        "getBlockCallDataCommitment"
+    );
+    // the check's own read passes, the recovery's fails
+    await h.chainReads.failNextChainRead(
+        observer.index,
+        "getBlockCallDataCommitment",
+        fault,
+        1
+    );
+    try {
+        await waitFor(
+            async () =>
+                (await observed.observation()).chain.failures.length > 0,
+            h.event.hostExecTimeoutMs()
+        );
+        if (fault === "transport") {
+            await waitFor(
+                async () =>
+                    (await tasks.tasks()).some((task) =>
+                        task.taskName.startsWith(
+                            CHAIN_READ_FAILED_RECHECK_REASON
+                        )
+                    ),
+                h.event.hostExecTimeoutMs()
+            );
+            await h.assert.dispute.committedWait({
+                peersIndices: [observer.index],
+                expectedCount: 1,
+                mode: "atLeast"
+            });
+        } else {
+            // a recheck would be armed within its one second delay
+            await sleep(3000);
+        }
+        return {
+            isRecheckArmed: (await tasks.tasks()).some((task) =>
+                task.taskName.startsWith(CHAIN_READ_FAILED_RECHECK_REASON)
+            ),
+            submissions: await uploads.submissions(),
+            failureCodes: (await observed.observation()).chain.failureCodes
+        };
+    } finally {
+        await observed.restore();
+        await uploads.restore();
+        await tasks.restore();
+    }
+}

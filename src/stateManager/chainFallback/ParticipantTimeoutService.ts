@@ -6,6 +6,7 @@ import { timeoutWaitTime as timeoutWaitTimeSeconds } from "@/types";
 import { Address, BlockHeight, Bytes, ForkId, Timestamp } from "@/types/types";
 import { Logger } from "@/utils";
 import {
+    asChainReadError,
     ChainReadFailedError,
     readChain,
     TIMEOUT_RECHECK_DELAY_MS
@@ -577,9 +578,11 @@ export default class ParticipantTimeoutService {
     }
 
     /**
-     * Calldata recovery of `target` for this check. Its chain read throws on
-     * failure -> re-arm the check and return `undefined`, so a due timeout
-     * survives an RPC outage.
+     * Calldata recovery of `target` for this check. A recovery that gets no
+     * answer from the chain -> re-arm the check and return `undefined`, so a
+     * due timeout survives an RPC outage. A revert with data or a refusal of
+     * the chain access is an answer and propagates; any other error (not a
+     * chain read) re-arms as it always did.
      */
     private async tryRecoverCalldata(
         forkId: ForkId,
@@ -595,6 +598,8 @@ export default class ParticipantTimeoutService {
                 target.author
             );
         } catch (error) {
+            const classified = asChainReadError(error);
+            if (!(classified instanceof ChainReadFailedError)) throw classified;
             this.recheckAfterFailedChainRead(
                 error,
                 forkId,
