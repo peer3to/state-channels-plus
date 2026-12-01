@@ -350,6 +350,7 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
                 delete disputerThrottle[channelId][hasPosted[j]];
             }
             delete disputeWindowMap[disputeData.disputedForks[i]];
+            emit DisputeWindowUpdated(channelId, disputeData.disputedForks[i], 0, 0);
         }
         delete disputeData.disputedForks;
     }

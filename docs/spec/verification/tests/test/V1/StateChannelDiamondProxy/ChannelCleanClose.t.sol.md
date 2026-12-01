@@ -36,4 +36,5 @@ window, the slash record, both throttles, the snapshot and the balance tracker a
 - `test_cleanClose_sixSeats_leavesNoChannelSlotButCalldataCommitments`: REQ-LIF-13-0MH9JW.T1.P2
 - `test_forkAdoptionClose_leavesNoChannelSlotButTheInboundBlockAboveTheAdoptedHead`: REQ-LIF-13-0MH9JW.T1.P7
 - `test_midLifeClear_endsAnUnexpiredThrottle_disputerUploadsAgainAtOnce`: REQ-DIS-2-PKVZ7E.T1.P33, REQ-DIS-2-PKVZ7E.T1.P34
+- `test_disputeWindowUpdated_reportsEachUploadsEnds_andZerosWhenTheWindowIsCleared`: UNIT-TEST-MANAGER-PROXY-1-NTYR71.P33
 - `test_finalClose_endsEveryThrottle_reopenedChannelAcceptsTheOldDisputerAtOnce`: REQ-LIF-13-0MH9JW.T1.P4, REQ-LIF-13-0MH9JW.T1.P5, UNIT-TEST-MANAGER-PROXY-1-NTYR71.P30

@@ -163,6 +163,36 @@ contract ChannelCleanCloseTest is DiamondHarness {
         _upload(CHANNEL, keccak256("disputed fork 2"), BOB_PK, pks);
     }
 
+    // the parachain free lane keeps its deadline table from this event: each upload reports the window's evidence and
+    // kill ends, and the clear reports 0, 0
+    function test_disputeWindowUpdated_reportsEachUploadsEnds_andZerosWhenTheWindowIsCleared() public {
+        uint256[] memory pks = _privateKeys();
+        bytes32 fork = keccak256("disputed fork 1");
+        uint256 evidenceTime = diamond.getEvidenceTime();
+        _openChannel(CHANNEL, pks);
+        // literal times: via-IR may reread block.timestamp after the warp below
+        uint256 created = 1_000_000;
+        uint256 later = created + 5;
+
+        vm.expectEmit(true, true, false, true, address(diamond));
+        emit StateChannelManagerEvents.DisputeWindowUpdated(
+            CHANNEL, fork, created + evidenceTime, created + evidenceTime
+        );
+        _upload(CHANNEL, fork, ALICE_PK, pks);
+
+        // a later upload moves only the kill end
+        vm.warp(later);
+        vm.expectEmit(true, true, false, true, address(diamond));
+        emit StateChannelManagerEvents.DisputeWindowUpdated(CHANNEL, fork, created + evidenceTime, later + evidenceTime);
+        _upload(CHANNEL, fork, BOB_PK, pks);
+
+        (MilestoneProof[] memory proofs, StateSnapshot[] memory snapshots) =
+            _makeSameForkSnapshot(CHANNEL, _addrs(pks), pks);
+        vm.expectEmit(true, true, false, true, address(diamond));
+        emit StateChannelManagerEvents.DisputeWindowUpdated(CHANNEL, fork, 0, 0);
+        diamond.updateStateSnapshotSameFork(CHANNEL, proofs, snapshots, new MessageBlock[](0));
+    }
+
     function test_finalClose_endsEveryThrottle_reopenedChannelAcceptsTheOldDisputerAtOnce() public {
         uint256[] memory pks = _privateKeys();
         _openChannel(CHANNEL, pks);
