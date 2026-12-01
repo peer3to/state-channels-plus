@@ -4952,7 +4952,7 @@ export class StubService extends ANetworkRpcService<
     }
 
     /**
-     * Park every dispute output computation (the local diamond's
+     * Park every dispute output computation (the local dispute executor's
      * `computeDisputeOutputSnapshotData`) until released. Its two callers are
      * `DisputeManager.constructDispute`, after the dispute marker and before
      * the dispute is signed or stored, and the commit handler of a final
@@ -4964,16 +4964,16 @@ export class StubService extends ANetworkRpcService<
         at: "output" | "auditingData" = "output"
     ): void {
         if (at === "auditingData") return this.installAuditingDataBuildHold();
-        const localDiamond = this.sm.diamondStateMachine.localDiamondContract;
+        const executor = this.sm.diamondStateMachine.localDisputeExecutor;
         if (!this.stubOriginals.has("auditingDataRebuild")) {
             this.stubOriginals.set(
                 "auditingDataRebuild",
-                localDiamond.computeDisputeOutputSnapshotData
+                executor.computeDisputeOutputSnapshotData
             );
         }
         const original = this.stubOriginals.get(
             "auditingDataRebuild"
-        ) as typeof localDiamond.computeDisputeOutputSnapshotData;
+        ) as typeof executor.computeDisputeOutputSnapshotData;
         let releaseGate!: () => void;
         const gate = new Promise<void>((resolve) => {
             releaseGate = resolve;
@@ -4989,8 +4989,8 @@ export class StubService extends ANetworkRpcService<
         };
         this.heldAuditingDataRebuild = held;
         // the callers use only staticCall; the hold patches that member
-        localDiamond.computeDisputeOutputSnapshotData = Object.assign(
-            original.bind(localDiamond),
+        executor.computeDisputeOutputSnapshotData = Object.assign(
+            original.bind(executor),
             {
                 staticCall: async (
                     ...args: Parameters<typeof original.staticCall>
@@ -5599,9 +5599,9 @@ export class StubService extends ANetworkRpcService<
         }
         const original = this.stubOriginals.get("auditingDataRebuild");
         if (original === undefined) return false;
-        const localDiamond = this.sm.diamondStateMachine.localDiamondContract;
-        localDiamond.computeDisputeOutputSnapshotData =
-            original as typeof localDiamond.computeDisputeOutputSnapshotData;
+        const executor = this.sm.diamondStateMachine.localDisputeExecutor;
+        executor.computeDisputeOutputSnapshotData =
+            original as typeof executor.computeDisputeOutputSnapshotData;
         this.stubOriginals.delete("auditingDataRebuild");
         return true;
     }
@@ -6578,7 +6578,7 @@ export class StubService extends ANetworkRpcService<
     }
 
     /**
-     * Probe on the local diamond's `verifyOutboundRunAboveAnchor`: the dispute
+     * Probe on the local dispute executor's `verifyOutboundRunAboveAnchor`: the dispute
      * audit's verdict on a posted outbound run, taken between its chain
      * anchor read and its counter check. Every call is counted. `holdFirst`
      * parks the first call until released, so the chain's anchor can move in
@@ -6590,8 +6590,8 @@ export class StubService extends ANetworkRpcService<
         answerInvalid: boolean
     ): void {
         this.restoreOutboundRunVerificationProbe();
-        const localDiamond = this.sm.diamondStateMachine.localDiamondContract;
-        const original = localDiamond.verifyOutboundRunAboveAnchor;
+        const executor = this.sm.diamondStateMachine.localDisputeExecutor;
+        const original = executor.verifyOutboundRunAboveAnchor;
         this.stubOriginals.set("outboundRunVerification", original);
         let release = () => {};
         const gate = holdFirst
@@ -6604,14 +6604,21 @@ export class StubService extends ANetworkRpcService<
             release: () => release()
         };
         this.outboundRunVerificationProbe = probe;
-        localDiamond.verifyOutboundRunAboveAnchor = (async (
-            ...args: Parameters<typeof original>
-        ) => {
-            probe.calls += 1;
-            if (probe.calls === 1) await gate;
-            if (answerInvalid) return { isValid: false, aboveAnchor: [] };
-            return original(...args);
-        }) as typeof original;
+        // the callers use only staticCall; the probe patches that member
+        executor.verifyOutboundRunAboveAnchor = Object.assign(
+            original.bind(executor),
+            {
+                staticCall: async (
+                    ...args: Parameters<typeof original.staticCall>
+                ) => {
+                    probe.calls += 1;
+                    if (probe.calls === 1) await gate;
+                    if (answerInvalid)
+                        return { isValid: false, aboveAnchor: [] };
+                    return original.staticCall(...args);
+                }
+            }
+        ) as unknown as typeof original;
     }
 
     public restoreOutboundRunVerificationProbe(): boolean {
@@ -6619,9 +6626,9 @@ export class StubService extends ANetworkRpcService<
         this.outboundRunVerificationProbe = undefined;
         const original = this.stubOriginals.get("outboundRunVerification");
         if (original === undefined) return false;
-        const localDiamond = this.sm.diamondStateMachine.localDiamondContract;
-        localDiamond.verifyOutboundRunAboveAnchor =
-            original as typeof localDiamond.verifyOutboundRunAboveAnchor;
+        const executor = this.sm.diamondStateMachine.localDisputeExecutor;
+        executor.verifyOutboundRunAboveAnchor =
+            original as typeof executor.verifyOutboundRunAboveAnchor;
         this.stubOriginals.delete("outboundRunVerification");
         return true;
     }

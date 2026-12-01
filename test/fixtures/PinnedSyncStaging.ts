@@ -359,12 +359,11 @@ export async function assertPinnedHeight(
                         minimum
                     );
                 if (!payload) throw new Error("Missing valid pinned proof");
-                const [hasBlock, latest] =
-                    await sm.diamondStateMachine.localDiamondContract.getLatestBlockFromStateProof(
-                        payload.stateProof
-                    );
-                if (!hasBlock) throw new Error("Missing pinned proof block");
-                return Number(latest.transaction.header.transactionCnt);
+                const latest = sm.agreementManager.getLatestBlockFromStateProof(
+                    payload.stateProof
+                );
+                if (!latest) throw new Error("Missing pinned proof block");
+                return Number(latest.height);
             },
             { minimum: height + offset }
         );

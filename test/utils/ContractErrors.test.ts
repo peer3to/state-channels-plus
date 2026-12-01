@@ -54,6 +54,23 @@ describe("artifacts loading", () => {
         expect(names).to.include("ECDSAInvalidSignatureS");
     });
 
+    it("decodes ErrorDisputeExecutionOutOfGas, which only the local dispute executor raises, with its arguments", () => {
+        const fragment = errorAbis.find(
+            (errorAbi) => errorAbi.name === "ErrorDisputeExecutionOutOfGas"
+        )!;
+        const data = new ethers.Interface([fragment]).encodeErrorResult(
+            "ErrorDisputeExecutionOutOfGas",
+            [3_000_000n, 2_999_000n]
+        );
+        const decoded = tryDecodeCustomError({ data });
+
+        expect(decoded?.errorDescription.name).to.equal(
+            "ErrorDisputeExecutionOutOfGas"
+        );
+        expect(decoded?.errorDescription.args[0]).to.equal(3_000_000n);
+        expect(decoded?.errorDescription.args[1]).to.equal(2_999_000n);
+    });
+
     it("decodes ECDSAInvalidSignatureS with its argument", () => {
         const fragment = errorAbis.find(
             (errorAbi) => errorAbi.name === "ECDSAInvalidSignatureS"

@@ -5,14 +5,13 @@ import { DEFAULT_MAX_CHANNEL_PARTICIPANTS } from "../../scripts/V1/deploy";
 import {
     deploy,
     deployArtifact,
-    deployLocalDiamond
+    deployLocalDisputeExecutor
 } from "../../scripts/V1/deploy";
 import { deployArtifactLocal } from "../../scripts/V1/deployLocal";
 import LocalContractExecutorSigner from "@/evm/signer/LocalContractExecutorSigner";
 import { ContractSizeLimitError, EIP170_RUNTIME_LIMIT_BYTES } from "@/index";
 import { Codec, SignatureUtils, Type } from "@/utils";
 import { bytecodeLength } from "@/utils/contractSize";
-import { connectLocalDiamond } from "@/utils/localDiamond";
 import { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
 import * as factory from "@test/factory";
 import {
@@ -23,6 +22,7 @@ import {
     createJoinChannelTestObject,
     createOpenChannelTestObject
 } from "@test/test_utils/testHelpers";
+import { LocalDisputeExecutor__factory } from "@typechain-types";
 import { OpenChannelConfirmationStruct } from "@typechain-types/contracts/V1/StateChannelManagerInterface";
 import { expect } from "chai";
 import { Contract, ContractFactory, type Signer, ZeroHash } from "ethers";
@@ -93,7 +93,7 @@ describe("Universal Deployment", () => {
             expect(await deployer.getNonce()).to.equal(nonceBefore);
         });
 
-        it("deploys LocalDiamond and an oversized artifact through the exempt local path", async () => {
+        it("deploys LocalDisputeExecutor and an oversized artifact through the exempt local path", async () => {
             // premise: the production path rejects this artifact's runtime
             expect(
                 bytecodeLength(OversizedFacetUnionArtifact.deployedBytecode)
@@ -116,20 +116,30 @@ describe("Universal Deployment", () => {
             );
             expect(answer).to.have.length(2);
 
-            const { address: diamondAddress } = await deployLocalDiamond(
-                deployMathStateMachineLocally,
-                localSigner,
-                undefined,
-                12_000_000
-            );
+            const { address: executorAddress, utilityFacetAddress } =
+                await deployLocalDisputeExecutor(
+                    deployMathStateMachineLocally,
+                    localSigner,
+                    12_000_000
+                );
 
-            expect(diamondAddress).to.not.equal(ethers.ZeroAddress);
-            expect(diamondAddress).to.match(/^0x[a-fA-F0-9]{40}$/);
-            const diamond = connectLocalDiamond(
-                diamondAddress.toString(),
+            expect(executorAddress).to.not.equal(ethers.ZeroAddress);
+            expect(executorAddress).to.match(/^0x[a-fA-F0-9]{40}$/);
+            expect(utilityFacetAddress).to.match(/^0x[a-fA-F0-9]{40}$/);
+            const executor = LocalDisputeExecutor__factory.connect(
+                executorAddress.toString(),
                 localSigner
             );
-            expect(await diamond.getP2pTime()).to.equal(15n);
+            // an empty run between equal snapshots is valid: the call reaches
+            // the executor's utility facet and answers
+            const { snapshotData } = factory.stateSnapshot().toStruct();
+            expect(
+                await executor.verifyOutboundMessageBlocks.staticCall(
+                    [],
+                    snapshotData,
+                    snapshotData
+                )
+            ).to.equal(true);
         });
     });
 

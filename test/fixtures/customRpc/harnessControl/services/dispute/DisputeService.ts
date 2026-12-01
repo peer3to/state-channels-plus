@@ -184,9 +184,7 @@ export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
         return walk.finalizedSnapshot.hash !== start.hash;
     }
     getLatestBlockFromStateProof(stateProof: StateProofStruct) {
-        return this.sm.diamondStateMachine.localDiamondContract.getLatestBlockFromStateProof(
-            stateProof
-        );
+        return this.agreementManager.getLatestBlockFromStateProof(stateProof);
     }
 
     /** Author of the block at `height` within `stateProof`, or null. */

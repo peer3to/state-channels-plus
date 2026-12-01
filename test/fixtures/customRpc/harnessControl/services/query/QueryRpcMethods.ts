@@ -435,21 +435,19 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
     }
 
     /**
-     * Decode the top block of a dispute state proof on-chain: whether it has a
-     * block and that block's height (`transactionCnt`).
+     * Decode the top block of a dispute state proof: whether it has a block and
+     * that block's height (`transactionCnt`).
      */
     public async getStateProofTopBlockHeight(
         encodedStateProof: string
     ): Promise<{ hasBlock: boolean; height: number | null }> {
-        const [hasBlock, block] =
-            await this.service.sm.diamondStateMachine.localDiamondContract.getLatestBlockFromStateProof(
+        const block =
+            this.service.sm.agreementManager.getLatestBlockFromStateProof(
                 Codec.decode(encodedStateProof, Type.StateProof)
             );
         return {
-            hasBlock,
-            height: hasBlock
-                ? Number(block.transaction.header.transactionCnt)
-                : null
+            hasBlock: block !== undefined,
+            height: block !== undefined ? Number(block.height) : null
         };
     }
 

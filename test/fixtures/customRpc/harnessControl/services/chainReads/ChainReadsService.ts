@@ -7,8 +7,11 @@ import MultiRpcProvider from "@/evm/p2pRuntime/rpcNodes/MultiRpcProvider";
 import type P2PManager from "@/P2PManager";
 import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
 import type NetworkTransport from "@/transport/NetworkTransport";
-import type { LocalDiamondContract } from "@/utils/localDiamond";
-import type { StateChannelManagerInterface } from "@typechain-types";
+import type {
+    LocalDisputeExecutor,
+    StateChannelManagerInterface,
+    UtilityFacet
+} from "@typechain-types";
 import {
     type BaseContract,
     type BaseContractMethod,
@@ -17,7 +20,7 @@ import {
 } from "ethers";
 
 /**
- * The chain reads the validators make (the local diamond is not read for them), plus
+ * The chain reads the validators make (no local contract is read for them), plus
  * the state-proof walk the chain tier runs
  * (`AgreementManager.walkStateProofTiers`), the walk from a supplied start
  * included.
@@ -37,17 +40,17 @@ export const CHAIN_READS = [
 export type ChainRead = (typeof CHAIN_READS)[number];
 
 /**
- * Reads that must stay on the local diamond (pure checks). Observing them
- * shows that no chain read happens.
+ * Reads that must stay on the local dispute executor. Observing them shows
+ * that no chain read happens.
  */
 export const LOCAL_ONLY_READS = [
     "isInvalidBlockStructureInStateProof"
-] as const satisfies readonly (keyof LocalDiamondContract &
+] as const satisfies readonly (keyof LocalDisputeExecutor &
     keyof StateChannelManagerInterface)[];
 export type LocalOnlyRead = (typeof LOCAL_ONLY_READS)[number];
 
 /**
- * Reads the local diamond must not serve: they go to the chain alone. The
+ * Reads the local UtilityFacet must not serve: they go to the chain alone. The
  * runtime calls them directly (not through `staticCall`), so observing one
  * counts those calls too.
  */
@@ -62,7 +65,7 @@ export const REPLICATED_READS = [
     "getPendingParticipants",
     "isUncommittedInboundMessageBlock",
     "getWindowCommitments"
-] as const satisfies readonly (keyof LocalDiamondContract &
+] as const satisfies readonly (keyof UtilityFacet &
     keyof StateChannelManagerInterface)[];
 export type ReplicatedRead = (typeof REPLICATED_READS)[number];
 
@@ -135,13 +138,15 @@ const emptySide = (): ChainReadSide => ({
     failureCodes: []
 });
 
-/** A peer's real connection to the executor runtime of its local diamond. */
+/** A peer's real connection to the executor runtime of its local dispute executor. */
 export function localExecutorConnection(sm: { diamondStateMachine: unknown }) {
     // Structural checks: importing these classes as values here closes an
     // import cycle through @/evm in some test entry orders.
     const machine = sm.diamondStateMachine as Partial<EvmDiamondStateMachine>;
     if (!machine.contractExecutor)
-        throw new Error("The local diamond does not run on an executor");
+        throw new Error(
+            "The local dispute executor does not run on an executor"
+        );
     const executor = machine.contractExecutor as RpcContractExecutor;
     if (!("contractExecutorRemoteRoot" in executor))
         throw new Error("The executor is not behind a runtime connection");
@@ -150,7 +155,7 @@ export function localExecutorConnection(sm: { diamondStateMachine: unknown }) {
 }
 
 /**
- * Host-side observation of the chain reads (and of the local diamond reads
+ * Host-side observation of the chain reads (and of the local reads
  * that must not happen). Observation is record-only: every read is forwarded to
  * the real contract. Chain reads can be served from the chain state just
  * before a chosen event (a lagging chain view). One-shot faults make a chain
@@ -188,19 +193,23 @@ export class ChainReadsService extends ANetworkRpcService<
         if (!OBSERVABLE_READS.includes(read))
             throw new Error("Invalid chain read selection");
         if (this.observed.has(read)) return;
-        const local: BaseContract =
-            this.sm.diamondStateMachine.localDiamondContract;
+        // the local contract that declares `read`; no local contract offers a
+        // chain read, so its local side stays at zero reads
+        const local: BaseContract | undefined = [
+            this.sm.diamondStateMachine.localDisputeExecutor as BaseContract,
+            this.sm.diamondStateMachine.localUtilityFacet as BaseContract
+        ].find((contract) => contract.interface.hasFunction(read));
         const chain: BaseContract = this.sm.stateChannelManagerContract;
         const entry: ObservedRead = {
             observation: { local: emptySide(), chain: emptySide() },
             chainFaultSkips: 0,
             restore: () => {}
         };
-        const restoreLocal = this.wrapStaticCall(
-            local,
-            read,
-            (original, args) => this.localRead(entry, read, original, args)
-        );
+        const restoreLocal = local
+            ? this.wrapStaticCall(local, read, (original, args) =>
+                  this.localRead(entry, read, original, args)
+              )
+            : () => {};
         const restoreChain = this.wrapStaticCall(
             chain,
             read,

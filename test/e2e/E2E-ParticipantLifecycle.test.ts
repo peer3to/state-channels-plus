@@ -73,7 +73,7 @@ describe("E2E: Participant Lifecycle", function () {
                         const participants =
                             await sm.diamondStateMachine.getParticipants();
                         const contract =
-                            sm.diamondStateMachine.localDiamondContract;
+                            sm.diamondStateMachine.localDisputeExecutor;
                         const input = {
                             channelId: sm.channelId,
                             forkId: sm.forkId,
