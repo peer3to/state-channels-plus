@@ -2943,6 +2943,7 @@ export class StubService extends ANetworkRpcService<
         method:
             | "getBlockCallDataCommitment"
             | "getDisputeWindowCreationTimestamp"
+            | "isKillPeriodExpired"
             | "getPendingParticipants"
             | "getReducedResult"
             | "getStateSnapshot",

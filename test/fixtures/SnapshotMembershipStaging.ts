@@ -128,14 +128,16 @@ export const handleSnapshotEvent = async (
 };
 
 /**
- * How the snapshot event's read of `getStateSnapshot` goes wrong at the
- * handler: it fails `failures` times and then answers, the handler is
- * disposed while it waits to read again, or the chain reverts the read.
+ * How the snapshot event's read goes wrong at the handler: its read of
+ * `getStateSnapshot` fails `failures` times and then answers, the handler is
+ * disposed while it waits to read again, the chain reverts the read, or the
+ * head request of the handler's wait for the event's block fails once.
  */
 export type SnapshotReadFault =
     | { kind: "failsThenAnswers"; failures: number }
     | { kind: "disposedWhileWaiting" }
-    | { kind: "reverts" };
+    | { kind: "reverts" }
+    | { kind: "headReadFails" };
 
 /**
  * The latest posted snapshot is announced to a peer's handler while its
@@ -167,7 +169,9 @@ export const handleSnapshotEventWithFailingRead = async (
                 if (args.fault.kind === "reverts") {
                     chainReads.observe("getStateSnapshot");
                     chainReads.failNextChainRead("getStateSnapshot", "revert");
-                } else
+                } else if (args.fault.kind === "headReadFails")
+                    chainReads.failNextHeadRead();
+                else
                     stub.stubFailChainReads(
                         "getStateSnapshot",
                         args.fault.kind === "failsThenAnswers"

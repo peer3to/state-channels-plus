@@ -1,4 +1,5 @@
 import { StateSnapshot } from "@/models";
+import { handleDisputeEventWithFailingWindowRead } from "@test/fixtures/DisputeEventReadFailureStaging";
 import {
     handleSnapshotEvent,
     handleSnapshotEventWithFailingRead,
@@ -116,5 +117,31 @@ describe("Unit: EventHandler snapshot event membership publish", function () {
         expect(r.failedReads).to.equal(1);
         expect(r.waits).to.deep.equal([]);
         expect(r.published).to.equal(null);
+    });
+
+    it("a snapshot event whose wait for the chain head gets no answer waits one second, reads the head again and publishes the snapshot the chain holds", async function () {
+        const h = TestSession.getHarness();
+        const staged = await stageSnapshots(h);
+        const r = await handleSnapshotEventWithFailingRead(h, staged, {
+            kind: "headReadFails"
+        });
+        expect(r.ended).to.equal("returned");
+        // the handler's own read of the snapshot never failed
+        expect(r.failedReads).to.equal(0);
+        expect(r.waits).to.deep.equal([1000]);
+        expect(r.warnedWaits).to.deep.equal([1000]);
+        expect(r.published).to.equal(r.heldHash);
+    });
+
+    it("a dispute event whose window read gets no answer twice waits one and two seconds, reads again and acts on the window without failing the event", async function () {
+        const h = TestSession.getHarness();
+        const r = await handleDisputeEventWithFailingWindowRead(h, 2);
+        expect(r.ended).to.equal("returned");
+        expect(r.read.failed).to.equal(2);
+        expect(r.read.passed).to.be.greaterThan(0);
+        expect(r.waits).to.deep.equal([1000, 2000]);
+        // one warning per wait: the later attempts are debug lines
+        expect(r.warnedWaits).to.deep.equal([1000]);
+        expect(r.clearedForks).to.equal(1);
     });
 });
