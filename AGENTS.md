@@ -290,7 +290,8 @@ methods }`. Never interleave a field declaration between methods. When adding a
   (it drifts → the off-chain pipeline builds a proof the on-chain apply handler
   rejects). Must run on **both the calldata and non-calldata dispute paths**.
 - **Placement:** pure (no state) → free fn in `utils/DisputeUtils.sol` /
-  `BlockUtils.sol` + a `LocalDiamond` forwarder. State-reading domain logic →
+  `BlockUtils.sol` + a `public pure` entry on `UtilityFacet` with a routing
+  exclusion when the SDK needs it locally. State-reading domain logic →
   `public` on the owning facet (e.g. `StateProofFacet`) + a routing entry (see
   below) + a `StateChannelManagerInterface` decl; TS calls
   `stateChannelManagerContract.<fn>.staticCall(...)`, other facets
@@ -298,10 +299,7 @@ methods }`. Never interleave a field declaration between methods. When adding a
   `verifyMilestones`). Broadly-shared primitive → `internal`
   `_`-prefixed on `StateChannelCommon` (`_isBlockAuthentic`), plus a thin
   `public` wrapper on `UtilityFacet` when TS or a test needs to call it
-  (`isBlockAuthentic`). Keep the internal `virtual` so `LocalDiamond` can
-  override it; `LocalDiamond` declares its own `public` entry point for the
-  override, because its declared functions dispatch before the fallback while
-  production routes the selector to `UtilityFacet`.
+  (`isBlockAuthentic`).
 - **Never put anything `public` on `StateChannelCommon`:** a `public` base fn (or
   `public` state var) is in every facet's ABI → its body and dispatcher entry are
   compiled into all of them, and external callers only ever reach the deployed
@@ -330,8 +328,9 @@ limit, so it implements only what needs its own storage and composition (`open`,
   doing typed self-calls cast `StateChannelManagerInterface(address(this))`.
   Keep each declaration's state mutability identical to the facet's, since that
   is what decides whether ethers sends a call or a transaction.
-  `LocalDiamond` callers use `connectLocalDiamond` / `LocalDiamondContract`
-  (`src/utils/localDiamond.ts`), which merges its own ABI with the routed one.
+  The SDK's local-only contracts are bound with their own typechain types, not
+  this interface: `LocalDisputeExecutor` (the checks that run the state
+  machine) and the local `UtilityFacet` (the pure checks).
 - **A facet function that must stay off the diamond's external surface** (an
   internal pipeline step such as `killDispute` or `runFraudProof`) gets no
   routing entry, and an exclusion with a reason in
