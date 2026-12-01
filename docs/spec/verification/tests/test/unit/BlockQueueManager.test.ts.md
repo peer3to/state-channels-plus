@@ -108,5 +108,9 @@ the still-absent spectator is blacklisted.
 - `a calldata recovery read of the block's validation that fails puts the dequeued block back under its queue timeout, and the block is applied when the read answers`: REQ-MIRROR-7-W4ADP7.T1.P17
 - `an author check whose chain read of the participants fails throws a chain read failure, and answers when the read does`: REQ-MIRROR-7-W4ADP7.T1.P41
 - `an author check whose chain read of the participants reverts is an answer: the revert propagates`: REQ-MIRROR-7-W4ADP7.T1.P42
+- `the participant strategy's wrong-genesis read of the chain's snapshot that gets no answer fails with the chain read failure`: REQ-MIRROR-7-W4ADP7.T1.P47
+- `the participant strategy's wrong-genesis read of the chain's snapshot that reverts is an answer: the revert propagates`: REQ-MIRROR-7-W4ADP7.T1.P48
+- `the spectating strategy's wrong-genesis read of the chain's snapshot that gets no answer fails with the chain read failure`: REQ-MIRROR-7-W4ADP7.T1.P49
+- `the spectating strategy's wrong-genesis read of the chain's snapshot that reverts is an answer: the revert propagates`: REQ-MIRROR-7-W4ADP7.T1.P50
 - `an inbound message block check of the block's validation whose chain read fails puts the dequeued block back under its queue timeout, and the block is judged when the read answers`: REQ-MIRROR-7-W4ADP7.T1.P40
 - `a timestamp check of the block's validation that reverts is an answer: the dequeued block stays out of the queue and the executor throws`: REQ-MIRROR-7-W4ADP7.T1.P8

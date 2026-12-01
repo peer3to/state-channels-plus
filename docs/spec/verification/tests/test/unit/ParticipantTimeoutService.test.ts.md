@@ -58,5 +58,7 @@ for the old fork.
 - `a failed chain read of the dispute window's creation time re-arms the check and the timeout still commits`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P42, REQ-MIRROR-6-0WSB4V.T2.P6
 - `a failed chain read of the block's calldata commitment re-arms the check and the timeout still commits`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P43, REQ-MIRROR-6-0WSB4V.T2.P7
 - `a revert of the chain read of the dispute window's creation time is an answer: the check fails, arms no recheck and uploads nothing`: REQ-MIRROR-7-W4ADP7.T1.P39
+- `a failed calldata recovery read of the timeout check re-arms the check and the timeout still commits`: REQ-MIRROR-7-W4ADP7.T1.P43
+- `a revert of the calldata recovery read of the timeout check is an answer: the check fails, arms no recheck and uploads nothing`: REQ-MIRROR-7-W4ADP7.T1.P44
 - `a commitment the chain shows before its calldata-posted event is applied → the check recovers the calldata and re-arms, and the block is stored once the event arrives`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P44, REQ-MIRROR-6-0WSB4V.T1.P4
 - `a commitment the chain shows whose calldata log no search finds → no timeout and no re-arm`: UNIT-TEST-PARTICIPANT-TIMEOUT-SERVICE-1-Q0PAF5.P45, REQ-MIRROR-6-0WSB4V.T1.P5
