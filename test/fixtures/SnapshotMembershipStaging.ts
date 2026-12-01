@@ -179,33 +179,7 @@ export const handleSnapshotEventWithFailingRead = async (
                             : Number.MAX_SAFE_INTEGER,
                         { pinnedOnly: true }
                     );
-                // record-only: each line still reaches the logger. The first
-                // wait is a warning, the later ones are debug lines.
-                const logger = Reflect.get(handler, "logger");
-                const warn = logger.warn.bind(logger);
-                const debug = logger.debug.bind(logger);
-                const waits: number[] = [];
-                const warnedWaits: number[] = [];
-                const delayOf = (meta: unknown) =>
-                    typeof meta === "object" &&
-                    meta !== null &&
-                    "delayMs" in meta &&
-                    typeof meta.delayMs === "number"
-                        ? meta.delayMs
-                        : undefined;
-                logger.warn = (...warnArgs: Parameters<typeof warn>) => {
-                    const delayMs = delayOf(warnArgs[1]);
-                    if (delayMs !== undefined) {
-                        waits.push(delayMs);
-                        warnedWaits.push(delayMs);
-                    }
-                    return warn(...warnArgs);
-                };
-                logger.debug = (...debugArgs: Parameters<typeof debug>) => {
-                    const delayMs = delayOf(debugArgs[1]);
-                    if (delayMs !== undefined) waits.push(delayMs);
-                    return debug(...debugArgs);
-                };
+                stub.stubRecordChainReadWaits();
                 try {
                     let isSettled = false;
                     const handling = handler
@@ -221,17 +195,23 @@ export const handleSnapshotEventWithFailingRead = async (
                             isSettled = true;
                         });
                     if (args.fault.kind === "disposedWhileWaiting") {
-                        while (waits.length === 0 && !isSettled)
+                        while (
+                            stub.getChainReadWaits().length === 0 &&
+                            !isSettled
+                        )
                             await new Promise((resolve) =>
                                 setTimeout(resolve, 20)
                             );
                         handler.dispose();
                     }
                     const ended = await handling;
+                    const waits = stub.getChainReadWaits();
                     return {
                         ...ended,
-                        waits,
-                        warnedWaits,
+                        waits: waits.map((wait) => wait.delayMs),
+                        warnedWaits: waits
+                            .filter((wait) => wait.isWarning)
+                            .map((wait) => wait.delayMs),
                         failedReads:
                             args.fault.kind === "reverts"
                                 ? chainReads.observation("getStateSnapshot")
@@ -239,8 +219,7 @@ export const handleSnapshotEventWithFailingRead = async (
                                 : stub.getChainReadObservation().failed
                     };
                 } finally {
-                    logger.warn = warn;
-                    logger.debug = debug;
+                    stub.restoreChainReadWaitRecording();
                     chainReads.restore("getStateSnapshot");
                     stub.restoreChainReadFailures();
                 }

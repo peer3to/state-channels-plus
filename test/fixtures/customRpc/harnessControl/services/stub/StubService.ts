@@ -771,6 +771,12 @@ export class StubService extends ANetworkRpcService<
     // delays the join service armed its pending-set read rechecks with
     private pendingReadRechecks: number[] = [];
     private restorePendingReadRechecks?: () => void;
+    // each wait the event handler logged before reading the chain again: its delay and whether it was the warning
+    private chainReadWaits: { delayMs: number; isWarning: boolean }[] = [];
+    private restoreChainReadWaits?: () => void;
+    // disputed forks the block queue manager cleared since they were recorded
+    private clearedForks: ForkId[] = [];
+    private restoreClearedForks?: () => void;
     private restoreBlockchainTimeReads?: () => void;
     // fork ids (as strings) of the dispute requests the dispute manager received since they were recorded
     private disputeRequests: string[] = [];
@@ -3069,6 +3075,72 @@ export class StubService extends ANetworkRpcService<
     public restorePendingReadRecheckRecording(): void {
         this.restorePendingReadRechecks?.();
         this.restorePendingReadRechecks = undefined;
+    }
+
+    // records the delay of each wait the event handler logs before it reads
+    // the chain again, and whether it was the warning, until restore; each
+    // line still reaches the logger
+    public stubRecordChainReadWaits(): void {
+        const logger: Logger = Reflect.get(this.sm.eventHandler, "logger");
+        const warn = logger.warn.bind(logger);
+        const debug = logger.debug.bind(logger);
+        const delayOf = (meta: unknown) =>
+            typeof meta === "object" &&
+            meta !== null &&
+            "delayMs" in meta &&
+            typeof meta.delayMs === "number"
+                ? meta.delayMs
+                : undefined;
+        this.chainReadWaits = [];
+        logger.warn = (...warnArgs: Parameters<Logger["warn"]>) => {
+            const delayMs = delayOf(warnArgs[1]);
+            if (delayMs !== undefined)
+                this.chainReadWaits.push({ delayMs, isWarning: true });
+            return warn(...warnArgs);
+        };
+        logger.debug = (...debugArgs: Parameters<Logger["debug"]>) => {
+            const delayMs = delayOf(debugArgs[1]);
+            if (delayMs !== undefined)
+                this.chainReadWaits.push({ delayMs, isWarning: false });
+            return debug(...debugArgs);
+        };
+        this.restoreChainReadWaits = () => {
+            logger.warn = warn;
+            logger.debug = debug;
+        };
+    }
+
+    public getChainReadWaits(): { delayMs: number; isWarning: boolean }[] {
+        return this.chainReadWaits.map((wait) => ({ ...wait }));
+    }
+
+    public restoreChainReadWaitRecording(): void {
+        this.restoreChainReadWaits?.();
+        this.restoreChainReadWaits = undefined;
+    }
+
+    // records each disputed fork the block queue manager clears, until
+    // restore; each is still cleared
+    public stubRecordClearedForks(): void {
+        const queue = this.sm.blockQueueManager;
+        const clearFork = queue.clearFork;
+        this.clearedForks = [];
+        queue.clearFork = (forkId) => {
+            this.clearedForks.push(forkId);
+            return Reflect.apply(clearFork, queue, [forkId]);
+        };
+        this.restoreClearedForks = () => {
+            queue.clearFork = clearFork;
+        };
+    }
+
+    public getClearedForks(): ForkId[] {
+        return [...this.clearedForks];
+    }
+
+    public restoreClearedForkRecording(): void {
+        this.restoreClearedForks?.();
+        this.restoreClearedForks = undefined;
     }
 
     /**

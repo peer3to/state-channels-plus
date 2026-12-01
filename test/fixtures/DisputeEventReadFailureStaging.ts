@@ -34,45 +34,8 @@ export const handleDisputeEventWithFailingWindowRead = async (
             );
             const { stub } = sm.p2pManager.localRpc;
             stub.stubFailChainReads("isKillPeriodExpired", args.failures);
-            // record-only: each line still reaches the logger. The first
-            // wait is a warning, the later ones are debug lines.
-            const handlerLogger = Reflect.get(handler, "logger");
-            const queueLogger = Reflect.get(sm.blockQueueManager, "logger");
-            const warn = handlerLogger.warn.bind(handlerLogger);
-            const debug = handlerLogger.debug.bind(handlerLogger);
-            const verbose = queueLogger.verbose.bind(queueLogger);
-            const waits: number[] = [];
-            const warnedWaits: number[] = [];
-            let clearedForks = 0;
-            const delayOf = (meta: unknown) =>
-                typeof meta === "object" &&
-                meta !== null &&
-                "delayMs" in meta &&
-                typeof meta.delayMs === "number"
-                    ? meta.delayMs
-                    : undefined;
-            handlerLogger.warn = (...warnArgs: Parameters<typeof warn>) => {
-                const delayMs = delayOf(warnArgs[1]);
-                if (delayMs !== undefined) {
-                    waits.push(delayMs);
-                    warnedWaits.push(delayMs);
-                }
-                return warn(...warnArgs);
-            };
-            handlerLogger.debug = (...debugArgs: Parameters<typeof debug>) => {
-                const delayMs = delayOf(debugArgs[1]);
-                if (delayMs !== undefined) waits.push(delayMs);
-                return debug(...debugArgs);
-            };
-            queueLogger.verbose = (
-                ...verboseArgs: Parameters<typeof verbose>
-            ) => {
-                if (
-                    verboseArgs[0] === "Cleared queued blocks for disputed fork"
-                )
-                    clearedForks += 1;
-                return verbose(...verboseArgs);
-            };
+            stub.stubRecordChainReadWaits();
+            stub.stubRecordClearedForks();
             try {
                 const ended = await handler
                     .onDisputeCommitted(
@@ -87,17 +50,19 @@ export const handleDisputeEventWithFailingWindowRead = async (
                         () => "returned" as const,
                         () => "threw" as const
                     );
+                const waits = stub.getChainReadWaits();
                 return {
                     ended,
-                    waits,
-                    warnedWaits,
-                    clearedForks,
+                    waits: waits.map((wait) => wait.delayMs),
+                    warnedWaits: waits
+                        .filter((wait) => wait.isWarning)
+                        .map((wait) => wait.delayMs),
+                    clearedForks: stub.getClearedForks().length,
                     read: stub.getChainReadObservation()
                 };
             } finally {
-                handlerLogger.warn = warn;
-                handlerLogger.debug = debug;
-                queueLogger.verbose = verbose;
+                stub.restoreChainReadWaitRecording();
+                stub.restoreClearedForkRecording();
                 stub.restoreChainReadFailures();
             }
         },

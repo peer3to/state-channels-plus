@@ -4119,6 +4119,34 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return true;
     }
 
+    public stubRecordChainReadWaits(): boolean {
+        this.service.stubRecordChainReadWaits();
+        return true;
+    }
+
+    public getChainReadWaits(): { delayMs: number; isWarning: boolean }[] {
+        return this.service.getChainReadWaits();
+    }
+
+    public restoreChainReadWaitRecording(): boolean {
+        this.service.restoreChainReadWaitRecording();
+        return true;
+    }
+
+    public stubRecordClearedForks(): boolean {
+        this.service.stubRecordClearedForks();
+        return true;
+    }
+
+    public getClearedForks(): ForkId[] {
+        return this.service.getClearedForks();
+    }
+
+    public restoreClearedForkRecording(): boolean {
+        this.service.restoreClearedForkRecording();
+        return true;
+    }
+
     public stubRecordDisputeRequests(): boolean {
         this.service.stubRecordDisputeRequests();
         return true;
