@@ -16,8 +16,6 @@ import "./utils/GeneralUtils.sol";
  * It has no routes, no fallback and no chain getters; the SDK binds it with its own ABI.
  */
 contract LocalDisputeExecutor is StateChannelCommon {
-    uint256 private constant DEFAULT_DISPUTE_EXECUTION_GAS_LIMIT = 3_000_000;
-
     constructor(
         address _stateMachineImplementation,
         address _disputeVerificationFacet,
@@ -29,7 +27,7 @@ contract LocalDisputeExecutor is StateChannelCommon {
         disputeVerificationFacetAddress = _disputeVerificationFacet;
         stateProofFacetAddress = _stateProofFacet;
         utilityFacetAddress = _utilityFacet;
-        gasLimit = _disputeExecutionGasLimit == 0 ? DEFAULT_DISPUTE_EXECUTION_GAS_LIMIT : _disputeExecutionGasLimit;
+        gasLimit = _disputeExecutionGasLimitOrDefault(_disputeExecutionGasLimit);
     }
 
     function computeDisputeOutputSnapshotData(
