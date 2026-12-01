@@ -5,7 +5,7 @@ import {
     AContractExecutor,
     ContractExecutor,
     EvmStateMachine,
-    LocalDiamondSigner,
+    LocalContractExecutorSigner,
     P2pSigner
 } from "@/evm";
 import P2pEventHooks from "@/P2pEventHooks";
@@ -54,7 +54,7 @@ export {
     Clock,
     ContractExecutor,
     EvmStateMachine,
-    LocalDiamondSigner,
+    LocalContractExecutorSigner,
     P2pSigner,
     P2PManager,
     P2pEventHooks,

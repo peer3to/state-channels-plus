@@ -5,7 +5,7 @@ import type { Address } from "@/types/types";
 /*
  * The deployment helpers that run no contract size preflight. This module is
  * not re-exported from the package root: only the named local deployments in
- * deploy.ts (deployFacetsLocal, deployLocalDiamond) reach it there.
+ * deploy.ts (deployFacetsLocal, deployLocalDisputeExecutor) reach it there.
  */
 
 /** Deploys `artifact` on a local network, with no contract size preflight. */
