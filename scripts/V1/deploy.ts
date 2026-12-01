@@ -155,6 +155,12 @@ async function deployArtifactLocal(
     return address as Address;
 }
 
+/**
+ * Deploys the routed facets.
+ * A plain `signer` gets a nonce counter for this call only: a caller that
+ * also sends from the account around the call passes one `NonceManager` and
+ * sends through it too.
+ */
 export async function deployFacets(
     signer: Signer,
     libs: Record<string, string> = {}
@@ -219,6 +225,12 @@ export type DeployFullStackParams = {
     facetAddresses?: string[];
 };
 
+/**
+ * Deploys the manager proxy, and the facets unless given.
+ * A plain `signer` gets a nonce counter for this call only: a caller that
+ * also sends from the account around the call passes one `NonceManager` and
+ * sends through it too.
+ */
 export async function deploy(
     stateMachineAddress: string,
     consumerFacetAddress: string,
@@ -261,6 +273,12 @@ export async function deploy(
     };
 }
 
+/**
+ * Deploys the state machine, the consumer facet and the manager.
+ * A plain `signer` gets a nonce counter for this call only: a caller that
+ * also sends from the account around the call passes one `NonceManager` and
+ * sends through it too.
+ */
 export async function deployFullStack(
     signer: Signer,
     params: DeployFullStackParams

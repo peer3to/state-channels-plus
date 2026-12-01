@@ -16,6 +16,7 @@ const logging = require("../shared/logging");
 const { reduceAttemptOutput } = require("../shared/taskCoordinator");
 const { normalizeTaskRunner } = require("../shared/taskRunners");
 const {
+    feeQuoteNodeOptions,
     provisionSlots,
     teardownInfra
 } = require("../../../test/utils/nodeInfra");
@@ -172,12 +173,14 @@ function rejectPending(error) {
 
 async function start(config) {
     configuration = config;
-    // the run's test chain decides what the slot nodes run; on the parachain
-    // every test process and its SDK threads preload the fee quote, from the
-    // runner's repository: a consumer project has no copy of its own
+    // the run's test chain decides what the slot nodes run and what its test
+    // processes preload
     if (config.baseEnv.PARACHAIN) {
         process.env.PARACHAIN = config.baseEnv.PARACHAIN;
-        config.baseEnv.NODE_OPTIONS += ` -r ${path.join(config.runnerRoot, "test/utils/peer3FeeData.js")}`;
+        config.baseEnv.NODE_OPTIONS = feeQuoteNodeOptions(
+            config.baseEnv.NODE_OPTIONS,
+            config.runnerRoot
+        );
     }
     const provisioned = await provisionSlots(
         config.slotCount,

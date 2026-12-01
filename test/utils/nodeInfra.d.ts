@@ -83,6 +83,10 @@ export function jsonRpc(
 export function resetSlotCacheDir(dir: string): void;
 
 // Runner-only slot orchestration.
+export function feeQuoteNodeOptions(
+    nodeOptions: string | undefined,
+    runnerRoot: string | undefined
+): string;
 export function teardownInfra(infra: Infra): void;
 export function provisionSlots(
     slotCount: number,
