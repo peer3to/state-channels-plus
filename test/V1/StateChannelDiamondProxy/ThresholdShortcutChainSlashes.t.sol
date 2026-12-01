@@ -134,7 +134,7 @@ contract ThresholdShortcutChainSlashesTest is Test {
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(DISPUTER_KEY, digest);
         confirmation.signedDispute.signature = abi.encodePacked(r, s, v);
         vm.prank(disputer);
-        target.uploadDispute(confirmation);
+        target.uploadDispute(confirmation, new StateSnapshot[](0));
     }
 
     function _assertFinalizedAtUpload() internal view {

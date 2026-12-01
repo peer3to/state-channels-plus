@@ -6,10 +6,24 @@ import "./utils/DisputeUtils.sol";
 import "./UtilityFacet.sol";
 
 contract DisputeManagerFacet is StateChannelCommon {
-    function uploadDispute(DisputeConfirmation memory disputeConfirmation) public {
+    /// A dispute that omits its auditing data still posts `milestoneSnapshots`, the snapshot each milestone's first block
+    /// commits to, in milestone order. They are outside the signed dispute and only emitted.
+    function uploadDispute(DisputeConfirmation memory disputeConfirmation, StateSnapshot[] memory milestoneSnapshots)
+        public
+    {
         Dispute memory dispute = abi.decode(disputeConfirmation.signedDispute.encodedDispute, (Dispute));
         require(!dispute.postedAuditingData, ErrorDisputePostedAuditingDataMismatch(false, dispute.postedAuditingData));
-        _uploadDispute(disputeConfirmation);
+        _requireMilestoneSnapshots(dispute, milestoneSnapshots);
+        (bool isFinal, uint256 creationTimestamp) = _uploadDispute(disputeConfirmation);
+
+        emit DisputeCommitted(
+            dispute.input.channelId,
+            disputeConfirmation,
+            block.timestamp,
+            isFinal,
+            creationTimestamp,
+            milestoneSnapshots
+        );
     }
 
     function uploadDisputeWithCalldata(
@@ -36,6 +50,34 @@ contract DisputeManagerFacet is StateChannelCommon {
     }
 
     // ********************** Internal/private functions
+
+    /// One snapshot per milestone, each the one its milestone's first block commits to. A first block at or below the
+    /// same-fork anchor, or one that does not decode, binds none: the walk reads no snapshot for it.
+    function _requireMilestoneSnapshots(Dispute memory dispute, StateSnapshot[] memory milestoneSnapshots)
+        internal
+        view
+    {
+        MilestoneProof[] memory milestones = dispute.input.stateProof.milestones;
+        require(
+            milestones.length == milestoneSnapshots.length,
+            ErrorMilestoneSnapshotsMismatch(milestones.length, milestoneSnapshots.length, milestones.length)
+        );
+        if (milestones.length == 0) return;
+        (bool canUseOnChainSnapshot, StateSnapshot memory anchor) =
+            _getAnchorSnapshot(dispute.input.channelId, dispute.input.forkId);
+        for (uint256 i = 0; i < milestones.length; i++) {
+            BlockConfirmation[] memory blockConfirmations = milestones[i].blockConfirmations;
+            if (blockConfirmations.length == 0) continue;
+            (bool decoded, Block memory firstBlock) =
+                UtilityFacet(utilityFacetAddress).tryDecodeBlock(blockConfirmations[0].signedBlock.encodedBlock);
+            if (!decoded) continue;
+            if (canUseOnChainSnapshot && firstBlock.transaction.header.transactionCnt <= anchor.blockHeight) continue;
+            require(
+                keccak256(abi.encode(milestoneSnapshots[i])) == firstBlock.stateSnapshotHash,
+                ErrorMilestoneSnapshotsMismatch(milestones.length, milestoneSnapshots.length, i)
+            );
+        }
+    }
 
     function _uploadDispute(DisputeConfirmation memory disputeConfirmation)
         internal
@@ -136,15 +178,6 @@ contract DisputeManagerFacet is StateChannelCommon {
         disputeWindow.evidence.disputeCommitments.push(commitment);
         disputeWindow.evidence.hasPosted.push(dispute.input.disputer); //disputer has posted the dispute
 
-        if (!dispute.postedAuditingData) {
-            emit DisputeCommitted(
-                dispute.input.channelId,
-                disputeConfirmation,
-                block.timestamp,
-                isThresholdFinal,
-                disputeWindow.evidence.creationTimestamp
-            );
-        }
         return (isThresholdFinal, disputeWindow.evidence.creationTimestamp);
     }
 

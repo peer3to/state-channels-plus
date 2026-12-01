@@ -117,7 +117,7 @@ contract DisputeWindowAdmissionTest is Test {
             _confirmation(required, withCalldata, anchorHash, anchorHeight);
         vm.prank(disputer);
         if (withCalldata) target.uploadDisputeWithCalldata(confirmation, auditing);
-        else target.uploadDispute(confirmation);
+        else target.uploadDispute(confirmation, new StateSnapshot[](0));
     }
 
     function test_uploadDispute_nonCanonicalEncodedDispute_reverts() public {
@@ -126,7 +126,7 @@ contract DisputeWindowAdmissionTest is Test {
             bytes.concat(confirmation.signedDispute.encodedDispute, abi.encode(uint256(0)));
         vm.prank(disputer);
         vm.expectRevert(abi.encodeWithSelector(ErrorNonCanonicalEncoding.selector));
-        target.uploadDispute(confirmation);
+        target.uploadDispute(confirmation, new StateSnapshot[](0));
     }
 
     function test_uploadDisputeWithCalldata_nonCanonicalEncodedDispute_reverts() public {
@@ -145,7 +145,7 @@ contract DisputeWindowAdmissionTest is Test {
             CanonicalMutations.withOffsetGap(confirmation.signedDispute.encodedDispute);
         vm.prank(disputer);
         vm.expectRevert(abi.encodeWithSelector(ErrorNonCanonicalEncoding.selector));
-        target.uploadDispute(confirmation);
+        target.uploadDispute(confirmation, new StateSnapshot[](0));
     }
 
     function testFuzz_encodedDisputeAboveTheUploadCapRefused(bool withCalldata) public {
@@ -158,7 +158,7 @@ contract DisputeWindowAdmissionTest is Test {
         vm.expectRevert(abi.encodeWithSelector(ErrorDisputeUploadTooLarge.selector, encodedBytes, encodedBytes - 1));
         vm.prank(disputer);
         if (withCalldata) target.uploadDisputeWithCalldata(confirmation, auditing);
-        else target.uploadDispute(confirmation);
+        else target.uploadDispute(confirmation, new StateSnapshot[](0));
 
         assertEq(_state(), beforeState, "refusal changes no admission state");
     }
@@ -170,7 +170,7 @@ contract DisputeWindowAdmissionTest is Test {
 
         vm.prank(disputer);
         if (withCalldata) target.uploadDisputeWithCalldata(confirmation, auditing);
-        else target.uploadDispute(confirmation);
+        else target.uploadDispute(confirmation, new StateSnapshot[](0));
 
         (,, uint256 count, uint256 posted,) = target.readAdmissionState(CHANNEL, FORK, disputer);
         assertEq(count, 1, "the dispute at the cap is committed");

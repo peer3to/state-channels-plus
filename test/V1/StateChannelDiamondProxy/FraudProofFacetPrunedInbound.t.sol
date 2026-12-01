@@ -474,6 +474,9 @@ contract FraudProofFacetPrunedInboundTest is DiamondHarness {
         first.transaction.header.participant = vm.addr(authorPk);
         first.transaction.header.forkId = forkId;
         first.transaction.header.transactionCnt = 1;
+        StateSnapshot[] memory milestoneSnapshots = new StateSnapshot[](1);
+        milestoneSnapshots[0].blockHeight = 1;
+        first.stateSnapshotHash = keccak256(abi.encode(milestoneSnapshots[0]));
         bytes memory encodedFirst = abi.encode(first);
         dispute.input.stateProof.milestones = new MilestoneProof[](1);
         dispute.input.stateProof.milestones[0].blockConfirmations = new BlockConfirmation[](2);
@@ -485,7 +488,7 @@ contract FraudProofFacetPrunedInboundTest is DiamondHarness {
         confirmation.signedDispute =
             SignedDispute({encodedDispute: abi.encode(dispute), signature: _sign(disputerPk, abi.encode(dispute))});
         vm.prank(vm.addr(disputerPk));
-        diamond.uploadDispute(confirmation);
+        diamond.uploadDispute(confirmation, milestoneSnapshots);
         assertEq(diamond.getWindowCommitments(CHANNEL, dispute.input.forkId).length, 1, "dispute committed");
     }
 

@@ -1,9 +1,11 @@
 // @spec-test-coverage-ignore: shared Foundry staging for the state-proof walk and the dispute fraud proofs over it, exercised by owning mapped test declarations
 pragma solidity ^0.8.8;
 
+import {Vm} from "../../../lib/forge-std/src/Vm.sol";
 import {DiamondHarness} from "./DiamondHarness.sol";
 import {DisputeWindowSeeding} from "./DisputeWindowSeeding.sol";
 import {InboundSeeding} from "./InboundSeeding.sol";
+import {StateChannelManagerEvents} from "../../../contracts/V1/StateChannelManagerEvents.sol";
 import {StateChannelManagerInterface} from "../../../contracts/V1/StateChannelManagerInterface.sol";
 import {DisputeFraudProofFacet} from "../../../contracts/V1/StateChannelDiamondProxy/DisputeFraudProofFacet.sol";
 import {DisputeManagerFacet} from "../../../contracts/V1/StateChannelDiamondProxy/DisputeManagerFacet.sol";
@@ -539,6 +541,17 @@ abstract contract StateProofStaging is DiamondHarness {
         confirmation.signedDispute.encodedDispute = abi.encode(dispute);
         confirmation.signedDispute.signature =
             _sign(_keyOf(dispute.input.disputer), confirmation.signedDispute.encodedDispute);
+    }
+
+    /// the milestone snapshots of the one `DisputeCommitted` in `logs`
+    function _emittedSnapshots(Vm.Log[] memory logs) internal pure returns (StateSnapshot[] memory snapshots) {
+        uint256 found;
+        for (uint256 i = 0; i < logs.length; i++) {
+            if (logs[i].topics[0] != StateChannelManagerEvents.DisputeCommitted.selector) continue;
+            found++;
+            (,,,, snapshots) = abi.decode(logs[i].data, (DisputeConfirmation, uint256, bool, uint256, StateSnapshot[]));
+        }
+        assertEq(found, 1, "one DisputeCommitted");
     }
 
     /// B submits one dispute fraud proof against `dispute`

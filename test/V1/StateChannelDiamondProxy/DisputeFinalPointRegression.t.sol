@@ -12,6 +12,7 @@ import {
     DisputeConflictsWithFinalState,
     DisputeFinalPointRegression
 } from "../../../contracts/V1/types/DisputeFraudProofTypes.sol";
+import {BlockDoubleSignProof} from "../../../contracts/V1/types/FraudProofTypes.sol";
 import {MESSAGE_TYPE_JOIN} from "../../../contracts/V1/types/MessageTypeHashes.sol";
 import "../../../contracts/V1/types/DataTypes.sol";
 import "../../../contracts/V1/types/DisputeTypes.sol";
@@ -1325,6 +1326,60 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
         console.log("kill transaction gas", transactionGas);
     }
 
+    // ---- the side dispute without auditing data ----
+
+    function test_omittedData_sideFinalPointBelowTheFinalPointIsKilledWithThePostedSnapshot() public {
+        (Dispute memory side, StateSnapshot memory posted) = _uploadedSideAt(120);
+        // X goes on from 100 to its final point 150; Y's 120' is below it, so only X's prefix to 100 is evidence
+        (MilestoneProof[] memory milestones, StateSnapshot[] memory snapshots) = _honestHistory();
+        (StateSnapshot memory later,) = _mathSnapshot(150, _joinedSet(), _balances(60, 100, 90), joinInboundHash, 2);
+        ProofWalkInput memory laterProof = _finalProof(
+            forkId,
+            _three(milestones[0], milestones[1], _hopRun(later, 1, _joinedKeys())),
+            _entries(snapshots[0], snapshots[1], later)
+        );
+        assertEq(_diamond().verifyMilestones(laterProof).finalizedSnapshot.blockHeight, 150, "premise: F = 150");
+        assertFalse(
+            _regresses(side, DisputeFinalPointRegression(laterProof, posted, joinInboundHash)),
+            "premise: G is not above 150"
+        );
+        ProofWalkInput memory finalProof = _finalProof(forkId, milestones, snapshots);
+
+        _applyBy(joiner, side, DisputeFraudProofType.DisputeFinalPointRegression, _regressionProof(finalProof, posted));
+
+        _assertConflictKilledBy(side, joiner, _anchorSet());
+    }
+
+    function test_omittedData_signersThatSignedNoTwoBlocksAtOneHeightAreSlashedWithThePostedSnapshot() public {
+        (Dispute memory side, StateSnapshot memory posted) = _uploadedSideAt(120);
+        BlockConfirmation memory sideBlock = side.input.stateProof.milestones[0].blockConfirmations[0];
+        // X's block at 120 is L's own and no one of A to E signed it
+        Block memory honestBlock = _block(120, keccak256("X's block 119"), _hashAt(120));
+        honestBlock.transaction.header.participant = joiner;
+        bytes memory encodedHonestBlock = abi.encode(honestBlock);
+        SignedBlock memory honestSigned =
+            SignedBlock({encodedBlock: encodedHonestBlock, signature: _sign(JOINER_KEY, encodedHonestBlock)});
+        assertEq(
+            _doubleSigner(honestSigned, sideBlock.signedBlock), address(0), "premise: the author is no double signer"
+        );
+        for (uint256 i = 0; i < sideBlock.signatures.length; i++) {
+            assertEq(
+                _doubleSigner(honestSigned, SignedBlock(sideBlock.signedBlock.encodedBlock, sideBlock.signatures[i])),
+                address(0),
+                "premise: no co-signer is a double signer"
+            );
+        }
+
+        _applyBy(
+            joiner,
+            side,
+            DisputeFraudProofType.DisputeFinalPointRegression,
+            _regressionProof(_honestFinalProof(), posted)
+        );
+
+        _assertConflictKilledBy(side, joiner, _anchorSet());
+    }
+
     // ---- histories ----
 
     /// X's milestones and snapshots: the join hop at 60 consuming L's JOIN, then F = 100 where L won 30 from A
@@ -1404,6 +1459,34 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
     function _sideDispute(StateSnapshot memory latestFinalized) internal returns (Dispute memory dispute) {
         dispute = _uncommittedSideDispute(alice, latestFinalized);
         _commit(dispute);
+    }
+
+    /// A's uploaded side-chain dispute without auditing data, one hop from the anchor to `height` signed by A to E, and
+    /// the snapshot of it the chain emitted
+    function _uploadedSideAt(uint256 height) internal returns (Dispute memory side, StateSnapshot memory posted) {
+        (StateSnapshot memory sideFinal,) =
+            _mathSnapshot(height, _anchorSet(), _balances(100, 100, 0), openingInboundHash, 1);
+        side = _disputeBy(alice, _one(_hopRun(sideFinal, 1, _anchorKeys())));
+        side.input.latestInboundMessageBlockHash = joinInboundHash;
+        side.input.lastInboundMessageBlockHeight = 2;
+        DisputeConfirmation memory confirmation = _uploadConfirmation(side);
+        vm.recordLogs();
+        vm.prank(alice);
+        harness.uploadDispute(confirmation, _entries(sideFinal));
+        posted = _emittedSnapshots(vm.getRecordedLogs())[0];
+        assertTrue(harness.isCommitted(side), "premise: the side dispute is committed");
+    }
+
+    /// the participant that signed both blocks at one height, as the chain judges it; zero when no one did
+    function _doubleSigner(SignedBlock memory first, SignedBlock memory second) internal returns (address) {
+        return harness.judgeFraudProof(
+            CHANNEL,
+            FraudProof({
+                proofType: FraudProofType.BlockDoubleSign,
+                participant: address(0),
+                encodedProof: abi.encode(BlockDoubleSignProof({block1: first, block2: second}))
+            })
+        );
     }
 
     /// `disputer`'s side-chain dispute, not committed: one hop from the anchor to `latestFinalized`, signed by A to E

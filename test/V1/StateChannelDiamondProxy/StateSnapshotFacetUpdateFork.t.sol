@@ -110,7 +110,7 @@ contract StateSnapshotFacetUpdateForkTest is DiamondHarness {
         confirmation.signatures = new bytes[](0);
 
         vm.prank(participants[0]);
-        diamond.uploadDispute(confirmation);
+        diamond.uploadDispute(confirmation, new StateSnapshot[](0));
 
         genesisTimestamp = block.timestamp + diamond.getEvidenceTime();
         vm.warp(genesisTimestamp);

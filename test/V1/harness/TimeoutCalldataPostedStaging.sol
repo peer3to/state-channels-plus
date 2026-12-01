@@ -108,7 +108,13 @@ abstract contract TimeoutCalldataPostedStaging is DiamondHarness {
         postedBlock.stateSnapshotHash = keccak256(abi.encode(replayedSnapshot));
 
         dispute = _uploadTimeoutDispute(
-            diamond, channelId, base.latestStateSnapshot.forkId, stateProof, vm.addr(timedOutPk), disputerPk
+            diamond,
+            channelId,
+            base.latestStateSnapshot.forkId,
+            stateProof,
+            base.latestStateSnapshot,
+            vm.addr(timedOutPk),
+            disputerPk
         );
 
         bytes memory encodedBlock = abi.encode(postedBlock);
@@ -154,6 +160,7 @@ abstract contract TimeoutCalldataPostedStaging is DiamondHarness {
         bytes32 channelId,
         bytes32 forkId,
         StateProof memory stateProof,
+        StateSnapshot memory latestStateSnapshot,
         address timedOut,
         uint256 disputerPk
     ) internal returns (Dispute memory dispute) {
@@ -168,11 +175,14 @@ abstract contract TimeoutCalldataPostedStaging is DiamondHarness {
         dispute.input.timeout.blockHeight = _heightAfter(stateProof);
         dispute.input.timeout.minTimeStamp = block.timestamp;
 
+        // the proof is empty or one single-block milestone, which commits its latest state
+        StateSnapshot[] memory milestoneSnapshots = new StateSnapshot[](stateProof.milestones.length);
+        if (milestoneSnapshots.length != 0) milestoneSnapshots[0] = latestStateSnapshot;
         DisputeConfirmation memory confirmation;
         confirmation.signedDispute.encodedDispute = abi.encode(dispute);
         confirmation.signedDispute.signature = _sign(disputerPk, confirmation.signedDispute.encodedDispute);
         vm.prank(dispute.input.disputer);
-        diamond.uploadDispute(confirmation);
+        diamond.uploadDispute(confirmation, milestoneSnapshots);
     }
 
     /// The height after `stateProof`'s latest block (the last block of its last milestone); 0 for the empty proof.

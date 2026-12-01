@@ -167,7 +167,9 @@ abstract contract StateChannelManagerInterface is StateChannelManagerEvents {
 
     // ********** routed to DisputeManagerFacet **********
 
-    function uploadDispute(DisputeConfirmation memory disputeConfirmation) public virtual;
+    function uploadDispute(DisputeConfirmation memory disputeConfirmation, StateSnapshot[] memory milestoneSnapshots)
+        public
+        virtual;
 
     function uploadDisputeWithCalldata(
         DisputeConfirmation memory disputeConfirmation,
