@@ -2,11 +2,15 @@ import {
     createDiamondStateMachine,
     deployMathMachine
 } from "../fixtures/LocalEvmCallGas.fixture";
+import { LOCAL_UTILITY_CHECKS } from "@/ADiamondStateMachine";
 import { ContractExecutor } from "@/evm";
 import { Codec, Type } from "@/utils";
 import { EVM } from "@ethereumjs/evm";
 import * as factory from "@test/factory";
-import { LocalDisputeExecutor__factory } from "@typechain-types";
+import {
+    LocalDisputeExecutor__factory,
+    UtilityFacet__factory
+} from "@typechain-types";
 import { expect } from "chai";
 import { ethers } from "ethers";
 
@@ -31,7 +35,7 @@ async function createLocalContracts() {
     );
     return {
         localDisputeExecutor: stateMachine.localDisputeExecutor,
-        localUtilityFacet: stateMachine.localUtilityFacet
+        localUtilityChecks: stateMachine.localUtilityChecks
     };
 }
 
@@ -63,14 +67,25 @@ describe("local dispute executor binding", function () {
     });
 
     describe("local UtilityFacet pure checks", function () {
+        it("every check the binding offers is a pure function of the UtilityFacet ABI", function () {
+            const utilityInterface = UtilityFacet__factory.createInterface();
+
+            expect(
+                LOCAL_UTILITY_CHECKS.map((name) => [
+                    name,
+                    utilityInterface.getFunction(name)?.stateMutability
+                ])
+            ).to.deep.equal(LOCAL_UTILITY_CHECKS.map((name) => [name, "pure"]));
+        });
+
         it("hasDisputeReason: a self-removal dispute has a reason", async function () {
-            const { localUtilityFacet } = await createLocalContracts();
+            const { localUtilityChecks } = await createLocalContracts();
             const { input } = factory.dispute({
                 input: { selfRemoval: true }
             });
 
             expect(
-                await localUtilityFacet.hasDisputeReason(
+                await localUtilityChecks.hasDisputeReason(
                     input,
                     factory.stateSnapshot().toStruct()
                 )
@@ -78,11 +93,11 @@ describe("local dispute executor binding", function () {
         });
 
         it("hasDisputeReason: a dispute with no timeout, slash, self-removal, forced inbound or window requirement has none", async function () {
-            const { localUtilityFacet } = await createLocalContracts();
+            const { localUtilityChecks } = await createLocalContracts();
             const { input } = factory.dispute();
 
             expect(
-                await localUtilityFacet.hasDisputeReason(
+                await localUtilityChecks.hasDisputeReason(
                     input,
                     factory.stateSnapshot().toStruct()
                 )
@@ -90,7 +105,7 @@ describe("local dispute executor binding", function () {
         });
 
         it("isDisputeInboundAnchorBehindLatestState: an inbound height below the snapshot's is behind", async function () {
-            const { localUtilityFacet } = await createLocalContracts();
+            const { localUtilityChecks } = await createLocalContracts();
             const snapshot = factory.stateSnapshot({
                 snapshotData: { latestInboundMessageBlockHeight: 5n }
             });
@@ -103,7 +118,7 @@ describe("local dispute executor binding", function () {
             });
 
             expect(
-                await localUtilityFacet.isDisputeInboundAnchorBehindLatestState(
+                await localUtilityChecks.isDisputeInboundAnchorBehindLatestState(
                     { input, ...rest },
                     snapshot.toStruct()
                 )
@@ -111,7 +126,7 @@ describe("local dispute executor binding", function () {
         });
 
         it("isDisputeInboundAnchorBehindLatestState: the snapshot's own inbound height and hash are not behind", async function () {
-            const { localUtilityFacet } = await createLocalContracts();
+            const { localUtilityChecks } = await createLocalContracts();
             const snapshot = factory.stateSnapshot({
                 snapshotData: { latestInboundMessageBlockHeight: 5n }
             });
@@ -127,7 +142,7 @@ describe("local dispute executor binding", function () {
             });
 
             expect(
-                await localUtilityFacet.isDisputeInboundAnchorBehindLatestState(
+                await localUtilityChecks.isDisputeInboundAnchorBehindLatestState(
                     { input, ...rest },
                     snapshot.toStruct()
                 )
@@ -135,7 +150,7 @@ describe("local dispute executor binding", function () {
         });
 
         it("isBlockAuthorParticipant: the author of a block is a participant of the previous snapshot", async function () {
-            const { localUtilityFacet } = await createLocalContracts();
+            const { localUtilityChecks } = await createLocalContracts();
             const previous = factory.stateSnapshot();
             const block = factory.block({
                 header: {
@@ -145,7 +160,7 @@ describe("local dispute executor binding", function () {
             });
 
             expect(
-                await localUtilityFacet.isBlockAuthorParticipant(
+                await localUtilityChecks.isBlockAuthorParticipant(
                     block.blockStruct,
                     previous.toStruct(),
                     factory.stateSnapshot().toStruct()
@@ -154,13 +169,13 @@ describe("local dispute executor binding", function () {
         });
 
         it("isBlockAuthorParticipant: an author in neither snapshot is not a participant", async function () {
-            const { localUtilityFacet } = await createLocalContracts();
+            const { localUtilityChecks } = await createLocalContracts();
             const block = factory.block({
                 header: { participant: factory.randomAddress() }
             });
 
             expect(
-                await localUtilityFacet.isBlockAuthorParticipant(
+                await localUtilityChecks.isBlockAuthorParticipant(
                     block.blockStruct,
                     factory.stateSnapshot().toStruct(),
                     factory.stateSnapshot().toStruct()

@@ -9,7 +9,9 @@ import {
     type P2pSetupOptions
 } from "./p2pRuntime/setupP2pRuntime";
 import LocalContractExecutorSigner from "./signer/LocalContractExecutorSigner";
-import ADiamondStateMachine from "@/ADiamondStateMachine";
+import ADiamondStateMachine, {
+    type LocalUtilityChecks
+} from "@/ADiamondStateMachine";
 import type { P2pRuntimeHostRoot } from "@/rpc/internal/roots/P2pRuntimeHostRoot";
 import { BalanceEthersType, MessageEthersType } from "@/types/ethers";
 import { Address, Bytes } from "@/types/types";
@@ -20,7 +22,6 @@ import {
     LocalDisputeExecutor,
     LocalDisputeExecutor__factory,
     StateChannelManagerInterface,
-    UtilityFacet,
     UtilityFacet__factory,
     AStateMachine as AStateMachineContract
 } from "@typechain-types";
@@ -51,9 +52,9 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
         stateMachineAddress: Address,
         contractInterface: ethers.Interface,
         localDisputeExecutor: LocalDisputeExecutor,
-        localUtilityFacet: UtilityFacet
+        localUtilityChecks: LocalUtilityChecks
     ) {
-        super(localDisputeExecutor, localUtilityFacet);
+        super(localDisputeExecutor, localUtilityChecks);
         this.contractExecutor = contractExecutor;
         this.stateMachineAddress = stateMachineAddress;
         this.contractInterface = contractInterface;
@@ -435,7 +436,7 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
                 localSigner
             )
         );
-        const localUtilityFacet = createEthersResultProxy(
+        const localUtilityChecks = createEthersResultProxy(
             UtilityFacet__factory.connect(
                 diamondResult.utilityFacetAddress.toString(),
                 localSigner
@@ -448,7 +449,7 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
                 localStateMachineAddress,
                 contractInterface,
                 localDisputeExecutor,
-                localUtilityFacet
+                localUtilityChecks
             ),
             deploymentResult: diamondResult
         };

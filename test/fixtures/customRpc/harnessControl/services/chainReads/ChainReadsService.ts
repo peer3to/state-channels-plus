@@ -13,7 +13,7 @@ import type {
     UtilityFacet
 } from "@typechain-types";
 import {
-    type BaseContract,
+    BaseContract,
     type BaseContractMethod,
     type ContractRunner,
     ethers
@@ -50,7 +50,8 @@ export const LOCAL_ONLY_READS = [
 export type LocalOnlyRead = (typeof LOCAL_ONLY_READS)[number];
 
 /**
- * Reads the local UtilityFacet must not serve: they go to the chain alone. The
+ * Reads the local UtilityFacet must not serve (its checks binding hides them
+ * by type; the runtime object still holds them): they go to the chain alone. The
  * runtime calls them directly (not through `staticCall`), so observing one
  * counts those calls too.
  */
@@ -193,12 +194,18 @@ export class ChainReadsService extends ANetworkRpcService<
         if (!OBSERVABLE_READS.includes(read))
             throw new Error("Invalid chain read selection");
         if (this.observed.has(read)) return;
-        // the local contract that declares `read`; no local contract offers a
-        // chain read, so its local side stays at zero reads
-        const local: BaseContract | undefined = [
-            this.sm.diamondStateMachine.localDisputeExecutor as BaseContract,
-            this.sm.diamondStateMachine.localUtilityFacet as BaseContract
-        ].find((contract) => contract.interface.hasFunction(read));
+        // the local contract that declares `read`. The narrowed checks binding
+        // is the real UtilityFacet at runtime, so a chain getter that the type
+        // hides is still found there and counted if anything calls it. A chain
+        // read no local contract declares keeps a local side of zero reads.
+        const local = [
+            this.sm.diamondStateMachine.localDisputeExecutor,
+            this.sm.diamondStateMachine.localUtilityChecks
+        ].find(
+            (contract): contract is typeof contract & BaseContract =>
+                contract instanceof BaseContract &&
+                contract.interface.hasFunction(read)
+        );
         const chain: BaseContract = this.sm.stateChannelManagerContract;
         const entry: ObservedRead = {
             observation: { local: emptySide(), chain: emptySide() },

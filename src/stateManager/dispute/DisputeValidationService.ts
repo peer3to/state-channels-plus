@@ -711,7 +711,7 @@ export default class DisputeValidationService {
         // lastInboundMessageBlockHeight below the pinned snapshot's
         // -> objective fraud
         const isInboundAnchorBehind =
-            await this.diamondStateMachine.localUtilityFacet.isDisputeInboundAnchorBehindLatestState.staticCall(
+            await this.diamondStateMachine.localUtilityChecks.isDisputeInboundAnchorBehindLatestState.staticCall(
                 dispute,
                 latestStateSnapshot.toStruct()
             );
@@ -830,7 +830,7 @@ export default class DisputeValidationService {
 
         // [check] dispute input states a reason (same rule as DisputeUtils / InvalidDisputeReason)
         const hasReason =
-            await this.diamondStateMachine.localUtilityFacet.hasDisputeReason(
+            await this.diamondStateMachine.localUtilityChecks.hasDisputeReason(
                 dispute.input,
                 latestStateSnapshot.toStruct()
             );

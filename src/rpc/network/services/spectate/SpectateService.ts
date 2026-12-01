@@ -679,7 +679,7 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
             const finalForkIdMatchesGenesisForkId =
                 currentForkId === syncPayload.latestForkGenesisSnapshot.forkId;
             const isGenesisValid =
-                await diamondStateMachine.localUtilityFacet.isGenesisSnapshotWithoutTimeCheck(
+                await diamondStateMachine.localUtilityChecks.isGenesisSnapshotWithoutTimeCheck(
                     syncPayload.latestForkGenesisSnapshot
                 );
             const stateHashMatch =
@@ -739,7 +739,7 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
             // the skipped prefix's blocks are already below the on-chain outbound tip
             const outboundMessageBlocksUpToLatestGenesis =
                 adoptedWindowCount > 0
-                    ? await diamondStateMachine.localUtilityFacet.pruneOutboundMessageBlocks(
+                    ? await diamondStateMachine.localUtilityChecks.pruneOutboundMessageBlocks(
                           syncPayload.outboundMessageBlocksUpToLatestGenesis,
                           onChainSnapshot.latestOutboundMessageBlockHash
                       )

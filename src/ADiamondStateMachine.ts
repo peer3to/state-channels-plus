@@ -6,6 +6,23 @@ import {
     MessageStruct,
     StateSnapshotStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
+/**
+ * The pure checks the runtime calls on its local UtilityFacet. The binding
+ * offers only these: every other UtilityFacet function reads storage that the
+ * local copy does not hold.
+ */
+export const LOCAL_UTILITY_CHECKS = [
+    "hasDisputeReason",
+    "isDisputeInboundAnchorBehindLatestState",
+    "isBlockAuthorParticipant",
+    "isGenesisSnapshotWithoutTimeCheck",
+    "pruneOutboundMessageBlocks"
+] as const satisfies readonly (keyof UtilityFacet)[];
+export type LocalUtilityChecks = Pick<
+    UtilityFacet,
+    (typeof LOCAL_UTILITY_CHECKS)[number]
+>;
+
 type TransitionResponse = {
     success: boolean;
     outboundMessages: MessageStruct[];
@@ -14,14 +31,14 @@ type TransitionResponse = {
 
 abstract class ADiamondStateMachine {
     localDisputeExecutor: LocalDisputeExecutor;
-    localUtilityFacet: UtilityFacet;
+    localUtilityChecks: LocalUtilityChecks;
 
     constructor(
         localDisputeExecutor: LocalDisputeExecutor,
-        localUtilityFacet: UtilityFacet
+        localUtilityChecks: LocalUtilityChecks
     ) {
         this.localDisputeExecutor = localDisputeExecutor;
-        this.localUtilityFacet = localUtilityFacet;
+        this.localUtilityChecks = localUtilityChecks;
     }
 
     public abstract stateTransition(tx: any): Promise<TransitionResponse>;
@@ -78,7 +95,7 @@ abstract class ADiamondStateMachine {
     ): Promise<boolean> {
         return (
             String(chainSnapshot.forkId) === forkId &&
-            !(await this.localUtilityFacet.isGenesisSnapshotWithoutTimeCheck(
+            !(await this.localUtilityChecks.isGenesisSnapshotWithoutTimeCheck(
                 chainSnapshot
             ))
         );

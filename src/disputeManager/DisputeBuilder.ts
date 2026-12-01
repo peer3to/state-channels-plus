@@ -477,7 +477,7 @@ export default class DisputeBuilder {
             lastInboundMessageBlockHeight: inboundHead.height
         };
         disputeInput.requireExistingDisputeWindow =
-            !(await this.diamondStateMachine.localUtilityFacet.hasDisputeReason(
+            !(await this.diamondStateMachine.localUtilityChecks.hasDisputeReason(
                 disputeInput,
                 auditingData.latestStateSnapshot
             ));

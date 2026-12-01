@@ -467,7 +467,7 @@ describe("Unit: DisputeManager", function () {
                     // real oracle: the honest peer's own dispute must not be
                     // provably slashable by the proof the auditors run
                     const slashable =
-                        await sm.diamondStateMachine.localUtilityFacet.isDisputeInboundAnchorBehindLatestState.staticCall(
+                        await sm.diamondStateMachine.localUtilityChecks.isDisputeInboundAnchorBehindLatestState.staticCall(
                             dispute,
                             auditingData.latestStateSnapshot
                         );
