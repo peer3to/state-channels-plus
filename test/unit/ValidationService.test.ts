@@ -1555,7 +1555,8 @@ describe("Unit: ValidationService", function () {
                     p2pTime: 3,
                     agreementTime: 2,
                     chainFallbackTime: 2,
-                    evidenceTime: 3
+                    // MIN_TEST_TIME_CONFIG's: every honest dispute lands in it
+                    evidenceTime: 10
                 }
             });
             const forkId = h.activeForkId!;
@@ -1776,7 +1777,8 @@ describe("Unit: ValidationService", function () {
                     p2pTime: 3,
                     agreementTime: 2,
                     chainFallbackTime: 2,
-                    evidenceTime: 3
+                    // MIN_TEST_TIME_CONFIG's: every honest dispute lands in it
+                    evidenceTime: 10
                 }
             });
             const forkId = h.activeForkId!;
