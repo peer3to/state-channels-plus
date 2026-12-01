@@ -282,7 +282,7 @@ export default class ChannelJoinService {
             Type.JoinChannel
         );
         const join = sm.storage.forceJoin.startJoin(
-            sm.storage.blocks.getLatestBlockHeight(sm.forkId),
+            sm.stateProofModule.nextHeight(sm.forkId) - 1,
             Number(deadlineTimestamp)
         );
         sm.setStatus(Status.PENDING_PARTICIPANT);
@@ -459,10 +459,9 @@ export default class ChannelJoinService {
     }
 
     /**
-     * Whether the channel's on-chain snapshot moved from `pinnedHash` to
-     * another one, with both stored by this runtime: the pin was a real
-     * earlier snapshot and the new one is known, so the refusal is the
-     * snapshot-update race and a fresh confirmation can be prepared.
+     * Whether the channel's on-chain snapshot moved from `pinnedHash`, the
+     * one at the collection, to another one this runtime knows: the refusal
+     * is the snapshot-update race and a fresh confirmation can be prepared.
      */
     private async hasSnapshotMovedToStoredOne(
         pinnedHash: Hash
@@ -471,11 +470,9 @@ export default class ChannelJoinService {
         const current = StateSnapshot.from(
             await sm.stateChannelManagerContract.getStateSnapshot(sm.channelId)
         );
-        const snapshots = sm.storage.stateSnapshots;
         const hasMoved =
             current.hash !== pinnedHash &&
-            snapshots.getStateSnapshotByHash(pinnedHash) !== undefined &&
-            snapshots.getStateSnapshotByHash(current.hash) !== undefined;
+            sm.stateProofModule.knowsPoint(current);
         if (hasMoved)
             this.logger.info(
                 "The channel snapshot moved to a stored one before the submission landed; a fresh confirmation is submitted again",

@@ -15,6 +15,7 @@ import {
 import {
     chainJoinAmounts,
     countJoinSignatureRequests,
+    expectNoPeerPunished,
     joinFullChannel,
     landPendingJoin,
     moveChainSnapshot,
@@ -622,7 +623,7 @@ describe("E2E: join snapshot guard", function () {
         ).to.not.include(joiner.address);
     });
 
-    it("a join pinned to a snapshot this joiner never stored is not prepared again: no fresh confirmation is collected and the join fails on its race", async function () {
+    it("a join pinned to a snapshot the chain never had: the chain refuses that pin, one fresh confirmation pinned to the chain's snapshot is collected and admitted, and no peer is punished", async function () {
         const h = TestSession.getHarness();
         const { joiner, confirmation, expectedForkId } =
             await h.scenario.syncSpectatorAndPrepareJoin();
@@ -630,23 +631,36 @@ describe("E2E: join snapshot guard", function () {
             h,
             [0, 1, 2]
         );
+        const wrongPin = `0x${"77".repeat(32)}`;
+        const refusal = await rejectionOf(
+            joiner.p2pInstance.stateChannelManagerContract.joinChannel.staticCall(
+                confirmation,
+                wrongPin,
+                expectedForkId
+            )
+        );
+        expectDecodedError(
+            refusal,
+            "RaceConditionJoinChannelSnapshotMismatch",
+            "the chain refuses the wrong pin"
+        );
 
         expect(
             await joiner.p2pInstance.p2pSigner.joinChannel(
                 confirmation,
-                `0x${"77".repeat(32)}`,
+                wrongPin,
                 expectedForkId
             )
-        ).to.equal(false);
+        ).to.equal(true);
 
-        expect(await signatureRequests()).to.equal(0);
-        await waitFor(
-            async () => joiner.eventSpies.onAbort?.called === true,
-            h.event.protocolEventTimeoutMs()
+        // one fresh collection: one request to each remote threshold member
+        expect(await signatureRequests()).to.equal(
+            (await remoteThresholdPeerIndices(h, joiner.index)).length
         );
         expect(
             await h.channelManager.getPendingParticipants(h.channelId)
-        ).to.not.include(joiner.address);
+        ).to.include(joiner.address);
+        await expectNoPeerPunished(h, [0, 1, 2, joiner.index]);
     });
 
     it("a join whose receipt fails without a decoded race while the snapshot moved to a stored one is prepared again once and the joiner is admitted", async function () {

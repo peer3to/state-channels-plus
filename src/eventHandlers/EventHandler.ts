@@ -382,11 +382,8 @@ export class EventHandler {
         // TODO - gate this TS handler by ascending (blockNumber, logIndex); the local-EVM mirror already does
 
         const updatedSnapshot = StateSnapshot.from(stateSnapshot);
-        const knownSnapshot =
-            this.storage.stateSnapshots.getStateSnapshotByHash(
-                updatedSnapshot.hash
-            );
-        if (!knownSnapshot) {
+        const { stateProofModule } = this.stateManager;
+        if (!stateProofModule.knowsPoint(updatedSnapshot)) {
             const status = this.stateManager.status;
             if (status === Status.SYNCED) {
                 // TODO: call stateManager.abort() here; it drops to OPENED and disposes,
@@ -419,11 +416,7 @@ export class EventHandler {
                         currentForkId
                     );
                 }
-                const converged =
-                    this.storage.stateSnapshots.getStateSnapshotByHash(
-                        updatedSnapshot.hash
-                    );
-                if (!converged) {
+                if (!stateProofModule.knowsPoint(updatedSnapshot)) {
                     this.logger.error(
                         "onStateSnapshotUpdated - unknown snapshot while participant/pending, fatal",
                         {
@@ -556,6 +549,11 @@ export class EventHandler {
                         dispute.input.stateProof,
                         forkId
                     );
+                // read with the snapshot: the final point may pass it meanwhile
+                const latestStateMachineState =
+                    this.storage.getStateIncludingEvidence(
+                        latestSnapshot.stateMachineStateHash as Hash
+                    );
                 const inboundMessageBlocks =
                     disputeAuditingData?.inboundMessageBlocks ??
                     (await this.stateManager.eventSyncService.loadSynchronizedInboundRun(
@@ -581,10 +579,6 @@ export class EventHandler {
                     );
                     return;
                 }
-                const latestStateMachineState =
-                    this.storage.getStateIncludingEvidence(
-                        latestSnapshot.stateMachineStateHash as Hash
-                    );
                 if (!latestStateMachineState) {
                     throw new Error(
                         `StateMachineState not available for latest snapshot hash: ${latestSnapshot.stateMachineStateHash}`
@@ -712,10 +706,7 @@ export class EventHandler {
         const latestStateProof = this.storage.disputes.didIDispute(forkId)
             ? undefined
             : this.stateManager.stateProofModule
-                  .buildStateProof(
-                      forkId,
-                      this.storage.blocks.getLatestBlockHeight(forkId)
-                  )
+                  .buildStateProof(forkId)
                   .catch(() => undefined);
         const isValid =
             await this.stateManager.disputeValidationService.validateDispute(

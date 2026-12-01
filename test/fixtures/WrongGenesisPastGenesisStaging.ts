@@ -3,19 +3,27 @@ import type { MathPeerTestHarness } from "./MathPeerTestHarness";
 import { StateSnapshot } from "@/models";
 import type { Address, ForkId } from "@/types/types";
 import * as factory from "@test/factory";
+import { waitForPrunedBlock } from "@test/fixtures/PruningStaging";
 import { expect } from "chai";
 
 type Peer = ReturnType<MathPeerTestHarness["getPeer"]>;
 
 /**
- * Three participants author two final blocks (0, 1) and peer 0 posts the
- * latest snapshot, so the chain holds the genesis fork past its genesis.
- * Returns the fork and the author of the stored block 0.
+ * Three participants author final blocks (two by default: 0, 1) and peer 0
+ * posts the latest snapshot, so the chain holds the genesis fork past its
+ * genesis. With one block, every peer still holds block 0: the final point.
+ * Returns the fork and the author of block 0.
  */
-export async function stageChainPastGenesis(h: MathPeerTestHarness) {
+export async function stageChainPastGenesis(
+    h: MathPeerTestHarness,
+    options: { blocks: number } = { blocks: 2 }
+) {
     await h.lifecycle.start(3, 0);
     const forkId = h.activeForkId!;
-    await h.transition.advanceState({ count: 2, waitForFinalization: true });
+    await h.transition.advanceState({
+        count: options.blocks,
+        waitForFinalization: true
+    });
     expect(
         await h.transition.postSnapshotWait({
             peerIndex: 0,
@@ -65,7 +73,10 @@ export async function storeWrongGenesisProofAndConstruct(
     return h.execOnHost(
         observer,
         async (sm, args) => {
-            const block = sm.storage.blocks.getBlock(args.forkId, 0)!;
+            const block = sm.p2pManager.localRpc.query.executedHistory.getBlock(
+                args.forkId,
+                0
+            )!;
             sm.fraudProofService.createWrongGenesisProof(block);
             const stored =
                 sm.storage.fraudProofs.getFraudProofsForParticipant(
@@ -116,14 +127,7 @@ export async function runSpectatorWrongGenesisPastGenesis(
         (p) => p.address !== blockZero.author && p.index !== spectator.index
     )!;
     // history below the anchor pruned, as a sync above the anchor leaves it
-    await h
-        .control(spectator)
-        .stub.pruneStoredBlocksBelowAnchor(forkId, 1)
-        .request();
-    expect(
-        await h.control(spectator).query.getBlockByHeight(forkId, 0).request(),
-        "spectator stores no block 0"
-    ).to.equal(null);
+    await waitForPrunedBlock(h, spectator.index, forkId, 0);
     const encoded = await encodeUnlinkedBlockZero(h, other, forkId);
     const probe = await h
         .control(spectator)

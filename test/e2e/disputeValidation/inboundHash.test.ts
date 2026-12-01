@@ -179,8 +179,10 @@ describe("E2E: dispute validation / inboundHash", function () {
             participant: h.getPeer(0).address,
             observePeerIndices: [0, 1]
         });
+        // the attacker writes the head: peers hold it, so they see its
+        // second block there
         await h.transition.advanceState({
-            count: 2,
+            count: 3,
             waitForFinalization: true
         });
         await h.assert.sync.peersInSyncWait();

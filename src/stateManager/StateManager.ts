@@ -204,7 +204,9 @@ class StateManager<
             () => this.channelId,
             () => this.forkId,
             this.diamondStateMachine.localDiamondContract,
-            this.stateChannelManagerContract
+            this.stateChannelManagerContract,
+            (base, blocks) =>
+                this.snapshotAssemblyService.unsafeReplay(base, blocks)
         );
         this.agreementManager = new AgreementManager(
             this.storage,

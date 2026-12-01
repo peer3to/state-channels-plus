@@ -12,7 +12,6 @@ import {
     uploadSelfRemovalDispute
 } from "@test/fixtures/ChallengeBoundaryStaging";
 import { readLocalFinalizedHeight } from "@test/fixtures/OlderDisputeStaging";
-import type { HarnessOptions } from "@test/harness/core/types";
 import {
     decodeMathState,
     type MathStateDecoded
@@ -136,20 +135,12 @@ export async function stageOmittedInboundJoinerHistory(
 
     const hopSource = await alice.query.getLatestBlockInfo(forkId).request();
     if (!hopSource) throw new Error("Alice holds no private block");
-    const hopSnapshot = await alice.query
-        .getStateSnapshotStructByHash(hopSource.stateSnapshotHash as Hash)
+    const hopPoint = await alice.query
+        .getExecutedPoint(hopSource.stateSnapshotHash as Hash)
         .request();
-    if (!hopSnapshot) throw new Error("Alice lacks the private snapshot");
-    const snapshot = Codec.decode(
-        hopSnapshot.encodedSnapshot,
-        Type.StateSnapshot
-    );
-    const encodedState = await alice.query
-        .getStateMachineState(
-            snapshot.snapshotData.stateMachineStateHash as Hash
-        )
-        .request();
-    if (!encodedState) throw new Error("Alice lacks the private state");
+    if (!hopPoint) throw new Error("Alice lacks the private snapshot");
+    const snapshot = Codec.decode(hopPoint.encodedSnapshot, Type.StateSnapshot);
+    const { encodedState } = hopPoint;
 
     const hopHeight = Number(snapshot.blockHeight);
     const predecessorBlock = await alice.query
@@ -157,9 +148,7 @@ export async function stageOmittedInboundJoinerHistory(
         .request();
     if (!predecessorBlock) throw new Error("Alice lacks the predecessor");
     const predecessorSnapshot = await alice.query
-        .getStateSnapshotStructByHash(
-            predecessorBlock.stateSnapshotHash as Hash
-        )
+        .getExecutedPoint(predecessorBlock.stateSnapshotHash as Hash)
         .request();
     if (!predecessorSnapshot)
         throw new Error("Alice lacks the predecessor snapshot");
@@ -185,6 +174,31 @@ export async function stageOmittedInboundJoinerHistory(
             snapshot,
             encodedState
         }
+    };
+}
+
+/** What `peerIndex` executed of the private predecessor, pruned or not. */
+export async function readPredecessorExecution(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    history: OmittedInboundJoinerHistory
+): Promise<PredecessorHoldings> {
+    const query = h.control(h.getPeer(peerIndex)).query;
+    const { predecessor } = history;
+    const block = await query
+        .getBlockByHeight(history.forkId, predecessor.height)
+        .request();
+    return {
+        block: block?.hash === predecessor.hash,
+        blockAtHeight: block !== null,
+        snapshot:
+            (await query
+                .getExecutedPoint(predecessor.stateSnapshotHash)
+                .request()) !== null,
+        state:
+            (await query
+                .getExecutedState(predecessor.stateMachineStateHash)
+                .request()) !== null
     };
 }
 
@@ -393,15 +407,13 @@ export type JoinerBypassInbound =
     | "unknown";
 
 export async function stageSeatedJoinerHistory(
-    h: MathPeerTestHarness,
-    options: { configOverrides?: HarnessOptions["configOverrides"] } = {}
+    h: MathPeerTestHarness
 ): Promise<SeatedJoinerHistory> {
     const charlie = await h.scenario.spectatorPromotedViaJoinChannelWait({
         initialPeers: 2,
         // the harness baseline timing: Charlie's kill must land in the kill period
         timeConfig: {},
-        postAnchorBeforeJoin: true,
-        configOverrides: options.configOverrides
+        postAnchorBeforeJoin: true
     });
     const forkId = h.activeForkId!;
     for (const index of [ALICE_INDEX, BOB_INDEX, charlie.index])
@@ -446,7 +458,7 @@ export async function readChainReductionWait(
     return h.query.reducedForkOnChain(sourceForkId);
 }
 
-/** The snapshot `peerIndex` stores under `snapshotHash`. */
+/** The snapshot with `snapshotHash` that `peerIndex` executed. */
 export async function readStoredSnapshot(
     h: MathPeerTestHarness,
     peerIndex: number,
@@ -454,7 +466,7 @@ export async function readStoredSnapshot(
 ): Promise<StateSnapshot> {
     const stored = await h
         .control(h.getPeer(peerIndex))
-        .query.getStateSnapshotStructByHash(snapshotHash)
+        .query.getExecutedPoint(snapshotHash)
         .request();
     if (!stored) throw new Error(`Peer ${peerIndex} lacks ${snapshotHash}`);
     return StateSnapshot.from(
@@ -462,21 +474,21 @@ export async function readStoredSnapshot(
     );
 }
 
-/** The Math state `snapshot` commits, as `peerIndex` stores it. */
+/** The Math state `snapshot` commits, as `peerIndex` executed it. */
 export async function readMathState(
     h: MathPeerTestHarness,
     peerIndex: number,
     snapshot: StateSnapshot
 ): Promise<MathStateDecoded> {
-    const encodedState = await h
+    const executed = await h
         .control(h.getPeer(peerIndex))
-        .query.getStateMachineState(snapshot.stateMachineStateHash)
+        .query.getExecutedState(snapshot.stateMachineStateHash)
         .request();
-    if (!encodedState)
+    if (!executed)
         throw new Error(
             `Peer ${peerIndex} lacks the state of ${snapshot.hash}`
         );
-    return decodeMathState(encodedState);
+    return decodeMathState(executed.encodedState);
 }
 
 /** `peerIndex`'s latest local final point on `forkId`. */
@@ -694,20 +706,18 @@ async function forgeAnchorHop(
     const head = await query.getLatestBlockInfo(history.forkId).request();
     if (!head) throw new Error("Alice holds no block");
     const headBlock = Codec.decode(head.encodedBlock, Type.Block);
-    const headSnapshot = await query
-        .getStateSnapshotStructByHash(head.stateSnapshotHash as Hash)
+    const sourcePoint = await query
+        .getExecutedPoint(
+            inbound === "join"
+                ? (head.stateSnapshotHash as Hash)
+                : history.anchor.hash
+        )
         .request();
-    if (!headSnapshot) throw new Error("Alice lacks her head snapshot");
-    const source =
-        inbound === "join"
-            ? StateSnapshot.from(
-                  Codec.decode(headSnapshot.encodedSnapshot, Type.StateSnapshot)
-              )
-            : history.anchor;
-    const encodedState = await query
-        .getStateMachineState(source.stateMachineStateHash)
-        .request();
-    if (!encodedState) throw new Error("Alice lacks the hop's state");
+    if (!sourcePoint) throw new Error("Alice lacks the hop's state");
+    const { encodedState } = sourcePoint;
+    const source = StateSnapshot.from(
+        Codec.decode(sourcePoint.encodedSnapshot, Type.StateSnapshot)
+    );
 
     const headHeight = Number(headBlock.transaction.header.transactionCnt);
     const height = options.height ?? headHeight + 1;

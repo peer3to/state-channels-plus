@@ -142,9 +142,9 @@ export class ByzantineRpcMethods extends ANetworkRpcMethods<ByzantineService> {
         originalBlockHeight: BlockHeight;
     }> {
         const forkId = (options?.forkId ?? this.service.sm.forkId) as ForkId;
-        const originalBlock = Array.from(
-            this.service.storage.blocks.getIterator(forkId)
-        ).find((block) => block.author === this.service.sm.signerAddress);
+        const originalBlock = this.service.sm.stateProofModule
+            .executedBlocksDown(forkId)
+            .find((block) => block.author === this.service.sm.signerAddress);
         if (!originalBlock) {
             throw new Error(
                 `No block authored by ${this.service.sm.signerAddress} found for fork ${forkId}`

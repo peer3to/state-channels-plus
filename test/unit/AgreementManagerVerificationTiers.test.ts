@@ -10,6 +10,7 @@ import {
     verifyProofView,
     walkAllTiersView
 } from "@test/fixtures/ProofOwnerStaging";
+import { waitForPrunedBlock } from "@test/fixtures/PruningStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { expect } from "chai";
 
@@ -118,7 +119,7 @@ describe("Unit: AgreementManager verification tiers", function () {
         const { anchor } = await stageMirrorMissingTopUp(h, {
             laggingIndex: lagging,
             anchorAfterTopUp: true,
-            dropLaggingBlocksFromTopUp: true
+            keepFinalPointBelowTopUp: true
         });
         // the anchor block alone, built by a peer whose mirror is current
         const view = await buildProofView(h, 0, { height: anchor!.height });
@@ -145,7 +146,7 @@ describe("Unit: AgreementManager verification tiers", function () {
         const { anchor } = await stageMirrorMissingTopUp(h, {
             laggingIndex: lagging,
             anchorBeforeTopUp: true,
-            dropLaggingBlocksFromTopUp: true
+            keepFinalPointBelowTopUp: true
         });
         const view = await buildProofView(h, 0);
         expect(
@@ -191,16 +192,13 @@ describe("Unit: AgreementManager verification tiers", function () {
         expect(verified.walk!.valid).to.equal(false);
     });
 
-    it("U30: storage lacks a participant-change block below the stored final point → the local finalized tier still walks the proof and accepts it, no later tier runs", async function () {
+    it("U30: the block below a participant change, below the stored final point, is pruned → the local finalized tier still walks the proof and accepts it, no later tier runs", async function () {
         const h = TestSession.getHarness();
         const { forkId, joinHeight, observerIndex } =
             await stageJoinHopWithLaterFinalPoint(h, { postAnchor: true });
         const localFinalized = await localFinalizedView(h, observerIndex);
         const view = await buildProofView(h, observerIndex);
-        await h
-            .control(h.getPeer(observerIndex))
-            .stub.pruneStoredBlocksBelowAnchor(forkId, joinHeight + 1)
-            .request();
+        await waitForPrunedBlock(h, observerIndex, forkId, joinHeight - 1);
         const observed = await h.mirror.observe(
             observerIndex,
             "verifyMilestones"
@@ -260,7 +258,7 @@ describe("Unit: AgreementManager verification tiers", function () {
         await stageMirrorMissingTopUp(h, {
             laggingIndex: lagging,
             anchorBeforeTopUp: true,
-            dropLaggingBlocksFromTopUp: true
+            keepFinalPointBelowTopUp: true
         });
         const view = await buildProofView(h, 0);
         const observed = await h.mirror.observe(lagging, "verifyMilestones");

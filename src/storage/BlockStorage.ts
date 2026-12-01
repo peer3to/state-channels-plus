@@ -1,17 +1,15 @@
 import { coordinateKey, CoordinateKey } from "./keys";
 import { Block, BlockCoordinates } from "@/models";
-import { Hash, ForkId, BlockHeight, Signature, Timestamp } from "@/types/types";
+import { Hash, ForkId, BlockHeight, Timestamp } from "@/types/types";
 type StoreOptions = {
     hash?: Hash;
     coordinates?: BlockCoordinates;
-    justPersist?: boolean;
 };
 
-export enum SortOrder {
-    ASC = "asc",
-    DESC = "desc"
-}
-
+/**
+ * The blocks of dispute proofs an audit replayed. The executed blocks of the
+ * active fork are in the stored proof only (`StateProofModule`).
+ */
 export class BlockStorage {
     // ====================================
     // STORAGE MAPS
@@ -19,20 +17,21 @@ export class BlockStorage {
     private hashToBlockMap: Map<Hash, Block>;
     private coordinatesToBlockMap: Map<CoordinateKey, Block>;
 
-    // NEW: Track highest height for each forkId
-    private forkIdToMaxHeightMap: Map<ForkId, BlockHeight>;
-
     constructor() {
         this.hashToBlockMap = new Map();
         this.coordinatesToBlockMap = new Map();
-        this.forkIdToMaxHeightMap = new Map();
     }
 
     // ====================================
     // CREATE
     // ====================================
 
-    storeBlock(block: Block, options?: StoreOptions): Hash | undefined {
+    /**
+     * Stores the block, or merges its signatures into the same block stored
+     * before. A different block at taken coordinates is found by its hash
+     * only: the first one keeps the coordinates.
+     */
+    storeBlock(block: Block, options?: StoreOptions): Hash {
         // Determine hash - use provided or compute
         const blockHash = options?.hash ?? block.hash;
 
@@ -41,24 +40,15 @@ export class BlockStorage {
 
         // Store the block entry
         const coordinateKey = this.coordinatesToKey(coordinates);
-        const existingBlock = this.coordinatesToBlockMap.get(coordinateKey);
+        const existingBlock = this.hashToBlockMap.get(blockHash);
 
         if (!existingBlock) {
             // Store new block entry
             this.hashToBlockMap.set(blockHash, block);
-            this.coordinatesToBlockMap.set(coordinateKey, block);
-
-            // Update max height unless this is a persistence-only operation
-            if (!options?.justPersist) {
-                this._updateMaxHeight(coordinates.forkId, coordinates.height);
-            }
+            if (!this.coordinatesToBlockMap.has(coordinateKey))
+                this.coordinatesToBlockMap.set(coordinateKey, block);
 
             return blockHash;
-        }
-
-        if (!block.equals(existingBlock)) {
-            // Not equal => abort
-            return undefined;
         }
 
         // They are equal => merge signatures
@@ -99,40 +89,6 @@ export class BlockStorage {
             height
         });
         return this.coordinatesToBlockMap.get(coordinateKey);
-    }
-
-    // ====================================
-    // UPDATE - Signature insertion
-    // ====================================
-
-    /*────────────────────────────────────────────────────────────────────────────
-      INSERT SIGNATURE - OVERLOAD SIGNATURES
-    ────────────────────────────────────────────────────────────────────────────*/
-
-    /** [OVERLOAD 1] Insert signature by hash */
-    insertSignature(signature: Signature, blockHash: Hash): Block | undefined;
-
-    /** [OVERLOAD 2] Insert signature by coordinates */
-    insertSignature(
-        signature: Signature,
-        forkId: ForkId,
-        height: BlockHeight
-    ): Block | undefined;
-
-    /*────────────────────────────────────────────────────────────────────────────
-      IMPLEMENTATION
-    ────────────────────────────────────────────────────────────────────────────*/
-    insertSignature(
-        signature: Signature,
-        hashOrForkId: Hash | ForkId,
-        height?: BlockHeight
-    ): Block | undefined {
-        const block =
-            height === undefined
-                ? this.getBlock(hashOrForkId)
-                : this.getBlock(hashOrForkId, height);
-
-        return block?.expandSignatures([signature]);
     }
 
     // ====================================
@@ -204,15 +160,9 @@ export class BlockStorage {
             const coordinateKey = this.coordinatesToKey(block.coordinates);
 
             this.hashToBlockMap.delete(hashOrForkId as Hash);
-            this.coordinatesToBlockMap.delete(coordinateKey);
-
-            const blockHeight = block.height;
-            if (blockHeight === this.forkIdToMaxHeightMap.get(block.forkId)) {
-                this.forkIdToMaxHeightMap.set(
-                    block.forkId,
-                    Math.max(0, blockHeight - 1)
-                );
-            }
+            // the coordinates can belong to a different block
+            if (this.coordinatesToBlockMap.get(coordinateKey) === block)
+                this.coordinatesToBlockMap.delete(coordinateKey);
 
             return true;
         }
@@ -232,39 +182,12 @@ export class BlockStorage {
         this.coordinatesToBlockMap.delete(coordinateKey);
         this.hashToBlockMap.delete(blockHash);
 
-        if (height === this.forkIdToMaxHeightMap.get(forkId)) {
-            this.forkIdToMaxHeightMap.set(forkId, Math.max(0, height - 1));
-        }
-
         return true;
     }
 
     /**
-     * Deletes the stored blocks of `forkId` at `fromHeight`..`toHeight`
-     * (each as `deleteBlock` does). Returns their state snapshot hashes.
-     */
-    deleteBlocksInRange(
-        forkId: ForkId,
-        fromHeight: BlockHeight,
-        toHeight: BlockHeight
-    ): Hash[] {
-        const snapshotHashes: Hash[] = [];
-        for (
-            let height = Math.max(0, fromHeight);
-            height <= toHeight;
-            height++
-        ) {
-            const block = this.getBlock(forkId, height);
-            if (!block) continue;
-            this.deleteBlock(forkId, height);
-            snapshotHashes.push(block.stateSnapshotHash);
-        }
-        return snapshotHashes;
-    }
-
-    /**
-     * Deletes every stored block of `forkId`, also those stored above its
-     * latest height, and that height. Returns their state snapshot hashes.
+     * Deletes every stored block of `forkId`. Returns their state snapshot
+     * hashes.
      */
     deleteFork(forkId: ForkId): Hash[] {
         const snapshotHashes: Hash[] = [];
@@ -273,64 +196,14 @@ export class BlockStorage {
             this.deleteBlock(blockHash);
             snapshotHashes.push(block.stateSnapshotHash);
         }
-        this.forkIdToMaxHeightMap.delete(forkId);
         return snapshotHashes;
     }
 
-    getNextBlockHeight(forkId: ForkId): BlockHeight {
-        return this.getLatestBlockHeight(forkId) + 1;
-    }
-
-    // -1 when the fork holds no block yet (its genesis is the latest state)
-    getLatestBlockHeight(forkId: ForkId): BlockHeight {
-        return this.forkIdToMaxHeightMap.get(forkId) ?? -1;
-    }
-
-    /*────────────────────────────────────────────────────────────────────────────
-      GET ALL BLOCKS BY FORK ID - SEQUENTIAL ITERATOR
-    ────────────────────────────────────────────────────────────────────────────*/
-    *getIterator(
-        forkId: ForkId,
-        sortOrder?: SortOrder,
-        startHeight?: BlockHeight
-    ): Generator<Block, void, unknown> {
-        const maxHeight = this.forkIdToMaxHeightMap.get(forkId);
-        if (maxHeight === undefined) return;
-        if (startHeight !== undefined && startHeight < 0) return;
-
-        if (sortOrder === SortOrder.ASC) {
-            // Start from startHeight or 0, go up to maxHeight
-            const start = startHeight !== undefined ? startHeight : 0;
-            for (let height = start; height <= maxHeight; height++) {
-                const coordinateKey = this.coordinatesToKey({ forkId, height });
-                const block = this.coordinatesToBlockMap.get(coordinateKey);
-                if (block) {
-                    yield block;
-                }
-            }
-        } else {
-            // Start from startHeight or maxHeight, go down to 0. Clamp to
-            // maxHeight so a caller passing an absurd startHeight (e.g. a
-            // remote-supplied sync target) can't loop over the empty range
-            // above the fork's tip and stall the event loop.
-            const start =
-                startHeight !== undefined
-                    ? Math.min(startHeight, maxHeight)
-                    : maxHeight;
-            for (let height = start; height >= 0; height--) {
-                const coordinateKey = this.coordinatesToKey({ forkId, height });
-                const block = this.coordinatesToBlockMap.get(coordinateKey);
-                if (block) {
-                    yield block;
-                }
-            }
-        }
-    }
-
-    getLatestBlock(forkId: ForkId): Block | undefined {
-        const blockIterator = this.getIterator(forkId, SortOrder.DESC);
-        const iteratorResult = blockIterator.next();
-        return iteratorResult.done ? undefined : iteratorResult.value;
+    /** The state snapshot hashes of the stored blocks of `forkId`. */
+    getStateSnapshotHashes(forkId: ForkId): Hash[] {
+        return [...this.hashToBlockMap.values()]
+            .filter((block) => block.forkId === forkId)
+            .map((block) => block.stateSnapshotHash);
     }
 
     // ====================================
@@ -339,12 +212,5 @@ export class BlockStorage {
 
     private coordinatesToKey(coordinates: BlockCoordinates): CoordinateKey {
         return coordinateKey(coordinates.forkId, coordinates.height);
-    }
-
-    private _updateMaxHeight(forkId: ForkId, height: BlockHeight): void {
-        const currentMax = this.forkIdToMaxHeightMap.get(forkId);
-        if (currentMax === undefined || height > currentMax) {
-            this.forkIdToMaxHeightMap.set(forkId, height);
-        }
     }
 }

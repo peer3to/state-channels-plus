@@ -11,7 +11,9 @@ import {
     doubleSignProofHashes
 } from "@test/fixtures/DoubleSignStaging";
 import { probeWrongLeaderInsertion } from "@test/fixtures/MathInsertionFixture";
+import { keepFinalPointThrough } from "@test/fixtures/ProofOwnerStaging";
 import { stagePrunedGenuineInbound } from "@test/fixtures/PrunedInboundStaging";
+import { waitForPrunedBlock } from "@test/fixtures/PruningStaging";
 import {
     assertSpectatingFraud,
     assertObserverHook
@@ -559,16 +561,7 @@ describe("Unit: ValidationService", function () {
             const { forkId, blockZeroAuthor } = await stageChainPastGenesis(h);
             const observer = h.getPeer(0);
             // history below the anchor pruned, as a sync above the anchor leaves it
-            await h
-                .control(observer)
-                .stub.pruneStoredBlocksBelowAnchor(forkId, 1)
-                .request();
-            expect(
-                await h
-                    .control(observer)
-                    .query.getBlockByHeight(forkId, 0)
-                    .request()
-            ).to.equal(null);
+            await waitForPrunedBlock(h, 0, forkId, 0);
             const author = h.peers.find((p) => p.address === blockZeroAuthor)!;
             const encoded = await encodeUnlinkedBlockZero(h, author, forkId);
 
@@ -586,7 +579,9 @@ describe("Unit: ValidationService", function () {
 
         it("conflict at height 0 from another author while the chain holds the fork past genesis → DISCONNECT of sources and author and no wrong-genesis proof; that author also signed the stored block 0, so it gets a double-sign proof and the fork is disputed", async function () {
             const h = TestSession.getHarness();
-            const { forkId, blockZeroAuthor } = await stageChainPastGenesis(h);
+            const { forkId, blockZeroAuthor } = await stageChainPastGenesis(h, {
+                blocks: 1
+            });
             const observer = h.getPeer(0);
             const other = h.peers.find((p) => p.address !== blockZeroAuthor)!;
             const encoded = await encodeUnlinkedBlockZero(h, other, forkId);
@@ -760,7 +755,7 @@ describe("Unit: ValidationService", function () {
             const localUnion = await h.execOnHost(
                 h.getPeer(0),
                 async (sm, args) =>
-                    sm.storage.getParticipantsUnion({
+                    sm.stateProofModule.getParticipantsUnion({
                         forkId: args.forkId,
                         height: 1
                     }),
@@ -884,6 +879,8 @@ describe("Unit: ValidationService", function () {
             await h.lifecycle.start(3, 2);
             const observer = h.getPeer(0);
             const forkId = h.activeForkId!;
+            // the taken height is in the tail, above the final point
+            await keepFinalPointThrough(h, observer.index, -1);
 
             const [stored, prevBlock] = await Promise.all([
                 h.control(observer).query.getBlockByHeight(forkId, 1).request(),
@@ -918,6 +915,8 @@ describe("Unit: ValidationService", function () {
             await h.lifecycle.start(3, 3);
             const observer = h.getPeer(0);
             const forkId = h.activeForkId!;
+            // the taken height is in the tail, above the final point
+            await keepFinalPointThrough(h, observer.index, -1);
 
             const [stored, prevBlock, head] = await Promise.all([
                 h.control(observer).query.getBlockByHeight(forkId, 1).request(),
@@ -975,7 +974,7 @@ describe("Unit: ValidationService", function () {
             });
             await h
                 .control(observer)
-                .validation.storeBlockFixture(side, { justPersist: true })
+                .validation.storeBlockFixture(side)
                 .request();
             // premise - the side block sits above the executed head
             expect(
@@ -1206,6 +1205,8 @@ describe("Unit: ValidationService", function () {
             await h.lifecycle.start(3, 2);
             const observer = h.getPeer(0);
             const forkId = h.activeForkId!;
+            // the taken height is in the tail, above the final point
+            await keepFinalPointThrough(h, observer.index, -1);
             const conflict = await craftCoSignedConflict(h, observer, {
                 forkId,
                 height: 1,
@@ -1277,6 +1278,8 @@ describe("Unit: ValidationService", function () {
             await h.lifecycle.start(3, 2);
             const observer = h.getPeer(0);
             const forkId = h.activeForkId!;
+            // the taken height is in the tail, above the final point
+            await keepFinalPointThrough(h, observer.index, -1);
             const { dispute } = await h.dispute.fetchConstructedDispute(1);
             const conflict = await craftCoSignedConflict(h, observer, {
                 forkId,

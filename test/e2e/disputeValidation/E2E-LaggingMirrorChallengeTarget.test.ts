@@ -51,10 +51,10 @@ describe("E2E: dispute validation / lagging mirror and block-challenge target", 
         });
         expect(await storedChallengeBlockIndex(h, LAGGING, APPLY)).to.equal(1);
         expect(await storedChallengeBlockIndex(h, CURRENT, APPLY)).to.equal(1);
-        // the lagging tiers failed and fell through to the chain's anchor
-        const { local, chain } = await walks.observation();
-        expect(local.reads).to.be.greaterThan(0);
-        expect(chain.reads).to.be.greaterThan(0);
+        // the replay from its own final point judged the block: no walk from
+        // the lagging mirror's anchor
+        const { local } = await walks.observation();
+        expect(local.reads).to.equal(0);
     });
 
     it("E33 ext: anchor in the middle of the last milestone → the lagging and the current auditor both target the shifted position (index 3), the lagging auditor's kill lands, only the submitter is slashed", async function () {

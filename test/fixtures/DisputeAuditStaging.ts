@@ -17,6 +17,7 @@ import type {
     RefusedUploadKind
 } from "@test/fixtures/customRpc/harnessControl/services/stub/StubService";
 import { craftCoSignedBlock } from "@test/fixtures/DoubleSignStaging";
+import { killSpamDispute } from "@test/fixtures/EvidenceComparisonStaging";
 import { readTrackedJoin } from "@test/fixtures/ForceJoinCountingStaging";
 import { stageOutboundAroundAnchor } from "@test/fixtures/HistoricSyncStaging";
 import { syncSpectatorOnServedPayload } from "@test/fixtures/MilestoneSyncStaging";
@@ -30,7 +31,7 @@ import {
 } from "@test/fixtures/OlderDisputeStaging";
 import { readDisputeKill } from "@test/fixtures/OmittedInboundJoinerStaging";
 import {
-    dropStoredBlocksAbove,
+    stageFinalBlocks,
     stageFinalityFromNextBlock
 } from "@test/fixtures/ProofOwnerStaging";
 import type { DisputeTamper } from "@test/harness/actions/DisputeTamperingActions";
@@ -50,7 +51,7 @@ import type {
 } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import type { MilestoneProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
 import { expect } from "chai";
-import { MaxUint256, ZeroAddress } from "ethers";
+import { MaxUint256, Wallet, ZeroAddress } from "ethers";
 
 /**
  * Makes `dispute`, which omits its auditing data, one `auditorIndex` cannot
@@ -71,10 +72,16 @@ export async function makeProofUnjudgeable(
     const first = Block.fromBlockConfirmation(
         dispute.input.stateProof.milestones.at(-1)!.blockConfirmations[0]
     );
-    await h
-        .control(h.getPeer(auditorIndex))
-        .stub.deleteStoredSnapshot(first.stateSnapshotHash)
-        .request();
+    const control = h.control(h.getPeer(auditorIndex));
+    // below its own final point the auditor has dropped it already
+    if (
+        await control.query
+            .getStateSnapshotStructByHash(first.stateSnapshotHash)
+            .request()
+    )
+        await control.stub
+            .deleteStoredSnapshot(first.stateSnapshotHash)
+            .request();
 }
 
 /**
@@ -390,6 +397,80 @@ export async function craftInvalidBlockAfter(
         previousBlockHash: last.hash,
         notAuthor: last.author
     });
+}
+
+/**
+ * A block linked after the last block of `run`, authored by an address that
+ * is no participant and committing the real snapshot of `run`'s last block.
+ */
+export async function craftOutsiderBlockAfter(
+    h: MathPeerTestHarness,
+    run: BlockConfirmationStruct[]
+): Promise<BlockConfirmationStruct> {
+    const last = Block.fromBlockConfirmation(run.at(-1)!);
+    return Codec.decode(
+        await buildAndEncodeBlock(Wallet.createRandom(), {
+            header: {
+                channelId: h.channelId,
+                forkId: h.activeForkId!,
+                transactionCnt: last.height + 1
+            },
+            previousBlockHash: last.hash,
+            stateSnapshotHash: last.stateSnapshotHash
+        }),
+        Type.BlockConfirmation
+    );
+}
+
+/**
+ * Three peers, blocks 0..4 final at all of them, every peer's kill is
+ * suppressed. Peer 0 posts an omitted-data dispute of one milestone: the real
+ * blocks from height 1, below peer 1's own final point and above the fork
+ * genesis, and after the latest one the block `craftFault` gives. Peer 1 holds
+ * no snapshot of that first block. `kill` sends peer 1's counter.
+ */
+export async function postFaultAfterFinalPoint(
+    h: MathPeerTestHarness,
+    craftFault: typeof craftInvalidBlockAfter
+) {
+    const { forkId, latestHeight } = await stageFinalBlocks(h, {
+        postAnchor: false,
+        finalBlocks: 3
+    });
+    expect(
+        await localFinalizedHeight(h, 1),
+        "the auditor's own final point is the latest block"
+    ).to.equal(latestHeight);
+    const kills = await Promise.all(
+        h.peers.map((peer) => h.rpcStub.suppressDisputeKill(peer.index))
+    );
+    const run: BlockConfirmationStruct[] = [];
+    for (let height = 1; height <= latestHeight; height++)
+        run.push(await blockConfirmationAt(h, 0, height));
+    run.push(await craftFault(h, run));
+    const firstBlock = Block.fromBlockConfirmation(run[0]);
+    expect(
+        await h
+            .control(h.getPeer(1))
+            .query.getStateSnapshotStructByHash(firstBlock.stateSnapshotHash)
+            .request(),
+        "the auditor holds no snapshot of the milestone's first block"
+    ).to.equal(null);
+    const disputer = h.getPeer(0);
+    const { dispute } = await h.tamper.postTamperedDispute(
+        disputer.index,
+        (posted) => replaceStateProof(posted, [{ blockConfirmations: run }])
+    );
+    return {
+        dispute,
+        disputer,
+        faultIndex: run.length - 1,
+        kill: async () => {
+            await kills[1]!.restore();
+            await killSpamDispute(h, 1, disputer.address, forkId);
+            return readDisputeKill(h, disputer.address);
+        }
+    };
 }
 
 /**
@@ -730,10 +811,7 @@ export async function stagePersistedSideBlockAtHonestTail(
         },
         previousBlockHash: real.hash
     });
-    await h
-        .control(frozen)
-        .validation.storeBlockFixture(encodedSide, { justPersist: true })
-        .request();
+    await h.control(frozen).validation.storeBlockFixture(encodedSide).request();
     const side = Block.fromBlockConfirmation(
         Codec.decode(encodedSide, Type.BlockConfirmation)
     );
@@ -742,12 +820,11 @@ export async function stagePersistedSideBlockAtHonestTail(
 
 /**
  * {@link stageFrozenViewBehindDisputeTail}; the auditor is a live peer that
- * holds the honest tail (final block 1, then 2 and 3, its head). Its own
- * block 2 is removed and the frozen peer's block 2, linked to block 1, is
- * persisted there without moving the head: what a side dispute's replay
- * leaves in a gap below the head. With `onHeadRun`, the head block 3 is
- * also replaced by the frozen peer's block linked to that block 2, so the
- * side block lies on the run that ends at the head. The frozen peer signed
+ * holds the honest tail (final block 1, then 2 and 3, its head). The frozen
+ * peer's block 2, linked to block 1, is stored beside it: what a side
+ * dispute's replay leaves. With `onHeadRun`, the auditor's executed blocks 2
+ * and 3 are replaced by the frozen peer's block 2 and its block linked to
+ * it, so the side block lies on the run that ends at the head. The frozen peer signed
  * neither real tail block. Returns the auditor, the side block and the
  * real block it shadows.
  */
@@ -765,16 +842,7 @@ export async function stageSideBlockBelowAuditorHead(
         await control.query.getLatestBlockHeight(forkId).request(),
         "the auditor's head is the dispute's latest block"
     ).to.equal(head.height);
-    // removing the head block lowers the head; storing its replacement
-    // as a head (not persist-only) restores it
-    const persistFrozenBlock = async (
-        height: number,
-        previous: Block,
-        isHead: boolean
-    ) => {
-        expect(
-            await control.stub.deleteStoredBlock(forkId, height).request()
-        ).to.equal(true);
+    const putFrozenBlock = async (height: number, previous: Block) => {
         const encoded = await buildAndEncodeBlock(frozen.signer, {
             header: {
                 channelId: h.channelId,
@@ -784,15 +852,20 @@ export async function stageSideBlockBelowAuditorHead(
             },
             previousBlockHash: previous.hash
         });
-        await control.validation
-            .storeBlockFixture(encoded, { justPersist: !isHead })
-            .request();
-        return Block.fromBlockConfirmation(
+        const block = Block.fromBlockConfirmation(
             Codec.decode(encoded, Type.BlockConfirmation)
         );
+        if (options.onHeadRun)
+            await control.spectate
+                .replaceExecutedBlock(
+                    Codec.encode(block.signedBlock, Type.SignedBlock) as string
+                )
+                .request();
+        else await control.validation.storeBlockFixture(encoded).request();
+        return block;
     };
-    const side = await persistFrozenBlock(shadowed.height, final, false);
-    if (options.onHeadRun) await persistFrozenBlock(head.height, side, true);
+    const side = await putFrozenBlock(shadowed.height, final);
+    if (options.onHeadRun) await putFrozenBlock(head.height, side);
     expect(
         await control.query.getLatestBlockHeight(forkId).request(),
         "the head did not move"
@@ -2227,6 +2300,63 @@ export async function postTimelyNextWriterTimeout(h: MathPeerTestHarness) {
 }
 
 /**
+ * Peer 0's committed timeout of the next writer, with posted auditing data,
+ * audited by peer 1, whose head is below the block before the timeout
+ * height: it holds neither that block nor the state after it.
+ * `isWaitElapsed`: the window opens after the writer's full wait, else before.
+ */
+export async function postTimeoutAboveAuditorHead(
+    h: MathPeerTestHarness,
+    options: { isWaitElapsed: boolean }
+) {
+    const timeConfig = options.isWaitElapsed
+        ? undefined
+        : { chainFallbackTime: 30 };
+    await h.lifecycle.start(3, 3, { timeConfig });
+    await h.assert.sync.peersInSyncWait();
+    const forkId = h.activeForkId!;
+    for (const peer of h.peers) {
+        await h.rpcStub.holdReductionRace(peer.index);
+        await h.rpcStub.suppressDisputeKill(peer.index);
+        await h.rpcStub.suppressTimeoutCheck(peer.index);
+    }
+    const auditor = h.control(h.getPeer(1));
+    const head = (await auditor.query.getLatestBlockInfo(forkId).request())!;
+    const { header } = Codec.decode(head.encodedBlock, Type.Block).transaction;
+    const headHeight = Number(header.transactionCnt);
+    const deadline =
+        Number(header.timestamp) +
+        timeoutWaitTime(resolveTestTimeConfig(timeConfig), headHeight + 1);
+    await h.rpcStub.dropNetworkConfirmations(1);
+    await auditor.stub
+        .rebuildStoredProof(forkId, { throughHeight: headHeight - 1 })
+        .request();
+    expect(
+        await auditor.query.isBlockHeld(forkId, headHeight).request(),
+        "the block before the timeout height"
+    ).to.equal(false);
+    await h.tamper.plantFreshTimeoutForNextWriter(0);
+    if (options.isWaitElapsed) await h.event.waitUntilTimestamp(deadline + 2);
+    let postedAuditingData: DisputeAuditingDataStruct | undefined;
+    const { dispute } = await h.tamper.postTamperedDispute(
+        0,
+        (posted, _confirmation, auditingData) => {
+            posted.postedAuditingData = true;
+            postedAuditingData = auditingData;
+        },
+        { markMalicious: !options.isWaitElapsed }
+    );
+    expect(Number(dispute.input.timeout.blockHeight)).to.equal(headHeight + 1);
+    const windowTs = Number(
+        await h.channelManager.getDisputeWindowCreationTimestamp(
+            h.channelId,
+            forkId
+        )
+    );
+    return { dispute, auditingData: postedAuditingData, windowTs, deadline };
+}
+
+/**
  * Once `auditorIndex` finished its own audit of the committed timeout
  * `dispute`, a replay-shaped task holds its state mutex with the
  * predecessor of the disputed state (the state below the latest block)
@@ -2344,33 +2474,17 @@ export async function stagePendingJoinerMissingHopBase(h: MathPeerTestHarness) {
 
 /**
  * {@link stageMirrorMissingConsumedTopUp} (three peers, peer 1's mirror
- * misses the consumed top-up, and peer 1 loses its stored blocks from the
- * top-up on) and then peer 0 posts its latest final block as the chain
+ * misses the consumed top-up, and peer 1 has not advanced over its blocks
+ * from the top-up on yet) and then peer 0 posts its latest final block as the chain
  * anchor while peer 1 also holds that snapshot event. Peer 1 proves no local
  * final point from the top-up on and its mirror walks from the genesis;
- * peer 2 mirrors the anchor. With `pruneBelowAnchor` peers 2 and 1 prune
- * their stored blocks below the anchor first, and peer 1 then loses the
- * anchor block and the blocks above it.
+ * peer 2 mirrors the anchor.
  */
-export async function stageLaggingAuditorBelowAnchor(
-    h: MathPeerTestHarness,
-    options: { pruneBelowAnchor?: boolean } = {}
-) {
+export async function stageLaggingAuditorBelowAnchor(h: MathPeerTestHarness) {
     await stageMirrorMissingConsumedTopUp(h, 1, {
-        dropLaggingBlocksFromTopUp: !options.pruneBelowAnchor
+        keepFinalPointBelowTopUp: true
     });
     const anchor = await postSnapshotPastLaggingMirrors(h, [1]);
-    if (options.pruneBelowAnchor) {
-        for (const index of [2, 1])
-            await h
-                .control(h.getPeer(index))
-                .stub.pruneStoredBlocksBelowAnchor(
-                    h.activeForkId!,
-                    anchor.blockHeight
-                )
-                .request();
-        await dropStoredBlocksAbove(h, 1, anchor.blockHeight - 1);
-    }
     return { anchor, currentIndex: 2, laggingIndex: 1 };
 }
 

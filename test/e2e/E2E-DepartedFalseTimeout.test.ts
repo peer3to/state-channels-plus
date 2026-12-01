@@ -24,7 +24,7 @@ import { expect } from "chai";
 import { ZeroAddress } from "ethers";
 
 describe("E2E: departed submitter's old timeout", function () {
-    it("E45: a departed chain-eligible submitter's false timeout of the next author is killed by the accused block's direct threshold signatures; the reduction slashes her and keeps the accused", async function () {
+    it("E45: a departed chain-eligible submitter's false timeout of the next author is killed by the final state above the accused block, which everyone left signed; the reduction slashes her and keeps the accused", async function () {
         const h = TestSession.getHarness();
         const {
             forkId,
@@ -71,7 +71,8 @@ describe("E2E: departed submitter's old timeout", function () {
             });
 
             await h.assert.storage.honestPeersStoredDisputeFraudProofWait({
-                disputeFraudProofType: DisputeFraudProofType.TimeoutThreshold,
+                disputeFraudProofType:
+                    DisputeFraudProofType.TimeoutSupersededByFinalState,
                 peerIndices: [bob.index]
             });
             await h.event.waitForPeers("onDisputeKilled", remaining, 1, {

@@ -233,9 +233,9 @@ export default class ValidationService {
      * should sync-probe? Callers only ask about a NON-current fork.
      *
      * O(1), no chain walk: a non-current fork is "known past" if it is disputed
-     * (we are leaving it) OR we already hold its genesis snapshot or any of its
-     * blocks locally (we've seen it in our history). Anything we don't recognize
-     * is treated as unknown → sync (never a silent drop on ambiguity).
+     * (we are leaving it) OR we already hold its genesis snapshot locally
+     * (we've seen it in our history). Anything we don't recognize is treated
+     * as unknown → sync (never a silent drop on ambiguity).
      */
     public async isKnownStaleFork(forkId: ForkId): Promise<boolean> {
         const sm = this.stateManager;
@@ -243,8 +243,7 @@ export default class ValidationService {
         if (await this.isDisputedFork(forkId, sm.channelId)) return true;
         return (
             this.storage.stateSnapshots.getGenesisSnapshotByForkId(forkId) !==
-                undefined ||
-            this.storage.blocks.getLatestBlock(forkId) !== undefined
+            undefined
         );
     }
 
@@ -390,7 +389,8 @@ export default class ValidationService {
                 return OnChainPostTiming.NOT_POSTED;
             }
             block.onChainTimestamp = onChainTimestamp;
-            this.storage.blocks.setOnChainTimestamp(
+            this.stateManager.stateProofModule.setOnChainTimestamp(
+                block.forkId,
                 block.hash,
                 onChainTimestamp
             );
@@ -410,7 +410,10 @@ export default class ValidationService {
 
     private getStoredOnChainTimestamp(block: Block): Timestamp | undefined {
         return (
-            this.storage.blocks.getBlock(block.hash)?.onChainTimestamp ??
+            this.stateManager.stateProofModule.heldBlock(
+                block.forkId,
+                block.hash
+            )?.onChainTimestamp ??
             this.storage.blockCalldata.getMatchingBlockCalldata(block)
                 ?.onChainTimestamp ??
             block.onChainTimestamp
@@ -433,10 +436,11 @@ export default class ValidationService {
     ): Promise<BlockValidationResult> {
         const block = entry.block;
         // conflicting block ?
-        const maybePreExistingBlock = this.storage.blocks.getBlock(
-            block.forkId,
-            block.height
-        );
+        const maybePreExistingBlock =
+            this.stateManager.stateProofModule.heldBlock(
+                block.forkId,
+                block.height
+            );
 
         // an identical stored block (dispute replay re-judges it) is no conflict
         if (
@@ -501,19 +505,25 @@ export default class ValidationService {
         strategy: AValidationStrategy
     ): Promise<BlockValidationResult> {
         const block = entry.block;
-        // If not linked we can't slash since the peer could have been building on the wrong 'reality' since someone performed a double sign
+        const { stateProofModule } = this.stateManager;
+        // If not linked we can't slash since the peer could have been building on the wrong 'reality' since someone performed a double sign.
+        // A block whose predecessor's state was pruned is not slashable either
         if (
             this.isLinked(
                 block,
-                this.storage.getPreviousBlockAndSnapshot(block.coordinates)
-            )
+                stateProofModule.previous(block.coordinates)
+            ) &&
+            (entry.predecessor ?? stateProofModule.getPredecessorOf(block))
         ) {
-            // above the executed head the stored block is a dispute replay's
+            // a block the stored proof does not hold is a dispute replay's
             // persistence-only write, not our history: no proof against this
-            // block, its own replay judges it. The same holds below a gap
-            // in the run that ends at the head (a compact sync or pruning
-            // left the gap, a replay filled it with a side block).
-            if (!this.isOnExecutedHeadRun(conflictingBlock))
+            // block, its own replay judges it.
+            if (
+                !stateProofModule.executedBlock(
+                    block.forkId,
+                    conflictingBlock.hash
+                )
+            )
                 return BlockValidationResult.SUCCESS;
             this.logger.warn(
                 "checkConflictingBlock - isLinked but conflict detected",
@@ -533,25 +543,6 @@ export default class ValidationService {
         }
 
         return await strategy.conflictingButNotLinkedBlockDetected(entry);
-    }
-
-    /**
-     * `block` is agreed history: it lies on the hash-linked run of stored
-     * blocks that ends at the executed head of its fork. A block above the
-     * head, or below a missing or unlinked block of that run, is not.
-     */
-    private isOnExecutedHeadRun(block: Block): boolean {
-        const blocks = this.storage.blocks;
-        let current = blocks.getBlock(
-            block.forkId,
-            blocks.getLatestBlockHeight(block.forkId)
-        );
-        while (current && current.height > block.height) {
-            const previous = blocks.getBlock(block.forkId, current.height - 1);
-            if (previous?.hash !== current.previousBlockHash) return false;
-            current = previous;
-        }
-        return current?.hash === block.hash;
     }
 
     /**
@@ -635,15 +626,18 @@ export default class ValidationService {
             if (recoveredPreviousCalldata) {
                 previousBlock.onChainTimestamp =
                     recoveredPreviousCalldata.onChainTimestamp;
-                this.storage.blocks.setOnChainTimestamp(
+                this.stateManager.stateProofModule.setOnChainTimestamp(
+                    previousBlock.forkId,
                     previousBlock.hash,
                     recoveredPreviousCalldata.onChainTimestamp
                 );
             }
 
             const previousBlockOnChainTimestamp =
-                this.storage.blocks.getBlock(previousBlock.hash)
-                    ?.onChainTimestamp ?? previousBlock.onChainTimestamp;
+                this.stateManager.stateProofModule.heldBlock(
+                    previousBlock.forkId,
+                    previousBlock.hash
+                )?.onChainTimestamp ?? previousBlock.onChainTimestamp;
 
             // if previousBlockOnChainTimestamp not set/updated or less than previousTimestamp -> we have the best timestamp already -> safe to create a fraud proof
             if (
@@ -667,7 +661,8 @@ export default class ValidationService {
 
             // True - Update the previous block with the on-chain timestamp
             previousBlock.onChainTimestamp = previousBlockOnChainTimestamp;
-            this.storage.blocks.setOnChainTimestamp(
+            this.stateManager.stateProofModule.setOnChainTimestamp(
+                previousBlock.forkId,
                 previousBlock.hash,
                 previousBlockOnChainTimestamp
             );

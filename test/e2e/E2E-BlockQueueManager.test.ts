@@ -123,7 +123,8 @@ describe("E2E: BlockQueueManager", function () {
             .query.getBlockByHash(bundle!.hash)
             .request();
         expect(storedBlock).to.not.be.null;
-        expect(storedBlock!.confirmationSignatures).to.deep.equal(
+        // a final point that passes the block meanwhile reorders its signatures
+        expect(storedBlock!.confirmationSignatures).to.have.members(
             bundle!.confirmationSignatures
         );
         expect(
@@ -846,10 +847,26 @@ describe("E2E: BlockQueueManager", function () {
         // The block becomes stored out-of-band (as state-proof persistence
         // does) while the entry still sits in the queue — the queue timeout
         // must merge it immediately with the entry's attribution intact.
-        await h
-            .control(observer)
-            .transition.storeBlock(block1!.encodedBlockConfirmation)
+        const block0 = await h
+            .control(source)
+            .query.getBlockByHeight(forkId!, 0)
             .request();
+        for (const block of [block0!, block1!]) {
+            const point = (await h
+                .control(source)
+                .query.getExecutedPoint(block.stateSnapshotHash)
+                .request())!;
+            expect(
+                await h
+                    .control(observer)
+                    .transition.appendBlock(
+                        block.encodedBlockConfirmation,
+                        point.encodedSnapshot,
+                        point.encodedState
+                    )
+                    .request()
+            ).to.equal(true);
+        }
 
         await waitFor(
             async () =>
@@ -1918,12 +1935,16 @@ describe("E2E: BlockQueueManager", function () {
             const [author, replayer] = honestPeers;
 
             // a genuine old-fork block the author signed
-            const oldTip = await h
+            const oldPoints = await h
                 .control(author)
-                .query.getLatestBlockHeight(originalForkId)
+                .query.getExecutedPoints(originalForkId)
                 .request();
             let oldBlock = null;
-            for (let height = oldTip!; height >= 0 && !oldBlock; height--) {
+            for (
+                let height = oldPoints.at(-1)!.height;
+                height >= 0 && !oldBlock;
+                height--
+            ) {
                 const bundle = await h
                     .control(author)
                     .query.getBlockByHeight(originalForkId, height)
@@ -2401,7 +2422,10 @@ describe("E2E: BlockQueueManager", function () {
                         const disputeManager = strategy.disputeManager as any;
                         const fraudProofService =
                             strategy.fraudProofService as any;
-                        const block = sm.storage.blocks.getBlock(sm.forkId, 0)!;
+                        const block = sm.stateProofModule.heldBlock(
+                            sm.forkId,
+                            0
+                        )!;
                         const entry = sm.storage.queues.createEntry(block, {
                             origin: args.origin
                         });
@@ -2716,7 +2740,7 @@ describe("E2E: BlockQueueManager", function () {
                     const manager = sm.blockQueueManager as any;
                     const timeoutManager = sm.timeoutManager as any;
                     const agreementTime = sm.timeConfig.agreementTime;
-                    const block = sm.storage.blocks.getBlock(
+                    const block = sm.stateProofModule.heldBlock(
                         args.forkId as any,
                         0
                     )!;

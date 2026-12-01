@@ -140,7 +140,6 @@ export default class SpectatingValidationStrategy extends AValidationStrategy {
                 block
             );
         }
-        this.storage.blocks.storeBlock(block);
         this.p2pManager.stateManager.stateProofModule.addSignatures(
             block.forkId,
             block.hash,

@@ -7,6 +7,7 @@ import { stageHeadKeptOnlyAsAuditEvidence } from "@test/fixtures/MilestoneProofS
 import { suppressTimeoutChecks } from "@test/fixtures/OlderDisputeStaging";
 import {
     blockSnapshotHashAt,
+    keepFinalPointThrough,
     localFinalizedView,
     stageTwoExits
 } from "@test/fixtures/ProofOwnerStaging";
@@ -1082,7 +1083,9 @@ describe("Unit: AgreementManager", function () {
             const { leaveHeight, joinerIndex } =
                 await stageDepartureHopNotFinal(h);
             const height = leaveHeight + 2;
-            // premise - peer 1's final point is past the exit
+            // premise - peer 1's final point is past the exit and below the
+            // block, which is in its tail
+            await keepFinalPointThrough(h, 1, height - 1);
             expect((await localFinalizedView(h, 1))!.height).to.be.at.least(
                 leaveHeight
             );
@@ -1091,7 +1094,6 @@ describe("Unit: AgreementManager", function () {
             const straySignature = await randomWallet().signMessage(
                 getBytes(blockHash)
             );
-            // peer 0 lost the block below; it still holds that block's snapshot
             const previousSnapshotHash = await blockSnapshotHashAt(
                 h,
                 1,
@@ -1275,7 +1277,7 @@ describe("Unit: AgreementManager", function () {
             const h = TestSession.getHarness();
             const { forkId: leftForkId } = await stagePrunedChannelPastAnchor(
                 h,
-                { peerCount: 4, blocksBefore: 2, blocksAfter: 1, pruned: false }
+                { peerCount: 4, blocksBefore: 2, blocksAfter: 1 }
             );
             const maliciousPeerIndex = (await h.query.getNextPeerToWrite())
                 .index;

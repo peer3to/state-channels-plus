@@ -51,9 +51,11 @@ export const LOCAL_WALK =
 
 /**
  * Reads only the chain answers: the final-history counters the audit offers
- * the chain before it stores them. Observing them shows the chain's verdicts.
+ * the chain before it stores them, and whether the chain makes a block
+ * challengeable. Observing them shows the chain's verdicts.
  */
 export const CHAIN_ONLY_READS = [
+    "isBlockChallengeEligible",
     "isDisputeConflictingWithFinalState",
     "isDisputeFinalPointRegression"
 ] as const satisfies readonly (keyof StateChannelManagerInterface)[];

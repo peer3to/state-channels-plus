@@ -226,8 +226,7 @@ describe("SnapshotUpdateService", function () {
                 const premise = {
                     isActive: sm.forkId === forkId,
                     hasStoredProof:
-                        sm.storage.storedProofs.get(forkId) !== undefined,
-                    latestHeight: sm.storage.blocks.getLatestBlockHeight(forkId)
+                        sm.storage.storedProofs.get(forkId) !== undefined
                 };
                 const prepared =
                     await sm.snapshotUpdateService[
@@ -253,10 +252,6 @@ describe("SnapshotUpdateService", function () {
             result.hasStoredProof,
             "premise: no stored proof of the disputed fork"
         ).to.be.false;
-        expect(
-            result.latestHeight,
-            "premise: the peer holds disputed-fork blocks at or above the chain snapshot"
-        ).to.be.at.least(onChain.blockHeight);
         expect(result).to.deep.include({
             canPost: false,
             callDataCount: 0,
@@ -307,7 +302,7 @@ describe("SnapshotUpdateService", function () {
                             sm.forkId
                         );
                     return {
-                        localBlockCount: sm.storage.blocks.getNextBlockHeight(
+                        localBlockCount: sm.stateProofModule.nextHeight(
                             sm.forkId
                         ),
                         canPost: prepared.canPost,

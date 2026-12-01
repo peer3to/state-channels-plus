@@ -27,8 +27,9 @@ export async function assertStateApplicationCache(
             : ethers.Wallet.createRandom().address;
     const historicalHeight =
         mode === "failed-chain-read"
-            ? await h.execOnHost(h.getPeer(observer.index), (sm) =>
-                  sm.storage.blocks.getLatestBlockHeight(sm.forkId)
+            ? await h.execOnHost(
+                  h.getPeer(observer.index),
+                  (sm) => sm.stateProofModule.nextHeight(sm.forkId) - 1
               )
             : 0;
     await h.transition.insertParticipantOffChain(newcomer, 0n, {
@@ -40,7 +41,7 @@ export async function assertStateApplicationCache(
         async (sm, args) =>
             sm.withMutex(
                 async () => {
-                    const historical = sm.storage.blocks.getBlock(
+                    const historical = sm.stateProofModule.heldBlock(
                         sm.forkId,
                         args.historicalHeight
                     )!;
@@ -178,7 +179,7 @@ export async function assertCacheDuringSnapshotPreparation() {
     const application = h.execOnHost(observer, (sm) =>
         sm.withMutex(
             async () => {
-                const block = sm.storage.blocks.getBlock(sm.forkId, 0)!;
+                const block = sm.stateProofModule.heldBlock(sm.forkId, 0)!;
                 const snapshot =
                     sm.storage.stateSnapshots.getStateSnapshotByHash(
                         block.stateSnapshotHash
@@ -263,7 +264,7 @@ export async function assertReductionCache() {
         (sm, args) =>
             sm.withMutex(
                 async () => {
-                    const historical = sm.storage.blocks.getBlock(
+                    const historical = sm.stateProofModule.heldBlock(
                         sm.forkId,
                         0
                     )!;

@@ -4,8 +4,8 @@ import { BlockValidationResult } from "@/types";
 import { Codec, Type } from "@/utils";
 import { stageMissingParticipantSignature } from "@test/fixtures/LateSignatureStaging";
 import {
-    addStoredSignature,
     decodeConfirmation,
+    keepFinalPointThrough,
     localFinalizedView,
     stageJoinThenLeave
 } from "@test/fixtures/ProofOwnerStaging";
@@ -17,7 +17,7 @@ import {
     signStoredBlockAs,
     stageDepartureHopNotFinal,
     stageJoinAndExitInOneHop,
-    stageSpectatorWithoutGenesisRun
+    stageSpectatorTailBlockWithoutGenesisRun
 } from "@test/fixtures/SignerAdmissionStaging";
 import { assertSpectatorStoredMerge } from "@test/fixtures/SpectatorSilenceFixture";
 import { storedProofView } from "@test/fixtures/StoredProofStaging";
@@ -92,11 +92,11 @@ describe("Unit: StoredBlockMergeService", function () {
 
     it("an identical stored confirmation → DUPLICATE, signature set untouched", async function () {
         const h = TestSession.getHarness();
-        await h.lifecycle.start(3, 1);
-        const forkId = h.activeForkId!;
+        // one signature is missing, so no final point takes the block
+        const { forkId, writer } = await stageMissingParticipantSignature(h);
 
         const bundle = await h
-            .control(h.getPeer(0))
+            .control(writer)
             .query.getLatestBlockBundle(forkId)
             .request();
         const confirmation = Codec.decode(
@@ -105,7 +105,7 @@ describe("Unit: StoredBlockMergeService", function () {
         );
 
         const r = await h.transition.runStoredBlockMerge({
-            peerIndex: 0,
+            peerIndex: writer.index,
             confirmation: {
                 signedBlock: confirmation.signedBlock,
                 signatures: confirmation.signatures.map(String)
@@ -174,7 +174,7 @@ describe("Unit: StoredBlockMergeService", function () {
         expect(r.persistedSignatures).to.include.members(newSignatures);
     });
 
-    it("a genuine new participant signature that block history already holds, as a dispute audit stores it → the final point moves only once a live copy arrives", async function () {
+    it("a genuine new participant signature merged in a dispute audit → not stored; the final point moves only once a live copy arrives", async function () {
         const h = TestSession.getHarness();
         const {
             forkId,
@@ -184,7 +184,11 @@ describe("Unit: StoredBlockMergeService", function () {
             signedBlock,
             lateSignatures
         } = await stageMissingParticipantSignature(h);
-        await addStoredSignature(h, writer.index, height, silenced.index);
+        const audited = await h.transition.runStoredBlockMerge({
+            peerIndex: writer.index,
+            confirmation: { signedBlock, signatures: lateSignatures },
+            strategy: "dispute"
+        });
         await h.execOnHost(writer, (sm) =>
             sm.stateProofModule.advanceStoredProof(sm.forkId)
         );
@@ -196,6 +200,8 @@ describe("Unit: StoredBlockMergeService", function () {
         });
         const afterLive = await storedProofView(h, writer.index, forkId);
 
+        expect(audited.result).to.equal(BlockValidationResult.DUPLICATE);
+        expect(audited.persistedSignatures).to.not.include(lateSignatures[0]);
         expect(beforeLive!.finalized.height).to.equal(height - 1);
         expect(merge.result).to.equal(BlockValidationResult.BROADCAST);
         expect(afterLive!.finalized.height).to.equal(height);
@@ -203,11 +209,11 @@ describe("Unit: StoredBlockMergeService", function () {
 
     it("stray signature only → stripped, post-strip re-check lands DUPLICATE", async function () {
         const h = TestSession.getHarness();
-        await h.lifecycle.start(3, 1);
-        const forkId = h.activeForkId!;
+        // one signature is missing, so no final point takes the block
+        const { forkId, writer } = await stageMissingParticipantSignature(h);
 
         const bundle = await h
-            .control(h.getPeer(0))
+            .control(writer)
             .query.getLatestBlockBundle(forkId)
             .request();
         const outsider = ethers.Wallet.createRandom();
@@ -216,7 +222,7 @@ describe("Unit: StoredBlockMergeService", function () {
         );
 
         const r = await h.transition.runStoredBlockMerge({
-            peerIndex: 0,
+            peerIndex: writer.index,
             confirmation: {
                 signedBlock: Codec.decode(
                     bundle!.encodedSignedBlock,
@@ -343,11 +349,11 @@ describe("Unit: StoredBlockMergeService", function () {
 
     it("under CalldataCommittedStrategy the event-shaped confirmation (no signatures) → DUPLICATE, the tripwire never fires", async function () {
         const h = TestSession.getHarness();
-        await h.lifecycle.start(3, 1);
-        const forkId = h.activeForkId!;
+        // one signature is missing, so no final point takes the block
+        const { forkId, writer } = await stageMissingParticipantSignature(h);
 
         const bundle = await h
-            .control(h.getPeer(0))
+            .control(writer)
             .query.getLatestBlockBundle(forkId)
             .request();
 
@@ -355,7 +361,7 @@ describe("Unit: StoredBlockMergeService", function () {
         // CalldataPosted event, so the merge must exit through
         // noNewSignaturesOnExistingBlock
         const r = await h.transition.runStoredBlockMerge({
-            peerIndex: 0,
+            peerIndex: writer.index,
             confirmation: {
                 signedBlock: Codec.decode(
                     bundle!.encodedSignedBlock,
@@ -422,11 +428,11 @@ describe("Unit: StoredBlockMergeService", function () {
 
     it("under CalldataCommittedStrategy a stray signature → stripped as the live strategy does, lands DUPLICATE", async function () {
         const h = TestSession.getHarness();
-        await h.lifecycle.start(3, 1);
-        const forkId = h.activeForkId!;
+        // one signature is missing, so no final point takes the block
+        const { forkId, writer } = await stageMissingParticipantSignature(h);
 
         const bundle = await h
-            .control(h.getPeer(0))
+            .control(writer)
             .query.getLatestBlockBundle(forkId)
             .request();
         const outsider = ethers.Wallet.createRandom();
@@ -435,7 +441,7 @@ describe("Unit: StoredBlockMergeService", function () {
         );
 
         const r = await h.transition.runStoredBlockMerge({
-            peerIndex: 0,
+            peerIndex: writer.index,
             confirmation: {
                 signedBlock: Codec.decode(
                     bundle!.encodedSignedBlock,
@@ -479,12 +485,15 @@ describe("Unit: StoredBlockMergeService", function () {
             .control(silenced)
             .query.getLatestBlockBundle(forkId)
             .request();
-        await h.control(silenced).stub.restoreBroadcast().request();
-
-        const newSignatures = silencedBundle!.confirmationSignatures.filter(
-            (s) => !writerBundle!.confirmationSignatures.includes(s)
+        // the third peer's signature can reach the writer meanwhile
+        const silencedSignature = silencedBundle!.confirmationSignatures.find(
+            (signature) =>
+                ethers.verifyMessage(
+                    ethers.getBytes(silencedBundle!.hash),
+                    signature
+                ) === silenced.address
         );
-        expect(newSignatures.length).to.be.greaterThan(0);
+        expect(silencedSignature, "premise: it signed").to.be.a("string");
 
         const r = await h.transition.runStoredBlockMerge({
             peerIndex: writer.index,
@@ -498,8 +507,9 @@ describe("Unit: StoredBlockMergeService", function () {
             strategy: "dispute"
         });
         expect(r.result).to.equal(BlockValidationResult.DUPLICATE);
-        // the signature still merges - only the re-gossip is withheld
-        expect(r.persistedSignatures).to.include.members(newSignatures);
+        // an audit adds nothing to the stored proof and gossips nothing
+        expect(r.persistedSignatures).to.not.include(silencedSignature);
+        await h.control(silenced).stub.restoreBroadcast().request();
     });
 
     describe("signer admission", function () {
@@ -565,7 +575,8 @@ describe("Unit: StoredBlockMergeService", function () {
                 await signStoredBlockAs(h, 0, leaveHeight + 1, joinerIndex);
             const sender = h.getPeer(1);
             // premise - the leaver is outside peer 0's hop
-            expect((await localFinalizedView(h, 0))!.height).to.be.at.least(
+            await keepFinalPointThrough(h, 0, leaveHeight);
+            expect((await localFinalizedView(h, 0))!.height).to.equal(
                 leaveHeight
             );
 
@@ -615,12 +626,9 @@ describe("Unit: StoredBlockMergeService", function () {
 
         it("a never-member key signs a stored block at a spectator that holds no inbound run below its synced point and cannot fetch one → stripped, DUPLICATE, not re-queued", async function () {
             const h = TestSession.getHarness();
-            const { forkId, spectator, topUpHash } =
-                await stageSpectatorWithoutGenesisRun(h);
+            const { forkId, spectator, topUpHash, height } =
+                await stageSpectatorTailBlockWithoutGenesisRun(h);
             const query = h.control(spectator).query;
-            const height = Number(
-                await query.getLatestBlockHeight(forkId).request()
-            );
             const stored = await query
                 .getBlockByHeight(forkId, height)
                 .request();
@@ -652,13 +660,10 @@ describe("Unit: StoredBlockMergeService", function () {
 
         it("a second never-member key signs the same stored block at that spectator -> stripped, DUPLICATE, with no new chain log scan for the genesis hop whose recovery already failed", async function () {
             const h = TestSession.getHarness();
-            const { forkId, spectator } =
-                await stageSpectatorWithoutGenesisRun(h);
+            const { forkId, spectator, height } =
+                await stageSpectatorTailBlockWithoutGenesisRun(h);
             const query = h.control(spectator).query;
             const stub = h.control(spectator).stub;
-            const height = Number(
-                await query.getLatestBlockHeight(forkId).request()
-            );
             const stored = await query
                 .getBlockByHeight(forkId, height)
                 .request();

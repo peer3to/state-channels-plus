@@ -110,18 +110,29 @@ export class TransitionRpcMethods extends ANetworkRpcMethods<TransitionService> 
     }
 
     /**
-     * Persist a block straight into storage — bypassing the confirmation
-     * pipeline — the way spectate/state-proof persistence does.
+     * Append a block with the snapshot and state after it straight to the
+     * stored proof's tail — bypassing the confirmation pipeline — the way
+     * spectate/state-proof persistence does.
      */
-    public async storeBlock(
-        encodedBlockConfirmation: string
+    public async appendBlock(
+        encodedBlockConfirmation: string,
+        encodedSnapshot: string,
+        encodedState: string
     ): Promise<boolean> {
-        this.service.sm.storage.blocks.storeBlock(
+        const { storage, stateProofModule } = this.service.sm;
+        const snapshot = StateSnapshot.from(
+            Codec.decode(encodedSnapshot, Type.StateSnapshot)
+        );
+        storage.stateSnapshots.storeStateSnapshot(snapshot);
+        storage.stateMachineStates.storeStateMachineState(encodedState, {
+            hash: snapshot.stateMachineStateHash
+        });
+        return stateProofModule.appendBlock(
             Block.fromBlockConfirmation(
                 Codec.decode(encodedBlockConfirmation, Type.BlockConfirmation)
-            )
+            ),
+            { snapshot, encodedState }
         );
-        return true;
     }
 }
 

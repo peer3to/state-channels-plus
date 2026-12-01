@@ -1,5 +1,6 @@
 // @spec-test-coverage-ignore: fixture support; executable evidence belongs to its calling test declarations.
 import DisputeRpcMethods from "./DisputeRpcMethods";
+import type { HarnessControlRpcShape } from "../../HarnessControlRpc";
 import type { SignerService } from "../signer/SignerService";
 import Clock from "@/Clock";
 import { getEmptyTimeoutStruct } from "@/disputeManager/DisputeBuilder";
@@ -13,7 +14,7 @@ import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
 import DisputeFraudProofService from "@/stateManager/dispute/DisputeFraudProofService";
 import type NetworkTransport from "@/transport/NetworkTransport";
 import { DisputeFraudProofType } from "@/types/sol-enums";
-import type { Address, Bytes, ForkId, Hash } from "@/types/types";
+import type { Address, BlockHeight, Bytes, ForkId, Hash } from "@/types/types";
 import { SignatureUtils, Codec, Type, hash as keccakHash } from "@/utils";
 import {
     hash as randomHashFactory,
@@ -74,7 +75,10 @@ export type DisputeValidationRun = {
  * shared state and helpers live here (not on the RpcMethods class) since every
  * RpcMethods method is routable by name at runtime.
  */
-export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
+export class DisputeService extends ANetworkRpcService<
+    DisputeRpcMethods,
+    P2PManager<HarnessControlRpcShape>
+> {
     /** Disputes produced while `constructDispute` was stubbed (newest last). */
     readonly tamperedDisputes: DisputeStruct[] = [];
     private originalConstructDispute?: DisputeManager["constructDispute"];
@@ -83,7 +87,7 @@ export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
     private pendingAuditingData?: DisputeAuditingDataStruct;
 
     constructor(
-        p2pManager: P2PManager,
+        p2pManager: P2PManager<HarnessControlRpcShape>,
         private readonly signerService: SignerService
     ) {
         super(
@@ -386,8 +390,31 @@ export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
      * empty genesis proof) with the auditing data its DisputeBuilder
      * reconstructs for it. `disputeLatestInboundMessageBlockHash` bounds the
      * inbound run (default: the inbound head not behind that state).
+     * `finalizeThrough`: the blocks above that height are not advanced over.
      */
     async buildOwnAuditingData(
+        forkId: ForkId,
+        blockHeight: number,
+        disputeLatestInboundMessageBlockHash?: Hash,
+        finalizeThrough?: BlockHeight
+    ): Promise<{
+        stateProof: StateProofStruct;
+        auditingData: DisputeAuditingDataStruct;
+    }> {
+        return this.p2pManager.localRpc.stub.withHeadAt(
+            forkId,
+            blockHeight,
+            () =>
+                this.buildAuditingDataAt(
+                    forkId,
+                    blockHeight,
+                    disputeLatestInboundMessageBlockHash
+                ),
+            finalizeThrough
+        );
+    }
+
+    private async buildAuditingDataAt(
         forkId: ForkId,
         blockHeight: number,
         disputeLatestInboundMessageBlockHash?: Hash
@@ -395,7 +422,7 @@ export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
         stateProof: StateProofStruct;
         auditingData: DisputeAuditingDataStruct;
     }> {
-        const latestStateSnapshot = this.storage.getStateSnapshot({
+        const latestStateSnapshot = this.sm.stateProofModule.snapshotAt({
             forkId,
             height: blockHeight
         });

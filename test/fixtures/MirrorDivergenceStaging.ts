@@ -1,7 +1,7 @@
 // @spec-test-coverage-ignore: local mirror divergence staging shared by mapped local-first tests
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
 import {
-    dropStoredBlocksAbove,
+    keepFinalPointThrough,
     latestStoredHeight
 } from "@test/fixtures/ProofOwnerStaging";
 import { expect } from "chai";
@@ -45,16 +45,16 @@ export async function stageMirrorMissingJoin(
  * block only the chain and the other mirrors hold. The channel is idle
  * afterwards; `suppressWriterTimeouts` keeps every peer from disputing the
  * idle next writer, for a workflow that outlives the participant timeout.
- * With `dropLaggingBlocksFromTopUp` the lagging peer then loses its stored
- * blocks from the top-up on and rebuilds its stored proof over the rest: its
- * own final point stays below the top-up, as its mirror's does.
+ * With `keepFinalPointBelowTopUp` the lagging peer has not advanced over its
+ * blocks from the top-up on yet: its own final point stays below the top-up,
+ * as its mirror's does.
  */
 export async function stageMirrorMissingConsumedTopUp(
     h: MathPeerTestHarness,
     laggingIndex: number,
     options: {
         suppressWriterTimeouts?: boolean;
-        dropLaggingBlocksFromTopUp?: boolean;
+        keepFinalPointBelowTopUp?: boolean;
     } = {}
 ) {
     await h.scenario.preDisputeSetup();
@@ -75,8 +75,8 @@ export async function stageMirrorMissingConsumedTopUp(
         await held.heldCount(),
         "the lagging mirror must have missed the top-up"
     ).to.be.greaterThan(0);
-    if (options.dropLaggingBlocksFromTopUp)
-        await dropStoredBlocksAbove(h, laggingIndex, heightBeforeTopUp);
+    if (options.keepFinalPointBelowTopUp)
+        await keepFinalPointThrough(h, laggingIndex, heightBeforeTopUp);
     return held;
 }
 

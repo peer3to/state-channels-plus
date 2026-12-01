@@ -813,15 +813,22 @@ describe("Unit: SpectateService sync proof verification order", function () {
             }
         });
 
-        it("a participant served a proof that ends one below its own final point, whose last block is a copy of its stored block there signed again by every participant with the same snapshot → walked from the anchor, no kill in either direction: each other signer of both blocks gets a double-sign proof, the participant's own dispute is committed and the chain slashes those signers", async function () {
+        it("a participant served a proof that ends one below its own final point, whose last block is a copy of its stored block there signed again by every participant with the same snapshot → walked from the anchor, no kill in either direction and no double-sign proof: it holds no block there any more, its own final point stays and nobody is slashed", async function () {
             const h = TestSession.getHarness();
             const staged = await stageDoubleSignedCopyBelowOwnFinalPoint(h);
             const { requester, forkId, stored } = staged;
             const doubleSigners = [0, 1].map(
                 (index) => h.getPeer(index).address
             );
-            // premise: both other participants signed the stored block
+            // premise: both other participants signed the block the requester
+            // executed there, which is below its own final point
             expect(stored.signers).to.include.members(doubleSigners);
+            expect(
+                await h
+                    .control(requester)
+                    .query.isBlockHeld(forkId, staged.localFinalized.height - 1)
+                    .request()
+            ).to.equal(false);
 
             const outcome = await applyPayloads(
                 h,
@@ -843,18 +850,11 @@ describe("Unit: SpectateService sync proof verification order", function () {
                 await doubleSignProofHashes(h, requester, doubleSigners)
             ).to.deep.equal(
                 Object.fromEntries(
-                    doubleSigners.map((address) => [
-                        address,
-                        [[stored.hash, staged.copyHash]]
-                    ])
+                    doubleSigners.map((address) => [address, []])
                 )
             );
-            expect(outcome.disputeRequests).to.deep.equal([forkId]);
-            await h.assert.dispute.committedWait({
-                peersIndices: [requester.index],
-                expectedCount: 1
-            });
-            await h.assert.dispute.slashedOnChainExactly(doubleSigners);
+            expect(outcome.disputeRequests).to.deep.equal([]);
+            await h.assert.dispute.slashedOnChainExactly([]);
         });
 
         it("a participant whose signing a synced proof stopped is then served its responder's honest proof, which verifies from its own final point → the stop is never lifted on that fork", async function () {

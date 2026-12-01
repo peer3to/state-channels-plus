@@ -236,7 +236,7 @@ describe("Unit: SpectateService sync persistence and reconstruction", function (
             ).to.equal(true);
         });
 
-        it("U58: a proof carrying a finalized participant change above the construction anchor → the change point is stored and the rebuilt proof proves that hop and verifies on chain", async function () {
+        it("U58: a proof carrying a finalized participant change above the construction anchor → its hop is stored and the rebuilt proof proves that hop and verifies on chain", async function () {
             const h = TestSession.getHarness();
             const { forkId, changeHeight, remaining, release } =
                 await stageHeldUnpostedLeave(h);
@@ -389,7 +389,7 @@ describe("Unit: SpectateService sync persistence and reconstruction", function (
     });
 
     describe("skipped material", function () {
-        it("U81: a milestone wholly below the anchor whose snapshot drops a participant → accepted, its block, snapshot and change point are not stored, the rebuilt proof verifies from the anchor", async function () {
+        it("U81: a milestone wholly below the anchor whose snapshot drops a participant → accepted, its block and snapshot are not stored, the rebuilt proof verifies from the anchor", async function () {
             const h = TestSession.getHarness();
             const { forkId, onChainSnapshot, payload, latestHeight } =
                 await stageAnchoredSyncPayload(h);
@@ -435,7 +435,7 @@ describe("Unit: SpectateService sync persistence and reconstruction", function (
             });
         });
 
-        it("U81: a forged block before the anchor inside the run holding the anchor, its snapshot dropping a participant → accepted from the anchor, its block, snapshot and change point are not stored, the rebuilt proof verifies", async function () {
+        it("U81: a forged block before the anchor inside the run holding the anchor, its snapshot dropping a participant → accepted from the anchor, its block and snapshot are not stored, the rebuilt proof verifies", async function () {
             const h = TestSession.getHarness();
             const { forkId, anchor, latestHeight, payload } =
                 await stageAnchoredHistory(h, { blocksAfter: 2 });

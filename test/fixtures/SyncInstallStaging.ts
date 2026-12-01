@@ -57,14 +57,14 @@ export async function conflictingBlock(
 /**
  * The spectator stands one height below the served base. Its sync stages
  * the proof, then the install is held at its entry, before the VM write.
- * With `conflict`, a different block is stored at the base height in that
- * window, as a dispute audit stores verified blocks outside the state mutex.
- * The commit then finds the conflict: the VM is restored and nothing is
- * published. Without it the base installs and the sync reaches the tip.
+ * With `withSideBlock`, a different block is stored at the base height in
+ * that window, as a dispute audit stores replayed blocks outside the state
+ * mutex. The install looks at executed history only: either way the base
+ * installs and the sync reaches the tip.
  */
-export async function assertConflictBeforeSyncCommit(
+export async function assertSideBlockKeepsSyncInstall(
     h: MathPeerTestHarness,
-    conflict: boolean
+    withSideBlock: boolean
 ): Promise<void> {
     const { forkId, spectator, responder, tip } =
         await stageSpectatorBehindUnfinalizedTail(h, {
@@ -81,10 +81,10 @@ export async function assertConflictBeforeSyncCommit(
         h,
         { requester: spectator, responder, forkId, tip },
         async () => {
-            if (conflict)
+            if (withSideBlock)
                 expect(
                     await control.spectate
-                        .storeBlockJustPersist(
+                        .storeSideBlock(
                             Codec.encode(
                                 block.signedBlock,
                                 Type.SignedBlock
@@ -94,25 +94,15 @@ export async function assertConflictBeforeSyncCommit(
                 ).to.equal(block.hash);
         }
     );
-    if (!conflict) {
-        expect(sync).to.deep.equal({
-            synced: true,
-            rejections: [],
-            blacklisted: false,
-            latestHeight: tip
-        });
-        return;
-    }
     expect(sync).to.deep.equal({
-        synced: false,
-        rejections: ["payload persistence aborted"],
-        blacklisted: true,
-        latestHeight: baseHeight - 1
+        synced: true,
+        rejections: [],
+        blacklisted: false,
+        latestHeight: tip
     });
-    expect(await installState(h, spectator, forkId)).to.deep.equal(before);
     expect(
         await control.query.getBlockHashAt(forkId, baseHeight).request()
-    ).to.equal(block.hash);
+    ).to.not.equal(block.hash);
 }
 
 /**
@@ -143,7 +133,7 @@ export async function syncWithHeldInstall(
 
 /**
  * The spectator already holds the served base, so its sync would keep the
- * local state. Its stored base block is replaced by a different one before
+ * local state. Its executed base block is replaced by a different one before
  * the sync: the conflict is found when the proof is staged, before the
  * held-base branch, and the sync aborts with the local state kept.
  */
@@ -162,7 +152,7 @@ export async function assertConflictWhileHoldingBase(
     const control = h.control(spectator);
     expect(
         await control.spectate
-            .replaceStoredBlock(
+            .replaceExecutedBlock(
                 Codec.encode(block.signedBlock, Type.SignedBlock) as string
             )
             .request()

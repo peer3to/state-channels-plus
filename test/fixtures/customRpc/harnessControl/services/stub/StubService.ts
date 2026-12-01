@@ -28,9 +28,11 @@ import type EventSyncService from "@/stateManager/eventSync/EventSyncService";
 import type MembershipService from "@/stateManager/membership/MembershipService";
 import type StateManager from "@/stateManager/StateManager";
 import type AValidationStrategy from "@/stateManager/validationStrategy/AValidationStrategy";
+import { toProvenHistory, toStoredProof } from "@/stateProof/storedTail";
 import type { JoinRecord } from "@/storage/ForceJoinStorage";
 import { BlockOrigin, type QueuedBlockEntry } from "@/storage/QueueStorage";
 import type NetworkTransport from "@/transport/NetworkTransport";
+import type { ProvenHistory } from "@/types/disputes";
 import type {
     Address,
     BlockHeight,
@@ -603,9 +605,6 @@ export class StubService extends ANetworkRpcService<
     private restoreDisputeRequests?: () => void;
     /** The fork id of each `disputeManager.requestDispute` call since `recordDisputeRequests`. */
     private disputeRequestForkIds: ForkId[] = [];
-    private restoreLeftForkReleases?: () => void;
-    /** Each `agreementManager.tryReleaseLeftFork` call since `recordLeftForkReleases`: its fork and its settling. */
-    private leftForkReleases: { forkId: ForkId; settled: Promise<void> }[] = [];
     /** Record of `stubFailNextRestoreAndHoldAbort`, once installed. */
     public failedRestore?: FailedRestoreRecord;
     /** The real runtime abort that `stubFailNextRestoreAndHoldAbort` held. */
@@ -1413,11 +1412,6 @@ export class StubService extends ANetworkRpcService<
         };
     }
 
-    /** Turn this host's history pruning (`PRUNE_HISTORY`) on or off. */
-    public setHistoryPruning(isPruned: boolean): void {
-        this.sm.stateProofModule.pruneHistory = isPruned;
-    }
-
     public restoreMaxTransactionBytes(): void {
         this.restoreTransactionBytes?.();
         this.restoreTransactionBytes = undefined;
@@ -1451,6 +1445,9 @@ export class StubService extends ANetworkRpcService<
 
     get sm() {
         return this.p2pManager.stateManager;
+    }
+    get executedHistory() {
+        return this.p2pManager.localRpc.query.executedHistory;
     }
 
     /** Record one `spectateService.requestSync` call and release anyone waiting on it. */
@@ -2425,46 +2422,6 @@ export class StubService extends ANetworkRpcService<
         this.restoreDisputeRequests?.();
         this.restoreDisputeRequests = undefined;
         return [...this.disputeRequestForkIds];
-    }
-
-    /**
-     * Record (and forward) this peer's `agreementManager.tryReleaseLeftFork`
-     * calls, the release of a fork the chain anchor left.
-     */
-    public recordLeftForkReleases(): void {
-        this.restoreLeftForkReleases?.();
-        const agreementManager = this.sm.agreementManager;
-        const release = Reflect.get(agreementManager, "tryReleaseLeftFork") as (
-            forkId: ForkId
-        ) => Promise<void>;
-        this.leftForkReleases = [];
-        this.restoreLeftForkReleases = () => {
-            Reflect.deleteProperty(agreementManager, "tryReleaseLeftFork");
-        };
-        Reflect.set(
-            agreementManager,
-            "tryReleaseLeftFork",
-            (forkId: ForkId) => {
-                const released = release.call(agreementManager, forkId);
-                // the caller logs a failed release; the record only waits for it
-                this.leftForkReleases.push({
-                    forkId,
-                    settled: released.catch(() => undefined)
-                });
-                return released;
-            }
-        );
-    }
-
-    /**
-     * Undo {@link recordLeftForkReleases} once every recorded release has
-     * settled; returns the fork id of each recorded call.
-     */
-    public async restoreRecordedLeftForkReleases(): Promise<ForkId[]> {
-        this.restoreLeftForkReleases?.();
-        this.restoreLeftForkReleases = undefined;
-        await Promise.all(this.leftForkReleases.map(({ settled }) => settled));
-        return this.leftForkReleases.map(({ forkId }) => forkId);
     }
 
     public recordSyncFinalityReads(): void {
@@ -4210,15 +4167,15 @@ export class StubService extends ANetworkRpcService<
     public holdStateMutexOnState(height: BlockHeight): void {
         const sm = this.sm;
         const machine = sm.diamondStateMachine;
-        const snapshot = sm.storage.getStateSnapshot({
-            forkId: sm.forkId,
-            height
-        });
-        const heldState = snapshot
-            ? sm.storage.stateMachineStates.getStateMachineState(
-                  snapshot.stateMachineStateHash as Hash
-              )
-            : undefined;
+        // this peer's own final point can be past the height
+        const block = this.executedHistory.getBlock(sm.forkId, height);
+        const heldState = block
+            ? this.executedHistory.getPointOf(block)?.encodedState
+            : this.executedHistory.getState(
+                  sm.storage.stateSnapshots.getGenesisSnapshotByForkId(
+                      sm.forkId
+                  )!.stateMachineStateHash
+              );
         if (!heldState)
             throw new Error(`No state machine state at height ${height}`);
         this.releaseStateMutex();
@@ -4297,29 +4254,6 @@ export class StubService extends ANetworkRpcService<
     }
 
     /**
-     * Test-harness pruning of history below an anchor: deletes this peer's
-     * stored blocks of `forkId` below `anchorHeight` through the real
-     * `BlockStorage.deleteBlock`, keeping the anchor block and everything
-     * above it. Snapshots and state-machine states stay on purpose: a test
-     * that needs them gone too uses `pruneHistoryBelowAnchor`. Returns the
-     * pruned heights.
-     */
-    public pruneStoredBlocksBelowAnchor(
-        forkId: ForkId,
-        anchorHeight: BlockHeight
-    ): BlockHeight[] {
-        const blocks = this.sm.storage.blocks;
-        if (!blocks.getBlock(forkId, anchorHeight))
-            throw new Error(
-                `pruneStoredBlocksBelowAnchor: no stored anchor block at height ${anchorHeight} of ${forkId}`
-            );
-        const pruned: BlockHeight[] = [];
-        for (let height = 0; height < anchorHeight; height++)
-            if (blocks.deleteBlock(forkId, height)) pruned.push(height);
-        return pruned;
-    }
-
-    /**
      * Fault injection: the next execution of the block at `forkId:height`
      * (`SnapshotAssemblyService.assembleFromTransaction`, the state
      * transition step of every replay) throws a genuine internal error
@@ -4389,36 +4323,179 @@ export class StubService extends ANetworkRpcService<
     }
 
     /**
-     * Test-harness rebuild of this peer's stored proof of `forkId` after a
-     * test edited its block history: the queued writes settle, the stored
-     * proof is dropped, and the real advance builds it again over the edited
-     * history from the local diamond's anchor. The stored proof is never
-     * checked against storage, so an edit alone does not move it.
+     * `rewindStoredProof`, and the blocks above `options.throughHeight` are
+     * forgotten, as if this peer never got them.
      */
-    public async rebuildStoredProof(forkId: ForkId): Promise<void> {
-        const stateProofModule = this.sm.stateProofModule;
+    public async rebuildStoredProof(
+        forkId: ForkId,
+        options: {
+            throughHeight?: BlockHeight;
+            finalizeThrough?: BlockHeight;
+        } = {}
+    ): Promise<void> {
+        await this.sm.stateProofModule.advanceStoredProof(forkId);
+        if (options.throughHeight !== undefined)
+            this.executedHistory.forgetAbove(forkId, options.throughHeight);
+        await this.rewindStoredProof(forkId, options);
+    }
+
+    /**
+     * `run` with this peer's stored proof of `forkId` as with its head at
+     * `height`; `finalizeThrough` as in `rewindStoredProof`.
+     */
+    public async withHeadAt<T>(
+        forkId: ForkId,
+        height: BlockHeight,
+        run: () => Promise<T>,
+        finalizeThrough?: BlockHeight
+    ): Promise<T> {
+        const { storedProofs } = this.sm.storage;
+        const stored = storedProofs.get(forkId);
+        if (!stored || height >= Number(stored.latestSnapshot.blockHeight))
+            return run();
+        await this.rewindStoredProof(forkId, {
+            throughHeight: height,
+            finalizeThrough
+        });
+        try {
+            return await run();
+        } finally {
+            storedProofs.set(forkId, stored);
+            // the write of the lower head pruned the points above `height`
+            const { stateSnapshots, stateMachineStates } = this.sm.storage;
+            for (const struct of [
+                stored.anchorSnapshot,
+                ...stored.hops.map(({ snapshot }) => snapshot)
+            ])
+                stateSnapshots.storeStateSnapshot(StateSnapshot.from(struct));
+            const finalized = StateSnapshot.from(stored.finalizedSnapshot);
+            const { points } = this.executedHistory.getHistoryFrom(forkId, 0);
+            for (const { snapshot, encodedState } of points) {
+                if (
+                    !finalized.isGenesis &&
+                    snapshot.blockHeight < finalized.blockHeight
+                )
+                    continue;
+                stateSnapshots.storeStateSnapshot(snapshot);
+                stateMachineStates.storeStateMachineState(encodedState);
+            }
+        }
+    }
+
+    /**
+     * Test-harness rewind: drops this peer's stored proof of `forkId` and
+     * builds it again over the blocks it executed, up to
+     * `options.throughHeight` when given. With `options.finalizeThrough`
+     * only the blocks up to that height are advanced over; those above it
+     * are its tail, not advanced yet (as right after their commit).
+     */
+    public async rewindStoredProof(
+        forkId: ForkId,
+        options: {
+            throughHeight?: BlockHeight;
+            finalizeThrough?: BlockHeight;
+        } = {}
+    ): Promise<void> {
+        const { stateProofModule, storage } = this.sm;
         await stateProofModule.advanceStoredProof(forkId);
-        this.sm.storage.storedProofs.delete(forkId);
+        const stored = storage.storedProofs.get(forkId)!;
+        const throughHeight = options.throughHeight ?? Infinity;
+        const { blocks, points } = this.executedHistory.getHistoryFrom(
+            forkId,
+            0
+        );
+        const storedAnchor = StateSnapshot.from(stored.anchorSnapshot);
+        const isAnchorKept =
+            storedAnchor.isGenesis || storedAnchor.blockHeight <= throughHeight;
+        const anchor = isAnchorKept
+            ? storedAnchor
+            : storage.stateSnapshots.getGenesisSnapshotByForkId(forkId)!;
+        const anchorHeight = anchor.isGenesis ? -1 : anchor.blockHeight;
+        // the advance prunes the points below its final point
+        const holdPoints = () => {
+            for (const { snapshot, encodedState } of points) {
+                storage.stateSnapshots.storeStateSnapshot(snapshot);
+                storage.stateMachineStates.storeStateMachineState(encodedState);
+            }
+        };
+        holdPoints();
+        const encodedAnchorState =
+            storage.stateMachineStates.getStateMachineState(
+                anchor.stateMachineStateHash
+            );
+        if (encodedAnchorState === undefined)
+            throw new Error("rebuildStoredProof: no state at the anchor");
+        const setTail = (
+            proven: ProvenHistory,
+            fromHeight: BlockHeight,
+            toHeight: BlockHeight
+        ) => {
+            const tail = blocks.filter(
+                (block) =>
+                    block.height >= fromHeight &&
+                    block.height <= Math.min(toHeight, throughHeight)
+            );
+            const last = tail.at(-1);
+            const head = (last && this.executedHistory.getPointOf(last)) ?? {
+                snapshot: anchor,
+                encodedState: encodedAnchorState
+            };
+            storage.storedProofs.set(
+                forkId,
+                toStoredProof(proven, {
+                    tail: tail.map((block) => block.blockConfirmationStruct),
+                    latestSnapshot: head.snapshot.toStruct(),
+                    encodedLatestState: head.encodedState
+                })
+            );
+        };
+        const topHeight = blocks.at(-1)?.height ?? -1;
+        setTail(
+            {
+                anchorSnapshot: anchor.toStruct(),
+                hops: [],
+                finalizedSnapshot: anchor.toStruct(),
+                encodedFinalizedState: encodedAnchorState
+            },
+            Math.max(anchorHeight, 0),
+            options.finalizeThrough ?? topHeight
+        );
         await stateProofModule.advanceStoredProof(forkId);
+        if (options.finalizeThrough === undefined) return;
+        const finalized = storage.storedProofs.get(forkId)!;
+        setTail(
+            toProvenHistory(finalized),
+            finalized.hops.length > 0
+                ? Number(finalized.finalizedSnapshot.blockHeight) + 1
+                : Math.max(anchorHeight, 0),
+            topHeight
+        );
+        holdPoints();
+    }
+
+    /**
+     * Re-root this peer's stored proof at the snapshot with `snapshotHash`,
+     * one it had at its head (the node itself may have pruned it).
+     */
+    public reRootStoredProof(snapshotHash: Hash): Promise<void> {
+        const point = this.executedHistory.getPoint(snapshotHash);
+        if (!point)
+            throw new Error(`reRootStoredProof: unknown ${snapshotHash}`);
+        return this.sm.stateProofModule.reRootStoredProof(point.snapshot);
     }
 
     /**
      * Test-harness removal of one signer's confirmation signature from this
-     * peer's stored block of `forkId` at `height` (the author's signature
-     * cannot be removed). The block is stored again without it; the view does
-     * not move.
+     * peer's executed block of `forkId` at `height` (the author's signature
+     * cannot be removed). The final point does not move until
+     * `rebuildStoredProof`.
      */
     public stripStoredBlockSignature(
         forkId: ForkId,
         height: BlockHeight,
         signer: Address
     ): void {
-        const blocks = this.sm.storage.blocks;
-        const block = blocks.getBlock(forkId, height);
-        if (!block)
-            throw new Error(
-                `stripStoredBlockSignature: no stored block at height ${height} of ${forkId}`
-            );
+        const block = this.getExecutedBlockOrThrow(forkId, height);
         if (block.author === signer)
             throw new Error(
                 "stripStoredBlockSignature: the author's signature cannot be removed"
@@ -4431,13 +4508,20 @@ export class StubService extends ANetworkRpcService<
             throw new Error(
                 `stripStoredBlockSignature: ${signer} did not sign height ${height}`
             );
-        const stripped = block.authorSignedCopy().expandSignatures(kept);
-        blocks.deleteBlock(forkId, height);
-        blocks.storeBlock(stripped, {
-            hash: stripped.hash,
-            coordinates: stripped.coordinates,
-            justPersist: true
-        });
+        this.replaceExecutedBlock(
+            block.authorSignedCopy().expandSignatures(kept)
+        );
+    }
+
+    /**
+     * Test-harness removal of every confirmation signature from this peer's
+     * executed block of `forkId` at `height`. The final point does not move
+     * until `rebuildStoredProof`.
+     */
+    public keepOnlyBlockSignature(forkId: ForkId, height: BlockHeight): void {
+        this.replaceExecutedBlock(
+            this.getExecutedBlockOrThrow(forkId, height).authorSignedCopy()
+        );
     }
 
     /**
@@ -4462,48 +4546,6 @@ export class StubService extends ANetworkRpcService<
         return this.sm.storage.stateMachineStates.deleteStateMachineState(
             stateHash
         );
-    }
-
-    /** Test-harness pruning of one stored block through the real `BlockStorage.deleteBlock`. */
-    public deleteStoredBlock(forkId: ForkId, height: BlockHeight): boolean {
-        return this.sm.storage.blocks.deleteBlock(forkId, height);
-    }
-
-    /**
-     * Test-harness pruning of the history below an anchor through the real
-     * `Storage.pruneBelowAnchor`: the blocks, snapshots, their states and
-     * change points of `forkId` below `anchorHeight`. The anchor block, its
-     * snapshot and state, and the fork genesis are kept. Returns the heights
-     * and the snapshot hashes of the stored blocks below the anchor that the
-     * prune removed.
-     */
-    public pruneHistoryBelowAnchor(
-        forkId: ForkId,
-        anchorHeight: BlockHeight
-    ): { prunedHeights: BlockHeight[]; prunedSnapshotHashes: Hash[] } {
-        const { blocks, stateSnapshots } = this.sm.storage;
-        if (!blocks.getBlock(forkId, anchorHeight))
-            throw new Error(
-                `pruneHistoryBelowAnchor: no stored anchor block at height ${anchorHeight} of ${forkId}`
-            );
-        const before: { height: BlockHeight; snapshotHash: Hash }[] = [];
-        for (let height = 0; height < anchorHeight; height++) {
-            const block = blocks.getBlock(forkId, height);
-            if (block)
-                before.push({ height, snapshotHash: block.stateSnapshotHash });
-        }
-        this.sm.storage.pruneBelowAnchor(forkId, anchorHeight);
-        return {
-            prunedHeights: before
-                .filter(({ height }) => !blocks.getBlock(forkId, height))
-                .map(({ height }) => height),
-            prunedSnapshotHashes: before
-                .filter(
-                    ({ snapshotHash }) =>
-                        !stateSnapshots.getStateSnapshotByHash(snapshotHash)
-                )
-                .map(({ snapshotHash }) => snapshotHash)
-        };
     }
 
     /**
@@ -6263,6 +6305,35 @@ export class StubService extends ANetworkRpcService<
             if (hide) return [];
             return original(filter);
         }) as typeof provider.getLogs;
+    }
+
+    /** The block this peer executed at `height` of `forkId`. */
+    private getExecutedBlockOrThrow(
+        forkId: ForkId,
+        height: BlockHeight
+    ): Block {
+        const block = this.executedHistory.getBlock(forkId, height);
+        if (!block)
+            throw new Error(
+                `No executed block at height ${height} of ${forkId}`
+            );
+        return block;
+    }
+
+    /** Replaces an executed block by `copy`, in the archive and in the tail. */
+    private replaceExecutedBlock(copy: Block): void {
+        const { forkId, height } = copy;
+        this.executedHistory.replaceBlock(copy);
+        const { storedProofs } = this.sm.storage;
+        const stored = storedProofs.get(forkId)!;
+        storedProofs.set(forkId, {
+            ...stored,
+            tail: stored.tail.map((confirmation) =>
+                Block.fromBlockConfirmation(confirmation).height === height
+                    ? copy.blockConfirmationStruct
+                    : confirmation
+            )
+        });
     }
 }
 

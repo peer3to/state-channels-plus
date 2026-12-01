@@ -234,10 +234,7 @@ export async function missingBlockHeights(
     const missing: number[] = [];
     for (let height = from; height <= to; height++)
         if (
-            (await h
-                .control(peer)
-                .query.getBlockHashAt(forkId, height)
-                .request()) === null
+            !(await h.control(peer).query.isBlockHeld(forkId, height).request())
         )
             missing.push(height);
     return missing;
@@ -357,22 +354,21 @@ export async function keepOnlyAuthorSignatures(
         .control(peer)
         .stub.settleConfirmationOperations(blockHashes)
         .request();
-    await h.execOnHost(
+    const isCopyQueued = await h.execOnHost(
         peer,
-        async (sm, args) => {
-            const blocks = sm.storage.blocks;
-            for (const height of args.heights) {
-                const block = blocks.getBlock(args.forkId, height);
-                if (!block) throw new Error(`No stored block at ${height}`);
-                // a queued copy would merge its signatures back later
-                if (sm.storage.queues.getQueuedEntry(block.hash))
-                    throw new Error(`A copy of block ${height} is queued`);
-                blocks.deleteBlock(args.forkId, height);
-                blocks.storeBlock(block.authorSignedCopy());
-            }
-        },
-        { forkId, heights }
+        // a queued copy would merge its signatures back later
+        (sm, args) =>
+            args.blockHashes.some(
+                (blockHash) => !!sm.storage.queues.getQueuedEntry(blockHash)
+            ),
+        { blockHashes }
     );
+    if (isCopyQueued) throw new Error("A copy of a block is queued");
+    for (const height of heights)
+        await h
+            .control(peer)
+            .stub.keepOnlyBlockSignature(forkId, height)
+            .request();
 }
 
 /**
@@ -694,23 +690,6 @@ export async function stageUnpostedLeave(h: MathPeerTestHarness) {
     if (changeHeight === undefined)
         throw new Error("The leave recorded no participant change");
     return { forkId, leaverIndex, remaining, changeHeight };
-}
-
-/**
- * Prune the peer's history below `anchorHeight` through the real
- * `Storage.pruneBelowAnchor`. The anchor block, its snapshot and state, and
- * the fork genesis stay. Returns the pruned block heights and snapshot hashes.
- */
-export function pruneBelowAnchor(
-    h: MathPeerTestHarness,
-    peer: Peer,
-    forkId: ForkId,
-    anchorHeight: number
-) {
-    return h
-        .control(peer)
-        .stub.pruneHistoryBelowAnchor(forkId, anchorHeight)
-        .request();
 }
 
 /**

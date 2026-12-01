@@ -28,14 +28,12 @@ export default class CalldataPostingService {
     public maybePostBlockOnChain(blockHash: Hash) {
         const sm = this.stateManager;
         // Retrieve the latest version of the block from storage (with all collected signatures)
-        const block =
-            sm.stateProofModule.tailBlock(sm.forkId, blockHash) ??
-            sm.storage.blocks.getBlock(blockHash);
+        const block = sm.stateProofModule.tailBlock(sm.forkId, blockHash);
         if (!block) {
             return;
         }
         // If not everyone has signed, do the on-chain post
-        const participants = sm.storage.getParticipantsUnion(
+        const participants = sm.stateProofModule.getParticipantsUnion(
             block.coordinates,
             block.stateSnapshotHash
         );
@@ -47,7 +45,7 @@ export default class CalldataPostingService {
             );
             // TODO - this can be race conditioned and we could be granted extra time, but we don't care to check that on-chain and will assume we're not granted extra time for this
             const previousRelevantTimestamp =
-                sm.storage.getPreviousRelevantTimestamp(
+                sm.stateProofModule.getPreviousRelevantTimestamp(
                     block.coordinates,
                     block.author
                 );

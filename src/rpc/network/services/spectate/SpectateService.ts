@@ -10,6 +10,7 @@ import { findDoubleSigners } from "@/stateManager/utils/findDoubleSigners";
 import {
     ProofTier,
     type ProofTierWalk,
+    type StatePoint,
     type StateProofEvidence
 } from "@/stateProof/types";
 import NetworkTransport from "@/transport/NetworkTransport";
@@ -27,12 +28,9 @@ import { StateProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes
 import { ZeroHash } from "ethers";
 
 /** The state a sync installs and where its last-run replay starts. */
-type SyncReplayBase = {
-    snapshot: StateSnapshot;
-    state: Bytes;
-    fromIndex: number;
-    /** an earlier base block below the walk's start, which the walk never stored */
-    block?: Block;
+type SyncReplayBase = StatePoint & {
+    /** the blocks from the base's to the final point, replayed before the install */
+    blocks: Block[];
 };
 
 type VerifiedSync = {
@@ -919,9 +917,9 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
                 );
 
             // 2.10) verify outboundMessageBlocks of the latest fork from the on-chain anchor (1) when it is on
-            // this fork, else from the fork genesis (2.6), to the installed state. Only the run above the
+            // this fork, else from the fork genesis (2.6), to the base. Only the run above the
             // anchor is kept: a later snapshot post and a dispute carry nothing below it. An anchor above
-            // the installed state leaves nothing to keep; the replay adds the later blocks.
+            // the base leaves nothing to keep; the replay adds the later blocks.
             const outboundStart =
                 onChainSnapshot.forkID === forkId
                     ? onChainSnapshot
@@ -941,12 +939,12 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
                     "latest-fork outbound blocks invalid"
                 );
 
-            // 2.11) verify balance invariant of the installed state -> abort otherwise
+            // 2.11) verify balance invariant of the base's state -> abort otherwise
             const isValidBalance =
                 await stateManager.stateChannelManagerContract.verifyBalanceInvariantCheckSnapshot.staticCall(
                     channelId,
                     base.snapshot.snapshotData,
-                    base.state
+                    base.encodedState
                 );
             if (!isValidBalance)
                 return this.rejectSync(peerAddress, "balance invariant failed");
@@ -966,11 +964,12 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
                     selfReducedForkIds: reducedByThisSync
                 }
             );
-            // a stored proof written meanwhile is no fault of the responder:
-            // no verdict, the sync retry asks again
+            // a stored proof written meanwhile, or one this peer cannot store
+            // yet, is no fault of the responder: no verdict, the sync retry
+            // asks again
             if (isStale) {
                 this.logger.warn(
-                    "applySyncResponse - the stored proof changed during the install, no verdict",
+                    "applySyncResponse - the proof cannot be stored now, no verdict",
                     { peerAddress }
                 );
                 return { synced: false };
@@ -982,10 +981,10 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
                 );
 
             // 5) replay the last run from the installed point
-            // from the base on, every block is decoded and linked
-            const tail = lastRun.slice(base.fromIndex) as Block[];
+            // from the final point on, every block is decoded and linked
+            const tail = lastRun.slice(walk.replayBlockIndex) as Block[];
             this.logger.debug(
-                `Spectate sync - BlockConfirmation pipeline for ${tail.length} blocks from height ${base.snapshot.blockHeight + 1}`
+                `Spectate sync - BlockConfirmation pipeline for ${tail.length} blocks from height ${walk.finalizedSnapshot.blockHeight + 1}`
             );
             for (const block of tail) {
                 const isOk =
@@ -1003,7 +1002,7 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
                     );
             }
             this.logger.debug(
-                `Spectate sync - next block height after pipeline ${stateManager.storage.blocks.getNextBlockHeight(currentForkId)}`
+                `Spectate sync - next block height after pipeline ${stateManager.stateProofModule.nextHeight(currentForkId)}`
             );
             // 6) If state requested (forkId,blockHeight) - check if blockHeight reached
             if (
@@ -1236,21 +1235,17 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
         }
 
         const latestBlockHeight =
-            stateManager.storage.blocks.getLatestBlockHeight(forkId);
+            stateManager.stateProofModule.nextHeight(forkId) - 1;
 
         // A pinned height is a minimum. Serve the newest proof available, but
         // refuse a target above it rather than silently returning older state.
         if (_blockHeight !== undefined && _blockHeight > latestBlockHeight) {
             return undefined;
         }
-        const targetBlockHeight = latestBlockHeight;
         // A computed, uninstalled successor has no local blocks or milestones:
         // its proof is empty and its genesis is the final point.
         const built = hasInstalledGenesis
-            ? await stateManager.stateProofModule.buildStateProof(
-                  forkId,
-                  targetBlockHeight
-              )
+            ? await stateManager.stateProofModule.buildStateProof(forkId)
             : undefined;
         const latestStateProof: StateProofStruct = built?.stateProof ?? {
             milestones: []
@@ -1366,13 +1361,12 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
     }
 
     /**
-     * The state the sync installs and the last-run index its replay starts
-     * at: the walk's final point with this peer's own state or the served
-     * state, else an earlier point of the last run (or the genesis before
-     * block 0) whose served state the replay carries to the final point. An
-     * earlier point must link by hash to the verified final block, so the
-     * replay can only reach the verified state. A later point would skip
-     * unfinalized blocks: none.
+     * The verified point with a held state: the walk's final point with this
+     * peer's own state or the served state, else an earlier point of the
+     * last run (or the genesis before block 0) whose served state the run's
+     * next blocks carry to the final point. An earlier point must link by
+     * hash to the verified final block, so the replay can only reach the
+     * verified state. A later point would skip unfinalized blocks: none.
      */
     private getReplayBase(
         syncPayload: SyncPayload,
@@ -1389,8 +1383,8 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
         if (ownState !== undefined || finalized.commitsToState(servedState))
             return {
                 snapshot: finalized,
-                state: ownState ?? servedState,
-                fromIndex: walk.replayBlockIndex
+                encodedState: ownState ?? servedState,
+                blocks: []
             };
         // the verified final block is the one before the walk's tail
         const finalIndex = walk.replayBlockIndex - 1;
@@ -1402,6 +1396,9 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
             }
             return true;
         };
+        // every block of a linked run decoded
+        const getRun = (from: number) =>
+            lastRun.slice(from, finalIndex + 1) as Block[];
         const genesis = StateSnapshot.from(
             syncPayload.latestForkGenesisSnapshot
         );
@@ -1412,7 +1409,11 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
             first.previousBlockHash === genesis.hash &&
             linksToFinal(0)
         )
-            return { snapshot: genesis, state: servedState, fromIndex: 0 };
+            return {
+                snapshot: genesis,
+                encodedState: servedState,
+                blocks: getRun(0)
+            };
         for (const struct of syncPayload.milestoneSnapshots) {
             const snapshot = StateSnapshot.from(struct);
             if (snapshot.stateMachineStateHash !== servedHash) continue;
@@ -1422,9 +1423,8 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
             if (index !== -1 && index < finalIndex && linksToFinal(index))
                 return {
                     snapshot,
-                    state: servedState,
-                    fromIndex: index + 1,
-                    block: lastRun[index]
+                    encodedState: servedState,
+                    blocks: getRun(index + 1)
                 };
         }
         return undefined;
@@ -1432,13 +1432,14 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
 
     /**
      * Persists the verified sync: dispute windows, the genesis, outbound
-     * runs, the proof material the walk verified (final history advances the
-     * view), then installs the replay base unless this peer's height on the
-     * base's fork is already at or above it. Existing data is never
-     * overwritten. The history and the stored proof are stored in the same
-     * synchronous step that installs the base, so no task sees them before
-     * the fork swap. `isStale`: the install aborted because the stored proof
-     * changed after it was staged (no fault of the responder).
+     * runs, the stored proof the walk gives, then installs the walk's final
+     * point unless this peer's height on its fork is already at or above it.
+     * From an earlier base the blocks up to the final point are replayed
+     * first. Existing data is never overwritten. The stored proof is stored
+     * in the same synchronous step that installs its final point, so no task
+     * sees it before the fork swap. `isStale`: the install aborted because
+     * the stored proof changed after it was staged or cannot be stored now
+     * (no fault of the responder).
      */
     public async persistSyncPayload(
         syncPayload: SyncPayload,
@@ -1450,17 +1451,24 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
             async () => {
                 this.logger.debug(`Persisting sync payload`, syncPayload);
                 const storage = stateManager.storage;
-                const forkId = base.snapshot.forkID;
-                // verified history conflicting with what this peer holds: abort
-                const persistProof =
-                    stateManager.agreementManager.stageVerifiedProof(
+                const finalized = walk.finalizedSnapshot;
+                const forkId = finalized.forkID;
+                // verified history conflicting with what this peer executed: abort
+                if (
+                    stateManager.agreementManager.conflictsWithExecuted(
                         syncPayload.stateProof,
-                        evidence,
-                        walk,
-                        { replayFromIndex: base.fromIndex }
+                        walk
+                    )
+                )
+                    return { shouldAbort: true, isStale: false };
+                const replayed =
+                    await stateManager.snapshotAssemblyService.unsafeReplay(
+                        base,
+                        base.blocks
                     );
-                if (!persistProof) return { shouldAbort: true, isStale: false };
-                // the stored proof the walk proves, written with the history
+                if (!replayed) return { shouldAbort: true, isStale: false };
+                const { encodedState } = replayed.at(-1) ?? base;
+                // the stored proof the walk proves, written with the install
                 const storedProof =
                     await stateManager.stateProofModule.stageSyncedStoredProof(
                         syncPayload.stateProof,
@@ -1469,10 +1477,9 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
                         StateSnapshot.from(
                             syncPayload.latestForkGenesisSnapshot
                         ),
-                        base.snapshot.hash === walk.finalizedSnapshot.hash
-                            ? base.state
-                            : undefined
+                        encodedState
                     );
+                if (!storedProof) return { shouldAbort: false, isStale: true };
                 let isStale = false;
                 const persistHistory = () => {
                     // the stored proof changed since it was staged: abort
@@ -1481,7 +1488,6 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
                         isStale = true;
                         return false;
                     }
-                    if (!persistProof()) return false;
                     for (const dw of syncPayload.disputeWindows) {
                         // no reduction checks a confirmation's signatures, so the
                         // window's disputes come from chain logs only. only this
@@ -1522,34 +1528,39 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
                         storage.outboundMessages.store(omb);
                     for (const omb of syncPayload.outboundMessageBlocksOfTheLatestFork)
                         storage.outboundMessages.store(omb);
-                    if (base.block) storage.blocks.storeBlock(base.block);
+                    for (const { outboundMessageBlock } of replayed)
+                        if (outboundMessageBlock)
+                            storage.outboundMessages.store(
+                                outboundMessageBlock
+                            );
                     storedProof.write();
                     return true;
                 };
 
                 // the install is monotonic: on the same fork it never moves
                 // the height the live pipeline executes at down
-                const baseHeight =
-                    base.fromIndex === 0 ? -1 : base.snapshot.blockHeight;
+                const finalHeight = finalized.isGenesis
+                    ? -1
+                    : finalized.blockHeight;
                 const localLatestHeight =
-                    storage.blocks.getLatestBlockHeight(forkId);
-                const holdsBase =
+                    stateManager.stateProofModule.nextHeight(forkId) - 1;
+                const holdsFinalPoint =
                     stateManager.forkId === forkId &&
-                    localLatestHeight >= baseHeight;
-                if (holdsBase) {
+                    localLatestHeight >= finalHeight;
+                if (holdsFinalPoint) {
                     if (!persistHistory())
                         return { shouldAbort: true, isStale };
                     this.logger.info(
                         "Sync keeps the local state: it already holds the installed point or a later one",
-                        { forkId, baseHeight, localLatestHeight }
+                        { forkId, finalHeight, localLatestHeight }
                     );
                     return { shouldAbort: false, isStale: false };
                 }
-                // a conflict found after the VM write restores the VM
+                // an abort after the VM write restores the VM
                 const installed =
                     await stateManager.stateApplicationService.unsafeSetLatestState(
-                        base.snapshot.toStruct(),
-                        base.state,
+                        finalized.toStruct(),
+                        encodedState,
                         undefined,
                         persistHistory
                     );
@@ -1717,7 +1728,7 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
                     block.height <= startHeight
                 )
                     continue;
-                const stored = stateManager.storage.blocks.getBlock(
+                const stored = stateManager.stateProofModule.heldBlock(
                     forkId,
                     block.height
                 );

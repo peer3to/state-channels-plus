@@ -1,7 +1,14 @@
 import ADiamondStateMachine from "../ADiamondStateMachine";
 import AgreementManager from "../agreementManager";
 import { StateSnapshot } from "../models";
-import { Address, ChannelId, ForkId, Hash } from "../types/types";
+import {
+    Address,
+    BlockHeight,
+    Bytes,
+    ChannelId,
+    ForkId,
+    Hash
+} from "../types/types";
 import type EventSyncService from "@/stateManager/eventSync/EventSyncService";
 import type StateProofModule from "@/stateProof/StateProofModule";
 import type { BuiltStateProof } from "@/stateProof/types";
@@ -197,15 +204,12 @@ export default class DisputeBuilder {
         const builtStateProof =
             latestStateProof?.blockHeight === inputs.latestBlockHeight
                 ? latestStateProof
-                : await this.stateProofModule.tryBuildStateProof(
-                      forkId,
-                      inputs.latestBlockHeight
-                  );
+                : await this.stateProofModule.tryBuildStateProof(forkId);
         if (!builtStateProof) return undefined;
         // evidence stored while the proof was built goes in too
         const latest = await this.readInputs(forkId);
         // a block that landed meanwhile needs its own proof
-        if (latest.latestBlockHeight !== inputs.latestBlockHeight)
+        if (latest.latestBlockHeight !== builtStateProof.blockHeight)
             return this.constructDispute(forkId, options);
         const result = await this.fitUploadCap(
             forkId,
@@ -274,9 +278,11 @@ export default class DisputeBuilder {
             height >= lowestHeight;
             height--
         ) {
-            // the block is not held (pruned, or below a compact sync): the
-            // search stops, as no proof of this height can be built
-            if (!this.storage.blocks.getBlock(forkId, height)) break;
+            // below the final point: neither this state nor a lower one is held
+            if (!this.readStateAt(forkId, height)) break;
+            // read before the proof is built: a final point that moves
+            // meanwhile prunes this height
+            const cutInputs = await this.readInputs(forkId, height);
             const builtStateProof =
                 await this.stateProofModule.tryBuildStateProof(forkId, height, {
                     heldTailOnly: true
@@ -284,11 +290,7 @@ export default class DisputeBuilder {
             // below the anchor, or a block of the run this height's proof
             // needs is not held (pruned): no lower height proves anything
             if (!builtStateProof) break;
-            const cut = await this.build(
-                forkId,
-                await this.readInputs(forkId, height),
-                builtStateProof
-            );
+            const cut = await this.build(forkId, cutInputs, builtStateProof);
             const cutEncodedDisputeBytes = encodedDisputeBytesOf(cut);
             if (cutEncodedDisputeBytes > maxDisputeUploadBytes) continue;
             this.logger.warn(
@@ -379,20 +381,23 @@ export default class DisputeBuilder {
     /** The inputs at `height`, by default this peer's latest block. */
     private async readInputs(
         forkId: ForkId,
-        latestBlockHeight: number = this.storage.blocks.getLatestBlockHeight(
-            forkId
-        )
+        latestBlockHeight: number = this.stateProofModule.nextHeight(forkId) - 1
     ): Promise<DisputeInputs> {
+        // read with the snapshot: a later head prunes it
+        const latestStateMachineState = this.readStateAt(
+            forkId,
+            latestBlockHeight
+        );
         const [latestStateSnapshot, _onChainSlashes, _participants] =
             await Promise.all([
-                this.storage.getStateSnapshot({
+                this.stateProofModule.snapshotAt({
                     forkId,
                     height: latestBlockHeight
                 }),
                 this.diamondStateMachine.localDiamondContract.getOnChainSlashedParticipants(
                     this.channelId
                 ),
-                this.storage.getParticipantsUnion({
+                this.stateProofModule.getParticipantsUnion({
                     forkId,
                     height: latestBlockHeight
                 })
@@ -420,11 +425,6 @@ export default class DisputeBuilder {
         if (!latestStateSnapshot) {
             throw new Error("createDispute - missing state snapshot");
         }
-
-        const latestStateMachineState =
-            this.storage.stateMachineStates.getStateMachineState(
-                latestStateSnapshot.stateMachineStateHash
-            );
 
         if (!latestStateMachineState) {
             throw new Error(
@@ -539,10 +539,23 @@ export default class DisputeBuilder {
         };
     }
 
+    /** The state after the block at `height` (-1: at the fork genesis), when held. */
+    private readStateAt(
+        forkId: ForkId,
+        height: BlockHeight
+    ): Bytes | undefined {
+        const snapshot = this.stateProofModule.snapshotAt({ forkId, height });
+        return (
+            snapshot &&
+            this.storage.stateMachineStates.getStateMachineState(
+                snapshot.stateMachineStateHash
+            )
+        );
+    }
+
     private async build(
         forkId: ForkId,
         {
-            latestBlockHeight,
             latestStateSnapshot,
             latestStateMachineState,
             fraudProofsToApply,

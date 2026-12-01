@@ -8,7 +8,7 @@ import Clock from "@/Clock";
 import ANetworkRpcMethods from "@/rpc/network/ANetworkRpcMethods";
 
 import type NetworkTransport from "@/transport/NetworkTransport";
-import type { ForkId, Hash } from "@/types/types";
+import type { BlockHeight, ForkId, Hash } from "@/types/types";
 import { Codec, Type } from "@/utils";
 import type {
     DisputeStruct,
@@ -129,13 +129,17 @@ export class DisputeRpcMethods extends ANetworkRpcMethods<DisputeService> {
     public async buildOwnAuditingData(
         forkId: ForkId,
         blockHeight: number,
-        options?: { disputeLatestInboundMessageBlockHash?: Hash }
+        options?: {
+            disputeLatestInboundMessageBlockHash?: Hash;
+            finalizeThrough?: BlockHeight;
+        }
     ): Promise<{ encodedStateProof: string; encodedAuditingData: string }> {
         const { stateProof, auditingData } =
             await this.service.buildOwnAuditingData(
                 forkId,
                 blockHeight,
-                options?.disputeLatestInboundMessageBlockHash
+                options?.disputeLatestInboundMessageBlockHash,
+                options?.finalizeThrough
             );
         return {
             encodedStateProof: Codec.encode(
@@ -288,7 +292,8 @@ export class DisputeRpcMethods extends ANetworkRpcMethods<DisputeService> {
 
     /** Plant a fresh timeout for `participant` at head+1 height on `forkId` (0 on a fork with no block). */
     public plantFreshTimeout(forkId: ForkId, participant: string): boolean {
-        const latestBlock = this.service.storage.blocks.getLatestBlock(forkId);
+        const latestBlock =
+            this.service.sm.stateProofModule.latest(forkId)?.block;
         this.service.storage.timeout.storeTimeout(forkId, {
             participant,
             blockHeight: latestBlock

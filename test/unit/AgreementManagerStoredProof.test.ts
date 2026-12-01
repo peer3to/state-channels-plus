@@ -6,10 +6,10 @@ import {
     assertAuditKeepsStoredProof,
     assertGenesisResetStartsStoredProof,
     assertHeldReRootKeepsSuccessorStoredProof,
-    assertHistoryEditKeepsStoredFinalPoint,
     assertNonChangeAdvanceKeepsOneHop,
     assertOldForkAdvanceKeepsActiveStoredProof,
     assertReRootKeepsHopAboveAnchor,
+    assertSideBlockKeepsStagedStoredProof,
     assertStaleAbortKeepsResponder,
     assertSyncAdvancesStoredProof,
     assertSyncFoldsNonChangeHop,
@@ -65,17 +65,13 @@ describe("Unit: AgreementManager stored proof", function () {
         await assertSyncKeepsNotNewerStoredProof(TestSession.getHarness());
     });
 
-    it("S6: the install aborts on a conflict after the stored proof was staged → neither the state nor the stored proof is published", async function () {
-        await assertAbortedInstallPublishesNoStoredProof(
-            TestSession.getHarness(),
-            "conflict"
-        );
+    it("S6: a dispute audit stores a conflicting side block after the stored proof was staged → the install publishes the staged proof", async function () {
+        await assertSideBlockKeepsStagedStoredProof(TestSession.getHarness());
     });
 
     it("S6: the stored proof changes after the sync staged its own → the install aborts, the state is not published and the staged proof is not written", async function () {
         await assertAbortedInstallPublishesNoStoredProof(
-            TestSession.getHarness(),
-            "storedProofChanged"
+            TestSession.getHarness()
         );
     });
 
@@ -99,18 +95,8 @@ describe("Unit: AgreementManager stored proof", function () {
         );
     });
 
-    it("a stored block at the stored final point is dropped → the final point and the proof built over it are unchanged", async function () {
-        await assertHistoryEditKeepsStoredFinalPoint(TestSession.getHarness());
-    });
-
-    it("a re-root at the snapshot below the stored final point → the anchor moves there, the hop above it and the final point with its state are kept", async function () {
+    it("a re-root at the snapshot below the stored final point while the anchor's state and the blocks below the final point are pruned → the re-root from the stored own hop passes: the anchor moves there, the hop and the final point with its state are kept", async function () {
         await assertReRootKeepsHopAboveAnchor(TestSession.getHarness());
-    });
-
-    it("a re-root at the snapshot below the stored final point while the anchor's state and the blocks below the final point are gone → the re-root from the stored own hop passes: the anchor moves there, the hop and the final point with its state are kept", async function () {
-        await assertReRootKeepsHopAboveAnchor(TestSession.getHarness(), {
-            withoutRestartHistory: true
-        });
     });
 
     it("a reset at the genesis of a reduced fork → its stored proof is that genesis alone with its state, and the old fork's is gone", async function () {

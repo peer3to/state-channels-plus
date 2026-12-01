@@ -2,10 +2,13 @@ import { Status } from "@/types";
 import { addressesEqual } from "@/utils";
 import {
     assertCommitCachePreserved,
+    assertRefusedAppendAborts,
+    assertReplayedBlockAtNextHeightKeepsCommit,
     assertSpectatorCommit
 } from "@test/fixtures/CommitEligibilityFixture";
 import { readTrackedJoin } from "@test/fixtures/ForceJoinCountingStaging";
 import { assertLeaverRelaysNothingAfterItsLeave } from "@test/fixtures/LeaverRelayFixture";
+import { keepFinalPointThrough } from "@test/fixtures/ProofOwnerStaging";
 import {
     readSigningOn,
     stageSigningStoppedBySync
@@ -32,6 +35,15 @@ describe("Unit: BlockCommitService", function () {
     it("dispute replay with a historical union preserves current off-chain eligibility", async () => {
         await assertCommitCachePreserved();
     });
+
+    it("the stored proof refuses an executed block → the commit throws, nothing is gossiped, the stored proof does not change and the runtime aborts", async () => {
+        await assertRefusedAppendAborts();
+    });
+
+    it("another block a dispute audit replayed at the next height → the writer's block is committed there and the peer stays in step", async () => {
+        await assertReplayedBlockAtNextHeightKeepsCommit();
+    });
+
     describe("shouldSignBlock", function () {
         it("an ordinary block from a participant → signed", async function () {
             const h = TestSession.getHarness();
@@ -41,10 +53,15 @@ describe("Unit: BlockCommitService", function () {
             const signed = await h.execOnHost(
                 h.getPeer(1),
                 async (sm, args) => {
-                    const block = sm.storage.blocks.getLatestBlock(args.forkId);
+                    const block = sm.stateProofModule.latest(
+                        args.forkId
+                    )?.block;
                     if (!block) throw new Error("no stored block");
                     return await sm.blockCommitService["shouldSignBlock"](
-                        block
+                        block,
+                        sm.stateProofModule.getParticipantsUnion(
+                            block.coordinates
+                        )
                     );
                 },
                 { forkId }
@@ -63,7 +80,7 @@ describe("Unit: BlockCommitService", function () {
                 h.getPeer(0),
                 async (sm, args) =>
                     String(
-                        sm.storage.blocks.getLatestBlock(args.forkId)!.author
+                        sm.stateProofModule.latest(args.forkId)!.block!.author
                     ),
                 { forkId }
             );
@@ -74,13 +91,18 @@ describe("Unit: BlockCommitService", function () {
             const signed = await h.execOnHost(
                 observer,
                 async (sm, args) => {
-                    const block = sm.storage.blocks.getLatestBlock(args.forkId);
+                    const block = sm.stateProofModule.latest(
+                        args.forkId
+                    )?.block;
                     if (!block) throw new Error("no stored block");
                     sm.p2pManager.disconnectAndBlacklistPeerByEvmAddress(
                         block.author
                     );
                     return await sm.blockCommitService["shouldSignBlock"](
-                        block
+                        block,
+                        sm.stateProofModule.getParticipantsUnion(
+                            block.coordinates
+                        )
                     );
                 },
                 { forkId }
@@ -103,12 +125,17 @@ describe("Unit: BlockCommitService", function () {
             const r = await h.execOnHost(
                 h.getPeer(spectatorIndex),
                 async (sm, args) => {
-                    const block = sm.storage.blocks.getLatestBlock(args.forkId);
+                    const block = sm.stateProofModule.latest(
+                        args.forkId
+                    )?.block;
                     if (!block) throw new Error("spectator has no block");
                     return {
                         status: sm.status,
                         signed: await sm.blockCommitService["shouldSignBlock"](
-                            block
+                            block,
+                            sm.stateProofModule.getParticipantsUnion(
+                                block.coordinates
+                            )
                         )
                     };
                 },
@@ -164,27 +191,19 @@ describe("Unit: BlockCommitService", function () {
                 Status.PARTICIPATING
             );
 
-            const r = await h.execOnHost(
-                h.getPeer(joiner.index),
-                async (sm, args) => {
-                    const block = sm.storage.blocks.getBlock(
-                        args.forkId,
-                        args.preJoinHeight
-                    );
-                    if (!block) throw new Error("joiner lacks pre-join block");
-                    return {
-                        status: sm.status,
-                        signed: await sm.blockCommitService["shouldSignBlock"](
-                            block
-                        )
-                    };
-                },
-                { forkId, preJoinHeight }
-            );
-            expect(r.status, "the joiner must be PARTICIPATING").to.equal(
-                Status.PARTICIPATING
-            );
-            expect(r.signed).to.equal(false);
+            const query = h.control(h.getPeer(joiner.index)).query;
+            expect(
+                await query.getStatus().request(),
+                "the joiner must be PARTICIPATING"
+            ).to.equal(Status.PARTICIPATING);
+            expect(
+                await query
+                    .wouldSignBlock(forkId, preJoinHeight, [
+                        h.getPeer(0).address,
+                        h.getPeer(1).address
+                    ])
+                    .request()
+            ).to.equal(false);
         });
 
         it("a block posted on-chain → the next-to-write peer does not sign, others do", async function () {
@@ -195,27 +214,34 @@ describe("Unit: BlockCommitService", function () {
             const next = await h.query.getNextPeerToWrite();
             const other = h.peers.find((p) => p.index !== next.index)!;
 
-            const evaluate = (peerIndex: number) =>
-                h.execOnHost(
+            const evaluate = async (peerIndex: number) => {
+                // the head as right after its commit, not final yet
+                await keepFinalPointThrough(h, peerIndex, -1);
+                return h.execOnHost(
                     h.getPeer(peerIndex),
                     async (sm, args) => {
-                        const block = sm.storage.blocks.getLatestBlock(
+                        const block = sm.stateProofModule.latest(
                             args.forkId
-                        );
+                        )?.block;
                         if (!block) throw new Error("no stored block");
-                        sm.storage.blocks.setOnChainTimestamp(
+                        sm.stateProofModule.setOnChainTimestamp(
+                            args.forkId,
                             block.hash,
                             Number(block.timestamp) + 1
                         );
-                        const withTimestamp = sm.storage.blocks.getBlock(
-                            block.hash
-                        );
+                        const withTimestamp = sm.stateProofModule.latest(
+                            args.forkId
+                        )!.block!;
                         return await sm.blockCommitService["shouldSignBlock"](
-                            withTimestamp!
+                            withTimestamp,
+                            sm.stateProofModule.getParticipantsUnion(
+                                block.coordinates
+                            )
                         );
                     },
                     { forkId }
                 );
+            };
 
             expect(await evaluate(next.index)).to.equal(false);
             expect(await evaluate(other.index)).to.equal(true);

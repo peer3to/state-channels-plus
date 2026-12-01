@@ -7,7 +7,6 @@ import { stageMirrorMissingJoin } from "@test/fixtures/MirrorDivergenceStaging";
 import {
     commitBlockUnsignedByDisputer,
     commitHopAboveDisputerSignature,
-    dropStoredBlock,
     stageFinalThenUnfinalizedTail
 } from "@test/fixtures/ProofOwnerStaging";
 import { storedProofView } from "@test/fixtures/StoredProofStaging";
@@ -70,7 +69,7 @@ describe("Unit: DisputeBuilder", function () {
                     const result = (await sm.disputeManager.constructDispute(
                         args.forkId
                     ))!;
-                    const stored = sm.storage.blocks.getBlock(
+                    const stored = sm.stateProofModule.heldBlock(
                         args.forkId,
                         args.height
                     );
@@ -120,8 +119,7 @@ describe("Unit: DisputeBuilder", function () {
                         // a build returns new objects: identity is reuse
                         isSameResult: result === cached,
                         latestHeight:
-                            sm.storage.blocks.getNextBlockHeight(args.forkId) -
-                            1,
+                            sm.stateProofModule.nextHeight(args.forkId) - 1,
                         // does our dispute now add to the one built before?
                         isEvidenceAdded: await builder["hasMoreEvidence"](
                             args.forkId,
@@ -427,9 +425,8 @@ describe("Unit: DisputeBuilder", function () {
                     );
                     return {
                         isBuilt: result !== undefined,
-                        latestHeight: sm.storage.blocks.getLatestBlockHeight(
-                            args.forkId
-                        ),
+                        latestHeight:
+                            sm.stateProofModule.nextHeight(args.forkId) - 1,
                         signedHeight:
                             sm.agreementManager.getLatestSignedBlockByParticipant(
                                 args.forkId,
@@ -445,10 +442,10 @@ describe("Unit: DisputeBuilder", function () {
             expect(r.isBuilt).to.equal(false);
         });
 
-        it("a dispute above the upload cap whose cut search reaches a height this peer holds no block at → no dispute is built", async function () {
+        it("the final point passes the cut height while its proof is built → no dispute is built", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 2, {
-                maxDisputeUploadBytes: BELOW_ANY_DISPUTE_UPLOAD_CAP
+                maxDisputeUploadBytes: CUT_DISPUTE_UPLOAD_CAP
             }); // blocks 0..1
             const forkId = h.activeForkId!;
             for (const peer of h.peers)
@@ -462,30 +459,63 @@ describe("Unit: DisputeBuilder", function () {
                 writer,
                 disputer.index
             );
-            // a gap below the latest block, as pruning or a compact sync
-            // leaves: the disputer then holds no block it signed
-            for (let height = 0; height < latestHeight; height++)
-                await dropStoredBlock(h, disputer.index, height);
 
-            const stored = await storedProofView(h, disputer.index, forkId);
-            const control = h.control(disputer);
-            const isBuilt = await control.dispute
-                .isDisputeBuilt(forkId)
-                .request();
-            const signed = await control.query
-                .getLatestSignedBlockByParticipant(forkId, disputer.address)
-                .request();
-
-            // premise: the latest dispute builds from the stored proof's
-            // hops, and no block this peer signed bounds the cut search
-            expect(stored!.hopHeights.at(-1)!.at(-1)).to.be.at.least(
-                latestHeight - 1
+            const r = await h.execOnHost(
+                disputer,
+                async (sm, args) => {
+                    const { stateProofModule: proofs } = sm;
+                    const finalHeight = () =>
+                        Number(
+                            sm.storage.storedProofs.get(args.forkId)!
+                                .finalizedSnapshot.blockHeight
+                        );
+                    const finalBefore = finalHeight();
+                    // Stage the missing signature at the cut proof's build;
+                    // the advance and the construction remain real.
+                    const tryBuild = proofs.tryBuildStateProof;
+                    const cutHeights: number[] = [];
+                    proofs.tryBuildStateProof = async (...buildArgs) => {
+                        const height = buildArgs[1];
+                        if (height !== undefined) {
+                            cutHeights.push(height);
+                            const head = proofs.tailBlock(
+                                args.forkId,
+                                args.latestHeight
+                            )!;
+                            proofs.addSignatures(args.forkId, head.hash, [
+                                await head.sign(sm.signer)
+                            ]);
+                            await proofs.advanceStoredProof(args.forkId);
+                        }
+                        return tryBuild.apply(proofs, buildArgs);
+                    };
+                    try {
+                        const built = await sm.disputeManager.constructDispute(
+                            args.forkId
+                        );
+                        return {
+                            finalBefore,
+                            finalAfter: finalHeight(),
+                            cutHeights,
+                            isBuilt: built !== undefined
+                        };
+                    } finally {
+                        proofs.tryBuildStateProof = tryBuild;
+                    }
+                },
+                { forkId, latestHeight }
             );
-            expect(signed).to.equal(null);
-            expect(isBuilt).to.equal(false);
+
+            // premise: the cut height was the final point and is below it now
+            expect(r).to.deep.equal({
+                finalBefore: latestHeight - 1,
+                finalAfter: latestHeight,
+                cutHeights: [latestHeight - 1],
+                isBuilt: false
+            });
         });
 
-        it("a dispute above the upload cap whose cut height is held while its proof needs a lower block this peer does not hold → no dispute is built", async function () {
+        it("a dispute above the upload cap whose cut height is held by its block alone, below the final point → no dispute is built", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 2, {
                 maxDisputeUploadBytes: BELOW_ANY_DISPUTE_UPLOAD_CAP
@@ -497,10 +527,6 @@ describe("Unit: DisputeBuilder", function () {
                 await commitHopAboveDisputerSignature(h); // blocks 2..3
             const cutHeight = latestHeight - 1;
             const stored = await storedProofView(h, disputer.index);
-            // a gap below the cut height, as pruning leaves below a final
-            // point; the cut height's block stays held
-            await dropStoredBlock(h, disputer.index, cutHeight - 1);
-
             const control = h.control(disputer);
             const isBuilt = await control.dispute
                 .isDisputeBuilt(forkId)
@@ -512,9 +538,8 @@ describe("Unit: DisputeBuilder", function () {
                 .getLatestSignedBlockByParticipant(forkId, disputer.address)
                 .request();
 
-            // premise: the cut search reaches only the cut height, held, and
-            // every stored hop ends above it, so its proof needs the run
-            // below it
+            // premise: the cut search reaches only the cut height, whose
+            // block the hop above it holds; its points are pruned
             const hopHeights = JSON.stringify(stored?.hopHeights);
             expect(signed?.height).to.equal(cutHeight);
             expect(cutBlock).to.not.equal(null);

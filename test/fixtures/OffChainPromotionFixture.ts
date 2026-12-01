@@ -9,8 +9,8 @@ import { expect } from "chai";
 
 export async function readMathPeer(h: MathPeerTestHarness, index: number) {
     const value = await h.execOnHost(h.getPeer(index), async (sm) => {
-        const block = sm.storage.blocks.getLatestBlock(sm.forkId);
-        const snapshot = sm.storage.getStateSnapshot({
+        const block = sm.stateProofModule.latest(sm.forkId)?.block;
+        const snapshot = sm.stateProofModule.snapshotAt({
             forkId: sm.forkId,
             height: block?.height ?? -1
         });
@@ -146,11 +146,13 @@ export async function assertOffChainPromotion(
             const authored = await h.execOnHost(
                 h.getPeer(0),
                 (sm, args) =>
-                    [...sm.storage.blocks.getIterator(sm.forkId)].some(
-                        (block) =>
-                            block.height > args.afterHeight &&
-                            block.author === args.newcomer
-                    ),
+                    sm.p2pManager.localRpc.query.executedHistory
+                        .getHistoryFrom(sm.forkId, 0)
+                        .blocks.some(
+                            (block) =>
+                                block.height > args.afterHeight &&
+                                block.author === args.newcomer
+                        ),
                 { afterHeight: after.height, newcomer: spectator.address }
             );
             expect(authored).to.equal(true);

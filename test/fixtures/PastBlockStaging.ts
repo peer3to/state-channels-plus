@@ -4,6 +4,8 @@ import { keepOnlyAuthorSignatures } from "./MilestoneSyncStaging";
 import { applyPayloads, withEarlyHeldRequester } from "./SyncProofStaging";
 import { BlockOrigin } from "@/storage/QueueStorage";
 import type { Hash } from "@/types/types";
+import { keepFinalPointThrough } from "@test/fixtures/ProofOwnerStaging";
+import { waitForPrunedBlock } from "@test/fixtures/PruningStaging";
 import type { HeldScheduledTasks } from "@test/harness/actions/rpcStubActions";
 
 type Peer = ReturnType<MathPeerTestHarness["getPeer"]>;
@@ -11,9 +13,8 @@ type Peer = ReturnType<MathPeerTestHarness["getPeer"]>;
 /**
  * Three participants author three final blocks (0, 1, 2); the observer
  * (peer 0) records its confirmation operations from the start. The genuine
- * block at height 1 is captured, then the observer prunes heights 0 and 1,
- * as a compact sync proof leaves them: height 1 is free below its next
- * height 3. With `stripStoredHead`, the observer's stored block 2 keeps only
+ * block at height 1 is captured; the observer pruned heights 0 and 1: height
+ * 1 is free below its next height 3. With `stripStoredHead`, the observer's stored block 2 keeps only
  * its author's signature, so a full copy of it carries new signatures.
  */
 export async function stagePrunedObserver(
@@ -33,12 +34,12 @@ export async function stagePrunedObserver(
         .control(source)
         .query.getBlockByHeight(forkId, 2)
         .request())!;
-    const { prunedHeights } = await control.stub
-        .pruneStoredBlocksBelowAnchor(forkId, 2)
-        .request();
-    if (options.stripStoredHead)
+    await waitForPrunedBlock(h, observer.index, forkId, 1);
+    if (options.stripStoredHead) {
+        await keepFinalPointThrough(h, observer.index, 1);
         await keepOnlyAuthorSignatures(h, observer.index, forkId, [2]);
-    return { observer, source, forkId, pruned, head, prunedHeights };
+    }
+    return { observer, source, forkId, pruned, head };
 }
 
 /** The prefixes of the queue timeout, of queued-entry execution and of every queue drain task. */

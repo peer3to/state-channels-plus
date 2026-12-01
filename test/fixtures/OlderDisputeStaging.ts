@@ -270,12 +270,11 @@ export async function readAccusedBlock(
     const accused = await h.execOnHost(
         h.getPeer(observerIndex),
         (sm, args) => {
-            const block = sm.storage.blocks.getBlock(args.forkId, args.height);
+            // the peer's own final point can be past the block
+            const { query } = sm.p2pManager.localRpc;
+            const block = query.getBlockAt(args.forkId, args.height);
             if (!block) return null;
-            const requiredSigners = sm.storage.getParticipantsUnion(
-                { forkId: args.forkId, height: args.height },
-                block.stateSnapshotHash
-            );
+            const requiredSigners = query.getExecutedParticipantsUnion(block);
             return {
                 author: String(block.author),
                 requiredSigners: requiredSigners.map((signer) =>

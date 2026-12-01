@@ -19,10 +19,12 @@ export async function constructDisputeWithLatestStateProof(
             const latestStateProof =
                 args.blocksBehind === null
                     ? Promise.resolve(undefined)
-                    : sm.stateProofModule.buildStateProof(
+                    : sm.p2pManager.localRpc.stub.withHeadAt(
                           forkId,
-                          sm.storage.blocks.getLatestBlockHeight(forkId) -
-                              args.blocksBehind
+                          sm.stateProofModule.nextHeight(forkId) -
+                              1 -
+                              args.blocksBehind,
+                          () => sm.stateProofModule.buildStateProof(forkId)
                       );
             await latestStateProof;
             // record-only: count the builds construction makes itself

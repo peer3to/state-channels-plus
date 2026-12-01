@@ -30,13 +30,22 @@ export default class StoredBlockMergeService {
         const block = entry.block;
         // the stored proof's own copy: a signature that only a dispute audit
         // stored is still new to it
-        const existingBlock =
-            sm.stateProofModule.tailBlock(block.forkId, block.hash) ??
-            sm.storage.blocks.getBlock(block.hash);
+        const existingBlock = sm.stateProofModule.tailBlock(
+            block.forkId,
+            block.hash
+        );
         if (!existingBlock) return undefined;
+        // read with the block: a final point that passes it prunes them
+        const previous = sm.stateProofModule.previous(
+            block.coordinates
+        ).snapshot;
+        const resulting = sm.storage.stateSnapshots.getStateSnapshotByHash(
+            block.stateSnapshotHash
+        );
 
         if (block.onChainTimestamp !== undefined) {
-            sm.storage.blocks.setOnChainTimestamp(
+            sm.stateProofModule.setOnChainTimestamp(
+                block.forkId,
                 block.hash,
                 block.onChainTimestamp
             );
@@ -61,10 +70,6 @@ export default class StoredBlockMergeService {
             return strategy.noNewSignaturesOnExistingBlock(block);
         }
 
-        const previous = sm.storage.getPreviousStateSnapshot(block.coordinates);
-        const resulting = sm.storage.stateSnapshots.getStateSnapshotByHash(
-            block.stateSnapshotHash
-        );
         const admission = await sm.agreementManager.getSignerAdmission(
             block,
             newSignatures,
@@ -105,11 +110,17 @@ export default class StoredBlockMergeService {
         const validationResult =
             await strategy.goodNewSignaturesOnExistingBlock(block);
 
-        const persisted = sm.storage.blocks.getBlock(block.hash);
+        const persisted = sm.stateProofModule.tailBlock(
+            block.forkId,
+            block.hash
+        );
         if (persisted) {
             P2pEventHooksUtils.maybeNotifyBlockFinalized({
                 block: persisted,
-                storage: sm.storage,
+                participantsUnion: sm.stateProofModule.getParticipantsUnion(
+                    persisted.coordinates,
+                    persisted.stateSnapshotHash
+                ),
                 p2pEventHooks: sm.p2pEventHooks,
                 logger: this.logger
             });

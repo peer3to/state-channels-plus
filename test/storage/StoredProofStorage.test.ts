@@ -77,17 +77,4 @@ describe("StoredProofStorage", () => {
 
         expect(storedProofs.get(forkId)).to.deep.equal(proof);
     });
-
-    it("keeps the stored proof unchanged when the caller mutates the value it set or read", () => {
-        const storedProofs = new Storage().storedProofs;
-        const forkId = factory.hash();
-        const proof = factory.storedProof(forkId, 1);
-        const expected = structuredClone(proof);
-
-        storedProofs.set(forkId, proof);
-        proof.hops[0].milestone.blockConfirmations.pop();
-        storedProofs.get(forkId)!.finalizedSnapshot.blockHeight = 999n;
-
-        expect(storedProofs.get(forkId)).to.deep.equal(expected);
-    });
 });

@@ -195,8 +195,8 @@ export type ProvenHistory = {
 export type ProofHead = {
     /**
      * the hash-linked blocks that end at the head, each with every admitted
-     * signature; they start right above the final block, unless a sync
-     * installed a state above blocks this node does not hold
+     * signature; they start right above the final block. Without a hop the
+     * first one is the block at the final point itself (none at the genesis)
      */
     tail: BlockConfirmationStruct[];
     /** the snapshot after the last tail block (the final point without one) */

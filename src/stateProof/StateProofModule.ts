@@ -17,12 +17,15 @@ import {
     type ProofStart,
     ProofTier,
     type ProofTierWalk,
-    type StateProofEvidence
+    type StatePoint,
+    type StateProofEvidence,
+    type UnsafeReplay
 } from "./types";
 import { Block, BlockCoordinates, StateProof, StateSnapshot } from "@/models";
 import type EventSyncService from "@/stateManager/eventSync/EventSyncService";
 import type Storage from "@/storage";
-import type { PrunedHistory } from "@/storage/Storage";
+import type { BlockPredecessor } from "@/storage/QueueStorage";
+
 import type {
     ProofHead,
     ProvenHistory,
@@ -32,14 +35,15 @@ import type {
 import {
     Address,
     BlockHeight,
+    BlockOrSnapshot,
     Bytes,
     ChannelId,
     ForkId,
     Hash,
-    Signature
+    Signature,
+    Timestamp
 } from "@/types/types";
-import { difference, hash, Logger } from "@/utils";
-import { config } from "@/utils/config";
+import { difference, Logger } from "@/utils";
 import { errorMessage } from "@/utils/errorMessage";
 import type { LocalDiamondContract } from "@/utils/localDiamond";
 import { LoggerUtils } from "@/utils/LoggerUtils";
@@ -48,18 +52,40 @@ import type {
     ProofWalkInputStruct,
     ProofWalkResultStructOutput
 } from "@typechain-types/contracts/V1/StateChannelManagerInterface";
-import { StateSnapshotStruct } from "@typechain-types/contracts/V1/types/DataTypes";
+import {
+    BlockConfirmationStruct,
+    StateSnapshotStruct
+} from "@typechain-types/contracts/V1/types/DataTypes";
 import {
     MilestoneProofStruct,
     StateProofStruct
 } from "@typechain-types/contracts/V1/types/ProofTypes";
+
+/** The hash of a tail block. */
+type TailBlockHash = Hash;
+
+/** A stored proof as its readers use it, decoded once. */
+type StoredProofView = {
+    /** the stored proof it was decoded from */
+    stored: StoredProof;
+    latest: StateSnapshot;
+    finalized: StateSnapshot;
+    finalizedHash: Hash;
+    /** the height of the next block: 0 at the genesis */
+    nextHeight: BlockHeight;
+    /** the height of the first tail block; that of the next block without a tail */
+    tailStart: BlockHeight;
+    /** the first height above the final point */
+    firstOpenHeight: BlockHeight;
+};
 
 /**
  * StateProofModule owns the one state proof this node keeps, for its active
  * fork: it advances, re-roots and resets it, and builds every proof this node
  * gives out from it. It also holds the executed tail above the final point
  * and the state at its head. No other module writes a hop, the final point,
- * a tail block or the head.
+ * a tail block or the head. The executed blocks of the active fork are held
+ * here only; a block only a dispute audit replayed is in `storage.blocks`.
  */
 class StateProofModule {
     // every async write of the stored proof runs here in order; readers
@@ -67,8 +93,17 @@ class StateProofModule {
     private storedProofWrites: Promise<void> = Promise.resolve();
     // the queued advance that has not started yet: a later request joins it
     private queuedAdvance?: { forkId: ForkId; done: Promise<void> };
-    /** prunes the history the stored proof no longer needs (`PRUNE_HISTORY`) */
-    pruneHistory = config.PRUNE_HISTORY;
+    // the stored proof last read, decoded; a write replaces the stored proof
+    private view?: StoredProofView;
+    // decoded blocks of the stored proof; they are handed out as copies only
+    private readonly decodedBlocks = new WeakMap<
+        BlockConfirmationStruct,
+        Block
+    >();
+    // hashes of the stored proof's snapshots
+    private readonly snapshotHashes = new WeakMap<StateSnapshotStruct, Hash>();
+    // the on-chain timestamps of posted tail blocks: dropped with their block
+    private readonly onChainTimestamps = new Map<TailBlockHash, Timestamp>();
 
     constructor(
         private storage: Storage,
@@ -79,15 +114,17 @@ class StateProofModule {
         /** the fork this node executes: only its stored proof advances */
         private readonly getActiveForkId: () => ForkId,
         private readonly localDiamondContract: LocalDiamondContract,
-        private readonly stateChannelManagerContract: StateChannelManagerInterface
+        private readonly stateChannelManagerContract: StateChannelManagerInterface,
+        private readonly unsafeReplay: UnsafeReplay
     ) {
         this.logger = logger.child({ component: "StateProofModule" });
     }
 
     /**
-     * The proof of `forkId` through `blockHeight` from the stored proof: its
+     * The proof of `forkId` through `blockHeight` (default: the head when the
+     * stored proof is read) from the stored proof: its
      * hops in order while they fit below `blockHeight`, then the unfinalized
-     * tail from the stored proof, else from block history. The tail extends
+     * tail from the stored proof. The tail extends
      * the last hop, or starts at the local diamond's anchor block (block 0 at
      * the genesis). Hops wholly below that anchor are left out: the walk
      * skips them. `blockHeight` -1 is the empty proof (the genesis).
@@ -97,7 +134,7 @@ class StateProofModule {
      */
     public async buildStateProof(
         forkId: ForkId,
-        blockHeight: BlockHeight,
+        blockHeight?: BlockHeight,
         options?: { finalizedOnly?: boolean }
     ): Promise<BuiltStateProof> {
         const built = await this.tryBuildStateProof(
@@ -108,29 +145,38 @@ class StateProofModule {
         if (built) return built;
         if (!this.storage.storedProofs.get(forkId))
             throw new Error(
-                `Cannot build a state proof for fork ${forkId} at height ${blockHeight}: no stored proof`
+                `Cannot build a state proof for fork ${forkId} at height ${blockHeight ?? "latest"}: no stored proof`
             );
-        throw await this.belowAnchorError(forkId, blockHeight);
+        throw await this.belowAnchorError(
+            forkId,
+            blockHeight ?? this.nextHeight(forkId) - 1
+        );
     }
 
     /**
-     * `buildStateProof`, but undefined when `blockHeight` is below the anchor
+     * `buildStateProof`, but undefined when its height is below the anchor
      * (this view is behind the chain) or no proof is stored. With
-     * `heldTailOnly`, also undefined when a tail block is not held (pruned)
-     * instead of throwing.
+     * `heldTailOnly`, also undefined when a block of the run at its height is
+     * not held (pruned) instead of throwing.
      */
     public async tryBuildStateProof(
         forkId: ForkId,
-        blockHeight: BlockHeight,
+        requestedHeight?: BlockHeight,
         options?: { finalizedOnly?: boolean; heldTailOnly?: boolean }
     ): Promise<BuiltStateProof | undefined> {
         const start = await this.getConstructionStart(forkId);
         const startHeight = this.getStartHeight(start);
+        const stored = await this.readStoredProof(forkId);
+        if (!stored) return undefined;
+        // a write moves the head and prunes: all is read in this one step
+        const blockHeight = requestedHeight ?? this.nextHeight(forkId) - 1;
+        const encodedStartState =
+            this.storage.stateMachineStates.getStateMachineState(
+                start.snapshot.stateMachineStateHash
+            );
         if (blockHeight === -1)
             return this.completeStateProof(forkId, blockHeight, start, []);
         if (blockHeight < startHeight) return undefined;
-        const stored = await this.readStoredProof(forkId);
-        if (!stored) return undefined;
         const hops: StoredProofHop[] = this.getHopsFromStart(
             toProvenHistory(stored).hops.filter(
                 ({ milestone }) =>
@@ -150,12 +196,11 @@ class StateProofModule {
             const tailStart = lastBlock ? lastBlock.height + 1 : startHeight;
             if (
                 options?.heldTailOnly &&
-                !this.isRunHeld(forkId, stored, tailStart, blockHeight)
+                !this.isRunHeld(forkId, tailStart, blockHeight)
             )
                 return undefined;
             const tail = this.collectLinkedRun(
                 forkId,
-                stored,
                 tailStart,
                 blockHeight,
                 lastBlock
@@ -180,17 +225,20 @@ class StateProofModule {
             start,
             hops
         );
-        const storedFinal = StateSnapshot.from(stored.finalizedSnapshot);
-        return built.finalizedSnapshot.hash === storedFinal.hash
-            ? { ...built, encodedFinalizedState: stored.encodedFinalizedState }
+        const finalizedHash = built.finalizedSnapshot.hash;
+        if (finalizedHash === StateSnapshot.from(stored.finalizedSnapshot).hash)
+            return {
+                ...built,
+                encodedFinalizedState: stored.encodedFinalizedState
+            };
+        return finalizedHash === start.snapshot.hash
+            ? { ...built, encodedFinalizedState: encodedStartState }
             : built;
     }
 
     /**
      * Brings the stored proof of `forkId` up to this node's own final point
-     * over its executed history, the stored tail first. Without a stored
-     * proof it starts one at the local diamond's anchor (the fork genesis
-     * without one) when that state is held. Each new final point is appended,
+     * over its tail. Each new final point is appended,
      * and the result is brought to its minimal form (`tryMinimize`). It is
      * written only when it verifies from its anchor and nothing else wrote
      * its points meanwhile; a block appended meanwhile is kept. Called for
@@ -212,9 +260,8 @@ class StateProofModule {
      * Re-roots the stored proof at a newer anchor of its fork: hops at or
      * below `anchor` are dropped and the rest is kept, in its minimal form,
      * when it verifies from `anchor`. Otherwise the stored proof restarts at
-     * `anchor` (its state held) and advances over its executed history.
-     * Without the state at `anchor` and nothing above it, or with `anchor`
-     * above the executed head, the stored proof is kept.
+     * `anchor`, when that is its final point or the point of a tail block,
+     * and advances over its tail. Any other `anchor` keeps the stored proof.
      */
     public reRootStoredProof(anchor: StateSnapshot): Promise<void> {
         return this.enqueueStoredProofWrite(() =>
@@ -223,71 +270,59 @@ class StateProofModule {
     }
 
     /**
-     * The stored proof of the fork whose state is installed. A genesis
-     * install starts it: the genesis alone with its state. An install above
-     * the head of a stored proof of that fork moves the head there, without
-     * a tail: the executed blocks below it are not linked to it. Called in
-     * the install's synchronous step; a head already there or later is kept.
+     * The stored proof of the fork whose genesis is installed: the genesis
+     * alone with its state. A stored proof of that fork that holds a block is
+     * kept; one that holds none restarts at `genesis`, which can be the same
+     * fork opened at another time. Called in the install's synchronous step.
      */
-    public resetStoredProof(
-        installed: StateSnapshot,
-        encodedState: Bytes
-    ): void {
-        const forkId = installed.forkID;
+    public resetStoredProof(genesis: StateSnapshot, encodedState: Bytes): void {
+        const forkId = genesis.forkID;
         const stored = this.storage.storedProofs.get(forkId);
-        const head = this.toHead(installed, encodedState);
-        if (!stored) {
-            if (!installed.isGenesis) return;
-            this.storage.storedProofs.set(
-                forkId,
-                toStoredProof(this.startProof(installed, encodedState), head)
-            );
-        } else if (
-            this.isLaterSnapshot(
-                installed,
-                StateSnapshot.from(stored.latestSnapshot)
-            )
-        ) {
-            this.storage.storedProofs.set(
-                forkId,
-                toStoredProof(toProvenHistory(stored), head)
-            );
-        }
-        this.pruneSkippedHistory(forkId);
+        if (
+            !genesis.isGenesis ||
+            (stored && stored.tail.length + stored.hops.length > 0)
+        )
+            return;
+        this.writeStoredProof(
+            forkId,
+            this.startProof(genesis, encodedState),
+            this.toHead(genesis, encodedState)
+        );
     }
 
     /**
      * Appends an executed `block` to the tail, with the `snapshot` and the
      * encoded state after it. Called in the commit's synchronous step. False
-     * when nothing is written: no stored proof of its fork (an advance starts
-     * one), a block the tail already holds, or a block that is not at
-     * `nextHeight` or does not link to the head.
+     * when nothing is written: no stored proof of its fork, or a block that
+     * is not at `nextHeight`, does not link to the head or does not commit
+     * to `snapshot` and its state.
      */
-    public appendBlock(
-        block: Block,
-        after: { snapshot: StateSnapshot; encodedState: Bytes }
-    ): boolean {
+    public appendBlock(block: Block, after: StatePoint): boolean {
         const { forkId } = block;
-        const stored = this.storage.storedProofs.get(forkId);
-        if (!stored || this.findTailBlock(stored, block.hash)) return false;
-        const nextHeight = this.nextHeight(forkId);
+        const view = this.getView(forkId);
         if (
-            block.height !== nextHeight ||
-            !this.isLinkedToHead(block, stored)
+            !view ||
+            block.height !== view.nextHeight ||
+            !this.isLinkedToHead(block, view) ||
+            block.stateSnapshotHash !== after.snapshot.hash ||
+            !after.snapshot.commitsToState(after.encodedState)
         ) {
             this.logger.warn("Block not appended to the stored proof", {
                 block: LoggerUtils.getBlockMetadata(block),
-                nextHeight
+                nextHeight: view?.nextHeight
             });
             return false;
         }
-        this.storage.storedProofs.set(
-            forkId,
-            toStoredProof(toProvenHistory(stored), {
-                tail: [...stored.tail, block.blockConfirmationStruct],
-                ...this.toHeadPoint(after.snapshot, after.encodedState)
-            })
-        );
+        this.writeStoredProof(forkId, toProvenHistory(view.stored), {
+            tail: [...view.stored.tail, block.blockConfirmationStruct],
+            ...this.toHeadPoint(after.snapshot, after.encodedState)
+        });
+        if (block.onChainTimestamp !== undefined)
+            this.setOnChainTimestamp(
+                forkId,
+                block.hash,
+                block.onChainTimestamp
+            );
         return true;
     }
 
@@ -301,92 +336,303 @@ class StateProofModule {
         blockHash: Hash,
         signatures: Iterable<Signature>
     ): boolean {
-        const stored = this.storage.storedProofs.get(forkId);
-        const block = stored && this.findTailBlock(stored, blockHash);
-        if (!block) return false;
+        const view = this.getView(forkId);
+        const index = view ? this.findTailIndex(view, blockHash) : -1;
+        if (!view || index === -1) return false;
+        const block = this.copyOf(this.decode(view.stored.tail[index]));
         const heldCount = block.confirmationSignatures.size;
         block.expandSignatures([...signatures]);
-        if (block.confirmationSignatures.size === heldCount) return false;
-        const tail = [...stored.tail];
-        tail[block.height - this.getTailStart(stored)] =
-            block.blockConfirmationStruct;
-        this.storage.storedProofs.set(forkId, { ...stored, tail });
+        if (
+            block.height < view.firstOpenHeight ||
+            block.confirmationSignatures.size === heldCount
+        )
+            return false;
+        const tail = [...view.stored.tail];
+        tail[index] = block.blockConfirmationStruct;
+        this.storage.storedProofs.set(forkId, { ...view.stored, tail });
         return true;
     }
 
     /**
+     * Records when the block with `blockHash` was posted on chain: a tail
+     * block of `forkId`, else one a dispute audit replayed. False when it is
+     * neither.
+     */
+    public setOnChainTimestamp(
+        forkId: ForkId,
+        blockHash: Hash,
+        timestamp: Timestamp
+    ): boolean {
+        const view = this.getView(forkId);
+        const isTailBlock =
+            !!view && this.findTailIndex(view, blockHash) !== -1;
+        if (isTailBlock) this.onChainTimestamps.set(blockHash, timestamp);
+        return (
+            this.storage.blocks.setOnChainTimestamp(blockHash, timestamp) ||
+            isTailBlock
+        );
+    }
+
+    /**
      * The executed head of `forkId`: the snapshot there, its block (none at
-     * the genesis, or when that block is not held) and its state. Undefined
-     * when that snapshot is not held.
+     * the genesis) and its state. Undefined without a stored proof of it.
      */
     public latest(
         forkId: ForkId
-    ):
-        | { snapshot: StateSnapshot; block?: Block; encodedState?: Bytes }
-        | undefined {
-        const stored = this.storage.storedProofs.get(forkId);
-        const height = this.nextHeight(forkId) - 1;
-        const snapshot = stored
-            ? StateSnapshot.from(stored.latestSnapshot)
-            : this.storage.getStateSnapshot({ forkId, height });
-        if (!snapshot) return undefined;
-        const block =
-            height < 0 ? undefined : this.blockAt(forkId, stored, height);
-        return {
-            snapshot,
-            block:
-                block?.stateSnapshotHash === snapshot.hash ? block : undefined,
-            encodedState:
-                stored?.encodedLatestState ??
-                this.storage.stateMachineStates.getStateMachineState(
-                    snapshot.stateMachineStateHash
-                )
-        };
+    ): (StatePoint & { block?: Block }) | undefined {
+        const view = this.getView(forkId);
+        return (
+            view && {
+                snapshot: view.latest,
+                block: this.executedBlock(forkId, view.nextHeight - 1),
+                encodedState: view.stored.encodedLatestState
+            }
+        );
     }
 
-    /** The height of the next block of `forkId`: 0 at its genesis. */
+    /** The height of the next block of `forkId`: 0 at its genesis, and without a stored proof of it. */
     public nextHeight(forkId: ForkId): BlockHeight {
-        const stored = this.storage.storedProofs.get(forkId);
-        if (!stored) return this.storage.blocks.getNextBlockHeight(forkId);
-        const latest = StateSnapshot.from(stored.latestSnapshot);
-        return latest.isGenesis ? 0 : latest.blockHeight + 1;
+        return this.getView(forkId)?.nextHeight ?? 0;
     }
 
-    /** The block of the stored tail of `forkId` at a height or with a hash. */
+    /** The block of the stored tail of `forkId`, above its final point, at a height or with a hash. */
     public tailBlock(
         forkId: ForkId,
         at: BlockHeight | Hash
     ): Block | undefined {
-        const stored = this.storage.storedProofs.get(forkId);
-        return stored && this.findTailBlock(stored, at);
+        const view = this.getView(forkId);
+        const block = this.executedBlock(forkId, at);
+        return view && block && block.height >= view.firstOpenHeight
+            ? block
+            : undefined;
+    }
+
+    /**
+     * The block of `forkId` the stored proof holds at a height or with a
+     * hash: a tail block, else one of a run its hops prove.
+     */
+    public executedBlock(
+        forkId: ForkId,
+        at: BlockHeight | Hash
+    ): Block | undefined {
+        const view = this.getView(forkId);
+        const block = view && this.findBlock(view, at);
+        // a run can end above the head: those blocks are not executed yet
+        if (!view || !block || block.height >= view.nextHeight)
+            return undefined;
+        const copy = this.copyOf(block);
+        copy.onChainTimestamp =
+            this.onChainTimestamps.get(block.hash) ??
+            // the final block left the tail: the calldata mirror still has it
+            (block.height < view.firstOpenHeight
+                ? this.storage.blockCalldata.getMatchingBlockCalldata(block)
+                      ?.onChainTimestamp
+                : undefined);
+        return copy;
+    }
+
+    /** `executedBlock`, else the block a dispute audit replayed there. */
+    public heldBlock(
+        forkId: ForkId,
+        at: BlockHeight | Hash
+    ): Block | undefined {
+        return (
+            this.executedBlock(forkId, at) ??
+            (typeof at === "number"
+                ? this.storage.blocks.getBlock(forkId, at)
+                : this.storage.blocks.getBlock(at))
+        );
+    }
+
+    /**
+     * The snapshot after the block at `coordinates` (below height 0: the
+     * fork genesis): of the stored proof's head or final point, else that of
+     * the block held there.
+     */
+    public snapshotAt(
+        coordinates: BlockCoordinates
+    ): StateSnapshot | undefined {
+        const { forkId, height } = coordinates;
+        if (height < 0)
+            return this.storage.stateSnapshots.getGenesisSnapshotByForkId(
+                forkId
+            );
+        const view = this.getView(forkId);
+        if (view && height === view.nextHeight - 1) return view.latest;
+        if (view && height === view.firstOpenHeight - 1) return view.finalized;
+        const block = this.heldBlock(forkId, height);
+        return (
+            block &&
+            this.storage.stateSnapshots.getStateSnapshotByHash(
+                block.stateSnapshotHash
+            )
+        );
     }
 
     /**
      * The block below `coordinates` (none at height 0) and the snapshot it
-     * results in (the fork genesis at height 0): the head at the next height,
-     * else from block history.
+     * results in (the fork genesis at height 0).
      */
     public previous(coordinates: BlockCoordinates): {
         block?: Block;
         snapshot?: StateSnapshot;
     } {
         const { forkId, height } = coordinates;
-        const head =
-            height === this.nextHeight(forkId)
-                ? this.latest(forkId)
-                : undefined;
-        return head ?? this.storage.getPreviousBlockAndSnapshot(coordinates);
+        return {
+            block: height > 0 ? this.heldBlock(forkId, height - 1) : undefined,
+            snapshot: this.snapshotAt({ forkId, height: height - 1 })
+        };
     }
 
-    /** The executed blocks of `forkId` from its head down; a height without a held block is passed over. */
-    public *executedBlocksDown(
-        forkId: ForkId
-    ): Generator<Block, void, unknown> {
-        const stored = this.storage.storedProofs.get(forkId);
-        for (let height = this.nextHeight(forkId) - 1; height >= 0; height--) {
-            const block = this.blockAt(forkId, stored, height);
-            if (block) yield block;
+    /** The block below `coordinates` (when held), else at height 0 the fork genesis. */
+    public getPreviousBlockOrSnapshot(
+        coordinates: BlockCoordinates
+    ): BlockOrSnapshot {
+        const { block, snapshot } = this.previous(coordinates);
+        return coordinates.height > 0 ? { block } : { stateSnapshot: snapshot };
+    }
+
+    /**
+     * The timestamp `participantAddress`'s turn at `coordinates` counts from:
+     * that of the block below, else of the fork genesis at height 0.
+     * Undefined when the block below is not held (pruned).
+     */
+    public getPreviousRelevantTimestamp(
+        coordinates: BlockCoordinates,
+        participantAddress: Address
+    ): Timestamp | undefined {
+        const previousBlockOrSnapshot =
+            this.getPreviousBlockOrSnapshot(coordinates);
+
+        if (previousBlockOrSnapshot.block) {
+            return previousBlockOrSnapshot.block.getRelevantTimestamp(
+                participantAddress
+            );
         }
+
+        return previousBlockOrSnapshot.stateSnapshot?.timestamp;
+    }
+
+    /**
+     * `block` (none: the fork genesis) as a replay predecessor: with the
+     * snapshot it results in and that snapshot's state, when both are held.
+     */
+    public getPredecessor(
+        forkId: ForkId,
+        block?: Block
+    ): BlockPredecessor | undefined {
+        const snapshot = block
+            ? this.storage.stateSnapshots.getStateSnapshotByHash(
+                  block.stateSnapshotHash
+              )
+            : this.storage.stateSnapshots.getGenesisSnapshotByForkId(forkId);
+        const state =
+            snapshot &&
+            this.storage.stateMachineStates.getStateMachineState(
+                snapshot.stateMachineStateHash
+            );
+        if (!snapshot || state === undefined) return undefined;
+        return { block, snapshot, state };
+    }
+
+    /** The predecessor `block` names, its snapshot and state (`getPredecessor`). */
+    public getPredecessorOf(block: Block): BlockPredecessor | undefined {
+        const { forkId, height, previousBlockHash } = block;
+        if (height === 0) return this.getPredecessor(forkId);
+        const previousBlock = this.heldBlock(forkId, previousBlockHash);
+        return previousBlock && this.getPredecessor(forkId, previousBlock);
+    }
+
+    /**
+     * The participants before and after the block at `coordinates`; the
+     * resulting snapshot is that of `resultingStateSnapshotHash` when given,
+     * else that of the block held there. The block below the final block can
+     * be gone: the signers of the hop that proves the final point include
+     * its participants.
+     */
+    public getParticipantsUnion(
+        coordinates: BlockCoordinates,
+        resultingStateSnapshotHash?: Hash
+    ): Address[] {
+        const { forkId, height } = coordinates;
+        const previous = this.previous(coordinates).snapshot;
+        const union = this.storage.getParticipantsUnionFromSnapshots(
+            previous,
+            resultingStateSnapshotHash
+                ? this.storage.stateSnapshots.getStateSnapshotByHash(
+                      resultingStateSnapshotHash
+                  )
+                : this.snapshotAt(coordinates)
+        );
+        const view = this.getView(forkId);
+        if (previous || !view || height !== view.firstOpenHeight - 1)
+            return union;
+        return [...new Set([...union, ...view.stored.lastRunSigners])];
+    }
+
+    /** The executed blocks of `forkId` the stored proof holds, from its head down. */
+    public executedBlocksDown(forkId: ForkId): Block[] {
+        const view = this.getView(forkId);
+        if (!view) return [];
+        const { tail, hops } = view.stored;
+        const heights = new Set<BlockHeight>(
+            [
+                ...tail,
+                ...hops.flatMap(({ milestone }) => milestone.blockConfirmations)
+            ].map((confirmation) => this.decode(confirmation).height)
+        );
+        return [...heights]
+            .sort((a, b) => b - a)
+            .flatMap((height) => this.executedBlock(forkId, height) ?? []);
+    }
+
+    /**
+     * Whether `snapshot` is a point this node holds or is already past: held
+     * by hash, below the final point of its own fork (a block held there
+     * must result in it), or on another fork whose genesis is held.
+     */
+    public knowsPoint(snapshot: StateSnapshot): boolean {
+        if (this.storage.stateSnapshots.getStateSnapshotByHash(snapshot.hash))
+            return true;
+        const { forkID, blockHeight } = snapshot;
+        const view = this.getView(forkID);
+        if (!view)
+            return !!this.storage.stateSnapshots.getGenesisSnapshotByForkId(
+                forkID
+            );
+        return (
+            !snapshot.isGenesis &&
+            blockHeight < view.firstOpenHeight - 1 &&
+            !this.executedBlock(forkID, blockHeight)
+        );
+    }
+
+    /**
+     * Holds again the snapshot and state after every tail block of `forkId`,
+     * replayed from its final point. They are a cache of what the stored
+     * proof determines, lost on a restart. The caller holds the mutex. False
+     * when nothing was replayed: no stored proof, or a tail that does not
+     * execute to its own head.
+     */
+    public async unsafeRebuildTailPoints(forkId: ForkId): Promise<boolean> {
+        const view = this.getView(forkId);
+        if (!view) return false;
+        const points = await this.unsafeReplay(
+            {
+                snapshot: view.finalized,
+                encodedState: view.stored.encodedFinalizedState
+            },
+            this.getOpenTail(view)
+        );
+        if (!points) return false;
+        for (const { snapshot, encodedState } of points) {
+            this.storage.stateSnapshots.storeStateSnapshot(snapshot);
+            this.storage.stateMachineStates.storeStateMachineState(
+                encodedState,
+                { hash: snapshot.stateMachineStateHash }
+            );
+        }
+        return true;
     }
 
     /**
@@ -397,27 +643,33 @@ class StateProofModule {
      * alone. `write` stores only a later final point than the one then
      * stored. `isStale` is true when a proof that extends the stored one
      * finds the stored proof changed since: the install then aborts, so it
-     * never commits without its proof. Nothing is staged without the state
-     * at the walk's final point (`encodedFinalizedState`). `genesis` is the
-     * proof's fork genesis, which the install may store.
+     * never commits without its proof. `encodedFinalizedState` is the state
+     * at the walk's final point. `genesis` is the
+     * proof's fork genesis, which the install may store. Undefined, and
+     * nothing to install, when the received proof gives no stored proof: its
+     * last run cannot be cut (the consumed inbound run is not held), the
+     * stored final point moved, or a final point without a hop has no block.
      */
     public async stageSyncedStoredProof(
         stateProof: StateProofStruct,
         evidence: StateProofEvidence,
         walk: ProofTierWalk,
         genesis: StateSnapshot,
-        encodedFinalizedState: Bytes | undefined
-    ) {
-        const skip = { isStale: () => false, write: () => {} };
+        encodedFinalizedState: Bytes
+    ): Promise<{ isStale: () => boolean; write: () => void } | undefined> {
         const finalized = walk.finalizedSnapshot;
-        if (
-            !encodedFinalizedState ||
-            !finalized.commitsToState(encodedFinalizedState)
-        )
-            return skip;
+        if (!finalized.commitsToState(encodedFinalizedState)) return undefined;
         await this.storedProofWrites;
         const forkId = finalized.forkID;
+        const isKept = (current: StoredProof | undefined) =>
+            !!current && !this.isLaterFinalPoint(finalized, current);
         const read = this.storage.storedProofs.get(forkId);
+        // a final point that is not later than the stored one changes nothing
+        if (isKept(read))
+            return {
+                isStale: () => !isKept(this.storage.storedProofs.get(forkId)),
+                write: () => {}
+            };
         const extendsStored = walk.tier === ProofTier.LocalFinalized;
         if (
             extendsStored &&
@@ -425,7 +677,7 @@ class StateProofModule {
                 walk.localFinalized?.hash !==
                     StateSnapshot.from(read.finalizedSnapshot).hash)
         )
-            return skip;
+            return undefined;
         const held = extendsStored ? toProvenHistory(read!) : undefined;
         const start = held
             ? StateSnapshot.from(held.finalizedSnapshot)
@@ -436,7 +688,7 @@ class StateProofModule {
             walk,
             start
         );
-        if (!received) return skip;
+        if (!received) return undefined;
         const appended: ProvenHistory = {
             anchorSnapshot: held?.anchorSnapshot ?? start.toStruct(),
             hops: [...(held?.hops ?? []), ...received],
@@ -447,43 +699,65 @@ class StateProofModule {
         // The plain append is the fallback when that does not verify
         const candidate =
             (extendsStored && (await this.tryMinimize(appended))) || appended;
-        const isKept = (current: StoredProof | undefined) =>
-            !!current && !this.isLaterFinalPoint(finalized, current);
+        // no hop holds the block at this final point: the tail starts with it
+        const pointBlock =
+            candidate.hops.length > 0 || finalized.isGenesis
+                ? []
+                : (stateProof.milestones
+                      .at(-1)
+                      ?.blockConfirmations.slice(
+                          walk.replayBlockIndex - 1,
+                          walk.replayBlockIndex
+                      ) ?? []);
+        if (
+            candidate.hops.length === 0 &&
+            !finalized.isGenesis &&
+            (pointBlock.length === 0 ||
+                Block.fromBlockConfirmation(pointBlock[0]).stateSnapshotHash !==
+                    finalized.hash)
+        )
+            return undefined;
+        // what is executed above this final point stays above it
+        const getHeldHead = () =>
+            this.getHeadAbove(finalized, forkId, candidate);
         return {
             isStale: () => {
                 const current = this.storage.storedProofs.get(forkId);
+                if (isKept(current)) return false;
+                if (extendsStored && !this.isSamePoints(current, read))
+                    return true;
+                // executed past this final point, on blocks that skip it
                 return (
-                    !isKept(current) &&
-                    extendsStored &&
-                    !this.isSamePoints(current, read)
+                    this.nextHeight(forkId) > finalized.blockHeight &&
+                    !!current &&
+                    !getHeldHead()
                 );
             },
             write: () => {
-                const current = this.storage.storedProofs.get(forkId);
-                if (isKept(current)) return;
+                if (isKept(this.storage.storedProofs.get(forkId))) return;
                 // the install of this final point: no executed block above it
-                const head =
-                    this.getHeadAbove(finalized, current) ??
-                    this.toHead(finalized, encodedFinalizedState);
-                this.storage.storedProofs.set(
+                this.writeStoredProof(
                     forkId,
-                    toStoredProof(candidate, head)
+                    candidate,
+                    getHeldHead() ?? {
+                        ...this.toHead(finalized, encodedFinalizedState),
+                        tail: pointBlock
+                    }
                 );
-                this.pruneSkippedHistory(forkId);
             }
         };
     }
 
     /**
      * This peer's proof of its latest final state on `forkId` through
-     * `blockHeight` (default: its view's latest block) as a walk input, with
+     * `blockHeight` (default: its head) as a walk input, with
      * that final point: the stored proof's hops that fit below `blockHeight`,
      * without the tail (`buildStateProof`). The counters that rest on this
      * peer's own final state submit it.
      */
     public async buildFinalProof(
         forkId: ForkId,
-        blockHeight: BlockHeight = this.nextHeight(forkId) - 1
+        blockHeight?: BlockHeight
     ): Promise<{
         finalProof: ProofWalkInputStruct;
         finalizedSnapshot: StateSnapshot;
@@ -617,16 +891,6 @@ class StateProofModule {
         };
     }
 
-    /**
-     * Phase 1 pruning of the whole history of `forkId`, a fork the chain
-     * anchor left. False when a mirrored dispute holds it back.
-     */
-    public pruneLeftFork(forkId: ForkId): Promise<boolean> {
-        return this.pruneUndisputed(forkId, "left fork", () =>
-            this.storage.pruneFork(forkId)
-        );
-    }
-
     /** The resulting snapshot of the milestone's first block. */
     public getSnapshotFromMilestone(
         milestone: MilestoneProofStruct
@@ -709,35 +973,23 @@ class StateProofModule {
 
     private async tryAdvanceStoredProof(forkId: ForkId): Promise<void> {
         if (forkId !== this.getActiveForkId()) return;
-        const read = this.storage.storedProofs.get(forkId);
-        const proven = read
-            ? toProvenHistory(read)
-            : this.tryStartProof(
-                  (await this.getConstructionStart(forkId)).snapshot
-              );
-        if (!proven) return;
-        const finalized = StateSnapshot.from(proven.finalizedSnapshot);
-        const fromHeight = finalized.isGenesis ? 0 : finalized.blockHeight + 1;
-        const latestHeight = this.nextHeight(forkId) - 1;
-        const milestones =
-            latestHeight < fromHeight
-                ? []
-                : await this.buildThresholdMilestones(
-                      forkId,
-                      read,
-                      latestHeight,
-                      finalized,
-                      fromHeight
-                  );
-        const hops = milestones.map((milestone) => ({
-            milestone,
-            snapshot: this.getSnapshotFromMilestone(milestone)!.toStruct()
-        }));
-        const advanced =
-            hops.length === 0
-                ? proven
-                : await this.tryAppendFinalPoints(proven, hops);
-        if (!advanced || (read && advanced === proven)) return;
+        const view = this.getView(forkId);
+        if (!view) return;
+        const read = view.stored;
+        const proven = toProvenHistory(read);
+        const milestones = await this.buildThresholdMilestones(
+            this.getOpenTail(view),
+            view.finalized
+        );
+        if (milestones.length === 0) return;
+        const advanced = await this.tryAppendFinalPoints(
+            proven,
+            milestones.map((milestone) => ({
+                milestone,
+                snapshot: this.getSnapshotFromMilestone(milestone)!.toStruct()
+            }))
+        );
+        if (!advanced) return;
         // the fork changed meanwhile: writing would drop the new fork's proof
         if (forkId !== this.getActiveForkId()) return;
         // a sync install or a reset wrote meanwhile: its proof is kept
@@ -745,7 +997,7 @@ class StateProofModule {
         if (!this.isSamePoints(current, read)) return;
         // blocks appended meanwhile stay above the new final point
         const advancedTo = StateSnapshot.from(advanced.finalizedSnapshot);
-        const head = this.getHeadAbove(advancedTo, current);
+        const head = this.getHeadAbove(advancedTo, forkId, advanced);
         if (!head) {
             this.logger.warn("Stored proof not advanced: no head above it", {
                 forkId,
@@ -753,8 +1005,7 @@ class StateProofModule {
             });
             return;
         }
-        this.storage.storedProofs.set(forkId, toStoredProof(advanced, head));
-        this.pruneSkippedHistory(forkId);
+        this.writeStoredProof(forkId, advanced, head);
         this.logger.debug("Stored proof advanced", {
             forkId,
             finalized: LoggerUtils.getSnapshotMetadata(advancedTo),
@@ -969,74 +1220,79 @@ class StateProofModule {
             reRooted &&
             this.getHeadAbove(
                 StateSnapshot.from(reRooted.finalizedSnapshot),
-                current
+                forkId,
+                reRooted
             );
         if (!reRooted || !head) {
             this.logger.debug(
-                "Stored proof kept: the state at the new anchor is not held, or the anchor is above the head",
+                "Stored proof kept: the new anchor is neither its final point nor the point of a tail block",
                 { anchor: LoggerUtils.getSnapshotMetadata(anchor) }
             );
             return;
         }
-        this.storage.storedProofs.set(forkId, toStoredProof(reRooted, head));
+        this.writeStoredProof(forkId, reRooted, head);
         // a restart at the anchor proves the later final points again
         if (isRestart) await this.tryAdvanceStoredProof(forkId);
-        await this.pruneUndisputed(forkId, "below the anchor", () =>
-            this.storage.pruneBelowAnchor(forkId, anchor.blockHeight)
-        );
     }
 
     /**
-     * Phase 2 pruning, after a write of the stored proof of `forkId`: the
-     * blocks and states between its anchor and its final point, which its
-     * proven final hop skips. Synchronous, so no write races it.
+     * Stores `proven` with `head` as the stored proof of `forkId`, and in the
+     * same step holds its points by hash and drops what it no longer needs:
+     * the on-chain timestamps of blocks that left the tail, and every point
+     * of the fork that is not one of its own or of its tail.
      */
-    private pruneSkippedHistory(forkId: ForkId): void {
-        if (!this.pruneHistory) return;
-        const stored = this.storage.storedProofs.get(forkId);
-        if (!stored) return;
-        const anchor = StateSnapshot.from(stored.anchorSnapshot);
-        const finalized = StateSnapshot.from(stored.finalizedSnapshot);
-        if (finalized.isGenesis) return;
-        const pruned = this.storage.pruneSkippedHistory(
-            forkId,
-            anchor.isGenesis ? -1 : anchor.blockHeight,
-            finalized.blockHeight
-        );
-        if (pruned.blockCount > 0)
-            this.logger.debug("History pruned", {
-                forkId,
-                phase: "skipped by the final hop",
-                ...pruned
-            });
-    }
-
-    /**
-     * Phase 1 pruning of `forkId` by `prune`, skipped while the local
-     * diamond mirrors a dispute on that fork. The deletes run in one
-     * synchronous step after that check. False only when that dispute
-     * held the history back.
-     */
-    private async pruneUndisputed(
+    private writeStoredProof(
         forkId: ForkId,
-        phase: string,
-        prune: () => PrunedHistory
-    ): Promise<boolean> {
-        if (!this.pruneHistory) return true;
-        if (
-            await this.localDiamondContract.isForkDisputed(
-                this.channelId,
-                forkId
-            )
-        ) {
-            this.logger.debug("History not pruned: the fork is disputed", {
-                forkId,
-                phase
-            });
-            return false;
+        proven: ProvenHistory,
+        head: ProofHead
+    ): void {
+        this.storage.storedProofs.set(forkId, toStoredProof(proven, head));
+        const view = this.getView(forkId)!;
+        for (const blockHash of [...this.onChainTimestamps.keys()])
+            if (this.findTailIndex(view, blockHash) === -1)
+                this.onChainTimestamps.delete(blockHash);
+        this.holdPoints(view);
+    }
+
+    /** Holds the snapshots of `view`'s stored proof by hash, with the states at its final point and its head. */
+    private holdPoints({ stored, finalized, latest }: StoredProofView): void {
+        const { stateSnapshots, stateMachineStates } = this.storage;
+        for (const struct of this.getPoints(stored)) {
+            const snapshotHash = this.hashOf(struct);
+            if (!stateSnapshots.getStateSnapshotByHash(snapshotHash))
+                stateSnapshots.storeStateSnapshot(StateSnapshot.from(struct), {
+                    hash: snapshotHash
+                });
         }
-        this.logger.debug("History pruned", { forkId, phase, ...prune() });
-        return true;
+        for (const [snapshot, encodedState] of [
+            [finalized, stored.encodedFinalizedState],
+            [latest, stored.encodedLatestState]
+        ] as const) {
+            const hash = snapshot.stateMachineStateHash;
+            if (stateMachineStates.getStateMachineState(hash) === undefined)
+                stateMachineStates.storeStateMachineState(encodedState, {
+                    hash
+                });
+        }
+    }
+
+    /** The snapshots `stored` names: its anchor, hop points, final point and head. */
+    private getPoints(stored: StoredProof): StateSnapshotStruct[] {
+        return [
+            stored.anchorSnapshot,
+            ...stored.hops.map(({ snapshot }) => snapshot),
+            stored.finalizedSnapshot,
+            stored.latestSnapshot
+        ];
+    }
+
+    private hashOf(struct: StateSnapshotStruct): Hash {
+        let snapshotHash = this.snapshotHashes.get(struct);
+        if (!snapshotHash) {
+            snapshotHash = StateSnapshot.from(struct).hash;
+            this.snapshotHashes.set(struct, snapshotHash);
+        }
+        return snapshotHash;
     }
 
     /** The proof of `start` alone, with its state; undefined when that state is not held. */
@@ -1075,104 +1331,123 @@ class StateProofModule {
     }
 
     /**
-     * The executed head above `point`: what `stored` holds above it, else the
-     * linked stored blocks from the executed head down to it. Undefined when
-     * the executed head is below `point`, or its snapshot or state is not held.
+     * The head of the stored proof of `forkId` above `point`, its final point
+     * or the point of a tail block; undefined when it is neither. A `proven`
+     * history without a hop holds no block at its final point, so the tail
+     * then starts with the block there (none at the genesis).
      */
     private getHeadAbove(
         point: StateSnapshot,
-        stored: StoredProof | undefined
+        forkId: ForkId,
+        proven: ProvenHistory
     ): ProofHead | undefined {
-        const held = stored && this.cutHead(point, stored);
-        if (held) return held;
-        const forkId = point.forkID;
-        const pointHeight = point.isGenesis ? -1 : point.blockHeight;
-        const latest = this.latest(forkId);
-        const latestHeight = this.nextHeight(forkId) - 1;
-        if (latest?.encodedState === undefined || latestHeight < pointHeight)
-            return undefined;
-        const tail: Block[] = [];
-        for (const block of this.executedBlocksDown(forkId)) {
-            const upper = tail.at(0);
-            if (
-                block.height <= pointHeight ||
-                (upper
-                    ? upper.previousBlockHash !== block.hash
-                    : block.stateSnapshotHash !== latest.snapshot.hash)
-            )
-                break;
-            tail.unshift(block);
-        }
+        const view = this.getView(forkId);
+        if (!view) return undefined;
+        const { tail, hops, latestSnapshot, encodedLatestState } = view.stored;
+        const index = tail.findIndex(
+            (confirmation) =>
+                this.decode(confirmation).stateSnapshotHash === point.hash
+        );
+        if (index === -1 && point.hash !== view.finalizedHash) return undefined;
+        const pointBlock =
+            proven.hops.length > 0 || point.isGenesis
+                ? []
+                : [tail[index] ?? hops.at(-1)!.milestone.blockConfirmations[0]];
         return {
-            tail: tail.map((block) => block.blockConfirmationStruct),
-            ...this.toHeadPoint(latest.snapshot, latest.encodedState)
+            tail: [...pointBlock, ...tail.slice(index + 1)],
+            latestSnapshot,
+            encodedLatestState
         };
     }
 
-    /** The head of `stored` above `point`, one of its own points; undefined when it is not. */
-    private cutHead(
-        point: StateSnapshot,
-        stored: StoredProof
-    ): ProofHead | undefined {
-        const { tail, latestSnapshot, encodedLatestState } = stored;
-        const head = { latestSnapshot, encodedLatestState };
-        if (point.hash === StateSnapshot.from(stored.finalizedSnapshot).hash)
-            return { tail, ...head };
-        if (point.hash === StateSnapshot.from(latestSnapshot).hash)
-            return { tail: [], ...head };
-        const index = tail.findIndex(
-            (confirmation) =>
-                Block.fromBlockConfirmation(confirmation).stateSnapshotHash ===
-                point.hash
-        );
-        return index === -1
-            ? undefined
-            : { tail: tail.slice(index + 1), ...head };
+    /** The stored proof of `forkId`, decoded; undefined without one. */
+    private getView(forkId: ForkId): StoredProofView | undefined {
+        const stored = this.storage.storedProofs.get(forkId);
+        if (!stored) return undefined;
+        if (this.view?.stored !== stored) this.view = this.toView(stored);
+        return this.view;
     }
 
-    /** The block of `stored`'s tail at a height or with a hash, with its on-chain timestamp. */
-    private findTailBlock(
-        stored: StoredProof,
-        at: BlockHeight | Hash
-    ): Block | undefined {
-        const index =
-            typeof at === "number"
-                ? at - this.getTailStart(stored)
-                : stored.tail.findIndex(
-                      ({ signedBlock }) => hash(signedBlock.encodedBlock) === at
-                  );
-        if (index < 0 || index >= stored.tail.length) return undefined;
-        const block = Block.fromBlockConfirmation(stored.tail[index]);
-        block.onChainTimestamp = this.storage.blocks.getBlock(
-            block.hash
-        )?.onChainTimestamp;
+    private toView(stored: StoredProof): StoredProofView {
+        const latest = StateSnapshot.from(stored.latestSnapshot);
+        const finalized = StateSnapshot.from(stored.finalizedSnapshot);
+        const heightAbove = (point: StateSnapshot) =>
+            point.isGenesis ? 0 : point.blockHeight + 1;
+        const nextHeight = heightAbove(latest);
+        return {
+            stored,
+            latest,
+            finalized,
+            finalizedHash: this.hashOf(stored.finalizedSnapshot),
+            nextHeight,
+            tailStart: nextHeight - stored.tail.length,
+            firstOpenHeight: heightAbove(finalized)
+        };
+    }
+
+    /** The decoded block of a confirmation of the stored proof; a caller that changes or hands it out takes a copy. */
+    private decode(confirmation: BlockConfirmationStruct): Block {
+        let block = this.decodedBlocks.get(confirmation);
+        if (!block) {
+            block = Block.fromBlockConfirmation(confirmation);
+            this.decodedBlocks.set(confirmation, block);
+        }
         return block;
     }
 
-    /** The height of the first tail block; that above the head without a tail. */
-    private getTailStart(stored: StoredProof): BlockHeight {
-        const latest = StateSnapshot.from(stored.latestSnapshot);
-        const nextHeight = latest.isGenesis ? 0 : latest.blockHeight + 1;
-        return nextHeight - stored.tail.length;
+    private copyOf(block: Block): Block {
+        return block
+            .authorSignedCopy()
+            .expandSignatures(block.confirmationSignatures);
     }
 
-    /** Whether `block` extends the head of `stored`; true when the head's block is not held. */
-    private isLinkedToHead(block: Block, stored: StoredProof): boolean {
-        const latest = this.latest(block.forkId)!;
-        if (latest.snapshot.isGenesis)
-            return block.previousBlockHash === latest.snapshot.hash;
-        return !latest.block || block.previousBlockHash === latest.block.hash;
+    /** The index of the tail block at a height or with a hash, else -1. */
+    private findTailIndex(
+        { stored, tailStart }: StoredProofView,
+        at: BlockHeight | Hash
+    ): number {
+        if (typeof at !== "number")
+            return stored.tail.findIndex(
+                (confirmation) => this.decode(confirmation).hash === at
+            );
+        const index = at - tailStart;
+        return index >= 0 && index < stored.tail.length ? index : -1;
     }
 
-    /** The block of `forkId` at `height`: of the tail of `stored`, else of block history. */
-    private blockAt(
-        forkId: ForkId,
-        stored: StoredProof | undefined,
-        height: BlockHeight
+    /** The stored proof's block at a height or with a hash: a tail block, else one of a hop's run, the last hop first. */
+    private findBlock(
+        view: StoredProofView,
+        at: BlockHeight | Hash
     ): Block | undefined {
+        const index = this.findTailIndex(view, at);
+        if (index !== -1) return this.decode(view.stored.tail[index]);
+        for (const { milestone } of [...view.stored.hops].reverse())
+            for (const confirmation of milestone.blockConfirmations) {
+                const block = this.decode(confirmation);
+                if ((typeof at === "number" ? block.height : block.hash) === at)
+                    return block;
+            }
+        return undefined;
+    }
+
+    /** The tail blocks above the final point, in order. */
+    private getOpenTail({
+        stored,
+        tailStart,
+        firstOpenHeight
+    }: StoredProofView): Block[] {
+        return stored.tail
+            .slice(firstOpenHeight - tailStart)
+            .map((confirmation) => this.copyOf(this.decode(confirmation)));
+    }
+
+    /** Whether `block` extends the head of `view`'s stored proof. */
+    private isLinkedToHead(block: Block, view: StoredProofView): boolean {
         return (
-            (stored && this.findTailBlock(stored, height)) ??
-            this.storage.blocks.getBlock(forkId, height)
+            block.previousBlockHash ===
+            (view.latest.isGenesis
+                ? view.latest.hash
+                : this.findBlock(view, view.nextHeight - 1)?.hash)
         );
     }
 
@@ -1346,7 +1621,7 @@ class StateProofModule {
                 proof.anchorSnapshot,
                 ...proof.hops.map(({ snapshot }) => snapshot),
                 proof.finalizedSnapshot
-            ].map((snapshot) => StateSnapshot.from(snapshot).hash);
+            ].map((snapshot) => this.hashOf(snapshot));
         return toHashes(current).join() === toHashes(read).join();
     }
 
@@ -1393,25 +1668,18 @@ class StateProofModule {
     }
 
     /**
-     * Forward: one milestone per participant change from `fromHeight` (above
+     * Forward: one milestone per participant change in `tail` (above
      * the final point `from`) while each builds (its proven set proves the
      * next), each the shortest run whose signatures prove its hop, uncut
-     * (`cutRuns` cuts it). Backward: the last milestone from `blockHeight`
+     * (`cutRuns` cuts it). Backward: the last milestone from the head
      * down to the first block whose finality the collected signatures
      * establish; it stays separate even when its run overlaps the previous
      * one.
      */
     private async buildThresholdMilestones(
-        forkId: ForkId,
-        stored: StoredProof | undefined,
-        blockHeight: BlockHeight,
-        from: StateSnapshot,
-        fromHeight: BlockHeight
+        tail: Block[],
+        from: StateSnapshot
     ): Promise<MilestoneProofStruct[]> {
-        const participantChangeHeights = this.storage.participantSetChanges
-            .getChangePointsInRange(forkId)
-            .filter((height) => height >= fromHeight && height <= blockHeight);
-
         const milestones: MilestoneProofStruct[] = [];
         let previousThresholdSnapshot = from;
         const push = (milestone: MilestoneProofStruct) => {
@@ -1424,84 +1692,70 @@ class StateProofModule {
             previousThresholdSnapshot = newSnapshot;
         };
 
-        for (const changeHeight of participantChangeHeights) {
-            // required evidence: a later hop cannot be proven without it
-            if (!this.blockAt(forkId, stored, changeHeight)) {
-                throw new Error(
-                    `Cannot build a state proof for fork ${forkId}: missing the participant-change block at height ${changeHeight}`
-                );
-            }
+        for (const changeIndex of this.getChangeIndexes(tail, from)) {
             const milestone = await this.tryBuildMilestone(
-                this.storedBlocksUp(forkId, stored, changeHeight),
-                previousThresholdSnapshot,
-                blockHeight
+                tail.slice(changeIndex),
+                previousThresholdSnapshot
             );
             if (!milestone) break; // finality unprovable beyond this point
             push(milestone);
         }
 
         const latest = await this.tryBuildMilestone(
-            this.storedBlocksDown(forkId, stored, blockHeight),
-            previousThresholdSnapshot,
-            blockHeight
+            [...tail].reverse(),
+            previousThresholdSnapshot
         );
         if (latest) push(latest);
 
         return milestones;
     }
 
-    /** A contiguous stored run, including a replayed dispute tail above the active view. */
-    private *storedBlocksUp(
-        forkId: ForkId,
-        stored: StoredProof | undefined,
-        height: BlockHeight
-    ): Generator<Block, void, unknown> {
-        for (let current = height; ; current++) {
-            const block = this.blockAt(forkId, stored, current);
-            if (!block) return;
-            yield block;
-        }
-    }
-
-    /**
-     * Stored blocks from `height` down to 0. Unlike the view's iterator it
-     * also starts above the view: a dispute replay stores its tail without
-     * moving the view, and a tail block can be the final point a proof proves.
-     */
-    private *storedBlocksDown(
-        forkId: ForkId,
-        stored: StoredProof | undefined,
-        height: BlockHeight
-    ): Generator<Block, void, unknown> {
-        for (let current = height; current >= 0; current--) {
-            const block = this.blockAt(forkId, stored, current);
-            if (block) yield block;
-        }
+    /** The index of each block of `tail`, above the final point `from`, that changes the participant set. */
+    private getChangeIndexes(tail: Block[], from: StateSnapshot): number[] {
+        const toParticipantKey = (snapshot: StateSnapshot) =>
+            this.storage
+                .getParticipantsUnionFromSnapshots(snapshot)
+                .sort()
+                .join();
+        const indexes: number[] = [];
+        let previousKey = toParticipantKey(from);
+        tail.forEach((block, index) => {
+            const snapshot = this.storage.stateSnapshots.getStateSnapshotByHash(
+                block.stateSnapshotHash
+            );
+            // required evidence: a later hop cannot be proven without it
+            if (!snapshot)
+                throw new Error(
+                    `Cannot build a state proof for fork ${block.forkId}: missing the snapshot of the tail block at height ${block.height}`
+                );
+            const key = toParticipantKey(snapshot);
+            if (key !== previousKey) indexes.push(index);
+            previousKey = key;
+        });
+        return indexes;
     }
 
     /** Whether every block of `forkId` from `from` through `to` is held. */
     private isRunHeld(
         forkId: ForkId,
-        stored: StoredProof,
         from: BlockHeight,
         to: BlockHeight
     ): boolean {
         for (let height = from; height <= to; height++)
-            if (!this.blockAt(forkId, stored, height)) return false;
+            if (!this.executedBlock(forkId, height)) return false;
         return true;
     }
 
-    /** Stored blocks `from`..`to` as one linked run; a missing or unlinked block throws. */
+    /** Held blocks `from`..`to` as one linked run; a missing or unlinked block throws. */
     private collectLinkedRun(
         forkId: ForkId,
-        stored: StoredProof,
         from: BlockHeight,
         to: BlockHeight,
         previous?: Block
     ): Block[] {
         const run: Block[] = [];
         for (let height = from; height <= to; height++) {
-            const block = this.blockAt(forkId, stored, height);
+            const block = this.executedBlock(forkId, height);
             const error = !block
                 ? `missing the required block at height ${height}`
                 : previous && block.previousBlockHash !== previous.hash
@@ -1517,14 +1771,13 @@ class StateProofModule {
     }
 
     /**
-     * A threshold milestone from the iterator's linked run, never above
-     * `maxHeight`. Stops without one when it reaches the block committing
+     * A threshold milestone from a linked `run`, in either direction. Stops
+     * without one when it reaches the block committing
      * `previousThresholdSnapshot`: no later final point exists.
      */
     private async tryBuildMilestone(
-        blockIterator: Generator<Block, void, unknown>,
-        previousThresholdSnapshot: StateSnapshot,
-        maxHeight: BlockHeight
+        run: Block[],
+        previousThresholdSnapshot: StateSnapshot
     ): Promise<MilestoneProofStruct | undefined> {
         const collectedBlocks: Block[] = [];
         const collectedSigners = new Set<Address>();
@@ -1533,24 +1786,7 @@ class StateProofModule {
             previousThresholdSnapshot.snapshotData.participants
         );
 
-        for (const currentBlock of blockIterator) {
-            if (currentBlock.height > maxHeight) {
-                break;
-            }
-            // a milestone is one linked run (the iterator runs either way)
-            const previousBlock = collectedBlocks.at(-1);
-            if (previousBlock) {
-                const [lower, upper] =
-                    previousBlock.height < currentBlock.height
-                        ? [previousBlock, currentBlock]
-                        : [currentBlock, previousBlock];
-                if (
-                    upper.height !== lower.height + 1 ||
-                    upper.previousBlockHash !== lower.hash
-                )
-                    break;
-            }
-
+        for (const currentBlock of run) {
             // the previous final block: no later final point exists, so the
             // previous milestone is extended instead of starting another here
             if (

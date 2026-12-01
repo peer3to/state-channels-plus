@@ -1658,11 +1658,6 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return true;
     }
 
-    public setHistoryPruning(isPruned: boolean): boolean {
-        this.service.setHistoryPruning(isPruned);
-        return true;
-    }
-
     public restoreMaxTransactionBytes(): boolean {
         this.service.restoreMaxTransactionBytes();
         return true;
@@ -1686,17 +1681,6 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
     /** Stop recording; the fork id of each recorded `requestDispute` call. */
     public restoreRecordedDisputeRequests(): ForkId[] {
         return this.service.restoreRecordedDisputeRequests();
-    }
-
-    /** Record (and forward) this peer's left-fork releases. */
-    public recordLeftForkReleases(): boolean {
-        this.service.recordLeftForkReleases();
-        return true;
-    }
-
-    /** Stop recording once the recorded releases settled; the fork id of each. */
-    public async restoreRecordedLeftForkReleases(): Promise<ForkId[]> {
-        return this.service.restoreRecordedLeftForkReleases();
     }
 
     public recordSyncFinalityReads(): boolean {
@@ -2499,23 +2483,6 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
     }
 
     /**
-     * Prune this peer's stored blocks of `forkId` below `anchorHeight` (the
-     * anchor block is kept), so a test can reconstruct a proof from pruned
-     * history. Irreversible: the session teardown discards the peer.
-     */
-    public pruneStoredBlocksBelowAnchor(
-        forkId: ForkId,
-        anchorHeight: BlockHeight
-    ): { prunedHeights: BlockHeight[] } {
-        return {
-            prunedHeights: this.service.pruneStoredBlocksBelowAnchor(
-                forkId,
-                anchorHeight
-            )
-        };
-    }
-
-    /**
      * The next execution of the block at `forkId:height` throws a genuine
      * internal error (one-shot; see `StubService.failBlockReplayAt`).
      */
@@ -2543,11 +2510,30 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
     }
 
     /**
-     * Drop this peer's stored proof of `forkId` and build it again over its
-     * block history (after a test edited that history).
+     * Drop this peer's stored proof of `forkId` and build it again over the
+     * blocks it executed: those above `throughHeight` are forgotten, those
+     * above `finalizeThrough` are its tail, not advanced over yet.
      */
-    public async rebuildStoredProof(forkId: ForkId): Promise<boolean> {
-        await this.service.rebuildStoredProof(forkId);
+    public async rebuildStoredProof(
+        forkId: ForkId,
+        options?: {
+            throughHeight?: BlockHeight;
+            finalizeThrough?: BlockHeight;
+        }
+    ): Promise<boolean> {
+        await this.service.rebuildStoredProof(forkId, options);
+        return true;
+    }
+
+    /** Re-root this peer's stored proof at a snapshot it had at its head. */
+    public async reRootStoredProof(snapshotHash: Hash): Promise<boolean> {
+        await this.service.reRootStoredProof(snapshotHash);
+        return true;
+    }
+
+    /** The same, detached: it waits at a held walk. */
+    public startReRootStoredProof(snapshotHash: Hash): boolean {
+        void this.service.reRootStoredProof(snapshotHash);
         return true;
     }
 
@@ -2565,6 +2551,18 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
     }
 
     /**
+     * Remove every confirmation signature from this peer's stored block at
+     * `height`: only its author's block signature is left.
+     */
+    public keepOnlyBlockSignature(
+        forkId: ForkId,
+        height: BlockHeight
+    ): boolean {
+        this.service.keepOnlyBlockSignature(forkId, height);
+        return true;
+    }
+
+    /**
      * Remove one stored state snapshot by hash (test-harness pruning of a
      * required snapshot). Irreversible: the session teardown discards the peer.
      */
@@ -2575,27 +2573,6 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
 
     public deleteStoredState(stateHash: Hash): boolean {
         return this.service.deleteStoredState(stateHash);
-    }
-
-    /**
-     * Remove this peer's stored block of `forkId` at `height` (a gap in its
-     * history, as a compact sync or pruning leaves). False when none is
-     * stored there. Irreversible: the session teardown discards the peer.
-     */
-    public deleteStoredBlock(forkId: ForkId, height: BlockHeight): boolean {
-        return this.service.deleteStoredBlock(forkId, height);
-    }
-
-    /**
-     * Prune this peer's history of `forkId` below `anchorHeight` through the
-     * real `Storage.pruneBelowAnchor` (the anchor's block, snapshot and state
-     * are kept). Irreversible: the session teardown discards the peer.
-     */
-    public pruneHistoryBelowAnchor(
-        forkId: ForkId,
-        anchorHeight: BlockHeight
-    ): { prunedHeights: BlockHeight[]; prunedSnapshotHashes: Hash[] } {
-        return this.service.pruneHistoryBelowAnchor(forkId, anchorHeight);
     }
 
     public stubHoldOnChainSlashesQuery(): boolean {

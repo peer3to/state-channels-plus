@@ -1,11 +1,30 @@
-import type { StateSnapshot } from "@/models";
+import type { Block, StateSnapshot } from "@/models";
 import type { BlockHeight, Bytes } from "@/types/types";
 import type { ProofWalkInputStruct } from "@typechain-types/contracts/V1/StateChannelManagerInterface";
 import type {
+    MessageBlockStruct,
     SnapshotDataStruct,
     StateSnapshotStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
 import type { StateProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
+
+/** A snapshot with the state machine state it commits to. */
+export type StatePoint = { snapshot: StateSnapshot; encodedState: Bytes };
+
+/** A replayed block's point, and the outbound message block it wrote. */
+export type ReplayedPoint = StatePoint & {
+    outboundMessageBlock?: MessageBlockStruct;
+};
+
+/**
+ * Executes linked `blocks` from the point `base` below them and returns the
+ * point after each one; undefined when one does not execute to the snapshot
+ * it commits to. The state machine ends as it was. The caller holds the mutex.
+ */
+export type UnsafeReplay = (
+    base: StatePoint,
+    blocks: Block[]
+) => Promise<ReplayedPoint[] | undefined>;
 
 /** Where a proof of a fork starts: its same-fork non-genesis anchor, else its genesis. */
 export type ProofStart = {

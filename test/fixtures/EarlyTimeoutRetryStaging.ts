@@ -304,7 +304,7 @@ export async function assertObsoleteEarlyTimeoutRetry(
             : EARLY_TIMEOUT_RECHECK_REASON;
     const held = await h.rpcStub.holdScheduledTasks(1, retryReason);
     const state = await h.execOnHost(peer, (sm) => ({
-        timestamp: sm.storage.getPreviousBlockOrSnapshot({
+        timestamp: sm.stateProofModule.getPreviousBlockOrSnapshot({
             forkId: sm.forkId,
             height: 0
         }).stateSnapshot!.timestamp,
@@ -412,7 +412,7 @@ export async function assertTimeoutRetryAfterForkSwitch(
             (sm, args) => {
                 sm.participantTimeoutService.scheduleCheck(
                     args.forkId,
-                    sm.storage.blocks.getNextBlockHeight(args.forkId),
+                    sm.stateProofModule.nextHeight(args.forkId),
                     args.participant,
                     1,
                     args.reason
@@ -503,7 +503,7 @@ export async function assertMismatchRetryAfterForkSwitch(
                     (sm, args) =>
                         sm.participantTimeoutService["createTimeOutDispute"](
                             args.forkId,
-                            sm.storage.blocks.getNextBlockHeight(args.forkId),
+                            sm.stateProofModule.nextHeight(args.forkId),
                             args.writer,
                             0
                         ),
@@ -617,12 +617,16 @@ export async function checkTimeoutAfterDeadline(
     const { relevantTimestamp, timeConfig } = await h.execOnHost(
         observer,
         (sm, args) => ({
-            relevantTimestamp: sm.storage
-                .getPreviousBlockOrSnapshot({
+            relevantTimestamp: (
+                sm.p2pManager.localRpc.query.executedHistory.getBlock(
+                    args.forkId,
+                    args.height - 1
+                ) ??
+                sm.stateProofModule.getPreviousBlockOrSnapshot({
                     forkId: args.forkId,
                     height: args.height
-                })
-                .block!.getRelevantTimestamp(args.writer),
+                }).block!
+            ).getRelevantTimestamp(args.writer),
             timeConfig: sm.timeConfig
         }),
         args
@@ -726,7 +730,7 @@ export async function skipHeightOnObserver(
     expect(
         await h.execOnHost(
             observer,
-            (sm, args) => sm.storage.blocks.getNextBlockHeight(args.forkId),
+            (sm, args) => sm.stateProofModule.nextHeight(args.forkId),
             { forkId }
         )
     ).to.equal(height + 2);
@@ -787,7 +791,10 @@ async function storeUnappliedPost(
     const { applied, writerSigned } = await h.execOnHost(
         h.getPeer(observerIndex),
         (sm, args) => {
-            const block = sm.storage.blocks.getBlock(args.forkId, args.height)!;
+            const block = sm.stateProofModule.heldBlock(
+                args.forkId,
+                args.height
+            )!;
             sm.storage.blockCalldata.storeBlockCalldata({
                 signedBlock: block.signedBlock,
                 onChainTimestamp: args.onChainTimestamp

@@ -90,7 +90,7 @@ export async function tryBuildProofView(
             const am = sm.agreementManager;
             const forkId = args.forkId ?? sm.forkId;
             const height =
-                args.height ?? sm.storage.blocks.getLatestBlockHeight(forkId);
+                args.height ?? sm.stateProofModule.nextHeight(forkId) - 1;
             const ref = (snapshot: StateSnapshot) => ({
                 hash: String(snapshot.hash),
                 height: Number(snapshot.blockHeight),
@@ -566,9 +566,9 @@ export async function stageFinalBlocks(
  * posts block 1's snapshot as the chain anchor before the top-up (every
  * mirror has it); with `anchorAfterTopUp` peer 0 posts the final point that
  * consumed the top-up while the lagging peer also holds that snapshot event.
- * With `dropLaggingBlocksFromTopUp` the lagging peer then loses its stored
- * blocks from the top-up on and rebuilds its stored proof over the rest: its
- * own final point stays below the top-up, as its mirror's does.
+ * With `keepFinalPointBelowTopUp` the lagging peer has not advanced over its
+ * blocks from the top-up on yet: its own final point stays below the top-up,
+ * as its mirror's does.
  */
 export async function stageMirrorMissingTopUp(
     h: MathPeerTestHarness,
@@ -576,7 +576,7 @@ export async function stageMirrorMissingTopUp(
         laggingIndex: number;
         anchorBeforeTopUp?: boolean;
         anchorAfterTopUp?: boolean;
-        dropLaggingBlocksFromTopUp?: boolean;
+        keepFinalPointBelowTopUp?: boolean;
     }
 ): Promise<{
     forkId: ForkId;
@@ -608,8 +608,8 @@ export async function stageMirrorMissingTopUp(
             .query.getLatestBlockHeight(h.activeForkId!)
             .request()
     );
-    if (options.dropLaggingBlocksFromTopUp)
-        await dropStoredBlocksAbove(h, options.laggingIndex, heightBeforeTopUp);
+    if (options.keepFinalPointBelowTopUp)
+        await keepFinalPointThrough(h, options.laggingIndex, heightBeforeTopUp);
     return { forkId: h.activeForkId!, anchor, latestHeight };
 }
 
@@ -677,11 +677,10 @@ export async function storedConfirmations(
 }
 
 /**
- * Store genuine blocks back into the peer's block storage after a test
- * pruned them (the inverse of `stub.pruneStoredBlocksBelowAnchor`). The view
- * does not move: the blocks are only persisted.
+ * Put genuine blocks back in front of the peer's stored tail after a test
+ * dropped them (the inverse of `dropStoredBlock`). The view does not move.
  */
-export async function restoreStoredBlocks(
+export async function restoreTailBlocks(
     h: MathPeerTestHarness,
     peerIndex: number,
     confirmations: BlockConfirmationStruct[]
@@ -689,21 +688,12 @@ export async function restoreStoredBlocks(
     return h.execOnHost(
         h.getPeer(peerIndex),
         (sm, args) => {
-            let stored = 0;
-            for (const confirmation of args.confirmations) {
-                const block = sm.stateProofModule.getLastBlockFromMilestone({
-                    blockConfirmations: [confirmation]
-                })!;
-                if (
-                    sm.storage.blocks.storeBlock(block, {
-                        hash: block.hash,
-                        coordinates: block.coordinates,
-                        justPersist: true
-                    })
-                )
-                    stored++;
-            }
-            return stored;
+            const stored = sm.storage.storedProofs.get(sm.forkId)!;
+            sm.storage.storedProofs.set(sm.forkId, {
+                ...stored,
+                tail: [...args.confirmations, ...stored.tail]
+            });
+            return args.confirmations.length;
         },
         { confirmations }
     );
@@ -1219,8 +1209,8 @@ async function stageJoinUntilLeaveTurn(h: MathPeerTestHarness) {
 }
 
 /**
- * The peer loses its stored block at `height` (test-harness pruning of one
- * block): a stored run through that height no longer links.
+ * The peer loses the tail block at `height` and those below it: a tail is
+ * linked, and a stored run through that height is not held any more.
  */
 export async function dropStoredBlock(
     h: MathPeerTestHarness,
@@ -1231,21 +1221,20 @@ export async function dropStoredBlock(
         h.getPeer(peerIndex),
         (sm, args) => {
             const { stateProofModule, storage } = sm;
-            if (stateProofModule.tailBlock(sm.forkId, args.height)) {
-                // a tail is linked: the blocks below go with it
-                const stored = storage.storedProofs.get(sm.forkId)!;
-                const keptCount =
-                    stateProofModule.nextHeight(sm.forkId) - 1 - args.height;
-                storage.storedProofs.set(sm.forkId, {
-                    ...stored,
-                    tail: stored.tail.slice(stored.tail.length - keptCount)
-                });
-            }
-            return storage.blocks.deleteBlock(sm.forkId, args.height);
+            if (!stateProofModule.tailBlock(sm.forkId, args.height))
+                return false;
+            const stored = storage.storedProofs.get(sm.forkId)!;
+            const keptCount =
+                stateProofModule.nextHeight(sm.forkId) - 1 - args.height;
+            storage.storedProofs.set(sm.forkId, {
+                ...stored,
+                tail: stored.tail.slice(stored.tail.length - keptCount)
+            });
+            return true;
         },
         { height }
     );
-    expect(dropped, `a stored block at height ${height}`).to.equal(true);
+    expect(dropped, `a tail block at height ${height}`).to.equal(true);
 }
 
 /**
@@ -1328,25 +1317,22 @@ export async function latestStoredHeight(
 }
 
 /**
- * The peer loses its stored blocks above `height` and rebuilds its stored
- * proof over the rest: its own final point stays at or below `height`.
+ * The peer has advanced over its blocks up to `height` only: those above it
+ * are its tail, until the next advance.
  */
-export async function dropStoredBlocksAbove(
+export async function keepFinalPointThrough(
     h: MathPeerTestHarness,
     peerIndex: number,
     height: BlockHeight
 ): Promise<void> {
-    const latestHeight = await latestStoredHeight(h, peerIndex);
-    for (let dropHeight = latestHeight; dropHeight > height; dropHeight--)
-        await dropStoredBlock(h, peerIndex, dropHeight);
     await h
         .control(h.getPeer(peerIndex))
-        .stub.rebuildStoredProof(h.activeForkId!)
+        .stub.rebuildStoredProof(h.activeForkId!, { finalizeThrough: height })
         .request();
     const finalPoint = await localFinalizedView(h, peerIndex);
     expect(
         finalPoint?.height ?? -1,
-        "the peer's own final point stays at or below the kept blocks"
+        "the peer's own final point stays at or below the height"
     ).to.be.at.most(height);
 }
 
@@ -1370,14 +1356,12 @@ export async function addStoredSignature(
     const stored = await h.execOnHost(
         h.getPeer(peerIndex),
         (sm, args) =>
-            !!sm.storage.blocks.insertSignature(
-                args.signature,
-                sm.forkId,
-                args.height
-            ),
-        { signature, height }
+            sm.stateProofModule.addSignatures(sm.forkId, args.blockHash, [
+                args.signature
+            ]),
+        { signature, blockHash: block!.hash }
     );
-    expect(stored, `a stored block at height ${height}`).to.equal(true);
+    expect(stored, `a tail block at height ${height}`).to.equal(true);
 }
 
 /**
@@ -1691,6 +1675,8 @@ export async function walkAcrossAnchorAdvance(
         async (sm, args) => {
             const am = sm.agreementManager;
             const forkId = sm.forkId;
+            // this peer's final point can be past block 2
+            const { executedHistory } = sm.p2pManager.localRpc.query;
             const contract =
                 args.tier === "chain"
                     ? sm.stateChannelManagerContract
@@ -1706,13 +1692,13 @@ export async function walkAcrossAnchorAdvance(
                                 },
                                 signatures: []
                             },
-                            sm.storage.blocks.getBlock(forkId, 2)!
+                            executedHistory.getBlock(forkId, 2)!
                                 .blockConfirmationStruct
                         ]
                     },
                     {
                         blockConfirmations: [
-                            sm.storage.blocks.getBlock(forkId, 3)!
+                            executedHistory.getBlock(forkId, 3)!
                                 .blockConfirmationStruct
                         ]
                     }
@@ -1789,9 +1775,9 @@ export async function exactFinalProofView(
         h.getPeer(peerIndex),
         async (sm, args) => {
             const am = sm.agreementManager;
-            const before = sm.storage.blocks.getNextBlockHeight(sm.forkId);
+            const before = sm.stateProofModule.nextHeight(sm.forkId);
             const proof = await am.tryBuildFinalProofAt(sm.forkId, args.height);
-            const after = sm.storage.blocks.getNextBlockHeight(sm.forkId);
+            const after = sm.stateProofModule.nextHeight(sm.forkId);
             if (!proof) return { before, after, proof: null };
             const walk =
                 await sm.stateChannelManagerContract.verifyMilestones.staticCall(

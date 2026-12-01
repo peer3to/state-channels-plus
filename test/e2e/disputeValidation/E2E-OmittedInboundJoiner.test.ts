@@ -7,6 +7,7 @@ import { chainAcceptsDisputeProof } from "@test/fixtures/ChainProofVerdict";
 import {
     postOmittedInboundJoinerDispute,
     readDisputeKill,
+    readPredecessorExecution,
     readPredecessorHoldings,
     stageOmittedInboundJoinerHistory,
     withHopAlsoSignedBy
@@ -46,7 +47,7 @@ describe("E2E: dispute validation / omitted inbound joiner", function () {
             "Charlie never received the predecessor"
         ).to.deep.equal(NOTHING_HELD);
         expect(
-            await readPredecessorHoldings(h, alice.index, history),
+            await readPredecessorExecution(h, alice.index, history),
             "the predecessor is real colluder history"
         ).to.deep.equal(EVERYTHING_HELD);
         expect(history.predecessor.height).to.be.greaterThan(

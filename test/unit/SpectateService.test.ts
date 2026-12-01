@@ -125,9 +125,7 @@ describe("Unit: SpectateService", function () {
                         {
                             ...request,
                             blockHeight:
-                                sm.storage.blocks.getNextBlockHeight(
-                                    sm.forkId
-                                ) + 1
+                                sm.stateProofModule.nextHeight(sm.forkId) + 1
                         },
                         response.encodedSyncPayload
                     )
@@ -661,11 +659,16 @@ describe("Unit: SpectateService", function () {
                             (_, height) => height
                         ).filter(
                             (height) =>
-                                !!sm.storage.blocks.getBlock(a.forkId, height)
+                                !!sm.stateProofModule.heldBlock(
+                                    a.forkId,
+                                    height
+                                )
                         ),
                         firstVerifiedBlockHash:
-                            sm.storage.blocks.getBlock(a.forkId, a.firstHeight)
-                                ?.hash ?? null,
+                            sm.stateProofModule.heldBlock(
+                                a.forkId,
+                                a.firstHeight
+                            )?.hash ?? null,
                         plantedStored: !!sm.storage.blocks.getBlock(
                             a.plantedHash
                         ),

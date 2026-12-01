@@ -24,8 +24,8 @@ import {
     killSpamDispute,
     waitForCommittedDisputeOf
 } from "@test/fixtures/EvidenceComparisonStaging";
-import { pruneBelowAnchor } from "@test/fixtures/MilestoneSyncStaging";
 import { readAccusedBlock } from "@test/fixtures/OlderDisputeStaging";
+import { expectPrunedBelow } from "@test/fixtures/PruningStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -93,7 +93,7 @@ describe("Unit: DisputeValidationService data availability and older disputes", 
     });
 
     describe("below the on-chain anchor", function () {
-        it("U89: a stale omitted-data dispute below the same-fork anchor, audited after pruning the obsolete blocks, snapshots and states below the anchor -> DisputeStateProofBelowOnChainAnchor before any walk", async function () {
+        it("U89: a stale omitted-data dispute below the same-fork anchor, audited by a peer that pruned the blocks, snapshots and states below the anchor -> DisputeStateProofBelowOnChainAnchor before any walk", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 2);
             const forkId = h.activeForkId!;
@@ -111,17 +111,16 @@ describe("Unit: DisputeValidationService data availability and older disputes", 
                     .at(-1)!
                     .blockConfirmations.at(-1)!
             );
-            const pruned = await pruneBelowAnchor(
-                h,
-                h.getPeer(1),
-                forkId,
-                anchor!.blockHeight
-            );
-            expect(pruned.prunedHeights).to.include(latest.height);
+            await expectPrunedBelow(h, 1, forkId, anchor!.blockHeight);
             expect(
-                pruned.prunedSnapshotHashes,
+                await h
+                    .control(h.getPeer(1))
+                    .query.getStateSnapshotStructByHash(
+                        latest.stateSnapshotHash
+                    )
+                    .request(),
                 "the dispute's latest snapshot is unavailable"
-            ).to.include(latest.stateSnapshotHash);
+            ).to.equal(null);
             const walks = await h.mirror.observe(1, "verifyMilestones");
 
             const run = await h.dispute.auditDispute(1, dispute);
@@ -154,17 +153,16 @@ describe("Unit: DisputeValidationService data availability and older disputes", 
                     .at(-1)!
                     .blockConfirmations.at(-1)!
             );
-            const pruned = await pruneBelowAnchor(
-                h,
-                h.getPeer(1),
-                forkId,
-                anchor!.blockHeight
-            );
-            expect(pruned.prunedHeights).to.include(latest.height);
+            await expectPrunedBelow(h, 1, forkId, anchor!.blockHeight);
             expect(
-                pruned.prunedSnapshotHashes,
+                await h
+                    .control(h.getPeer(1))
+                    .query.getStateSnapshotStructByHash(
+                        latest.stateSnapshotHash
+                    )
+                    .request(),
                 "the dispute's latest snapshot is unavailable"
-            ).to.include(latest.stateSnapshotHash);
+            ).to.equal(null);
             const walks = await h.mirror.observe(1, "verifyMilestones");
 
             const run = await h.dispute.auditDispute(1, dispute, auditingData);

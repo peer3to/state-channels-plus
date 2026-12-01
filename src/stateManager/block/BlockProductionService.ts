@@ -164,8 +164,7 @@ export default class BlockProductionService {
 
         const committedBlock =
             tx.header.forkId === forkId && height < nextHeight
-                ? (sm.stateProofModule.tailBlock(forkId, height) ??
-                  sm.storage.blocks.getBlock(forkId, height))
+                ? sm.stateProofModule.executedBlock(forkId, height)
                 : undefined;
         this.logger.verbose(
             committedBlock?.author === sm.signerAddress

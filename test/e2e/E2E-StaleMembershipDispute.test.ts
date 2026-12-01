@@ -8,7 +8,7 @@ import { MathTestSession as TestSession } from "@test/harness";
 import { expect } from "chai";
 
 describe("E2E: stale-membership dispute", function () {
-    it("departed author + stale resulting snapshot in a stateProof → DisputeBlockAuthorNotParticipant only, then killed on-chain", async function () {
+    it("departed author + stale resulting snapshot in a stateProof → DisputeInvalidBlockInStateProofApplyFraudProof only, then killed on-chain", async function () {
         const h = TestSession.getHarness();
 
         // peer 2 will leave; 0/1/3 retain the membership history for auditing.
@@ -126,16 +126,16 @@ describe("E2E: stale-membership dispute", function () {
         });
         await h.assert.storage.honestPeersStoredDisputeFraudProofWait({
             disputeFraudProofType:
-                DisputeFraudProofType.DisputeBlockAuthorNotParticipant,
+                DisputeFraudProofType.DisputeInvalidBlockInStateProofApplyFraudProof,
             peerIndices: [0, 1, 3]
         });
 
-        // exclusivity: the coordinate-binding proof fired, not a structural /
-        // state-proof / apply fallback.
+        // exclusivity: the replay from each peer's own final point executes
+        // the block and fails, no structural / state-proof counter.
         const overlappingProofTypes = [
             DisputeFraudProofType.DisputeInvalidBlockStructure,
             DisputeFraudProofType.DisputeInvalidStateProof,
-            DisputeFraudProofType.DisputeInvalidBlockInStateProofApplyFraudProof
+            DisputeFraudProofType.DisputeBlockAuthorNotParticipant
         ].map((type) => String(toSolidityDisputeFraudProofType(type)));
         for (const peer of h.getFilteredPeers([0, 1, 3])) {
             const proofTypes = await h
@@ -145,7 +145,7 @@ describe("E2E: stale-membership dispute", function () {
             expect(proofTypes).to.include(
                 String(
                     toSolidityDisputeFraudProofType(
-                        DisputeFraudProofType.DisputeBlockAuthorNotParticipant
+                        DisputeFraudProofType.DisputeInvalidBlockInStateProofApplyFraudProof
                     )
                 )
             );

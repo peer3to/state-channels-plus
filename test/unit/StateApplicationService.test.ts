@@ -129,7 +129,7 @@ describe("Unit: StateApplicationService", function () {
         const r = await h.execOnHost(
             h.getPeer(0),
             async (sm, args) => {
-                const next = sm.storage.blocks.getNextBlockHeight(args.forkId);
+                const next = sm.stateProofModule.nextHeight(args.forkId);
                 const model =
                     sm.snapshotAssemblyService.getPreviousStateSnapshotOrThrow({
                         forkId: args.forkId,

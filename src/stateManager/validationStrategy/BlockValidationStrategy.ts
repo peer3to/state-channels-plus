@@ -142,7 +142,6 @@ export default class BlockValidationStrategy extends AValidationStrategy {
         // Persist them, but start relaying only after participant promotion,
         // and only for blocks whose participant union contains us: a leaver
         // whose exit is pending persists later growth without relaying it.
-        this.storage.blocks.storeBlock(block);
         const sm = this.p2pManager.stateManager;
         sm.stateProofModule.addSignatures(
             block.forkId,
@@ -151,7 +150,12 @@ export default class BlockValidationStrategy extends AValidationStrategy {
         );
         if (
             sm.status !== Status.PARTICIPATING ||
-            !sm.membershipService.isSignerInBlockUnion(block)
+            !sm.membershipService.isSignerInUnion(
+                sm.stateProofModule.getParticipantsUnion(
+                    block.coordinates,
+                    block.stateSnapshotHash
+                )
+            )
         )
             return BlockValidationResult.SUCCESS;
         this.p2pManager.remoteRpc.stateTransitionService
@@ -191,7 +195,12 @@ export default class BlockValidationStrategy extends AValidationStrategy {
             blockAuthor: block.author,
             blockHeight: block.height
         });
-        this.fraudProofService.createInvalidStateTransitionProof(block);
+        this.fraudProofService.createInvalidStateTransitionProof(
+            block,
+            this.p2pManager.stateManager.stateProofModule.getPredecessorOf(
+                block
+            )
+        );
         this.disputeManager.requestDispute(block.forkId);
         return BlockValidationResult.DISPUTE;
     }
@@ -251,7 +260,12 @@ export default class BlockValidationStrategy extends AValidationStrategy {
     ): BlockValidationResult {
         const block = entry.block;
         // another author's block 0 against the stored one -> cut, nothing to prove
-        if (this.storage.blocks.getBlock(block.forkId, 0)) {
+        if (
+            this.p2pManager.stateManager.stateProofModule.heldBlock(
+                block.forkId,
+                0
+            )
+        ) {
             this.p2pManager.disconnectAndBlacklistPeers(
                 getSourcePeersAndAuthor(entry)
             );
@@ -338,7 +352,12 @@ export default class BlockValidationStrategy extends AValidationStrategy {
             blockAuthor: block.author,
             blockHeight: block.height
         });
-        this.fraudProofService.createInvalidTimestampProof(block);
+        this.fraudProofService.createInvalidTimestampProof(
+            block,
+            this.p2pManager.stateManager.stateProofModule.previous(
+                block.coordinates
+            )
+        );
         this.disputeManager.requestDispute(block.forkId);
         return BlockValidationResult.DISPUTE;
     }

@@ -148,7 +148,7 @@ describe("Unit: CalldataPostingService", function () {
             await h.assert.calldata.calldataPosted();
         });
 
-        it("pruning on, a fully signed final-point block whose block below is pruned → resolves and nothing is posted on-chain", async function () {
+        it("a fully signed final-point block whose block below is pruned → resolves and nothing is posted on-chain", async function () {
             const h = TestSession.getHarness();
             const { forkId } = await stagePrunedChannelPastAnchor(h, {
                 peerCount: 3,
@@ -211,7 +211,7 @@ describe("Unit: CalldataPostingService", function () {
             ).to.equal(null);
         });
 
-        it("pruning on, a final-point block one signature short whose block below is pruned → resolves and nothing is posted on-chain", async function () {
+        it("a final-point block one signature short whose block below is pruned → resolves and nothing is posted on-chain", async function () {
             const h = TestSession.getHarness();
             const { forkId, writer, finalHeight } =
                 await stagePrunedFinalPointMissingSignature(h);

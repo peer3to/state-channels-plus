@@ -19,11 +19,8 @@ import {
     syncFromResponder
 } from "@test/fixtures/MilestoneSyncStaging";
 import {
-    buildProofView,
-    dropStoredBlock,
     exactFinalProofView,
-    localFinalizedView,
-    stageFinalThenUnfinalizedTail
+    localFinalizedView
 } from "@test/fixtures/ProofOwnerStaging";
 import { disputeOnHost } from "@test/fixtures/ReplayGasLimitStaging";
 import {
@@ -38,6 +35,7 @@ import {
 } from "@test/fixtures/SyncProofStaging";
 import { stageSpectatorBehindUnfinalizedTail } from "@test/fixtures/SyncReplayBaseStaging";
 import { waitFor } from "@test/utils/waitFor";
+import type { StateProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
 import { expect } from "chai";
 import { ethers } from "ethers";
 
@@ -342,24 +340,42 @@ export async function assertSyncKeepsNotNewerStoredProof(
 
 /**
  * The spectator's sync stages the stored proof of the served final point,
- * then its install is held before the VM write. In that window, with
- * `"conflict"` a different block is stored at the served final point's
- * height (the commit then finds the conflict); with `"storedProofChanged"`
- * the stored proof is dropped, as another writer replacing it would. Either
- * way the install aborts: neither the state nor the stored proof the sync
- * staged is published.
+ * then its install is held before the VM write. In that window the stored
+ * proof is dropped, as another writer replacing it would. The install
+ * aborts: neither the state nor the stored proof the sync staged is
+ * published.
  */
 export async function assertAbortedInstallPublishesNoStoredProof(
-    h: MathPeerTestHarness,
-    duringHold: "conflict" | "storedProofChanged"
+    h: MathPeerTestHarness
 ): Promise<void> {
-    const { sync, before, after, installBefore, installAfter } =
-        await syncWithInstallInterrupted(h, duringHold);
+    const { sync, after, installBefore, installAfter } =
+        await syncWithInstallInterrupted(h, "storedProofChanged");
 
     expect(sync.synced).to.equal(false);
-    expect(installAfter).to.deep.equal(installBefore);
-    if (duringHold === "conflict") expect(after).to.deep.equal(before);
-    else expect(after, "the dropped stored proof").to.equal(null);
+    // the head is in the stored proof, which the window dropped
+    expect(installAfter).to.deep.equal({
+        ...installBefore,
+        stateHash: null,
+        latestHeight: null
+    });
+    expect(after, "the dropped stored proof").to.equal(null);
+}
+
+/**
+ * As above, but in that window a different block is stored at the served
+ * final point's height, as a dispute audit stores replayed blocks. The
+ * install looks at executed history only: it publishes the staged proof.
+ */
+export async function assertSideBlockKeepsStagedStoredProof(
+    h: MathPeerTestHarness
+): Promise<void> {
+    const { sync, served, after } = await syncWithInstallInterrupted(
+        h,
+        "sideBlock"
+    );
+
+    expect(sync.synced).to.equal(true);
+    expect(after!.finalized).to.deep.equal(served);
 }
 
 /**
@@ -381,7 +397,7 @@ export async function assertStaleAbortKeepsResponder(
 
 async function syncWithInstallInterrupted(
     h: MathPeerTestHarness,
-    duringHold: "conflict" | "storedProofChanged"
+    duringHold: "sideBlock" | "storedProofChanged"
 ) {
     const { forkId, spectator, responder, tip } =
         await stageSpectatorBehindUnfinalizedTail(h, {
@@ -415,7 +431,7 @@ async function syncWithInstallInterrupted(
             expect(
                 await h
                     .control(spectator)
-                    .spectate.storeBlockJustPersist(
+                    .spectate.storeSideBlock(
                         Codec.encode(
                             block.signedBlock,
                             Type.SignedBlock
@@ -427,7 +443,7 @@ async function syncWithInstallInterrupted(
     );
     return {
         sync,
-        before,
+        served,
         after: await storedProofView(h, spectator.index, forkId),
         installBefore,
         installAfter: await installState(h, spectator, forkId)
@@ -565,35 +581,6 @@ export async function assertHeldReRootKeepsSuccessorStoredProof(
 }
 
 /**
- * Blocks 0..1 final, then an unfinalized tail. The observer drops its
- * stored final block: its stored final point and the proof it builds are
- * unchanged (the stored proof is never checked against storage).
- */
-export async function assertHistoryEditKeepsStoredFinalPoint(
-    h: MathPeerTestHarness
-): Promise<void> {
-    const { observerIndex } = await stageFinalThenUnfinalizedTail(h, {
-        postAnchor: false
-    });
-    const finalized = await localFinalizedView(h, observerIndex);
-    const proofBefore = await buildProofView(h, observerIndex);
-    const storedBefore = await storedProofView(h, observerIndex);
-    // premise - block 1 is the stored final point
-    expect(finalized?.height).to.equal(1);
-    expect(storedBefore!.finalized.hash).to.equal(finalized!.hash);
-
-    await dropStoredBlock(h, observerIndex, finalized!.height);
-
-    expect(await localFinalizedView(h, observerIndex)).to.deep.equal(finalized);
-    expect(await storedProofView(h, observerIndex)).to.deep.equal(storedBefore);
-    const proofAfter = await buildProofView(h, observerIndex);
-    expect(proofAfter.milestoneHeights).to.deep.equal(
-        proofBefore.milestoneHeights
-    );
-    expect(proofAfter.finalized.hash).to.equal(finalized!.hash);
-}
-
-/**
  * Three peers, blocks 0..1 final, then a snapshot update: every peer's
  * stored proof is re-rooted at the posted snapshot. A later final block then
  * advances it above that anchor.
@@ -688,14 +675,11 @@ export async function assertForkChangeResetsStoredProof(
  * Three peers finalize blocks 0..2. Peer 0's stored proof, rooted at the
  * fork genesis, is re-rooted at the snapshot of the block below its final
  * point: the anchor moves there, and the hop above it and the final point
- * with its state are kept. With `withoutRestartHistory`, the peer first
- * loses what a restart at the new anchor needs: the anchor's state and the
- * blocks below the final point (as pruning between hops leaves it); the
- * re-root from the stored hops alone must still pass.
+ * with its state are kept, although the peer pruned what a restart at the
+ * new anchor needs (its state and the blocks below the final point).
  */
 export async function assertReRootKeepsHopAboveAnchor(
-    h: MathPeerTestHarness,
-    options?: { withoutRestartHistory?: boolean }
+    h: MathPeerTestHarness
 ): Promise<void> {
     await h.lifecycle.start(3, 0);
     const peerIndices = h.peers.map((peer) => peer.index);
@@ -716,22 +700,13 @@ export async function assertReRootKeepsHopAboveAnchor(
     const anchorHeight = before!.finalized.height - 1;
     const anchorSnapshot = await snapshotAt(h, peer.index, anchorHeight);
     const anchor = String(anchorSnapshot.hash);
-    if (options?.withoutRestartHistory) {
-        expect(
-            await h
-                .control(peer)
-                .stub.deleteStoredState(anchorSnapshot.stateMachineStateHash)
-                .request(),
-            "the anchor's state is dropped"
-        ).to.equal(true);
-        const { prunedHeights } = await h
+    // premise - a restart at the new anchor is impossible: its state is pruned
+    expect(
+        await h
             .control(peer)
-            .stub.pruneStoredBlocksBelowAnchor(forkId, before!.finalized.height)
-            .request();
-        expect(prunedHeights, "the blocks below the final point").to.include(
-            anchorHeight
-        );
-    }
+            .query.getStateMachineState(anchorSnapshot.stateMachineStateHash)
+            .request()
+    ).to.equal(null);
 
     await reRootStoredProofAt(h, peer.index, anchor);
     const after = await storedProofView(h, peer.index, forkId);
@@ -789,7 +764,7 @@ export async function resetToReducedFork(
     return h.execOnHost(
         h.getPeer(peerIndex),
         async (sm, args) => {
-            const reduced = sm.storage.getStateSnapshot({
+            const reduced = sm.stateProofModule.snapshotAt({
                 forkId: args.oldForkId,
                 height: args.height
             })!;
@@ -941,16 +916,10 @@ export async function reRootStoredProofAt(
     peerIndex: number,
     anchorHash: string
 ): Promise<void> {
-    await h.execOnHost(
-        h.getPeer(peerIndex),
-        async (sm, args) => {
-            const snapshot = sm.storage.stateSnapshots.getStateSnapshotByHash(
-                args.anchor
-            )!;
-            await sm.stateProofModule.reRootStoredProof(snapshot);
-        },
-        { anchor: anchorHash }
-    );
+    await h
+        .control(h.getPeer(peerIndex))
+        .stub.reRootStoredProof(anchorHash)
+        .request();
 }
 
 /**
@@ -977,17 +946,8 @@ export async function queueHeldReRoot(
     const anchorSnapshot = await snapshotAt(h, peerIndex, anchorHeight);
     const anchor = { hash: String(anchorSnapshot.hash), height: anchorHeight };
     await stub.holdStoredProofWalkFrom(anchor.hash).request();
-    await h.execOnHost(
-        peer,
-        (sm, args) => {
-            const snapshot = sm.storage.stateSnapshots.getStateSnapshotByHash(
-                args.anchor
-            )!;
-            // detached: the re-root waits at its walk until released
-            void sm.stateProofModule.reRootStoredProof(snapshot);
-        },
-        { anchor: anchor.hash }
-    );
+    // detached: the re-root waits at its walk until released
+    await stub.startReRootStoredProof(anchor.hash).request();
     await waitFor(
         async () => (await stub.getStoredProofWalkHoldEntered().request()) === 1
     );
@@ -1011,4 +971,27 @@ async function genesisHash(
         .control(peer)
         .query.getGenesisSnapshotHash(forkId)
         .request())!;
+}
+
+/** The state proof peer `peerIndex` builds of its own head on `forkId`. */
+export async function ownStateProof(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    forkId: ForkId
+): Promise<StateProofStruct> {
+    const { encodedProof } = await h.execOnHost(
+        h.getPeer(peerIndex),
+        async (sm, args, modules) => {
+            const { stateProof } = await sm.stateProofModule.buildStateProof(
+                args.forkId
+            );
+            return {
+                encodedProof: String(
+                    modules.Codec.encode(stateProof, modules.Type.StateProof)
+                )
+            };
+        },
+        { forkId }
+    );
+    return Codec.decode(encodedProof, Type.StateProof);
 }

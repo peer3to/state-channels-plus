@@ -721,7 +721,8 @@ describe("E2E: dispute validation / milestone proof start", function () {
                 h,
                 submitter,
                 forkId,
-                latestHeight - 1
+                latestHeight - 1,
+                anchorHeight
             );
             const below = await buildBelowAnchorJunkMilestone(
                 h,
@@ -766,7 +767,8 @@ describe("E2E: dispute validation / milestone proof start", function () {
                 h,
                 submitter,
                 forkId,
-                latestHeight - 1
+                latestHeight - 1,
+                anchorHeight
             );
             const below = await buildBelowAnchorJunkMilestone(
                 h,

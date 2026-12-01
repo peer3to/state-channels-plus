@@ -163,8 +163,7 @@ export async function constructProof(
             const am = sm.agreementManager;
             const forkId = sm.forkId;
             const height =
-                args.blockHeight ??
-                sm.storage.blocks.getLatestBlockHeight(forkId);
+                args.blockHeight ?? sm.stateProofModule.nextHeight(forkId) - 1;
             try {
                 const built = await sm.stateProofModule.buildStateProof(
                     forkId,
@@ -431,9 +430,7 @@ export async function applyPayloads(
                         outcomes.push({
                             accepted,
                             threw,
-                            head: sm.storage.blocks.getLatestBlockHeight(
-                                a.forkId
-                            )
+                            head: sm.stateProofModule.nextHeight(a.forkId) - 1
                         });
                         stateWrites.push(writes);
                         replays.push(replayed);
@@ -474,7 +471,7 @@ export async function applyPayloads(
         const persisted = await h.execOnHost(
             requester,
             async (sm, a, { ethers }) => ({
-                head: sm.storage.blocks.getLatestBlockHeight(a.forkId),
+                head: sm.stateProofModule.nextHeight(a.forkId) - 1,
                 installedStateHash: ethers.keccak256(
                     await sm.diamondStateMachine.getState()
                 ),
@@ -644,7 +641,7 @@ type ServedBlock = {
     snapshot: SnapshotStruct;
 };
 
-/** Peer 0's stored block at `height`: its confirmation, author and committed snapshot. */
+/** Peer 0's executed block at `height`: its confirmation, author and committed snapshot. */
 export async function servedBlock(
     h: MathPeerTestHarness,
     forkId: string,
@@ -653,7 +650,7 @@ export async function servedBlock(
     const query = h.control(h.getPeer(0)).query;
     const bundle = (await query.getBlockByHeight(forkId, height).request())!;
     const snapshot = (await query
-        .getStateSnapshotStructByHash(bundle.stateSnapshotHash)
+        .getExecutedPoint(bundle.stateSnapshotHash)
         .request())!;
     return {
         hash: bundle.hash,
@@ -672,14 +669,14 @@ export async function servedState(
     h: MathPeerTestHarness,
     snapshot: SnapshotStruct
 ): Promise<string> {
-    const state = await h
+    const executed = await h
         .control(h.getPeer(0))
-        .query.getStateMachineState(
+        .query.getExecutedState(
             StateSnapshot.from(snapshot).stateMachineStateHash
         )
         .request();
-    expect(state).to.not.equal(null);
-    return state!;
+    expect(executed).to.not.equal(null);
+    return executed!.encodedState;
 }
 
 /** `confirmation` with only the confirmation signatures of `signers`. */
@@ -1908,9 +1905,14 @@ export async function stageRelinkedHistoryOverMissedTopUp(
         milestoneSnapshots,
         served.latestFinalizedEncodedState
     );
-    const heights = [...copies.keys()].filter(
-        (height) => height <= observerHead
-    );
+    const query = h.control(requester).query;
+    const heights: number[] = [];
+    for (const height of copies.keys())
+        if (
+            height <= observerHead &&
+            (await query.isBlockHeld(forkId, height).request())
+        )
+            heights.push(height);
     const held = await storedBlocks(h, requester, forkId, heights);
     return {
         ...staged,

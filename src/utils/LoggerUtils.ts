@@ -1,3 +1,4 @@
+import { getChecksumAddress } from "./address";
 import { Codec, Type } from "./Codec";
 import { isEthersResult } from "./EthersResultProxy";
 import type { CustomEvmError } from "./evmErrorHandler";
@@ -592,7 +593,9 @@ export class LoggerUtils {
     }
     static getBlockMetadata(block: Block, storage?: Storage) {
         const thresholdAddresses = new Set<Address>(
-            storage?.getParticipantsUnion(block.coordinates) || []
+            storage?.stateSnapshots
+                .getStateSnapshotByHash(block.stateSnapshotHash)
+                ?.snapshotData.participants.map(getChecksumAddress)
         );
         const allSignersSet = block.acceptedSignerAddresses;
         const didntSign = difference(thresholdAddresses, allSignersSet);

@@ -1,6 +1,7 @@
 import type StateManager from "../StateManager";
 import { Block, BlockCoordinates, StateSnapshot } from "@/models";
 
+import type { ReplayedPoint, StatePoint } from "@/stateProof/types";
 import { Address, Bytes, Hash, Timestamp } from "@/types/types";
 import { Codec, Type, difference, hash, Logger } from "@/utils";
 import { LoggerUtils } from "@/utils/LoggerUtils";
@@ -105,6 +106,49 @@ export default class SnapshotAssemblyService {
             stateSnapshot,
             outboundMessageBlock
         };
+    }
+
+    /**
+     * Executes linked `blocks` from `base` (`UnsafeReplay`): the state
+     * machine starts at its state and ends as it was. The caller holds the
+     * mutex. Each block must give the snapshot it commits to, so what its
+     * author and signers agreed on is what is replayed.
+     */
+    public async unsafeReplay(
+        base: StatePoint,
+        blocks: Block[]
+    ): Promise<ReplayedPoint[] | undefined> {
+        if (blocks.length === 0) return [];
+        const { diamondStateMachine } = this.stateManager;
+        const stateBefore = await diamondStateMachine.getState();
+        const points: ReplayedPoint[] = [];
+        let { snapshot } = base;
+        try {
+            await diamondStateMachine.setState(base.encodedState);
+            for (const block of blocks) {
+                const result = await this.assembleFromTransaction(
+                    block.coordinates,
+                    block.tx,
+                    snapshot,
+                    block.messageBlocks,
+                    block.timestamp
+                );
+                if (
+                    !result.success ||
+                    result.stateSnapshot.hash !== block.stateSnapshotHash
+                )
+                    return undefined;
+                snapshot = result.stateSnapshot;
+                points.push({
+                    snapshot,
+                    encodedState: result.stateAfterInbound,
+                    outboundMessageBlock: result.outboundMessageBlock
+                });
+            }
+        } finally {
+            await this.restoreState(stateBefore, "replay");
+        }
+        return points;
     }
 
     public getPreviousStateSnapshotOrThrow(

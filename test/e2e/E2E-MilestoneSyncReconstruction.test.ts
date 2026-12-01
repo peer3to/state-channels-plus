@@ -13,7 +13,6 @@ import {
     missingBlockHeights,
     nextWriters,
     proofHeights,
-    pruneBelowAnchor,
     reconstructedProof,
     reconstructionFromChainAnchor,
     restartPeerRuntime,
@@ -31,6 +30,7 @@ import {
     waitForMutualConnection
 } from "@test/fixtures/MilestoneSyncStaging";
 import { readMathPeer } from "@test/fixtures/OffChainPromotionFixture";
+import { expectPrunedBelow } from "@test/fixtures/PruningStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -881,7 +881,7 @@ describe("E2E: Milestone sync and reconstruction", function () {
         expect(adopted.verified).to.equal(true);
     });
 
-    it("E30 (pruned): after adopting the exit snapshot the synced spectator prunes history below it and still reconstructs, serves, posts a snapshot and constructs a dispute the chain verifies", async function () {
+    it("E30 (pruned): after adopting the exit snapshot the synced spectator holds no history below it and still reconstructs, serves, posts a snapshot and constructs a dispute the chain verifies", async function () {
         const h = TestSession.getHarness();
         const { forkId, remaining } = await stageUnpostedLeave(h);
         const { peer } = await h.join.addSpectatorAuthoring({
@@ -909,14 +909,12 @@ describe("E2E: Milestone sync and reconstruction", function () {
         });
         await reconstructionFromChainAnchor(h, spectator.index, forkId);
 
-        const pruned = await pruneBelowAnchor(
+        await expectPrunedBelow(
             h,
-            spectator,
+            spectator.index,
             forkId,
             anchor!.blockHeight
         );
-        expect(pruned.prunedHeights.length).to.be.greaterThan(0);
-        expect(pruned.prunedSnapshotHashes.length).to.be.greaterThan(0);
         expect(
             await missingBlockHeights(
                 h,
@@ -1278,7 +1276,7 @@ describe("E2E: Milestone sync and reconstruction", function () {
         ).to.equal(true);
     });
 
-    it("E37 (pruned): after the anchor moves the participant prunes history below it and still reconstructs, serves, posts a snapshot and constructs a dispute the chain verifies", async function () {
+    it("E37 (pruned): after the anchor moves the participant holds no history below it and still reconstructs, serves, posts a snapshot and constructs a dispute the chain verifies", async function () {
         const h = TestSession.getHarness();
         const { forkId, member, participants, anchor } =
             await stageSyncedThroughParticipation(h);
@@ -1286,14 +1284,12 @@ describe("E2E: Milestone sync and reconstruction", function () {
         // this case still has later blocks to author.
         let inspected = false;
         const inspecting = (async () => {
-            const pruned = await pruneBelowAnchor(
+            await expectPrunedBelow(
                 h,
-                member,
+                member.index,
                 forkId,
                 anchor.blockHeight
             );
-            expect(pruned.prunedHeights.length).to.be.greaterThan(0);
-            expect(pruned.prunedSnapshotHashes.length).to.be.greaterThan(0);
             const rebuilt = await reconstructedProof(h, member.index, forkId);
             expect(rebuilt.startSnapshotHash).to.equal(anchor.hash);
             expect(rebuilt.verified).to.equal(true);

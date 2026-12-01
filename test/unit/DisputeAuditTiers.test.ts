@@ -35,6 +35,7 @@ import {
     stageJoinHopWithLaterFinalPoint,
     stageMirrorMissingTopUp
 } from "@test/fixtures/ProofOwnerStaging";
+import { waitForPrunedBlock } from "@test/fixtures/PruningStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import type { DisputeStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import { expect } from "chai";
@@ -228,7 +229,7 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
         it("U28: the local diamond misses the inbound run a hop consumes -> no local tier proves it, the chain's walk accepts, true", async function () {
             const h = TestSession.getHarness();
             await stageMirrorMissingConsumedTopUp(h, 1, {
-                dropLaggingBlocksFromTopUp: true
+                keepFinalPointBelowTopUp: true
             });
             const { dispute } = await h.dispute.fetchConstructedDispute(0);
             expect(dispute.postedAuditingData).to.equal(false);
@@ -246,7 +247,7 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
         it("an honest dispute that fails only from the auditor's final point (its local diamond misses the inbound run a hop consumes) -> no final-history counter is offered and no final proof is built: true, no proof", async function () {
             const h = TestSession.getHarness();
             await stageMirrorMissingConsumedTopUp(h, 1, {
-                dropLaggingBlocksFromTopUp: true
+                keepFinalPointBelowTopUp: true
             });
             const { dispute } = await h.dispute.fetchConstructedDispute(0);
             const trustedWalks = await h.mirror.observe(
@@ -324,7 +325,7 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             const { anchor } = await stageMirrorMissingTopUp(h, {
                 laggingIndex: lagging,
                 anchorAfterTopUp: true,
-                dropLaggingBlocksFromTopUp: true
+                keepFinalPointBelowTopUp: true
             });
             expect(await hasLocalAnchor(h, lagging)).to.equal(false);
             const { dispute } = await h.dispute.fetchConstructedDispute(0);
@@ -421,16 +422,13 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             expect(chain.reads).to.equal(0);
         });
 
-        it("U30 (audit entry): storage lacks a participant-change block below the local final point -> the audit does not need it, its final point comes from the stored proof: the first tier accepts, no local-diamond or chain walk, true", async function () {
+        it("U30 (audit entry): the block below a participant change, below the local final point, is pruned -> the audit does not need it, its final point comes from the stored proof: the first tier accepts, no local-diamond or chain walk, true", async function () {
             const h = TestSession.getHarness();
             const { forkId, joinHeight, observerIndex } =
                 await stageJoinHopWithLaterFinalPoint(h, { postAnchor: true });
             const { dispute, auditingData } =
                 await h.dispute.fetchConstructedDispute(observerIndex);
-            await h
-                .control(h.getPeer(observerIndex))
-                .stub.pruneStoredBlocksBelowAnchor(forkId, joinHeight + 1)
-                .request();
+            await waitForPrunedBlock(h, observerIndex, forkId, joinHeight - 1);
             const walks = await h.mirror.observe(
                 observerIndex,
                 "verifyMilestones"
@@ -452,7 +450,7 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             const h = TestSession.getHarness();
             // the local tiers cannot prove the hop: the chain tier is asked
             await stageMirrorMissingConsumedTopUp(h, 1, {
-                dropLaggingBlocksFromTopUp: true
+                keepFinalPointBelowTopUp: true
             });
             const { dispute } = await h.dispute.fetchConstructedDispute(0);
             const walks = await h.mirror.observe(1, "verifyMilestones");
@@ -508,7 +506,7 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             // peer 1's mirror cannot prove the top-up hop: it walks from the
             // genesis, below the unproven hop
             await stageMirrorMissingConsumedTopUp(h, 1, {
-                dropLaggingBlocksFromTopUp: true
+                keepFinalPointBelowTopUp: true
             });
             const forkId = h.activeForkId!;
             const disputer = h.getPeer(0);
@@ -1143,9 +1141,7 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
         it("U88: a fault right after the chain anchor, audited from a current mirror and from a mirror that walks from the genesis, after pruning below the anchor -> both challenge last-milestone position 1", async function () {
             const h = TestSession.getHarness();
             const { anchor, currentIndex, laggingIndex } =
-                await stageLaggingAuditorBelowAnchor(h, {
-                    pruneBelowAnchor: true
-                });
+                await stageLaggingAuditorBelowAnchor(h);
             const { dispute } = await h.dispute.fetchConstructedDispute(0);
             const run = [await blockConfirmationAt(h, 0, anchor.blockHeight)];
             run.push(await craftInvalidBlockAfter(h, run));
@@ -1285,7 +1281,7 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             // those blocks and its mirror cannot prove the top-up hop) and a
             // mirror anchored at the genesis
             await stageMirrorMissingConsumedTopUp(h, 1, {
-                dropLaggingBlocksFromTopUp: true
+                keepFinalPointBelowTopUp: true
             });
             const anchor = await postSnapshotPastLaggingMirrors(h, [1]);
             const { dispute } = await h.dispute.fetchConstructedDispute(0);

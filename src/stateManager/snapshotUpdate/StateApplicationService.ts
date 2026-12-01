@@ -274,9 +274,7 @@ export default class StateApplicationService {
         normalizedGenesisTimestamp: number
     ): void {
         const sm = this.stateManager;
-        const nextTransactionCnt = sm.storage.blocks.getNextBlockHeight(
-            sm.forkId
-        );
+        const nextTransactionCnt = sm.stateProofModule.nextHeight(sm.forkId);
 
         const timeAdjustment =
             normalizedGenesisTimestamp - Clock.getTimeInSeconds();

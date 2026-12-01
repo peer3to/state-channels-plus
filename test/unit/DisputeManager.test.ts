@@ -386,9 +386,7 @@ describe("Unit: DisputeManager", function () {
                         verified,
                         latestBlockHeight:
                             Number(
-                                sm.storage.blocks.getNextBlockHeight(
-                                    args.forkId
-                                )
+                                sm.stateProofModule.nextHeight(args.forkId)
                             ) - 1,
                         milestoneCount:
                             dispute.input.stateProof.milestones.length,
@@ -649,9 +647,7 @@ describe("Unit: DisputeManager", function () {
                         verified,
                         ownHeight:
                             Number(
-                                sm.storage.blocks.getNextBlockHeight(
-                                    args.forkId
-                                )
+                                sm.stateProofModule.nextHeight(args.forkId)
                             ) - 1
                     };
                 },
@@ -737,7 +733,11 @@ describe("Unit: DisputeManager", function () {
             const r = await h.execOnHost(
                 observer,
                 async (sm, args) => {
-                    const block = sm.storage.blocks.getBlock(args.carrierHash)!;
+                    const block =
+                        sm.p2pManager.localRpc.query.executedHistory.getBlock(
+                            args.forkId,
+                            args.carrierHash
+                        )!;
                     const inbound = block.messageBlocks.find(
                         (mb) => Number(mb.blockHeight) === args.inboundHeight
                     )!;
@@ -812,7 +812,11 @@ describe("Unit: DisputeManager", function () {
             await h.execOnHost(
                 observer,
                 async (sm, args) => {
-                    const block = sm.storage.blocks.getBlock(args.carrierHash)!;
+                    const block =
+                        sm.p2pManager.localRpc.query.executedHistory.getBlock(
+                            args.forkId,
+                            args.carrierHash
+                        )!;
                     const inbound = block.messageBlocks.find(
                         (mb) => Number(mb.blockHeight) === args.inboundHeight
                     )!;
@@ -822,6 +826,7 @@ describe("Unit: DisputeManager", function () {
                     );
                 },
                 {
+                    forkId,
                     carrierHash: carrier.hash,
                     inboundHeight: Number(prunedInbound.blockHeight)
                 }
@@ -884,7 +889,11 @@ describe("Unit: DisputeManager", function () {
             const r = await h.execOnHost(
                 observer,
                 async (sm, args) => {
-                    const block = sm.storage.blocks.getBlock(args.carrierHash)!;
+                    const block =
+                        sm.p2pManager.localRpc.query.executedHistory.getBlock(
+                            args.forkId,
+                            args.carrierHash
+                        )!;
                     const inbound = block.messageBlocks.find(
                         (mb) =>
                             Number(mb.blockHeight) ===
@@ -1135,7 +1144,11 @@ describe("Unit: DisputeManager", function () {
             const r = await h.execOnHost(
                 observer,
                 async (sm, args) => {
-                    const block = sm.storage.blocks.getBlock(args.forkId, 0)!;
+                    const block =
+                        sm.p2pManager.localRpc.query.executedHistory.getBlock(
+                            args.forkId,
+                            0
+                        )!;
                     sm.fraudProofService.createWrongGenesisProof(block);
                     let rejected = "";
                     try {
@@ -1778,7 +1791,7 @@ describe("Unit: DisputeManager", function () {
                     leaver,
                     async (sm, args) => {
                         const latestHeight =
-                            sm.storage.blocks.getLatestBlockHeight(args.forkId);
+                            sm.stateProofModule.nextHeight(args.forkId) - 1;
                         const isActive = sm.isActiveFork(args.forkId);
                         const result = await sm.disputeManager.dispute(
                             args.forkId
@@ -1978,8 +1991,10 @@ describe("Unit: DisputeManager", function () {
                         (sm, args) =>
                             sm.storage.queues.getQueuedEntry(args.blockHash) !==
                                 undefined ||
-                            sm.storage.blocks.getBlock(args.blockHash) !==
-                                undefined,
+                            sm.stateProofModule.heldBlock(
+                                sm.forkId,
+                                args.blockHash
+                            ) !== undefined,
                         { blockHash: authored.hash }
                     );
                 expect(await inPipeline()).to.equal(false);
@@ -2068,8 +2083,10 @@ describe("Unit: DisputeManager", function () {
                         (sm, args) =>
                             sm.storage.queues.getQueuedEntry(args.blockHash) !==
                                 undefined ||
-                            sm.storage.blocks.getBlock(args.blockHash) !==
-                                undefined,
+                            sm.stateProofModule.heldBlock(
+                                sm.forkId,
+                                args.blockHash
+                            ) !== undefined,
                         { blockHash: authored.hash }
                     );
                 expect(await inPipeline()).to.equal(false);
@@ -2485,7 +2502,10 @@ describe("Unit: DisputeManager", function () {
             const signed = await h.execOnHost(
                 observer,
                 (sm, args) => {
-                    const block = sm.storage.blocks.getBlock(args.hash);
+                    const block = sm.stateProofModule.heldBlock(
+                        sm.forkId,
+                        args.hash
+                    );
                     if (!block)
                         throw new Error("Ingest did not commit the block");
                     return block.allSignerAddresses.has(sm.signerAddress);

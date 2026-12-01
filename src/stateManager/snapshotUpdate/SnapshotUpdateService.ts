@@ -437,7 +437,7 @@ export default class SnapshotUpdateService {
             }
 
             const latestBlockHeight =
-                this.stateManager.storage.blocks.getLatestBlockHeight(forkId);
+                this.stateManager.stateProofModule.nextHeight(forkId) - 1;
             // nothing at or above the base: no newer final point to post
             if (
                 latestBlockHeight < 0 ||
@@ -445,7 +445,8 @@ export default class SnapshotUpdateService {
                     latestBlockHeight < preparationBaseSnapshot.blockHeight)
             ) {
                 return {
-                    canPost,
+                    // a fork this node left has nothing to send
+                    canPost: canPost && forkId === this.stateManager.forkId,
                     callData: [],
                     milestoneProofs: [],
                     milestoneSnapshots: [],
@@ -459,7 +460,7 @@ export default class SnapshotUpdateService {
             const stateProofModule = this.stateManager.stateProofModule;
             const tried = await stateProofModule.tryBuildStateProof(
                 forkId,
-                latestBlockHeight,
+                undefined,
                 { finalizedOnly: true }
             );
             // The node keeps one stored proof, for its active fork: a fork
@@ -484,11 +485,9 @@ export default class SnapshotUpdateService {
             // on the active fork a failed build throws why
             const built =
                 tried ??
-                (await stateProofModule.buildStateProof(
-                    forkId,
-                    latestBlockHeight,
-                    { finalizedOnly: true }
-                ));
+                (await stateProofModule.buildStateProof(forkId, undefined, {
+                    finalizedOnly: true
+                }));
             const latestSnapshot = built.finalizedSnapshot;
             const milestoneProofs = built.stateProof.milestones;
             const milestoneSnapshots = built.evidence.milestoneSnapshots.map(

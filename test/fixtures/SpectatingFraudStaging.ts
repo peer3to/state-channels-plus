@@ -1,4 +1,5 @@
 // @spec-test-coverage-ignore: real double-sign input shared by strategy cases
+import { keepFinalPointThrough } from "./ProofOwnerStaging";
 import { clientRootFor } from "./RuntimeRootObservation";
 import { Status } from "@/types";
 import { FraudProofType, toSolidityFraudProofType } from "@/types/sol-enums";
@@ -37,6 +38,9 @@ export async function assertSpectatingFraud(
     expect(stored, "synced peer retains its latest proved block").to.not.equal(
         null
     );
+    // the participant holds the block's predecessor: it is not final yet
+    if (status === "participant")
+        await keepFinalPointThrough(h, victim.index, stored!.height - 1);
     const signed = Codec.decode(
         stored!.encodedSignedBlock,
         Type.SignedBlock

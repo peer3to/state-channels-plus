@@ -1,7 +1,7 @@
 import StateSnapshot from "@/models/StateSnapshot";
-import { BlockHeight, Hash, ForkId } from "@/types/types";
+import { Hash, ForkId } from "@/types/types";
 
-type StateSnapshotHash = Hash;
+export type StateSnapshotHash = Hash;
 
 type StoreOptions = {
     hash?: StateSnapshotHash;
@@ -69,15 +69,16 @@ export class StateSnapshotStorage {
     // ====================================
 
     /**
-     * Deletes the snapshots of `forkId` below `height`; its genesis is kept.
+     * Deletes the snapshots of `forkId` that are not in `keptHashes`.
      * Returns the state hashes they referenced.
      */
-    deleteSnapshotsBelow(forkId: ForkId, height: BlockHeight): Hash[] {
+    deleteSnapshotsExcept(
+        forkId: ForkId,
+        keptHashes: ReadonlySet<StateSnapshotHash>
+    ): Hash[] {
         return this.deleteSnapshots(
-            (snapshot) =>
-                snapshot.forkID === forkId &&
-                !snapshot.isGenesis &&
-                snapshot.blockHeight < height
+            (snapshot, snapshotHash) =>
+                snapshot.forkID === forkId && !keptHashes.has(snapshotHash)
         );
     }
 
@@ -91,11 +92,14 @@ export class StateSnapshotStorage {
     }
 
     private deleteSnapshots(
-        isDeleted: (snapshot: StateSnapshot) => boolean
+        isDeleted: (
+            snapshot: StateSnapshot,
+            snapshotHash: StateSnapshotHash
+        ) => boolean
     ): Hash[] {
         const stateHashes: Hash[] = [];
         for (const [snapshotHash, snapshot] of this.snapshotsByHash) {
-            if (!isDeleted(snapshot)) continue;
+            if (!isDeleted(snapshot, snapshotHash)) continue;
             this.snapshotsByHash.delete(snapshotHash);
             stateHashes.push(snapshot.stateMachineStateHash);
         }

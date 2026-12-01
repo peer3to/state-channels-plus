@@ -35,6 +35,7 @@ import {
     assertSpectatorSilence,
     assertSpectatorRejectedWork
 } from "@test/fixtures/SpectatorSilenceFixture";
+import { leaveUnposted } from "@test/fixtures/UnpostedExitStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { expectDecodedError } from "@test/test_utils/customErrorAssertions";
 import { waitFor } from "@test/utils/waitFor";
@@ -487,9 +488,7 @@ describe("E2E: Spectate Service", function () {
                         if (String(entry.block.hash) === args.blockHash) {
                             didValidateQueuedBlock = true;
                             const nextBlockHeight =
-                                sm.storage.blocks.getNextBlockHeight(
-                                    args.forkId
-                                );
+                                sm.stateProofModule.nextHeight(args.forkId);
                             const nextToWrite =
                                 await sm.diamondStateMachine.getNextToWrite();
                             didValidateQueuedBlockAgainstCorruptedState =
@@ -661,31 +660,29 @@ describe("E2E: Spectate Service", function () {
             const forkId = h.activeForkId;
             expect(forkId).to.not.be.undefined;
 
-            const spectatorLatestInfo = await h
-                .control(h.getPeer(spectator.index))
-                .query.getLatestBlockInfo(forkId!)
-                .request();
-            const spectatorLatestBeforeDisconnect = spectatorLatestInfo
-                ? Number(
-                      Codec.decode(spectatorLatestInfo.encodedBlock, Type.Block)
-                          .transaction.header.transactionCnt
-                  )
-                : -1;
-
-            await h.network.blacklistAndDisconnectPeer(spectatorIndex);
-            const leaverIndex = await h.transition.participantLeaveDetached({
-                waitForPeers: participantIndices,
-                waitForFinalization: true
-            });
-            const remainingParticipantIndices = participantIndices.filter(
-                (peerIndex) => peerIndex !== leaverIndex
+            // the spectator holds the exit block, the first block of the hop
+            // the source serves; the exit is not posted, so that hop stays in
+            // the served proof
+            const leaverIndex = 3;
+            const { exitHeight, remaining } = await leaveUnposted(
+                h,
+                leaverIndex,
+                participantIndices
             );
+            await waitFor(
+                async () =>
+                    (await h
+                        .control(h.getPeer(spectatorIndex))
+                        .query.getLatestBlockHeight(forkId!)
+                        .request()) === exitHeight,
+                h.event.protocolEventTimeoutMs()
+            );
+            await h.network.blacklistAndDisconnectPeer(spectatorIndex);
             await h.transition.advanceState({
                 count: 3,
-                waitForPeers: remainingParticipantIndices,
+                waitForPeers: remaining,
                 waitForFinalization: true
             });
-            await h.event.waitUntilPeerStatus(leaverIndex, Status.SYNCED);
 
             const sourcePeer = await h.peerWithHighestBlock(forkId!);
             const sourceLatestBlock = await h
@@ -739,14 +736,16 @@ describe("E2E: Spectate Service", function () {
                     );
                 }
             );
-            const newFinalizedBlocks = finalizedBlocks.filter(
+            const heldOrNewBlocks = finalizedBlocks.filter(
                 (block) =>
-                    block.height > spectatorLatestBeforeDisconnect &&
+                    block.height >= exitHeight &&
                     block.height <= finalizedHeight
             );
-            expect(newFinalizedBlocks.length).to.be.greaterThan(0);
+            expect(heldOrNewBlocks.length).to.be.greaterThan(1);
 
-            const blockToConflict = newFinalizedBlocks.at(-1);
+            const blockToConflict = heldOrNewBlocks.find(
+                (block) => block.height === exitHeight
+            );
             expect(blockToConflict).to.not.be.undefined;
 
             const conflictingBlockStruct = Codec.decode(
@@ -767,7 +766,7 @@ describe("E2E: Spectate Service", function () {
 
             const storedConflictHash = await h
                 .control(h.getPeer(spectator.index))
-                .spectate.storeBlockJustPersist(
+                .spectate.replaceExecutedBlock(
                     Codec.encode(
                         conflictingBlock.signedBlock,
                         Type.SignedBlock
@@ -809,7 +808,7 @@ describe("E2E: Spectate Service", function () {
                         .request()
                 ).to.deep.equal(["payload persistence aborted"]);
                 expect(didPersistLatestState).to.equal(false);
-                for (const block of newFinalizedBlocks) {
+                for (const block of heldOrNewBlocks) {
                     const storedBlockHash = await h
                         .control(h.getPeer(spectator.index))
                         .query.getBlockHashAt(block.forkId, block.height)

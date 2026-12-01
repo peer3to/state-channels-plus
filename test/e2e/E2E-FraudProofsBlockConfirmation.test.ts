@@ -4,6 +4,7 @@ import { FraudProofType, toSolidityFraudProofType } from "@/types/sol-enums";
 import { Codec, tryDecodeCustomError, Type } from "@/utils";
 import type { BlockBundle } from "@test/fixtures/customRpc/harnessControl/services/query/QueryRpcMethods";
 import { craftCoSignedConflict } from "@test/fixtures/DoubleSignStaging";
+import { keepFinalPointThrough } from "@test/fixtures/ProofOwnerStaging";
 import { stageChainPastGenesis } from "@test/fixtures/WrongGenesisPastGenesisStaging";
 import { MathTestSession as TestSession, sleep } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
@@ -208,7 +209,7 @@ describe("E2E: Block Fraud Proofs", function () {
         await h.execOnHost(
             observer,
             (sm, args) => {
-                const latest = sm.storage.blocks.getLatestBlock(args.forkId);
+                const latest = sm.stateProofModule.latest(args.forkId)?.block;
                 if (!latest) throw new Error("no latest block to queue");
                 sm.storage.queues.queueBlock(latest, { origin: args.origin });
             },
@@ -242,6 +243,7 @@ describe("E2E: Block Fraud Proofs", function () {
             .query.getLatestBlockBundle(forkId!)
             .request();
         expect(block).to.not.be.null;
+        await keepFinalPointThrough(h, observer.index, block!.height - 1);
 
         const initialNextHeight = Number(
             await h
@@ -311,6 +313,7 @@ describe("E2E: Block Fraud Proofs", function () {
             .query.getLatestBlockBundle(forkId!)
             .request();
         expect(block).to.not.be.null;
+        await keepFinalPointThrough(h, observer.index, block!.height - 1);
         const initialNextHeight = Number(
             await h
                 .control(observer)
@@ -695,7 +698,7 @@ describe("E2E: Block Fraud Proofs", function () {
 
     it("wrong genesis → WrongGenesis, then BlockDoubleSign: the forger also signed the stored block 0", async function () {
         const h = TestSession.getHarness();
-        await h.lifecycle.start(3, 2);
+        await h.lifecycle.start(3, 1);
         const forkId = h.activeForkId!;
 
         // Peer 2 submits a competing block at height 0 with a wrong previousBlockHash.
@@ -724,7 +727,9 @@ describe("E2E: Block Fraud Proofs", function () {
     // the chain no longer judges block 0 once it holds the fork past genesis -> filing the proof would only revert
     it("wrong genesis after a snapshot moved the fork past genesis → the forger is cut and no wrong-genesis proof is built; it also signed the stored block 0, so the honest peers prove its double sign, dispute, and the chain slashes it alone", async function () {
         const h = TestSession.getHarness();
-        const { forkId, blockZeroAuthor } = await stageChainPastGenesis(h);
+        const { forkId, blockZeroAuthor } = await stageChainPastGenesis(h, {
+            blocks: 1
+        });
         const maliciousPeerIndex = h.peers.find(
             (p) => p.address !== blockZeroAuthor
         )!.index;

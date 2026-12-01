@@ -4,7 +4,6 @@ import type StateSnapshot from "@/models/StateSnapshot";
 import type { StoredProof } from "@/types/disputes";
 import type { BlockHeight } from "@/types/types";
 import { Codec, Type } from "@/utils";
-import { peerBlockHeights } from "@test/fixtures/PruningStaging";
 import {
     type StoredProofView,
     storedProofView
@@ -183,28 +182,4 @@ export async function proveFinalPointWith(
         },
         options
     );
-}
-
-/** Peer `peerIndex` releases its active fork's history as a left fork; the block heights it holds before and after. */
-export async function pruneLeftForkView(
-    h: MathPeerTestHarness,
-    peerIndex: number
-): Promise<{
-    isReleased: boolean;
-    blockHeightsBefore: number[];
-    blockHeightsAfter: number[];
-}> {
-    const forkId = h.activeForkId!;
-    const peer = h.getPeer(peerIndex);
-    const blockHeightsBefore = await peerBlockHeights(h, peerIndex, forkId);
-    const isReleased = await h.execOnHost(
-        peer,
-        (sm, args) => sm.stateProofModule.pruneLeftFork(args.forkId),
-        { forkId }
-    );
-    return {
-        isReleased,
-        blockHeightsBefore,
-        blockHeightsAfter: await peerBlockHeights(h, peerIndex, forkId)
-    };
 }

@@ -4,7 +4,8 @@ import type { ForkId } from "@/types/types";
 /**
  * The one state proof this node keeps: for its active fork only. A proof
  * stored for another fork replaces it (reset on a fork change). The value
- * is plain data with a `Codec` type (`Type.StoredProof`).
+ * is plain data with a `Codec` type (`Type.StoredProof`). It is immutable:
+ * a write stores a new value and a read is no copy (`Storage`).
  */
 export class StoredProofStorage {
     // at most one entry: the active fork's stored proof

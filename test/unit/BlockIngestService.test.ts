@@ -15,6 +15,7 @@ import {
 } from "@test/fixtures/LocalEvmCallGas.fixture";
 import {
     decodeConfirmation,
+    keepFinalPointThrough,
     localFinalizedView,
     stageJoinThenLeave
 } from "@test/fixtures/ProofOwnerStaging";
@@ -154,9 +155,7 @@ describe("Unit: BlockIngestService", function () {
             const stale = await h.execOnHost(
                 h.getPeer(0),
                 async (sm, args) => {
-                    const next = sm.storage.blocks.getNextBlockHeight(
-                        args.forkId
-                    );
+                    const next = sm.stateProofModule.nextHeight(args.forkId);
                     const model =
                         sm.snapshotAssemblyService.getPreviousStateSnapshotOrThrow(
                             { forkId: args.forkId, height: next }
@@ -188,7 +187,7 @@ describe("Unit: BlockIngestService", function () {
             expect(stale).to.equal(true);
         });
 
-        it("a non-current fork we hold a block of → stale", async function () {
+        it("a non-current fork this peer holds only a replayed block of → not known stale", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 1);
             const forkId = h.activeForkId!;
@@ -218,9 +217,9 @@ describe("Unit: BlockIngestService", function () {
             const stale = await h.execOnHost(
                 h.getPeer(0),
                 async (sm, args) => {
-                    const stored = sm.storage.blocks.getLatestBlock(
+                    const stored = sm.stateProofModule.latest(
                         args.forkId
-                    );
+                    )?.block;
                     const BlockC = stored!.constructor as unknown as {
                         fromBlockConfirmation: (
                             c: unknown
@@ -236,7 +235,7 @@ describe("Unit: BlockIngestService", function () {
                 { forkId, otherForkId, confirmation }
             );
 
-            expect(stale).to.equal(true);
+            expect(stale).to.equal(false);
         });
     });
 
@@ -298,6 +297,7 @@ describe("Unit: BlockIngestService", function () {
             await h.assert.sync.peersInSyncWait();
 
             const observer = h.getPeer(0);
+            await keepFinalPointThrough(h, observer.index, 0);
             const stored = await h
                 .control(observer)
                 .query.getBlockByHeight(forkId, 1)
@@ -347,6 +347,7 @@ describe("Unit: BlockIngestService", function () {
             await h.assert.sync.peersInSyncWait();
 
             const observer = h.getPeer(0);
+            await keepFinalPointThrough(h, observer.index, 0);
             const supplier = h.getPeer(1);
             const stored = await h
                 .control(observer)
@@ -946,9 +947,7 @@ describe("Unit: BlockIngestService", function () {
             const r = await h.execOnHost(
                 h.getPeer(lagging),
                 async (sm, args) => {
-                    const next = sm.storage.blocks.getNextBlockHeight(
-                        args.forkId
-                    );
+                    const next = sm.stateProofModule.nextHeight(args.forkId);
                     const snapshot =
                         sm.snapshotAssemblyService.getPreviousStateSnapshotOrThrow(
                             { forkId: args.forkId, height: next }
@@ -1031,9 +1030,7 @@ describe("Unit: BlockIngestService", function () {
             const r = await h.execOnHost(
                 h.getPeer(lagging),
                 async (sm, args) => {
-                    const next = sm.storage.blocks.getNextBlockHeight(
-                        args.forkId
-                    );
+                    const next = sm.stateProofModule.nextHeight(args.forkId);
                     const snapshot =
                         sm.snapshotAssemblyService.getPreviousStateSnapshotOrThrow(
                             { forkId: args.forkId, height: next }

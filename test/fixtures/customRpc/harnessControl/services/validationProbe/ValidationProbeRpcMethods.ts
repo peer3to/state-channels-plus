@@ -193,16 +193,10 @@ export class ValidationProbeRpcMethods extends ANetworkRpcMethods<ValidationProb
     }
 
     /** Store a block directly into block storage (dispute-replay fixtures). */
-    public storeBlockFixture(
-        encodedBlockConfirmation: string,
-        options?: { justPersist?: boolean }
-    ): {
+    public storeBlockFixture(encodedBlockConfirmation: string): {
         hash: string;
     } {
-        return this.service.storeBlockFixture(
-            encodedBlockConfirmation,
-            options
-        );
+        return this.service.storeBlockFixture(encodedBlockConfirmation);
     }
 
     /** Store a state snapshot directly into snapshot storage. */

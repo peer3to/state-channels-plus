@@ -66,13 +66,12 @@ export default class FraudProofService {
      * Create invalid state transition proof: `block` judged from its
      * predecessor - the block it names by previousBlockHash (none at height
      * 0), that block's resulting snapshot and state. The chain replays from
-     * that snapshot. Dispute replay passes its predecessor; live gossip reads
-     * it from storage by hash. A missing predecessor is missing local data:
-     * it throws.
+     * that snapshot. Dispute replay passes its predecessor; live gossip the
+     * held one. A missing predecessor is missing local data: it throws.
      */
     createInvalidStateTransitionProof(
         block: Block,
-        predecessor = this.getStoredPredecessor(block)
+        predecessor: BlockPredecessor | undefined
     ): Hash {
         this.logFraudDetection({
             fraudType: FraudProofType.BlockInvalidStateTransition,
@@ -104,7 +103,7 @@ export default class FraudProofService {
         previous: {
             block?: Block;
             snapshot?: StateSnapshot;
-        } = this.storage.getPreviousBlockAndSnapshot(block.coordinates)
+        }
     ): InvalidTimestampProofStruct {
         let prevSignedBlock: SignedBlockStruct;
         let participantSignatureOnPreviousBlock = "0x" as Signature;
@@ -139,7 +138,7 @@ export default class FraudProofService {
 
     createInvalidTimestampProof(
         block: Block,
-        previous?: { block?: Block; snapshot?: StateSnapshot }
+        previous: { block?: Block; snapshot?: StateSnapshot }
     ): Hash {
         this.logFraudDetection({
             fraudType: FraudProofType.InvalidTimestamp,
@@ -260,19 +259,6 @@ export default class FraudProofService {
             type: FraudProofType.ForgedInboundMessageBlock,
             struct: proof
         });
-    }
-
-    /** The predecessor `block` names, its snapshot and state, from storage by hash. */
-    private getStoredPredecessor(block: Block): BlockPredecessor | undefined {
-        if (block.height === 0)
-            return this.storage.getPredecessor(block.forkId);
-        const previousBlock = this.storage.blocks.getBlock(
-            block.previousBlockHash
-        );
-        return (
-            previousBlock &&
-            this.storage.getPredecessor(block.forkId, previousBlock)
-        );
     }
 
     private storeFraudProof(

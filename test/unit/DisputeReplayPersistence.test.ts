@@ -597,7 +597,7 @@ describe("Unit: DisputeValidationService replay persistence", function () {
                 "the honest dispute's latest state is held for reduction"
             ).to.equal(true);
         });
-        it("another author's block a side replay persisted in a gap below the auditor's head, linked to the honest final block, then the honest dispute replays the real block there → the honest dispute is valid with no dispute counter and no proof against the real block's author", async function () {
+        it("another author's block a side replay persisted beside the executed block below the auditor's head, linked to the honest final block, then the honest dispute replays the real block there → the honest dispute is valid with no dispute counter and no proof against the real block's author", async function () {
             const h = TestSession.getHarness();
             const staged = await stageSideBlockBelowAuditorHead(h, {
                 onHeadRun: false
@@ -620,7 +620,7 @@ describe("Unit: DisputeValidationService replay persistence", function () {
             ).to.equal(null);
         });
 
-        it("control: another author's block on the run that ends at the auditor's head, at the height the honest dispute's tail replays → that stored block is agreed history: the linked conflict stores a dispute counter, false", async function () {
+        it("control: another author's block as the auditor's executed block, at the height the honest dispute's tail replays → that block is agreed history: the linked conflict stores a dispute counter, false", async function () {
             const h = TestSession.getHarness();
             const staged = await stageSideBlockBelowAuditorHead(h, {
                 onHeadRun: true
@@ -642,7 +642,7 @@ describe("Unit: DisputeValidationService replay persistence", function () {
     // What an audit verifies but does not execute is kept as its dispute's
     // proof evidence: every reader of that material finds it there.
     describe("audit evidence readers", function () {
-        it("a threshold-final head an audit verified and never executed → block history holds neither its block, snapshot nor state; the evidence holds the block and the state", async function () {
+        it("a threshold-final head an audit verified and never executed → no store of blocks holds its block, snapshot or state; the evidence holds the block and the state", async function () {
             const h = TestSession.getHarness();
             const staged = await stageAuditedHeadAboveView(h);
             const auditor = h.control(h.getPeer(staged.auditorIndex)).query;

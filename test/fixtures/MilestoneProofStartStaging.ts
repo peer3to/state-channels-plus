@@ -485,19 +485,24 @@ export function undecodableConfirmation(
     };
 }
 
-/** `peerIndex`'s own proof through `height` and the auditing data DisputeManager builds for it. */
+/**
+ * `peerIndex`'s own proof through `height` and the auditing data
+ * DisputeManager builds for it. With `finalizeThrough` the peer has not
+ * advanced over the blocks above that height yet.
+ */
 export async function buildOwnProof(
     h: MathPeerTestHarness,
     peerIndex: number,
     forkId: ForkId,
-    height: number
+    height: number,
+    finalizeThrough?: number
 ): Promise<{
     stateProof: StateProofStruct;
     auditingData: DisputeAuditingDataStruct;
 }> {
     const { encodedStateProof, encodedAuditingData } = await h
         .control(h.getPeer(peerIndex))
-        .dispute.buildOwnAuditingData(forkId, height)
+        .dispute.buildOwnAuditingData(forkId, height, { finalizeThrough })
         .request();
     return {
         stateProof: Codec.decode(encodedStateProof, Type.StateProof),

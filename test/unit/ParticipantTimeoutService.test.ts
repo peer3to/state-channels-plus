@@ -595,7 +595,7 @@ describe("Unit: ParticipantTimeoutService", function () {
                     (await h.execOnHost(
                         observer,
                         (sm, args) =>
-                            sm.storage.blocks.getNextBlockHeight(args.forkId),
+                            sm.stateProofModule.nextHeight(args.forkId),
                         { forkId }
                     )) === 3
             );
@@ -849,7 +849,10 @@ describe("Unit: ParticipantTimeoutService", function () {
             await h.execOnHost(
                 observer,
                 (sm, args) => {
-                    const block = sm.storage.blocks.getBlock(args.forkId, 0)!;
+                    const block = sm.stateProofModule.heldBlock(
+                        args.forkId,
+                        0
+                    )!;
                     return sm.storage.blocks.setOnChainTimestamp(
                         args.forkId,
                         0,

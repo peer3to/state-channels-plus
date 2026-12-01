@@ -321,16 +321,17 @@ export default class BlockQueueManager {
 
     /**
      * Is this peer already past the block? Either the block is stored, or
-     * its height is at or below the local height on its fork with no block
-     * stored there: a sync moved this peer ahead and it never had that
-     * block. Dispute replay judges blocks out of live order, so only a
-     * stored block is past for it.
+     * its height is at or below the local height on its fork and it is the
+     * block executed there, or none is held there: the final point moved
+     * past it, or a sync moved this peer ahead and it never had that block.
+     * Dispute replay judges blocks out of live order, so only a stored block
+     * is past for it.
      */
     public isPastBlock(block: Block, strategy: AValidationStrategy): boolean {
         return (
             this.isBlockStored(block) ||
             (strategy.enforcesLiveForkAndOrderingGates &&
-                this.isFreeHeightBelowInstalledHistory(block))
+                this.isBelowInstalledHistory(block))
         );
     }
 
@@ -753,16 +754,20 @@ export default class BlockQueueManager {
         }
         // a free height below the installed history: a compact proof does
         // not store the blocks under its final point, so it is inconclusive
-        if (this.isFreeHeightBelowInstalledHistory(block)) return false;
+        if (this.isBelowInstalledHistory(block)) return false;
         return block.forkId === this.stateManager.forkId;
     }
 
-    private isFreeHeightBelowInstalledHistory(block: Block): boolean {
-        const { stateProofModule, storage } = this.stateManager;
-        return (
-            block.height < stateProofModule.nextHeight(block.forkId) &&
-            !storage.blocks.getBlock(block.forkId, block.height)
+    /** A height below the next one, where no block or exactly `block` is held as executed. */
+    private isBelowInstalledHistory(block: Block): boolean {
+        const { stateProofModule } = this.stateManager;
+        if (block.height >= stateProofModule.nextHeight(block.forkId))
+            return false;
+        const executed = stateProofModule.executedBlock(
+            block.forkId,
+            block.height
         );
+        return !executed || executed.hash === block.hash;
     }
 
     private isBlockForThisChannel(block: Block): boolean {
@@ -773,10 +778,11 @@ export default class BlockQueueManager {
     }
 
     private isBlockStored(block: Block): boolean {
-        const { stateProofModule, storage } = this.stateManager;
         return (
-            (stateProofModule.tailBlock(block.forkId, block.hash) ??
-                storage.blocks.getBlock(block.hash)) !== undefined
+            this.stateManager.stateProofModule.tailBlock(
+                block.forkId,
+                block.hash
+            ) !== undefined
         );
     }
 }

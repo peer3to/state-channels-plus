@@ -19,6 +19,7 @@ import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import { latestHeight, nextWriters } from "@test/fixtures/MilestoneSyncStaging";
 import { suppressTimeoutChecks } from "@test/fixtures/OlderDisputeStaging";
 import { commitBlockUnsignedByDisputer } from "@test/fixtures/ProofOwnerStaging";
+import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { ethers } from "ethers";
 
@@ -35,8 +36,8 @@ export type StoredForkHistory = {
 
 /**
  * Stores in `storage` a fork genesis with its state (`genesisState`, else a
- * fresh one) and blocks 0..`blockCount - 1`, each with its own resulting
- * snapshot and state, and a change point at every height. The heights in
+ * fresh one) and side blocks 0..`blockCount - 1`, each with its own resulting
+ * snapshot and state. The heights in
  * `sharedStateHeights` all hold one same state; those in
  * `genesisStateHeights` hold the genesis state.
  */
@@ -85,7 +86,6 @@ export function storeForkHistory(
                 stateSnapshotHash: snapshot.hash
             })
         );
-        storage.participantSetChanges.storeChangePoint(forkId, height);
         snapshots.push(snapshot);
         stateHashes.push(stateHash);
     }
@@ -167,9 +167,6 @@ export function heldStateHeights(
     );
 }
 
-/** The config a session passes to prune history on every peer. */
-export const PRUNING_ON = { PRUNE_HISTORY: true };
-
 /** What a peer holds at one height of a fork. */
 export type HeldAtHeight = {
     height: BlockHeight;
@@ -179,53 +176,29 @@ export type HeldAtHeight = {
 };
 
 /**
- * What peer `peerIndex` holds of `forkId` at each height up to the head of
- * `referenceIndex`, a peer that prunes nothing: the block, its snapshot and
- * that snapshot's state, by the hashes the reference holds. Read once the
- * peer's queued stored-proof writes (and so its prunes) are done.
+ * What peer `peerIndex` holds of `forkId` at each height it executed: the
+ * block, its snapshot and that snapshot's state. Read once the peer's
+ * queued stored-proof writes are done.
  */
-export async function heldHistoryAt(
+export async function heldHistory(
     h: MathPeerTestHarness,
     peerIndex: number,
-    referenceIndex: number,
     forkId: ForkId
 ): Promise<HeldAtHeight[]> {
-    const reference = await h.execOnHost(
-        h.getPeer(referenceIndex),
-        async (sm, args) => {
-            const latestHeight = sm.storage.blocks.getLatestBlockHeight(
-                args.forkId
-            );
-            const points: { snapshotHash: string; stateHash: string }[] = [];
-            for (let height = 0; height <= latestHeight; height++) {
-                const block = sm.storage.blocks.getBlock(args.forkId, height);
-                const snapshot =
-                    block &&
-                    sm.storage.stateSnapshots.getStateSnapshotByHash(
-                        block.stateSnapshotHash
-                    );
-                if (!snapshot)
-                    throw new Error(
-                        `heldHistoryAt: the reference holds no snapshot at ${height}`
-                    );
-                points.push({
-                    snapshotHash: String(snapshot.hash),
-                    stateHash: String(snapshot.stateMachineStateHash)
-                });
-            }
-            return points;
-        },
-        { forkId }
-    );
+    const peer = h.getPeer(peerIndex);
+    const points = await h
+        .control(peer)
+        .query.getExecutedPoints(forkId)
+        .request();
     return h.execOnHost(
-        h.getPeer(peerIndex),
+        peer,
         async (sm, args) => {
             // its read waits for the queued stored-proof writes
             await sm.stateProofModule.getLocalFinalizedSnapshot(args.forkId);
-            return args.points.map(({ snapshotHash, stateHash }, height) => ({
+            return args.points.map(({ height, snapshotHash, stateHash }) => ({
                 height,
                 block:
-                    sm.storage.blocks.getBlock(args.forkId, height) !==
+                    sm.stateProofModule.heldBlock(args.forkId, height) !==
                     undefined,
                 snapshot:
                     sm.storage.stateSnapshots.getStateSnapshotByHash(
@@ -237,7 +210,128 @@ export async function heldHistoryAt(
                     ) !== undefined
             }));
         },
-        { forkId, points: reference }
+        { forkId, points }
+    );
+}
+
+/** The snapshot and state hashes after an executed block. */
+type ExecutedPoint = {
+    height: BlockHeight;
+    snapshotHash: Hash;
+    stateHash: Hash;
+};
+
+/** Peer `peerIndex` loses the snapshots and states of `points`, as at a restart from its stored proof. */
+export async function forgetTailPoints(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    points: ExecutedPoint[]
+): Promise<void> {
+    const held = (
+        await h
+            .control(h.getPeer(peerIndex))
+            .query.getExecutedPoints(h.activeForkId!)
+            .request()
+    ).map(({ snapshotHash }) => snapshotHash);
+    const lost = points.map(({ snapshotHash }) => snapshotHash);
+    await h.execOnHost(
+        h.getPeer(peerIndex),
+        (sm, args) => {
+            const { stateSnapshots, stateMachineStates } = sm.storage;
+            const genesis = stateSnapshots.getGenesisSnapshotByForkId(
+                sm.forkId
+            )!;
+            stateSnapshots.deleteSnapshotsExcept(
+                sm.forkId,
+                new Set([...args.keptSnapshots, genesis.hash])
+            );
+            for (const { stateHash } of args.points)
+                stateMachineStates.deleteStateMachineState(stateHash);
+        },
+        {
+            points,
+            keptSnapshots: held.filter((hash) => !lost.includes(hash))
+        }
+    );
+}
+
+/** Peer `peerIndex` rebuilds the points of its tail under its state mutex; whether it replayed the tail. */
+export async function rebuildTailPoints(
+    h: MathPeerTestHarness,
+    peerIndex: number
+): Promise<boolean> {
+    return h.execOnHost(h.getPeer(peerIndex), (sm) =>
+        sm.withMutex(
+            () => sm.stateProofModule.unsafeRebuildTailPoints(sm.forkId),
+            { taskName: "rebuildTailPoints" }
+        )
+    );
+}
+
+/** For each of `points`, whether the state peer `peerIndex` holds by its hash hashes to it. */
+export async function heldStatesAsExecuted(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    points: ExecutedPoint[]
+): Promise<{ height: BlockHeight; isSameState: boolean }[]> {
+    return h.execOnHost(
+        h.getPeer(peerIndex),
+        (sm, args, modules) =>
+            args.points.map(({ height, stateHash }) => {
+                const encodedState =
+                    sm.storage.stateMachineStates.getStateMachineState(
+                        stateHash
+                    );
+                return {
+                    height,
+                    isSameState:
+                        encodedState !== undefined &&
+                        modules.ethers.keccak256(encodedState) === stateHash
+                };
+            }),
+        { points }
+    );
+}
+
+/** Waits until peer `peerIndex` holds no block of `forkId` at `height`: its final point passed it. */
+export async function waitForPrunedBlock(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    forkId: ForkId,
+    height: BlockHeight
+): Promise<void> {
+    await waitFor(
+        async () =>
+            !(await h
+                .control(h.getPeer(peerIndex))
+                .query.isBlockHeld(forkId, height)
+                .request()),
+        h.event.protocolEventTimeoutMs()
+    );
+}
+
+/** Expects that peer `peerIndex` comes to hold no block of `forkId` below `height`. */
+export async function expectPrunedBelow(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    forkId: ForkId,
+    height: BlockHeight
+): Promise<void> {
+    for (let below = 0; below < height; below++)
+        await waitForPrunedBlock(h, peerIndex, forkId, below);
+}
+
+/** Whether peer `peerIndex` holds the snapshot with `snapshotHash`, once its prunes are done. */
+export async function holdsSnapshot(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    snapshotHash: Hash
+): Promise<boolean> {
+    return (
+        (await h
+            .control(h.getPeer(peerIndex))
+            .query.getStateSnapshotStructByHash(snapshotHash)
+            .request()) !== null
     );
 }
 
@@ -258,22 +352,12 @@ export async function holdsForkGenesis(
     );
 }
 
-/**
- * Three peers with history pruning on, except peer `referenceIndex`, which
- * prunes nothing and so serves the hashes {@link heldHistoryAt} checks.
- * They finalize `blockCount` blocks. With `pruned` false no peer prunes.
- */
+/** Three peers finalize `blockCount` blocks. */
 export async function stagePrunedChannel(
     h: MathPeerTestHarness,
-    options: { blockCount: number; referenceIndex: number; pruned: boolean }
+    options: { blockCount: number }
 ): Promise<{ forkId: ForkId }> {
-    await h.lifecycle.start(3, 0, {
-        configOverrides: options.pruned ? PRUNING_ON : {}
-    });
-    await h
-        .control(h.getPeer(options.referenceIndex))
-        .stub.setHistoryPruning(false)
-        .request();
+    await h.lifecycle.start(3, 0);
     const peerIndices = h.peers.map((peer) => peer.index);
     await h.transition.advanceState({
         count: options.blockCount,
@@ -285,25 +369,18 @@ export async function stagePrunedChannel(
 }
 
 /**
- * {@link stagePrunedChannel} with five final blocks, peer `referenceIndex`
- * pruning nothing. Writer-timeout checks then stop; a pruned peer that is
- * not the next writer (the requester) stops receiving blocks and calldata,
- * and the next writer (the responder) authors one block the third peer
- * signs. Returns the requester, the responder and the responder's head.
+ * {@link stagePrunedChannel} with five final blocks. Writer-timeout checks
+ * then stop; a peer that is not the next writer (the requester) stops
+ * receiving blocks and calldata, and the next writer (the responder) authors
+ * one block the third peer signs. Returns the requester, the responder and
+ * the responder's head.
  */
-export async function stagePrunedRequesterBehindTail(
-    h: MathPeerTestHarness,
-    referenceIndex: number
-) {
-    const { forkId } = await stagePrunedChannel(h, {
-        blockCount: 5,
-        referenceIndex,
-        pruned: true
-    });
+export async function stagePrunedRequesterBehindTail(h: MathPeerTestHarness) {
+    const { forkId } = await stagePrunedChannel(h, { blockCount: 5 });
     const peerIndices = h.peers.map((peer) => peer.index);
     const [responderIndex] = await nextWriters(h, 0, 1);
     const requesterIndex = peerIndices.find(
-        (index) => index !== referenceIndex && index !== responderIndex
+        (index) => index !== responderIndex
     )!;
     await suppressTimeoutChecks(h, peerIndices);
     await h.rpcStub.dropNetworkConfirmations(requesterIndex);
@@ -318,6 +395,39 @@ export async function stagePrunedRequesterBehindTail(
     return {
         forkId,
         requester,
+        responder,
+        tip: await latestHeight(h, responder, forkId)
+    };
+}
+
+/**
+ * {@link stagePrunedChannel} with a spectator synced to it. The spectator
+ * then stops receiving blocks and calldata, and the participants finalize
+ * three more blocks. Returns the spectator, a participant and that
+ * participant's head.
+ */
+export async function stagePrunedSpectatorBehindFinalPoint(
+    h: MathPeerTestHarness
+) {
+    const { forkId } = await stagePrunedChannel(h, { blockCount: 2 });
+    const participantIndices = h.peers.map((peer) => peer.index);
+    const { peer: spectator } = await h.join.addSpectatorAuthoring({
+        authoringPeerIndices: participantIndices,
+        minimumBlocks: 2,
+        maximumBlocks: 18
+    });
+    await h.assert.sync.peersInSyncWait();
+    await h.rpcStub.dropNetworkConfirmations(spectator.index);
+    await h.byzantine.stubCalldataHandler(spectator.index);
+    await h.transition.advanceState({
+        count: 3,
+        waitForPeers: participantIndices,
+        waitForFinalization: true
+    });
+    const responder = h.getPeer(participantIndices[0]);
+    return {
+        forkId,
+        requester: h.getPeer(spectator.index),
         responder,
         tip: await latestHeight(h, responder, forkId)
     };
@@ -371,11 +481,10 @@ export async function peerBlockHeights(
             // its read waits for the queued stored-proof writes
             await sm.stateProofModule.getLocalFinalizedSnapshot(args.forkId);
             const heights: number[] = [];
-            const latestHeight = sm.storage.blocks.getLatestBlockHeight(
-                args.forkId
-            );
+            const latestHeight =
+                sm.stateProofModule.nextHeight(args.forkId) - 1;
             for (let height = 0; height <= latestHeight; height++)
-                if (sm.storage.blocks.getBlock(args.forkId, height))
+                if (sm.stateProofModule.heldBlock(args.forkId, height))
                     heights.push(height);
             return heights;
         },
@@ -384,10 +493,9 @@ export async function peerBlockHeights(
 }
 
 /**
- * Pruning on for every peer: `peerCount` peers finalize `blocksBefore`
- * blocks, the chain adopts a snapshot (the anchor advances), then they
- * finalize `blocksAfter` more. Returns the posted anchor. With `pruned`
- * false no peer prunes.
+ * `peerCount` peers finalize `blocksBefore` blocks, the chain adopts a
+ * snapshot (the anchor advances), then they finalize `blocksAfter` more.
+ * Returns the posted anchor.
  */
 export async function stagePrunedChannelPastAnchor(
     h: MathPeerTestHarness,
@@ -395,12 +503,9 @@ export async function stagePrunedChannelPastAnchor(
         peerCount: number;
         blocksBefore: number;
         blocksAfter: number;
-        pruned?: boolean;
     }
 ): Promise<{ forkId: ForkId; anchor: StateSnapshot }> {
-    await h.lifecycle.start(options.peerCount, 0, {
-        configOverrides: options.pruned === false ? {} : PRUNING_ON
-    });
+    await h.lifecycle.start(options.peerCount, 0);
     const forkId = h.activeForkId!;
     const peerIndices = h.peers.map((peer) => peer.index);
     await h.transition.advanceState({
@@ -422,7 +527,7 @@ export async function stagePrunedChannelPastAnchor(
 }
 
 /**
- * Pruning on for every peer: the writer's block lacks the signature of the
+ * The writer's block lacks the signature of the
  * peer whose turn follows, and the third peer signs no block of that next
  * writer (it blacklists it) while the next writer authors the block above.
  * So the writer's block is its final point, one signature short there, and
@@ -437,7 +542,6 @@ export async function stagePrunedFinalPointMissingSignature(
     finalHeight: BlockHeight;
 }> {
     const staged = await stageMissingParticipantSignature(h, {
-        configOverrides: PRUNING_ON,
         silenceNextWriter: true,
         suppressWriterCalldataPost: true
     });
@@ -503,39 +607,15 @@ export async function postNextForkAnchor(
 }
 
 /**
- * After a dispute left a fork and reduced the channel to `newForkId`:
- * the chain adopts a snapshot of the new fork, which clears the channel's
- * dispute data, and each of peers `peerIndices` applies that clear to its
- * local diamond; then the chain adopts one more snapshot, the first anchor
- * event after the clear (the clear and the first snapshot event are handled
- * concurrently). Returns, per peer in `peerIndices` order, the fork id of
- * each left-fork release those anchor events ran, once they settled.
+ * After a dispute left a fork and reduced the channel to `newForkId`, which
+ * each of peers `peerIndices` follows: the chain adopts a snapshot of the
+ * new fork, and each of them has handled that anchor event.
  */
-export async function postAnchorsPastMirroredClear(
+export async function postAnchorPastLeftFork(
     h: MathPeerTestHarness,
     newForkId: ForkId,
     peerIndices: number[]
-): Promise<ForkId[][]> {
-    for (const peerIndex of peerIndices)
-        await h
-            .control(h.getPeer(peerIndex))
-            .stub.recordLeftForkReleases()
-            .request();
-    const clearedBefore = peerIndices.map((peerIndex) =>
-        h.event.getEventCallCount(peerIndex, "onChannelStorageCleared")
-    );
-    await postNextForkAnchor(h, newForkId, peerIndices);
-    await h.event.waitForEventCounts(
-        "onChannelStorageCleared",
-        peerIndices.map((peerId, i) => ({
-            peerId,
-            expectedCount: clearedBefore[i] + 1
-        })),
-        undefined,
-        { mode: "atLeast" }
-    );
-    // each peer's handler has run every anchor event's release once its
-    // snapshot event is handled
+): Promise<void> {
     const adoptedBefore = peerIndices.map((peerIndex) =>
         h.event.getEventCallCount(peerIndex, "onStateSnapshotUpdated")
     );
@@ -548,13 +628,5 @@ export async function postAnchorsPastMirroredClear(
         })),
         undefined,
         { mode: "atLeast" }
-    );
-    return Promise.all(
-        peerIndices.map((peerIndex) =>
-            h
-                .control(h.getPeer(peerIndex))
-                .stub.restoreRecordedLeftForkReleases()
-                .request()
-        )
     );
 }

@@ -196,7 +196,7 @@ describe("E2E: Malicious updateSnapshot", function () {
         const encodedStatemachineState = await h.execOnHost(
             h.getPeer(0),
             (sm, args) => {
-                const block = sm.storage.blocks.getLatestBlock(args.forkId);
+                const block = sm.stateProofModule.latest(args.forkId)?.block;
                 if (!block) throw new Error("no latest block");
                 const snapshot =
                     sm.storage.stateSnapshots.getStateSnapshotByHash(

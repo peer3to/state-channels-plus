@@ -20,6 +20,7 @@ import { timeoutWaitTime } from "@/types";
 import { DisputeFraudProofType } from "@/types/sol-enums";
 import {
     Address,
+    BlockOrSnapshot,
     Bytes,
     ChannelId,
     ChecksumAddress,
@@ -234,10 +235,7 @@ export default class DisputeValidationService {
         evidence: StateProofEvidence,
         walk: ProofTierWalk
     ): Promise<Address[][]> {
-        const own = await this.stateProofModule.tryBuildStateProof(
-            forkId,
-            this.storage.blocks.getLatestBlockHeight(forkId)
-        );
+        const own = await this.stateProofModule.tryBuildStateProof(forkId);
         if (!own) return [];
         return await this.findSyntheticDisputeKills(
             forkId,
@@ -726,7 +724,7 @@ export default class DisputeValidationService {
         const tail = stateProof.milestones.at(-1)?.blockConfirmations ?? [];
         const latest =
             walk.replayBlockIndex < tail.length
-                ? this.storage.getPredecessor(
+                ? this.stateProofModule.getPredecessor(
                       forkId,
                       Block.fromBlockConfirmation(tail.at(-1)!)
                   )
@@ -852,7 +850,7 @@ export default class DisputeValidationService {
                 });
                 return ReplayOutcome.Invalid;
             }
-            const replayed = this.storage.getPredecessor(
+            const replayed = this.stateProofModule.getPredecessor(
                 forkId,
                 Block.fromBlockConfirmation(tail[blockIndex])
             );
@@ -879,7 +877,7 @@ export default class DisputeValidationService {
     ): BlockPredecessor | undefined {
         const { forkId } = dispute.input;
         if (walk.replayBlockIndex === 0)
-            return this.storage.getPredecessor(forkId);
+            return this.stateProofModule.getPredecessor(forkId);
         const tail = dispute.input.stateProof.milestones.at(-1)!;
         const block = Block.fromBlockConfirmation(
             tail.blockConfirmations[walk.replayBlockIndex - 1]
@@ -1391,11 +1389,11 @@ export default class DisputeValidationService {
         const { timeout, forkId } = dispute.input;
         if (timeout.participant == ethers.ZeroAddress) return true;
         const coordinates = { forkId, height: Number(timeout.blockHeight) };
-        const block = this.storage.blocks.getBlock(
+        const block = this.stateProofModule.heldBlock(
             coordinates.forkId,
             coordinates.height
         );
-        const participants = this.storage.getParticipantsUnion(
+        const participants = this.stateProofModule.getParticipantsUnion(
             coordinates,
             block?.stateSnapshotHash
         );
@@ -1437,21 +1435,20 @@ export default class DisputeValidationService {
                 "Timeout timestamp not found, dispute state not synced locally"
             );
         // TODO - cross-audit race: calldata may be posted after the kill decision
-        const previousBlockOrSnapshot =
-            this.storage.getPreviousBlockOrSnapshot(coordinates);
+        const held =
+            this.stateProofModule.getPreviousBlockOrSnapshot(coordinates);
+        // the linked timeout names the height after the proof's latest
+        // block: that block is the previous one when none is held there
+        const previousBlockOrSnapshot: BlockOrSnapshot =
+            held.block || held.stateSnapshot || !latestBlock
+                ? held
+                : { block: this.withPostedTimestamp(latestBlock) };
         const previousBlock = previousBlockOrSnapshot.block;
         const genesisStateSnapshotData =
             postedGenesisStateSnapshotData ??
             this.storage.stateSnapshots.getGenesisSnapshotByForkId(forkId)!
                 .snapshotData;
-        // an older dispute below this peer's final state may name a previous
-        // block this peer never held: the too-early check needs it
-        if (!previousBlock && !previousBlockOrSnapshot.stateSnapshot) {
-            if (latestStateMachineState !== undefined)
-                throw new Error(
-                    `Dispute audit: the block before timeout height ${coordinates.height} is not held`
-                );
-        } else if (
+        if (
             this.isTimeoutTooEarly(
                 dispute,
                 timeoutTimestamp,
@@ -1474,8 +1471,16 @@ export default class DisputeValidationService {
                 this.storage.getSnapshotIncludingEvidence(
                     latestBlock.stateSnapshotHash
                 ));
+        // the snapshot of a block below the final point can be gone: the
+        // final state is then the counter
+        const blockSnapshot =
+            block &&
+            this.storage.stateSnapshots.getStateSnapshotByHash(
+                block.stateSnapshotHash
+            );
         if (
             block &&
+            blockSnapshot &&
             block.author === timeout.participant &&
             latestSnapshotForThreshold &&
             block.didEveryoneSign(participants)
@@ -1484,9 +1489,7 @@ export default class DisputeValidationService {
                 dispute,
                 block.blockConfirmationStruct,
                 latestSnapshotForThreshold.toStruct(),
-                this.storage.stateSnapshots
-                    .getStateSnapshotByHash(block.stateSnapshotHash)!
-                    .toStruct() // should always be in storage since we have the block
+                blockSnapshot.toStruct()
             );
             return false;
         }
@@ -1603,14 +1606,23 @@ export default class DisputeValidationService {
         return true;
     }
 
+    /** A copy of `block` with the timestamp of its on-chain post, when the mirror has one. */
+    private withPostedTimestamp(block: Block): Block {
+        const copy = block
+            .authorSignedCopy()
+            .expandSignatures(block.confirmationSignatures);
+        copy.onChainTimestamp =
+            this.storage.blockCalldata.getMatchingBlockCalldata(
+                block
+            )?.onChainTimestamp;
+        return copy;
+    }
+
     /** The timeout window had not elapsed after the previous block (or snapshot) when the dispute window opened. */
     private isTimeoutTooEarly(
         dispute: DisputeStruct,
         timeoutTimestamp: number,
-        previousBlockOrSnapshot: {
-            block?: Block;
-            stateSnapshot?: StateSnapshot;
-        }
+        previousBlockOrSnapshot: BlockOrSnapshot
     ): boolean {
         const { timeout } = dispute.input;
         const previousBlock = previousBlockOrSnapshot.block;

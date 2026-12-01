@@ -1,5 +1,4 @@
 import type StateManager from "../StateManager";
-import { Block } from "@/models";
 import { Status } from "@/types";
 import { isCommittedParticipantStatus } from "@/types/flags";
 import { Address, ChannelId, ChecksumAddress } from "@/types/types";
@@ -42,16 +41,12 @@ export default class MembershipService {
         this.logger = logger.child({ component: "Membership" });
     }
 
-    // Whether I belong to this block's previous/resulting participant union:
+    // Whether I belong to `union`, a block's previous/resulting participants:
     // the set that may sign and relay it. A leaver stays PARTICIPATING until
     // its exit snapshot lands but is outside the union of every later block;
     // signing or relaying those would present it to peers that already
     // applied its exit as a signer or source they no longer admit.
-    public isSignerInBlockUnion(block: Block): boolean {
-        const union = this.stateManager.storage.getParticipantsUnion(
-            block.coordinates,
-            block.stateSnapshotHash
-        );
+    public isSignerInUnion(union: Address[]): boolean {
         return union.some((participant) =>
             addressesEqual(participant, this.stateManager.signerAddress)
         );

@@ -117,9 +117,7 @@ export async function readForceJoinBounds(
             countingStartsAt: join?.countingStartsAt ?? null,
             countingFromHeight: join?.countingFromHeight ?? null,
             disputeStarted: join?.isDisputeStarted ?? false,
-            latestBlockHeight: sm.storage.blocks.getLatestBlockHeight(
-                sm.forkId
-            ),
+            latestBlockHeight: sm.stateProofModule.nextHeight(sm.forkId) - 1,
             timeConfig: { ...sm.timeConfig },
             participantCount: (await sm.diamondStateMachine.getParticipants())
                 .length
@@ -139,7 +137,7 @@ export async function checkForceJoinOnLatestBlock(
     return await h.execOnHost(joiner, async (sm) => {
         const service = sm.channelJoinService;
         service.onBlockCommitted(
-            sm.storage.blocks.getLatestBlock(sm.forkId)!.height
+            sm.stateProofModule.latest(sm.forkId)!.block!.height
         );
         await Reflect.get(service, "checks");
         const join = sm.storage.forceJoin.getJoin();

@@ -28,8 +28,7 @@ import {
     Hash,
     Signature
 } from "@/types/types";
-import { Codec, difference, Logger, Type } from "@/utils";
-import { errorMessage } from "@/utils/errorMessage";
+import { Codec, Logger, Type } from "@/utils";
 import type { LocalDiamondContract } from "@/utils/localDiamond";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import { StateChannelManagerInterface } from "@typechain-types";
@@ -48,7 +47,7 @@ import { dataLength, ZeroHash } from "ethers";
 // the most genesis-hop misses remembered for one fork
 const MAX_GENESIS_HOP_MISSES = 256;
 
-/** A fork the chain anchor left whose proof evidence or history is not released yet. */
+/** A fork the chain anchor left that this node still executes. */
 type LeftForkId = ForkId;
 
 /**
@@ -74,10 +73,6 @@ export function hasStraySignatures(admission: SignerAdmission): boolean {
     );
 }
 
-type VerifiedProofOptions = {
-    replayFromIndex?: number;
-};
-
 /**
  * AgreementManager verifies state proofs from the latest trusted start. It
  * also interprets storage for the other agreement reads. The node's own
@@ -86,8 +81,8 @@ type VerifiedProofOptions = {
 class AgreementManager {
     // the fork of the latest chain anchor this peer applied
     private anchorForkId?: ForkId;
-    // forks the chain anchor left that this node still executed or whose
-    // history a mirrored dispute held back: retried at every anchor event
+    // forks the chain anchor left that this node still executed: retried at
+    // every anchor event
     private readonly leftForks = new Set<LeftForkId>();
     // the upper inbound hashes of hops from `forkId`'s genesis whose run event
     // recovery could not supply: a later signer on such a hop is stripped
@@ -132,7 +127,7 @@ class AgreementManager {
 
     public didEveryoneSignBlock(block: Block): boolean {
         const thresholdAddresses = new Set<Address>(
-            this.storage.getParticipantsUnion(
+            this.stateProofModule.getParticipantsUnion(
                 block.coordinates,
                 block.stateSnapshotHash
             )
@@ -350,7 +345,10 @@ class AgreementManager {
             const block = Block.fromBlockConfirmation(
                 milestone.blockConfirmations[0]
             );
-            const stored = this.storage.blocks.getBlock(forkId, block.height);
+            const stored = this.stateProofModule.heldBlock(
+                forkId,
+                block.height
+            );
             return [
                 ...(stored ? [stored] : []),
                 ...this.getEvidenceFinalBlocks(forkId, block.height)
@@ -434,10 +432,9 @@ class AgreementManager {
 
     /**
      * The chain anchor is now `anchor`: when it left the fork of the anchor
-     * before it, that fork's proof evidence is dropped once this node no
-     * longer executes it, and its history is pruned once the local diamond
-     * also mirrors no dispute on it. A fork not released yet is retried at
-     * every later anchor event.
+     * before it, that fork's proof evidence and everything else held of it
+     * are dropped once this node no longer executes it. A fork not released
+     * yet is retried at every later anchor event.
      */
     public dropLeftForkEvidence(anchor: StateSnapshot): void {
         const left = this.anchorForkId;
@@ -445,12 +442,7 @@ class AgreementManager {
         if (left !== undefined && left !== anchor.forkID)
             this.leftForks.add(left);
         for (const forkId of [...this.leftForks])
-            void this.tryReleaseLeftFork(forkId).catch((error) =>
-                this.logger.warn("Left fork not pruned", {
-                    forkId,
-                    error: errorMessage(error)
-                })
-            );
+            this.tryReleaseLeftFork(forkId);
     }
 
     /** The final blocks (each hop's first block) at `height` that audit evidence of `forkId` holds. */
@@ -468,38 +460,21 @@ class AgreementManager {
     }
 
     /**
-     * Persists what `walk` verified of a synced `stateProof`: the start, and
-     * the blocks the walk checked (each kept milestone from its first block,
-     * the run holding the start from the start block, selected by position
-     * as the walk selects them) with the snapshots its threshold hops prove
-     * and a change point where a hop changes the set. The last milestone's
-     * blocks from `replayFromIndex` (the walk's tail by default), by block
-     * identity also where the proof repeats one earlier, are left to their
-     * own replay. Signatures merge into stored blocks; nothing is
-     * overwritten. The conflict check runs now (undefined on a conflict),
-     * the write later. The write checks again and stores nothing on a
-     * conflict found then (false). The final history advances the view.
+     * Whether a block `walk` checked of a synced `stateProof` conflicts with
+     * the block this peer executed at its height: each kept milestone from
+     * its first block, the run holding the start from the start block,
+     * selected by position as the walk selects them. The last milestone's
+     * blocks from the walk's tail, by block identity also where the proof
+     * repeats one earlier, are left to their own replay.
      */
-    public stageVerifiedProof(
+    public conflictsWithExecuted(
         stateProof: StateProofStruct,
-        evidence: StateProofEvidence,
-        walk: ProofTierWalk,
-        options?: VerifiedProofOptions
-    ): (() => boolean) | undefined {
-        const replayFromIndex =
-            options?.replayFromIndex ?? walk.replayBlockIndex;
+        walk: ProofTierWalk
+    ): boolean {
         const start = walk.start;
         const lastIndex = stateProof.milestones.length - 1;
         const tail = new Set<Hash>();
         const kept: Block[] = [];
-        const hops = selectReceivedHops(stateProof, evidence, walk, start).map(
-            ({ milestone, snapshot }) => ({
-                block: Block.fromBlockConfirmation(
-                    milestone.blockConfirmations[0]
-                ),
-                snapshot: StateSnapshot.from(snapshot)
-            })
-        );
         stateProof.milestones.forEach((milestone, i) => {
             const blocks = milestone.blockConfirmations.map((confirmation) =>
                 Block.tryFromBlockConfirmation(confirmation)
@@ -514,51 +489,19 @@ class AgreementManager {
                 : 0;
             blocks.forEach((block, j) => {
                 if (j < fromIndex) return;
-                if (i === lastIndex && j >= replayFromIndex)
+                if (i === lastIndex && j >= walk.replayBlockIndex)
                     tail.add(block!.hash);
                 else kept.push(block!);
             });
         });
-        const verified = kept.filter((block) => !tail.has(block.hash));
-        const blocks = this.storage.blocks;
-        const conflicts = () =>
-            verified.some((block) => {
-                const stored = blocks.getBlock(block.forkId, block.height);
-                return stored && !stored.equals(block);
-            });
-        if (conflicts()) return undefined;
-        return () => {
-            if (conflicts()) return false;
-            for (const block of verified)
-                blocks.storeBlock(block, {
-                    hash: block.hash,
-                    coordinates: block.coordinates
-                });
-            if (start) this.storage.stateSnapshots.storeStateSnapshot(start);
-            // each proven hop: its snapshot, and a change point where the set changes
-            let participants = new Set(
-                (
-                    start?.snapshotData ?? evidence.genesisStateSnapshotData
-                ).participants.map(String)
+        return kept.some((block) => {
+            if (tail.has(block.hash)) return false;
+            const executed = this.stateProofModule.executedBlock(
+                block.forkId,
+                block.height
             );
-            for (const { block, snapshot } of hops) {
-                if (snapshot.hash !== block.stateSnapshotHash) continue;
-                this.storage.stateSnapshots.storeStateSnapshot(snapshot);
-                const next = new Set(
-                    snapshot.snapshotData.participants.map(String)
-                );
-                if (
-                    next.size !== participants.size ||
-                    difference(next, participants).size
-                )
-                    this.storage.participantSetChanges.storeChangePoint(
-                        block.forkId,
-                        block.height
-                    );
-                participants = next;
-            }
-            return true;
-        };
+            return executed && !executed.equals(block);
+        });
     }
 
     /** The snapshot of the proof's latest block (held, else from proof evidence); the fork genesis for an empty proof. */
@@ -810,15 +753,16 @@ class AgreementManager {
 
     /**
      * Releases the left fork `forkId` unless this node still executes it:
-     * drops its proof evidence, then prunes its history (Phase 1). It stays
-     * held while a mirrored dispute keeps its history.
+     * drops its proof evidence and prunes it.
      */
-    private async tryReleaseLeftFork(forkId: LeftForkId): Promise<void> {
+    private tryReleaseLeftFork(forkId: LeftForkId): void {
         if (forkId === this.getActiveForkId()) return;
         this.storage.proofEvidence.dropFork(forkId);
-        // the fork's block history goes with it (Phase 1)
-        if (await this.stateProofModule.pruneLeftFork(forkId))
-            this.leftForks.delete(forkId);
+        this.logger.debug("Left fork pruned", {
+            forkId,
+            ...this.storage.pruneFork(forkId)
+        });
+        this.leftForks.delete(forkId);
     }
 
     /**

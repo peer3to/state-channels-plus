@@ -7,6 +7,7 @@ import { BlockOrigin } from "@/storage/QueueStorage";
 import { Status } from "@/types";
 import { Codec, Type } from "@/utils";
 import { reduceWindowOnChain } from "@test/fixtures/PinnedSyncStaging";
+import { keepFinalPointThrough } from "@test/fixtures/ProofOwnerStaging";
 import { stageUnreducedWindowPayload } from "@test/fixtures/QueueDrainStaging";
 import { MathTestSession } from "@test/harness";
 import { slotAccountIndex } from "@test/harness/core/slotAccounts";
@@ -573,6 +574,8 @@ export async function assertPendingJoinAdmission(dropEvent: boolean) {
         .query.getLatestBlockBundle(h.activeForkId!)
         .request();
     if (!block) throw new Error("Expected a committed block");
+    // a copy of a final block is dropped without a merge
+    await keepFinalPointThrough(h, observer.index, block.height - 1);
     const dropped = dropEvent
         ? await h.rpcStub.dropInboundMessageLogs(observer.index)
         : undefined;
@@ -677,6 +680,8 @@ export async function assertStoredCopyQuota(network: boolean) {
         .query.getLatestBlockBundle(h.activeForkId!)
         .request();
     if (!block) throw new Error("Expected stored block");
+    // a copy of a final block is dropped without a merge
+    await keepFinalPointThrough(h, observer.index, block.height - 1);
     await waitFor(
         async () =>
             (await h

@@ -16,6 +16,7 @@ import {
     makeProofUnjudgeable,
     makeReplayBaseUnheld,
     postTimelyNextWriterTimeout,
+    postTimeoutAboveAuditorHead,
     stageBlindPendingAuditor
 } from "@test/fixtures/DisputeAuditStaging";
 import {
@@ -2092,6 +2093,42 @@ describe("Unit: DisputeValidationService", function () {
                 DisputeFraudProofType.TimeoutTooEarly
             );
             expect(run.disputeFraudProofCount).to.equal(1);
+        });
+
+        it("the auditor's head is below the block before the timeout height, window created before that block's wait time -> false + TimeoutTooEarly", async function () {
+            const h = TestSession.getHarness();
+            const posted = await postTimeoutAboveAuditorHead(h, {
+                isWaitElapsed: false
+            });
+            expect(posted.windowTs).to.be.lessThan(posted.deadline);
+
+            const run = await h.dispute.auditDispute(
+                1,
+                posted.dispute,
+                posted.auditingData
+            );
+
+            expect(run).to.include({ outcome: "returned", isValid: false });
+            expect(run.storedProof?.disputeFraudProofType).to.equal(
+                DisputeFraudProofType.TimeoutTooEarly
+            );
+        });
+
+        it("the auditor's head is below the block before the timeout height, window created after that block's wait time -> timeout checks pass, true", async function () {
+            const h = TestSession.getHarness();
+            const posted = await postTimeoutAboveAuditorHead(h, {
+                isWaitElapsed: true
+            });
+            expect(posted.windowTs).to.be.greaterThanOrEqual(posted.deadline);
+
+            const run = await h.dispute.auditDispute(
+                1,
+                posted.dispute,
+                posted.auditingData
+            );
+
+            expect(run).to.include({ outcome: "returned", isValid: true });
+            expect(run.disputeFraudProofCount).to.equal(0);
         });
 
         // Disposition: reachable only with owned chain time, kept skipped.

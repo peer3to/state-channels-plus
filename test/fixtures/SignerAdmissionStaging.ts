@@ -8,7 +8,6 @@ import { freshSpectatorSyncedFrom } from "@test/fixtures/MilestoneSyncStaging";
 import { suppressTimeoutChecks } from "@test/fixtures/OlderDisputeStaging";
 import {
     decodeConfirmation,
-    dropStoredBlock,
     localFinalizedView,
     postAnchor,
     stageJoinThenLeave
@@ -55,30 +54,20 @@ export async function signStoredBlockAs(
 }
 
 /**
- * `stageJoinThenLeave` (with its `exitPost` option), then peer 0 holds no
- * final point above the genesis: it lost the joiner's signature on the join
- * block `j` and the blocks `j + 1` and `k`, and rebuilt its stored proof
- * over the rest. Its one hop from the genesis
- * spans the join and the exit, and the joiner is in neither the genesis nor
- * the post-exit snapshot.
+ * `stageJoinThenLeave` (with its `exitPost` option), then peer 0 has not
+ * advanced over its blocks yet: it holds no final point above the genesis.
+ * Its one hop from the genesis spans the join and the exit, and the joiner
+ * is in neither the genesis nor the post-exit snapshot.
  */
 export async function stageJoinAndExitInOneHop(
     h: MathPeerTestHarness,
     options: { exitPost?: "landed" | "suppressed" } = {}
 ): Promise<JoinExitStaging> {
     const staging = await stageJoinThenLeave(h, options);
-    const { forkId, joinHeight, leaveHeight, joinerIndex } = staging;
     await h
         .control(h.getPeer(0))
-        .stub.stripStoredBlockSignature(
-            forkId,
-            joinHeight,
-            h.getPeer(joinerIndex).address
-        )
+        .stub.rebuildStoredProof(staging.forkId, { finalizeThrough: -1 })
         .request();
-    await dropStoredBlock(h, 0, joinHeight + 1);
-    await dropStoredBlock(h, 0, leaveHeight);
-    await h.control(h.getPeer(0)).stub.rebuildStoredProof(forkId).request();
     expect(
         await localFinalizedView(h, 0),
         "peer 0 proves no final point above the genesis"
@@ -88,25 +77,27 @@ export async function stageJoinAndExitInOneHop(
 
 /**
  * `stageJoinThenLeave`, then the leaver's departure hop is not final at peer
- * 0: it lost peer 1's signature on the exit block `k` and the block `k + 1`.
+ * 0, which has not advanced over the blocks above the join block `j` yet.
  * Its final point is the join block, where the leaver is a participant.
  */
 export async function stageDepartureHopNotFinal(
     h: MathPeerTestHarness
 ): Promise<JoinExitStaging> {
     const staging = await stageJoinThenLeave(h);
-    const { forkId, joinHeight, leaveHeight } = staging;
+    const { forkId, joinHeight } = staging;
+    // the next block is not peer 0's own
+    if ((await h.query.getNextPeerToWrite()).index === 0) {
+        await h.transition.advanceState({
+            count: 1,
+            waitForPeers: [0, 1],
+            waitForFinalization: true
+        });
+        staging.latestHeight += 1;
+    }
     await h
         .control(h.getPeer(0))
-        .stub.stripStoredBlockSignature(
-            forkId,
-            leaveHeight,
-            h.getPeer(1).address
-        )
+        .stub.rebuildStoredProof(forkId, { finalizeThrough: joinHeight })
         .request();
-    await dropStoredBlock(h, 0, leaveHeight + 1);
-    // the stored proof is built again over the edited history
-    await h.control(h.getPeer(0)).stub.rebuildStoredProof(forkId).request();
     expect(
         (await localFinalizedView(h, 0))?.height,
         "peer 0's final point is the join block"
@@ -201,7 +192,7 @@ export async function signerAdmissionView(
     return h.execOnHost(
         h.getPeer(peerIndex),
         async (sm, args) => {
-            const block = sm.storage.blocks.getBlock(sm.forkId, args.height);
+            const block = sm.stateProofModule.heldBlock(sm.forkId, args.height);
             const previous = sm.storage.stateSnapshots.getStateSnapshotByHash(
                 args.previousSnapshotHash
             );
@@ -267,13 +258,9 @@ export async function judgeGenesisHopMisses(
     const viewDependent = await h.execOnHost(
         peer,
         async (sm, args) => {
-            const judged = sm.storage.blocks.getBlock(
-                args.forkId,
-                args.height
-            )!;
-            const resulting = sm.storage.stateSnapshots.getStateSnapshotByHash(
-                judged.stateSnapshotHash
-            )!;
+            const { executedHistory } = sm.p2pManager.localRpc.query;
+            const judged = executedHistory.getBlock(args.forkId, args.height)!;
+            const resulting = executedHistory.getPointOf(judged)!.snapshot;
             const snapshot = resulting.toStruct();
             const snapshotType = resulting.constructor as typeof StateSnapshot;
             let count = 0;
@@ -355,4 +342,36 @@ export async function stageSpectatorWithoutGenesisRun(h: MathPeerTestHarness) {
         "the spectator never stored the top-up"
     ).to.equal(null);
     return { forkId, anchor, topUpHash, spectator, held };
+}
+
+/**
+ * `stageSpectatorWithoutGenesisRun`, then one block that a disconnected
+ * participant does not sign: the spectator holds it in its tail. Returns its
+ * height.
+ */
+export async function stageSpectatorTailBlockWithoutGenesisRun(
+    h: MathPeerTestHarness
+) {
+    const staged = await stageSpectatorWithoutGenesisRun(h);
+    const author = (await h.query.getNextPeerToWrite()).index;
+    const offline = [0, 1, 2].find((index) => index !== author)!;
+    await h.network.blacklistAndDisconnectPeer(offline);
+    await h.transition.advanceState({
+        count: 1,
+        waitForPeers: [0, 1, 2, staged.spectator.index].filter(
+            (index) => index !== offline
+        ),
+        waitForFinalization: false
+    });
+    const height = Number(
+        await h
+            .control(staged.spectator)
+            .query.getLatestBlockHeight(staged.forkId)
+            .request()
+    );
+    expect(
+        (await localFinalizedView(h, staged.spectator.index))!.height,
+        "the block is above the spectator's final point"
+    ).to.be.lessThan(height);
+    return { ...staged, height };
 }

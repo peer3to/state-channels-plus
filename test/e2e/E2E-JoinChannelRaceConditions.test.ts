@@ -3,6 +3,8 @@ import StateSnapshot from "@/models/StateSnapshot";
 import { Status } from "@/types";
 import { Codec, hash, tryDecodeCustomError, Type } from "@/utils";
 import { readTrackedJoin } from "@test/fixtures/ForceJoinCountingStaging";
+import { expectNoPeerPunished } from "@test/fixtures/JoinSnapshotRetryStaging";
+import { rejectionOf } from "@test/fixtures/ProvenSubmissionFailureStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { expectDecodedError } from "@test/test_utils/customErrorAssertions";
 import {
@@ -634,7 +636,7 @@ describe("E2E: Join channel race conditions", function () {
             ).to.equal(Status.PARTICIPATING);
         });
 
-        it("returns false for a stale top-up guard without aborting participation", async function () {
+        it("a top-up guarded by a snapshot the chain never had: the chain refuses that guard, the top-up lands once with a fresh confirmation, and no peer is punished", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(2, 1);
             const participant = h.getPeer(0);
@@ -650,13 +652,34 @@ describe("E2E: Join channel race conditions", function () {
                     }
                 );
 
+            const wrongPin = `0x${"77".repeat(32)}`;
+            const readDeposits = async () =>
+                BigInt(
+                    (await h.channelManager.getChannelBalance(h.channelId))
+                        .totalDeposits.amount
+                );
+            const depositsBefore = await readDeposits();
+            expectDecodedError(
+                await rejectionOf(
+                    participant.p2pInstance.stateChannelManagerContract.topUpBalance.staticCall(
+                        prepared.confirmation,
+                        wrongPin,
+                        prepared.expectedForkId
+                    )
+                ),
+                "RaceConditionJoinChannelSnapshotMismatch",
+                "the chain refuses the wrong guard"
+            );
+
             expect(
                 await participant.p2pInstance.p2pSigner.topUpBalance(
                     prepared.confirmation,
-                    `0x${"77".repeat(32)}`,
+                    wrongPin,
                     prepared.expectedForkId
                 )
-            ).to.equal(false);
+            ).to.equal(true);
+            expect((await readDeposits()) - depositsBefore).to.equal(50n);
+            await expectNoPeerPunished(h, [0, 1]);
             const state = await h.execOnHost(
                 participant,
                 async (sm) => ({

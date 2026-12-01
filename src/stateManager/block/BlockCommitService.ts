@@ -5,7 +5,7 @@ import DisputeValidationStrategy from "../validationStrategy/DisputeValidationSt
 import Clock from "@/Clock";
 import { Block, StateSnapshot } from "@/models";
 import { Status, timeoutWaitTime } from "@/types";
-import { Bytes } from "@/types/types";
+import { Address, Bytes } from "@/types/types";
 import { Logger } from "@/utils";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import P2pEventHooksUtils from "@/utils/P2pEventHooksUtils";
@@ -57,16 +57,18 @@ export default class BlockCommitService {
             // ChannelJoinService subscribes to onStatusChanged
             if (isParticipant) sm.setStatus(Status.PARTICIPATING);
         }
-        // step 2 - persist the state snapshot + state machine state first:
-        // shouldSignBlock reads the resulting participants from storage
-        sm.storage.stateSnapshots.storeStateSnapshot(stateSnapshot);
-        sm.storage.stateMachineStates.storeStateMachineState(
-            encodedStateMachineState,
-            { hash: stateSnapshot.stateMachineStateHash }
+        // step 2 - the participants before and after the block, while the
+        // snapshot before it is the head's
+        const participantsUnion = sm.storage.getParticipantsUnionFromSnapshots(
+            sm.stateProofModule.previous(block.coordinates).snapshot,
+            stateSnapshot
         );
 
         // step 3 - add my signature if appropriate
-        if ((await this.shouldSignBlock(block)) && !isDisputeReplay) {
+        if (
+            !isDisputeReplay &&
+            (await this.shouldSignBlock(block, participantsUnion))
+        ) {
             // Sign the block and add our signature to confirmation signatures
             const signature = await block.sign(sm.signer);
             this.logger.debug("Signing block", {
@@ -75,24 +77,26 @@ export default class BlockCommitService {
             block.expandSignatures([signature]);
         }
 
-        // step 4 - persist the block // TODO - quick hack - cleaner code later
-        sm.storage.blocks.storeBlock(block, {
-            justPersist: isDisputeReplay
-        });
-        if (!isDisputeReplay) {
+        // step 4 - persist the block with its snapshot and state in one
+        // synchronous step: a write of the stored proof deletes every point
+        // that is neither its own nor a replayed block's
+        // TODO - quick hack - cleaner code later
+        sm.storage.stateSnapshots.storeStateSnapshot(stateSnapshot);
+        sm.storage.stateMachineStates.storeStateMachineState(
+            encodedStateMachineState,
+            { hash: stateSnapshot.stateMachineStateHash }
+        );
+        if (isDisputeReplay) sm.storage.blocks.storeBlock(block);
+        else {
             // the stored proof's tail and head move with the block; a fork
             // left meanwhile has no stored proof
             if (block.forkId === sm.forkId)
-                sm.stateProofModule.appendBlock(block, {
-                    snapshot: stateSnapshot,
-                    encodedState: encodedStateMachineState
-                });
-            sm.membershipService.publishOffChainEligibility(
-                sm.storage.getParticipantsUnion(
-                    block.coordinates,
-                    block.stateSnapshotHash
-                )
-            );
+                this.appendOrAbort(
+                    block,
+                    stateSnapshot,
+                    encodedStateMachineState
+                );
+            sm.membershipService.publishOffChainEligibility(participantsUnion);
         }
         // The block is canonical from here: a failure in the remaining side
         // effects must not roll the VM back behind stored state.
@@ -105,7 +109,7 @@ export default class BlockCommitService {
         }
         P2pEventHooksUtils.maybeNotifyBlockFinalized({
             block,
-            storage: sm.storage,
+            participantsUnion,
             p2pEventHooks: sm.p2pEventHooks,
             logger: this.logger
         });
@@ -118,17 +122,7 @@ export default class BlockCommitService {
         // TODO - quick hack - cleaner code later
         if (isDisputeReplay) return;
 
-        // step 6 - persist participant change points
-        if (
-            participantChanges.left.size > 0 ||
-            participantChanges.joined.size > 0
-        ) {
-            sm.storage.participantSetChanges.storeChangePoint(
-                block.forkId,
-                block.height
-            );
-        }
-        // our own final point can move with this block
+        // step 6 - our own final point can move with this block
         if (block.forkId === sm.forkId)
             void sm.stateProofModule.advanceStoredProof(block.forkId);
 
@@ -141,7 +135,7 @@ export default class BlockCommitService {
         if (
             sm.status === Status.PARTICIPATING &&
             !isDisputeReplay &&
-            sm.membershipService.isSignerInBlockUnion(block)
+            sm.membershipService.isSignerInUnion(participantsUnion)
         ) {
             sm.p2pManager.remoteRpc.stateTransitionService
                 .onBlockConfirmation(block.blockConfirmationStruct)
@@ -188,7 +182,34 @@ export default class BlockCommitService {
         // tryExecuteFromQueue is universally scheduled on mutex release
     }
 
-    private async shouldSignBlock(block: Block): Promise<boolean> {
+    /**
+     * Appends the executed `block` to the stored proof. The stored proof
+     * holds the only copy of it, so a refused block is not committed: this
+     * node cannot follow the channel without it, it stops, and the caller
+     * restores the state machine.
+     */
+    private appendOrAbort(
+        block: Block,
+        snapshot: StateSnapshot,
+        encodedState: Bytes
+    ): void {
+        const sm = this.stateManager;
+        if (sm.stateProofModule.appendBlock(block, { snapshot, encodedState }))
+            return;
+        this.logger.error("Executed block refused by the stored proof", {
+            block: LoggerUtils.getBlockMetadata(block),
+            nextHeight: sm.stateProofModule.nextHeight(block.forkId)
+        });
+        sm.abort();
+        throw new Error(
+            `Executed block ${block.hash} at height ${block.height} does not extend the stored proof`
+        );
+    }
+
+    private async shouldSignBlock(
+        block: Block,
+        participantsUnion: Address[]
+    ): Promise<boolean> {
         const sm = this.stateManager;
         // Never counter-sign on a fork we are disputing: the signature would
         // postdate our dispute and make it stale. Nor on a fork where a
@@ -197,9 +218,8 @@ export default class BlockCommitService {
         if (sm.p2pManager.isBlacklisted(block.author)) return false;
         if (sm.status !== Status.PARTICIPATING) return false;
         // Sign only blocks whose previous/resulting participant union contains
-        // us (e.g. never after leaving the channel). The resulting snapshot is
-        // persisted before signing, so a missing union means "don't sign".
-        if (!sm.membershipService.isSignerInBlockUnion(block)) {
+        // us (e.g. never after leaving the channel).
+        if (!sm.membershipService.isSignerInUnion(participantsUnion)) {
             return false;
         }
         // Check if the block is posted on-chain and I am the next to write

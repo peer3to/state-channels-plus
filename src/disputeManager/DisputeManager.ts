@@ -502,7 +502,9 @@ class DisputeManager {
                       async () =>
                           this.storage.blockCalldata.getBlockCalldata(
                               forkId,
-                              this.storage.blocks.getNextBlockHeight(forkId),
+                              this.stateManager.stateProofModule.nextHeight(
+                                  forkId
+                              ),
                               await this.stateManager.diamondStateMachine.getNextToWrite()
                           ),
                       { taskName: "dispute posted block hand-back" }
