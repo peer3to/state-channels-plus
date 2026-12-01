@@ -14,6 +14,7 @@
 - [`REQ-LIF-10-QR8NQ9` (Terminal runtime departure)](../../../../specification/settlement/lifecycle.md#req-lif-10-qr8nq9)
 - [`REQ-TJOIN-7-NNGTAY` (Terminal channel leave)](../../../../specification/peer-communication/targeted-channel-join.md#req-tjoin-7-nngtay)
 - [`REQ-MIRROR-6-0WSB4V` (Replicated channel state is read from the chain, proven when the light client…)](../../../../specification/enforcement/local-mirror.md#req-mirror-6-0wsb4v)
+- [`REQ-MIRROR-7-W4ADP7` (A chain read that gets no answer is no verdict)](../../../../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7)
 
 ## UNIT-TEST-EVENT-HANDLER-1-RZ2C7W
 

@@ -1,0 +1,19 @@
+# chainRead.test.ts
+
+Test file: [test/utils/chainRead.test.ts](../../../../../../test/utils/chainRead.test.ts)
+Exercises: [chainRead.ts](../../../../implementation/source/src/utils/chainRead.ts.md)
+
+## Overview
+
+Each case reads through a private test node's provider with one node behind a proxy that stages one kind of
+answer: a revert that carries data, a -32000 answer, a -32603 answer with no revert data, or a cut node with
+reconnecting stopped. The read goes through `readChain`; the case checks what reaches the caller. The revert
+arrives as the contract exception it is. Every other failure arrives as a `ChainReadFailedError` whose
+cause is the failure.
+
+## Tests
+
+- `a revert that carries data passes through unchanged`: UNIT-TEST-CHAIN-READ-1-62SBGC.P1, REQ-MIRROR-7-W4ADP7.T1.P1
+- `a transport fault with no node left to serve becomes a ChainReadFailedError that keeps its cause`: UNIT-TEST-CHAIN-READ-1-62SBGC.P2, REQ-MIRROR-7-W4ADP7.T1.P2
+- `a -32000 answer becomes a ChainReadFailedError that keeps its cause`: UNIT-TEST-CHAIN-READ-1-62SBGC.P3, REQ-MIRROR-7-W4ADP7.T1.P3
+- `a -32603 answer without revert data becomes a ChainReadFailedError that keeps its cause`: UNIT-TEST-CHAIN-READ-1-62SBGC.P4, REQ-MIRROR-7-W4ADP7.T1.P4

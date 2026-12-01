@@ -102,3 +102,7 @@ the still-absent spectator is blacklisted.
 - `dispute replay at a free height below the next height → not past: validation reaches the linkage guard`: REQ-BLOCK-PIPE-1-SS24D1.T1.P10, REQ-BLOCK-PIPE-3-WW2SB7.T2.P1, UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P51
 - `queue expiry: a queued block whose height became free below the next height → dropped: no sync probe, no queue entry or stored block, no source cut, no fraud proof`: REQ-BLOCK-PIPE-1-SS24D1.T1.P11, UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P52
 - `restore: a dequeued entry whose height became free below the next height → settled as past: processed, not queued again, no new queue timeout`: REQ-BLOCK-PIPE-1-SS24D1.T1.P12, UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P53
+- `a head read of the block's validation that fails puts the dequeued block back under its queue timeout, and the block is applied when the read answers`: REQ-MIRROR-7-W4ADP7.T1.P5
+- `a commitment read of the block's validation that fails puts the dequeued block back under its queue timeout, and the block is applied when the read answers`: REQ-MIRROR-7-W4ADP7.T1.P6
+- `a timestamp check of the block's validation that fails puts the dequeued block back under its queue timeout, and the block is applied when the read answers`: REQ-MIRROR-7-W4ADP7.T1.P7
+- `a timestamp check of the block's validation that reverts is an answer: the dequeued block stays out of the queue and the executor throws`: REQ-MIRROR-7-W4ADP7.T1.P8

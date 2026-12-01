@@ -1,0 +1,19 @@
+# chainRead.ts
+
+> **Source:** [src/utils/chainRead.ts](../../../../../../src/utils/chainRead.ts)
+
+## Requirements
+
+- [`REQ-MIRROR-7-W4ADP7` (A chain read that gets no answer is no verdict)](../../../../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7)
+
+## UNIT-TEST-CHAIN-READ-1-62SBGC
+
+A read through `readChain` rethrows a revert that carries data and turns any other failure into a `ChainReadFailedError` that keeps the failure as its cause.
+
+- Setup: Read through a private node's provider whose node answers with a revert that carries data, with -32000, with -32603 and no data, or has no node left to serve.
+- Oracle: The revert reaches the caller as the contract exception it is; every other failure reaches it as a `ChainReadFailedError` whose cause is the failure.
+
+- [x] `UNIT-TEST-CHAIN-READ-1-62SBGC.P1` — a revert that carries data passes through unchanged
+- [x] `UNIT-TEST-CHAIN-READ-1-62SBGC.P2` — a transport failure with no node left to serve becomes a `ChainReadFailedError`
+- [x] `UNIT-TEST-CHAIN-READ-1-62SBGC.P3` — a -32000 answer becomes a `ChainReadFailedError`
+- [x] `UNIT-TEST-CHAIN-READ-1-62SBGC.P4` — a -32603 answer with no revert data becomes a `ChainReadFailedError`

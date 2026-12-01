@@ -19,6 +19,12 @@ participants) while the chain holds a different one: it is published without a c
 update: the handler waits for the node to reach the event's block (nothing is published meanwhile),
 then publishes the snapshot the chain holds.
 
+Three more cases make the handler's own read of the snapshot go wrong, after the snapshot is read for the
+event and with the handler's warnings recorded. In the first, the read fails three times and then answers: the
+handler waits one, two and four seconds and publishes the snapshot the chain holds. In the second, the read
+fails until the handler is disposed during its first wait: the handler ends without publishing. In the third,
+the chain reverts the read: the handler throws, waits for nothing and publishes nothing.
+
 ## Tests
 
 - `a snapshot event whose snapshot the chain still holds is published to membership`: UNIT-TEST-EVENT-HANDLER-1-RZ2C7W.P33, REQ-GOSSIP-4-J5Z4DF.T1.P52
@@ -26,3 +32,6 @@ then publishes the snapshot the chain holds.
 - `an older snapshot event handled after a newer one is not published to membership`: UNIT-TEST-EVENT-HANDLER-1-RZ2C7W.P35, REQ-GOSSIP-4-J5Z4DF.T1.P54
 - `a closing snapshot, which has no participants, is published to membership although the chain holds a different snapshot`: UNIT-TEST-EVENT-HANDLER-1-RZ2C7W.P36, REQ-GOSSIP-4-J5Z4DF.T1.P55
 - `a snapshot event of a block the read node has not reached waits for the node, then publishes the snapshot the chain holds`: UNIT-TEST-EVENT-HANDLER-1-RZ2C7W.P37, REQ-GOSSIP-4-J5Z4DF.T1.P56
+- `a snapshot event whose read gets no answer three times waits one, two and four seconds, reads again and publishes the snapshot the chain holds`: REQ-MIRROR-7-W4ADP7.T1.P10
+- `a snapshot event whose read gets no answer ends without publishing when the handler is disposed during the wait`: REQ-MIRROR-7-W4ADP7.T1.P11
+- `a snapshot event whose read reverts is an answer: the handler throws and publishes nothing`: REQ-MIRROR-7-W4ADP7.T1.P12
