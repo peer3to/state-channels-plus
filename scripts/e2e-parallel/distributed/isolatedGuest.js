@@ -267,6 +267,7 @@ function startWorker(config) {
         config: {
             ...config,
             projectRoot: offer.projectRoot,
+            runnerRoot: offer.runnerRoot,
             infraLogDir: path.join(root, "transient", "infra"),
             spoolRoot: path.join(root, "transient", "spool")
         }

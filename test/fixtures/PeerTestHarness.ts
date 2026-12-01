@@ -77,6 +77,7 @@ import { StateQueryActions } from "@test/harness/actions/StateQueryActions";
 import { TransitionActions } from "@test/harness/actions/TransitionActions";
 import { PeerIdentityExecutionContext } from "@test/harness/core/peerErrorAttribution";
 import {
+    accountWallet,
     slotAccountIndex,
     slotDeployerIndex,
     slotDeployerSigner
@@ -105,11 +106,6 @@ import * as sinon from "sinon";
 
 // Peers booted together per batch in `setup` (see the comment there).
 export const DEFAULT_PEER_SETUP_CONCURRENCY = 1;
-
-// Matches hardhat.config.ts accounts.mnemonic so account N derives the same
-// address whether the chain is in-process, a slot node, or a harness-started one.
-const HARDHAT_MNEMONIC =
-    "test test test test test test test test test test test junk";
 
 const DEFAULT_HARNESS_DISPUTE_EXECUTION_GAS_LIMIT = 3_000_000;
 /** How often a deploy still waiting reports the deployer's chain state. */
@@ -463,11 +459,7 @@ export class PeerTestHarness<
 
     /** Wallet for an absolute account index, connected to the harness provider. */
     public signerFor(absoluteIndex: number): ethers.HDNodeWallet {
-        return ethers.HDNodeWallet.fromPhrase(
-            HARDHAT_MNEMONIC,
-            undefined,
-            `m/44'/60'/0'/0/${absoluteIndex}`
-        ).connect(this.provider);
+        return accountWallet(absoluteIndex, this.provider);
     }
 
     private createLocalStateMachineDeployer(

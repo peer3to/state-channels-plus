@@ -5,6 +5,8 @@ import { DEFAULT_MAX_CHANNEL_PARTICIPANTS } from "../../scripts/V1/deploy";
 import {
     deploy,
     deployArtifact,
+    deployFacets,
+    deployFullStack,
     deployLocalDisputeExecutor
 } from "../../scripts/V1/deploy";
 import { deployArtifactLocal } from "../../scripts/V1/deployLocal";
@@ -12,8 +14,10 @@ import LocalContractExecutorSigner from "@/evm/signer/LocalContractExecutorSigne
 import { ContractSizeLimitError, EIP170_RUNTIME_LIMIT_BYTES } from "@/index";
 import { Codec, SignatureUtils, Type } from "@/utils";
 import { bytecodeLength } from "@/utils/contractSize";
+import { routedFacetArtifacts } from "@/utils/routedFacets";
 import { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
 import * as factory from "@test/factory";
+import { withPlainWallet } from "@test/fixtures/node/PlainWalletDeployFixture";
 import {
     createSdkOwnedExecutor,
     disposeSdkExecutorFixtures
@@ -308,6 +312,70 @@ describe("Universal Deployment", () => {
 
             await expect(diamondContract.open(openChannelConfirmation)).to.be
                 .reverted;
+        });
+    });
+
+    // A plain wallet fills each nonce from the provider's cached pending read,
+    // so back-to-back deploys reuse one nonce unless the entry counts them.
+    describe("plain wallet deployment", () => {
+        it("deploys the full stack from a plain wallet, one nonce per transaction, bound to the wallet", async () => {
+            await withPlainWallet(async ({ wallet, minedNonce }) => {
+                const before = await minedNonce();
+                const { address, contract } = await deployFullStack(wallet, {
+                    stateMachineArtifact: MathStateMachineArtifact,
+                    consumerFacetArtifact: MathConsumerFacetArtifact,
+                    stateMachineArgs: [
+                        5_000_000,
+                        DEFAULT_MAX_CHANNEL_PARTICIPANTS
+                    ],
+                    consumerFacetArgs: []
+                });
+
+                expect(await minedNonce()).to.equal(
+                    before + 2 + routedFacetArtifacts.length + 1
+                );
+                expect(await wallet.provider!.getCode(address)).to.not.equal(
+                    "0x"
+                );
+                expect(contract.runner).to.equal(wallet);
+            });
+        });
+
+        it("deploys the facets and the proxy from a plain wallet, one nonce per transaction, bound to the wallet", async () => {
+            await withPlainWallet(async ({ wallet, setup, minedNonce }) => {
+                const { address: stateMachine } = await deployArtifact(
+                    MathStateMachineArtifact,
+                    setup,
+                    { args: [5_000_000, DEFAULT_MAX_CHANNEL_PARTICIPANTS] }
+                );
+                const { address: consumerFacet } = await deployArtifact(
+                    MathConsumerFacetArtifact,
+                    setup
+                );
+                const before = await minedNonce();
+                const { contract } = await deploy(
+                    stateMachine,
+                    consumerFacet,
+                    wallet
+                );
+
+                expect(await minedNonce()).to.equal(
+                    before + routedFacetArtifacts.length + 1
+                );
+                expect(contract.runner).to.equal(wallet);
+            });
+        });
+
+        it("deploys every routed facet from a plain wallet", async () => {
+            await withPlainWallet(async ({ wallet }) => {
+                const facets = await deployFacets(wallet);
+
+                expect(facets).to.have.length(routedFacetArtifacts.length);
+                for (const facet of facets)
+                    expect(await wallet.provider!.getCode(facet)).to.not.equal(
+                        "0x"
+                    );
+            });
         });
     });
 });

@@ -1,4 +1,4 @@
-import { ContractFactory, Signer, ethers } from "ethers";
+import { ContractFactory, NonceManager, Signer, ethers } from "ethers";
 
 import StateChannelManagerProxyArtifact from "../../artifacts/contracts/V1/StateChannelDiamondProxy/StateChannelManagerProxy.sol/StateChannelManagerProxy.json";
 import LocalDisputeExecutorArtifact from "../../artifacts/contracts/V1/StateChannelDiamondProxy/LocalDisputeExecutor.sol/LocalDisputeExecutor.json";
@@ -62,6 +62,15 @@ export async function deployArtifact<T>(
     return { address, contract: contract as unknown as T };
 }
 
+/**
+ * `signer` with one nonce counter for a run of sends. A plain signer reads its
+ * pending nonce on every send, and ethers answers a repeat of that read within
+ * 250 ms from its cache, so a second send would reuse the first one's nonce.
+ */
+function nonceOrdered(signer: Signer): Signer {
+    return signer instanceof NonceManager ? signer : new NonceManager(signer);
+}
+
 /** Sends `artifact`'s deployment; resolves once the node accepted it. */
 async function broadcastArtifact(
     artifact: Artifact,
@@ -120,17 +129,24 @@ async function deployedAddress(
     return address;
 }
 
+/**
+ * Deploys the routed facets.
+ * A plain `signer` gets a nonce counter for this call only: a caller that
+ * also sends from the account around the call passes one `NonceManager` and
+ * sends through it too.
+ */
 export async function deployFacets(
     signer: Signer,
     libs: Record<string, string> = {}
 ): Promise<string[]> {
+    const sender = nonceOrdered(signer);
     // Broadcast one at a time in nonce order, then wait for every receipt
     // together: a concurrent broadcast that stalls or is lost leaves a nonce
     // gap, and every later facet queues behind it forever.
     const sent: ethers.TransactionResponse[] = [];
     for (const artifact of routedFacetArtifacts)
         sent.push(
-            await broadcastArtifact(artifact, signer, {
+            await broadcastArtifact(artifact, sender, {
                 libs,
                 txOverrides: { gasLimit: FACET_DEPLOY_GAS_LIMIT }
             })
@@ -183,6 +199,12 @@ export type DeployFullStackParams = {
     facetAddresses?: string[];
 };
 
+/**
+ * Deploys the manager proxy, and the facets unless given.
+ * A plain `signer` gets a nonce counter for this call only: a caller that
+ * also sends from the account around the call passes one `NonceManager` and
+ * sends through it too.
+ */
 export async function deploy(
     stateMachineAddress: string,
     consumerFacetAddress: string,
@@ -196,12 +218,13 @@ export async function deploy(
     // timeConfig/gas-limit state.
     existingFacetAddresses?: string[]
 ): Promise<{ address: string; contract: StateChannelManagerInterface }> {
+    const sender = nonceOrdered(signer);
     const facetAddresses =
-        existingFacetAddresses ?? (await deployFacets(signer));
+        existingFacetAddresses ?? (await deployFacets(sender));
     const timeConfig = getTimeConfig(timeConfigOverrides);
     const { address } = await deployArtifact(
         StateChannelManagerProxyArtifact,
-        signer,
+        sender,
         {
             args: [
                 stateMachineAddress,
@@ -224,6 +247,12 @@ export async function deploy(
     };
 }
 
+/**
+ * Deploys the state machine, the consumer facet and the manager.
+ * A plain `signer` gets a nonce counter for this call only: a caller that
+ * also sends from the account around the call passes one `NonceManager` and
+ * sends through it too.
+ */
 export async function deployFullStack(
     signer: Signer,
     params: DeployFullStackParams
@@ -239,16 +268,17 @@ export async function deployFullStack(
         facetAddresses
     } = params;
 
+    const sender = nonceOrdered(signer);
     // in nonce order, as deployFacets: a concurrent send can reach the node
     // before the one below its nonce
     const stateMachineSent = await broadcastArtifact(
         stateMachineArtifact,
-        signer,
+        sender,
         { args: stateMachineArgs }
     );
     const consumerFacetSent = await broadcastArtifact(
         consumerFacetArtifact,
-        signer,
+        sender,
         { args: consumerFacetArgs }
     );
     const [stateMachineAddress, consumerFacetAddress] = await Promise.all([
@@ -256,15 +286,16 @@ export async function deployFullStack(
         deployedAddress(consumerFacetArtifact, consumerFacetSent)
     ]);
 
-    return deploy(
+    const { address } = await deploy(
         stateMachineAddress,
         consumerFacetAddress,
-        signer,
+        sender,
         timeConfig,
         disputeExecutionGasLimit,
         maxChannelParticipants,
         facetAddresses
     );
+    return { address, contract: connectStateChannelManager(address, signer) };
 }
 
 /** The address of `facetName` among `facetAddresses`, which are in `routedFacets` order. */

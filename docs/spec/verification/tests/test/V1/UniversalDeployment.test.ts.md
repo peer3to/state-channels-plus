@@ -17,7 +17,10 @@ delegation to its utility facet and answers valid. The consumer-facet half deplo
 production proxy via `deploy`, parses a proxy error, a direct facet error, and a routed
 `joinChannel` facet error through the returned combined binding, and asserts the constructor's zero-means-default timing sentinels
 (`getAllTimes` → 15/5/30/30, gas limit 3,000,000), a custom dispute-execution gas limit, and
-that `open` against a non-contract consumer facet address reverts. Channel protocol flows
+that `open` against a non-contract consumer facet address reverts. The plain-wallet half deploys
+through `deployFullStack`, `deploy` and `deployFacets` from an ethers wallet on the node's JSON-RPC
+provider, which fills each nonce from the provider's cached pending read: every transaction takes one
+nonce of its own, and the returned binding stays on the caller's wallet. Channel protocol flows
 (open/join/dispute semantics) are out of scope; the suite verifies deployment wiring only, so no single Exercises component is named.
 
 ## Tests
@@ -29,3 +32,6 @@ that `open` against a non-contract consumer facet address reverts. Channel proto
 - `deploys with a custom dispute execution gas limit`: none
 - `parses proxy and facet custom errors through the returned binding`: UNIT-TEST-MANAGER-BINDING-1-WB503Z.P7, REQ-CONTRACT-ARCH-1-9W5390.T1.P7
 - `fails with invalid consumer facet`: none
+- `deploys the full stack from a plain wallet, one nonce per transaction, bound to the wallet`: none
+- `deploys the facets and the proxy from a plain wallet, one nonce per transaction, bound to the wallet`: none
+- `deploys every routed facet from a plain wallet`: none
