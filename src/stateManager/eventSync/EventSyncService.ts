@@ -27,7 +27,11 @@ import {
     Type
 } from "@/utils";
 import { indexedTopic } from "@/utils/bytes32";
-import { asChainReadError, readChain } from "@/utils/chainRead";
+import {
+    asChainReadError,
+    ChainReadFailedError,
+    readChain
+} from "@/utils/chainRead";
 import { ChannelKey, channelKey as toChannelKey } from "@/utils/channelKey";
 import { assertLogQueryMaxBlocks, config } from "@/utils/config";
 import { LoggerUtils } from "@/utils/LoggerUtils";
@@ -471,24 +475,30 @@ export default class EventSyncService {
     public async readPinnedChainMembership(
         channelId: ChannelId
     ): Promise<PinnedChainMembership> {
-        const latest = await this.getProvider().getBlock("latest");
+        const latest = await readChain(() =>
+            this.getProvider().getBlock("latest")
+        );
         if (!latest?.hash)
-            throw new Error("Membership read could not read the chain head");
+            throw new ChainReadFailedError(
+                new Error("Membership read could not read the chain head")
+            );
         const contract = this.stateChannelManagerContract;
-        const results = await contract.multicall.staticCall(
-            [
-                contract.interface.encodeFunctionData(
-                    "getOnChainSlashedParticipants",
-                    [channelId]
-                ),
-                contract.interface.encodeFunctionData("getStateSnapshot", [
-                    channelId
-                ]),
-                contract.interface.encodeFunctionData("getChannelBalance", [
-                    channelId
-                ])
-            ],
-            { blockTag: latest.number }
+        const results = await readChain(() =>
+            contract.multicall.staticCall(
+                [
+                    contract.interface.encodeFunctionData(
+                        "getOnChainSlashedParticipants",
+                        [channelId]
+                    ),
+                    contract.interface.encodeFunctionData("getStateSnapshot", [
+                        channelId
+                    ]),
+                    contract.interface.encodeFunctionData("getChannelBalance", [
+                        channelId
+                    ])
+                ],
+                { blockTag: latest.number }
+            )
         );
         const [slashed] = contract.interface.decodeFunctionResult(
             "getOnChainSlashedParticipants",

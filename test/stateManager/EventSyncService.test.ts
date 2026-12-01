@@ -45,12 +45,17 @@ describe("EventSyncService", function () {
                 await sm.eventSyncService.recoverOnChainSlashes(sm.channelId);
                 return null;
             } catch (error) {
-                return error instanceof Error ? error.message : String(error);
+                return error instanceof Error
+                    ? { name: error.name, message: error.message }
+                    : null;
             } finally {
                 provider.getBlock = original;
             }
         });
-        expect(error).to.equal("Membership read could not read the chain head");
+        expect(error?.name).to.equal("ChainReadFailedError");
+        expect(error?.message).to.contain(
+            "Membership read could not read the chain head"
+        );
     });
 
     it("authoritative slash recovery rejects exhausted chain log queries", async function () {
