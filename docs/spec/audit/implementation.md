@@ -20,8 +20,10 @@ addresses, and the dispute execution gas limit. The four plain delegations are n
 cannot be), so the runtime calls them with `staticCall`. The `LocalDiamond` forwarder of
 `checkDisputeAuditingDataCommitment`, `getLatestBlockFromStateProof`, the `_isBlockAuthentic` override that
 only added `console.log` and a commented-out `isCorrectAuditingData` block are not carried over.
-Residual: the generated `UtilityFacet` type still declares the chain getters the facet owns; the runtime
-calls none of them on it, and no test asserts that it never will.
+The runtime binds the local UtilityFacet through `LocalUtilityChecks`, a `Pick` of the five pure checks, so the
+chain getters the facet owns are not offered; a test requires every listed name to be `pure` in the ABI.
+The dispute execution gas default (3,000,000 for 0) has one owner, `StateChannelCommon`, used by the proxy and
+the executor constructors.
 
 ## Watched keys — 2026-11-25
 

@@ -5,10 +5,12 @@ Exercises: [LocalDisputeExecutor.sol](../../../../implementation/source/contract
 
 ## Overview
 
-Eleven cases over the two local contracts the runtime binds. Two read the generated
+Twelve cases over the two local contracts the runtime binds. Two read the generated
 `LocalDisputeExecutor__factory.abi`: it declares exactly the seven functions that run the state
 machine, and neither `getStateSnapshot` nor `getParticipants`, so no chain getter is offered against
 the executor's empty storage.
+
+One case reads the generated `UtilityFacet__factory` ABI and requires every name in `LOCAL_UTILITY_CHECKS`, the list the runtime's binding type is derived from, to be a `pure` function, so a view getter added to the list fails (the type check alone would accept it).
 
 The other cases deploy the contracts into a local VM through the production factory
 (`createDiamondStateMachine` over a Math state machine, with no mocks) and call them through the
@@ -26,6 +28,7 @@ the forge suite of the dispute verification facet.
 
 - `declares exactly the seven functions that run the state machine`: UNIT-TEST-LOCAL-DISPUTE-EXECUTOR-3-RMWJ6M.P1
 - `declares no chain getter, which would read the executor's empty storage`: UNIT-TEST-LOCAL-DISPUTE-EXECUTOR-3-RMWJ6M.P2
+- `every check the binding offers is a pure function of the UtilityFacet ABI`: UNIT-TEST-UTILITY-FACET-4-FQS5FG.P7
 - `hasDisputeReason: a self-removal dispute has a reason`: UNIT-TEST-UTILITY-FACET-4-FQS5FG.P1
 - `hasDisputeReason: a dispute with no timeout, slash, self-removal, forced inbound or window requirement has none`: UNIT-TEST-UTILITY-FACET-4-FQS5FG.P2
 - `isDisputeInboundAnchorBehindLatestState: an inbound height below the snapshot's is behind`: UNIT-TEST-UTILITY-FACET-4-FQS5FG.P3
