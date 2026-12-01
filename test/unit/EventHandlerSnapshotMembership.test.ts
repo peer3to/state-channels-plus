@@ -1,6 +1,7 @@
 import { StateSnapshot } from "@/models";
 import {
     handleSnapshotEvent,
+    handleSnapshotEventWithFailingRead,
     stageSnapshots
 } from "@test/fixtures/SnapshotMembershipStaging";
 import { MathTestSession as TestSession } from "@test/harness";
@@ -77,5 +78,41 @@ describe("Unit: EventHandler snapshot event membership publish", function () {
             staged.latestBlock - 1
         );
         expect(published).to.equal(await h.query.getOnChainSnapshotHash());
+    });
+
+    it("a snapshot event whose read gets no answer three times waits one, two and four seconds, reads again and publishes the snapshot the chain holds", async function () {
+        const h = TestSession.getHarness();
+        const staged = await stageSnapshots(h);
+        const r = await handleSnapshotEventWithFailingRead(h, staged, {
+            kind: "failsThenAnswers",
+            failures: 3
+        });
+        expect(r.ended).to.equal("returned");
+        expect(r.failedReads).to.equal(3);
+        expect(r.waits).to.deep.equal([1000, 2000, 4000]);
+        expect(r.published).to.equal(r.heldHash);
+    });
+
+    it("a snapshot event whose read gets no answer ends without publishing when the handler is disposed during the wait", async function () {
+        const h = TestSession.getHarness();
+        const staged = await stageSnapshots(h);
+        const r = await handleSnapshotEventWithFailingRead(h, staged, {
+            kind: "disposedWhileWaiting"
+        });
+        expect(r.ended).to.equal("returned");
+        expect(r.waits).to.deep.equal([1000]);
+        expect(r.published).to.equal(null);
+    });
+
+    it("a snapshot event whose read reverts is an answer: the handler throws and publishes nothing", async function () {
+        const h = TestSession.getHarness();
+        const staged = await stageSnapshots(h);
+        const r = await handleSnapshotEventWithFailingRead(h, staged, {
+            kind: "reverts"
+        });
+        expect(r.ended).to.equal("threw");
+        expect(r.failedReads).to.equal(1);
+        expect(r.waits).to.deep.equal([]);
+        expect(r.published).to.equal(null);
     });
 });

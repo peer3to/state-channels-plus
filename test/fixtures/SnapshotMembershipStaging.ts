@@ -126,3 +126,121 @@ export const handleSnapshotEvent = async (
         await stub.restorePublishedSnapshots().request();
     }
 };
+
+/**
+ * How the snapshot event's read of `getStateSnapshot` goes wrong at the
+ * handler: it fails `failures` times and then answers, the handler is
+ * disposed while it waits to read again, or the chain reverts the read.
+ */
+export type SnapshotReadFault =
+    | { kind: "failsThenAnswers"; failures: number }
+    | { kind: "disposedWhileWaiting" }
+    | { kind: "reverts" };
+
+/**
+ * The latest posted snapshot is announced to a peer's handler while its
+ * read of that snapshot goes wrong as `fault` says. Returns what the handler
+ * published, how it ended, the delay of each wait before a new read, and how
+ * many reads failed.
+ */
+export const handleSnapshotEventWithFailingRead = async (
+    h: MathPeerTestHarness,
+    staged: StagedSnapshots,
+    fault: SnapshotReadFault
+) => {
+    const peer = h.getPeer(1);
+    const control = h.control(peer);
+    await h.event.settleContractEvents(peer.index);
+    await control.stub.recordPublishedSnapshots().request();
+    try {
+        const handled = await h.execOnHost(
+            peer,
+            async (sm, args) => {
+                const handler = sm.eventHandler;
+                const contract = sm.stateChannelManagerContract;
+                // the event carries the snapshot the chain held at its block;
+                // read before the fault, so the handler's read is the first it meets
+                const held = await contract.getStateSnapshot(sm.channelId, {
+                    blockTag: args.blockNumber
+                });
+                const { stub, chainReads } = sm.p2pManager.localRpc;
+                if (args.fault.kind === "reverts") {
+                    chainReads.observe("getStateSnapshot");
+                    chainReads.failNextChainRead("getStateSnapshot", "revert");
+                } else
+                    stub.stubFailChainReads(
+                        "getStateSnapshot",
+                        args.fault.kind === "failsThenAnswers"
+                            ? args.fault.failures
+                            : Number.MAX_SAFE_INTEGER,
+                        { pinnedOnly: true }
+                    );
+                // record-only: each warning still reaches the logger
+                const logger = Reflect.get(handler, "logger");
+                const warn = logger.warn.bind(logger);
+                const waits: number[] = [];
+                logger.warn = (...warnArgs: Parameters<typeof warn>) => {
+                    const meta: unknown = warnArgs[1];
+                    if (
+                        typeof meta === "object" &&
+                        meta !== null &&
+                        "delayMs" in meta &&
+                        typeof meta.delayMs === "number"
+                    )
+                        waits.push(meta.delayMs);
+                    return warn(...warnArgs);
+                };
+                try {
+                    let isSettled = false;
+                    const handling = handler
+                        .onStateSnapshotUpdated(sm.channelId, held, {
+                            blockNumber: args.blockNumber,
+                            logIndex: args.logIndex
+                        })
+                        .then(
+                            () => ({ ended: "returned" as const }),
+                            () => ({ ended: "threw" as const })
+                        )
+                        .finally(() => {
+                            isSettled = true;
+                        });
+                    if (args.fault.kind === "disposedWhileWaiting") {
+                        while (waits.length === 0 && !isSettled)
+                            await new Promise((resolve) =>
+                                setTimeout(resolve, 20)
+                            );
+                        handler.dispose();
+                    }
+                    const ended = await handling;
+                    return {
+                        ...ended,
+                        waits,
+                        failedReads:
+                            args.fault.kind === "reverts"
+                                ? chainReads.observation("getStateSnapshot")
+                                      .chain.failures.length
+                                : stub.getChainReadObservation().failed
+                    };
+                } finally {
+                    logger.warn = warn;
+                    chainReads.restore("getStateSnapshot");
+                    stub.restoreChainReadFailures();
+                }
+            },
+            {
+                blockNumber: staged.latestBlock,
+                logIndex: staged.latestLogIndex,
+                fault
+            }
+        );
+        return {
+            ...handled,
+            published: await control.stub
+                .getLastPublishedSnapshotHash()
+                .request(),
+            heldHash: await h.query.getOnChainSnapshotHash()
+        };
+    } finally {
+        await control.stub.restorePublishedSnapshots().request();
+    }
+};

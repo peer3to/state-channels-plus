@@ -4124,7 +4124,8 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
             | "getBlockCallDataCommitment"
             | "getDisputeWindowCreationTimestamp"
             | "getPendingParticipants"
-            | "getReducedResult",
+            | "getReducedResult"
+            | "getStateSnapshot",
         times: number,
         options: { pinnedOnly?: boolean } = {}
     ): boolean {

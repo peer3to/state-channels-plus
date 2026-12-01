@@ -2938,7 +2938,8 @@ export class StubService extends ANetworkRpcService<
             | "getBlockCallDataCommitment"
             | "getDisputeWindowCreationTimestamp"
             | "getPendingParticipants"
-            | "getReducedResult",
+            | "getReducedResult"
+            | "getStateSnapshot",
         times: number,
         options: { pinnedOnly?: boolean } = {}
     ): void {

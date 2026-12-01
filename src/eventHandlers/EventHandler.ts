@@ -2,6 +2,7 @@ import ADiamondStateMachine from "@/ADiamondStateMachine";
 import { Block, StateSnapshot } from "@/models";
 import P2pEventHooks from "@/P2pEventHooks";
 import type StateManager from "@/stateManager";
+import { TIMEOUT_RECHECK_DELAY_MS } from "@/stateManager/chainFallback/ParticipantTimeoutService";
 import type { ReductionGenesis } from "@/stateManager/reduction";
 import Storage from "@/storage";
 import { Status } from "@/types";
@@ -14,7 +15,20 @@ import {
     ForkId,
     Bytes
 } from "@/types/types";
-import { Codec, DetachedPromises, hash, Logger, Type } from "@/utils";
+import {
+    abortableSleep,
+    Codec,
+    DetachedPromises,
+    getDoublingDelayMs,
+    hash,
+    Logger,
+    Type
+} from "@/utils";
+import {
+    CHAIN_READ_RECHECK_MAX_DELAY_MS,
+    ChainReadFailedError,
+    readChain
+} from "@/utils/chainRead";
 import { errorMessage } from "@/utils/errorMessage";
 import { tryHandleEvmError } from "@/utils/evmErrorHandler";
 import { LoggerUtils } from "@/utils/LoggerUtils";
@@ -761,18 +775,42 @@ export class EventHandler {
      * `read` pinned to the chain's head, once the head reaches `blockNumber`,
      * or undefined when the handler is disposed first. Logs arrive from every
      * RPC node but a read goes to one, so a node behind the event is waited
-     * for, never trusted.
+     * for, never trusted. A read that gets no answer (a `ChainReadFailedError`:
+     * the head read, the head wait or `read` itself) is no verdict: the wait
+     * and the read run again after a doubling delay, until the node answers
+     * or the handler is disposed. The event stays unfinished meanwhile, so
+     * the block's watermark holds. A revert is an answer and throws.
      */
     private async readAtHeadReaching<T>(
         blockNumber: BlockNumber,
         read: (blockTag: BlockNumber) => Promise<T>
     ): Promise<T | undefined> {
         const eventSyncService = this.stateManager.eventSyncService;
-        for (;;) {
-            const reached = await this.readAtBlockHeadWait(blockNumber);
-            if (!reached) return undefined;
-            const result = await eventSyncService.readAtHead(read, blockNumber);
-            if (result.blockNumber >= blockNumber) return result.value;
+        for (let failedReads = 0; ; failedReads++) {
+            try {
+                for (;;) {
+                    const reached = await this.readAtBlockHeadWait(blockNumber);
+                    if (!reached) return undefined;
+                    const result = await eventSyncService.readAtHead(
+                        (blockTag) => readChain(() => read(blockTag)),
+                        blockNumber
+                    );
+                    if (result.blockNumber >= blockNumber) return result.value;
+                }
+            } catch (error) {
+                if (!(error instanceof ChainReadFailedError)) throw error;
+                const delayMs = getDoublingDelayMs(
+                    TIMEOUT_RECHECK_DELAY_MS,
+                    CHAIN_READ_RECHECK_MAX_DELAY_MS,
+                    failedReads
+                );
+                this.logger.warn(
+                    "A chain read of the event got no answer; reading again",
+                    { blockNumber, delayMs, error: errorMessage(error) }
+                );
+                await abortableSleep(delayMs, this.disposal.signal);
+                if (this.disposal.signal.aborted) return undefined;
+            }
         }
     }
 
