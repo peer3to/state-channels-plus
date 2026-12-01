@@ -5,7 +5,7 @@ Exercises: [StateChannelCommon.sol](../../../../../implementation/source/contrac
 
 ## Overview
 
-The Foundry harness opens real manager channels and submits threshold-signed zero-participant final snapshots through the real snapshot entry point. The cases cover first, middle, and last swap-and-pop removal, moved-index repair, repeated close, and clean ID reuse. One case lands a deposit above the open's inbound block, closes the channel and records the logs: the close deletes both inbound blocks and emits exactly one `ChannelStorageCleared`, naming the snapshot head.
+The Foundry harness opens real manager channels and submits threshold-signed zero-participant final snapshots through the real snapshot entry point. The cases cover first, middle, and last removal by moving the last entry into the freed position, moved-index repair, repeated close, and clean ID reuse. Storage reads at the list's slots (positions under slot 18, the count at slot 19) show a close leaving the freed tail slot holding its old ID while pages stop at the count, and a state diff shows the next open overwriting that written slot with its own ID. Closing the only channel empties the list and the next open takes position 0. A channel's position shares a slot with its inbound height: deposits before and after a move keep both values, and the moved position is the one a later close reads.
 
 ## Tests
 
@@ -14,5 +14,8 @@ The Foundry harness opens real manager channels and submits threshold-signed zer
 - `test_updateStateSnapshotSameFork_finalCloseRemovesLast`: UNIT-TEST-OPEN-CHANNEL-REGISTRY-1-KFDPM7.P5, REQ-LIF-8-2HDG3A.T1.P6
 - `test_updateStateSnapshotSameFork_repeatedFinalCloseDoesNotChangeRegistry`: UNIT-TEST-OPEN-CHANNEL-REGISTRY-1-KFDPM7.P6, REQ-LIF-8-2HDG3A.T1.P7, UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P17, REQ-ENFSNAP-4-ESP98F.T1.P3
 - `test_open_afterFinalCloseAppendsChannelExactlyOnce`: UNIT-TEST-OPEN-CHANNEL-REGISTRY-1-KFDPM7.P7, REQ-LIF-8-2HDG3A.T1.P8, UNIT-TEST-MANAGER-PROXY-1-NTYR71.P30
-- `test_updateStateSnapshotSameFork_finalClosePrunesTheInboundHeadWithOneStorageClear`: UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P53
+- `test_finalClose_keepsTheFreedTailSlotWritten_pagesStopAtTheCount`: UNIT-TEST-OPEN-CHANNEL-REGISTRY-1-KFDPM7.P10, REQ-LIF-8-2HDG3A.T1.P11
+- `test_open_afterCloseOverwritesTheFreedSlot_createsNoListSlot`: UNIT-TEST-OPEN-CHANNEL-REGISTRY-1-KFDPM7.P11, REQ-LIF-8-2HDG3A.T1.P12
+- `test_onlyChannelClose_emptiesTheList_reopenTakesPositionZero`: UNIT-TEST-OPEN-CHANNEL-REGISTRY-1-KFDPM7.P12, REQ-LIF-8-2HDG3A.T1.P14
+- `test_packedPosition_survivesInboundHeightWrites_andLeavesTheHeightIntact`: UNIT-TEST-OPEN-CHANNEL-REGISTRY-1-KFDPM7.P13, REQ-LIF-8-2HDG3A.T1.P13
 - `test_lifecycleEvents_reconstructPagedOpenChannelRegistry`: UNIT-TEST-OPEN-CHANNEL-REGISTRY-1-KFDPM7.P8, REQ-LIF-8-2HDG3A.T1.P9, REQ-LOBBY-1-PZTPKD.T1.P4

@@ -47,7 +47,7 @@ contract DisputeManagerFacet is StateChannelCommon {
             _canParticipateInDisputesNow(dispute.input.channelId, msg.sender),
             ErrorCantParticipateInDispute(dispute.input.channelId, msg.sender)
         );
-        ChannelBalance storage inboundHead = channelBalances[dispute.input.channelId];
+        StoredChannelBalance storage inboundHead = channelBalances[dispute.input.channelId];
         require(
             dispute.input.latestInboundMessageBlockHash == inboundHead.latestInboundMessageBlockHash
                 && dispute.input.lastInboundMessageBlockHeight == inboundHead.latestInboundMessageBlockHeight,
@@ -130,6 +130,9 @@ contract DisputeManagerFacet is StateChannelCommon {
         }
         disputeWindow.evidence.disputeCommitments.push(commitment);
         disputeWindow.evidence.hasPosted.push(dispute.input.disputer); //disputer has posted the dispute
+        (, uint256 evidenceEnd) = _isEvidencePeriodExpired(disputeWindow, _getEvidenceTime());
+        (, uint256 killEnd) = _isKillPeriodExpired(disputeWindow, _getEvidenceTime());
+        emit DisputeWindowUpdated(dispute.input.channelId, forkId, evidenceEnd, killEnd);
 
         if (!dispute.postedAuditingData) {
             emit DisputeCommitted(

@@ -795,3 +795,32 @@ Per-step checking does not prove constant total gas. Other existing findings rem
 unless separately revalidated. Documentation and mappings remain pending engineer review; this
 assessment grants no human approval and does not claim the repository's baseline coverage queues
 are empty.
+
+## Clean close, cheaper open-channel list and throttle lifetime — 2026-11-28
+
+The manager keeps its enumerable open-channel list ([`REQ-LIF-8-2HDG3A` (Enumerable open-channel lifecycle)](../specification/settlement/lifecycle.md#req-lif-8-2hdg3a)),
+with two storage changes. A close moves the last entry into the freed position and lowers a separate count but
+leaves the old value above the count, so the next open overwrites a written slot; pages read only below the count, so
+a stale ID above it is never returned. Each channel's position sits beside its inbound height in the balance
+tracker's slot, which the open writes anyway; the height is a `uint128` there, and `getChannelBalance` still returns
+the full `ChannelBalance` without the position. The final close now also deletes the balance tracker, and every clear of a channel's dispute data deletes the
+throttle of each sender in the cleared windows ([`REQ-LIF-13-0MH9JW` (A clean close leaves no channel state)](../specification/settlement/lifecycle.md#req-lif-13-0mh9jw),
+[`REQ-DIS-2-PKVZ7E` (Upload is limited to eligible disputers)](../specification/disputes/disputes.md#req-dis-2-pkvz7e)).
+A reopened ID therefore reads no stale head, total or throttle. Residual risk: one fallback calldata commitment
+per post stays after the close, and a close through an adopted fork that left inbound blocks above its head keeps
+those unreachable blocks. A cleared throttle lets a sender upload once more per clear. Any participant can post each
+newer signed milestone as its own same-fork clear, so the bound is one extra upload per newer milestone, not one per
+`evidenceTime`; an upload on the current fork blocks further same-fork clears, and windows on other forks are wiped by
+the next clear. Until [`FIND-JOIN-UNOPENED-1-BN4QYM`](open-findings.md#find-join-unopened-1-bn4qym) is fixed, a join
+on a closed channel ID writes channel state back. The proxy's own code now reads four configuration values from
+immutables set in its constructor. Three of them, the state machine, the utility facet and the participant maximum,
+also stay in storage for the facets; the consumer facet is held only as an immutable. Only the constructor writes
+those three storage words, so the two copies differ only if a consumer facet writes manager configuration storage, which adapter
+confinement already forbids. The peer3 parachain's free lane takes dispute deadlines from `DisputeWindowUpdated`
+([`REQ-ENFDIS-3-04V0Y9` (Dispute-window deadline event)](../specification/enforcement/dispute-window.md#req-enfdis-3-04v0y9)) instead of manager
+storage. Every upload emits it after its window writes, and every clear of the channel's dispute data emits `(0, 0)`
+once per deleted window; nothing else changes a window's ends. The emitter is the manager address, so trusting the
+event rests on the deployer-trust assumption, as for `ChannelOpened` and `StateSnapshotUpdated`: a consumer facet runs
+under delegatecall and could emit the same log. The runtime reads these logs inside block execution, in order, so it
+holds a stale deadline only if an emit point is missing; the event is only as complete as those emit points. This
+assessment grants no human approval.

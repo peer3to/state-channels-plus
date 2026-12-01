@@ -15,6 +15,9 @@ contract StateSnapshotFacetOpenChannelRegistryTest is DiamondHarness {
     bytes32 internal constant CHANNEL_A = keccak256("registry-channel-a");
     bytes32 internal constant CHANNEL_B = keccak256("registry-channel-b");
     bytes32 internal constant CHANNEL_C = keccak256("registry-channel-c");
+    // the manager's storage slots of `openChannelIds` and `openChannelCount`
+    uint256 internal constant OPEN_CHANNEL_IDS_SLOT = 18;
+    uint256 internal constant OPEN_CHANNEL_COUNT_SLOT = 19;
 
     function setUp() public {
         diamond = deployDiamond();
@@ -72,24 +75,75 @@ contract StateSnapshotFacetOpenChannelRegistryTest is DiamondHarness {
         assertTrue(open);
     }
 
-    function test_updateStateSnapshotSameFork_finalClosePrunesTheInboundHeadWithOneStorageClear() public {
-        _openChannel(CHANNEL_A, _privateKeys());
-        bytes32 openInboundHash = diamond.getChannelBalance(CHANNEL_A).latestInboundMessageBlockHash;
-        bytes32 headInboundHash = keccak256(abi.encode(_deposit(CHANNEL_A, ALICE_PK, 5)));
+    function test_finalClose_keepsTheFreedTailSlotWritten_pagesStopAtTheCount() public {
+        _openThreeChannels();
 
-        vm.recordLogs();
-        _closeChannel(CHANNEL_A);
-        Vm.Log[] memory logs = vm.getRecordedLogs();
+        _closeChannel(CHANNEL_C);
 
-        uint256 clearCount;
-        for (uint256 i = 0; i < logs.length; i++) {
-            if (logs[i].topics[0] != StateChannelManagerEvents.ChannelStorageCleared.selector) continue;
-            clearCount += 1;
-            assertEq(abi.decode(logs[i].data, (bytes32)), headInboundHash, "the close names the snapshot head");
+        assertEq(uint256(vm.load(address(diamond), bytes32(OPEN_CHANNEL_COUNT_SLOT))), 2, "count slot");
+        assertEq(vm.load(address(diamond), _positionSlot(2)), CHANNEL_C, "tail slot keeps the closed id");
+        assertEq(diamond.getOpenChannelIds(2, 1).length, 0, "page at the count");
+        assertEq(diamond.getOpenChannelIds(1, 10).length, 1, "page past the count");
+        _assertRegistry(_twoIds(CHANNEL_A, CHANNEL_B));
+    }
+
+    function test_open_afterCloseOverwritesTheFreedSlot_createsNoListSlot() public {
+        _openThreeChannels();
+        _closeChannel(CHANNEL_B);
+        bytes32 channelD = keccak256("registry-channel-d");
+
+        vm.startStateDiffRecording();
+        _openChannel(channelD, _privateKeys());
+        Vm.AccountAccess[] memory accesses = vm.stopAndReturnStateDiff();
+
+        bool listWrite;
+        for (uint256 i = 0; i < accesses.length; i++) {
+            for (uint256 j = 0; j < accesses[i].storageAccesses.length; j++) {
+                Vm.StorageAccess memory access = accesses[i].storageAccesses[j];
+                if (access.account != address(diamond) || !access.isWrite) continue;
+                if (access.slot == _positionSlot(2)) {
+                    assertEq(access.previousValue, CHANNEL_C, "the freed tail slot still holds the moved entry");
+                    assertEq(access.newValue, channelD, "the open overwrites it");
+                    listWrite = true;
+                }
+                if (access.slot == bytes32(OPEN_CHANNEL_COUNT_SLOT)) {
+                    assertEq(uint256(access.previousValue), 2, "count before");
+                }
+            }
         }
-        assertEq(clearCount, 1, "one storage clear");
-        assertFalse(diamond.hasInboundMessageBlock(CHANNEL_A, headInboundHash), "head pruned");
-        assertFalse(diamond.hasInboundMessageBlock(CHANNEL_A, openInboundHash), "below the head pruned");
+        assertTrue(listWrite, "the open wrote the freed slot");
+        _assertRegistry(_threeIds(CHANNEL_A, CHANNEL_C, channelD));
+    }
+
+    function test_onlyChannelClose_emptiesTheList_reopenTakesPositionZero() public {
+        _openChannel(CHANNEL_A, _privateKeys());
+
+        _closeChannel(CHANNEL_A);
+        _assertRegistry(new bytes32[](0));
+
+        _openChannel(CHANNEL_B, _privateKeys());
+        _assertRegistry(_oneId(CHANNEL_B));
+        assertEq(vm.load(address(diamond), _positionSlot(0)), CHANNEL_B, "position 0 rewritten");
+    }
+
+    function test_packedPosition_survivesInboundHeightWrites_andLeavesTheHeightIntact() public {
+        _openThreeChannels();
+        // channel C sits at position 2; a deposit moves its inbound height, which shares the slot
+        _deposit(CHANNEL_C, ALICE_PK, 5);
+        assertEq(diamond.getChannelBalance(CHANNEL_C).latestInboundMessageBlockHeight, 2, "height after deposit");
+
+        // closing A moves C to position 0 through the packed half
+        _closeChannel(CHANNEL_A);
+        _assertRegistry(_twoIds(CHANNEL_C, CHANNEL_B));
+        assertEq(diamond.getChannelBalance(CHANNEL_C).latestInboundMessageBlockHeight, 2, "height kept by the move");
+
+        _deposit(CHANNEL_C, BOB_PK, 7);
+        assertEq(diamond.getChannelBalance(CHANNEL_C).latestInboundMessageBlockHeight, 3, "height after the move");
+        // the position written by the move is the one the close reads
+        _closeChannel(CHANNEL_C);
+        _assertRegistry(_oneId(CHANNEL_B));
+        _closeChannel(CHANNEL_B);
+        _assertRegistry(new bytes32[](0));
     }
 
     function test_lifecycleEvents_reconstructPagedOpenChannelRegistry() public {
@@ -167,6 +221,10 @@ contract StateSnapshotFacetOpenChannelRegistryTest is DiamondHarness {
         }
     }
 
+    function _positionSlot(uint256 position) internal pure returns (bytes32) {
+        return keccak256(abi.encode(position, OPEN_CHANNEL_IDS_SLOT));
+    }
+
     function _privateKeys() internal pure returns (uint256[] memory pks) {
         pks = new uint256[](2);
         pks[0] = ALICE_PK;
@@ -182,5 +240,12 @@ contract StateSnapshotFacetOpenChannelRegistryTest is DiamondHarness {
         ids = new bytes32[](2);
         ids[0] = a;
         ids[1] = b;
+    }
+
+    function _threeIds(bytes32 a, bytes32 b, bytes32 c) internal pure returns (bytes32[] memory ids) {
+        ids = new bytes32[](3);
+        ids[0] = a;
+        ids[1] = b;
+        ids[2] = c;
     }
 }

@@ -85,6 +85,11 @@ failure as an event.
 
 - The execution platform provides deterministic call/delegation semantics and collision-resistant selectors.
 - Storage layout, selector ownership, and module versions are deployment commitments.
+- The peer3 parachain's free lane reads no manager storage. It learns a channel's members from `ChannelOpened` and
+  `StateSnapshotUpdated`, which fire on every write of the snapshot's participants, so it sees the same members the
+  snapshot holds (pending joiners and on-chain slashes are not in the snapshot either). It learns a dispute window's
+  evidence and kill ends from `DisputeWindowUpdated` ([`REQ-ENFDIS-3-04V0Y9` (Dispute-window deadline event)](dispute-window.md#req-enfdis-3-04v0y9)). Those events' fields are a
+  chain-facing interface.
 - Deployment size and gas limits may constrain decomposition but do not weaken protocol validation.
 - A channel opened under one state-machine or storage encoding cannot be reinterpreted by a later module set.
 - The module set is fixed at deployment; there is no in-place module replacement or addition.

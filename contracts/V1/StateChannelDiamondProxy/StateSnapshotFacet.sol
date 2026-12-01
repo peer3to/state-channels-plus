@@ -120,8 +120,10 @@ contract StateSnapshotFacet is StateChannelCommon {
             _removeOpenChannel(channelId);
             // Clear storage when channel is closed (0 participants)
             _clearStorage(channelId, newSnapshot.snapshotData.latestInboundMessageBlockHash, true);
-            // Clear the state snapshot
+            // Clear the state snapshot and the balance tracker -> a same-fork close keeps only fallback commitments;
+            // a fork-adoption close also keeps the unconsumed inbound blocks above the snapshot's inbound head
             delete stateSnapshots[channelId];
+            delete channelBalances[channelId];
             // TODO! send all remaining funds to the treasury
         } else if (
             disputeData[channelId].disputeWindowMap[newSnapshot.forkId].evidence.creationTimestamp == 0
@@ -160,7 +162,7 @@ contract StateSnapshotFacet is StateChannelCommon {
         MessageBlock[] memory outboundMessageBlocks,
         SnapshotData memory newSnapshotData
     ) internal {
-        ChannelBalance storage cb = channelBalances[channelId];
+        StoredChannelBalance storage cb = channelBalances[channelId];
         Balance memory totalDeposits = _resolveTotalDeposits(channelId, newSnapshotData.latestInboundMessageBlockHash);
         Balance memory totalWithdrawals = cb.totalWithdrawals;
         for (uint256 i = 0; i < outboundMessageBlocks.length; i++) {

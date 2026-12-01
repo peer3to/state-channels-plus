@@ -89,14 +89,15 @@ contract LocalDiamond is StateChannelManagerProxy {
         // transaction. Keep the finalized genesis deposit total instead of
         // resetting the local mirror back to zero.
         Balance memory zeroBalance = stateMachineImplementation.getZeroBalance();
-        ChannelBalance storage channelBalance = channelBalances[channelId];
+        StoredChannelBalance storage channelBalance = channelBalances[channelId];
 
         channelBalance.totalDeposits = stateSnapshot.snapshotData.totalDeposits;
         channelBalance.totalWithdrawals = zeroBalance;
 
         bytes32 inboundMessageBlockHash = stateSnapshot.snapshotData.latestInboundMessageBlockHash;
         channelBalance.latestInboundMessageBlockHash = inboundMessageBlockHash;
-        channelBalance.latestInboundMessageBlockHeight = stateSnapshot.snapshotData.latestInboundMessageBlockHeight;
+        channelBalance.latestInboundMessageBlockHeight =
+            uint128(stateSnapshot.snapshotData.latestInboundMessageBlockHeight);
         channelBalance.latestOutboundMessageBlockHeight = stateSnapshot.snapshotData.latestOutboundMessageBlockHeight;
     }
 
@@ -121,10 +122,10 @@ contract LocalDiamond is StateChannelManagerProxy {
         bytes32 blockHash = keccak256(abi.encode(messageBlock));
         if (_hasInboundMessageBlock(channelId, blockHash)) return;
         _persistInboundMessageBlock(channelId, blockHash, messageBlock);
-        ChannelBalance storage channelBalance = channelBalances[channelId];
+        StoredChannelBalance storage channelBalance = channelBalances[channelId];
         if (messageBlock.blockHeight <= channelBalance.latestInboundMessageBlockHeight) return;
         channelBalance.latestInboundMessageBlockHash = blockHash;
-        channelBalance.latestInboundMessageBlockHeight = messageBlock.blockHeight;
+        channelBalance.latestInboundMessageBlockHeight = uint128(messageBlock.blockHeight);
         // the total belongs to the head block
         channelBalance.totalDeposits = messageBlock.totalBalance;
     }
