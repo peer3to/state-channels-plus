@@ -2999,14 +2999,14 @@ export class StubService extends ANetworkRpcService<
         this.restoreMembershipWarnings = undefined;
     }
 
-    // records the delay of each pending-set read recheck the join service
+    // records the delay of each read recheck the join service
     // arms, until restore; each is still scheduled
     public stubRecordPendingReadRechecks(): void {
         const timeouts = this.sm.timeoutManager;
         const scheduleTask = timeouts.scheduleTask;
         this.pendingReadRechecks = [];
         timeouts.scheduleTask = (task, delayMs, name) => {
-            if (name === "pending set read recheck")
+            if (name === "join read recheck")
                 this.pendingReadRechecks.push(delayMs);
             return Reflect.apply(scheduleTask, timeouts, [task, delayMs, name]);
         };
