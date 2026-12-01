@@ -679,7 +679,7 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
             const finalForkIdMatchesGenesisForkId =
                 currentForkId === syncPayload.latestForkGenesisSnapshot.forkId;
             const isGenesisValid =
-                await diamondStateMachine.localDiamondContract.isGenesisSnapshotWithoutTimeCheck(
+                await diamondStateMachine.localUtilityFacet.isGenesisSnapshotWithoutTimeCheck(
                     syncPayload.latestForkGenesisSnapshot
                 );
             const stateHashMatch =
@@ -739,7 +739,7 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
             // the skipped prefix's blocks are already below the on-chain outbound tip
             const outboundMessageBlocksUpToLatestGenesis =
                 adoptedWindowCount > 0
-                    ? await diamondStateMachine.localDiamondContract.pruneOutboundMessageBlocks(
+                    ? await diamondStateMachine.localUtilityFacet.pruneOutboundMessageBlocks(
                           syncPayload.outboundMessageBlocksUpToLatestGenesis,
                           onChainSnapshot.latestOutboundMessageBlockHash
                       )
@@ -753,7 +753,7 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
                         genesisSnapshot
                     );
                 areValidExitBlocks =
-                    await diamondStateMachine.localDiamondContract.verifyOutboundMessageBlocks(
+                    await diamondStateMachine.localDisputeExecutor.verifyOutboundMessageBlocks.staticCall(
                         outboundMessageBlocksUpToLatestGenesis,
                         lowerOutboundSnapshot.toStruct().snapshotData,
                         upperOutboundSnapshot.toStruct().snapshotData
@@ -869,7 +869,7 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
                 isValid: areValidLatestForkExitBlocks,
                 aboveAnchor: outboundMessageBlocksOfTheLatestFork
             } =
-                await diamondStateMachine.localDiamondContract.verifyOutboundRunAboveAnchor(
+                await diamondStateMachine.localDisputeExecutor.verifyOutboundRunAboveAnchor.staticCall(
                     syncPayload.outboundMessageBlocksOfTheLatestFork,
                     outboundStart.snapshotData,
                     base.snapshot.snapshotData

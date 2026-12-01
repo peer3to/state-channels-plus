@@ -559,7 +559,6 @@ export class P2pRuntimeHostRoot<
                 diamondStateMachineAddress,
                 stateMachineContract.interface,
                 signer,
-                timeConfig,
                 disputeExecutionGasLimit
             );
         steps.mark("stateMachine");

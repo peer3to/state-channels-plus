@@ -571,7 +571,7 @@ export default class DisputeValidationService {
         const anchor = await readAnchor();
         const run = data.outboundMessageBlocks;
         const { isValid, aboveAnchor } =
-            await this.diamondStateMachine.localDiamondContract.verifyOutboundRunAboveAnchor(
+            await this.diamondStateMachine.localDisputeExecutor.verifyOutboundRunAboveAnchor.staticCall(
                 run,
                 anchor.snapshotData,
                 data.latestStateSnapshot.snapshotData
@@ -662,7 +662,7 @@ export default class DisputeValidationService {
             // the check reads only the block and the one before it
             const pair = run.slice(Math.max(0, blockIndex - 1), blockIndex + 1);
             const isInvalid =
-                await this.diamondStateMachine.localDiamondContract.isInvalidBlockStructureInStateProof.staticCall(
+                await this.diamondStateMachine.localDisputeExecutor.isInvalidBlockStructureInStateProof.staticCall(
                     { milestones: [{ blockConfirmations: pair }] },
                     pair.length - 1
                 );
@@ -711,7 +711,7 @@ export default class DisputeValidationService {
         // lastInboundMessageBlockHeight below the pinned snapshot's
         // -> objective fraud
         const isInboundAnchorBehind =
-            await this.diamondStateMachine.localDiamondContract.isDisputeInboundAnchorBehindLatestState.staticCall(
+            await this.diamondStateMachine.localUtilityFacet.isDisputeInboundAnchorBehindLatestState.staticCall(
                 dispute,
                 latestStateSnapshot.toStruct()
             );
@@ -830,7 +830,7 @@ export default class DisputeValidationService {
 
         // [check] dispute input states a reason (same rule as DisputeUtils / InvalidDisputeReason)
         const hasReason =
-            await this.diamondStateMachine.localDiamondContract.hasDisputeReason(
+            await this.diamondStateMachine.localUtilityFacet.hasDisputeReason(
                 dispute.input,
                 latestStateSnapshot.toStruct()
             );
@@ -861,7 +861,7 @@ export default class DisputeValidationService {
                 "Dispute audit: the inbound run is unavailable after event recovery"
             );
         const isCorrectDisputeOutput =
-            await this.diamondStateMachine.localDiamondContract.isDisputeOutputCorrect.staticCall(
+            await this.diamondStateMachine.localDisputeExecutor.isDisputeOutputCorrect.staticCall(
                 dispute,
                 latestStateSnapshot.toStruct(),
                 latestStateMachineState,

@@ -11,20 +11,17 @@ import {
 import LocalContractExecutorSigner from "./signer/LocalContractExecutorSigner";
 import ADiamondStateMachine from "@/ADiamondStateMachine";
 import type { P2pRuntimeHostRoot } from "@/rpc/internal/roots/P2pRuntimeHostRoot";
-import { TimeConfig } from "@/types";
 import { BalanceEthersType, MessageEthersType } from "@/types/ethers";
 import { Address, Bytes } from "@/types/types";
-import {
-    Codec,
-    convertEthersValue,
-    createEthersResultProxy,
-    connectLocalDiamond,
-    type LocalDiamondContract
-} from "@/utils";
+import { Codec, convertEthersValue, createEthersResultProxy } from "@/utils";
 import { errorMessage } from "@/utils/errorMessage";
 import { isInvalidStateTransitionError } from "@/utils/evmErrorHandler";
 import {
+    LocalDisputeExecutor,
+    LocalDisputeExecutor__factory,
     StateChannelManagerInterface,
+    UtilityFacet,
+    UtilityFacet__factory,
     AStateMachine as AStateMachineContract
 } from "@typechain-types";
 import {
@@ -34,7 +31,7 @@ import {
 import { TransactionStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 import { ethers, Signer } from "ethers";
 import {
-    deployLocalDiamondWithStateMachineAddress,
+    deployLocalDisputeExecutorWithStateMachineAddress,
     DeploymentResult,
     LocalStateMachineDeployer
 } from "scripts/V1/deploy";
@@ -53,9 +50,10 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
         contractExecutor: AContractExecutor,
         stateMachineAddress: Address,
         contractInterface: ethers.Interface,
-        localDiamondContract: LocalDiamondContract
+        localDisputeExecutor: LocalDisputeExecutor,
+        localUtilityFacet: UtilityFacet
     ) {
-        super(localDiamondContract);
+        super(localDisputeExecutor, localUtilityFacet);
         this.contractExecutor = contractExecutor;
         this.stateMachineAddress = stateMachineAddress;
         this.contractInterface = contractInterface;
@@ -411,7 +409,6 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
         diamondStateMachineAddress: Address,
         contractInterface: ethers.Interface,
         signer: Signer,
-        timeConfig: TimeConfig,
         disputeExecutionGasLimit: number
     ): Promise<{
         evmDiamondStateMachine: EvmDiamondStateMachine;
@@ -425,27 +422,33 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
         // The diamond gets its own dedicated state machine instance so its
         // dispute execution never mutates the replicated working state held at
         // `localStateMachineAddress`.
-        const diamondResult = await deployLocalDiamondWithStateMachineAddress(
-            diamondStateMachineAddress,
-            localSigner,
-            timeConfig,
-            disputeExecutionGasLimit
-        );
+        const diamondResult =
+            await deployLocalDisputeExecutorWithStateMachineAddress(
+                diamondStateMachineAddress,
+                localSigner,
+                disputeExecutionGasLimit
+            );
 
-        const localDiamondContract = connectLocalDiamond(
-            diamondResult.address.toString(),
-            localSigner
+        const localDisputeExecutor = createEthersResultProxy(
+            LocalDisputeExecutor__factory.connect(
+                diamondResult.address.toString(),
+                localSigner
+            )
         );
-
-        const proxiedLocalDiamond =
-            createEthersResultProxy(localDiamondContract);
+        const localUtilityFacet = createEthersResultProxy(
+            UtilityFacet__factory.connect(
+                diamondResult.utilityFacetAddress.toString(),
+                localSigner
+            )
+        );
 
         return {
             evmDiamondStateMachine: new EvmDiamondStateMachine(
                 contractExecutor,
                 localStateMachineAddress,
                 contractInterface,
-                proxiedLocalDiamond
+                localDisputeExecutor,
+                localUtilityFacet
             ),
             deploymentResult: diamondResult
         };

@@ -67,7 +67,7 @@ export default class ReductionComputationService {
             reducedEncodedStateMachineState,
             reducedOutboundMessageBlock
         ] =
-            await this.stateManager.diamondStateMachine.localDiamondContract.reduceOutputToSnapshotData.staticCall(
+            await this.stateManager.diamondStateMachine.localDisputeExecutor.reduceOutputToSnapshotData.staticCall(
                 forkId,
                 reducedOutput,
                 reduceData.latestStateSnapshot,

@@ -1,10 +1,11 @@
 import { Codec, Type } from "./Codec";
+import { mergeAbis } from "./contractAbi";
 import { isEthersResult } from "./EthersResultProxy";
 import type { CustomEvmError } from "./evmErrorHandler";
 import { hash } from "./hash";
-import { localDiamondAbi } from "./localDiamond";
 import type { Logger, LogLevel } from "./logging/Logger";
 import { difference } from "./set";
+import { stateChannelManagerAbi } from "./stateChannelManager";
 import type { DoubleSignatureReport } from "@/cache";
 import Clock, { type BlockchainTime } from "@/Clock";
 import type { GasUsageRow } from "@/evm/gasUsage/GasUsageTable";
@@ -32,6 +33,10 @@ import {
     Timestamp
 } from "@/types/types";
 import {
+    LocalDisputeExecutor__factory,
+    UtilityFacet__factory
+} from "@typechain-types";
+import {
     MessageStruct,
     MessageBlockStruct,
     SnapshotDataStruct
@@ -49,7 +54,7 @@ import {
     DisputeFraudProofStruct,
     FraudProofStruct
 } from "@typechain-types/contracts/V1/types/ProofTypes";
-import { ethers, type BigNumberish } from "ethers";
+import { ethers, type BigNumberish, type InterfaceAbi } from "ethers";
 
 export type InitHandshakeMessage =
     | "request"
@@ -291,7 +296,11 @@ export class LoggerUtils {
      */
     private static getFunctionName(functionSelector: FunctionSelector): string {
         this.functionNames ??= new Map(
-            localDiamondAbi
+            mergeAbis(
+                LocalDisputeExecutor__factory.abi as InterfaceAbi,
+                UtilityFacet__factory.abi as InterfaceAbi,
+                stateChannelManagerAbi
+            )
                 .filter((fragment) =>
                     ethers.FunctionFragment.isFunction(fragment)
                 )

@@ -548,14 +548,14 @@ export class EventHandler {
                 }
 
                 const outputSnapshotData =
-                    await this.diamondStateMachine.localDiamondContract.computeDisputeOutputSnapshotData.staticCall(
+                    await this.diamondStateMachine.localDisputeExecutor.computeDisputeOutputSnapshotData.staticCall(
                         dispute.input,
                         latestSnapshot.toStruct(),
                         latestStateMachineState,
                         inboundMessageBlocks
                     );
                 const disputeOutputState =
-                    await this.diamondStateMachine.localDiamondContract.computeDisputeOutputState.staticCall(
+                    await this.diamondStateMachine.localDisputeExecutor.computeDisputeOutputState.staticCall(
                         dispute.input,
                         latestSnapshot.toStruct(),
                         latestStateMachineState,

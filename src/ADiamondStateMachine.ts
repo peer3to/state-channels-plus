@@ -1,6 +1,6 @@
 import { Address, Bytes, ForkId } from "./types/types";
 
-import type { LocalDiamondContract } from "./utils/localDiamond";
+import type { LocalDisputeExecutor, UtilityFacet } from "@typechain-types";
 import {
     BalanceStruct,
     MessageStruct,
@@ -13,10 +13,15 @@ type TransitionResponse = {
 };
 
 abstract class ADiamondStateMachine {
-    localDiamondContract: LocalDiamondContract;
+    localDisputeExecutor: LocalDisputeExecutor;
+    localUtilityFacet: UtilityFacet;
 
-    constructor(localDiamondContract: LocalDiamondContract) {
-        this.localDiamondContract = localDiamondContract;
+    constructor(
+        localDisputeExecutor: LocalDisputeExecutor,
+        localUtilityFacet: UtilityFacet
+    ) {
+        this.localDisputeExecutor = localDisputeExecutor;
+        this.localUtilityFacet = localUtilityFacet;
     }
 
     public abstract stateTransition(tx: any): Promise<TransitionResponse>;
@@ -73,7 +78,7 @@ abstract class ADiamondStateMachine {
     ): Promise<boolean> {
         return (
             String(chainSnapshot.forkId) === forkId &&
-            !(await this.localDiamondContract.isGenesisSnapshotWithoutTimeCheck(
+            !(await this.localUtilityFacet.isGenesisSnapshotWithoutTimeCheck(
                 chainSnapshot
             ))
         );

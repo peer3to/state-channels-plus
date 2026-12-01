@@ -382,7 +382,7 @@ export default class ValidationService {
             );
         // No declared snapshot in storage -> an empty snapshot contributes no
         // participants, so the check degrades to the previous snapshot alone.
-        return await this.diamondStateMachine.localDiamondContract.isBlockAuthorParticipant(
+        return await this.diamondStateMachine.localUtilityFacet.isBlockAuthorParticipant(
             block.blockStruct,
             previousSnapshot.toStruct(),
             (resultingSnapshot ?? StateSnapshot.empty()).toStruct()

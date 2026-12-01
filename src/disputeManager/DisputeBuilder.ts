@@ -477,14 +477,14 @@ export default class DisputeBuilder {
             lastInboundMessageBlockHeight: inboundHead.height
         };
         disputeInput.requireExistingDisputeWindow =
-            !(await this.diamondStateMachine.localDiamondContract.hasDisputeReason(
+            !(await this.diamondStateMachine.localUtilityFacet.hasDisputeReason(
                 disputeInput,
                 auditingData.latestStateSnapshot
             ));
         let outputSnapshotData: SnapshotDataStruct;
         try {
             outputSnapshotData =
-                await this.diamondStateMachine.localDiamondContract.computeDisputeOutputSnapshotData.staticCall(
+                await this.diamondStateMachine.localDisputeExecutor.computeDisputeOutputSnapshotData.staticCall(
                     disputeInput,
                     auditingData.latestStateSnapshot,
                     latestStateMachineState,
