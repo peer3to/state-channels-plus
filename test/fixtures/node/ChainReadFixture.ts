@@ -47,6 +47,11 @@ export function failureOfInternalErrorWithoutData(): Promise<unknown> {
     );
 }
 
+/** The provider was destroyed before the call. */
+export function failureOfDestroyedProvider(): Promise<unknown> {
+    return failureOfCall((_context, provider) => provider.destroy());
+}
+
 /** No node is reachable and the provider stopped reconnecting. */
 export function failureOfStoppedProvider(): Promise<unknown> {
     return failureOfCall(({ proxies }, provider) => {

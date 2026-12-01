@@ -1,5 +1,6 @@
 import { ChainReadFailedError } from "@/utils/chainRead";
 import {
+    failureOfDestroyedProvider,
     failureOfHeaderNotFound,
     failureOfInternalErrorWithoutData,
     failureOfRevertWithData,
@@ -19,6 +20,12 @@ describe("Unit: chainRead", function () {
         const failure = await failureOfStoppedProvider();
         expect(failure).to.be.instanceOf(ChainReadFailedError);
         expect((failure as ChainReadFailedError).cause).to.be.instanceOf(Error);
+    });
+
+    it("a read on a destroyed chain access passes through unchanged", async () => {
+        const failure = await failureOfDestroyedProvider();
+        expect(failure).not.to.be.instanceOf(ChainReadFailedError);
+        expect(isError(failure, "UNSUPPORTED_OPERATION")).to.equal(true);
     });
 
     it("a -32000 answer becomes a ChainReadFailedError that keeps its cause", async () => {

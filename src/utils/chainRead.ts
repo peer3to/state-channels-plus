@@ -27,11 +27,22 @@ function isChainAnswer(error: unknown): boolean {
 }
 
 /**
+ * Whether the chain access itself refused the read: it was destroyed, or the
+ * node does not serve the method. Reading again cannot help.
+ */
+function isChainAccessRefusal(error: unknown): boolean {
+    return isError(error, "UNSUPPORTED_OPERATION");
+}
+
+/**
  * What a failed read throws: a revert with data is an answer and stays as it
- * is; any other failure is no answer and becomes a `ChainReadFailedError`.
+ * is, and so does a refusal of the chain access; any other failure is no
+ * answer and becomes a `ChainReadFailedError`.
  */
 export function asChainReadError(error: unknown): unknown {
-    return error instanceof ChainReadFailedError || isChainAnswer(error)
+    return error instanceof ChainReadFailedError ||
+        isChainAnswer(error) ||
+        isChainAccessRefusal(error)
         ? error
         : new ChainReadFailedError(error);
 }

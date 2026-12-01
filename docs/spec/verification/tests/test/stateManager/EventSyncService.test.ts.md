@@ -76,7 +76,7 @@ listener is left behind.
 - `the block does not arrive within the timeout → false after the timeout, no block listener left`: UNIT-TEST-EVENT-CHAIN-HEAD-1-8TJAS6.P5
 - `aborted during the wait → false, no block listener left`: UNIT-TEST-EVENT-CHAIN-HEAD-1-8TJAS6.P3
 - `aborted before the call → false at once, with no head read`: UNIT-TEST-EVENT-CHAIN-HEAD-1-8TJAS6.P6
-- `a failed head read rejects with its error, no block listener left`: UNIT-TEST-EVENT-CHAIN-HEAD-1-8TJAS6.P4
+- `a failed head read rejects with a ChainReadFailedError that carries its error, no block listener left`: UNIT-TEST-EVENT-CHAIN-HEAD-1-8TJAS6.P8
 - `a head read that never settles → false at the timeout and at the abort, no block listener left`: UNIT-TEST-EVENT-CHAIN-HEAD-1-8TJAS6.P7
 - `drops a lagging node's log below the watermark`: UNIT-TEST-EVENT-STREAM-DEDUP-1-HHP9F4.P4, INV-CHAINOBS-1-ASVKC1.T1.P6
 - `schedules the log this peer's subscription lost`: UNIT-TEST-EVENT-CATCH-UP-1-JV263P.P1, REQ-CHAINOBS-3-N137ZP.T1.P4

@@ -96,10 +96,10 @@ Waiting for the chain head
 - [x] `UNIT-TEST-EVENT-CHAIN-HEAD-1-8TJAS6.P1` — the head is already at the block: true without a new block
 - [x] `UNIT-TEST-EVENT-CHAIN-HEAD-1-8TJAS6.P2` — the provider catches up during the wait: still waiting until the next mined block, then true
 - [x] `UNIT-TEST-EVENT-CHAIN-HEAD-1-8TJAS6.P3` — aborted during the wait: false
-- [x] `UNIT-TEST-EVENT-CHAIN-HEAD-1-8TJAS6.P4` — the head read fails: rejects with its error
 - [x] `UNIT-TEST-EVENT-CHAIN-HEAD-1-8TJAS6.P5` — the block does not arrive within the timeout: false after it
 - [x] `UNIT-TEST-EVENT-CHAIN-HEAD-1-8TJAS6.P6` — aborted before the call: false with no head read
 - [x] `UNIT-TEST-EVENT-CHAIN-HEAD-1-8TJAS6.P7` — a head read never settles: false at the timeout and at the abort
+- [x] `UNIT-TEST-EVENT-CHAIN-HEAD-1-8TJAS6.P8` — the head read fails: rejects with a `ChainReadFailedError` that carries its error
 
 ## UNIT-TEST-EVENT-READ-AT-HEAD-1-C6TDYC
 

@@ -90,6 +90,8 @@ describe("Unit: EventHandler snapshot event membership publish", function () {
         expect(r.ended).to.equal("returned");
         expect(r.failedReads).to.equal(3);
         expect(r.waits).to.deep.equal([1000, 2000, 4000]);
+        // one warning per wait: the later attempts are debug lines
+        expect(r.warnedWaits).to.deep.equal([1000]);
         expect(r.published).to.equal(r.heldHash);
     });
 

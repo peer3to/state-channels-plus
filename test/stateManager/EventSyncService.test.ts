@@ -710,7 +710,7 @@ describe("EventSyncService", function () {
             expect(r).to.deep.equal({ reached: false, headReads: 0 });
         });
 
-        it("a failed head read rejects with its error, no block listener left", async function () {
+        it("a failed head read rejects with a ChainReadFailedError that carries its error, no block listener left", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 0);
             const r = await h.execOnHost(h.getPeer(0), async (sm) => {
@@ -742,7 +742,7 @@ describe("EventSyncService", function () {
                     listenersAfter: await provider.listenerCount("block")
                 };
             });
-            expect(r.error).to.equal("head read failed");
+            expect(r.error).to.equal("chain read failed: head read failed");
             expect(r.listenersAfter).to.equal(r.listenersBefore);
         });
 

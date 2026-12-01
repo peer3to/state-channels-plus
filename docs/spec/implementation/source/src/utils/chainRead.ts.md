@@ -17,3 +17,4 @@ A read through `readChain` rethrows a revert that carries data and turns any oth
 - [x] `UNIT-TEST-CHAIN-READ-1-62SBGC.P2` — a transport failure with no node left to serve becomes a `ChainReadFailedError`
 - [x] `UNIT-TEST-CHAIN-READ-1-62SBGC.P3` — a -32000 answer becomes a `ChainReadFailedError`
 - [x] `UNIT-TEST-CHAIN-READ-1-62SBGC.P4` — a -32603 answer with no revert data becomes a `ChainReadFailedError`
+- [x] `UNIT-TEST-CHAIN-READ-1-62SBGC.P5` — a read on a destroyed chain access passes through unchanged
