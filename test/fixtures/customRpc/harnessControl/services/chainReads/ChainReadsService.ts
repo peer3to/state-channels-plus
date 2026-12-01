@@ -58,7 +58,9 @@ export const REPLICATED_READS = [
     "getDisputeWindowCreationTimestamp",
     "getBlockCallDataCommitment",
     "getOnChainThresholdSet",
+    "getParticipants",
     "getPendingParticipants",
+    "isUncommittedInboundMessageBlock",
     "getWindowCommitments"
 ] as const satisfies readonly (keyof LocalDiamondContract &
     keyof StateChannelManagerInterface)[];

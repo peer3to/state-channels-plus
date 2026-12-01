@@ -1,15 +1,25 @@
 // @spec-test-coverage-ignore: queue executor staging exercised by explicit BlockQueueManager declarations
+import { encodeLinkedNextBlock } from "./BlockEncodingFixture";
 import { QueueIntakeFixture } from "./QueueIntakeFixture";
+import { Block } from "@/models";
 import { BlockOrigin } from "@/storage/QueueStorage";
 import { BlockConfirmationEthersType } from "@/types/ethers";
+import { Codec, Type } from "@/utils";
 import type { ChainReadFault } from "@test/fixtures/customRpc/harnessControl/services/chainReads/ChainReadsService";
+import type {
+    BalanceStruct,
+    MessageBlockStruct,
+    MessageStruct
+} from "@typechain-types/contracts/V1/types/DataTypes";
+import { ethers } from "ethers";
 
 /** The reads of a block's validation that the queue executor restores the block for. */
 export type ValidationRead =
     | "head"
     | "getBlockCallDataCommitment"
     | "hasInvalidTimestamp"
-    | "recovery";
+    | "recovery"
+    | "isUncommittedInboundMessageBlock";
 
 // wide enough that the wait for the parent's post stays clear of the timeouts
 const RECOVERY_TIME_CONFIG = {
@@ -36,7 +46,9 @@ export async function runExecutorWithFailingValidationRead(
     const { observer, authored, startHeight, forkId, source } =
         read === "recovery"
             ? await stageNextBlockAfterUnrecoveredParent(f)
-            : await stageNextBlock(f);
+            : read === "isUncommittedInboundMessageBlock"
+              ? await stageNextBlockWithInventedInbound(f)
+              : await stageNextBlock(f);
     const observedRead =
         read === "recovery" ? "getBlockCallDataCommitment" : read;
     const observed =
@@ -146,4 +158,114 @@ async function stageNextBlockAfterUnrecoveredParent(f: QueueIntakeFixture) {
         observerIndex: observer.index
     });
     return { ...staged, source: staged.leader.address };
+}
+
+/**
+ * A real next block, authored off the wire, that carries an inbound message
+ * block the chain never committed: its validation must read the chain to
+ * judge it.
+ */
+async function stageNextBlockWithInventedInbound(f: QueueIntakeFixture) {
+    await f.h.lifecycle.start(3, 2);
+    const forkId = f.h.activeForkId!;
+    const nextWriter = await f.h
+        .control(f.h.getPeer(0))
+        .query.getNextToWrite()
+        .request();
+    const leader = f.h.peers.find((p) => p.address === nextWriter)!;
+    const observer = f.h.peers.find((p) => p.index !== leader.index)!;
+    const ctx = await f.h
+        .control(leader)
+        .query.getBlockBuildingContext(forkId)
+        .request();
+    const message: MessageStruct = {
+        messageType: ethers.hexlify(ethers.randomBytes(32)),
+        participant: leader.address,
+        balance: { amount: 1n, data: "0x" },
+        data: ethers.hexlify(ethers.randomBytes(32))
+    };
+    const totalBalance: BalanceStruct = {
+        amount: message.balance.amount,
+        data: "0x"
+    };
+    const inventedInbound: MessageBlockStruct = {
+        previousBlockHash: ctx.latestInboundMessageBlockHash || ethers.ZeroHash,
+        blockHeight: BigInt(ctx.latestInboundMessageBlockHeight) + 1n,
+        messages: [message],
+        totalBalance,
+        timestamp: BigInt(ctx.currentTimestamp)
+    };
+    const encodedBlockConfirmation = await encodeLinkedNextBlock(
+        f.h,
+        leader.index,
+        observer.index,
+        forkId,
+        [inventedInbound]
+    );
+    const block = Block.fromBlockConfirmation(
+        Codec.decode(encodedBlockConfirmation, Type.BlockConfirmation)
+    );
+    const startHeight = await f.h
+        .control(observer)
+        .query.getNextBlockHeight(forkId)
+        .request();
+    return {
+        observer,
+        authored: { hash: block.hash, encodedBlockConfirmation },
+        startHeight,
+        forkId,
+        source: leader.address
+    };
+}
+
+/**
+ * A queued future block has no previous snapshot, so the author check reads
+ * the chain's participants. The check runs twice at the observer, the
+ * first time with that read failing once with `fault`: what each run throws,
+ * or the check's answer.
+ */
+export async function runAuthorCheckWithFailingChainRead(
+    fault: ChainReadFault
+) {
+    const f = new QueueIntakeFixture();
+    await f.start();
+    await f.receive();
+    const observer = f.h.getPeer(0);
+    const observed = await f.h.chainReads.observe(
+        observer.index,
+        "getParticipants"
+    );
+    try {
+        await f.h.chainReads.failNextChainRead(
+            observer.index,
+            "getParticipants",
+            fault
+        );
+        const runs = await f.h.execOnHost(
+            observer,
+            async (sm, args) => {
+                const service = sm.validationService;
+                const check = Reflect.get(service, "isBlockAuthorParticipant");
+                const entry = sm.storage.queues.getQueuedEntry(args.hash);
+                if (!entry) throw new Error("the block is not queued");
+                const outcomes: string[] = [];
+                for (let run = 0; run < 2; run++)
+                    try {
+                        outcomes.push(
+                            String(await Reflect.apply(check, service, [entry]))
+                        );
+                    } catch (error) {
+                        outcomes.push(
+                            error instanceof Error ? error.name : "unknown"
+                        );
+                    }
+                return outcomes;
+            },
+            { hash: f.block.hash }
+        );
+        return { runs, observation: await observed.observation() };
+    } finally {
+        await observed.restore();
+        await f.close();
+    }
 }

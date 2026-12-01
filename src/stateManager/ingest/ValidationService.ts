@@ -288,11 +288,12 @@ export default class ValidationService {
                 continue;
             }
 
-            const isUncommitted =
-                await this.stateChannelManagerContract.isUncommittedInboundMessageBlock(
+            const isUncommitted = await readChain(() =>
+                this.stateChannelManagerContract.isUncommittedInboundMessageBlock(
                     this.stateManager.channelId,
                     inboundBlock
-                );
+                )
+            );
 
             if (isUncommitted) {
                 return inboundBlock;
@@ -357,12 +358,16 @@ export default class ValidationService {
         if (!previousSnapshot) {
             // No local anchor to bind against - fall back to the on-chain union.
             const [participantsFromChain, pendingParticipants] =
-                await Promise.all([
-                    this.stateChannelManagerContract.getParticipants(channelId),
-                    this.stateChannelManagerContract.getPendingParticipants(
-                        channelId
-                    )
-                ]);
+                await readChain(() =>
+                    Promise.all([
+                        this.stateChannelManagerContract.getParticipants(
+                            channelId
+                        ),
+                        this.stateChannelManagerContract.getPendingParticipants(
+                            channelId
+                        )
+                    ])
+                );
             return new Set<Address>([
                 ...participantsFromChain,
                 ...pendingParticipants
