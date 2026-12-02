@@ -666,6 +666,17 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
         );
     }
 
+    /** Whether an audit result holds the snapshot with `snapshotHash` as its dispute's latest snapshot, with that snapshot's state. */
+    public hasAuditedLatestState(snapshotHash: Hash): boolean {
+        const { disputes } = this.service.storage;
+        const snapshot = disputes.getAuditedSnapshot(snapshotHash);
+        return (
+            snapshot !== undefined &&
+            disputes.getAuditedState(snapshot.stateMachineStateHash) !==
+                undefined
+        );
+    }
+
     public getInboundLatestHeight(): number | null {
         const height =
             this.service.storage.inboundMessages.getLatestBlockHeight();

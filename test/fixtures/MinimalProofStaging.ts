@@ -133,6 +133,19 @@ export class StagedHistory {
     }
 
     /**
+     * Peer 0 appends `block` and reads the height of its final point in the
+     * same host call: the read waits for the queued stored-proof writes, not
+     * for a replay outside them.
+     */
+    async appendThenReadFinalHeight(block: HistoryBlock): Promise<BlockHeight> {
+        await this.stage(block);
+        const staged = this.blocks.at(-1)!;
+        if (staged.inbound) await this.storeInbound(staged.inbound, "held");
+        return (await this.mergeAround({ staged, readFinalHeight: true }))
+            .finalHeight!;
+    }
+
+    /**
      * Peer 0 classifies `proof`, then stores the next block of the history
      * (its own block, executed while the merge waits for the mutex), then
      * merges `proof` with that verdict. Returns the verdict kind and the
@@ -143,10 +156,12 @@ export class StagedHistory {
         block: HistoryBlock
     ) {
         await this.stage(block);
-        return (await this.mergeAround({
-            staged: this.blocks.at(-1)!,
-            received: proof
-        }))!;
+        return (
+            await this.mergeAround({
+                staged: this.blocks.at(-1)!,
+                received: proof
+            })
+        ).merged!;
     }
 
     /**
@@ -169,7 +184,7 @@ export class StagedHistory {
         );
         await this.restoreRecord(encodedLaterRecord);
         await stub.releaseStoredProofWalk().request();
-        return (await merged)!;
+        return (await merged).merged!;
     }
 
     /**
@@ -488,8 +503,10 @@ export class StagedHistory {
 
     /** Peer 0 advances its stored proof over the history. */
     async advance(): Promise<void> {
-        await this.h.execOnHost(this.h.getPeer(0), async (sm) =>
-            sm.stateProofModule.advanceStoredProof(sm.forkId)
+        await this.withStagedStates(() =>
+            this.h.execOnHost(this.h.getPeer(0), async (sm) =>
+                sm.stateProofModule.advanceStoredProof(sm.forkId)
+            )
         );
     }
 
@@ -502,10 +519,12 @@ export class StagedHistory {
 
     /** Peer 0 moves its stored proof's anchor to the block at `height`. */
     async reRoot(height: BlockHeight): Promise<void> {
-        await reRootStoredProofAt(
-            this.h,
-            0,
-            String(this.blocks[height].snapshot.hash)
+        await this.withStagedStates(() =>
+            reRootStoredProofAt(
+                this.h,
+                0,
+                String(this.blocks[height].snapshot.hash)
+            )
         );
     }
 
@@ -867,10 +886,13 @@ export class StagedHistory {
      */
     private async mergeAround({
         staged,
-        received
+        received,
+        readFinalHeight = false
     }: {
         staged?: StagedBlock;
         received?: EncodedProof;
+        /** read the final point's height right after the append, in the same host call */
+        readFinalHeight?: boolean;
     }) {
         return this.h.execOnHost(
             this.h.getPeer(0),
@@ -929,22 +951,34 @@ export class StagedHistory {
                         encodedState: args.staged.encodedState
                     });
                 }
-                if (!proof || !verdict) return null;
+                // the read waits for the queued stored-proof writes only
+                const finalHeight = args.readFinalHeight
+                    ? Number(
+                          (await sm.stateProofModule.getLocalFinalizedSnapshot(
+                              sm.forkId
+                          ))!.blockHeight
+                      )
+                    : null;
+                if (!proof || !verdict) return { merged: null, finalHeight };
                 return {
-                    kind: verdict.kind,
-                    result:
-                        "base" in verdict
-                            ? await sm.stateProofModule.unsafeMergeReceived(
-                                  proof,
-                                  verdict,
-                                  () => {}
-                              )
-                            : null
+                    merged: {
+                        kind: verdict.kind,
+                        result:
+                            "base" in verdict
+                                ? await sm.stateProofModule.unsafeMergeReceived(
+                                      proof,
+                                      verdict,
+                                      () => {}
+                                  )
+                                : null
+                    },
+                    finalHeight
                 };
             },
             {
                 staged: staged ? encodeStaged(staged) : null,
-                received: received ?? null
+                received: received ?? null,
+                readFinalHeight
             },
             { timeoutMs: this.h.event.hostExecTimeoutMs() }
         );
@@ -1055,6 +1089,70 @@ export class StagedHistory {
                           )
             }
         );
+    }
+
+    /**
+     * Runs `write` with the staged states of the history in peer 0's state
+     * store. They stand in for the replay of the open tail: the staged
+     * blocks do not execute (their states are labels, not machine states).
+     * Then the supplied states that are not at the stored proof's final
+     * point or head are dropped again: only those two keep a state.
+     */
+    private async withStagedStates(
+        write: () => Promise<unknown>
+    ): Promise<void> {
+        const peer = this.h.getPeer(0);
+        const { suppliedHashes } = await this.h.execOnHost(
+            peer,
+            async (sm, args) => {
+                const { stateMachineStates } = sm.storage;
+                const suppliedHashes: Hash[] = [];
+                for (const { stateHash, encodedState } of args.states) {
+                    if (
+                        stateMachineStates.getStateMachineState(stateHash) !==
+                        undefined
+                    )
+                        continue;
+                    stateMachineStates.storeStateMachineState(encodedState, {
+                        hash: stateHash
+                    });
+                    suppliedHashes.push(stateHash);
+                }
+                return { suppliedHashes };
+            },
+            {
+                states: this.blocks.map(({ snapshot, encodedState }) => ({
+                    stateHash: snapshot.stateMachineStateHash,
+                    encodedState
+                }))
+            }
+        );
+        try {
+            await write();
+        } finally {
+            await this.h.execOnHost(
+                peer,
+                async (sm, args) => {
+                    // its read waits for the queued stored-proof writes
+                    await sm.stateProofModule.getLocalFinalizedSnapshot(
+                        sm.forkId
+                    );
+                    const stored = sm.storage.storedProofs.get(sm.forkId)!;
+                    const keptHashes = new Set<Hash>([
+                        stored.finalizedSnapshot.snapshotData
+                            .stateMachineStateHash as Hash,
+                        stored.latestSnapshot.snapshotData
+                            .stateMachineStateHash as Hash
+                    ]);
+                    for (const stateHash of args.suppliedHashes)
+                        if (!keptHashes.has(stateHash))
+                            sm.storage.stateMachineStates.deleteStateMachineState(
+                                stateHash
+                            );
+                },
+                { suppliedHashes }
+            );
+        }
     }
 }
 

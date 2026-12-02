@@ -180,7 +180,7 @@ describe("E2E: Sync install decision", function () {
         ).to.equal(false);
     });
 
-    it("a spectator that synced the colluders' side chain past seated Charlie's JOIN joins the channel and then asks Charlie, whose final history kills its own → the request blames Charlie for nothing and the pending joiner disputes at once; Charlie kills that dispute with one final-history kill, which slashes exactly Alice and Bob and not the joiner, and the reduction continues Charlie's history with the joiner seated", async function () {
+    it("a spectator that synced the colluders' side chain past seated Charlie's JOIN joins the channel and then asks Charlie, whose final history kills its own → the request blames Charlie for nothing and the pending joiner disputes at once; Charlie kills that dispute with one final-history kill, which slashes exactly Alice and Bob and not the joiner, and the reduction continues Charlie's history with the joiner seated, and the joiner reduces onto that fork", async function () {
         const h = TestSession.getHarness();
         const { history, spectator, charlieHead } =
             await stageSpectatorOnSideChain(h);
@@ -235,6 +235,17 @@ describe("E2E: Sync install decision", function () {
         ).to.include(spectator.address);
         expect(successorState.participants).to.not.include(alice.address);
         expect(successorState.participants).to.not.include(bob.address);
+        // the joiner's audit result of the dispute that continues Charlie's
+        // history conflicts with its own side chain; it is kept, so the
+        // joiner reduces onto the reduced fork
+        await h.assert.dispute.reductionCompletedWait({
+            sourceForkId: history.forkId,
+            reducedForkId: (await h
+                .control(charlie)
+                .query.getCompletedReductionForkId(history.forkId)
+                .request())!,
+            peerIndices: [spectator.index]
+        });
         await h.assert.dispute.slashedOnChainExactly([
             alice.address,
             bob.address

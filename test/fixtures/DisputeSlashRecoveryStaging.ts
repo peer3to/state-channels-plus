@@ -80,9 +80,14 @@ export async function assertKilledOpenerSubmissionRace(
             { spammer: spammer.address, forkId }
         );
         await dropped?.waitUntilDropped();
-        expect(
-            await h.query.onChainSlashedParticipants(killer.index)
-        ).to.include(spammer.address);
+        // the kill's receipt does not wait for the killer's own event
+        // listener: its local diamond mirrors the slash when the
+        // `ChainSlashed` log reaches it
+        await waitFor(async () =>
+            (await h.query.onChainSlashedParticipants(killer.index)).includes(
+                spammer.address
+            )
+        );
         if (options.observeSlashBeforeRefusal) {
             await waitFor(async () =>
                 (

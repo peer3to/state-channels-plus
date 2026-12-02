@@ -471,12 +471,13 @@ describe("E2E: Dispute Manager", function () {
                 mode: "atLeast"
             });
 
-            // Height should remain, the same, but block and state should be in storage
+            // Height should remain, the same, but the state should be held:
+            // in an audit result, the replayed block stays out of storage
             await h.assert.sync.blockHeight({
                 expectedHeight: 0,
                 peerIndices: [0, 2]
             });
-            await h.assert.storage.honestPeersStoredBlockAndStateWait({
+            await h.assert.storage.honestPeersHoldStateAtWait({
                 height: 1
             });
             if (forkId != h.activeForkId) {
@@ -500,7 +501,7 @@ describe("E2E: Dispute Manager", function () {
                 2,
                 "before_isolation"
             );
-            await h.assert.storage.honestPeersStoredBlockAndStateWait({
+            await h.assert.storage.honestPeersHoldStateAtWait({
                 height: 1
             });
             await h.byzantine.restoreCalldataHandler(2);

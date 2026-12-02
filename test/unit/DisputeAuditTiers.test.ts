@@ -880,7 +880,7 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             ).to.equal(false);
         });
 
-        it("an advance moves the auditor's final point and prunes the old final point's state while its audit is between the walk start and the replay -> the replay starts from the state read with the walk start: true, the latest state is the audit result", async function () {
+        it("an advance moves the auditor's final point and prunes the old final point's state while its audit is between the walk start and the replay -> the replay starts from the state read with the walk start: the latest state is the audit result, and the auditor, now past the dispute's latest block, counters with DisputeNotLatestState", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 3);
             const auditorIndex = 1;
@@ -924,10 +924,15 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
 
             const run = await audit;
 
-            expect(run).to.include({ outcome: "returned", isValid: true });
-            expect(run.disputeFraudProofCount).to.equal(0);
+            // the replay ran from the state read with the walk start: the
+            // dispute's latest state is the audit result
             expect(await holdsAuditedState(h, auditorIndex, latest)).to.equal(
                 true
+            );
+            // the advance took the auditor past the dispute's latest block
+            expect(run).to.include({ outcome: "returned", isValid: false });
+            expect(run.storedProof?.disputeFraudProofType).to.equal(
+                DisputeFraudProofType.DisputeNotLatestState
             );
         });
     });

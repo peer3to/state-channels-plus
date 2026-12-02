@@ -340,7 +340,7 @@ describe("Unit: AgreementManager history pruning", function () {
         ).to.equal(null);
     });
 
-    it("a re-root at a snapshot no stored hop lies above (the stored final point) whose state is not held → the stored proof is kept unchanged and nothing is deleted", async function () {
+    it("a re-root at a snapshot no stored hop lies above (the stored final point) whose state is not in the state store → the stored proof restarts there from the final state it keeps: the anchor is the final point, no hop, the final point with its state, the tail and the head stay", async function () {
         const h = TestSession.getHarness();
         const { forkId } = await stagePrunedChannel(h, { blockCount: 3 });
         const before = (await storedProofView(h, PRUNED, forkId))!;
@@ -361,14 +361,24 @@ describe("Unit: AgreementManager history pruning", function () {
                 .request(),
             "the snapshot's state is dropped"
         ).to.equal(true);
-        const heldBefore = await heldHistory(h, PRUNED, forkId);
 
         await reRootStoredProofAt(h, PRUNED, String(snapshot.hash));
         const after = (await storedProofView(h, PRUNED, forkId))!;
-        const held = await heldHistory(h, PRUNED, forkId);
 
-        expect(after.encoded, "the stored proof").to.equal(before.encoded);
-        expect(held, "the held history").to.deep.equal(heldBefore);
+        // the stored proof keeps its final point's state: the restart reads
+        // it there, not from the state store
+        expect(after.anchor, "the anchor").to.deep.equal(before.finalized);
+        expect(after.hopHeights, "the hops").to.deep.equal([]);
+        expect(after.finalized, "the final point").to.deep.equal(
+            before.finalized
+        );
+        expect(after.isStateHeld, "the final state").to.equal(true);
+        const storedBefore = Codec.decode(before.encoded, Type.StoredProof);
+        const storedAfter = Codec.decode(after.encoded, Type.StoredProof);
+        expect(storedAfter.tail, "the tail").to.deep.equal(storedBefore.tail);
+        expect(storedAfter.latestSnapshot, "the head").to.deep.equal(
+            storedBefore.latestSnapshot
+        );
     });
 
     it("a dispute reduces the fork → each honest peer holds no block of the left fork once it follows the reduced fork; after the next chain anchor of the reduced fork its genesis is gone too", async function () {

@@ -157,6 +157,21 @@ describe("Unit: StateProofModule", function () {
             expect(await history.hops()).to.deep.equal(["1 ABC"]);
         });
 
+        it("a block that makes the head below it final is appended → a read right after the append sees the new final point: the advance needs no replay", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+            await history.appendAndAdvance([{ members: "ABC" }]);
+            await history.append({ members: "ABC", signers: "AB" });
+            expect(await history.hops(), "premise").to.deep.equal(["0 ABC"]);
+
+            // C's block is C's vote on block 1, the head it replaces
+            const finalHeight = await history.appendThenReadFinalHeight({
+                members: "ABC",
+                signers: "C"
+            });
+
+            expect(finalHeight).to.equal(1);
+        });
+
         it("a join hop, then a final point above it → the join hop is gone", async function () {
             const history = await StagedHistory.start(TestSession.getHarness());
             await history.appendAndAdvance([

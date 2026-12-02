@@ -347,7 +347,7 @@ describe("Unit: SpectateService sync persistence and reconstruction", function (
             expect(outcome.rebuilt!.chainValid).to.equal(true);
         });
 
-        it("U61: a valid unfinal replay tail at the spectating entry → its blocks, snapshots and states persist and the view advances to the tail end", async function () {
+        it("U61: a valid unfinal replay tail at the spectating entry → its blocks and snapshots persist, of its states only the head's is held, and the view advances to the tail end", async function () {
             const h = TestSession.getHarness();
             // peer 2 is cut off: the run above the anchor stays unfinal
             const { forkId, anchor, latestHeight, payload } =
@@ -382,7 +382,9 @@ describe("Unit: SpectateService sync persistence and reconstruction", function (
                 tail.map((block) => block.hash)
             );
             expect(outcome.snapshotsStored).to.deep.equal([true, true]);
-            expect(outcome.statesStored).to.deep.equal([true, true]);
+            // only the final point and the head keep a state: the tail block
+            // below the head is replayed when read
+            expect(outcome.statesStored).to.deep.equal([false, true]);
         });
     });
 

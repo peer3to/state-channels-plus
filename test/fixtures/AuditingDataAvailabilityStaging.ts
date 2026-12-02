@@ -302,6 +302,23 @@ export async function holdsDisputeLatestState(
 }
 
 /**
+ * Whether an audit result of `peerIndex` holds the dispute's latest snapshot
+ * and its full state (kept outside block history).
+ */
+export async function holdsAuditedDisputeLatestState(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    dispute: DisputeStruct
+): Promise<boolean> {
+    return await h
+        .control(h.getPeer(peerIndex))
+        .query.hasAuditedLatestState(
+            dispute.input.latestStateSnapshotHash as Hash
+        )
+        .request();
+}
+
+/**
  * The dispute omitted its auditing data and only the anchor rule permits
  * that: its last milestone starts at or before the chain anchor and runs
  * past it, while the pending joiner is in the required on-chain set (its

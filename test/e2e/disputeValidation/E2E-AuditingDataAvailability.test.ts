@@ -8,6 +8,7 @@ import {
     expectAnchorRuleAloneAllowsOmission,
     expectAvailabilityKillOnChain,
     expectOnlyAvailabilityCounter,
+    holdsAuditedDisputeLatestState,
     holdsDisputeLatestState,
     lastInitiatedDispute,
     lastMilestoneFirstBlockSigners,
@@ -52,9 +53,14 @@ describe("E2E: dispute validation / auditing data availability", function () {
             // the audit ran every check: a participant stores the
             // confirmation only after the audit returned valid
             await waitUntilAuditAccepted(h, auditorIndex, disputeHash);
+            // the audit result keeps the latest state; the replayed tail
+            // stays out of block history
+            expect(
+                await holdsAuditedDisputeLatestState(h, auditorIndex, dispute)
+            ).to.equal(true);
             expect(
                 await holdsDisputeLatestState(h, auditorIndex, dispute)
-            ).to.equal(true);
+            ).to.equal(false);
             expect(
                 await auditor.query.getDisputeFraudProofTypes().request()
             ).to.deep.equal([]);
@@ -94,13 +100,18 @@ describe("E2E: dispute validation / auditing data availability", function () {
             // the audit ran every check: a pending participant stores the
             // confirmation only after the audit returned valid
             await waitUntilAuditAccepted(h, auditorIndex, disputeHash);
+            // the audit result keeps the latest state; the replayed tail
+            // stays out of block history
+            expect(
+                await holdsAuditedDisputeLatestState(h, auditorIndex, dispute)
+            ).to.equal(true);
             expect(
                 await holdsDisputeLatestState(h, auditorIndex, dispute)
-            ).to.equal(true);
+            ).to.equal(false);
             expect(
                 await auditor.query.getDisputeFraudProofTypes().request()
             ).to.deep.equal([]);
-            // the replay persisted the tail without seating the joiner
+            // the replay seated no joiner
             expect(await auditor.query.getStatus().request()).to.equal(
                 Status.PENDING_PARTICIPANT
             );
@@ -172,12 +183,16 @@ describe("E2E: dispute validation / auditing data availability", function () {
                 expect(signers).to.include(h.getPeer(index).address);
 
             // each blind auditor replayed the tail from its own final head:
-            // it accepts only after holding the dispute's latest state
+            // it accepts only after its audit result holds the dispute's
+            // latest state, and the replayed tail stays out of block history
             for (const index of auditorIndices) {
                 await waitUntilAuditAccepted(h, index, disputeHash);
                 expect(
-                    await holdsDisputeLatestState(h, index, dispute)
+                    await holdsAuditedDisputeLatestState(h, index, dispute)
                 ).to.equal(true);
+                expect(
+                    await holdsDisputeLatestState(h, index, dispute)
+                ).to.equal(false);
                 expect(
                     await h
                         .control(h.getPeer(index))

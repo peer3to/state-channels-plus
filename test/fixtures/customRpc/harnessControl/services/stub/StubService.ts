@@ -4514,7 +4514,14 @@ export class StubService extends ANetworkRpcService<
                 : Math.max(anchorHeight, 0),
             topHeight
         );
-        holdPoints();
+        // the advance pruned the points above `finalizeThrough`: hold their
+        // snapshots again, and of their states only the new head's (only the
+        // final point and the head keep a state; the final point's is held)
+        for (const { snapshot } of points)
+            storage.stateSnapshots.storeStateSnapshot(snapshot);
+        storage.stateMachineStates.storeStateMachineState(
+            storage.storedProofs.get(forkId)!.encodedLatestState
+        );
     }
 
     /**

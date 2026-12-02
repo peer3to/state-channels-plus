@@ -1677,7 +1677,7 @@ describe("Unit: DisputeValidationService", function () {
             expect((await regressions.observation()).chain.reads).to.equal(0);
         });
 
-        it("the hop skips Charlie's JOIN three blocks above his head, his final point is unprovable, and new blocks are final while the audit's outbound run is parked -> the hop now conflicts with his stored block, so it is not persisted, and the re-check proves the regression: false + DisputeFinalPointRegression", async function () {
+        it("the hop skips Charlie's JOIN three blocks above his head, his final point is unprovable, and new blocks are final while the audit's outbound run is parked -> the hop now conflicts with his stored block, and the re-check proves the regression: false + DisputeFinalPointRegression", async function () {
             const h = TestSession.getHarness();
             const history = await stageSeatedJoinerHistory(h);
             const charlie = h.getPeer(history.charlieIndex);
