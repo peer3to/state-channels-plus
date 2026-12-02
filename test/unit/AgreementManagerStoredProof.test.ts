@@ -1,7 +1,7 @@
 import { localFinalizedView } from "@test/fixtures/ProofOwnerStaging";
 import {
     assertAbortedInstallPublishesNoStoredProof,
-    assertAuditKeepsStoredProof,
+    assertAuditMergesLaterFinalPoint,
     assertGenesisResetStartsStoredProof,
     assertHeldReRootKeepsSuccessorStoredProof,
     assertNonChangeAdvanceKeepsOneHop,
@@ -47,8 +47,8 @@ describe("Unit: AgreementManager stored proof", function () {
         await assertStaleAbortKeepsResponder(TestSession.getHarness());
     });
 
-    it("A4: an audit verifies a later final point than the auditor's own → the stored proof is unchanged", async function () {
-        await assertAuditKeepsStoredProof(TestSession.getHarness());
+    it("A4: an audit accepts a dispute whose proof ends at a later final point than the auditor's own, its state posted → the proof merges: the auditor's stored proof ends at that final point with its state", async function () {
+        await assertAuditMergesLaterFinalPoint(TestSession.getHarness());
     });
 
     it("an advance of the old fork's stored proof after a fork change → nothing is written, the new fork's stored proof stays", async function () {

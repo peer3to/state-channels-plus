@@ -1,7 +1,7 @@
 // @spec-test-coverage-ignore: restorable timing controls exercised by mapped lobby and negotiation tests
 import type { P2pRuntimeHostRoot } from "@/rpc/internal/roots/P2pRuntimeHostRoot";
 import type { Status } from "@/types";
-import type { ForkId } from "@/types/types";
+import type { ForkId, Hash } from "@/types/types";
 import { Logger } from "@/utils";
 import type {
     HarnessControlRpc,
@@ -1141,6 +1141,24 @@ export class RpcStubActions<
             mutexTasks: () => ctl().getInboundRunLoadMutexTasks().request(),
             restore: async () => {
                 await ctl().restoreInboundRunLoads().request();
+            }
+        };
+    }
+
+    /**
+     * Record the block hash of each entry a peer holds for an inbound run
+     * from now on; the holds themselves run.
+     */
+    async recordInboundRunHolds(peerIndex: number): Promise<{
+        holds: () => Promise<Hash[]>;
+        restore: () => Promise<void>;
+    }> {
+        const ctl = () => this.peerStub(peerIndex);
+        await ctl().stubRecordInboundRunHolds().request();
+        return {
+            holds: () => ctl().getInboundRunHolds().request(),
+            restore: async () => {
+                await ctl().restoreInboundRunHolds().request();
             }
         };
     }

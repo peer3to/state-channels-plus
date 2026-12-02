@@ -162,6 +162,7 @@ export type StubKey =
     | "inboundMessageEvents"
     | "inboundMessageStorage"
     | "inboundRunLoads"
+    | "inboundRunHolds"
     | "disputeCommittedEvents"
     | "calldataPostedEvents"
     | "contractLogs"
@@ -858,6 +859,8 @@ export class StubService extends ANetworkRpcService<
      * saw (null: the mutex was free).
      */
     readonly inboundRunLoadMutexTasks: (string | null)[] = [];
+    /** Hash of the block of each entry the recording stub saw held for an inbound run. */
+    readonly inboundRunHolds: Hash[] = [];
     readonly passedDisputeCommittedEventKeys =
         new Set<DisputeCommittedEventKey>();
     /** Subscribed inbound logs the drop stub has already lost once. */

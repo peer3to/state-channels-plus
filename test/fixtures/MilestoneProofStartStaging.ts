@@ -10,8 +10,7 @@ import { hash as randomHash, hexString } from "@test/factory";
 import {
     snapshotAt,
     stageBlindPendingAuditor,
-    stageLaggingParticipantBehindTail,
-    waitUntilAuditorKeptBlockAt
+    stageLaggingParticipantBehindTail
 } from "@test/fixtures/DisputeAuditStaging";
 import { readLocalFinalizedHeight } from "@test/fixtures/OlderDisputeStaging";
 import { readDisputeKill } from "@test/fixtures/OmittedInboundJoinerStaging";
@@ -843,26 +842,29 @@ export async function stageLaggingAuditorWindow(
 }
 
 /**
- * A blind pending auditor (see `stageBlindPendingAuditor`) audits peer 0's
- * honest self-removal dispute of the head and keeps that head only as its
- * audit result. Kills and the other peers' disputes are suppressed, so the window
- * stays open on `forkId`, which the auditor still executes.
+ * A lagging participant (`stageLaggingAuditorWindow`) audits the window's
+ * honest dispute, its auditing data posted. The dispute's final point is the
+ * auditor's own, so its proof merges nothing; the head above that point is
+ * replayed and kept only as the audit result. Kills, reductions and the
+ * other disputes are held, so the window stays open on `forkId`, which the
+ * auditor still executes.
  */
 export async function stageHeadKeptOnlyAsAuditResult(h: MathPeerTestHarness) {
-    await h.scenario.preDisputeSetup({
-        timeConfig: { evidenceTime: 15 }
+    const staged = await stageLaggingAuditorWindow(h, {
+        postedAuditingData: true
     });
-    const forkId = h.activeForkId!;
-    const { auditorIndex } = await stageBlindPendingAuditor(h, [0, 1, 2]);
-    await Promise.all(
-        [0, 1, 2].map((index) => h.rpcStub.suppressDisputeKill(index))
+    const run = await h.dispute.auditDispute(
+        staged.laggingIndex,
+        staged.dispute,
+        staged.auditingData
     );
-    await h.dispute.suppressDisputeInitiation([1, 2]);
-    const head = (await h
-        .control(h.getPeer(0))
-        .query.getLatestBlockInfo(forkId)
-        .request())!;
-    await postSelfRemovalDispute(h, 0, () => {}, { malicious: false });
-    await waitUntilAuditorKeptBlockAt(h, auditorIndex, head);
-    return { forkId, auditorIndex, head };
+    expect(run, "premise: the audit accepts the dispute").to.include({
+        outcome: "returned",
+        isValid: true
+    });
+    return {
+        forkId: staged.forkId,
+        auditorIndex: staged.laggingIndex,
+        head: staged.head
+    };
 }

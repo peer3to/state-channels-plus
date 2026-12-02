@@ -1018,11 +1018,6 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
         return this.service.storage.disputes.didIDispute(forkId);
     }
 
-    /** Whether this peer's commit step would sign the latest stored block of `forkId`; null when none is stored. */
-    public wouldSignLatestBlock(forkId: ForkId): Promise<boolean | null> {
-        return this.service.wouldSignLatestBlock(forkId);
-    }
-
     public hasDisputeConfirmation(disputeHash: Hash): boolean {
         return !!this.service.storage.disputes.getDisputeConfirmation(
             disputeHash

@@ -8,10 +8,10 @@ import type { ProvenHistory } from "@/types/disputes";
 import type { BlockHeight, ForkId, Hash } from "@/types/types";
 import { Codec, Type } from "@/utils";
 import {
-    holdsAuditedSnapshot,
     snapshotAt,
     stageBlindPendingAuditor
 } from "@test/fixtures/DisputeAuditStaging";
+import { postSelfRemovalDispute } from "@test/fixtures/MilestoneProofStartStaging";
 import {
     proofHeights,
     servedPayload,
@@ -349,44 +349,84 @@ async function syncWithInstallInterrupted(h: MathPeerTestHarness) {
 }
 
 /**
- * A pending auditor below the head audits a dispute: the audit verifies the
- * head, a later final point than the auditor's own, and keeps it as its
- * audit result. The stored proof is unchanged.
+ * A pending auditor below the head audits peer 0's dispute, its auditing
+ * data posted: the audit accepts the proof, whose final point is later than
+ * the auditor's own, and merges it as a synced proof merges. The auditor's
+ * stored proof then ends at the disputer's final point, with its state.
  */
-export async function assertAuditKeepsStoredProof(
+export async function assertAuditMergesLaterFinalPoint(
     h: MathPeerTestHarness
 ): Promise<void> {
     await h.scenario.preDisputeSetup();
     const forkId = h.activeForkId!;
-    const { auditorIndex, headHeight } = await stageBlindPendingAuditor(
-        h,
-        [0, 1, 2]
-    );
+    const { auditorIndex } = await stageBlindPendingAuditor(h, [0, 1, 2]);
     await h.control(h.getPeer(0)).dispute.setForceExit(true).request();
     const { dispute, auditingData } =
         await h.dispute.fetchConstructedDispute(0);
+    dispute.postedAuditingData = true;
+    const disputer = await storedProofView(h, 0, forkId);
     const before = await storedProofView(h, auditorIndex, forkId);
-    // premise - the auditor's own final point is below the head
+    // premise - the dispute's final point is later than the auditor's own
     expect(before, "the auditor's stored proof").to.not.equal(null);
-    expect(before!.finalized.height).to.be.lessThan(headHeight);
+    expect(before!.finalized.height).to.be.lessThan(disputer!.finalized.height);
 
-    await h.dispute.auditDispute(
+    const run = await h.dispute.auditDispute(
         auditorIndex,
         dispute,
-        dispute.postedAuditingData ? auditingData : undefined
+        auditingData
     );
     const after = await storedProofView(h, auditorIndex, forkId);
 
-    // premise - the audit verified the head and kept it as its audit result
-    expect(
-        await holdsAuditedSnapshot(
-            h,
-            auditorIndex,
-            String(dispute.input.latestStateSnapshotHash)
-        ),
-        "the audit kept the verified head"
-    ).to.equal(true);
-    expect(after).to.deep.equal(before);
+    expect(run).to.include({ outcome: "returned", isValid: true });
+    expect(after!.finalized, "the auditor's final point").to.deep.equal(
+        disputer!.finalized
+    );
+    expect(after!.isStateHeld, "the state at that final point").to.equal(true);
+}
+
+/**
+ * A pending participant below the head audits peer 0's honest self-removal
+ * dispute, its auditing data posted, from the chain's event. Kills and the
+ * other peers' disputes are suppressed, so the window stays open. Once the
+ * audit has notified the dispute, the auditor's stored proof ends at the
+ * disputer's final point, with its state: the accepted proof merged.
+ */
+export async function assertEventAuditMergesLaterFinalPoint(
+    h: MathPeerTestHarness
+): Promise<void> {
+    await h.scenario.preDisputeSetup({
+        timeConfig: { evidenceTime: 15 }
+    });
+    const forkId = h.activeForkId!;
+    const { auditorIndex } = await stageBlindPendingAuditor(h, [0, 1, 2]);
+    await Promise.all(
+        [0, 1, 2].map((index) => h.rpcStub.suppressDisputeKill(index))
+    );
+    await h.dispute.suppressDisputeInitiation([1, 2]);
+    const disputer = await storedProofView(h, 0, forkId);
+    const before = await storedProofView(h, auditorIndex, forkId);
+    // premise - the disputer's final point is later than the auditor's own
+    expect(before, "the auditor's stored proof").to.not.equal(null);
+    expect(before!.finalized.height).to.be.lessThan(disputer!.finalized.height);
+
+    await postSelfRemovalDispute(
+        h,
+        0,
+        (posted) => {
+            posted.postedAuditingData = true;
+        },
+        { malicious: false }
+    );
+    // the audit of a valid dispute notifies it once the audit has ended
+    await h.event.waitForPeers("onDisputeUpdate", [auditorIndex], 1, {
+        mode: "atLeast"
+    });
+    const after = await storedProofView(h, auditorIndex, forkId);
+
+    expect(after!.finalized, "the auditor's final point").to.deep.equal(
+        disputer!.finalized
+    );
+    expect(after!.isStateHeld, "the state at that final point").to.equal(true);
 }
 
 /**

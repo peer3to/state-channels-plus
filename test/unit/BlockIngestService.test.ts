@@ -691,6 +691,34 @@ describe("Unit: BlockIngestService", function () {
             ).to.equal(null);
         });
 
+        it("a fresh block held for an inbound run this peer lost, and the run never arrives → it leaves the hold only once its agreement window has ended, so the next judgment expires it: it is never held again", async function () {
+            const h = TestSession.getHarness();
+            const { forkId, observer, blockHash, startHeight } =
+                await ingestFreshBlockAwaitingLostRun(h);
+            const query = h.control(observer).query;
+            expect(
+                await query.getBlocksAwaitingInboundRun().request(),
+                "premise: the block waits for the run"
+            ).to.deep.equal([blockHash]);
+            const holds = await h.rpcStub.recordInboundRunHolds(observer.index);
+            try {
+                // the judgment after the release (the first one held it)
+                await waitForConfirmationsProcessed(
+                    h,
+                    observer.index,
+                    blockHash,
+                    2
+                );
+                expect(await holds.holds()).to.deep.equal([]);
+                await waitUntilBlockLeftQueue(h, observer.index, blockHash);
+                expect(
+                    await query.getBlockByHeight(forkId, startHeight).request()
+                ).to.equal(null);
+            } finally {
+                await holds.restore();
+            }
+        });
+
         it("a leaver signs a fresh block above its exit at a peer whose departure hop is not final, while a queued stored-proof write is held → judged without waiting for the write: the block is stored with that signature while the write is still held", async function () {
             const h = TestSession.getHarness();
             const { forkId, joinerIndex } = await stageDepartureHopNotFinal(h);

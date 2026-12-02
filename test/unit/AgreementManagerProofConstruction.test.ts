@@ -218,23 +218,15 @@ describe("Unit: AgreementManager proof construction", function () {
         // "latest block missing a signature → one unfinalized genesis-linked
         // milestone, the chain walk accepts it" in AgreementManager.test.ts
 
-        it("a threshold-final block an audit verified above the view → it is not block history and no exact final proof at its height is built (an audit keeps no proof); the view-bounded construction still ends at the view's final point", async function () {
+        it("a threshold-final block an audit verified above the view, its state posted → the audit merges it: the exact final proof at its height is built, and the view-bounded construction ends at it", async function () {
             const h = TestSession.getHarness();
             const { forkId, auditorIndex, headHeight, run } =
                 await stageAuditedHeadAboveView(h);
             expect(run).to.include({ outcome: "returned", isValid: true });
-            expect(
-                await h
-                    .control(h.getPeer(auditorIndex))
-                    .query.getBlockHashAt(forkId, headHeight)
-                    .request(),
-                "block history does not hold the verified head"
-            ).to.equal(null);
 
             const built = await h.execOnHost(
                 h.getPeer(auditorIndex),
                 async (sm, args) => {
-                    const am = sm.agreementManager;
                     const above = await (
                         await sm.stateProofModule.getOwnFinalHistory(
                             args.forkId
@@ -244,8 +236,6 @@ describe("Unit: AgreementManager proof construction", function () {
                         args.forkId
                     );
                     return {
-                        viewHeight:
-                            sm.stateProofModule.nextHeight(args.forkId) - 1,
                         viewFinal: view.finalizedSnapshot.blockHeight,
                         hasProofAtHead: above !== undefined
                     };
@@ -253,9 +243,8 @@ describe("Unit: AgreementManager proof construction", function () {
                 { forkId, headHeight }
             );
 
-            expect(built.viewHeight).to.be.lessThan(headHeight);
-            expect(built.hasProofAtHead).to.equal(false);
-            expect(built.viewFinal).to.be.at.most(built.viewHeight);
+            expect(built.hasProofAtHead).to.equal(true);
+            expect(built.viewFinal).to.equal(headHeight);
         });
 
         it("U22: backward construction finds the latest final point and appends the unfinalized tail to its milestone", async function () {

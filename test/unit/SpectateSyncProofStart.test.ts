@@ -532,7 +532,7 @@ describe("Unit: SpectateService sync proof verification order", function () {
             expect(slashed).to.include.members([peer0.address, peer1.address]);
             expect(slashed).to.not.include(requester.address);
             expect(await readSigningOn(h, requester, forkId)).to.deep.equal({
-                signsLatestBlock: false,
+                signsNextBlock: false,
                 disputing: true
             });
         });
@@ -559,7 +559,7 @@ describe("Unit: SpectateService sync proof verification order", function () {
                 expectedCount: 1
             });
             expect(await readSigningOn(h, requester, forkId)).to.deep.equal({
-                signsLatestBlock: false,
+                signsNextBlock: false,
                 disputing: true
             });
         });

@@ -117,19 +117,6 @@ export class QueryService extends ANetworkRpcService<
         };
     }
 
-    /**
-     * Whether the commit step (`BlockCommitService.shouldSignBlock`) would
-     * sign the latest stored block of `forkId`; null when none is stored.
-     */
-    async wouldSignLatestBlock(forkId: ForkId): Promise<boolean | null> {
-        const block = this.getLatestBlock(forkId);
-        if (!block) return null;
-        return await this.wouldSign(
-            block,
-            this.getExecutedParticipantsUnion(block)
-        );
-    }
-
     /** Project a live `Block` into a serializable bundle for the harness. */
     toBlockBundle(block: Block): BlockBundle {
         return {
@@ -260,16 +247,6 @@ export class QueryService extends ANetworkRpcService<
                 gasUsageReadSettleMs(this.router.defaultRequestTimeoutMs)
             )
         };
-    }
-
-    private wouldSign(
-        block: Block,
-        participantsUnion: Address[]
-    ): Promise<boolean> {
-        return this.sm.blockCommitService["shouldSignBlock"](
-            block,
-            participantsUnion
-        );
     }
 
     public createRPCMethods(transport: NetworkTransport): QueryRpcMethods {

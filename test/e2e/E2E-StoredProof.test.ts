@@ -1,4 +1,5 @@
 import {
+    assertEventAuditMergesLaterFinalPoint,
     assertForkChangeResetsStoredProof,
     assertSnapshotUpdateReRootsStoredProof
 } from "@test/fixtures/StoredProofStaging";
@@ -11,5 +12,9 @@ describe("E2E: Stored proof", function () {
 
     it("a dispute moves the channel to a reduced fork → each honest peer's stored proof is on the new fork with its state, none on the old fork, and a final block advances it", async function () {
         await assertForkChangeResetsStoredProof(TestSession.getHarness());
+    });
+
+    it("a pending participant below the head audits an honest dispute from its chain event, its auditing data posted → the accepted proof merges: its stored proof ends at the disputer's final point with its state", async function () {
+        await assertEventAuditMergesLaterFinalPoint(TestSession.getHarness());
     });
 });

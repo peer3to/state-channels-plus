@@ -3525,6 +3525,41 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
     }
 
     /**
+     * Record the block hash of each entry this peer holds for an inbound
+     * run (`BlockQueueManager.awaitInboundRun`); the hold itself runs.
+     */
+    public stubRecordInboundRunHolds(): boolean {
+        const queue = this.service.sm.blockQueueManager;
+        if (!this.service.stubOriginals.has("inboundRunHolds"))
+            this.service.stubOriginals.set(
+                "inboundRunHolds",
+                queue.awaitInboundRun
+            );
+        const original = this.service.stubOriginals.get(
+            "inboundRunHolds"
+        ) as typeof queue.awaitInboundRun;
+        this.service.inboundRunHolds.length = 0;
+        queue.awaitInboundRun = (entry) => {
+            this.service.inboundRunHolds.push(entry.block.hash);
+            original.call(queue, entry);
+        };
+        return true;
+    }
+
+    public getInboundRunHolds(): Hash[] {
+        return [...this.service.inboundRunHolds];
+    }
+
+    public restoreInboundRunHolds(): boolean {
+        const queue = this.service.sm.blockQueueManager;
+        const original = this.service.stubOriginals.get("inboundRunHolds");
+        if (original === undefined) return false;
+        queue.awaitInboundRun = original as typeof queue.awaitInboundRun;
+        this.service.stubOriginals.delete("inboundRunHolds");
+        return true;
+    }
+
+    /**
      * Drop selected subscribed logs before the scheduler records their key.
      * Unlike `stubHoldInboundMessageEvents`, which replaces the handler, this
      * only loses the delivery - an explicit query of the same log still reaches

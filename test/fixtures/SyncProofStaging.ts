@@ -6,6 +6,7 @@ import { Codec, Type } from "@/utils";
 import { buildAndEncodeBlock, hash as randomHash } from "@test/factory";
 import { LOCAL_WALK } from "@test/fixtures/customRpc/harnessControl/services/mirror/MirrorService";
 import { resignedCopy } from "@test/fixtures/DoubleSignStaging";
+import { blockSignersAt } from "@test/fixtures/LateSignatureStaging";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import {
     chainSnapshot,
@@ -1631,7 +1632,7 @@ export async function assertOwnHistoryBehindServedInboundDisputed(
         expectedCount: 1
     });
     expect(await readSigningOn(h, requester, forkId)).to.deep.equal({
-        signsLatestBlock: false,
+        signsNextBlock: false,
         disputing: true
     });
     expect(
@@ -1757,9 +1758,10 @@ export async function stageLowerHopConflictServedByRelay(
 }
 
 /**
- * `peer`'s signing on `forkId`: whether its commit step would sign the
- * latest stored block there, and whether it holds an own dispute marker on
- * the fork.
+ * `peer`'s signing on `forkId`, where it writes next: it is asked to write
+ * the fork's next block, then whether its stored copy of that block carries
+ * its own signature (no stored copy: none), and whether it holds an own
+ * dispute marker on the fork.
  */
 export async function readSigningOn(
     h: MathPeerTestHarness,
@@ -1767,10 +1769,16 @@ export async function readSigningOn(
     forkId: string
 ) {
     const query = h.control(peer).query;
-    const signsLatestBlock = await query.wouldSignLatestBlock(forkId).request();
-    expect(signsLatestBlock, "a stored block on the fork").to.not.equal(null);
+    expect(
+        await query.getNextToWrite().request(),
+        "premise: it writes next on the fork"
+    ).to.equal(peer.address);
+    const nextHeight = await query.getNextBlockHeight(forkId).request();
+    // resolves once its block production has committed the block or declined
+    await peer.p2pInstance.p2pContractInstance.add(1);
+    const signers = await blockSignersAt(h, peer.index, forkId, nextHeight);
     return {
-        signsLatestBlock,
+        signsNextBlock: signers.has(peer.address as Address),
         disputing: await query.didIDispute(forkId).request()
     };
 }

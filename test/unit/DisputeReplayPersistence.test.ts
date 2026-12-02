@@ -565,10 +565,9 @@ describe("Unit: DisputeValidationService replay persistence", function () {
     // What an audit verifies but does not execute is kept only as its
     // dispute's audit result: the latest snapshot and state, for reduction.
     describe("audit result readers", function () {
-        it("a threshold-final head an audit verified and never executed → no store of blocks holds its block, snapshot or state; the audit result holds the snapshot and the state", async function () {
+        it("a threshold-final head an audit verified above the auditor's final point, its state posted → the audit result holds the snapshot and the state, and the merge of the proof installs the head's state", async function () {
             const h = TestSession.getHarness();
             const staged = await stageAuditedHeadAboveView(h);
-            const auditor = h.control(h.getPeer(staged.auditorIndex)).query;
 
             expect(staged.run).to.include({
                 outcome: "returned",
@@ -576,20 +575,8 @@ describe("Unit: DisputeValidationService replay persistence", function () {
             });
             expect(staged.run.disputeFraudProofCount).to.equal(0);
             expect(
-                await auditor
-                    .getBlockHashAt(staged.forkId, staged.headHeight)
-                    .request()
-            ).to.equal(null);
-            expect(
-                await auditor
-                    .getStateSnapshotStructByHash(
-                        staged.headSnapshot.hash as Hash
-                    )
-                    .request()
-            ).to.equal(null);
-            expect(
                 await holdsState(h, staged.auditorIndex, staged.headSnapshot)
-            ).to.equal(false);
+            ).to.equal(true);
             expect(
                 await holdsAuditedSnapshot(
                     h,
@@ -608,10 +595,25 @@ describe("Unit: DisputeValidationService replay persistence", function () {
 
         it("a head an audit kept only as its audit result → that dispute's latest snapshot and state for a final dispute are the head's", async function () {
             const h = TestSession.getHarness();
-            const staged = await stageAuditedHeadAboveView(h);
+            const staged = await stageLaggingAuditorWindow(h, {
+                postedAuditingData: true
+            });
+            const run = await h.dispute.auditDispute(
+                staged.laggingIndex,
+                staged.dispute,
+                staged.auditingData
+            );
+            expect(run, "premise").to.include({
+                outcome: "returned",
+                isValid: true
+            });
+            expect(
+                await holdsState(h, staged.laggingIndex, staged.headSnapshot),
+                "premise: the head's state is held only as the audit result"
+            ).to.equal(false);
 
             const latest = await h.execOnHost(
-                h.getPeer(staged.auditorIndex),
+                h.getPeer(staged.laggingIndex),
                 (sm, args, modules) => {
                     const snapshot =
                         sm.agreementManager.getLatestSnapshotFromStateProof(
