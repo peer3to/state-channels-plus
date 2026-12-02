@@ -7,6 +7,8 @@
 - [`REQ-LC-5-MM0BM9` (A followed channel is subscribed on every connection)](../../../../../../../specification/runtime/light-client.md#req-lc-5-mm0bm9)
 - [`REQ-LC-7-W8WDN3` (A refused or ended subscription syncs again and is made known)](../../../../../../../specification/runtime/light-client.md#req-lc-7-w8wdn3)
 - [`REQ-LC-12-VPAAP0` (Keys a read had proven are kept current on the subscription of the contract…)](../../../../../../../specification/runtime/light-client.md#req-lc-12-vpaap0)
+- [`REQ-LC-14-A1TXP1` (What the chain access tells the root is taken in the order it was told)](../../../../../../../specification/runtime/light-client.md#req-lc-14-a1txp1)
+- [`REQ-LC-15-X13XBD` (A root that ends is made known, reads fall back, and the next read starts a new…)](../../../../../../../specification/runtime/light-client.md#req-lc-15-x13xbd)
 
 ## UNIT-TEST-LC-14-7D91NA
 

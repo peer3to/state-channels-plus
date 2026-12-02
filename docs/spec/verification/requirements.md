@@ -629,6 +629,18 @@ Specification cases tested: 11/11.
 [`REQ-LC-12-VPAAP0` (Keys a read had proven are kept current on the subscription of the contract…)](../specification/runtime/light-client.md#req-lc-12-vpaap0)
 Specification cases tested: 26/26.
 
+[`REQ-LC-13-A4P3HJ` (The light client runs in a root of its own, one per participant, in the thread…)](../specification/runtime/light-client.md#req-lc-13-a4p3hj)
+Specification cases tested: 11/11.
+
+[`REQ-LC-14-A1TXP1` (What the chain access tells the root is taken in the order it was told)](../specification/runtime/light-client.md#req-lc-14-a1txp1)
+Specification cases tested: 5/5.
+
+[`REQ-LC-15-X13XBD` (A root that ends is made known, reads fall back, and the next read starts a new…)](../specification/runtime/light-client.md#req-lc-15-x13xbd)
+Specification cases tested: 2/3. Untested: T1.P3.
+
+[`REQ-LC-16-SH35JZ` (Plain reads do not wait for a call, and do not move its block)](../specification/runtime/light-client.md#req-lc-16-sh35jz)
+Specification cases tested: 2/2.
+
 [`REQ-LIF-1-A5BN02` (The best-case complete lifecycle needs at least two base-layer transactions)](../specification/settlement/lifecycle.md#req-lif-1-a5bn02)
 Specification cases tested: 2/13. Untested: T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P8, T1.P9, T1.P10, T1.P11, T1.P12, T1.P13.
 

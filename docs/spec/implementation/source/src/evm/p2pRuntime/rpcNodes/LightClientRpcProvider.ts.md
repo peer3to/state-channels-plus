@@ -14,3 +14,6 @@
 - [`REQ-LC-7-W8WDN3` (A refused or ended subscription syncs again and is made known)](../../../../../../specification/runtime/light-client.md#req-lc-7-w8wdn3)
 - [`REQ-LC-11-MTCBF9` (With the reads compared, each answer is checked against the endpoint's at its…)](../../../../../../specification/runtime/light-client.md#req-lc-11-mtcbf9)
 - [`REQ-LC-12-VPAAP0` (Keys a read had proven are kept current on the subscription of the contract…)](../../../../../../specification/runtime/light-client.md#req-lc-12-vpaap0)
+- [`REQ-LC-13-A4P3HJ` (The light client runs in a root of its own, one per participant, in the thread…)](../../../../../../specification/runtime/light-client.md#req-lc-13-a4p3hj)
+- [`REQ-LC-14-A1TXP1` (What the chain access tells the root is taken in the order it was told)](../../../../../../specification/runtime/light-client.md#req-lc-14-a1txp1)
+- [`REQ-LC-15-X13XBD` (A root that ends is made known, reads fall back, and the next read starts a new…)](../../../../../../specification/runtime/light-client.md#req-lc-15-x13xbd)

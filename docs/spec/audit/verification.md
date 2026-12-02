@@ -507,6 +507,18 @@ Faults injected for FO1, each restored afterwards: removing the re-pin failed th
 
 Limits: a full gate on this head has not run. In a fully quiet channel whose pinned state the node no longer holds, the join is still not observed; the recheck then runs at most every 8 s.
 
+## Light client root and worker: evidence run 2 Dec 2026
+
+Branch `lc-399-followup`, at the commit that adds the worker placement, the boundary and the plain reads without the lock ([`REQ-LC-13-A4P3HJ` (The light client runs in a root of its own, one per participant, in the thread…)](../specification/runtime/light-client.md#req-lc-13-a4p3hj) to [`REQ-LC-16-SH35JZ` (Plain reads do not wait for a call, and do not move its block)](../specification/runtime/light-client.md#req-lc-16-sh35jz)). Run locally with a peer3 node binary, as the light client suite is.
+
+- The light client suite with `--parachain`, `PEER3_NODE_LIGHT_CLIENT=1` and `--lc-thread`: 133 passing. The same with `--no-lc-thread`: 133 passing. Before the change the suite was 131 of 131.
+- The unit cases of the root, the plain reads and the hand-over: 16 passing, with no node.
+- The browser gate `test:browser:light-client` against a local peer3 node: 1 passing; with no node binary it is skipped with a warning that names the reason.
+- Faults injected, each restored afterwards: plain reads taking the lock again failed the plain-read case that overtakes a call; dropping the ordering of pushes failed both hand-over cases; a worker's death swallowed without the fallback failed the dying-worker case; a plain read moving the EVM state's block failed the case that keeps it; leaving out the new sync of the subscriptions failed the sync case.
+- `yarn test:parallel:distributed --test-parallel-script --mocha-test-pattern "scripts/*.ts"`: 762 passing.
+
+Limits: the plan case for a root that reports an error and stays open has no test ([`OQ-VER-LC-1-1YW757`](../verification/open-questions.md#oq-ver-lc-1-1yw757)). The case "a read answered from pushed state while a call waits for a proof" passes with and without the lock change, because a call waiting for a proof never held the lock; it is evidence for the worker placement ([`REQ-LC-13-A4P3HJ.T1.P10`](../specification/runtime/light-client.md#req-lc-13-a4p3hj.t1.p10)). The lock requirement is evidenced by the two plain-read unit cases, which the injected faults fail. No farm run and no full gate has run on this head.
+
 ## Test timing inputs — 2026-11-21
 
 Engineer decision (Luke, 2026-11-21, PR #606), standing: a parachain test whose `evidenceTime` is
