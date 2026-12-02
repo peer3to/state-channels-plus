@@ -187,7 +187,10 @@ export async function signerAdmissionView(
     return h.execOnHost(
         h.getPeer(peerIndex),
         async (sm, args) => {
-            const block = sm.stateProofModule.heldBlock(sm.forkId, args.height);
+            const block = sm.stateProofModule.executedBlock(
+                sm.forkId,
+                args.height
+            );
             const previous = sm.storage.stateSnapshots.getStateSnapshotByHash(
                 args.previousSnapshotHash
             );

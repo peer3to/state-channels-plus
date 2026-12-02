@@ -360,10 +360,10 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
             : null;
     }
 
-    /** Whether this peer still holds a block at `forkId:height`: executed and not pruned, or replayed by an audit. */
+    /** Whether this peer still holds a block at `forkId:height`: executed and not pruned. */
     public isBlockHeld(forkId: ForkId, height: BlockHeight): boolean {
         return (
-            this.service.sm.stateProofModule.heldBlock(forkId, height) !==
+            this.service.sm.stateProofModule.executedBlock(forkId, height) !==
             undefined
         );
     }
@@ -396,7 +396,7 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
     /** Full serializable projection of the block with `blockHash`, or null. */
     public getBlockByHash(blockHash: Hash): BlockBundle | null {
         const block = this.service.withStoredSignatures(
-            this.service.sm.stateProofModule.heldBlock(
+            this.service.sm.stateProofModule.executedBlock(
                 this.service.sm.forkId,
                 blockHash
             )
@@ -1025,7 +1025,7 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
         height: BlockHeight
     ): { ok: true; blockHash: string } | { ok: false; reason: string } {
         const storage = this.service.storage;
-        const block = this.service.sm.stateProofModule.heldBlock(
+        const block = this.service.sm.stateProofModule.executedBlock(
             forkId,
             height
         );

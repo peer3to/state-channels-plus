@@ -1991,7 +1991,7 @@ describe("Unit: DisputeManager", function () {
                         (sm, args) =>
                             sm.storage.queues.getQueuedEntry(args.blockHash) !==
                                 undefined ||
-                            sm.stateProofModule.heldBlock(
+                            sm.stateProofModule.executedBlock(
                                 sm.forkId,
                                 args.blockHash
                             ) !== undefined,
@@ -2083,7 +2083,7 @@ describe("Unit: DisputeManager", function () {
                         (sm, args) =>
                             sm.storage.queues.getQueuedEntry(args.blockHash) !==
                                 undefined ||
-                            sm.stateProofModule.heldBlock(
+                            sm.stateProofModule.executedBlock(
                                 sm.forkId,
                                 args.blockHash
                             ) !== undefined,
@@ -2502,7 +2502,7 @@ describe("Unit: DisputeManager", function () {
             const signed = await h.execOnHost(
                 observer,
                 (sm, args) => {
-                    const block = sm.stateProofModule.heldBlock(
+                    const block = sm.stateProofModule.executedBlock(
                         sm.forkId,
                         args.hash
                     );

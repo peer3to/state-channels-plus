@@ -2422,7 +2422,7 @@ describe("E2E: BlockQueueManager", function () {
                         const disputeManager = strategy.disputeManager as any;
                         const fraudProofService =
                             strategy.fraudProofService as any;
-                        const block = sm.stateProofModule.heldBlock(
+                        const block = sm.stateProofModule.executedBlock(
                             sm.forkId,
                             0
                         )!;
@@ -2579,7 +2579,10 @@ describe("E2E: BlockQueueManager", function () {
                             const restored =
                                 !!sm.storage.queues.getQueuedEntry(hash);
                             const stored =
-                                sm.storage.blocks.getBlock(hash) !== undefined;
+                                sm.stateProofModule.executedBlock(
+                                    entry.block.forkId,
+                                    hash
+                                ) !== undefined;
                             const syncDelta =
                                 stub.spectateSyncCallCount - syncBase;
 
@@ -2740,7 +2743,7 @@ describe("E2E: BlockQueueManager", function () {
                     const manager = sm.blockQueueManager as any;
                     const timeoutManager = sm.timeoutManager as any;
                     const agreementTime = sm.timeConfig.agreementTime;
-                    const block = sm.stateProofModule.heldBlock(
+                    const block = sm.stateProofModule.executedBlock(
                         args.forkId as any,
                         0
                     )!;

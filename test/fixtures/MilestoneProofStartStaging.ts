@@ -8,7 +8,9 @@ import type { ForkId, Hash } from "@/types/types";
 import { Codec, hash, Type } from "@/utils";
 import { hash as randomHash, hexString } from "@test/factory";
 import {
+    snapshotAt,
     stageBlindPendingAuditor,
+    stageLaggingParticipantBehindTail,
     waitUntilAuditorKeptBlockAt
 } from "@test/fixtures/DisputeAuditStaging";
 import { readLocalFinalizedHeight } from "@test/fixtures/OlderDisputeStaging";
@@ -18,6 +20,7 @@ import {
     encodeExitChannelData,
     MESSAGE_TYPE_EXIT
 } from "@test/utils/mathHarnessAbi";
+import { waitFor } from "@test/utils/waitFor";
 import type {
     MessageBlockStruct,
     SnapshotDataStruct
@@ -770,6 +773,73 @@ function blockHeightOf(confirmation: BlockConfirmationStruct): number {
             Type.Block
         ).transaction.header.transactionCnt
     );
+}
+
+/**
+ * A participant lags two unfinalized blocks behind the live peers
+ * (`stageLaggingParticipantBehindTail`). The first live peer uploads its
+ * honest self-removal dispute of the head, with its auditing data posted
+ * or omitted as `postedAuditingData` says, and the second live peer's
+ * self-removal dispute of the same head is built, not uploaded. Kills,
+ * reductions and other disputes are held, so the window stays open. The
+ * lagging peer's own audit of the upload is recorded, not run: the test
+ * audits on it.
+ */
+export async function stageLaggingAuditorWindow(
+    h: MathPeerTestHarness,
+    options: { postedAuditingData: boolean }
+) {
+    const { forkId, laggingIndex, live } =
+        await stageLaggingParticipantBehindTail(h);
+    for (const peer of h.peers) {
+        await h.rpcStub.suppressDisputeKill(peer.index);
+        await h.rpcStub.holdReductionRace(peer.index);
+    }
+    await h.dispute.suppressDisputeInitiation(
+        h.peers.map((peer) => peer.index)
+    );
+    const [disputerIndex, secondDisputerIndex] = live as [number, number];
+    const head = (await h
+        .control(h.getPeer(disputerIndex))
+        .query.getLatestBlockInfo(forkId)
+        .request())!;
+    const headBlock = Codec.decode(head.encodedBlock, Type.Block);
+    const headSnapshot = await snapshotAt(
+        h,
+        disputerIndex,
+        Number(headBlock.transaction.header.transactionCnt)
+    );
+    await h
+        .control(h.getPeer(secondDisputerIndex))
+        .dispute.setForceExit(true)
+        .request();
+    const second = await h.dispute.fetchConstructedDispute(secondDisputerIndex);
+    const audits = await h.rpcStub.recordDisputeAudits(laggingIndex);
+    let auditingData: DisputeAuditingDataStruct | undefined;
+    const { dispute } = await postSelfRemovalDispute(
+        h,
+        disputerIndex,
+        (posted, _confirmation, data) => {
+            posted.postedAuditingData = options.postedAuditingData;
+            auditingData = data;
+        },
+        { malicious: false }
+    );
+    // the lagging peer has read the window once it audits the upload
+    await waitFor(
+        async () => (await audits.auditCount()) > 0,
+        h.event.protocolEventTimeoutMs()
+    );
+    await audits.restore();
+    return {
+        forkId,
+        laggingIndex,
+        head,
+        headSnapshot,
+        dispute,
+        auditingData: options.postedAuditingData ? auditingData : undefined,
+        second
+    };
 }
 
 /**

@@ -213,13 +213,6 @@ export class ValidationProbeRpcMethods extends ANetworkRpcMethods<ValidationProb
         return this.service.probeIsDisputedFork(forkId, markLocallyDisputed);
     }
 
-    /** Store a block directly into block storage (dispute-replay fixtures). */
-    public storeBlockFixture(encodedBlockConfirmation: string): {
-        hash: string;
-    } {
-        return this.service.storeBlockFixture(encodedBlockConfirmation);
-    }
-
     /** Store a state snapshot directly into snapshot storage. */
     public storeStateSnapshotFixture(encodedSnapshot: string): {
         hash: string;

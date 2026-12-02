@@ -713,24 +713,6 @@ describe("Unit: StateProofModule", function () {
             expect(await storedProofView(h, 0)).to.deep.equal(before);
         });
 
-        it("a dispute audit replayed another block at the next height → the executed block is appended there and is the one read", async function () {
-            const history = await StagedHistory.start(TestSession.getHarness());
-            await history.append({ members: "ABC", signers: "A" });
-            const replayed = await history.replayAtNextHeight({
-                members: "ABC",
-                signers: "B"
-            });
-            const beforeAppend = await history.readHead();
-
-            await history.append({ members: "ABC", signers: "A" });
-
-            expect(beforeAppend.nextHeight).to.equal(1);
-            expect((await history.head()).tail).to.deep.equal(["0 A", "1 A"]);
-            expect(history.hashOf(1)).to.not.equal(replayed);
-            expect(await history.executedHashAt(1)).to.equal(history.hashOf(1));
-            expect((await history.readHead()).nextHeight).to.equal(2);
-        });
-
         it("a proof through the head is requested while an advance runs, and a block is appended before it is built → it ends at that block", async function () {
             const history = await StagedHistory.start(TestSession.getHarness());
 
@@ -744,18 +726,20 @@ describe("Unit: StateProofModule", function () {
     });
 
     describe("held points", function () {
-        it("blocks are appended above the genesis → the genesis and every block are held with snapshot and state", async function () {
+        it("blocks are appended above a final point that does not move → only the final point (the genesis) and the head keep a state; the blocks between keep their block and snapshot", async function () {
             const history = await StagedHistory.start(TestSession.getHarness());
 
             await history.appendAll([
                 { members: "ABC", signers: "A" },
-                { members: "ABC", signers: "B" }
+                { members: "ABC", signers: "B" },
+                { members: "ABC", signers: "C" }
             ]);
 
             expect(await history.heldPoints()).to.deep.equal([
                 "genesis snapshot state",
-                "0 block snapshot state",
-                "1 block snapshot state"
+                "0 block snapshot",
+                "1 block snapshot",
+                "2 block snapshot state"
             ]);
         });
 
@@ -811,24 +795,6 @@ describe("Unit: StateProofModule", function () {
                 "1 block snapshot state",
                 "2 block snapshot state"
             ]);
-        });
-
-        it("a dispute audit replayed a block that the final point passes → that block stays held with its snapshot and state", async function () {
-            const history = await StagedHistory.start(TestSession.getHarness());
-            await history.replayAtNextHeight({ members: "ABC", signers: "B" });
-
-            await history.appendAndAdvance([
-                { members: "ABC" },
-                { members: "ABC" }
-            ]);
-
-            // both blocks at height 0 commit one snapshot; the executed one is gone
-            expect(await history.heldPoints()).to.deep.equal([
-                "genesis snapshot state",
-                "0 snapshot state",
-                "1 block snapshot state"
-            ]);
-            expect(await history.readBelow([1])).to.deep.equal(["block 0"]);
         });
     });
 
@@ -890,14 +856,13 @@ describe("Unit: StateProofModule", function () {
             expect(await history.unionAt(1)).to.equal("ABC");
         });
 
-        it("the executed blocks → the tail and the hop runs from the head down, without a replayed block", async function () {
+        it("the executed blocks → the tail and the hop runs from the head down", async function () {
             const history = await StagedHistory.start(TestSession.getHarness());
             await history.appendAndAdvance([
                 { members: "ABC" },
                 { members: "ABC" },
                 { members: "ABC", signers: "A" }
             ]);
-            await history.replayAtNextHeight({ members: "ABC", signers: "B" });
 
             expect(await history.executedBlocks()).to.deep.equal([
                 "2 A",

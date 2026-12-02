@@ -801,53 +801,14 @@ export async function stageSideReplayBelowHonestTail(h: MathPeerTestHarness) {
 }
 
 /**
- * {@link stageFrozenViewBehindDisputeTail} plus, on the frozen peer, an
- * authentic block at the height of the honest dispute's last tail block, by
- * neither that block's author nor the frozen peer, linked to the tail block
- * before it, committing no state transition result, and persisted without moving the frozen view: what a side
- * dispute's replay leaves at a height the view leaves free. Returns the side
- * block and the real block it shadows.
- */
-export async function stagePersistedSideBlockAtHonestTail(
-    h: MathPeerTestHarness
-) {
-    const staged = await stageFrozenViewBehindDisputeTail(h);
-    const [, real, shadowed] = disputeTailBlocks(staged.dispute);
-    const frozen = h.getPeer(staged.frozenIndex);
-    const author = h.peers.find(
-        (peer) =>
-            peer.address !== shadowed.author && peer.index !== frozen.index
-    )!;
-    const encodedSide = await buildAndEncodeBlock(author.signer, {
-        header: {
-            channelId: h.channelId,
-            forkId: staged.forkId,
-            transactionCnt: shadowed.height,
-            participant: author.address
-        },
-        previousBlockHash: real.hash
-    });
-    await h.control(frozen).validation.storeBlockFixture(encodedSide).request();
-    const side = Block.fromBlockConfirmation(
-        Codec.decode(encodedSide, Type.BlockConfirmation)
-    );
-    return { ...staged, side, shadowed };
-}
-
-/**
  * {@link stageFrozenViewBehindDisputeTail}; the auditor is a live peer that
- * holds the honest tail (final block 1, then 2 and 3, its head). The frozen
- * peer's block 2, linked to block 1, is stored beside it: what a side
- * dispute's replay leaves. With `onHeadRun`, the auditor's executed blocks 2
- * and 3 are replaced by the frozen peer's block 2 and its block linked to
- * it, so the side block lies on the run that ends at the head. The frozen peer signed
- * neither real tail block. Returns the auditor, the side block and the
- * real block it shadows.
+ * holds the honest tail (final block 1, then 2 and 3, its head). The
+ * auditor's executed blocks 2 and 3 are replaced by the frozen peer's block
+ * 2, linked to block 1, and its block linked to it, so that block lies on
+ * the run that ends at the head. The frozen peer signed neither real tail
+ * block. Returns the auditor, the side block and the real block it shadows.
  */
-export async function stageSideBlockBelowAuditorHead(
-    h: MathPeerTestHarness,
-    options: { onHeadRun: boolean }
-) {
+export async function stageSideBlockBelowAuditorHead(h: MathPeerTestHarness) {
     const staged = await stageFrozenViewBehindDisputeTail(h);
     const { forkId } = staged;
     const [final, shadowed, head] = disputeTailBlocks(staged.dispute);
@@ -871,17 +832,15 @@ export async function stageSideBlockBelowAuditorHead(
         const block = Block.fromBlockConfirmation(
             Codec.decode(encoded, Type.BlockConfirmation)
         );
-        if (options.onHeadRun)
-            await control.spectate
-                .replaceExecutedBlock(
-                    Codec.encode(block.signedBlock, Type.SignedBlock) as string
-                )
-                .request();
-        else await control.validation.storeBlockFixture(encoded).request();
+        await control.spectate
+            .replaceExecutedBlock(
+                Codec.encode(block.signedBlock, Type.SignedBlock) as string
+            )
+            .request();
         return block;
     };
     const side = await putFrozenBlock(shadowed.height, final);
-    if (options.onHeadRun) await putFrozenBlock(head.height, side);
+    await putFrozenBlock(head.height, side);
     expect(
         await control.query.getLatestBlockHeight(forkId).request(),
         "the head did not move"

@@ -5178,9 +5178,14 @@ export class StubService extends ANetworkRpcService<
      * Park every proof walk of this peer's audits (after their pre-walk
      * checks, before the walk, its replay and the persistence of what it
      * verified) until the test releases it by the proof's latest block hash.
-     * With `firstOnly` the walks after the first one run unheld.
+     * With `firstOnly` the walks after the first one run unheld. With
+     * `afterWalkStart` the walk is parked after its first tier is walked
+     * (the held history is read), before that tier's replay.
      */
-    public installProofWalkHold(firstOnly: boolean): void {
+    public installProofWalkHold(
+        firstOnly: boolean,
+        afterWalkStart = false
+    ): void {
         const agreementManager = this.sm.agreementManager;
         if (!this.stubOriginals.has("proofWalkHold"))
             this.stubOriginals.set(
@@ -5200,14 +5205,26 @@ export class StubService extends ANetworkRpcService<
         ) {
             const latest =
                 agreementManager.getLatestBlockFromStateProof(stateProof);
-            if (!firstOnly || parkedCount++ === 0)
-                await new Promise<void>((release) =>
+            const isHeld = !firstOnly || parkedCount++ === 0;
+            const park = () =>
+                new Promise<void>((release) =>
                     held.push({
                         latestBlockHash: String(latest?.hash ?? ""),
                         release
                     })
                 );
-            yield* original(forkId, stateProof, evidence, fromTier);
+            if (isHeld && !afterWalkStart) await park();
+            let isFirstTier = true;
+            for await (const walk of original(
+                forkId,
+                stateProof,
+                evidence,
+                fromTier
+            )) {
+                if (isHeld && afterWalkStart && isFirstTier) await park();
+                isFirstTier = false;
+                yield walk;
+            }
         };
     }
 

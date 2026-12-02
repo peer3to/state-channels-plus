@@ -73,7 +73,7 @@ describe("Unit: DisputeBuilder", function () {
                     const result = (await sm.disputeManager.constructDispute(
                         args.forkId
                     ))!;
-                    const stored = sm.stateProofModule.heldBlock(
+                    const stored = sm.stateProofModule.executedBlock(
                         args.forkId,
                         args.height
                     );

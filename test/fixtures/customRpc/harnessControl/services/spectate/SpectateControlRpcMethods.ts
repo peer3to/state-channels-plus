@@ -125,14 +125,6 @@ export class SpectateControlRpcMethods extends ANetworkRpcMethods<SpectateContro
         );
     }
 
-    /** Store a block as one a dispute audit replayed; returns its hash. */
-    public storeSideBlock(encodedSignedBlock: string): string {
-        const block = Block.fromSignedBlock(
-            Codec.decode(encodedSignedBlock, Type.SignedBlock)
-        );
-        return String(this.service.sm.storage.blocks.storeBlock(block));
-    }
-
     /** Replace the executed block the stored proof holds at the block's height with it; returns its hash. */
     public replaceExecutedBlock(encodedSignedBlock: string): string {
         const block = Block.fromSignedBlock(

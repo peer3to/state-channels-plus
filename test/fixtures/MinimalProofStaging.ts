@@ -322,51 +322,6 @@ export class StagedHistory {
         );
     }
 
-    /**
-     * A dispute audit of peer 0 replayed `block` above its history: peer 0
-     * holds it with its snapshot and state, outside its stored proof.
-     * Returns its hash.
-     */
-    async replayAtNextHeight(block: HistoryBlock): Promise<Hash> {
-        const staged = await this.buildNext(
-            block,
-            this.blocks.at(-1)?.block.hash ?? this.genesis.hash
-        );
-        await this.h.execOnHost(
-            this.h.getPeer(0),
-            (sm, args, modules) => {
-                const { storage } = sm;
-                const genesis =
-                    storage.stateSnapshots.getGenesisSnapshotByForkId(
-                        sm.forkId
-                    )!;
-                storage.stateSnapshots.storeStateSnapshot(
-                    (genesis.constructor as typeof StateSnapshot).from(
-                        modules.Codec.decode(
-                            args.encodedSnapshot,
-                            modules.Type.StateSnapshot
-                        )
-                    )
-                );
-                storage.stateMachineStates.storeStateMachineState(
-                    args.encodedState
-                );
-                storage.blocks.storeBlock(
-                    sm.stateProofModule.getLastBlockFromMilestone({
-                        blockConfirmations: [
-                            modules.Codec.decode(
-                                args.encodedConfirmation,
-                                modules.Type.BlockConfirmation
-                            )
-                        ]
-                    })!
-                );
-            },
-            encodeStaged(staged)
-        );
-        return staged.block.hash;
-    }
-
     /** Peer 0 installs the genesis of its fork as opened `delay` seconds later. */
     async reopen(delay: number): Promise<void> {
         const reopened = {
@@ -623,7 +578,7 @@ export class StagedHistory {
             this.h.getPeer(0),
             async (sm, args) =>
                 args.heights.filter((height) =>
-                    sm.stateProofModule.heldBlock(sm.forkId, height)
+                    sm.stateProofModule.executedBlock(sm.forkId, height)
                 ),
             { heights: this.blocks.map((_block, height) => height) }
         );
@@ -643,7 +598,7 @@ export class StagedHistory {
                     const { stateSnapshots, stateMachineStates } = sm.storage;
                     const parts = [
                         point.blockHash &&
-                        sm.stateProofModule.heldBlock(
+                        sm.stateProofModule.executedBlock(
                             sm.forkId,
                             point.blockHash
                         )

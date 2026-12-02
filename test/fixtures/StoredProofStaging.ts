@@ -19,7 +19,6 @@ import {
 } from "@test/fixtures/MilestoneSyncStaging";
 import { localFinalizedView } from "@test/fixtures/ProofOwnerStaging";
 import {
-    conflictingBlock,
     installState,
     syncWithHeldInstall
 } from "@test/fixtures/SyncInstallStaging";
@@ -282,7 +281,7 @@ export async function assertAbortedInstallPublishesNoStoredProof(
     h: MathPeerTestHarness
 ): Promise<void> {
     const { sync, after, installBefore, installAfter } =
-        await syncWithInstallInterrupted(h, "storedProofChanged");
+        await syncWithInstallInterrupted(h);
 
     expect(sync.synced).to.equal(false);
     // the head is in the stored proof, which the window dropped
@@ -295,23 +294,6 @@ export async function assertAbortedInstallPublishesNoStoredProof(
 }
 
 /**
- * As above, but in that window a different block is stored at the served
- * final point's height, as a dispute audit stores replayed blocks. The
- * install looks at executed history only: it publishes the staged proof.
- */
-export async function assertSideBlockKeepsStagedStoredProof(
-    h: MathPeerTestHarness
-): Promise<void> {
-    const { sync, served, after } = await syncWithInstallInterrupted(
-        h,
-        "sideBlock"
-    );
-
-    expect(sync.synced).to.equal(true);
-    expect(after!.finalized).to.deep.equal(served);
-}
-
-/**
  * An install aborted because the stored proof changed after the sync staged
  * its own is no fault of the responder: no rejection, it is not
  * blacklisted.
@@ -319,7 +301,7 @@ export async function assertSideBlockKeepsStagedStoredProof(
 export async function assertStaleAbortKeepsResponder(
     h: MathPeerTestHarness
 ): Promise<void> {
-    const { sync } = await syncWithInstallInterrupted(h, "storedProofChanged");
+    const { sync } = await syncWithInstallInterrupted(h);
 
     expect(sync).to.deep.include({
         synced: false,
@@ -328,10 +310,7 @@ export async function assertStaleAbortKeepsResponder(
     });
 }
 
-async function syncWithInstallInterrupted(
-    h: MathPeerTestHarness,
-    duringHold: "sideBlock" | "storedProofChanged"
-) {
+async function syncWithInstallInterrupted(h: MathPeerTestHarness) {
     const { forkId, spectator, responder, tip } =
         await stageSpectatorBehindUnfinalizedTail(h, {
             finalBlocksWhileCutOff: 1
@@ -343,35 +322,16 @@ async function syncWithInstallInterrupted(
     expect(before, "the spectator's stored proof").to.not.equal(null);
     expect(before!.finalized.height).to.be.lessThan(served.height);
     const installBefore = await installState(h, spectator, forkId);
-    const block = await conflictingBlock(
-        payload,
-        served.height,
-        spectator.signer
-    );
 
     const sync = await syncWithHeldInstall(
         h,
         { requester: spectator, responder, forkId, tip },
         async () => {
-            if (duringHold === "storedProofChanged") {
-                await h.execOnHost(
-                    spectator,
-                    (sm, args) => sm.storage.storedProofs.delete(args.forkId),
-                    { forkId }
-                );
-                return;
-            }
-            expect(
-                await h
-                    .control(spectator)
-                    .spectate.storeSideBlock(
-                        Codec.encode(
-                            block.signedBlock,
-                            Type.SignedBlock
-                        ) as string
-                    )
-                    .request()
-            ).to.equal(block.hash);
+            await h.execOnHost(
+                spectator,
+                (sm, args) => sm.storage.storedProofs.delete(args.forkId),
+                { forkId }
+            );
         }
     );
     return {

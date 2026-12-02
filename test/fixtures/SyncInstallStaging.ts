@@ -57,14 +57,10 @@ export async function conflictingBlock(
 /**
  * The spectator stands one height below the served base. Its sync stages
  * the proof, then the install is held at its entry, before the VM write.
- * With `withSideBlock`, a different block is stored at the base height in
- * that window, as a dispute audit stores replayed blocks outside the state
- * mutex. The install looks at executed history only: either way the base
- * installs and the sync reaches the tip.
+ * The base installs and the sync reaches the tip.
  */
-export async function assertSideBlockKeepsSyncInstall(
-    h: MathPeerTestHarness,
-    withSideBlock: boolean
+export async function assertHeldSyncInstallReachesTip(
+    h: MathPeerTestHarness
 ): Promise<void> {
     const { forkId, spectator, responder, tip } =
         await stageSpectatorBehindUnfinalizedTail(h, {
@@ -75,24 +71,10 @@ export async function assertSideBlockKeepsSyncInstall(
     const before = await installState(h, spectator, forkId);
     // premise - the requester stands one below the base, so it installs
     expect(before.latestHeight).to.equal(baseHeight - 1);
-    const block = await conflictingBlock(payload, baseHeight, spectator.signer);
-    const control = h.control(spectator);
     const sync = await syncWithHeldInstall(
         h,
         { requester: spectator, responder, forkId, tip },
-        async () => {
-            if (withSideBlock)
-                expect(
-                    await control.spectate
-                        .storeSideBlock(
-                            Codec.encode(
-                                block.signedBlock,
-                                Type.SignedBlock
-                            ) as string
-                        )
-                        .request()
-                ).to.equal(block.hash);
-        }
+        async () => {}
     );
     expect(sync).to.deep.equal({
         synced: true,
@@ -100,9 +82,6 @@ export async function assertSideBlockKeepsSyncInstall(
         blacklisted: false,
         latestHeight: tip
     });
-    expect(
-        await control.query.getBlockHashAt(forkId, baseHeight).request()
-    ).to.not.equal(block.hash);
 }
 
 /**

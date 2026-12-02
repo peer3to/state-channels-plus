@@ -68,7 +68,7 @@ describe("Unit: AgreementManager proof construction", function () {
                     valid: walk.valid,
                     final: Number(walk.finalizedSnapshot.blockHeight),
                     direct: am.didEveryoneSignBlock(
-                        sm.stateProofModule.heldBlock(sm.forkId, 2)!
+                        sm.stateProofModule.executedBlock(sm.forkId, 2)!
                     ),
                     unfinalized:
                         (await am.tryBuildFinalProofAt(sm.forkId, 3)) ===

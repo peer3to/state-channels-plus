@@ -48,16 +48,13 @@ export class QueryService extends ANetworkRpcService<
 
     /**
      * The block this peer executed at `forkId:height`, with every signature
-     * it stored (a hop keeps only those it needs), else one an audit
-     * replayed there.
+     * it stored (a hop keeps only those it needs).
      */
     getBlockAt(forkId: ForkId, height: BlockHeight): Block | undefined {
         return (
             this.withStoredSignatures(
                 this.sm.stateProofModule.executedBlock(forkId, height)
-            ) ??
-            this.executedHistory.getBlock(forkId, height) ??
-            this.sm.stateProofModule.heldBlock(forkId, height)
+            ) ?? this.executedHistory.getBlock(forkId, height)
         );
     }
 

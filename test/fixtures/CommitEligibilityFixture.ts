@@ -1,9 +1,6 @@
 // @spec-test-coverage-ignore: shared fixture triggers production behavior; executable evidence belongs to its calling test declarations
 import { SourceEligibility } from "@/stateManager/membership/MembershipService";
 import { Status } from "@/types";
-import { Codec, Type } from "@/utils";
-import * as factory from "@test/factory";
-import { decodeConfirmation } from "@test/fixtures/ProofOwnerStaging";
 import { keepFinalPointThrough } from "@test/fixtures/ProofOwnerStaging";
 import { readExecutedBlockPoint } from "@test/fixtures/StateApplicationEligibilityFixture";
 import { storedProofView } from "@test/fixtures/StoredProofStaging";
@@ -74,62 +71,6 @@ export async function assertRefusedAppendAborts() {
     expect(await h.execOnHost(peer, (sm) => sm.status)).to.equal(Status.OPENED);
     expect(await storedProofView(h, 0)).to.deep.equal(before);
     await releaseDisposal();
-}
-
-/** A peer holds, as an audit's side block, a block at the next height that is not the writer's. */
-export async function assertReplayedBlockAtNextHeightKeepsCommit() {
-    const h = MathTestSession.getHarness();
-    await h.lifecycle.start(3, 2);
-    await h.assert.sync.peersInSyncWait();
-    const forkId = h.activeForkId!;
-    const writer = await h.query.getNextPeerToWrite();
-    const observer = h.peers.find((peer) => peer.index !== writer.index)!;
-    const control = h.control(observer);
-    const head = (await control.query.getLatestBlockBundle(forkId).request())!;
-    const replayed = decodeConfirmation(
-        await factory.buildAndEncodeBlock(observer.signer, {
-            header: {
-                channelId: h.channelId,
-                forkId,
-                transactionCnt: head.height + 1,
-                participant: observer.address
-            },
-            previousBlockHash: head.hash
-        })
-    );
-    const replayedHash = await control.spectate
-        .storeSideBlock(
-            Codec.encode(replayed.signedBlock, Type.SignedBlock) as string
-        )
-        .request();
-
-    await h.transition.advanceState({
-        count: 1,
-        waitForPeers: h.peers.map((peer) => peer.index),
-        waitForFinalization: true
-    });
-    await h.assert.sync.peersInSyncWait();
-
-    const committed = (await control.query
-        .getLatestBlockBundle(forkId)
-        .request())!;
-    expect(committed.height).to.equal(head.height + 1);
-    expect(committed.hash).to.not.equal(replayedHash);
-    expect(committed.hash).to.equal(
-        (await h.control(writer).query.getLatestBlockBundle(forkId).request())!
-            .hash
-    );
-    const held = await h.execOnHost(
-        observer,
-        (sm, args) => ({
-            isReplayedHeld:
-                sm.storage.blocks.getBlock(args.replayedHash) !== undefined
-        }),
-        { replayedHash }
-    );
-    expect(held.isReplayedHeld, "premise: the side block is held").to.equal(
-        true
-    );
 }
 
 export async function assertSpectatorCommit(promote: boolean) {

@@ -185,57 +185,6 @@ describe("Unit: BlockIngestService", function () {
             // silently droppable, no sync probe
             expect(stale).to.equal(true);
         });
-
-        it("a non-current fork this peer holds only a replayed block of → not known stale", async function () {
-            const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 1);
-            const forkId = h.activeForkId!;
-
-            const bundle = await h
-                .control(h.getPeer(0))
-                .query.getLatestBlockBundle(forkId)
-                .request();
-            const signedBlock = Codec.decode(
-                bundle!.encodedSignedBlock,
-                Type.SignedBlock
-            );
-            const blockStruct = Codec.decode(
-                String(signedBlock.encodedBlock),
-                Type.Block
-            );
-            const otherForkId = factory.hash();
-            blockStruct.transaction.header.forkId = otherForkId;
-            const confirmation = {
-                signedBlock: {
-                    encodedBlock: Codec.encode(blockStruct, Type.Block),
-                    signature: signedBlock.signature
-                },
-                signatures: [] as string[]
-            };
-
-            const stale = await h.execOnHost(
-                h.getPeer(0),
-                async (sm, args) => {
-                    const stored = sm.stateProofModule.latest(
-                        args.forkId
-                    )?.block;
-                    const BlockC = stored!.constructor as unknown as {
-                        fromBlockConfirmation: (
-                            c: unknown
-                        ) => NonNullable<typeof stored>;
-                    };
-                    sm.storage.blocks.storeBlock(
-                        BlockC.fromBlockConfirmation(args.confirmation)
-                    );
-                    return await sm.validationService.isKnownStaleFork(
-                        args.otherForkId
-                    );
-                },
-                { forkId, otherForkId, confirmation }
-            );
-
-            expect(stale).to.equal(false);
-        });
     });
 
     describe("onBlockConfirmation → an already stored block", function () {

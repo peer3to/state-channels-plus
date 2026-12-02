@@ -36,8 +36,8 @@ export type StoredForkHistory = {
 
 /**
  * Stores in `storage` a fork genesis with its state (`genesisState`, else a
- * fresh one) and side blocks 0..`blockCount - 1`, each with its own resulting
- * snapshot and state. The heights in
+ * fresh one) and the resulting snapshots of blocks 0..`blockCount - 1`,
+ * each with its own state. The heights in
  * `sharedStateHeights` all hold one same state; those in
  * `genesisStateHeights` hold the genesis state.
  */
@@ -80,12 +80,6 @@ export function storeForkHistory(
             blockHeight: height
         });
         storage.stateSnapshots.storeStateSnapshot(snapshot);
-        storage.blocks.storeBlock(
-            block({
-                header: transactionHeader({ forkId, transactionCnt: height }),
-                stateSnapshotHash: snapshot.hash
-            })
-        );
         snapshots.push(snapshot);
         stateHashes.push(stateHash);
     }
@@ -95,7 +89,7 @@ export function storeForkHistory(
 /**
  * Stores in `storage`, on `history`'s fork, one item of each kind a prune
  * never deletes: an inbound and an outbound message block, a queue entry at
- * height 1, the calldata of the stored block at height 1, a fraud proof, a
+ * height 1, the calldata of a block at height 1, a fraud proof, a
  * dispute audit result and the stored proof, signed by two wallets.
  * Returns a read of all of them, to compare before and after a prune.
  */
@@ -110,7 +104,10 @@ export async function storeNeverPrunedItems(
         header: transactionHeader({ forkId, transactionCnt: 1 })
     });
     storage.queues.queueBlock(queued, { origin: BlockOrigin.PROOF });
-    const calldataBlock = storage.blocks.getBlock(forkId, 1)!;
+    const calldataBlock = block({
+        header: transactionHeader({ forkId, transactionCnt: 1 }),
+        stateSnapshotHash: history.snapshots[1].hash
+    });
     storage.blockCalldata.storeBlockCalldata({
         signedBlock: calldataBlock.signedBlock,
         onChainTimestamp: 123
@@ -140,17 +137,6 @@ export async function storeNeverPrunedItems(
         ),
         storedProof: storage.storedProofs.get(forkId)
     });
-}
-
-/** The heights below `blockCount` whose block `storage` holds on `forkId`. */
-export function heldBlockHeights(
-    storage: Storage,
-    forkId: ForkId,
-    blockCount: number
-): BlockHeight[] {
-    return [...Array(blockCount).keys()].filter(
-        (height) => storage.blocks.getBlock(forkId, height) !== undefined
-    );
 }
 
 /** The heights of `history` whose snapshot `storage` holds. */
@@ -208,7 +194,7 @@ export async function heldHistory(
             return args.points.map(({ height, snapshotHash, stateHash }) => ({
                 height,
                 block:
-                    sm.stateProofModule.heldBlock(args.forkId, height) !==
+                    sm.stateProofModule.executedBlock(args.forkId, height) !==
                     undefined,
                 snapshot:
                     sm.storage.stateSnapshots.getStateSnapshotByHash(
@@ -507,7 +493,7 @@ export async function peerBlockHeights(
             const latestHeight =
                 sm.stateProofModule.nextHeight(args.forkId) - 1;
             for (let height = 0; height <= latestHeight; height++)
-                if (sm.stateProofModule.heldBlock(args.forkId, height))
+                if (sm.stateProofModule.executedBlock(args.forkId, height))
                     heights.push(height);
             return heights;
         },

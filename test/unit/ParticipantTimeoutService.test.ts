@@ -849,13 +849,13 @@ describe("Unit: ParticipantTimeoutService", function () {
             await h.execOnHost(
                 observer,
                 (sm, args) => {
-                    const block = sm.stateProofModule.heldBlock(
+                    const block = sm.stateProofModule.executedBlock(
                         args.forkId,
                         0
                     )!;
-                    return sm.storage.blocks.setOnChainTimestamp(
+                    return sm.stateProofModule.setOnChainTimestamp(
                         args.forkId,
-                        0,
+                        block.hash,
                         block.timestamp + 1
                     );
                 },

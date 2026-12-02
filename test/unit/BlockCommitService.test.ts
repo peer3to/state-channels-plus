@@ -3,7 +3,6 @@ import { addressesEqual } from "@/utils";
 import {
     assertCommitCachePreserved,
     assertRefusedAppendAborts,
-    assertReplayedBlockAtNextHeightKeepsCommit,
     assertSpectatorCommit
 } from "@test/fixtures/CommitEligibilityFixture";
 import { readTrackedJoin } from "@test/fixtures/ForceJoinCountingStaging";
@@ -34,10 +33,6 @@ describe("Unit: BlockCommitService", function () {
 
     it("the stored proof refuses an executed block → the commit throws, nothing is gossiped, the stored proof does not change and the runtime aborts", async () => {
         await assertRefusedAppendAborts();
-    });
-
-    it("another block a dispute audit replayed at the next height → the writer's block is committed there and the peer stays in step", async () => {
-        await assertReplayedBlockAtNextHeightKeepsCommit();
     });
 
     describe("shouldSignBlock", function () {

@@ -7,7 +7,6 @@ import {
     assertNonChangeAdvanceKeepsOneHop,
     assertOldForkAdvanceKeepsActiveStoredProof,
     assertReRootKeepsHopAboveAnchor,
-    assertSideBlockKeepsStagedStoredProof,
     assertStaleAbortKeepsResponder,
     assertSyncAdvancesStoredProof,
     assertSyncFoldsNonChangeHop,
@@ -36,10 +35,6 @@ describe("Unit: AgreementManager stored proof", function () {
 
     it("S5: a sync to the final point already stored → the stored proof is unchanged", async function () {
         await assertSyncKeepsNotNewerStoredProof(TestSession.getHarness());
-    });
-
-    it("S6: a dispute audit stores a conflicting side block after the stored proof was staged → the install publishes the staged proof", async function () {
-        await assertSideBlockKeepsStagedStoredProof(TestSession.getHarness());
     });
 
     it("S6: the stored proof changes after the sync staged its own → the install aborts, the state is not published and the staged proof is not written", async function () {

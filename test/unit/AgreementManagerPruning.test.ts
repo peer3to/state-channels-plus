@@ -1,6 +1,9 @@
 import { Block, StateSnapshot } from "@/models";
 import { Codec, Type } from "@/utils";
-import { snapshotAt } from "@test/fixtures/DisputeAuditStaging";
+import {
+    snapshotAt,
+    stageLaggingParticipantBehindTail
+} from "@test/fixtures/DisputeAuditStaging";
 import { storedStateHashAt } from "@test/fixtures/DisputeWindowWorkflowStaging";
 import { stageMissingParticipantSignature } from "@test/fixtures/LateSignatureStaging";
 import { syncFromResponder } from "@test/fixtures/MilestoneSyncStaging";
@@ -34,7 +37,7 @@ import { expect } from "chai";
 const PRUNED = 0;
 
 describe("Unit: AgreementManager history pruning", function () {
-    it("final points advance over several blocks → the blocks, snapshots and states below the final point are gone; the final-point block with its snapshot and state, the tail and the fork genesis snapshot stay; the genesis state stays while the genesis is the anchor", async function () {
+    it("final points advance over several blocks → the blocks, snapshots and states below the final point are gone; the final-point block with its snapshot and state, the tail blocks and snapshots, the head state and the fork genesis snapshot stay; no other tail state stays; the genesis state stays while the genesis is the anchor", async function () {
         const h = TestSession.getHarness();
         const { forkId } = await stagePrunedChannel(h, { blockCount: 5 });
         const stored = (await storedProofView(h, PRUNED, forkId))!;
@@ -45,18 +48,44 @@ describe("Unit: AgreementManager history pruning", function () {
         const held = await heldHistory(h, PRUNED, forkId);
 
         const finalHeight = stored.finalized.height;
+        const headHeight = held.at(-1)!.height;
         for (const point of held) {
             const isKept = point.height >= finalHeight;
             expect(point, `height ${point.height}`).to.deep.equal({
                 height: point.height,
                 block: isKept,
                 snapshot: isKept,
-                state: isKept
+                state:
+                    point.height === finalHeight || point.height === headHeight
             });
         }
         expect(stored.isStateHeld, "the stored final state").to.equal(true);
         expect(await holdsForkGenesis(h, PRUNED, forkId)).to.equal(true);
         expect(await holdsForkGenesisState(h, PRUNED, forkId)).to.equal(true);
+    });
+
+    it("the final point stalls while a participant drops every block and the others author an unfinalized tail → a live peer holds the state only at its final point and its head; every tail block and snapshot stays", async function () {
+        const h = TestSession.getHarness();
+        const { forkId, live } = await stageLaggingParticipantBehindTail(h);
+        const livePeer = live[0]!;
+        const stored = (await storedProofView(h, livePeer, forkId))!;
+
+        const held = await heldHistory(h, livePeer, forkId);
+
+        const finalHeight = stored.finalized.height;
+        const headHeight = held.at(-1)!.height;
+        // premise - a tail block lies between the stalled final point and the head
+        expect(headHeight - finalHeight).to.be.greaterThan(1);
+        for (const point of held) {
+            if (point.height < finalHeight) continue;
+            expect(point, `height ${point.height}`).to.deep.equal({
+                height: point.height,
+                block: true,
+                snapshot: true,
+                state:
+                    point.height === finalHeight || point.height === headHeight
+            });
+        }
     });
 
     it("a snapshot update moves the chain anchor → below it the blocks, snapshots and states are gone; the anchor block with its snapshot and state and the fork genesis snapshot stay; the genesis state is gone", async function () {
@@ -97,7 +126,7 @@ describe("Unit: AgreementManager history pruning", function () {
         expect(await holdsForkGenesisState(h, PRUNED, forkId)).to.equal(false);
     });
 
-    it("the snapshots and states of an unfinalized tail are lost → the rebuild replays them from the final state: each is held again as it was, and the head does not move", async function () {
+    it("the snapshots and states of an unfinalized tail are lost → the rebuild replays them from the final state: each snapshot and the head state are held again as they were, and the head does not move", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(3, 5);
         await h.assert.sync.peersInSyncWait();
@@ -125,9 +154,9 @@ describe("Unit: AgreementManager history pruning", function () {
         ).to.deep.equal([false, false, false]);
         expect(isRebuilt).to.equal(true);
         expect(await heldHistory(h, PRUNED, forkId)).to.deep.equal(lost);
-        expect(await heldStatesAsExecuted(h, PRUNED, points)).to.deep.equal(
-            points.map(({ height }) => ({ height, isSameState: true }))
-        );
+        expect(
+            await heldStatesAsExecuted(h, PRUNED, [points.at(-1)!])
+        ).to.deep.equal([{ height: 4, isSameState: true }]);
         expect(await storedProofView(h, PRUNED, forkId)).to.deep.equal(before);
     });
 

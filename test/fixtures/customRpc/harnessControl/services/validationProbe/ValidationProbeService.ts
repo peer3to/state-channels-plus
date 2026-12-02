@@ -329,22 +329,6 @@ export class ValidationProbeService extends ANetworkRpcService<
     }
 
     /**
-     * Store a block straight into block storage, bypassing validation, as a
-     * dispute replay's write. Used to build a dispute-replay chain that is
-     * deliberately incomplete: a stored parent whose snapshot (or whose
-     * snapshot's state) is absent.
-     */
-    public storeBlockFixture(encodedBlockConfirmation: string): {
-        hash: string;
-    } {
-        const block = Block.fromBlockConfirmation(
-            Codec.decode(encodedBlockConfirmation, Type.BlockConfirmation)
-        );
-        this.sm.storage.blocks.storeBlock(block);
-        return { hash: String(block.hash) };
-    }
-
-    /**
      * Store a state snapshot straight into snapshot storage, so a fixture
      * parent can point at a snapshot whose state machine state is missing.
      */
@@ -770,7 +754,10 @@ export class ValidationProbeService extends ANetworkRpcService<
         const latest = this.sm.stateProofModule.latest(forkId)?.block;
         if (!latest) throw new Error("Expected a block on the current fork");
         for (let height = Number(latest.height); height >= 0; height--) {
-            const block = this.sm.stateProofModule.heldBlock(forkId, height);
+            const block = this.sm.stateProofModule.executedBlock(
+                forkId,
+                height
+            );
             if (!block || block.author !== this.sm.signerAddress) continue;
             const commitment =
                 await this.sm.stateChannelManagerContract.getBlockCallDataCommitment(
@@ -993,7 +980,7 @@ export class ValidationProbeService extends ANetworkRpcService<
                     },
                     { joined, left }
                 );
-                const stored = sm.stateProofModule.heldBlock(
+                const stored = sm.stateProofModule.executedBlock(
                     block.forkId,
                     block.hash
                 )!;
@@ -1114,7 +1101,7 @@ export class ValidationProbeService extends ANetworkRpcService<
         const forkId = sm.forkId;
         const held =
             conflict.heldHash &&
-            sm.stateProofModule.heldBlock(forkId, conflict.heldHash);
+            sm.stateProofModule.executedBlock(forkId, conflict.heldHash);
         const received =
             conflict.encodedReceived &&
             Block.fromBlockConfirmation(
@@ -1244,7 +1231,7 @@ export class ValidationProbeService extends ANetworkRpcService<
                 entry,
                 strategy
             );
-        const persisted = sm.stateProofModule.heldBlock(
+        const persisted = sm.stateProofModule.executedBlock(
             block.forkId,
             block.hash
         );

@@ -12,6 +12,7 @@ import {
     postFaultAfterFinalPoint,
     postForgedFinalHopDispute,
     hasLocalAnchor,
+    holdsAuditedState,
     holdsState,
     localFinalizedHeight,
     postSnapshotPastLaggingMirrors,
@@ -832,7 +833,7 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             expect(run.disputeFraudProofCount).to.equal(0);
             // the tail replayed from the verified posted state
             expect(
-                await holdsState(
+                await holdsAuditedState(
                     h,
                     staged.charlieIndex,
                     await snapshotAt(h, 0, staged.hopHeight)
@@ -871,12 +872,63 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             ).to.equal(false);
             // no tail block was replayed from another base
             expect(
-                await holdsState(
+                await holdsAuditedState(
                     h,
                     staged.charlieIndex,
                     await snapshotAt(h, 0, staged.hopHeight)
                 )
             ).to.equal(false);
+        });
+
+        it("an advance moves the auditor's final point and prunes the old final point's state while its audit is between the walk start and the replay -> the replay starts from the state read with the walk start: true, the latest state is the audit result", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 3);
+            const auditorIndex = 1;
+            const { dispute } = await h.dispute.fetchConstructedDispute(0);
+            // omitted data: no posted final state can stand in for the held one
+            expect(dispute.postedAuditingData).to.equal(false);
+            const lastMilestone =
+                dispute.input.stateProof.milestones.at(-1)!.blockConfirmations;
+            const finalBlock = Block.fromBlockConfirmation(lastMilestone[0]!);
+            const latestBlock = Block.fromBlockConfirmation(
+                lastMilestone.at(-1)!
+            );
+            const final = await snapshotAt(h, auditorIndex, finalBlock.height);
+            const latest = await snapshotAt(h, 0, latestBlock.height);
+            expect(await localFinalizedHeight(h, auditorIndex)).to.equal(
+                finalBlock.height
+            );
+            const walks = await h.rpcStub.holdProofWalks(auditorIndex, {
+                firstOnly: true,
+                afterWalkStart: true
+            });
+            const audit = h.dispute.auditDispute(auditorIndex, dispute);
+            audit.catch(() => undefined);
+            try {
+                await walks.waitUntilHeld([String(latestBlock.hash)]);
+                await h.transition.advanceState({
+                    count: 3,
+                    waitForFinalization: true
+                });
+                // premise: the final point moved and its old state is gone
+                expect(
+                    await localFinalizedHeight(h, auditorIndex)
+                ).to.be.greaterThan(finalBlock.height);
+                expect(await holdsState(h, auditorIndex, final)).to.equal(
+                    false
+                );
+                await walks.release(String(latestBlock.hash));
+            } finally {
+                await walks.restore();
+            }
+
+            const run = await audit;
+
+            expect(run).to.include({ outcome: "returned", isValid: true });
+            expect(run.disputeFraudProofCount).to.equal(0);
+            expect(await holdsAuditedState(h, auditorIndex, latest)).to.equal(
+                true
+            );
         });
     });
 

@@ -661,17 +661,18 @@ describe("Unit: SpectateService", function () {
                             (_, height) => height
                         ).filter(
                             (height) =>
-                                !!sm.stateProofModule.heldBlock(
+                                !!sm.stateProofModule.executedBlock(
                                     a.forkId,
                                     height
                                 )
                         ),
                         firstVerifiedBlockHash:
-                            sm.stateProofModule.heldBlock(
+                            sm.stateProofModule.executedBlock(
                                 a.forkId,
                                 a.firstHeight
                             )?.hash ?? null,
-                        plantedStored: !!sm.storage.blocks.getBlock(
+                        plantedStored: !!sm.stateProofModule.executedBlock(
+                            a.forkId,
                             a.plantedHash
                         ),
                         plantedSnapshotStored:

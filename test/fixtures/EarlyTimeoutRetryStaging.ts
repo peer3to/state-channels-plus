@@ -718,15 +718,6 @@ export async function skipHeightOnObserver(
         .control(observer)
         .query.getBlockByHeight(forkId, height)
         .request();
-    await h.execOnHost(
-        observer,
-        (sm, args) =>
-            sm.withMutex(
-                () => sm.storage.blocks.deleteBlock(args.forkId, args.height),
-                { taskName: "skip height" }
-            ),
-        { forkId, height }
-    );
     expect(
         await h.execOnHost(
             observer,
@@ -791,7 +782,7 @@ async function storeUnappliedPost(
     const { applied, writerSigned } = await h.execOnHost(
         h.getPeer(observerIndex),
         (sm, args) => {
-            const block = sm.stateProofModule.heldBlock(
+            const block = sm.stateProofModule.executedBlock(
                 args.forkId,
                 args.height
             )!;
