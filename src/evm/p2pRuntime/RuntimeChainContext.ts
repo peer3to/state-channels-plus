@@ -4,6 +4,7 @@ import MultiRpcProvider from "@/evm/p2pRuntime/rpcNodes/MultiRpcProvider";
 import RpcNodeProvider, {
     type ExpectedChain
 } from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
+import type { AInternalRpcRoot } from "@/rpc/internal/AInternalRpcRoot";
 import { assertLogQueryMaxBlocks, type Config } from "@/utils/config";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import type { Logger } from "@/utils/logging/Logger";
@@ -78,14 +79,15 @@ function anyNodeConnected(nodes: readonly RpcNodeProvider[]): Promise<boolean> {
  * once one node connected; the others keep connecting in the background.
  * Throws once every node's first attempt failed. When the nodes list the
  * light client endpoints, the provider answers chain reads from state the
- * nodes prove.
+ * nodes prove, in a root under `owner` when one is given.
  */
 export async function createRpcNodesProvider(
     config: Pick<
         Config,
         "PROVIDER_URL" | "PROVIDER_URLS" | "LIGHT_CLIENT_COMPARE_READS"
     >,
-    logger: Logger
+    logger: Logger,
+    owner?: AInternalRpcRoot
 ): Promise<MultiRpcProvider> {
     const expectedChain: ExpectedChain = {};
     const nodes = resolveProviderUrls(config).map(
@@ -106,7 +108,8 @@ export async function createRpcNodesProvider(
         );
     }
     return new LightClientRpcProvider(nodes, logger, PEER3_LIGHT_CLIENT_CHAIN, {
-        comparesReads: config.LIGHT_CLIENT_COMPARE_READS
+        comparesReads: config.LIGHT_CLIENT_COMPARE_READS,
+        owner
     });
 }
 
@@ -117,7 +120,8 @@ export async function createRpcNodesProvider(
 export async function createRuntimeChainContext(
     config: Config,
     signerSecret: string,
-    logger: Logger
+    logger: Logger,
+    owner?: AInternalRpcRoot
 ): Promise<RuntimeChainContext> {
     // a bad window size would only surface at the first catch-up
     assertLogQueryMaxBlocks(config.LOG_QUERY_MAX_BLOCKS);
@@ -126,6 +130,6 @@ export async function createRuntimeChainContext(
     const wallet = /^0x[0-9a-fA-F]{64}$/.test(secret)
         ? new Wallet(secret)
         : Wallet.fromPhrase(secret);
-    const provider = await createRpcNodesProvider(config, logger);
+    const provider = await createRpcNodesProvider(config, logger, owner);
     return { provider, signer: wallet.connect(provider) };
 }

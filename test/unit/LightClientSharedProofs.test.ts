@@ -1,9 +1,6 @@
 import StorageProofError from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/StorageProofError";
 import { HeldProofReader } from "@test/fixtures/lightClient/HeldProofReader";
-import {
-    lightClientOverReader,
-    servingNode
-} from "@test/fixtures/lightClient/PushedLightClientFixture";
+import { lightClientOverReader } from "@test/fixtures/lightClient/PushedLightClientFixture";
 import { recordingLogger } from "@test/fixtures/node/RpcNodesFixture";
 import { expect } from "chai";
 import { getAddress } from "ethers";
@@ -17,11 +14,7 @@ describe("LightClient shared proofs", function () {
     it("fails a read that shares a rejected proof with that proof's own error", async function () {
         const reader = new HeldProofReader(CONTRACT);
         const { logger } = recordingLogger("error");
-        const lightClient = lightClientOverReader(
-            await servingNode(logger),
-            logger,
-            reader
-        );
+        const lightClient = lightClientOverReader(logger, reader);
 
         // the call needs the contract's code, which an earlier read proves
         const codeRead = lightClient.getCode(CONTRACT);

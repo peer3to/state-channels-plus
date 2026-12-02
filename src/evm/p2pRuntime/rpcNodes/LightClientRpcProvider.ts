@@ -1,4 +1,8 @@
-import type { LightClient } from "./lightClient/LightClient";
+import type { NodeId } from "./lightClient/LightClient";
+import {
+    LightClientReadFailure,
+    type LightClientNodeAccess
+} from "./lightClient/LightClientBoundary";
 import type { LightClientChain } from "./lightClient/LightClientChain";
 import type {
     LightClientCounters,
@@ -6,20 +10,29 @@ import type {
     PushedStateCounters,
     ReadComparisonCounters
 } from "./lightClient/LightClientCounters";
-import { LightClientSubscriptions } from "./lightClient/LightClientSubscriptions";
+import {
+    LightClientSubscriptions,
+    type ContractAddress,
+    type SubscriptionKey
+} from "./lightClient/LightClientSubscriptions";
 import { NotLocalError } from "./lightClient/LightClientUnavailableError";
 import { LIGHT_CLIENT_METHODS } from "./lightClient/lightClientWire";
 import {
     paramsAtBlock,
     parseLocalRead,
+    type LightClientReads,
     type LocalAnswer,
     type LocalRead
 } from "./lightClient/LocalReadParser";
 import type { ProvenBlock } from "./lightClient/proof/AProvenStateReader";
-import StorageProofError from "./lightClient/proof/StorageProofError";
+import { RemoteLightClient } from "./lightClient/RemoteLightClient";
 import MultiRpcProvider from "./MultiRpcProvider";
 import { isMethodNotServed, NodeSocketSubscriptions } from "./RpcNodeProvider";
 import type RpcNodeProvider from "./RpcNodeProvider";
+import type { AInternalRpcRoot } from "@/rpc/internal/AInternalRpcRoot";
+import { deserializeError } from "@/rpc/internal/errorWire";
+import type { RemoteRoot } from "@/rpc/internal/RemoteRoot";
+import type { LightClientRoot } from "@/rpc/internal/roots/LightClientRoot";
 import type { ChannelId } from "@/types/types";
 import { indexedTopic } from "@/utils/bytes32";
 import { LoggerUtils } from "@/utils/LoggerUtils";
@@ -39,12 +52,21 @@ export type {
     ReadComparisonCounters
 } from "./lightClient/LightClientCounters";
 
+/** Most accepted pushed blocks whose timings are kept; past it the oldest goes. */
+const MAX_PUSHED_BLOCK_TIMINGS = 1024;
+
 /** Which light client endpoints a node lists. */
 type ListedEndpoints = {
     /** The subscription endpoints: the light client is on. */
     subscriptions: boolean;
     /** The watch of keys a read proves. */
     watch: boolean;
+};
+
+/** The light client root, once started, and the reads it answers. */
+type StartedLightClient = {
+    root: RemoteRoot<LightClientRoot>;
+    reads: LightClientReads;
 };
 
 /** A read's answer reduced to what must match: its return data, revert data or failure. */
@@ -131,15 +153,28 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
     };
     /** Whether each read answered locally is also asked of the node, for tests. */
     private readonly comparesReads: boolean;
+    /** The root the runtime disposes, and under which the light client root runs; none without one. */
+    private readonly owner?: AInternalRpcRoot;
     private readonly chain: LightClientChain;
     private readonly subscriptions: LightClientSubscriptions;
+    /** The name each node has for the light client root. */
+    private readonly nodeIds = new Map<RpcNodeProvider, NodeId>();
     /**
      * Started by the first read it may answer or the first channel followed,
      * so that a provider that does neither loads no EVM.
      */
-    private lightClient?: Promise<LightClient>;
+    private lightClient?: Promise<StartedLightClient>;
     /** The light client once started, for the pushes that arrive meanwhile. */
-    private startedLightClient?: LightClient;
+    private startedLightClient?: StartedLightClient;
+    /** The host root of the light client root, once created; disposed with the provider. */
+    private hostRoot?: { dispose(): Promise<void> };
+    /** The serving node and block floor the root was last told, to tell it only changes. */
+    private toldServing?: { node?: NodeId; blockFloor?: number };
+    /** The contract and node of each subscription the root was told of. */
+    private readonly subscribed = new Map<
+        SubscriptionKey,
+        { contract: ContractAddress; node: RpcNodeProvider }
+    >();
     /** Which light client endpoints each node lists, once it answered. */
     private readonly endpointsListed = new Map<
         RpcNodeProvider,
@@ -167,11 +202,16 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         nodes: readonly RpcNodeProvider[],
         logger: Logger,
         chain: LightClientChain,
-        { comparesReads = false }: { comparesReads?: boolean } = {}
+        {
+            comparesReads = false,
+            owner
+        }: { comparesReads?: boolean; owner?: AInternalRpcRoot } = {}
     ) {
         super(nodes, logger);
         this.chain = chain;
         this.comparesReads = comparesReads;
+        this.owner = owner;
+        nodes.forEach((node, index) => this.nodeIds.set(node, `node-${index}`));
         // a node on a new socket may be another node behind the same URL: it is asked again
         for (const node of nodes)
             this.unwatchNodes.push(
@@ -186,12 +226,10 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
             chain.blockTimeMs,
             {
                 subscribed: (key, contract, node) =>
-                    this.startedLightClient?.subscribed(key, contract, node),
-                unsubscribed: (key) =>
-                    this.startedLightClient?.unsubscribed(key),
+                    this.subscribedToLightClient(key, contract, node),
+                unsubscribed: (key) => this.unsubscribedFromLightClient(key),
                 pushed: (key, message, receivedAt) =>
-                    this.startedLightClient?.pushed(key, message, receivedAt) ??
-                    true,
+                    this.pushedToLightClient(key, message, receivedAt),
                 resubscribed: () => this.pushedStateCounters.resubscriptions++,
                 servesWatch: (node) => this.servesWatch(node)
             }
@@ -263,6 +301,14 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         for (const unwatch of this.unwatchNodes.splice(0)) unwatch();
         void this.headSockets.clear();
         super.destroy();
+        const hostRoot = this.hostRoot;
+        this.hostRoot = undefined;
+        // the runtime's disposal may have disposed it already: that is safe
+        void hostRoot
+            ?.dispose()
+            .catch((error: unknown) =>
+                this.logger.warn("Light client root disposal failed", { error })
+            );
     }
 
     // Overrides MultiRpcProvider.noteDeliveredLog: a log a node delivered
@@ -299,8 +345,10 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
     }
 
     private raiseSeenBlock(node: RpcNodeProvider, blockNumber: number): void {
-        if (blockNumber > (this.highestSeenBlocks.get(node) ?? -1))
+        if (blockNumber > (this.highestSeenBlocks.get(node) ?? -1)) {
             this.highestSeenBlocks.set(node, blockNumber);
+            this.tellServing();
+        }
     }
 
     /** The light client's answer to `request`, or undefined when the nodes answer it. */
@@ -316,9 +364,14 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
             }
             // a node that serves the endpoints now pushes what is followed
             this.startSubscriptions();
-            const { value: answer, block } = await read(
-                await this.getLightClient()
-            );
+            const { reads } = await this.getLightClient();
+            // a read sees the serving node and floor this provider holds as it sends the read
+            this.tellServing();
+            const { value: answer, block, source } = await read(reads);
+            if (source === "pushedState")
+                this.lightClientCounters.fromPushedState++;
+            else if (source === "nodeProof")
+                this.lightClientCounters.withFallbackRead++;
             if (this.comparesReads)
                 await this.compareWithNode(node, request, answer, block);
             return { id: request.id, ...answer };
@@ -329,15 +382,14 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
                 this.lightClientCounters.leftToNodes++;
             } else {
                 this.lightClientCounters.failed++;
+                const failure =
+                    error instanceof LightClientReadFailure ? error : undefined;
                 this.logger.error(
                     "Light client failed a read; asking the nodes",
                     {
                         ...LoggerUtils.getChainReadMetadata(request),
-                        reason:
-                            error instanceof StorageProofError
-                                ? "proof rejected"
-                                : "read failed",
-                        error
+                        reason: failure?.reason ?? "read failed",
+                        error: failure?.failure ?? error
                     }
                 );
             }
@@ -418,7 +470,7 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         return sent?.result !== undefined && sent.result !== null;
     }
 
-    private getLightClient(): Promise<LightClient> {
+    private getLightClient(): Promise<StartedLightClient> {
         // a failed start is not kept: the next read starts it again
         this.lightClient ??= this.startLightClient().catch((error) => {
             this.lightClient = undefined;
@@ -427,51 +479,51 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         return this.lightClient;
     }
 
-    private async startLightClient(): Promise<LightClient> {
+    private async startLightClient(): Promise<StartedLightClient> {
         // Loaded here, not at import: the light client brings the EVM's
         // module graph, which only a provider that answers reads pays for.
-        const { LightClient } = await import("./lightClient/LightClient");
-        this.startedLightClient = new LightClient({
-            reader: this.chain.createReader(
-                (method, params) => this.requestNode(method, params),
-                {
-                    repeated: async (keys, block) => {
-                        const repeated = this.subscriptions.repeatedKeys(
-                            keys,
-                            block
-                        );
-                        const node = this.servingNode();
-                        if (!node || !(await this.servesWatch(node))) return [];
-                        return repeated;
-                    },
-                    watch: async (keys, block) => {
-                        const node = this.servingNode();
-                        if (!node || !(await this.servesWatch(node)))
-                            return undefined;
-                        return await this.subscriptions.watchKeys(
-                            node,
-                            keys,
-                            block
-                        );
-                    }
+        const [{ createRoot }, { LightClientHostRoot }] = await Promise.all([
+            import("@/rpc/internal/createRoot"),
+            import("@/rpc/internal/roots/LightClientHostRoot")
+        ]);
+        let lightClientRoot: RemoteRoot<LightClientRoot> | undefined;
+        const options = {
+            args: { lightClient: { customPrecompiles: [] } },
+            local: {
+                access: this.nodeAccess(),
+                lightClientStarted: (root: RemoteRoot<LightClientRoot>) => {
+                    lightClientRoot = root;
                 }
-            ),
-            createPartition: () => this.chain.createPartition(),
-            servingNode: () => this.servingNode(),
-            chainPrecompiles: this.chain.chainPrecompiles,
-            hardfork: this.chain.hardfork,
-            ethereumPrecompiles: this.chain.ethereumPrecompiles,
-            getChainId: async () => (await this.getNetwork()).chainId,
-            blockFloor: () => {
-                const node = this.servingNode();
-                return node && this.highestSeenBlocks.get(node);
             },
-            pushWaitMs: this.chain.blockTimeMs,
-            counters: this.lightClientCounters,
-            pushedState: this.pushedStateCounters,
-            pushedBlockTimings: this.pushedBlockTimings,
-            logger: this.logger
-        });
+            logger: this.logger.child({ component: LightClientHostRoot.name })
+        };
+        // the runtime's disposal covers a host root under its owner
+        const hostRoot = this.owner
+            ? await createRoot(LightClientHostRoot, {
+                  ...options,
+                  parent: this.owner,
+                  mode: "inline"
+              })
+            : await createRoot(LightClientHostRoot, options);
+        if (this.destroyed) {
+            await hostRoot.dispose();
+            throw new Error("RPC node provider destroyed; no light client");
+        }
+        this.hostRoot = hostRoot;
+        if (!lightClientRoot)
+            throw new Error("The light client root did not start");
+        this.startedLightClient = {
+            root: lightClientRoot,
+            reads: new RemoteLightClient(lightClientRoot)
+        };
+        this.toldServing = undefined;
+        this.tellServing();
+        // the serving node changes when a node connects or its socket ends
+        for (const node of this.nodes)
+            this.unwatchNodes.push(
+                node.watchSockets(() => this.tellServing()),
+                node.watchConnectionLoss(() => this.tellServing())
+            );
         // each node's new heads come over its sockets, without polling
         for (const node of this.nodes)
             this.unwatchNodes.push(
@@ -485,6 +537,137 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
                 })
             );
         return this.startedLightClient;
+    }
+
+    /** What the light client root asks of the nodes, answered in this thread. */
+    private nodeAccess(): LightClientNodeAccess {
+        return {
+            requestNode: (method, params) => this.requestNode(method, params),
+            repeatedKeys: async (keys, block) => {
+                const repeated = this.subscriptions.repeatedKeys(keys, block);
+                const node = this.servingNode();
+                if (!node || !(await this.servesWatch(node))) return [];
+                return repeated;
+            },
+            watchKeys: async (keys, block) => {
+                const node = this.servingNode();
+                if (!node || !(await this.servesWatch(node))) return undefined;
+                return await this.subscriptions.watchKeys(node, keys, block);
+            },
+            chainId: async () => (await this.getNetwork()).chainId
+        };
+    }
+
+    /**
+     * Tells the light client root the serving node and its block floor when
+     * they changed since it was last told. Sent in order with the reads and
+     * pushes that follow, so that each sees what this provider held when it
+     * sent it.
+     */
+    private tellServing(): void {
+        const started = this.startedLightClient;
+        if (!started) return;
+        const node = this.servingNode();
+        const serving = {
+            node: node && this.nodeIds.get(node),
+            blockFloor: node && this.highestSeenBlocks.get(node)
+        };
+        const told = this.toldServing;
+        if (
+            told &&
+            told.node === serving.node &&
+            told.blockFloor === serving.blockFloor
+        )
+            return;
+        this.toldServing = serving;
+        this.tellLightClient(() =>
+            started.root.rpc.lightClient
+                .servingChanged(serving.node, serving.blockFloor)
+                .send()
+        );
+    }
+
+    /** Subscription `key` on a socket of `node` began: the light client root holds a partition for it. */
+    private subscribedToLightClient(
+        key: SubscriptionKey,
+        contract: ContractAddress,
+        node: RpcNodeProvider
+    ): void {
+        const started = this.startedLightClient;
+        if (!started) return;
+        this.subscribed.set(key, { contract, node });
+        this.tellLightClient(() =>
+            started.root.rpc.lightClient
+                .subscribed(key, contract, this.nodeIds.get(node)!)
+                .send()
+        );
+    }
+
+    private unsubscribedFromLightClient(key: SubscriptionKey): void {
+        this.subscribed.delete(key);
+        const started = this.startedLightClient;
+        if (!started) return;
+        this.tellLightClient(() =>
+            started.root.rpc.lightClient.unsubscribed(key).send()
+        );
+    }
+
+    /**
+     * Hands a message pushed to subscription `key` to the light client root.
+     * False when it refuses the message: the subscription is opened again.
+     */
+    private async pushedToLightClient(
+        key: SubscriptionKey,
+        message: unknown,
+        receivedAt: number
+    ): Promise<boolean> {
+        const started = this.startedLightClient;
+        if (!started) return true;
+        this.tellServing();
+        let reply;
+        try {
+            reply = await started.root.rpc.lightClient
+                .pushed(key, message, receivedAt)
+                .request();
+        } catch (error) {
+            // closed while the root took the push: nothing is left to follow
+            if (this.isClosed) return true;
+            this.logger.error("Light client could not take a pushed block", {
+                error
+            });
+            return false;
+        }
+        if (reply.status === "accepted") {
+            // the block it already holds, pushed again, has no timing
+            if (reply.timing) {
+                this.pushedStateCounters.acceptedBlocks++;
+                this.pushedBlockTimings.push(reply.timing);
+                if (this.pushedBlockTimings.length > MAX_PUSHED_BLOCK_TIMINGS)
+                    this.pushedBlockTimings.shift();
+            }
+            return true;
+        }
+        this.pushedStateCounters.refusedBlocks++;
+        const subscription = this.subscribed.get(key);
+        this.logger.error("Light client refused a pushed block", {
+            contract: subscription?.contract,
+            ...(subscription &&
+                LoggerUtils.getRpcNodeMetadata(subscription.node.url)),
+            error: deserializeError(reply.error)
+        });
+        return false;
+    }
+
+    /** Sends to the light client root; a root that is gone is a closed provider's, and only then silent. */
+    private tellLightClient(send: () => void): void {
+        try {
+            send();
+        } catch (error) {
+            if (this.isClosed) return;
+            this.logger.error("Light client root could not be told", {
+                error
+            });
+        }
     }
 
     /**

@@ -1,8 +1,4 @@
-import type {
-    LightClientCounters,
-    PushedBlockTiming,
-    PushedStateCounters
-} from "./LightClientCounters";
+import type { PushedBlockTiming } from "./LightClientCounters";
 import { LightClientState } from "./LightClientState";
 import type {
     ContractAddress,
@@ -12,7 +8,6 @@ import {
     LightClientUnavailableError,
     NotLocalError
 } from "./LightClientUnavailableError";
-import type RpcNodeProvider from "../RpcNodeProvider";
 import type { ProvenAccount } from "./proof/AAccountProofVerifier";
 import type AProvenStateReader from "./proof/AProvenStateReader";
 import type {
@@ -23,7 +18,6 @@ import type {
 } from "./proof/AProvenStateReader";
 import type APushedPartition from "./proof/APushedPartition";
 import { createEvm } from "@/evm/EvmFactory";
-import { LoggerUtils } from "@/utils/LoggerUtils";
 import type { Logger } from "@/utils/logging/Logger";
 import { Mutex } from "@/utils/Mutex";
 import type { EVM, EVMOpts } from "@ethereumjs/evm";
@@ -36,18 +30,18 @@ import { getBytes, hexlify, toBeHex, zeroPadValue } from "ethers";
  */
 const MAX_DISCOVERY_PASSES = 256;
 
-/** Most accepted pushed blocks whose timings are kept; past it the oldest goes. */
-const MAX_PUSHED_BLOCK_TIMINGS = 1024;
-
 /** Whether a call's outcome answers it: a call that failed locally goes to the node. */
 function isCallAnswer(outcome: LocalCallOutcome): boolean {
     return outcome.kind !== "failure";
 }
 
-/** The state one subscription on a socket of `node` pushed, for the contract it follows. */
+/** The name the provider gives a node; the light client knows nodes by it only. */
+export type NodeId = string;
+
+/** The state one subscription on a socket of the node `node` pushed, for the contract it follows. */
 type Subscription = {
     contract: ContractAddress;
-    node: RpcNodeProvider;
+    node: NodeId;
     partition: APushedPartition;
 };
 
@@ -121,8 +115,30 @@ export type LocalCall = {
     value?: bigint;
 };
 
-/** A read's answer and the block whose state root proved it. */
-export type ProvenAnswer<T> = { value: T; block: ProvenBlock };
+/**
+ * Where a read's answer came from: state the subscriptions pushed alone, or
+ * state of which at least one proof came from a node on request.
+ */
+export type ReadSource = "pushedState" | "nodeProof";
+
+/**
+ * A read's answer and the block whose state root proved it. `source` is
+ * absent when the value does not answer the read: a call that failed locally.
+ */
+export type ProvenAnswer<T> = {
+    value: T;
+    block: ProvenBlock;
+    source?: ReadSource;
+};
+
+/**
+ * What a push to a subscription came to: refused, with the error that
+ * refused it, or accepted. An accepted block that the subscription did not
+ * hold yet carries its timing.
+ */
+export type PushedResult =
+    | { accepted: false; error: unknown }
+    | { accepted: true; timing?: PushedBlockTiming };
 
 /** How a call ended, as an RPC node would report it. */
 export type LocalCallOutcome =
@@ -136,12 +152,6 @@ export type LightClientOptions = {
     /** A partition of the chain's proof representation, for one subscription. */
     createPartition: () => APushedPartition;
     /**
-     * The node the chain access sends its requests to now. Only what its
-     * subscriptions pushed is read: another endpoint's pushes cannot move
-     * the block a read is made at.
-     */
-    servingNode: () => RpcNodeProvider | undefined;
-    /**
      * Addresses the chain answers with a precompile of its own that the
      * local EVM does not reproduce, lowercase.
      */
@@ -151,21 +161,8 @@ export type LightClientOptions = {
     /** The addresses of Ethereum's precompiles the chain serves, lowercase; the local EVM runs no other. */
     ethereumPrecompiles: readonly string[];
     getChainId: () => Promise<bigint>;
-    /**
-     * The highest block the serving node has shown the chain access, in its
-     * new heads, the logs it delivered and the receipts, blocks, logs and
-     * block numbers it answered: no read is made at an earlier block. Other
-     * nodes' blocks do not count.
-     */
-    blockFloor: () => number | undefined;
-    /** The longest a read waits for the serving node to push the block at {@link blockFloor}. */
+    /** The longest a read waits for the serving node to push the block at the block floor. */
     pushWaitMs: number;
-    /** Counted on: the reads this light client answers. */
-    counters: LightClientCounters;
-    /** Counted on: the pushed blocks it takes. */
-    pushedState: PushedStateCounters;
-    /** Appended to: the stages of each accepted pushed block, at most the last 1024. */
-    pushedBlockTimings: PushedBlockTiming[];
     logger: Logger;
 };
 
@@ -200,7 +197,17 @@ export class LightClient {
      * The nodes a read waited for in vain, until one of their subscriptions
      * pushes again: reads served by them do not wait.
      */
-    private readonly stalledNodes = new Set<RpcNodeProvider>();
+    private readonly stalledNodes = new Set<NodeId>();
+    /**
+     * The node the chain access sends its requests to now, and the highest
+     * block it has shown the chain access (in its new heads, the logs it
+     * delivered and the receipts, blocks, logs and block numbers it
+     * answered): no read is made at an earlier block. Only what the
+     * subscriptions on that node pushed is read: another endpoint's pushes
+     * cannot move the block a read is made at. Told by
+     * {@link servingChanged}; other nodes' blocks do not count.
+     */
+    private serving: { node?: NodeId; blockFloor?: number } = {};
     /** The block the held state was proven at. */
     private block?: ProvenBlock;
     /**
@@ -214,7 +221,7 @@ export class LightClient {
      * node under that floor takes its answer instead of asking again.
      */
     private headLookup?: {
-        node: RpcNodeProvider | undefined;
+        node: NodeId | undefined;
         floor: number | undefined;
         head: Promise<ProvenBlock>;
     };
@@ -229,11 +236,19 @@ export class LightClient {
         });
     }
 
+    /**
+     * The chain access sends its requests to `node` now, and `node` has
+     * shown it blocks up to `blockFloor`. A read made after this sees them.
+     */
+    servingChanged(node: NodeId | undefined, blockFloor: number | undefined) {
+        this.serving = { node, blockFloor };
+    }
+
     /** Subscription `key` on a socket of `node` follows the contract at `contract`: its pushes go to a partition of its own. */
     subscribed(
         key: SubscriptionKey,
         contract: ContractAddress,
-        node: RpcNodeProvider
+        node: NodeId
     ): void {
         this.subscriptions.set(key, {
             contract,
@@ -249,24 +264,22 @@ export class LightClient {
 
     /**
      * Takes a message pushed to subscription `key`, received at `receivedAt`.
-     * False when it is refused: the subscription holds nothing, and it must
-     * sync again.
+     * Refused when the subscription holds nothing after it: it must sync
+     * again.
      */
     pushed(
         key: SubscriptionKey,
         message: unknown,
         receivedAt: number
-    ): boolean {
+    ): PushedResult {
         const subscription = this.subscriptions.get(key);
-        if (!subscription) return true;
+        if (!subscription) return { accepted: true };
         try {
             const accepted = subscription.partition.accept(message);
             // the block it already holds, pushed again
-            if (!accepted) return true;
-            this.options.pushedState.acceptedBlocks++;
+            if (!accepted) return { accepted: true };
             const { stages } = accepted;
-            const timings = this.options.pushedBlockTimings;
-            timings.push({
+            const timing = {
                 number: accepted.block.number,
                 executedAt: stages.executedAt,
                 builtAt: stages.builtAt,
@@ -275,19 +288,12 @@ export class LightClient {
                 verifiedAt: Date.now(),
                 newNodes: accepted.newNodes,
                 heldNodes: accepted.heldNodes
-            });
-            if (timings.length > MAX_PUSHED_BLOCK_TIMINGS) timings.shift();
+            };
             this.stalledNodes.delete(subscription.node);
             for (const waiter of [...this.pushWaiters]) waiter();
-            return true;
+            return { accepted: true, timing };
         } catch (error) {
-            this.options.pushedState.refusedBlocks++;
-            this.options.logger.error("Light client refused a pushed block", {
-                contract: subscription.contract,
-                ...LoggerUtils.getRpcNodeMetadata(subscription.node.url),
-                error
-            });
-            return false;
+            return { accepted: false, error };
         }
     }
 
@@ -412,7 +418,7 @@ export class LightClient {
         // the block read at is never below the floor or the newest push, so an older number cannot match
         if (blockNumber !== undefined) {
             const lowest = Math.max(
-                this.options.blockFloor() ?? -1,
+                this.serving.blockFloor ?? -1,
                 this.newestPushedBlock()?.block.number ?? -1
             );
             if (blockNumber < lowest)
@@ -484,13 +490,14 @@ export class LightClient {
                 const misses = this.state.takeMisses();
                 if (misses.length === 0) {
                     if ("error" in outcome) throw outcome.error;
-                    if (isAnswer(outcome.value)) {
-                        // state a node proved for an earlier read at this block counts too
-                        if (askedNode || this.state.takeUsedNodeProof())
-                            this.options.counters.withFallbackRead++;
-                        else this.options.counters.fromPushedState++;
-                    }
-                    return { value: outcome.value, block };
+                    if (!isAnswer(outcome.value))
+                        return { value: outcome.value, block };
+                    // state a node proved for an earlier read at this block counts too
+                    const source =
+                        askedNode || this.state.takeUsedNodeProof()
+                            ? "nodeProof"
+                            : "pushedState";
+                    return { value: outcome.value, block, source };
                 }
                 // the pass ran on placeholders: its outcome is discarded
                 undecided = this.fillFromPartitions(block, misses);
@@ -612,13 +619,13 @@ export class LightClient {
      * and the read is then made at the node's best block.
      */
     private async pushedBlockAtFloor(): Promise<PushedBlock | undefined> {
-        const floor = this.options.blockFloor();
+        const floor = this.serving.blockFloor;
         const isAtFloor = (pushed: PushedBlock | undefined) =>
             pushed !== undefined &&
             (floor === undefined || pushed.block.number >= floor);
         const pushed = this.newestPushedBlock();
         if (pushed === undefined || isAtFloor(pushed)) return pushed;
-        const serving = this.options.servingNode();
+        const serving = this.serving.node;
         // the serving node's pushes stopped: waiting again only delays the read
         if (serving && this.stalledNodes.has(serving)) return undefined;
         return await new Promise<PushedBlock | undefined>((resolve) => {
@@ -646,7 +653,7 @@ export class LightClient {
      */
     private async headAtFloor(): Promise<ProvenBlock> {
         const head = await this.bestBlock();
-        const floor = this.options.blockFloor();
+        const floor = this.serving.blockFloor;
         if (floor !== undefined && head.number < floor)
             throw new LightClientUnavailableError(
                 `The endpoint's best block ${head.number} is below the block floor ${floor}`
@@ -660,8 +667,8 @@ export class LightClient {
      * since the node may then have shown a block its answer predates.
      */
     private bestBlock(): Promise<ProvenBlock> {
-        const node = this.options.servingNode();
-        const floor = this.options.blockFloor();
+        const node = this.serving.node;
+        const floor = this.serving.blockFloor;
         const pending = this.headLookup;
         if (pending && pending.node === node && pending.floor === floor)
             return pending.head;
@@ -730,7 +737,7 @@ export class LightClient {
 
     /** The partitions of the subscriptions on the node the chain access sends its requests to now. */
     private servingPartitions(): APushedPartition[] {
-        const serving = this.options.servingNode();
+        const serving = this.serving.node;
         return [...this.subscriptions.values()]
             .filter(({ node }) => node === serving)
             .map(({ partition }) => partition);

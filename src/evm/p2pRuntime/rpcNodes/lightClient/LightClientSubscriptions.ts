@@ -44,8 +44,14 @@ export type LightClientSubscriptionListener = {
     /**
      * The node pushed `message` to it at `receivedAt`. False when the message
      * is refused: the subscription is opened again, so that the node syncs it.
+     * The answer may come later; the messages of one subscription are handed
+     * over one at a time, in the order they arrived.
      */
-    pushed(key: SubscriptionKey, message: unknown, receivedAt: number): boolean;
+    pushed(
+        key: SubscriptionKey,
+        message: unknown,
+        receivedAt: number
+    ): Promise<boolean>;
     /** A subscription was opened again: the node ended it, or the listener refused a push. */
     resubscribed(): void;
     /** Whether `node` lists the method that watches keys. */
@@ -77,6 +83,8 @@ type HeldSubscription = {
     topics: readonly LogTopic[];
     /** Whether the listener took its first message: the node then knows its id for a watch. */
     hasPushed: boolean;
+    /** The messages of this subscription handed over so far; each is handed over after the one before it was answered. */
+    handedOver: Promise<void>;
 };
 
 /** Whether `answer` is a watch of `keys` at `block`: its proof is the reader's to check. */
@@ -364,7 +372,7 @@ export class LightClientSubscriptions {
             return;
         }
         // the node ends a subscription that fell behind with an error
-        if (error !== undefined)
+        if (error !== undefined) {
             this.logger.warn(
                 "RPC node ended a light client subscription; subscribing again",
                 {
@@ -372,9 +380,46 @@ export class LightClientSubscriptions {
                     error
                 }
             );
-        const accepted =
-            error === undefined &&
-            this.listener.pushed(held.key, result, receivedAt);
+            // after the messages it ended: they were pushed before it
+            held.handedOver = held.handedOver.then(() => {
+                if (subscribed.byId.get(held.id) === held)
+                    this.reopen(socket, subscribed, held);
+            });
+            return;
+        }
+        held.handedOver = held.handedOver.then(() =>
+            this.handOver(socket, subscribed, held, result, receivedAt)
+        );
+    }
+
+    /**
+     * Hands `message` to the listener once the messages before it were
+     * answered, and opens the subscription again if the listener refuses it.
+     */
+    private async handOver(
+        socket: NodeSocket,
+        subscribed: SubscribedSocket,
+        held: HeldSubscription,
+        message: unknown,
+        receivedAt: number
+    ): Promise<void> {
+        // a subscription that ended or was opened again meanwhile hands on nothing
+        if (subscribed.byId.get(held.id) !== held) return;
+        let accepted: boolean;
+        try {
+            accepted = await this.listener.pushed(
+                held.key,
+                message,
+                receivedAt
+            );
+        } catch (error) {
+            this.logger.error("Light client could not take a pushed message", {
+                ...LoggerUtils.getRpcNodeMetadata(subscribed.node.url),
+                error
+            });
+            accepted = false;
+        }
+        if (subscribed.byId.get(held.id) !== held) return;
         if (!accepted) {
             this.reopen(socket, subscribed, held);
             return;
@@ -514,7 +559,13 @@ export class LightClientSubscriptions {
                 throw error;
             }
             subscribed.isSubscribing = false;
-            const subscription = { id, key, topics, hasPushed: false };
+            const subscription = {
+                id,
+                key,
+                topics,
+                hasPushed: false,
+                handedOver: Promise.resolve()
+            };
             subscribed.held.set(address, subscription);
             subscribed.byId.set(id, subscription);
             const early = subscribed.early.get(id) ?? [];

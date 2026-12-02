@@ -18,9 +18,15 @@ export type LocalAnswer =
     | { result: unknown }
     | { error: JsonRpcError["error"] };
 
+/** What a read of the light client asks of it: {@link LightClient}'s reads, here or across a root boundary. */
+export type LightClientReads = Pick<
+    LightClient,
+    "call" | "getStorageAt" | "getBalance" | "getTransactionCount" | "getCode"
+>;
+
 /** A request the light client can answer, ready to run; it answers with the block that proved it. */
 export type LocalRead = (
-    lightClient: LightClient
+    lightClient: LightClientReads
 ) => Promise<ProvenAnswer<LocalAnswer>>;
 
 /** JSON-RPC error code nodes use for a reverted call. */
@@ -133,25 +139,25 @@ const ACCOUNT_READS: Record<
     (address: string, blockNumber: number | undefined) => LocalRead
 > = {
     eth_getBalance: (address, blockNumber) => async (lightClient) => {
-        const { value, block } = await lightClient.getBalance(
+        const { value, ...proven } = await lightClient.getBalance(
             address,
             blockNumber
         );
-        return { value: { result: toQuantity(value) }, block };
+        return { ...proven, value: { result: toQuantity(value) } };
     },
     eth_getCode: (address, blockNumber) => async (lightClient) => {
-        const { value, block } = await lightClient.getCode(
+        const { value, ...proven } = await lightClient.getCode(
             address,
             blockNumber
         );
-        return { value: { result: value }, block };
+        return { ...proven, value: { result: value } };
     },
     eth_getTransactionCount: (address, blockNumber) => async (lightClient) => {
-        const { value, block } = await lightClient.getTransactionCount(
+        const { value, ...proven } = await lightClient.getTransactionCount(
             address,
             blockNumber
         );
-        return { value: { result: toQuantity(value) }, block };
+        return { ...proven, value: { result: toQuantity(value) } };
     }
 };
 
@@ -187,8 +193,11 @@ export function parseLocalRead(request: JsonRpcPayload): LocalRead | undefined {
             if (!call) return undefined;
             const { number } = blockOfTag(params[1])!;
             return async (lightClient) => {
-                const { value, block } = await lightClient.call(call, number);
-                return { value: callAnswer(value), block };
+                const { value, ...proven } = await lightClient.call(
+                    call,
+                    number
+                );
+                return { ...proven, value: callAnswer(value) };
             };
         }
         case "eth_getStorageAt": {
@@ -203,12 +212,12 @@ export function parseLocalRead(request: JsonRpcPayload): LocalRead | undefined {
             )
                 return undefined;
             return async (lightClient) => {
-                const { value, block } = await lightClient.getStorageAt(
+                const { value, ...proven } = await lightClient.getStorageAt(
                     address,
                     slot,
                     at.number
                 );
-                return { value: { result: value }, block };
+                return { ...proven, value: { result: value } };
             };
         }
         case "eth_getBalance":
