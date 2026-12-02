@@ -1373,9 +1373,12 @@ export async function addStoredSignature(
     const stored = await h.execOnHost(
         h.getPeer(peerIndex),
         (sm, args) =>
-            sm.stateProofModule.addSignatures(sm.forkId, args.blockHash, [
-                args.signature
-            ]),
+            sm.stateProofModule.apply({
+                kind: "signatures",
+                forkId: sm.forkId,
+                blockHash: args.blockHash,
+                signatures: [args.signature]
+            }),
         { signature, blockHash: block!.hash }
     );
     expect(stored, `a tail block at height ${height}`).to.equal(true);

@@ -14,23 +14,30 @@ import {
     toStoredProof
 } from "./storedTail";
 import {
+    type AnchorInput,
     type BlockPair,
     type BuiltStateProof,
     ConflictBasis,
     ConflictLoser,
+    type ExecutedBlockInput,
     type FinalHistory,
+    type GenesisInput,
     type HeldHistory,
     type InstallableVerdict,
     MergeResult,
+    type PostedBlockInput,
+    type ProofInput,
     type ProofStart,
     ProofTier,
     type ProofTierWalk,
     type ProofVerdict,
     type ReceivedProof,
+    type ReceivedProofInput,
     type ReceivedProofPorts,
     type ReplayBase,
     type ReplayedPoint,
     ReRootVerdict,
+    type SignaturesInput,
     type StatePoint,
     type StagedProofWrite,
     type StateProofEvidence,
@@ -165,6 +172,57 @@ class StateProofModule {
     }
 
     /**
+     * Applies one write to the stored proof and returns its verdict; the
+     * caller acts on it. An executed block is stored with its snapshot and
+     * state and appended (false: refused). Late signatures join a block
+     * that can still take one (false: past, unknown or none new). A posted
+     * block's on-chain timestamp is kept for a tail block (false: not one).
+     * A fork genesis restarts its fork's proof. A chain anchor re-roots it
+     * (`ReRootVerdict`). A received proof's installable verdict is staged,
+     * then written under the state mutex with its sync's chain data
+     * (`MergeResult`). Each write advances, compacts and prunes inside.
+     */
+    public apply(input: ExecutedBlockInput): boolean;
+    public apply(input: SignaturesInput): boolean;
+    public apply(input: PostedBlockInput): boolean;
+    public apply(input: GenesisInput): void;
+    public apply(input: AnchorInput): Promise<ReRootVerdict>;
+    public apply(input: ReceivedProofInput): Promise<MergeResult>;
+    public apply(
+        input: ProofInput
+    ): boolean | void | Promise<ReRootVerdict> | Promise<MergeResult> {
+        switch (input.kind) {
+            case "block":
+                return this.commitBlock(input.block, input.after);
+            case "signatures":
+                return this.addSignatures(
+                    input.forkId,
+                    input.blockHash,
+                    input.signatures
+                );
+            case "posted":
+                return this.setOnChainTimestamp(
+                    input.forkId,
+                    input.blockHash,
+                    input.timestamp
+                );
+            case "genesis":
+                return this.resetStoredProof(
+                    input.genesis.snapshot,
+                    input.genesis.encodedState
+                );
+            case "anchor":
+                return this.reRootStoredProof(input.anchor);
+            case "proof":
+                return this.mergeReceived(
+                    input.received,
+                    input.verdict,
+                    input.persistChainData
+                );
+        }
+    }
+
+    /**
      * The proof of `forkId` through `blockHeight` (default: the head when the
      * stored proof is read) from the stored proof: its
      * hops in order while they fit below `blockHeight`, then the unfinalized
@@ -286,167 +344,6 @@ class StateProofModule {
     }
 
     /**
-     * Brings the stored proof of `forkId` up to this node's own final point
-     * over its tail. Each new final point is appended,
-     * and the result is brought to its minimal form (`tryMinimize`). It is
-     * written only when it verifies from its anchor and nothing else wrote
-     * its points meanwhile; a block appended meanwhile is kept. Called for
-     * the active fork only; never by the dispute audit. The state at a new
-     * final point below the head is not held, except at the head the last
-     * append replaced: it is replayed from the old
-     * final point while the state mutex is held, outside the write queue (a
-     * mutex holder can wait for that queue), and the advance runs again.
-     */
-    public async advanceStoredProof(forkId: ForkId): Promise<void> {
-        let replayedFor: Hash | undefined;
-        for (;;) {
-            const waiting = await this.queueAdvance(forkId);
-            // done, or the replayed state did not let it reach that point
-            if (!waiting || waiting.finalized.hash === replayedFor) return;
-            if (!(await this.replayFinalPoint(waiting))) return;
-            replayedFor = waiting.finalized.hash;
-        }
-    }
-
-    /**
-     * Re-roots the stored proof at a newer anchor of its fork: hops at or
-     * below `anchor` are dropped and the rest is kept, in its minimal form,
-     * when it verifies from `anchor`. Otherwise the stored proof restarts at
-     * `anchor`, when that is its final point or the point of a tail block,
-     * and advances over its tail. Any other `anchor` keeps the stored proof.
-     * The verdict says what the caller does: `Behind` when `anchor` is above
-     * this node's head, `Conflict` when it is not on this node's history,
-     * `Undecided` when the stored proof changed meanwhile or the re-root
-     * failed. Without a stored proof of its fork, `anchor` is `Known` when
-     * `knowsPoint` holds, else a `Conflict`.
-     */
-    public async reRootStoredProof(
-        anchor: StateSnapshot
-    ): Promise<ReRootVerdict> {
-        // the state at an anchor in the open tail is replayed before the
-        // write: the write queue cannot wait for the state mutex
-        const held = await this.getHeldHistory(anchor.forkID);
-        // a failed replay leaves the state unknown: the re-root then decides
-        // as without it
-        const encodedAnchorState =
-            held &&
-            (await this.stateAt(held, anchor).catch((error) => {
-                this.logger.warn(
-                    "Re-root: the replay to the new anchor failed",
-                    {
-                        anchor: LoggerUtils.getSnapshotMetadata(anchor),
-                        error: errorMessage(error)
-                    }
-                );
-                return undefined;
-            }));
-        return (
-            (await this.enqueueStoredProofWrite(() =>
-                this.tryReRootStoredProof(anchor, encodedAnchorState)
-            )) ?? ReRootVerdict.Undecided
-        );
-    }
-
-    /**
-     * The stored proof of the fork whose genesis is installed: the genesis
-     * alone with its state. A stored proof of that fork that holds a block is
-     * kept; one that holds none restarts at `genesis`, which can be the same
-     * fork opened at another time. Called in the install's synchronous step.
-     */
-    public resetStoredProof(genesis: StateSnapshot, encodedState: Bytes): void {
-        const forkId = genesis.forkID;
-        const stored = this.storage.storedProofs.get(forkId);
-        if (
-            !genesis.isGenesis ||
-            (stored && stored.tail.length + stored.hops.length > 0)
-        )
-            return;
-        this.writeStoredProof(
-            forkId,
-            this.startProof(genesis, encodedState),
-            this.toHead(genesis, encodedState)
-        );
-    }
-
-    /**
-     * Appends an executed `block` to the tail, with the `snapshot` and the
-     * encoded state after it, and queues an advance: the final point can
-     * move with it. Called in the commit's synchronous step. False
-     * when nothing is written: no stored proof of its fork, or a block that
-     * is not at `nextHeight`, does not link to the head or does not commit
-     * to `snapshot` and its state.
-     */
-    public appendBlock(block: Block, after: StatePoint): boolean {
-        const { forkId } = block;
-        const view = this.getView(forkId);
-        if (
-            !view ||
-            block.height !== view.nextHeight ||
-            !this.isLinkedToHead(block, view) ||
-            block.stateSnapshotHash !== after.snapshot.hash ||
-            !after.snapshot.commitsToState(after.encodedState)
-        ) {
-            this.logger.warn("Block not appended to the stored proof", {
-                block: LoggerUtils.getBlockMetadata(block),
-                nextHeight: view?.nextHeight
-            });
-            return false;
-        }
-        // the write prunes the outgoing head's state; the advance it
-        // enables reads it here
-        this.appendedOverHead = {
-            snapshot: view.latest,
-            encodedState: view.stored.encodedLatestState
-        };
-        this.writeStoredProof(forkId, toProvenHistory(view.stored), {
-            tail: [...view.stored.tail, block.blockConfirmationStruct],
-            ...this.toHeadPoint(after.snapshot, after.encodedState)
-        });
-        if (block.onChainTimestamp !== undefined)
-            this.setOnChainTimestamp(
-                forkId,
-                block.hash,
-                block.onChainTimestamp
-            );
-        void this.advanceStoredProof(forkId);
-        return true;
-    }
-
-    /**
-     * Adds admitted `signatures` to the block of `forkId` with `blockHash`
-     * (`signableBlock`) and queues the write they allow: on a tail block an
-     * advance can move the final point; on the final block, the first block
-     * of the last hop's run, the proof is brought to its minimal form again.
-     * False when that is no such block (it is past or unknown) or none of
-     * them is new.
-     */
-    public addSignatures(
-        forkId: ForkId,
-        blockHash: Hash,
-        signatures: Iterable<Signature>
-    ): boolean {
-        const view = this.getView(forkId);
-        if (!view) return false;
-        if (this.isFinalBlock(view, blockHash))
-            return this.addFinalBlockSignatures(view, signatures);
-        const index = this.findTailIndex(view, blockHash);
-        if (index === -1) return false;
-        const block = this.copyOf(this.decode(view.stored.tail[index]));
-        const heldCount = block.confirmationSignatures.size;
-        block.expandSignatures([...signatures]);
-        if (
-            block.height < view.firstOpenHeight ||
-            block.confirmationSignatures.size === heldCount
-        )
-            return false;
-        const tail = [...view.stored.tail];
-        tail[index] = block.blockConfirmationStruct;
-        this.storage.storedProofs.set(forkId, { ...view.stored, tail });
-        void this.advanceStoredProof(forkId);
-        return true;
-    }
-
-    /**
      * The block of `forkId` with `blockHash` that can still take a
      * signature: a tail block above the final point, else the final block
      * of the last hop. Undefined for any other block.
@@ -477,22 +374,6 @@ class StateProofModule {
             .map((struct) => StateSnapshot.from(struct))
             .filter((point) => point.isGenesis || point.blockHeight < height)
             .at(-1);
-    }
-
-    /**
-     * Records when the block with `blockHash` was posted on chain: a tail
-     * block of `forkId`. False when it is not one.
-     */
-    public setOnChainTimestamp(
-        forkId: ForkId,
-        blockHash: Hash,
-        timestamp: Timestamp
-    ): boolean {
-        const view = this.getView(forkId);
-        const isTailBlock =
-            !!view && this.findTailIndex(view, blockHash) !== -1;
-        if (isTailBlock) this.onChainTimestamps.set(blockHash, timestamp);
-        return isTailBlock;
     }
 
     /**
@@ -930,98 +811,6 @@ class StateProofModule {
     }
 
     /**
-     * The stored proof an installable `verdict` of `received` gives
-     * (`unsafeMergeReceived` writes it). Its chain reads run here, before the
-     * caller takes the mutex; undefined when it gives none now.
-     */
-    public stageMergeReceived(
-        received: ReceivedProof,
-        verdict: InstallableVerdict
-    ): Promise<StagedProofWrite | undefined> {
-        const forkId = verdict.walk.finalizedSnapshot.forkID;
-        return verdict.kind === "compacted"
-            ? Promise.resolve(this.stageCompaction(forkId, verdict))
-            : this.stageReceivedProof(
-                  received.stateProof,
-                  received.evidence,
-                  verdict.walk,
-                  received.genesis
-              );
-    }
-
-    /**
-     * Writes an installable `verdict` of `received` (`classify`): from an
-     * earlier base the blocks up to the final point are replayed first, then
-     * the `staged` stored proof (`stageMergeReceived`) is written with
-     * `persistChainData` in one synchronous step, which also installs the
-     * walk's final point unless this node's height on its fork is already at
-     * or above it. Existing data is never overwritten. `Stale`: the stored
-     * proof changed since the verdict or the staging, or cannot be stored now
-     * (no fault of the sender). `Aborted`: a checked block now conflicts with
-     * an executed one, or the replay or the install failed. The caller holds
-     * the mutex.
-     */
-    public async unsafeMergeReceived(
-        received: ReceivedProof,
-        verdict: InstallableVerdict,
-        staged: StagedProofWrite | undefined,
-        persistChainData: (replayed: ReplayedPoint[]) => void
-    ): Promise<MergeResult> {
-        const { walk, base } = verdict;
-        const finalized = walk.finalizedSnapshot;
-        const forkId = finalized.forkID;
-        // verified history conflicting with what this peer executed: abort
-        if (this.findExecutedConflicts(received.stateProof, walk).length > 0)
-            return MergeResult.Aborted;
-        const replayed = await this.unsafeReplay(base, base.blocks);
-        if (!replayed) return MergeResult.Aborted;
-        const { encodedState } = replayed.at(-1) ?? base;
-        // the stored proof the walk proves, written with the install
-        const storedProof =
-            staged && finalized.commitsToState(encodedState)
-                ? staged
-                : undefined;
-        if (!storedProof) return MergeResult.Stale;
-        let isStale = false;
-        const persist = () => {
-            // the stored proof changed since it was staged: abort
-            // rather than install without it
-            if (storedProof.isStale()) {
-                isStale = true;
-                return false;
-            }
-            persistChainData(replayed);
-            storedProof.write(encodedState);
-            return true;
-        };
-        const failed = () =>
-            isStale ? MergeResult.Stale : MergeResult.Aborted;
-
-        // the install is monotonic: on the same fork it never moves
-        // the height the live pipeline executes at down
-        const finalHeight = finalized.isGenesis ? -1 : finalized.blockHeight;
-        const localLatestHeight = this.nextHeight(forkId) - 1;
-        const holdsFinalPoint =
-            this.getActiveForkId() === forkId &&
-            localLatestHeight >= finalHeight;
-        if (holdsFinalPoint) {
-            if (!persist()) return failed();
-            this.logger.info(
-                "Sync keeps the local state: it already holds the installed point or a later one",
-                { forkId, finalHeight, localLatestHeight }
-            );
-            return MergeResult.Merged;
-        }
-        // an abort after the VM write restores the VM
-        const installed = await this.ports.installLatestState(
-            finalized,
-            encodedState,
-            persist
-        );
-        return installed ? MergeResult.Merged : failed();
-    }
-
-    /**
      * This peer's proof of its latest final state on `forkId` through
      * `blockHeight` (default: its head) as a walk input, with
      * that final point: the stored proof's hops that fit below `blockHeight`,
@@ -1171,6 +960,320 @@ class StateProofModule {
     }
 
     // PRIVATE
+
+    /**
+     * Stores an executed `block` with the snapshot and state after it, then
+     * appends it (`appendBlock`). False when the append refuses it.
+     */
+    private commitBlock(block: Block, after: StatePoint): boolean {
+        // persist the block with its snapshot and state in one
+        // synchronous step: a write of the stored proof deletes every point
+        // that is not its own.
+        this.storage.stateSnapshots.storeStateSnapshot(after.snapshot);
+        this.storage.stateMachineStates.storeStateMachineState(
+            after.encodedState,
+            { hash: after.snapshot.stateMachineStateHash }
+        );
+        // the stored proof's tail and head move with the block; a fork
+        // left meanwhile has no stored proof
+        if (block.forkId !== this.getActiveForkId()) return true;
+        return this.appendBlock(block, after);
+    }
+
+    /**
+     * Stages an installable `verdict` of `received` before the state mutex
+     * (its chain reads), then writes it under the mutex
+     * (`unsafeMergeReceived`), which checks that the staging is not stale.
+     */
+    private async mergeReceived(
+        received: ReceivedProof,
+        verdict: InstallableVerdict,
+        persistChainData: (replayed: ReplayedPoint[]) => void
+    ): Promise<MergeResult> {
+        const staged = await this.stageMergeReceived(received, verdict);
+        return this.withStateMutex(
+            () =>
+                this.unsafeMergeReceived(
+                    received,
+                    verdict,
+                    staged,
+                    persistChainData
+                ),
+            "persistSyncPayload"
+        );
+    }
+
+    /**
+     * Brings the stored proof of `forkId` up to this node's own final point
+     * over its tail. Each new final point is appended,
+     * and the result is brought to its minimal form (`tryMinimize`). It is
+     * written only when it verifies from its anchor and nothing else wrote
+     * its points meanwhile; a block appended meanwhile is kept. Called for
+     * the active fork only; never by the dispute audit. The state at a new
+     * final point below the head is not held, except at the head the last
+     * append replaced: it is replayed from the old
+     * final point while the state mutex is held, outside the write queue (a
+     * mutex holder can wait for that queue), and the advance runs again.
+     */
+    private async advanceStoredProof(forkId: ForkId): Promise<void> {
+        let replayedFor: Hash | undefined;
+        for (;;) {
+            const waiting = await this.queueAdvance(forkId);
+            // done, or the replayed state did not let it reach that point
+            if (!waiting || waiting.finalized.hash === replayedFor) return;
+            if (!(await this.replayFinalPoint(waiting))) return;
+            replayedFor = waiting.finalized.hash;
+        }
+    }
+
+    /**
+     * Re-roots the stored proof at a newer anchor of its fork: hops at or
+     * below `anchor` are dropped and the rest is kept, in its minimal form,
+     * when it verifies from `anchor`. Otherwise the stored proof restarts at
+     * `anchor`, when that is its final point or the point of a tail block,
+     * and advances over its tail. Any other `anchor` keeps the stored proof.
+     * The verdict says what the caller does: `Behind` when `anchor` is above
+     * this node's head, `Conflict` when it is not on this node's history,
+     * `Undecided` when the stored proof changed meanwhile or the re-root
+     * failed. Without a stored proof of its fork, `anchor` is `Known` when
+     * `knowsPoint` holds, else a `Conflict`.
+     */
+    private async reRootStoredProof(
+        anchor: StateSnapshot
+    ): Promise<ReRootVerdict> {
+        // the state at an anchor in the open tail is replayed before the
+        // write: the write queue cannot wait for the state mutex
+        const held = await this.getHeldHistory(anchor.forkID);
+        // a failed replay leaves the state unknown: the re-root then decides
+        // as without it
+        const encodedAnchorState =
+            held &&
+            (await this.stateAt(held, anchor).catch((error) => {
+                this.logger.warn(
+                    "Re-root: the replay to the new anchor failed",
+                    {
+                        anchor: LoggerUtils.getSnapshotMetadata(anchor),
+                        error: errorMessage(error)
+                    }
+                );
+                return undefined;
+            }));
+        return (
+            (await this.enqueueStoredProofWrite(() =>
+                this.tryReRootStoredProof(anchor, encodedAnchorState)
+            )) ?? ReRootVerdict.Undecided
+        );
+    }
+
+    /**
+     * The stored proof of the fork whose genesis is installed: the genesis
+     * alone with its state. A stored proof of that fork that holds a block is
+     * kept; one that holds none restarts at `genesis`, which can be the same
+     * fork opened at another time. Called in the install's synchronous step.
+     */
+    private resetStoredProof(
+        genesis: StateSnapshot,
+        encodedState: Bytes
+    ): void {
+        const forkId = genesis.forkID;
+        const stored = this.storage.storedProofs.get(forkId);
+        if (
+            !genesis.isGenesis ||
+            (stored && stored.tail.length + stored.hops.length > 0)
+        )
+            return;
+        this.writeStoredProof(
+            forkId,
+            this.startProof(genesis, encodedState),
+            this.toHead(genesis, encodedState)
+        );
+    }
+
+    /**
+     * Appends an executed `block` to the tail, with the `snapshot` and the
+     * encoded state after it, and queues an advance: the final point can
+     * move with it. Called in the commit's synchronous step. False
+     * when nothing is written: no stored proof of its fork, or a block that
+     * is not at `nextHeight`, does not link to the head or does not commit
+     * to `snapshot` and its state.
+     */
+    private appendBlock(block: Block, after: StatePoint): boolean {
+        const { forkId } = block;
+        const view = this.getView(forkId);
+        if (
+            !view ||
+            block.height !== view.nextHeight ||
+            !this.isLinkedToHead(block, view) ||
+            block.stateSnapshotHash !== after.snapshot.hash ||
+            !after.snapshot.commitsToState(after.encodedState)
+        ) {
+            this.logger.warn("Block not appended to the stored proof", {
+                block: LoggerUtils.getBlockMetadata(block),
+                nextHeight: view?.nextHeight
+            });
+            return false;
+        }
+        // the write prunes the outgoing head's state; the advance it
+        // enables reads it here
+        this.appendedOverHead = {
+            snapshot: view.latest,
+            encodedState: view.stored.encodedLatestState
+        };
+        this.writeStoredProof(forkId, toProvenHistory(view.stored), {
+            tail: [...view.stored.tail, block.blockConfirmationStruct],
+            ...this.toHeadPoint(after.snapshot, after.encodedState)
+        });
+        if (block.onChainTimestamp !== undefined)
+            this.setOnChainTimestamp(
+                forkId,
+                block.hash,
+                block.onChainTimestamp
+            );
+        void this.advanceStoredProof(forkId);
+        return true;
+    }
+
+    /**
+     * Adds admitted `signatures` to the block of `forkId` with `blockHash`
+     * (`signableBlock`) and queues the write they allow: on a tail block an
+     * advance can move the final point; on the final block, the first block
+     * of the last hop's run, the proof is brought to its minimal form again.
+     * False when that is no such block (it is past or unknown) or none of
+     * them is new.
+     */
+    private addSignatures(
+        forkId: ForkId,
+        blockHash: Hash,
+        signatures: Iterable<Signature>
+    ): boolean {
+        const view = this.getView(forkId);
+        if (!view) return false;
+        if (this.isFinalBlock(view, blockHash))
+            return this.addFinalBlockSignatures(view, signatures);
+        const index = this.findTailIndex(view, blockHash);
+        if (index === -1) return false;
+        const block = this.copyOf(this.decode(view.stored.tail[index]));
+        const heldCount = block.confirmationSignatures.size;
+        block.expandSignatures([...signatures]);
+        if (
+            block.height < view.firstOpenHeight ||
+            block.confirmationSignatures.size === heldCount
+        )
+            return false;
+        const tail = [...view.stored.tail];
+        tail[index] = block.blockConfirmationStruct;
+        this.storage.storedProofs.set(forkId, { ...view.stored, tail });
+        void this.advanceStoredProof(forkId);
+        return true;
+    }
+
+    /**
+     * Records when the block with `blockHash` was posted on chain: a tail
+     * block of `forkId`. False when it is not one.
+     */
+    private setOnChainTimestamp(
+        forkId: ForkId,
+        blockHash: Hash,
+        timestamp: Timestamp
+    ): boolean {
+        const view = this.getView(forkId);
+        const isTailBlock =
+            !!view && this.findTailIndex(view, blockHash) !== -1;
+        if (isTailBlock) this.onChainTimestamps.set(blockHash, timestamp);
+        return isTailBlock;
+    }
+
+    /**
+     * The stored proof an installable `verdict` of `received` gives
+     * (`unsafeMergeReceived` writes it). Its chain reads run here, before the
+     * mutex is taken; undefined when it gives none now.
+     */
+    private stageMergeReceived(
+        received: ReceivedProof,
+        verdict: InstallableVerdict
+    ): Promise<StagedProofWrite | undefined> {
+        const forkId = verdict.walk.finalizedSnapshot.forkID;
+        return verdict.kind === "compacted"
+            ? Promise.resolve(this.stageCompaction(forkId, verdict))
+            : this.stageReceivedProof(
+                  received.stateProof,
+                  received.evidence,
+                  verdict.walk,
+                  received.genesis
+              );
+    }
+
+    /**
+     * Writes an installable `verdict` of `received` (`classify`): from an
+     * earlier base the blocks up to the final point are replayed first, then
+     * the `staged` stored proof (`stageMergeReceived`) is written with
+     * `persistChainData` in one synchronous step, which also installs the
+     * walk's final point unless this node's height on its fork is already at
+     * or above it. Existing data is never overwritten. `Stale`: the stored
+     * proof changed since the verdict or the staging, or cannot be stored now
+     * (no fault of the sender). `Aborted`: a checked block now conflicts with
+     * an executed one, or the replay or the install failed. The caller holds
+     * the mutex.
+     */
+    private async unsafeMergeReceived(
+        received: ReceivedProof,
+        verdict: InstallableVerdict,
+        staged: StagedProofWrite | undefined,
+        persistChainData: (replayed: ReplayedPoint[]) => void
+    ): Promise<MergeResult> {
+        const { walk, base } = verdict;
+        const finalized = walk.finalizedSnapshot;
+        const forkId = finalized.forkID;
+        // verified history conflicting with what this peer executed: abort
+        if (this.findExecutedConflicts(received.stateProof, walk).length > 0)
+            return MergeResult.Aborted;
+        const replayed = await this.unsafeReplay(base, base.blocks);
+        if (!replayed) return MergeResult.Aborted;
+        const { encodedState } = replayed.at(-1) ?? base;
+        // the stored proof the walk proves, written with the install
+        const storedProof =
+            staged && finalized.commitsToState(encodedState)
+                ? staged
+                : undefined;
+        if (!storedProof) return MergeResult.Stale;
+        let isStale = false;
+        const persist = () => {
+            // the stored proof changed since it was staged: abort
+            // rather than install without it
+            if (storedProof.isStale()) {
+                isStale = true;
+                return false;
+            }
+            persistChainData(replayed);
+            storedProof.write(encodedState);
+            return true;
+        };
+        const failed = () =>
+            isStale ? MergeResult.Stale : MergeResult.Aborted;
+
+        // the install is monotonic: on the same fork it never moves
+        // the height the live pipeline executes at down
+        const finalHeight = finalized.isGenesis ? -1 : finalized.blockHeight;
+        const localLatestHeight = this.nextHeight(forkId) - 1;
+        const holdsFinalPoint =
+            this.getActiveForkId() === forkId &&
+            localLatestHeight >= finalHeight;
+        if (holdsFinalPoint) {
+            if (!persist()) return failed();
+            this.logger.info(
+                "Sync keeps the local state: it already holds the installed point or a later one",
+                { forkId, finalHeight, localLatestHeight }
+            );
+            return MergeResult.Merged;
+        }
+        // an abort after the VM write restores the VM
+        const installed = await this.ports.installLatestState(
+            finalized,
+            encodedState,
+            persist
+        );
+        return installed ? MergeResult.Merged : failed();
+    }
 
     /**
      * The stored proof a verified sync proof gives, for `write` to store in

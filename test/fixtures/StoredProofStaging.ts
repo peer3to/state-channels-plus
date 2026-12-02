@@ -400,11 +400,10 @@ export async function assertOldForkAdvanceKeepsActiveStoredProof(
     expect(before, "the new fork's stored proof").to.not.equal(null);
     expect(await storedProofView(h, peerIndex, originalForkId)).to.equal(null);
 
-    await h.execOnHost(
-        h.getPeer(peerIndex),
-        (sm, args) => sm.stateProofModule.advanceStoredProof(args.forkId),
-        { forkId: originalForkId }
-    );
+    await h
+        .control(h.getPeer(peerIndex))
+        .stub.advanceStoredProof(originalForkId)
+        .request();
     const after = await storedProofView(h, peerIndex, newForkId);
 
     expect(after, "the new fork's stored proof").to.not.equal(null);
@@ -676,7 +675,10 @@ export async function resetToReducedFork(
             });
             // the install stores the genesis in the same step
             sm.storage.stateSnapshots.storeStateSnapshot(genesis);
-            sm.stateProofModule.resetStoredProof(genesis, encodedState);
+            sm.stateProofModule.apply({
+                kind: "genesis",
+                genesis: { snapshot: genesis, encodedState }
+            });
             return {
                 forkId: String(genesis.forkID),
                 hash: String(genesis.hash)

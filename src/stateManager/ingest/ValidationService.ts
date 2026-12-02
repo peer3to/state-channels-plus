@@ -389,11 +389,12 @@ export default class ValidationService {
                 return OnChainPostTiming.NOT_POSTED;
             }
             block.onChainTimestamp = onChainTimestamp;
-            this.stateManager.stateProofModule.setOnChainTimestamp(
-                block.forkId,
-                block.hash,
-                onChainTimestamp
-            );
+            this.stateManager.stateProofModule.apply({
+                kind: "posted",
+                forkId: block.forkId,
+                blockHash: block.hash,
+                timestamp: onChainTimestamp
+            });
         }
 
         // => Block has on-chain timestamp
@@ -617,11 +618,12 @@ export default class ValidationService {
             if (recoveredPreviousCalldata) {
                 previousBlock.onChainTimestamp =
                     recoveredPreviousCalldata.onChainTimestamp;
-                this.stateManager.stateProofModule.setOnChainTimestamp(
-                    previousBlock.forkId,
-                    previousBlock.hash,
-                    recoveredPreviousCalldata.onChainTimestamp
-                );
+                this.stateManager.stateProofModule.apply({
+                    kind: "posted",
+                    forkId: previousBlock.forkId,
+                    blockHash: previousBlock.hash,
+                    timestamp: recoveredPreviousCalldata.onChainTimestamp
+                });
             }
 
             const previousBlockOnChainTimestamp =
@@ -652,11 +654,12 @@ export default class ValidationService {
 
             // True - Update the previous block with the on-chain timestamp
             previousBlock.onChainTimestamp = previousBlockOnChainTimestamp;
-            this.stateManager.stateProofModule.setOnChainTimestamp(
-                previousBlock.forkId,
-                previousBlock.hash,
-                previousBlockOnChainTimestamp
-            );
+            this.stateManager.stateProofModule.apply({
+                kind: "posted",
+                forkId: previousBlock.forkId,
+                blockHash: previousBlock.hash,
+                timestamp: previousBlockOnChainTimestamp
+            });
 
             // previousBlockOnChainTimestamp set - rerun validation - this time we have all the data to deduct the result
             return this.validateTimeLogic(entry, strategy);

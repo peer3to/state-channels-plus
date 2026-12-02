@@ -1342,10 +1342,8 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
      * Persists the verified sync: dispute windows, the genesis, outbound
      * runs, the stored proof the walk gives, then installs the walk's final
      * point unless this peer's height on its fork is already at or above it
-     * (`unsafeMergeReceived`, which writes the chain data passed here in the
-     * same synchronous step). Existing data is never overwritten. The stored
-     * proof is staged before the mutex (its chain reads), and the install
-     * checks inside it that the staging is not stale.
+     * (`StateProofModule.apply`, which writes the chain data passed here in
+     * the same synchronous step). Existing data is never overwritten.
      */
     public async persistSyncPayload(
         syncPayload: SyncPayload,
@@ -1354,70 +1352,56 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
         selfReducedForkIds: Set<ForkId>
     ): Promise<MergeResult> {
         const stateManager = this.p2pManager.stateManager;
-        const staged = await stateManager.stateProofModule.stageMergeReceived(
+        const storage = stateManager.storage;
+        const persistChainData = (replayed: ReplayedPoint[]) => {
+            for (const dw of syncPayload.disputeWindows) {
+                // no reduction checks a confirmation's signatures, so the
+                // window's disputes come from chain logs only. only this
+                // sync's own reduction checked the rest of a window's reduce
+                // input; a chain-final or early-return window ran no check
+                if (!selfReducedForkIds.has(dw.forkId)) continue;
+                storage.stateSnapshots.storeStateSnapshot(
+                    StateSnapshot.from(dw.latestStateSnapshot)
+                );
+                storage.stateMachineStates.storeStateMachineState(
+                    dw.latestEncodedStateMachineState
+                );
+                for (const inboundBlock of dw.inboundMessageBlocksAppliedInReduce) {
+                    storage.inboundMessages.store(inboundBlock);
+                }
+            }
+            // a held genesis is trusted; past genesis on chain the payload's timestamp is unchecked
+            const genesisSnapshot = received.genesis;
+            if (
+                !storage.stateSnapshots.getGenesisSnapshotByForkId(
+                    genesisSnapshot.forkID
+                )
+            )
+                storage.stateSnapshots.storeStateSnapshot(genesisSnapshot);
+            for (const omb of syncPayload.outboundMessageBlocksUpToLatestGenesis)
+                storage.outboundMessages.store(omb);
+            for (const omb of syncPayload.outboundMessageBlocksOfTheLatestFork)
+                storage.outboundMessages.store(omb);
+            storage.inboundMessages.storeVerifiedRun(
+                syncPayload.inboundMessageBlocksOfTheLatestFork,
+                received.genesis.latestInboundMessageBlockHash
+            );
+            stateManager.blockQueueManager.onInboundRunStored();
+            for (const { outboundMessageBlock } of replayed)
+                if (outboundMessageBlock)
+                    storage.outboundMessages.store(outboundMessageBlock);
+        };
+        this.logger.debug(`Persisting sync payload`, syncPayload);
+        const merged = await stateManager.stateProofModule.apply({
+            kind: "proof",
             received,
-            verdict
-        );
-        return await stateManager.withMutex(
-            async () => {
-                this.logger.debug(`Persisting sync payload`, syncPayload);
-                const storage = stateManager.storage;
-                const persistChainData = (replayed: ReplayedPoint[]) => {
-                    for (const dw of syncPayload.disputeWindows) {
-                        // no reduction checks a confirmation's signatures, so the
-                        // window's disputes come from chain logs only. only this
-                        // sync's own reduction checked the rest of a window's reduce
-                        // input; a chain-final or early-return window ran no check
-                        if (!selfReducedForkIds.has(dw.forkId)) continue;
-                        storage.stateSnapshots.storeStateSnapshot(
-                            StateSnapshot.from(dw.latestStateSnapshot)
-                        );
-                        storage.stateMachineStates.storeStateMachineState(
-                            dw.latestEncodedStateMachineState
-                        );
-                        for (const inboundBlock of dw.inboundMessageBlocksAppliedInReduce) {
-                            storage.inboundMessages.store(inboundBlock);
-                        }
-                    }
-                    // a held genesis is trusted; past genesis on chain the payload's timestamp is unchecked
-                    const genesisSnapshot = received.genesis;
-                    if (
-                        !storage.stateSnapshots.getGenesisSnapshotByForkId(
-                            genesisSnapshot.forkID
-                        )
-                    )
-                        storage.stateSnapshots.storeStateSnapshot(
-                            genesisSnapshot
-                        );
-                    for (const omb of syncPayload.outboundMessageBlocksUpToLatestGenesis)
-                        storage.outboundMessages.store(omb);
-                    for (const omb of syncPayload.outboundMessageBlocksOfTheLatestFork)
-                        storage.outboundMessages.store(omb);
-                    storage.inboundMessages.storeVerifiedRun(
-                        syncPayload.inboundMessageBlocksOfTheLatestFork,
-                        received.genesis.latestInboundMessageBlockHash
-                    );
-                    stateManager.blockQueueManager.onInboundRunStored();
-                    for (const { outboundMessageBlock } of replayed)
-                        if (outboundMessageBlock)
-                            storage.outboundMessages.store(
-                                outboundMessageBlock
-                            );
-                };
-                const merged =
-                    await stateManager.stateProofModule.unsafeMergeReceived(
-                        received,
-                        verdict,
-                        staged,
-                        persistChainData
-                    );
-                this.logger.debug(`Finished persisting sync payload`, {
-                    merged
-                });
-                return merged;
-            },
-            { taskName: "persistSyncPayload" }
-        );
+            verdict,
+            persistChainData
+        });
+        this.logger.debug(`Finished persisting sync payload`, {
+            merged
+        });
+        return merged;
     }
 
     public static orderOutboundSnapshots(

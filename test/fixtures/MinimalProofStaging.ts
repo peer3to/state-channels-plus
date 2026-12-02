@@ -300,14 +300,18 @@ export class StagedHistory {
                         )
                     ]
                 })!;
-                return sm.stateProofModule.appendBlock(block, {
-                    snapshot: snapshotType.from(
-                        modules.Codec.decode(
-                            args.encodedSnapshot,
-                            modules.Type.StateSnapshot
-                        )
-                    ),
-                    encodedState: args.encodedState
+                return sm.stateProofModule.apply({
+                    kind: "block",
+                    block,
+                    after: {
+                        snapshot: snapshotType.from(
+                            modules.Codec.decode(
+                                args.encodedSnapshot,
+                                modules.Type.StateSnapshot
+                            )
+                        ),
+                        encodedState: args.encodedState
+                    }
                 });
             },
             encodeStaged(staged)
@@ -323,15 +327,20 @@ export class StagedHistory {
                     sm.storage.stateSnapshots.getGenesisSnapshotByForkId(
                         sm.forkId
                     )!;
-                sm.stateProofModule.resetStoredProof(
-                    (genesis.constructor as typeof StateSnapshot).from(
-                        modules.Codec.decode(
-                            args.encodedSnapshot,
-                            modules.Type.StateSnapshot
-                        )
-                    ),
-                    args.encodedState
-                );
+                sm.stateProofModule.apply({
+                    kind: "genesis",
+                    genesis: {
+                        snapshot: (
+                            genesis.constructor as typeof StateSnapshot
+                        ).from(
+                            modules.Codec.decode(
+                                args.encodedSnapshot,
+                                modules.Type.StateSnapshot
+                            )
+                        ),
+                        encodedState: args.encodedState
+                    }
+                });
             },
             encodeStaged(this.blocks[height])
         );
@@ -350,15 +359,22 @@ export class StagedHistory {
                     sm.storage.stateSnapshots.getGenesisSnapshotByForkId(
                         sm.forkId
                     )!;
-                sm.stateProofModule.resetStoredProof(
-                    (genesis.constructor as typeof StateSnapshot).from(
-                        modules.Codec.decode(
-                            args.encodedSnapshot,
-                            modules.Type.StateSnapshot
-                        )
-                    ),
-                    sm.storage.getGenesisStateMachineState(sm.forkId)!
-                );
+                sm.stateProofModule.apply({
+                    kind: "genesis",
+                    genesis: {
+                        snapshot: (
+                            genesis.constructor as typeof StateSnapshot
+                        ).from(
+                            modules.Codec.decode(
+                                args.encodedSnapshot,
+                                modules.Type.StateSnapshot
+                            )
+                        ),
+                        encodedState: sm.storage.getGenesisStateMachineState(
+                            sm.forkId
+                        )!
+                    }
+                });
             },
             {
                 encodedSnapshot: String(
@@ -392,11 +408,12 @@ export class StagedHistory {
         return this.h.execOnHost(
             this.h.getPeer(0),
             (sm, args) =>
-                sm.stateProofModule.addSignatures(
-                    sm.forkId,
-                    args.blockHash,
-                    args.signatures
-                ),
+                sm.stateProofModule.apply({
+                    kind: "signatures",
+                    forkId: sm.forkId,
+                    blockHash: args.blockHash,
+                    signatures: args.signatures
+                }),
             {
                 blockHash: block.hash,
                 signatures: await Promise.all(
@@ -504,9 +521,10 @@ export class StagedHistory {
     /** Peer 0 advances its stored proof over the history. */
     async advance(): Promise<void> {
         await this.withStagedStates(() =>
-            this.h.execOnHost(this.h.getPeer(0), async (sm) =>
-                sm.stateProofModule.advanceStoredProof(sm.forkId)
-            )
+            this.h
+                .control(this.h.getPeer(0))
+                .stub.advanceStoredProof()
+                .request()
         );
     }
 
@@ -932,10 +950,6 @@ export class StagedHistory {
                             modules.Type.StateSnapshot
                         )
                     );
-                    storage.stateSnapshots.storeStateSnapshot(snapshot);
-                    storage.stateMachineStates.storeStateMachineState(
-                        args.staged.encodedState
-                    );
                     const block = sm.stateProofModule.getLastBlockFromMilestone(
                         {
                             blockConfirmations: [
@@ -946,9 +960,13 @@ export class StagedHistory {
                             ]
                         }
                     )!;
-                    sm.stateProofModule.appendBlock(block, {
-                        snapshot,
-                        encodedState: args.staged.encodedState
+                    sm.stateProofModule.apply({
+                        kind: "block",
+                        block,
+                        after: {
+                            snapshot,
+                            encodedState: args.staged.encodedState
+                        }
                     });
                 }
                 // the read waits for the queued stored-proof writes only
@@ -965,15 +983,12 @@ export class StagedHistory {
                         kind: verdict.kind,
                         result:
                             "base" in verdict
-                                ? await sm.stateProofModule.unsafeMergeReceived(
-                                      proof,
+                                ? await sm.stateProofModule.apply({
+                                      kind: "proof",
+                                      received: proof,
                                       verdict,
-                                      await sm.stateProofModule.stageMergeReceived(
-                                          proof,
-                                          verdict
-                                      ),
-                                      () => {}
-                                  )
+                                      persistChainData: () => {}
+                                  })
                                 : null
                     },
                     finalHeight

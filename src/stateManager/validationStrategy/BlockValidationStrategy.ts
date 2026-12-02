@@ -144,11 +144,12 @@ export default class BlockValidationStrategy extends AValidationStrategy {
         // and only for blocks whose participant union contains us: a leaver
         // whose exit is pending persists later growth without relaying it.
         const sm = this.p2pManager.stateManager;
-        sm.stateProofModule.addSignatures(
-            block.forkId,
-            block.hash,
-            block.confirmationSignatures
-        );
+        sm.stateProofModule.apply({
+            kind: "signatures",
+            forkId: block.forkId,
+            blockHash: block.hash,
+            signatures: block.confirmationSignatures
+        });
         if (
             sm.status !== Status.PARTICIPATING ||
             !sm.membershipService.isSignerInUnion(

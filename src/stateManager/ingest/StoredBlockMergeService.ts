@@ -44,11 +44,12 @@ export default class StoredBlockMergeService {
         );
 
         if (block.onChainTimestamp !== undefined) {
-            sm.stateProofModule.setOnChainTimestamp(
-                block.forkId,
-                block.hash,
-                block.onChainTimestamp
-            );
+            sm.stateProofModule.apply({
+                kind: "posted",
+                forkId: block.forkId,
+                blockHash: block.hash,
+                timestamp: block.onChainTimestamp
+            });
         }
 
         const normalization =

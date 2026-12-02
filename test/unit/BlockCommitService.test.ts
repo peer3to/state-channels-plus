@@ -215,11 +215,12 @@ describe("Unit: BlockCommitService", function () {
                             args.forkId
                         )?.block;
                         if (!block) throw new Error("no stored block");
-                        sm.stateProofModule.setOnChainTimestamp(
-                            args.forkId,
-                            block.hash,
-                            Number(block.timestamp) + 1
-                        );
+                        sm.stateProofModule.apply({
+                            kind: "posted",
+                            forkId: args.forkId,
+                            blockHash: block.hash,
+                            timestamp: Number(block.timestamp) + 1
+                        });
                         const withTimestamp = sm.stateProofModule.latest(
                             args.forkId
                         )!.block!;

@@ -144,7 +144,7 @@ export class EventHandler {
         // awaited: the re-root waits for queued proof writes, which can wait
         // for event recovery.
         void this.stateManager.stateProofModule
-            .reRootStoredProof(mirrored)
+            .apply({ kind: "anchor", anchor: mirrored })
             .then((verdict) =>
                 this.onReRootVerdict(channelId, stateSnapshot, verdict)
             )
@@ -390,7 +390,7 @@ export class EventHandler {
     }
 
     /**
-     * Acts on the re-root to a new on-chain anchor (`reRootStoredProof`):
+     * Acts on the re-root to a new on-chain anchor (`StateProofModule.apply`):
      * an anchor that is not on this node's history is an unknown snapshot
      * (`onUnknownSnapshot`); an anchor above its head starts a sync to it;
      * an undecided re-root waits for the next chain event.

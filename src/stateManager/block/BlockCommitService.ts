@@ -82,9 +82,9 @@ export default class BlockCommitService {
         }
 
         // step 4 - persist the block with its snapshot and state in one
-        // synchronous step: a write of the stored proof deletes every point
-        // that is not its own. A replayed block stays in its audit: nothing
-        // is stored, the audit takes the point from its strategy.
+        // synchronous step (`StateProofModule.apply`). A replayed block stays
+        // in its audit: nothing is stored, the audit takes the point from its
+        // strategy.
         // TODO - quick hack - cleaner code later
         if (options?.strategy instanceof DisputeValidationStrategy)
             options.strategy.replayed = {
@@ -93,19 +93,7 @@ export default class BlockCommitService {
                 state: encodedStateMachineState
             };
         else {
-            sm.storage.stateSnapshots.storeStateSnapshot(stateSnapshot);
-            sm.storage.stateMachineStates.storeStateMachineState(
-                encodedStateMachineState,
-                { hash: stateSnapshot.stateMachineStateHash }
-            );
-            // the stored proof's tail and head move with the block; a fork
-            // left meanwhile has no stored proof
-            if (block.forkId === sm.forkId)
-                this.appendOrAbort(
-                    block,
-                    stateSnapshot,
-                    encodedStateMachineState
-                );
+            this.commitOrAbort(block, stateSnapshot, encodedStateMachineState);
             sm.membershipService.publishOffChainEligibility(participantsUnion);
         }
         // The block is canonical from here: a failure in the remaining side
@@ -194,13 +182,19 @@ export default class BlockCommitService {
      * node cannot follow the channel without it, it stops, and the caller
      * restores the state machine.
      */
-    private appendOrAbort(
+    private commitOrAbort(
         block: Block,
         snapshot: StateSnapshot,
         encodedState: Bytes
     ): void {
         const sm = this.stateManager;
-        if (sm.stateProofModule.appendBlock(block, { snapshot, encodedState }))
+        if (
+            sm.stateProofModule.apply({
+                kind: "block",
+                block,
+                after: { snapshot, encodedState }
+            })
+        )
             return;
         this.logger.error("Executed block refused by the stored proof", {
             block: LoggerUtils.getBlockMetadata(block),

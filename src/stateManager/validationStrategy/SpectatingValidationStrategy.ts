@@ -141,11 +141,12 @@ export default class SpectatingValidationStrategy extends AValidationStrategy {
                 block
             );
         }
-        this.p2pManager.stateManager.stateProofModule.addSignatures(
-            block.forkId,
-            block.hash,
-            block.confirmationSignatures
-        );
+        this.p2pManager.stateManager.stateProofModule.apply({
+            kind: "signatures",
+            forkId: block.forkId,
+            blockHash: block.hash,
+            signatures: block.confirmationSignatures
+        });
         return BlockValidationResult.SUCCESS;
     }
     public async blockAuthorIsNotParticipant(

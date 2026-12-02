@@ -188,9 +188,7 @@ describe("Unit: StoredBlockMergeService", function () {
             confirmation: { signedBlock, signatures: lateSignatures },
             strategy: "dispute"
         });
-        await h.execOnHost(writer, (sm) =>
-            sm.stateProofModule.advanceStoredProof(sm.forkId)
-        );
+        await h.control(writer).stub.advanceStoredProof().request();
         const beforeLive = await storedProofView(h, writer.index, forkId);
 
         const merge = await h.transition.runStoredBlockMerge({

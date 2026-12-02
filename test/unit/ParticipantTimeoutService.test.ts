@@ -853,11 +853,12 @@ describe("Unit: ParticipantTimeoutService", function () {
                         args.forkId,
                         0
                     )!;
-                    return sm.stateProofModule.setOnChainTimestamp(
-                        args.forkId,
-                        block.hash,
-                        block.timestamp + 1
-                    );
+                    return sm.stateProofModule.apply({
+                        kind: "posted",
+                        forkId: args.forkId,
+                        blockHash: block.hash,
+                        timestamp: block.timestamp + 1
+                    });
                 },
                 { forkId }
             );

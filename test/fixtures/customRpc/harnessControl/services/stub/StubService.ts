@@ -4392,7 +4392,7 @@ export class StubService extends ANetworkRpcService<
             finalizeThrough?: BlockHeight;
         } = {}
     ): Promise<void> {
-        await this.sm.stateProofModule.advanceStoredProof(forkId);
+        await this.advanceStoredProof(forkId);
         if (options.throughHeight !== undefined)
             this.executedHistory.forgetAbove(forkId, options.throughHeight);
         await this.rewindStoredProof(forkId, options);
@@ -4456,7 +4456,7 @@ export class StubService extends ANetworkRpcService<
         } = {}
     ): Promise<void> {
         const { stateProofModule, storage } = this.sm;
-        await stateProofModule.advanceStoredProof(forkId);
+        await this.advanceStoredProof(forkId);
         const stored = storage.storedProofs.get(forkId)!;
         const throughHeight = options.throughHeight ?? Infinity;
         const { blocks, points } = this.executedHistory.getHistoryFrom(
@@ -4519,7 +4519,7 @@ export class StubService extends ANetworkRpcService<
             Math.max(anchorHeight, 0),
             options.finalizeThrough ?? topHeight
         );
-        await stateProofModule.advanceStoredProof(forkId);
+        await this.advanceStoredProof(forkId);
         if (options.finalizeThrough === undefined) return;
         const finalized = storage.storedProofs.get(forkId)!;
         setTail(
@@ -4540,6 +4540,15 @@ export class StubService extends ANetworkRpcService<
     }
 
     /**
+     * Test-harness advance of this peer's stored proof of `forkId` (the
+     * active fork by default), awaited. The node advances inside each write
+     * and does not wait for it.
+     */
+    public advanceStoredProof(forkId: ForkId = this.sm.forkId): Promise<void> {
+        return this.sm.stateProofModule["advanceStoredProof"](forkId);
+    }
+
+    /**
      * Re-root this peer's stored proof at the snapshot with `snapshotHash`,
      * one it had at its head (the node itself may have pruned it), with
      * the re-root's verdict.
@@ -4548,7 +4557,10 @@ export class StubService extends ANetworkRpcService<
         const point = this.executedHistory.getPoint(snapshotHash);
         if (!point)
             throw new Error(`reRootStoredProof: unknown ${snapshotHash}`);
-        return this.sm.stateProofModule.reRootStoredProof(point.snapshot);
+        return this.sm.stateProofModule.apply({
+            kind: "anchor",
+            anchor: point.snapshot
+        });
     }
 
     /**
@@ -5311,17 +5323,20 @@ export class StubService extends ANetworkRpcService<
 
     /**
      * Test-harness override of the verdict every later re-root to a new
-     * on-chain anchor reports (`reRootStoredProof`): the re-root still runs,
-     * its caller then acts on `verdict`.
+     * on-chain anchor reports (`StateProofModule.apply`): the re-root still
+     * runs, its caller then acts on `verdict`.
      */
     public stubReRootVerdict(verdict: ReRootVerdict): void {
         const module = this.sm.stateProofModule;
         if (!this.stubOriginals.has("reRootVerdict"))
-            this.stubOriginals.set("reRootVerdict", module.reRootStoredProof);
+            this.stubOriginals.set(
+                "reRootVerdict",
+                module["reRootStoredProof"]
+            );
         const original = this.stubOriginals.get(
             "reRootVerdict"
-        ) as typeof module.reRootStoredProof;
-        module.reRootStoredProof = async (anchor) => {
+        ) as (typeof module)["reRootStoredProof"];
+        module["reRootStoredProof"] = async (anchor) => {
             await original.call(module, anchor);
             return verdict;
         };
@@ -5332,7 +5347,8 @@ export class StubService extends ANetworkRpcService<
         const original = this.stubOriginals.get("reRootVerdict");
         if (original === undefined) return false;
         const module = this.sm.stateProofModule;
-        module.reRootStoredProof = original as typeof module.reRootStoredProof;
+        module["reRootStoredProof"] =
+            original as (typeof module)["reRootStoredProof"];
         this.stubOriginals.delete("reRootVerdict");
         return true;
     }

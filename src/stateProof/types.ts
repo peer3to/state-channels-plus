@@ -1,6 +1,14 @@
 import type { Block, StateSnapshot } from "@/models";
 import type { StoredProof, StoredProofHop } from "@/types/disputes";
-import type { Address, BlockHeight, Bytes, ForkId } from "@/types/types";
+import type {
+    Address,
+    BlockHeight,
+    Bytes,
+    ForkId,
+    Hash,
+    Signature,
+    Timestamp
+} from "@/types/types";
 import type { ProofWalkInputStruct } from "@typechain-types/contracts/V1/StateChannelManagerInterface";
 import type {
     MessageBlockStruct,
@@ -232,6 +240,55 @@ export enum ReRootVerdict {
     /** the anchor is not on this node's history */
     Conflict = "conflict"
 }
+
+/** An executed block with the point after it, for the commit's synchronous step. */
+export type ExecutedBlockInput = {
+    kind: "block";
+    block: Block;
+    after: StatePoint;
+};
+
+/** Admitted signatures of the held block of `forkId` with `blockHash`. */
+export type SignaturesInput = {
+    kind: "signatures";
+    forkId: ForkId;
+    blockHash: Hash;
+    signatures: Iterable<Signature>;
+};
+
+/** When the tail block of `forkId` with `blockHash` was posted on chain. */
+export type PostedBlockInput = {
+    kind: "posted";
+    forkId: ForkId;
+    blockHash: Hash;
+    timestamp: Timestamp;
+};
+
+/** An installed fork genesis with its state. */
+export type GenesisInput = { kind: "genesis"; genesis: StatePoint };
+
+/** A new chain anchor of its fork. */
+export type AnchorInput = { kind: "anchor"; anchor: StateSnapshot };
+
+/**
+ * A received proof with its installable verdict (`classify`), and the chain
+ * data of its sync, written in the install's synchronous step.
+ */
+export type ReceivedProofInput = {
+    kind: "proof";
+    received: ReceivedProof;
+    verdict: InstallableVerdict;
+    persistChainData: (replayed: ReplayedPoint[]) => void;
+};
+
+/** What `StateProofModule.apply` writes. */
+export type ProofInput =
+    | ExecutedBlockInput
+    | SignaturesInput
+    | PostedBlockInput
+    | GenesisInput
+    | AnchorInput
+    | ReceivedProofInput;
 
 /** What the module reads from the services built after it. */
 export type ReceivedProofPorts = {

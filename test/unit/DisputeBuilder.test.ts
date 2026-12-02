@@ -486,10 +486,13 @@ describe("Unit: DisputeBuilder", function () {
                                 args.forkId,
                                 args.latestHeight
                             )!;
-                            proofs.addSignatures(args.forkId, head.hash, [
-                                await head.sign(sm.signer)
-                            ]);
-                            await proofs.advanceStoredProof(args.forkId);
+                            proofs.apply({
+                                kind: "signatures",
+                                forkId: args.forkId,
+                                blockHash: head.hash,
+                                signatures: [await head.sign(sm.signer)]
+                            });
+                            await proofs["advanceStoredProof"](args.forkId);
                         }
                         return tryBuild.apply(proofs, buildArgs);
                     };

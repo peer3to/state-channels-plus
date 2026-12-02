@@ -119,20 +119,18 @@ export class TransitionRpcMethods extends ANetworkRpcMethods<TransitionService> 
         encodedSnapshot: string,
         encodedState: string
     ): Promise<boolean> {
-        const { storage, stateProofModule } = this.service.sm;
-        const snapshot = StateSnapshot.from(
-            Codec.decode(encodedSnapshot, Type.StateSnapshot)
-        );
-        storage.stateSnapshots.storeStateSnapshot(snapshot);
-        storage.stateMachineStates.storeStateMachineState(encodedState, {
-            hash: snapshot.stateMachineStateHash
-        });
-        return stateProofModule.appendBlock(
-            Block.fromBlockConfirmation(
+        return this.service.sm.stateProofModule.apply({
+            kind: "block",
+            block: Block.fromBlockConfirmation(
                 Codec.decode(encodedBlockConfirmation, Type.BlockConfirmation)
             ),
-            { snapshot, encodedState }
-        );
+            after: {
+                snapshot: StateSnapshot.from(
+                    Codec.decode(encodedSnapshot, Type.StateSnapshot)
+                ),
+                encodedState
+            }
+        });
     }
 }
 

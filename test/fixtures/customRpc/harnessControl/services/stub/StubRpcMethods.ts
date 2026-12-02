@@ -2591,6 +2591,12 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return true;
     }
 
+    /** Advance this peer's stored proof of `forkId` (the active fork by default), awaited. */
+    public async advanceStoredProof(forkId?: ForkId): Promise<boolean> {
+        await this.service.advanceStoredProof(forkId);
+        return true;
+    }
+
     /** Re-root this peer's stored proof at a snapshot it had at its head; the re-root's verdict. */
     public async reRootStoredProof(snapshotHash: Hash): Promise<ReRootVerdict> {
         return await this.service.reRootStoredProof(snapshotHash);
