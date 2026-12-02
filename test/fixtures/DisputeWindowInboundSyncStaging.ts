@@ -42,6 +42,23 @@ export function appendForgedInboundSuccessor(payload: SyncPayload): void {
     });
 }
 
+/** Cut the window's first dispute to the first half of its encoded bytes. */
+export function truncateWindowDispute(payload: SyncPayload): void {
+    const { signedDispute } = payload.disputeWindows[0].disputeConfirmations[0];
+    signedDispute.encodedDispute = ethers.dataSlice(
+        signedDispute.encodedDispute,
+        0,
+        Math.floor(ethers.dataLength(signedDispute.encodedDispute) / 2)
+    );
+}
+
+/** Claim a reduced fork other than the one the window reduces to. */
+export function forgeWindowReducedFork(payload: SyncPayload): void {
+    payload.disputeWindows[0].reducedForkId = ethers.id(
+        "not the window's reduced fork"
+    );
+}
+
 const FORGED_SIGNATURE = new ethers.Wallet(
     ethers.id("forged window signer")
 ).signingKey.sign(ethers.id("forged window confirmation")).serialized;

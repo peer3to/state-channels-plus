@@ -260,6 +260,31 @@ export async function applyPinnedSyncPayload(
     blockHeight: number,
     payload: SyncPayload
 ): Promise<{ accepted: boolean; rejections: string[] }> {
+    return applyPinnedSyncResponse(
+        h,
+        requester,
+        responder,
+        forkId,
+        blockHeight,
+        Codec.encode(payload, Type.SyncPayload) as string
+    );
+}
+
+/** `requester` applies `encodedSyncPayload` as `responder`'s answer to a pinned request; returns the verdict and recorded rejection reasons. */
+export async function applyPinnedSyncResponse(
+    h: MathPeerTestHarness,
+    requester: TestPeer<
+        P2pRuntimeHostRoot<HarnessControlRpc>,
+        MathStateMachine
+    >,
+    responder: TestPeer<
+        P2pRuntimeHostRoot<HarnessControlRpc>,
+        MathStateMachine
+    >,
+    forkId: ForkId,
+    blockHeight: number,
+    encodedSyncPayload: string
+): Promise<{ accepted: boolean; rejections: string[] }> {
     const stub = h.control(requester).stub;
     await stub.recordSyncRejections().request();
     try {
@@ -269,7 +294,7 @@ export async function applyPinnedSyncPayload(
                 responder.address,
                 forkId,
                 blockHeight,
-                Codec.encode(payload, Type.SyncPayload) as string
+                encodedSyncPayload
             )
             .request({ timeoutMs: h.event.protocolEventTimeoutMs() });
         return {

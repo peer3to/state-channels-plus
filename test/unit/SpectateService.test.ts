@@ -11,16 +11,21 @@ import {
     appendForgedInboundSuccessor,
     applyDisputeWindowInboundSyncPayload,
     forgeWindowConfirmationSignatures,
+    forgeWindowReducedFork,
     forgeWindowReductionInputs,
     recoverWindowDisputesAfterSyncPastFork,
     redirectDisputesToChannelWithoutWindow,
-    redirectDisputesToForkWithoutWindow
+    redirectDisputesToForkWithoutWindow,
+    truncateWindowDispute
 } from "@test/fixtures/DisputeWindowInboundSyncStaging";
 import {
     applyForgedGenesisPastChainGenesis,
     applyGenesisCaseWindowSyncPayload,
     applyGenesisOnlySyncPayload,
+    applyGenesisOnlySyncPayloadToPinnedRequest,
     applySyncPayloadOverBlockZeroSnapshot,
+    applyTruncatedGenesisOnlySyncPayload,
+    forgeGenesisParticipants,
     forgeWindowGenesisTimestamp
 } from "@test/fixtures/GenesisTimestampSyncStaging";
 import {
@@ -492,6 +497,78 @@ describe("Unit: SpectateService", function () {
             } finally {
                 await stub.restoreRecordedSyncRejections().request();
             }
+        });
+
+        it("bytes that do not decode as a sync payload → rejected, payload undecodable, responder blacklisted", async function () {
+            const result = await applyTruncatedGenesisOnlySyncPayload(
+                TestSession.getHarness()
+            );
+            expect(result.accepted).to.equal(false);
+            expect(result.rejections).to.deep.equal(["payload undecodable"]);
+            expect(result.responderBlacklisted).to.equal(true);
+        });
+
+        it("genesis-only payload whose genesis data is altered, its fork id kept → rejected, genesis snapshot invalid, responder blacklisted, altered genesis not stored", async function () {
+            const result = await applyGenesisOnlySyncPayload(
+                TestSession.getHarness(),
+                forgeGenesisParticipants
+            );
+            expect(result.servedGenesisHash).to.not.equal(
+                result.onChainGenesisHash
+            );
+            expect(result.accepted).to.equal(false);
+            expect(result.rejections).to.deep.equal([
+                "genesis snapshot invalid"
+            ]);
+            expect(result.responderBlacklisted).to.equal(true);
+            expect(result.storedGenesisHash).to.equal(
+                result.onChainGenesisHash
+            );
+        });
+
+        it("same-fork payload carrying a pre-genesis outbound block → rejected, pre-genesis outbound blocks invalid, responder blacklisted", async function () {
+            const result = await applyGenesisOnlySyncPayload(
+                TestSession.getHarness(),
+                (payload) => {
+                    payload.outboundMessageBlocksUpToLatestGenesis.push(
+                        forgedOutboundBlock(payload)
+                    );
+                }
+            );
+            expect(result.accepted).to.equal(false);
+            expect(result.rejections).to.deep.equal([
+                "pre-genesis outbound blocks invalid"
+            ]);
+            expect(result.responderBlacklisted).to.equal(true);
+        });
+
+        it("honest payload applied to a request for a fork it does not prove → rejected, requested fork is not the latest", async function () {
+            const result = await applyGenesisOnlySyncPayloadToPinnedRequest(
+                TestSession.getHarness(),
+                {
+                    requestedForkId: ethers.id(
+                        "a fork the payload does not prove"
+                    ),
+                    blockHeight: 0
+                }
+            );
+            expect(result.accepted).to.equal(false);
+            expect(result.rejections).to.deep.equal([
+                "requested fork is not the latest"
+            ]);
+            expect(result.responderBlacklisted).to.equal(true);
+        });
+
+        it("genesis-only payload applied to a request for height 0 of its fork → rejected, state proof has no block", async function () {
+            const result = await applyGenesisOnlySyncPayloadToPinnedRequest(
+                TestSession.getHarness(),
+                { blockHeight: 0 }
+            );
+            expect(result.accepted).to.equal(false);
+            expect(result.rejections).to.deep.equal([
+                "state proof has no block"
+            ]);
+            expect(result.responderBlacklisted).to.equal(true);
         });
     });
 
@@ -1454,6 +1531,31 @@ describe("Unit: SpectateService", function () {
             expect(r.storedInboundHashes).to.deep.equal([]);
             expect(r.inboundHeadAfter).to.equal(r.inboundHeadBefore);
             expect(r.localReducedForkId).to.equal(ethers.ZeroHash);
+        });
+
+        it("unreduced window with a dispute whose bytes do not decode → rejected, dispute undecodable, responder blacklisted, nothing persisted", async function () {
+            const r = await applyDisputeWindowInboundSyncPayload(
+                TestSession.getHarness(),
+                { reduction: "local", mutate: truncateWindowDispute }
+            );
+            expect(r.accepted).to.equal(false);
+            expect(r.rejections).to.deep.equal(["dispute undecodable"]);
+            expect(r.responderBlacklisted).to.equal(true);
+            expect(r.requesterForkId).to.equal(r.sourceForkId);
+            expect(r.localReducedForkId).to.equal(ethers.ZeroHash);
+            expect(r.storedInboundHashes).to.deep.equal([]);
+            expect(r.inboundHeadAfter).to.equal(r.inboundHeadBefore);
+        });
+
+        it("chain-final unadopted window claiming another reduced fork → rejected, reduced fork mismatch, responder blacklisted", async function () {
+            const r = await applyDisputeWindowInboundSyncPayload(
+                TestSession.getHarness(),
+                { reduction: "chainBeforeSync", mutate: forgeWindowReducedFork }
+            );
+            expect(r.accepted).to.equal(false);
+            expect(r.rejections).to.deep.equal(["reduced fork mismatch"]);
+            expect(r.responderBlacklisted).to.equal(true);
+            expect(r.requesterForkId).to.equal(r.sourceForkId);
         });
 
         it("unreduced window whose disputes name a fork without a window, claiming a fabricated self-consistent reduced fork → rejected as a dispute window mismatch, responder blacklisted, nothing persisted", async function () {
