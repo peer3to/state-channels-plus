@@ -26,6 +26,7 @@ import { stageSpectatorBehindUnfinalizedTail } from "@test/fixtures/SyncReplayBa
 import { waitFor } from "@test/utils/waitFor";
 import type { StateProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
 import { expect } from "chai";
+import { id } from "ethers";
 
 type Peer = ReturnType<MathPeerTestHarness["getPeer"]>;
 
@@ -327,10 +328,14 @@ async function syncWithInstallInterrupted(h: MathPeerTestHarness) {
         h,
         { requester: spectator, responder, forkId, tip },
         async () => {
+            // a proof stored for another fork replaces it
             await h.execOnHost(
                 spectator,
-                (sm, args) => sm.storage.storedProofs.delete(args.forkId),
-                { forkId }
+                (sm, args) => {
+                    const stored = sm.storage.storedProofs.get(args.forkId)!;
+                    sm.storage.storedProofs.set(args.otherForkId, stored);
+                },
+                { forkId, otherForkId: id("another writer's fork") }
             );
         }
     );
