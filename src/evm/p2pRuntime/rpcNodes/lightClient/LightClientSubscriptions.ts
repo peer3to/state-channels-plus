@@ -277,6 +277,16 @@ export class LightClientSubscriptions {
         this.firstReads.clear();
     }
 
+    /**
+     * Opens every subscription again, as one the listener refused: the
+     * listener lost what they pushed, and the nodes sync them again.
+     */
+    reopenAll(): void {
+        for (const [socket, subscribed] of this.sockets)
+            for (const held of [...subscribed.byId.values()])
+                this.reopen(socket, subscribed, held);
+    }
+
     /** The watching contract's subscription on a socket of `node` that has had its first message. */
     private watchingSubscription(
         node: RpcNodeProvider

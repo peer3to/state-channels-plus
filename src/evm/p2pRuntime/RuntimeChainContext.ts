@@ -85,7 +85,8 @@ export async function createRpcNodesProvider(
     config: Pick<
         Config,
         "PROVIDER_URL" | "PROVIDER_URLS" | "LIGHT_CLIENT_COMPARE_READS"
-    >,
+    > &
+        Partial<Pick<Config, "LIGHT_CLIENT_DEDICATED_THREAD">>,
     logger: Logger,
     owner?: AInternalRpcRoot
 ): Promise<MultiRpcProvider> {
@@ -109,6 +110,7 @@ export async function createRpcNodesProvider(
     }
     return new LightClientRpcProvider(nodes, logger, PEER3_LIGHT_CLIENT_CHAIN, {
         comparesReads: config.LIGHT_CLIENT_COMPARE_READS,
+        dedicatedThread: config.LIGHT_CLIENT_DEDICATED_THREAD,
         owner
     });
 }

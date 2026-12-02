@@ -5,12 +5,21 @@ import type { LightClientInitialization } from "../services/lightClient/LightCli
 import { LightClientHostService } from "../services/lightClientHost/LightClientHostService";
 import type { LightClientNodeAccess } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientBoundary";
 import { AInternalRpcRoot } from "@/rpc/internal/AInternalRpcRoot";
+import workerUrl from "@platform/lightClientRootUrl";
 
 /** What a provider hands its host root; it never leaves the provider's thread. */
 export type LightClientHostLocal = {
     access: LightClientNodeAccess;
     /** Called once with the light client root this host root created as its child. */
     lightClientStarted(lightClient: RemoteRoot<LightClientRoot>): void;
+    /**
+     * The light client root reported an error, with the root and whether it
+     * can no longer serve: its worker died or its connection closed.
+     */
+    lightClientFailed(
+        lightClient: RemoteRoot<LightClientRoot>,
+        error: Error
+    ): void;
 };
 
 /**
@@ -18,6 +27,8 @@ export type LightClientHostLocal = {
  * It crosses by structured clone.
  */
 export type LightClientHostArguments = {
+    /** The thread the light client root runs in: this one, or a worker of its own. */
+    placement: "inline" | "worker";
     lightClient: LightClientInitialization;
 };
 
@@ -58,12 +69,24 @@ export class LightClientHostRoot extends AInternalRpcRoot {
 
     /** Create the light client root as this root's child, and hand it to the provider. */
     public async start(): Promise<void> {
+        const { placement, lightClient: args } = this.initialization;
         const lightClient = await createRoot(LightClientRoot, {
+            workerUrl,
             parent: this,
-            mode: "inline",
-            logger: this.rootLogger.child({ component: LightClientRoot.name }),
-            args: this.initialization.lightClient
+            mode: placement,
+            // a worker builds the logger of its own thread
+            logger:
+                placement === "worker"
+                    ? undefined
+                    : this.rootLogger.child({
+                          component: LightClientRoot.name
+                      }),
+            args
         });
+        // an error of the root, a worker's death included, is the provider's to handle
+        lightClient.onError((error) =>
+            this.provider.lightClientFailed(lightClient, error)
+        );
         this.provider.lightClientStarted(lightClient);
     }
 }

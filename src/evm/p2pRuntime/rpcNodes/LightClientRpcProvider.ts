@@ -155,6 +155,8 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
     private readonly comparesReads: boolean;
     /** The root the runtime disposes, and under which the light client root runs; none without one. */
     private readonly owner?: AInternalRpcRoot;
+    /** Whether the light client root runs in a worker of its own, not in this thread. */
+    private readonly dedicatedThread: boolean;
     private readonly chain: LightClientChain;
     private readonly subscriptions: LightClientSubscriptions;
     /** The name each node has for the light client root. */
@@ -168,6 +170,8 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
     private startedLightClient?: StartedLightClient;
     /** The host root of the light client root, once created; disposed with the provider. */
     private hostRoot?: { dispose(): Promise<void> };
+    /** Whether the nodes' sockets are watched for the serving node and the new heads. */
+    private isWatchingNodes = false;
     /** The serving node and block floor the root was last told, to tell it only changes. */
     private toldServing?: { node?: NodeId; blockFloor?: number };
     /** The contract and node of each subscription the root was told of. */
@@ -204,13 +208,20 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         chain: LightClientChain,
         {
             comparesReads = false,
+            dedicatedThread = false,
             owner
-        }: { comparesReads?: boolean; owner?: AInternalRpcRoot } = {}
+        }: {
+            comparesReads?: boolean;
+            /** Whether the light client root runs in a worker of its own. */
+            dedicatedThread?: boolean;
+            owner?: AInternalRpcRoot;
+        } = {}
     ) {
         super(nodes, logger);
         this.chain = chain;
         this.comparesReads = comparesReads;
         this.owner = owner;
+        this.dedicatedThread = dedicatedThread;
         nodes.forEach((node, index) => this.nodeIds.set(node, `node-${index}`));
         // a node on a new socket may be another node behind the same URL: it is asked again
         for (const node of nodes)
@@ -489,13 +500,20 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         let lightClientRoot: RemoteRoot<LightClientRoot> | undefined;
         const options = {
             args: {
+                placement: this.dedicatedThread
+                    ? ("worker" as const)
+                    : ("inline" as const),
                 lightClient: { chain: this.chain.name, customPrecompiles: [] }
             },
             local: {
                 access: this.nodeAccess(),
                 lightClientStarted: (root: RemoteRoot<LightClientRoot>) => {
                     lightClientRoot = root;
-                }
+                },
+                lightClientFailed: (
+                    root: RemoteRoot<LightClientRoot>,
+                    error: Error
+                ) => this.lightClientFailed(root, error)
             },
             logger: this.logger.child({ component: LightClientHostRoot.name })
         };
@@ -522,25 +540,64 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         };
         this.toldServing = undefined;
         this.tellServing();
-        // the serving node changes when a node connects or its socket ends
-        for (const node of this.nodes)
-            this.unwatchNodes.push(
-                node.watchSockets(() => this.tellServing()),
-                node.watchConnectionLoss(() => this.tellServing())
-            );
-        // each node's new heads come over its sockets, without polling
-        for (const node of this.nodes)
-            this.unwatchNodes.push(
-                node.watchSockets((socket) => {
-                    void this.headSockets.add(
-                        socket,
-                        "block",
-                        (blockNumber: number) =>
-                            this.raiseSeenBlock(node, blockNumber)
-                    );
-                })
-            );
+        // the new root holds nothing the subscriptions pushed to an earlier one: the nodes sync them again
+        this.subscriptions.reopenAll();
+        // watched once, whatever number of roots come and go
+        if (!this.isWatchingNodes) {
+            this.isWatchingNodes = true;
+            // the serving node changes when a node connects or its socket ends
+            for (const node of this.nodes)
+                this.unwatchNodes.push(
+                    node.watchSockets(() => this.tellServing()),
+                    node.watchConnectionLoss(() => this.tellServing())
+                );
+            // each node's new heads come over its sockets, without polling
+            for (const node of this.nodes)
+                this.unwatchNodes.push(
+                    node.watchSockets((socket) => {
+                        void this.headSockets.add(
+                            socket,
+                            "block",
+                            (blockNumber: number) =>
+                                this.raiseSeenBlock(node, blockNumber)
+                        );
+                    })
+                );
+        }
         return this.startedLightClient;
+    }
+
+    /**
+     * The light client root reported `error`. One that closed the root
+     * (its worker died) ends it: reads fall back to the nodes, as for any
+     * failed read, and the next read starts a new root. Anything else is logged.
+     */
+    private lightClientFailed(
+        root: RemoteRoot<LightClientRoot>,
+        error: Error
+    ): void {
+        if (this.isClosed) return;
+        if (!root.isClosed) {
+            this.logger.error("Light client root reported an error", {
+                error
+            });
+            return;
+        }
+        this.logger.error(
+            "Light client root ended; the nodes answer until a new one starts",
+            { error }
+        );
+        if (this.startedLightClient?.root !== root) return;
+        const hostRoot = this.hostRoot;
+        this.hostRoot = undefined;
+        this.startedLightClient = undefined;
+        this.lightClient = undefined;
+        this.subscribed.clear();
+        void hostRoot?.dispose().catch((disposal: unknown) =>
+            this.logger.warn("Light client root disposal failed", {
+                error: disposal
+            })
+        );
     }
 
     /** What the light client root asks of the nodes, answered in this thread. */
