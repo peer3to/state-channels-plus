@@ -10,6 +10,7 @@ import {
     Hash
 } from "../types/types";
 import type EventSyncService from "@/stateManager/eventSync/EventSyncService";
+import { toWalkInput } from "@/stateProof/proofHelpers";
 import type StateProofModule from "@/stateProof/StateProofModule";
 import type { BuiltStateProof, StatePoint } from "@/stateProof/types";
 import Storage from "@/storage";
@@ -352,19 +353,45 @@ export default class DisputeBuilder {
 
     /**
      * Whether a built dispute still holds on chain. Posted auditing data stays
-     * valid. An omission holds only while the chain still allows it: a moved
-     * anchor or threshold set can take it back. Only the chain answers: a
+     * valid. An omission holds only while the chain still allows it and its
+     * walk still proves the cut: a moved anchor or threshold set can take it
+     * back. Only the chain answers: a
      * lagging mirror cannot confirm an omission.
      */
     private async isReusable({
-        dispute
+        dispute,
+        auditingData
     }: ConstructDisputeResult): Promise<boolean> {
         return (
             dispute.postedAuditingData ||
-            (await this.stateChannelManagerContract.isAuditingDataOmissionAllowed.staticCall(
+            ((await this.stateChannelManagerContract.isAuditingDataOmissionAllowed.staticCall(
                 dispute
-            ))
+            )) &&
+                (await this.isWalkedOnChain(dispute.input, auditingData)))
         );
+    }
+
+    /**
+     * Whether the chain's own walk (`verifyMilestones`, from its anchor or
+     * the fork genesis) proves `input`'s state proof with `auditingData`'s
+     * milestone snapshots: the walk an omitted-data dispute is judged by. An
+     * empty proof (the fork genesis) has no milestone to walk.
+     */
+    private async isWalkedOnChain(
+        input: DisputeInputStruct,
+        auditingData: DisputeAuditingDataStruct
+    ): Promise<boolean> {
+        if (input.stateProof.milestones.length === 0) return true;
+        const walk =
+            await this.stateChannelManagerContract.verifyMilestones.staticCall(
+                toWalkInput(
+                    this.channelId,
+                    input.forkId as ForkId,
+                    input.stateProof,
+                    auditingData
+                )
+            );
+        return walk.valid;
     }
 
     private async hasMoreEvidence(
@@ -690,12 +717,17 @@ export default class DisputeBuilder {
                 ),
             (isAllowed) => !isAllowed
         );
-        const postedAuditingData = !isOmissionAllowed;
         // a dispute that omits its auditing data carries only its last
-        // milestone: the omission is decided by that milestone alone
+        // milestone: the omission is decided by that milestone alone. The
+        // chain walks that cut from its own start; a cut its walk rejects
+        // is not uploaded: the dispute posts its auditing data instead
+        const cut = keepLastMilestone(disputeInput, auditingData);
+        const postedAuditingData =
+            !isOmissionAllowed ||
+            !(await this.isWalkedOnChain(cut.input, cut.auditingData));
         const uploaded = postedAuditingData
             ? { input: disputeInput, auditingData }
-            : keepLastMilestone(disputeInput, auditingData);
+            : cut;
 
         const dispute: DisputeStruct = {
             ...draftDispute,

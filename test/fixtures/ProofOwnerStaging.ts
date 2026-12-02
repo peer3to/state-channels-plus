@@ -1420,6 +1420,36 @@ export async function stageTwoExits(h: MathPeerTestHarness): Promise<{
 }
 
 /**
+ * `stageTwoExits`, then peer 0 posts the latest final point (members 0 and
+ * 1 only) as the chain anchor; peers 0 and 1 wait until their local diamonds
+ * mirror it. Before the post the chain's walk starts at the fork genesis,
+ * where peers 2 and 3 are still members.
+ */
+export async function stageTwoExitsThenAnchor(h: MathPeerTestHarness): Promise<{
+    forkId: ForkId;
+    anchorHeight: number;
+}> {
+    const { forkId } = await stageTwoExits(h);
+    expect(await postSnapshotFrom(h, 0), "the anchor post").to.equal("posted");
+    const anchor = await chainSnapshot(h);
+    expect(anchor.forkID, "an anchor on the staged fork").to.equal(forkId);
+    expect(
+        anchor.snapshotData.participants.length,
+        "the members left"
+    ).to.equal(2);
+    await waitFor(async () => {
+        for (const index of [0, 1])
+            if (
+                (await h.query.getLocalStateSnapshot(h.getPeer(index))).hash !==
+                anchor.hash
+            )
+                return false;
+        return true;
+    }, h.event.protocolEventTimeoutMs());
+    return { forkId, anchorHeight: anchor.blockHeight };
+}
+
+/**
  * Three peers, blocks 0..1 final. Block 2 (peer 2's turn) misses peer 0's
  * signature (peer 0 muted); peer 0 then authors block 3 while muted and only
  * peer 1 (muted too) ingests it. Peer 1 holds block 2 signed by peers 2 and 1

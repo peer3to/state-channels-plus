@@ -10,7 +10,8 @@ import {
     commitBlockUnsignedByDisputer,
     commitHopAboveDisputerSignature,
     stageFinalThenUnfinalizedTail,
-    stageTwoExits
+    stageTwoExits,
+    stageTwoExitsThenAnchor
 } from "@test/fixtures/ProofOwnerStaging";
 import { stageStoredProofWithEarlierHop } from "@test/fixtures/StateProofModuleStaging";
 import { storedProofView } from "@test/fixtures/StoredProofStaging";
@@ -781,6 +782,62 @@ describe("Unit: DisputeBuilder", function () {
                     auditingData
                 )
             ).to.equal(true);
+        });
+        it("an own proof past two exits whose last milestone holds the chain anchor, the chain walk from that anchor accepts the one-milestone cut → the dispute omits its auditing data", async function () {
+            const h = TestSession.getHarness();
+            const { forkId } = await stageTwoExitsThenAnchor(h);
+            const walk = await h.mirror.observe(0, "verifyMilestones");
+
+            const { disputeConfirmation } =
+                await h.dispute.fetchConstructedDispute(0, forkId);
+
+            const uploaded = Codec.decode(
+                disputeConfirmation.signedDispute.encodedDispute,
+                Type.Dispute
+            );
+            expect(uploaded.postedAuditingData).to.equal(false);
+            expect(uploaded.input.stateProof.milestones).to.have.length(1);
+            expect(
+                (await walk.observation()).chain.answers,
+                "the chain walked the cut"
+            ).to.include(true);
+        });
+
+        it("an own proof past two exits, the chain answers from before the anchor post, so its walk starts at the fork genesis and rejects the one-milestone cut the departed peers never signed → the dispute posts its auditing data", async function () {
+            const h = TestSession.getHarness();
+            const { forkId } = await stageTwoExitsThenAnchor(h);
+            const omission = await h.mirror.observe(
+                0,
+                "isAuditingDataOmissionAllowed"
+            );
+            const walk = await h.mirror.observe(0, "verifyMilestones");
+            // only the walk reads the earlier chain; the omission is read live
+            await h.mirror.serveChainReadsBefore(
+                0,
+                "verifyMilestones",
+                "StateSnapshotUpdated"
+            );
+
+            const { disputeConfirmation } =
+                await h.dispute.fetchConstructedDispute(0, forkId);
+
+            const uploaded = Codec.decode(
+                disputeConfirmation.signedDispute.encodedDispute,
+                Type.Dispute
+            );
+            const omissionAnswers = await omission.observation();
+            // premise: the omission is allowed, locally and on chain
+            expect(omissionAnswers.local.answers)
+                .to.include(true)
+                .and.not.include(false);
+            expect(omissionAnswers.chain.answers)
+                .to.include(true)
+                .and.not.include(false);
+            expect(
+                (await walk.observation()).chain.answers,
+                "the chain walk rejected the cut"
+            ).to.include(false);
+            expect(uploaded.postedAuditingData).to.equal(true);
         });
     });
 
