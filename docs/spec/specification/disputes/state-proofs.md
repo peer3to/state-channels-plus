@@ -133,9 +133,12 @@ anchor never accuses, since that anchor can lie below the chain's. The chain tie
 gives every other replay counter.
 
 With history pruned, the omitted-data counter needs a milestone snapshot that only the disputer may
-hold when the milestone starts below this peer's own final point; until a dispute posts those
-snapshots itself, that counter is missing there (assumed, not approved), and the exception above
-covers an invalid block after the final point. Internal errors, other
+hold when the milestone starts below this peer's own final point. No dispute posts those snapshots:
+the design owner rejected that (review of 2026-12-02, §3: "We do not need to post the snapshots, and
+we do not want to."). That counter is not needed there. A dispute that omits its auditing data rests
+on a last milestone that is final by every on-chain participant, and a dispute whose latest state is
+below a block its disputer signed on the same fork is killed with `NotLatestState`. The exception
+above covers an invalid block after the final point. Internal errors, other
 unavailable required state and RPC failures are logged and propagated as fatal errors. A thrown
 error is not a false proof result and must not trigger fallback. A malformed retained peer block is instead
 invalid evidence. An older dispute does not require a peer to recover obsolete state merely to

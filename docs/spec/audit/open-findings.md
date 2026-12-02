@@ -584,7 +584,9 @@ judged from the block before them and stored by coordinate, first write wins, wi
 view. What the walk verifies but does not execute is not written to block history and not as change
 points. Hash-keyed inbound and outbound runs stay in their stores.
 
-**Update (2026-12-02, assumed, not approved).** The proof-evidence store is deleted. An audit keeps
+**Update (2026-12-02), from the design owner's decisions** (review of 2026-11-30, A6: "persisting
+evidence because I may see something later is not needed"; review of 2026-12-02, F8: "Drop the
+evidence store"). The proof-evidence store is deleted. An audit keeps
 only its audit result in the dispute store: the dispute's fork, its latest snapshot and, when held,
 its encoded latest state; a hop that conflicts with a held block keeps nothing
 ([`REQ-SP-10-JMVHTB` (After successful synchronization, persist the verified start and retained…)](../specification/disputes/state-proofs.md#req-sp-10-jmvhtb)). Reduce data and the final-dispute genesis read
@@ -833,8 +835,9 @@ comparison.
 
 A left fork is released when the chain anchor leaves it and the node no longer executes it
 ([`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../specification/storage/proof-store.md#req-proofstore-8-r38ky5)). A fork between two reductions that never held the chain anchor gets no such event, so
-its genesis, its replayed blocks and their points stay until the node stops. Its stored proof is gone
-with the next fork's. Memory only; no verdict reads them. Code-traced.
+its genesis, the blocks and snapshots it executed, and the audit results of its disputes stay until
+the node stops. A dispute replay stores no block (since 2026-12-02), so no replayed block stays. Its
+stored proof is gone with the next fork's. Memory only; no verdict reads them. Code-traced.
 
 **Status:** Open (2026-12-01); known limit.
 
@@ -3218,7 +3221,7 @@ gas, above the peer3 parachain's 17,916,000. The 32-participant case of
 still fits. The node checks a kill's calldata size, not its gas, before the send
 (`DisputeManager.encodeKill`), so such a kill reaches its send and cannot land.
 
-**Status:** Open; low. Accepted residual (Ljuba, 2026-11-26): a channel is not expected to reach 32
+**Status:** Open; low. Residual proposed, for the design owner's decision (2026-11-26): a channel is not expected to reach 32
 participants or more than 3–4 hops in one final proof. No design change; the measuring case is not
 kept in the suite.
 

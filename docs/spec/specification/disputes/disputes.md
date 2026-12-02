@@ -525,8 +525,9 @@ closed rather than advance an ambiguous snapshot.
 Known limit (assumed, not approved): a node whose own confirmation signature is on a threshold-final
 dispute below its own final point cannot apply that dispute. It throws on the commit event and
 again on recovery, and stays where it was. The signature meant here is the one on the dispute's
-confirmation, not a signature on a block inside its proof: a dispute finalizes at upload only when
-the full on-chain threshold set confirms it, and that set holds the node itself
+confirmation, not a signature on a block inside its proof. The node's block signatures on its own
+older blocks do not make a dispute threshold-final: the upload checks the threshold set's signatures
+over the encoded dispute (`verifyThresholdSigned`), and that set holds the node itself
 ([`REQ-DIS-13-SNWKMF`](disputes.md#req-dis-13-snwkmf)). An honest node signs the confirmation of its own dispute only, and builds that dispute
 from its own latest state, which is at or above its final point; it never confirms another
 participant's dispute. So without the node's own confirmation, such a dispute is not threshold-final:

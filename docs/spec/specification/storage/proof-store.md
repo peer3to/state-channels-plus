@@ -242,7 +242,7 @@ of the record or of the held points. A dispute on the fork does not delay it. Wh
   is the record's anchor (a replay from the anchor executes its first block on that state).
 
 The state after a tail block below the head is not kept: a reader that needs it replays the tail
-from the final point (proposed, for the design owner's decision, 2026-12-02; Luka: "keep states only
+from the final point (decided by the design owner, review of 2026-12-02, F8: "keep states only
 for the final point and the head. Drop replayed blocks when the audit ends."). One exception keeps
 the common advance free of a replay: an append keeps the state of the head it replaces in memory, one
 point only, until an advance writes or the next append replaces it, so the advance that the append
