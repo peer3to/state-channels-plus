@@ -575,6 +575,9 @@ export type DoubleSignatureLogEntry = {
     metadata: Record<string, string>;
 };
 
+/** One recorded failed stored-proof update: the error message it logged. */
+export type StoredProofUpdateFailure = { error: string };
+
 // the unpatched clock read, captured once so a held offset never restores another patch
 const realClockTimeInSeconds = Clock.getTimeInSeconds;
 
@@ -661,6 +664,11 @@ export class StubService extends ANetworkRpcService<
     // Double-signature handler log entries recorded while forwarding them.
     private doubleSignatureLogObservation?: {
         entries: DoubleSignatureLogEntry[];
+        restore: () => void;
+    };
+    // Failed stored-proof updates the state proof module logged, recorded while forwarding them.
+    private storedProofUpdateFailureObservation?: {
+        failures: StoredProofUpdateFailure[];
         restore: () => void;
     };
     // Restores the real blacklist write after an injected failure.
@@ -1176,6 +1184,37 @@ export class StubService extends ANetworkRpcService<
     public restoreDoubleSignatureLogs(): void {
         this.doubleSignatureLogObservation?.restore();
         this.doubleSignatureLogObservation = undefined;
+    }
+
+    /** Record each failed stored-proof update the state proof module logs, forwarding each. */
+    public observeStoredProofUpdateFailures(): void {
+        this.restoreStoredProofUpdateFailures();
+        // Observe the private logger while forwarding every real message.
+        const logger = this.sm.stateProofModule["logger"];
+        const warn = logger.warn;
+        const failures: StoredProofUpdateFailure[] = [];
+        logger.warn = (message, ...rest) => {
+            if (message === "Stored proof update failed; it is kept")
+                failures.push({
+                    error: String((rest[0] as StoredProofUpdateFailure).error)
+                });
+            return warn.call(logger, message, ...rest);
+        };
+        this.storedProofUpdateFailureObservation = {
+            failures,
+            restore: () => {
+                logger.warn = warn;
+            }
+        };
+    }
+
+    public getStoredProofUpdateFailures(): StoredProofUpdateFailure[] {
+        return this.storedProofUpdateFailureObservation?.failures ?? [];
+    }
+
+    public restoreStoredProofUpdateFailures(): void {
+        this.storedProofUpdateFailureObservation?.restore();
+        this.storedProofUpdateFailureObservation = undefined;
     }
 
     /** Make every blacklist write fail until restored. */

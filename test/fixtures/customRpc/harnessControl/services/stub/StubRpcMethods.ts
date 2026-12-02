@@ -105,6 +105,17 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         this.service.restoreDoubleSignatureLogs();
         return true;
     }
+    public observeStoredProofUpdateFailures(): boolean {
+        this.service.observeStoredProofUpdateFailures();
+        return true;
+    }
+    public getStoredProofUpdateFailures() {
+        return this.service.getStoredProofUpdateFailures();
+    }
+    public restoreStoredProofUpdateFailures(): boolean {
+        this.service.restoreStoredProofUpdateFailures();
+        return true;
+    }
     public stubBlacklistWriteFailure(): boolean {
         this.service.stubBlacklistWriteFailure();
         return true;

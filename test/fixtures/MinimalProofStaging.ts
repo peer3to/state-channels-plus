@@ -429,6 +429,26 @@ export class StagedHistory {
         await this.storeInbound(this.blocks[height].inbound!, "held");
     }
 
+    /** Peer 0 no longer holds the snapshot of the block at `height`; every other snapshot of the history stays. */
+    async forgetSnapshotOf(height: BlockHeight): Promise<void> {
+        const keptHashes = [
+            this.genesis.hash,
+            ...this.blocks
+                .filter((_, index) => index !== height)
+                .map((staged) => staged.snapshot.hash)
+        ];
+        await this.h.execOnHost(
+            this.h.getPeer(0),
+            async (sm, args) => {
+                sm.storage.stateSnapshots.deleteSnapshotsExcept(
+                    sm.forkId,
+                    new Set(args.keptHashes)
+                );
+            },
+            { keptHashes }
+        );
+    }
+
     /** Peer 0 advances its stored proof over the history. */
     async advance(): Promise<void> {
         await this.h.execOnHost(this.h.getPeer(0), async (sm) =>

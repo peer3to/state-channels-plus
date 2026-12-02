@@ -381,6 +381,37 @@ describe("Unit: StateProofModule", function () {
             });
         });
 
+        it("a tail block whose snapshot is not held during an advance → the build fails: nothing is written, the stored proof stays and the failure is logged", async function () {
+            const h = TestSession.getHarness();
+            const history = await StagedHistory.start(h);
+            await history.appendAll([
+                { members: "ABC" },
+                { members: "ABC" },
+                { members: "ABC", signers: "A" },
+                { members: "ABC", signers: "B" }
+            ]);
+            await history.advance(); // final point 1, tail 2 and 3
+            const before = (await storedProofView(h, 0))!.encoded;
+            await history.forgetSnapshotOf(2);
+            const stub = h.control(h.getPeer(0)).stub;
+            await stub.observeStoredProofUpdateFailures().request();
+
+            try {
+                await history.advance();
+
+                expect((await storedProofView(h, 0))!.encoded).to.equal(before);
+                expect(
+                    await stub.getStoredProofUpdateFailures().request()
+                ).to.deep.equal([
+                    {
+                        error: `Cannot build a state proof for fork ${h.activeForkId}: missing the snapshot of the tail block at height 2`
+                    }
+                ]);
+            } finally {
+                await stub.restoreStoredProofUpdateFailures().request();
+            }
+        });
+
         it("the run of the final point goes on into the tail → its blocks are stored in the tail only, and the hop proves with them", async function () {
             const history = await StagedHistory.start(TestSession.getHarness());
             await history.appendAll([
