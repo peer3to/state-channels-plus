@@ -119,18 +119,7 @@ export class LightClientState extends RPCStateManager {
             throw new Error("Storage key must be 32 bytes long");
         const written = this._storageCache.get(address, key);
         if (written !== undefined) return written;
-        const accountAddress = toAccountAddress(address);
-        this.assertRunsHere(accountAddress);
-        const slot = hexlify(key);
-        const account = this.accountOf(accountAddress);
-        const known = account.storage.get(slot);
-        if (known !== undefined) {
-            if (account.fromNode.slots.has(slot)) this.hasUsedNodeProof = true;
-            return known;
-        }
-        const missingSlots = this.missing(accountAddress).slots;
-        if (!missingSlots.includes(slot)) missingSlots.push(slot);
-        return new Uint8Array(32);
+        return this.readSlot(toAccountAddress(address), key);
     }
 
     // Overrides RPCStateManager.getAccount: the call's own writes, then the
@@ -201,6 +190,13 @@ export class LightClientState extends RPCStateManager {
     // Overrides RPCStateManager.getProof: the base would ask eth_getProof.
     override async getProof(): Promise<never> {
         throw new Error("The light client state serves no Ethereum proof");
+    }
+
+    /** The 32-byte word of `slot` of `address` as proven; zero and recorded as missing if not proven yet. */
+    readStorageOf(address: Address, key: Uint8Array): Uint8Array {
+        if (key.length !== 32)
+            throw new Error("Storage key must be 32 bytes long");
+        return this.readSlot(toAccountAddress(address), key);
     }
 
     /** The code of `address` as proven; empty and recorded as missing if not proven yet. */
@@ -283,6 +279,21 @@ export class LightClientState extends RPCStateManager {
         this._contractCache = new Map();
         this.createdCodeCheckpoints = [];
         this.originalStorageCache.clear();
+    }
+
+    // The proven word of a slot, or zero with the slot recorded as missing.
+    private readSlot(address: AccountAddress, key: Uint8Array): Uint8Array {
+        this.assertRunsHere(address);
+        const slot = hexlify(key);
+        const account = this.accountOf(address);
+        const known = account.storage.get(slot);
+        if (known !== undefined) {
+            if (account.fromNode.slots.has(slot)) this.hasUsedNodeProof = true;
+            return known;
+        }
+        const missingSlots = this.missing(address).slots;
+        if (!missingSlots.includes(slot)) missingSlots.push(slot);
+        return new Uint8Array(32);
     }
 
     // The proven code, or undefined with the code recorded as missing.

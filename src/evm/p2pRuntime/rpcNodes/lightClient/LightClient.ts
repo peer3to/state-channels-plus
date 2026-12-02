@@ -58,6 +58,23 @@ type AccountAddress = string;
 /** An account's address and one of its storage slots, as `address:slot` in lowercase hex. */
 type SlotId = string;
 
+/** A state and the block it was proven at. */
+type HeldState = { state: LightClientState; block?: ProvenBlock };
+
+/** One pass's way to read: an EVM pass over the block's environment, or a plain read in one synchronous stretch. */
+type Pass<T> =
+    | {
+          kind: "evm";
+          read: (environment: BlockEnvironment) => Promise<T>;
+          isAnswer: (value: T) => boolean;
+      }
+    | { kind: "plain"; read: (state: LightClientState) => T };
+
+/** What one pass came to: the answer, or the state it still lacks. */
+type PassResult<T> =
+    | { answer: ProvenAnswer<T> }
+    | { undecided: AccountStateRead[] };
+
 /**
  * What the node proved, or is proving, at one block on request: every read
  * at that block takes it from here, so that reads running at once ask for
@@ -180,14 +197,21 @@ export type LightClientOptions = {
  */
 export class LightClient {
     private readonly options: LightClientOptions;
-    private readonly state: LightClientState;
+    /** The state the EVM runs over: its passes are one at a time, under {@link lock}. */
+    private readonly evmHeld: HeldState;
+    /**
+     * The state the plain reads (storage, balance, nonce, code) read: a pass
+     * of theirs is one synchronous stretch, so it needs no lock, and it never
+     * moves {@link evmHeld}'s block, which a call in flight holds.
+     */
+    private readonly plainHeld: HeldState;
     /** Precompile addresses of the local EVM; they have no account on chain. */
     private readonly precompileAddresses = new Set<string>();
     /** Lowercase addresses the chain serves with a precompile of its own. */
     private readonly chainPrecompiles: ReadonlySet<string>;
     /**
-     * One pass at a time: the state and the EVM are one pass's while it runs.
-     * A read waiting for a node's proof does not hold it.
+     * One EVM pass at a time: the EVM state and the EVM are one pass's while
+     * it runs. A read waiting for a node's proof does not hold it.
      */
     private readonly lock = new Mutex();
     private readonly subscriptions = new Map<SubscriptionKey, Subscription>();
@@ -208,11 +232,9 @@ export class LightClient {
      * {@link servingChanged}; other nodes' blocks do not count.
      */
     private serving: { node?: NodeId; blockFloor?: number } = {};
-    /** The block the held state was proven at. */
-    private block?: ProvenBlock;
     /**
      * What the node proved on request at each block a read runs at, and at
-     * the block the state is held at.
+     * the blocks the states are held at.
      */
     private readonly blockProofs = new Map<BlockHash, BlockProofs>();
     /**
@@ -230,10 +252,13 @@ export class LightClient {
     constructor(options: LightClientOptions) {
         this.options = options;
         this.chainPrecompiles = new Set(options.chainPrecompiles);
-        this.state = new LightClientState({
-            isLocalOnly: (address) => this.precompileAddresses.has(address),
-            isNodeOnly: (address) => this.chainPrecompiles.has(address)
-        });
+        const stateOptions = {
+            isLocalOnly: (address: string) =>
+                this.precompileAddresses.has(address),
+            isNodeOnly: (address: string) => this.chainPrecompiles.has(address)
+        };
+        this.evmHeld = { state: new LightClientState(stateOptions) };
+        this.plainHeld = { state: new LightClientState(stateOptions) };
     }
 
     /**
@@ -309,32 +334,34 @@ export class LightClient {
             );
         const evm = await this.getEvm();
         return await this.run(
-            true,
-            async (environment) => {
-                try {
-                    const result = await evm.runCall({
-                        caller: request.from
-                            ? Address.fromString(request.from)
-                            : undefined,
-                        to: Address.fromString(request.to),
-                        data: getBytes(request.data),
-                        value: request.value,
-                        gasLimit: environment.gasLimit,
-                        block: this.blockOf(environment)
-                    });
-                    const data = hexlify(result.execResult.returnValue);
-                    const error = result.execResult.exceptionError;
-                    if (!error) return { kind: "return", data };
-                    if (error.error === "revert")
-                        return { kind: "revert", data };
-                    return { kind: "failure", message: error.error };
-                } finally {
-                    this.state.resetCallWrites();
-                    evm.journal.cleanJournal();
-                    evm.transientStorage.clear();
+            {
+                kind: "evm",
+                isAnswer: isCallAnswer,
+                read: async (environment) => {
+                    try {
+                        const result = await evm.runCall({
+                            caller: request.from
+                                ? Address.fromString(request.from)
+                                : undefined,
+                            to: Address.fromString(request.to),
+                            data: getBytes(request.data),
+                            value: request.value,
+                            gasLimit: environment.gasLimit,
+                            block: this.blockOf(environment)
+                        });
+                        const data = hexlify(result.execResult.returnValue);
+                        const error = result.execResult.exceptionError;
+                        if (!error) return { kind: "return", data };
+                        if (error.error === "revert")
+                            return { kind: "revert", data };
+                        return { kind: "failure", message: error.error };
+                    } finally {
+                        this.evmHeld.state.resetCallWrites();
+                        evm.journal.cleanJournal();
+                        evm.transientStorage.clear();
+                    }
                 }
             },
-            isCallAnswer,
             blockNumber
         );
     }
@@ -347,15 +374,13 @@ export class LightClient {
     ): Promise<ProvenAnswer<string>> {
         const key = getBytes(zeroPadValue(toBeHex(BigInt(slot)), 32));
         return await this.run(
-            false,
-            async () =>
-                hexlify(
-                    await this.state.getContractStorage(
-                        Address.fromString(address),
-                        key
+            {
+                kind: "plain",
+                read: (state) =>
+                    hexlify(
+                        state.readStorageOf(Address.fromString(address), key)
                     )
-                ),
-            undefined,
+            },
             blockNumber
         );
     }
@@ -365,10 +390,11 @@ export class LightClient {
         blockNumber?: number
     ): Promise<ProvenAnswer<bigint>> {
         return await this.run(
-            false,
-            async () =>
-                this.state.readAccountOf(Address.fromString(address)).balance,
-            undefined,
+            {
+                kind: "plain",
+                read: (state) =>
+                    state.readAccountOf(Address.fromString(address)).balance
+            },
             blockNumber
         );
     }
@@ -378,10 +404,11 @@ export class LightClient {
         blockNumber?: number
     ): Promise<ProvenAnswer<bigint>> {
         return await this.run(
-            false,
-            async () =>
-                this.state.readAccountOf(Address.fromString(address)).nonce,
-            undefined,
+            {
+                kind: "plain",
+                read: (state) =>
+                    state.readAccountOf(Address.fromString(address)).nonce
+            },
             blockNumber
         );
     }
@@ -391,28 +418,27 @@ export class LightClient {
         blockNumber?: number
     ): Promise<ProvenAnswer<string>> {
         return await this.run(
-            false,
-            async () =>
-                hexlify(this.state.readCodeOf(Address.fromString(address))),
-            undefined,
+            {
+                kind: "plain",
+                read: (state) =>
+                    hexlify(state.readCodeOf(Address.fromString(address)))
+            },
             blockNumber
         );
     }
 
     /**
-     * Runs `read` on state proven at one block, and with that block's
-     * environment when `needsEnvironment`. State a pass finds missing is
+     * Runs `pass` on state proven at one block, and with that block's
+     * environment when it is an EVM pass. State a pass finds missing is
      * taken from the partitions pushed at that block, or proven by the node
      * at that block, and the read runs again from the start, so one read sees
-     * one block. `isAnswer` says whether the value answers the read; one that
-     * does not, a call that failed locally, is not counted as answered.
+     * one block. For an EVM pass, `isAnswer` says whether the value answers
+     * the read; one that does not, a call that failed locally, has no source.
      * A read of the block numbered `blockNumber` is answered only when that
      * is the block it would read at; any other is left to the node.
      */
     private async run<T>(
-        needsEnvironment: boolean,
-        read: (environment: BlockEnvironment) => Promise<T>,
-        isAnswer: (value: T) => boolean = () => true,
+        pass: Pass<T>,
         blockNumber?: number
     ): Promise<ProvenAnswer<T>> {
         // the block read at is never below the floor or the newest push, so an older number cannot match
@@ -435,14 +461,7 @@ export class LightClient {
         const proofs = this.proofsAt(block);
         proofs.readers++;
         try {
-            return await this.runAt(
-                block,
-                proofs,
-                pushed,
-                needsEnvironment,
-                read,
-                isAnswer
-            );
+            return await this.runAt(block, proofs, pushed, pass);
         } finally {
             proofs.readers--;
             this.dropUnusedProofs();
@@ -454,13 +473,11 @@ export class LightClient {
         block: ProvenBlock,
         proofs: BlockProofs,
         pushed: PushedBlock | undefined,
-        needsEnvironment: boolean,
-        read: (environment: BlockEnvironment) => Promise<T>,
-        isAnswer: (value: T) => boolean
+        pass: Pass<T>
     ): Promise<ProvenAnswer<T>> {
         let askedNode = pushed === undefined;
         let environment = pushed?.environment;
-        if (needsEnvironment && !environment) {
+        if (pass.kind === "evm" && !environment) {
             askedNode = true;
             if (!proofs.environment) {
                 const proof = this.options.reader.environment(block);
@@ -473,47 +490,112 @@ export class LightClient {
             environment = await proofs.environment;
         }
         const fetched: Fetched[] = [];
-        for (let pass = 0; pass < MAX_DISCOVERY_PASSES; pass++) {
-            let undecided: AccountStateRead[];
-            await this.lock.lock();
-            try {
-                this.moveTo(block, fetched);
-                // a pass counts only the state it reads itself
-                this.state.takeUsedNodeProof();
-                let outcome: { value: T } | { error: unknown };
+        for (let attempt = 0; attempt < MAX_DISCOVERY_PASSES; attempt++) {
+            let result: PassResult<T>;
+            if (pass.kind === "evm") {
+                await this.lock.lock();
                 try {
-                    // a read that needs no environment never reads it
-                    outcome = { value: await read(environment!) };
-                } catch (error) {
-                    outcome = { error };
+                    result = await this.evmPass(
+                        block,
+                        fetched,
+                        pass,
+                        environment!,
+                        askedNode
+                    );
+                } finally {
+                    this.lock.unlock();
                 }
-                const misses = this.state.takeMisses();
-                if (misses.length === 0) {
-                    if ("error" in outcome) throw outcome.error;
-                    if (!isAnswer(outcome.value))
-                        return { value: outcome.value, block };
-                    // state a node proved for an earlier read at this block counts too
-                    const source =
-                        askedNode || this.state.takeUsedNodeProof()
-                            ? "nodeProof"
-                            : "pushedState";
-                    return { value: outcome.value, block, source };
-                }
-                // the pass ran on placeholders: its outcome is discarded
-                undecided = this.fillFromPartitions(block, misses);
-            } finally {
-                this.lock.unlock();
+            } else {
+                // no await from the move to the block to the fill: no other pass can run in between
+                result = this.plainPass(block, fetched, pass, askedNode);
             }
-            if (undecided.length === 0) continue;
+            if ("answer" in result) return result.answer;
+            if (result.undecided.length === 0) continue;
             askedNode = true;
-            const proven = await this.prove(block, proofs, undecided);
-            undecided.forEach((missing, index) =>
+            const proven = await this.prove(block, proofs, result.undecided);
+            result.undecided.forEach((missing, index) =>
                 fetched.push({ read: missing, proven: proven[index] })
             );
         }
         throw new LightClientUnavailableError(
             "The read keeps finding state missing"
         );
+    }
+
+    /** One pass of the EVM over the EVM state; the caller holds the lock. */
+    private async evmPass<T>(
+        block: ProvenBlock,
+        fetched: Fetched[],
+        pass: Extract<Pass<T>, { kind: "evm" }>,
+        environment: BlockEnvironment,
+        askedNode: boolean
+    ): Promise<PassResult<T>> {
+        const held = this.evmHeld;
+        this.moveTo(held, block, fetched);
+        // a pass counts only the state it reads itself
+        held.state.takeUsedNodeProof();
+        let outcome: { value: T } | { error: unknown };
+        try {
+            outcome = { value: await pass.read(environment) };
+        } catch (error) {
+            outcome = { error };
+        }
+        return this.concludePass(
+            held,
+            block,
+            outcome,
+            askedNode,
+            pass.isAnswer
+        );
+    }
+
+    /** One pass of a plain read over the plain state, in one synchronous stretch. */
+    private plainPass<T>(
+        block: ProvenBlock,
+        fetched: Fetched[],
+        pass: Extract<Pass<T>, { kind: "plain" }>,
+        askedNode: boolean
+    ): PassResult<T> {
+        const held = this.plainHeld;
+        this.moveTo(held, block, fetched);
+        // a pass counts only the state it reads itself
+        held.state.takeUsedNodeProof();
+        let outcome: { value: T } | { error: unknown };
+        try {
+            outcome = { value: pass.read(held.state) };
+        } catch (error) {
+            outcome = { error };
+        }
+        return this.concludePass(held, block, outcome, askedNode, () => true);
+    }
+
+    /**
+     * The answer a pass came to when it found no state missing; else what to
+     * fill from the partitions and, for what they do not decide, to prove.
+     */
+    private concludePass<T>(
+        held: HeldState,
+        block: ProvenBlock,
+        outcome: { value: T } | { error: unknown },
+        askedNode: boolean,
+        isAnswer: (value: T) => boolean
+    ): PassResult<T> {
+        const misses = held.state.takeMisses();
+        if (misses.length === 0) {
+            if ("error" in outcome) throw outcome.error;
+            if (!isAnswer(outcome.value))
+                return { answer: { value: outcome.value, block } };
+            // state a node proved for an earlier read at this block counts too
+            const source =
+                askedNode || held.state.takeUsedNodeProof()
+                    ? "nodeProof"
+                    : "pushedState";
+            return { answer: { value: outcome.value, block, source } };
+        }
+        // the pass ran on placeholders: its outcome is discarded
+        return {
+            undecided: this.fillFromPartitions(held.state, block, misses)
+        };
     }
 
     /** The proofs kept for `block`, started when it has none. */
@@ -534,7 +616,11 @@ export class LightClient {
     /** Forgets the proofs of every block no read runs at and the state is not held at. */
     private dropUnusedProofs(): void {
         for (const [hash, proofs] of this.blockProofs)
-            if (proofs.readers === 0 && hash !== this.block?.hash)
+            if (
+                proofs.readers === 0 &&
+                hash !== this.evmHeld.block?.hash &&
+                hash !== this.plainHeld.block?.hash
+            )
                 this.blockProofs.delete(hash);
     }
 
@@ -697,18 +783,22 @@ export class LightClient {
     }
 
     /**
-     * Holds the state proven at `block`: what is held of another block is
-     * forgotten. What the node proved for this read is filled again, since
-     * another read may have moved the state in between.
+     * Holds the state `held` has proven at `block`: what is held of another
+     * block is forgotten. What the node proved for this read is filled again,
+     * since another read may have moved the state in between.
      */
-    private moveTo(block: ProvenBlock, fetched: Fetched[]): void {
-        if (block.hash !== this.block?.hash) {
-            this.state.forgetProvenState();
-            this.block = block;
+    private moveTo(
+        held: HeldState,
+        block: ProvenBlock,
+        fetched: Fetched[]
+    ): void {
+        if (block.hash !== held.block?.hash) {
+            held.state.forgetProvenState();
+            held.block = block;
             this.dropUnusedProofs();
         }
         if (fetched.length > 0)
-            this.state.fill(
+            held.state.fill(
                 fetched.map(({ read }) => read),
                 fetched.map(({ proven }) => proven),
                 true
@@ -717,6 +807,7 @@ export class LightClient {
 
     /** Fills what the serving node's partitions pushed at `block` decide of `misses`; the rest, for the node. */
     private fillFromPartitions(
+        state: LightClientState,
         block: ProvenBlock,
         misses: AccountStateRead[]
     ): AccountStateRead[] {
@@ -725,7 +816,7 @@ export class LightClient {
             if (undecided.length === 0) break;
             if (partition.block?.hash !== block.hash) continue;
             const decision = partition.decide(undecided);
-            this.state.fill(
+            state.fill(
                 decision.decided.map(({ read }) => read),
                 decision.decided.map(({ proven }) => proven),
                 false
@@ -754,7 +845,10 @@ export class LightClient {
 
     private async createLocalEvm(): Promise<EVM> {
         const evm = await createEvm(
-            { stateManager: this.state, blockchain: this.blockHashes() },
+            {
+                stateManager: this.evmHeld.state,
+                blockchain: this.blockHashes()
+            },
             this.options.logger
         );
         const chainId = await this.options.getChainId();
