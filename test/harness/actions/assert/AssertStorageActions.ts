@@ -7,12 +7,13 @@ import {
     toSolidityDisputeFraudProofType,
     toSolidityFraudProofType
 } from "@/types/sol-enums";
-import { DetachedPromises } from "@/utils";
+import { Codec, DetachedPromises, Type } from "@/utils";
 import type {
     HarnessControlRpc,
     HarnessControlRpcShape
 } from "@test/fixtures/customRpc/harnessControl/HarnessControlRpc";
 import PeerTestHarness from "@test/fixtures/PeerTestHarness";
+import type { DisputeStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
 
 export class AssertStorageActions<
     THost extends
@@ -21,78 +22,77 @@ export class AssertStorageActions<
     constructor(private readonly harness: PeerTestHarness<THost>) {}
 
     /**
-     * Every honest peer holds the state at `height`: at least one executed
-     * the block there, every peer that executed it stored the same block with
-     * its snapshot and state, and every other honest peer's audit result
-     * holds that block's snapshot as a dispute's latest point with its state
-     * (a dispute replay keeps nothing in block history).
+     * Every honest peer holds the latest state of `dispute`: in block history
+     * (the snapshot and its state) or in an audit result. Each peer of
+     * `replayingPeerIndices` holds it in an audit result only: its block
+     * history holds neither the snapshot nor its state (a dispute replay
+     * keeps nothing in block history).
      */
-    async honestPeersHoldStateAt(
-        height: number,
-        forkId: ForkId = this.harness.activeForkId!
+    async honestPeersHoldDisputeLatestState(
+        dispute: DisputeStruct,
+        replayingPeerIndices: number[]
     ): Promise<void> {
-        if (!forkId) {
-            throw new Error("No active fork ID");
-        }
+        const snapshotHash = dispute.input.latestStateSnapshotHash as Hash;
         const honestPeers = this.harness.getHonestPeers();
         if (honestPeers.length === 0) {
             throw new Error("No honest peers available to inspect storage");
         }
-        const executors: { index: number; blockHash: Hash }[] = [];
-        const auditors: number[] = [];
+        for (const index of replayingPeerIndices) {
+            if (!honestPeers.some((peer) => peer.index === index))
+                throw new Error(`Replaying peer ${index} is not honest`);
+        }
         for (const peer of honestPeers) {
-            const result = await this.harness
-                .control(this.harness.getPeer(peer.index))
-                .query.assertStoredBlockChain(forkId, height)
+            const query = this.harness.control(peer).query;
+            const isAudited = await query
+                .hasAuditedLatestState(snapshotHash)
                 .request();
-            if (result.ok)
-                executors.push({
-                    index: peer.index,
-                    blockHash: result.blockHash as Hash
-                });
-            else auditors.push(peer.index);
-        }
-        const reference = executors[0];
-        if (!reference) {
-            throw new Error(
-                `No honest peer executed a block at ${forkId}:${height}`
-            );
-        }
-        for (const { index, blockHash } of executors.slice(1)) {
-            if (blockHash !== reference.blockHash) {
-                throw new Error(
-                    `Peer ${index} stored block ${blockHash} for ${forkId}:${height}, expected ${reference.blockHash} from peer ${reference.index}`
-                );
+            if (replayingPeerIndices.includes(peer.index)) {
+                if (!isAudited)
+                    throw new Error(
+                        `Peer ${peer.index} holds no audit result with snapshot ${snapshotHash} and its state`
+                    );
+                if (
+                    await query
+                        .isAuditedLatestStateInHistory(snapshotHash)
+                        .request()
+                )
+                    throw new Error(
+                        `Peer ${peer.index} holds the replayed snapshot ${snapshotHash} or its state in block history`
+                    );
+                continue;
             }
-        }
-        const block = await this.harness
-            .control(this.harness.getPeer(reference.index))
-            .query.getBlockByHeight(forkId, height)
-            .request();
-        for (const index of auditors) {
-            const isHeld = await this.harness
-                .control(this.harness.getPeer(index))
-                .query.hasAuditedLatestState(block!.stateSnapshotHash as Hash)
+            if (isAudited) continue;
+            const encoded = await query
+                .getStateSnapshotStructByHash(snapshotHash)
                 .request();
-            if (!isHeld) {
+            const stateHash = encoded
+                ? (Codec.decode(encoded.encodedSnapshot, Type.StateSnapshot)
+                      .snapshotData.stateMachineStateHash as Hash)
+                : undefined;
+            if (
+                !stateHash ||
+                (await query.getStateMachineState(stateHash).request()) === null
+            )
                 throw new Error(
-                    `Peer ${index} neither executed ${forkId}:${height} nor holds snapshot ${block!.stateSnapshotHash} with its state in an audit result`
+                    `Peer ${peer.index} holds snapshot ${snapshotHash} with its state neither in block history nor in an audit result`
                 );
-            }
         }
     }
 
-    honestPeersHoldStateAtWait(options: {
-        height: number;
-        forkId?: ForkId;
+    honestPeersHoldDisputeLatestStateWait(options: {
+        dispute: DisputeStruct;
+        replayingPeerIndices: number[];
     }): Promise<void> {
-        const forkId = options.forkId ?? this.harness.activeForkId;
+        const { dispute, replayingPeerIndices } = options;
         const timeoutMs = this.harness.event.protocolEventTimeoutMs({
             withFirstBlockGrace: true
         });
         const condition = async () => {
             try {
-                await this.honestPeersHoldStateAt(options.height, forkId);
+                await this.honestPeersHoldDisputeLatestState(
+                    dispute,
+                    replayingPeerIndices
+                );
                 return true;
             } catch {
                 return false;
@@ -101,9 +101,12 @@ export class AssertStorageActions<
         return this.harness.eventCountsBarrier.waitFor(condition, {
             timeoutMs,
             timeoutMessageFn: async () => {
-                let errorMsg = `The state at ${forkId}:${options.height} was not held on all honest peers within ${timeoutMs}ms`;
+                let errorMsg = `The dispute's latest state ${dispute.input.latestStateSnapshotHash} was not held on all honest peers within ${timeoutMs}ms`;
                 try {
-                    await this.honestPeersHoldStateAt(options.height, forkId);
+                    await this.honestPeersHoldDisputeLatestState(
+                        dispute,
+                        replayingPeerIndices
+                    );
                 } catch (error) {
                     errorMsg += ` - ${error instanceof Error ? error.message : String(error)}`;
                 }

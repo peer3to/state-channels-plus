@@ -7,11 +7,14 @@ import { Codec, hash, Type } from "@/utils";
 import { BLOCK_REPLAY_FAULT_MESSAGE } from "@test/fixtures/customRpc/harnessControl/services/stub/StubService";
 import {
     activeView,
+    blockConfirmationAt,
     holdsAuditedSnapshot,
     holdsAuditedState,
     holdsState,
+    replaceStateProof,
     snapshotAt,
     stageAuditedHeadAboveView,
+    stageBlindPendingBelowRealAnchor,
     stageForgedSupportBelowHonestTail,
     stageFrozenViewBehindDisputeTail,
     stageLaggingParticipantBehindTail,
@@ -1013,6 +1016,44 @@ describe("Unit: DisputeValidationService replay persistence", function () {
                 ),
                 "the dispute's latest state is kept as its audit result for reduction"
             ).to.equal(true);
+        });
+
+        it("a dispute whose last milestone is only the chain anchor block, its auditing data omitted, audited by a pending auditor that lacks the anchor state -> nothing is replayed; the audit result holds the anchor snapshot and no state", async function () {
+            const h = TestSession.getHarness();
+            const staged = await stageBlindPendingBelowRealAnchor(h);
+            replaceStateProof(staged.dispute, [
+                {
+                    blockConfirmations: [
+                        await blockConfirmationAt(
+                            h,
+                            0,
+                            staged.anchor.blockHeight
+                        )
+                    ]
+                }
+            ]);
+            expect(staged.dispute.input.latestStateSnapshotHash).to.equal(
+                staged.anchor.hash
+            );
+
+            const run = await h.dispute.auditDispute(
+                staged.charlieIndex,
+                staged.dispute
+            );
+
+            expect(run).to.include({ outcome: "returned" });
+            expect(
+                await holdsAuditedSnapshot(
+                    h,
+                    staged.charlieIndex,
+                    String(staged.anchor.hash)
+                ),
+                "the anchor is the dispute's latest point"
+            ).to.equal(true);
+            expect(
+                await holdsAuditedState(h, staged.charlieIndex, staged.anchor),
+                "the auditor never had the anchor state"
+            ).to.equal(false);
         });
     });
 });

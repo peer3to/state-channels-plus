@@ -14,7 +14,9 @@ import {
 import {
     signStoredBlockAs,
     stageDepartureHopNotFinal,
-    stageJoinAndExitInOneHop
+    stageHopRunLost,
+    stageJoinAndExitInOneHop,
+    waitForConfirmationsProcessed
 } from "@test/fixtures/SignerAdmissionStaging";
 import { assertSpectatorStoredMerge } from "@test/fixtures/SpectatorSilenceFixture";
 import { storedProofView } from "@test/fixtures/StoredProofStaging";
@@ -535,6 +537,51 @@ describe("Unit: StoredBlockMergeService", function () {
             // the chain counts a joiner whose JOIN the hop consumes
             expect(r.result).to.equal(BlockValidationResult.BROADCAST);
             expect(r.persistedSignatures).to.include(signature);
+        });
+
+        it("a joiner's late signature on a stored block needs an inbound run this peer lost → the merge waits for the run with no retry, then admits and persists the signature once the run arrives", async function () {
+            const h = TestSession.getHarness();
+            const { forkId, leaveHeight, joinerIndex, arrive } =
+                await stageHopRunLost(h);
+            const { confirmation, blockHash, signature } =
+                await signStoredBlockAs(h, 0, leaveHeight + 1, joinerIndex);
+            const query = h.control(h.getPeer(0)).query;
+            h.event.resetEventSpies(0);
+
+            await h.transition.ingestBlockConfirmationWait({
+                peerIndex: 0,
+                blockConfirmation: {
+                    signedBlock: confirmation.signedBlock,
+                    signatures: [...confirmation.signatures, signature]
+                },
+                ingestOptions: {
+                    origin: BlockOrigin.NETWORK,
+                    senderAddress: h.getPeer(1).address
+                },
+                keepConnection: true
+            });
+
+            // the merge waits for the run instead of retrying at once
+            expect(
+                await query.getBlocksAwaitingInboundRun().request()
+            ).to.deep.equal([blockHash]);
+            expect(
+                (await query
+                    .getBlockByHeight(forkId, leaveHeight + 1)
+                    .request())!.confirmationSignatures
+            ).to.not.include(signature);
+
+            await arrive();
+            await waitForConfirmationsProcessed(h, 0, blockHash, 2);
+
+            expect(
+                (await query
+                    .getBlockByHeight(forkId, leaveHeight + 1)
+                    .request())!.confirmationSignatures
+            ).to.include(signature);
+            expect(
+                await query.getBlocksAwaitingInboundRun().request()
+            ).to.deep.equal([]);
         });
 
         it("a leaver signs a block after its exit while its departure hop is not final at this peer → admitted, BROADCAST and persisted", async function () {

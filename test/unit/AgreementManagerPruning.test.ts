@@ -375,7 +375,12 @@ describe("Unit: AgreementManager history pruning", function () {
         expect(after.isStateHeld, "the final state").to.equal(true);
         const storedBefore = Codec.decode(before.encoded, Type.StoredProof);
         const storedAfter = Codec.decode(after.encoded, Type.StoredProof);
-        expect(storedAfter.tail, "the tail").to.deep.equal(storedBefore.tail);
+        // a record with no hop keeps its final point's block at the tail's
+        // start; the tail above the final point stays as it was
+        expect(storedAfter.tail, "the tail").to.deep.equal([
+            storedBefore.hops.at(-1)!.milestone.blockConfirmations[0],
+            ...storedBefore.tail
+        ]);
         expect(storedAfter.latestSnapshot, "the head").to.deep.equal(
             storedBefore.latestSnapshot
         );

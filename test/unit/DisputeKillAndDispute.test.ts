@@ -140,6 +140,54 @@ describe("Unit: kill then dispute", function () {
         ).to.include(hash(Codec.encode(replacement, Type.Dispute)));
     });
 
+    it("the kill in the auditor's kill-and-dispute multicall reverts and with it the whole multicall -> its own dispute is sent again alone and lands, then the kill goes alone and lands", async function () {
+        const h = TestSession.getHarness();
+        const { spammer, submissions, kills } =
+            await stageReasonlessInitialDispute(h, {
+                hold: false,
+                refuseKill: true
+            });
+        const forkId = h.activeForkId!;
+        await waitFor(
+            async () => (await kills!.applies()).some((apply) => apply.waited),
+            h.event.protocolEventTimeoutMs()
+        );
+
+        const [multicall, upload, ...rest] = await submissions.submissions();
+        expect(rest).to.deep.equal([]);
+        expect(multicall.method).to.equal("multicallBestEffortLast");
+        expect(multicall.innerMethods[0]).to.equal("applyDisputeFraudProofs");
+        expect(multicall.revert?.name).to.equal("RaceConditionOnChainSlashes");
+        expect(multicall.waited).to.equal(false);
+        expect(["uploadDispute", "uploadDisputeWithCalldata"]).to.include(
+            upload.method
+        );
+        expect(upload.revert).to.equal(null);
+        expect(upload.waited).to.equal(true);
+        const own = Codec.decode(upload.encodedDispute, Type.Dispute);
+        expect(own.input.disputer).to.equal(h.getPeer(0).address);
+        expect(own.input.onChainSlashes).to.deep.equal([]);
+        expect(
+            await h.channelManager.getWindowCommitments(h.channelId, forkId)
+        ).to.include(hash(Codec.encode(own, Type.Dispute)));
+        // the resend is the same dispute: one initiation
+        expect(h.event.getEventCallCount(0, "onInitiatingDispute")).to.equal(1);
+        // the other peers handle the resent dispute as committed
+        expect(
+            hash(
+                Codec.encode(
+                    await waitForCommittedDisputeOf(h, 2, own.input.disputer),
+                    Type.Dispute
+                )
+            )
+        ).to.equal(hash(Codec.encode(own, Type.Dispute)));
+        const applies = await kills!.applies();
+        expect(applies).to.have.length(1);
+        expect(applies[0].participants).to.deep.equal([spammer.address]);
+        expect(applies[0].error).to.equal(null);
+        await h.assert.dispute.slashedOnChain(spammer.address);
+    });
+
     it("an auditor audits an invalid dispute -> the state proof it built during the audit serves the kill and dispute: one build, and the multicall lands", async function () {
         const h = TestSession.getHarness();
         const { submissions, stateProofBuilds, waitUntilSettled } =

@@ -34,6 +34,10 @@ import type { JoinRecord } from "@/storage/ForceJoinStorage";
 import { BlockOrigin, type QueuedBlockEntry } from "@/storage/QueueStorage";
 import type NetworkTransport from "@/transport/NetworkTransport";
 import type { ProvenHistory } from "@/types/disputes";
+import {
+    DisputeFraudProofType,
+    toSolidityDisputeFraudProofType
+} from "@/types/sol-enums";
 import type {
     Address,
     BlockHeight,
@@ -157,6 +161,7 @@ export type StubKey =
     | "channelStorageClearedEvents"
     | "inboundMessageEvents"
     | "inboundMessageStorage"
+    | "inboundRunLoads"
     | "disputeCommittedEvents"
     | "calldataPostedEvents"
     | "contractLogs"
@@ -843,6 +848,16 @@ export class StubService extends ANetworkRpcService<
     readonly heldInboundStorageArgs: Parameters<
         StateManager["onInboundMessage"]
     >[] = [];
+    /** Inbound blocks the forget stub dropped from inbound storage, by block hash. */
+    readonly forgottenInboundMessageBlocks = new Map<
+        Hash,
+        Parameters<StateManager["onInboundMessage"]>[0]
+    >();
+    /**
+     * The state-mutex task held at each inbound-run load the recording stub
+     * saw (null: the mutex was free).
+     */
+    readonly inboundRunLoadMutexTasks: (string | null)[] = [];
     readonly passedDisputeCommittedEventKeys =
         new Set<DisputeCommittedEventKey>();
     /** Subscribed inbound logs the drop stub has already lost once. */
@@ -5639,7 +5654,8 @@ export class StubService extends ANetworkRpcService<
         holdSubmissions: boolean,
         failure?: DisputeSubmissionFailureSpec,
         forward = false,
-        refuseUpload?: RefusedUploadKind
+        refuseUpload?: RefusedUploadKind,
+        refuseKill = false
     ): void {
         const contract = this.sm.stateChannelManagerContract;
         if (!this.stubOriginals.has("disputeSubmissions")) {
@@ -5812,12 +5828,15 @@ export class StubService extends ANetworkRpcService<
                             originals.multicallBestEffortLast,
                             contract,
                             [
-                                refuseUpload
-                                    ? this.refusedUploadCalls(
-                                          calls,
-                                          refuseUpload
-                                      )
-                                    : calls,
+                                this.refusedKillCalls(
+                                    refuseUpload
+                                        ? this.refusedUploadCalls(
+                                              calls,
+                                              refuseUpload
+                                          )
+                                        : calls,
+                                    refuseKill
+                                ),
                                 ...(overrides ? [overrides] : [])
                             ]
                         )
@@ -5840,6 +5859,34 @@ export class StubService extends ANetworkRpcService<
             Object.getOwnPropertyDescriptors(original)
         );
         return recorder as unknown as T;
+    }
+
+    /**
+     * `calls` with a leading kill (`applyDisputeFraudProofs`) rewritten, when
+     * `refuseKill`, to claim on-chain slashes that are not a subset: the chain
+     * refuses a dispute that lists no slash with RaceConditionOnChainSlashes,
+     * which reverts the whole multicall.
+     */
+    private refusedKillCalls(calls: string[], refuseKill: boolean): string[] {
+        if (!refuseKill) return calls;
+        const manager: Interface =
+            this.sm.stateChannelManagerContract.interface;
+        const kill = manager.parseTransaction({ data: calls[0] });
+        if (kill?.name !== "applyDisputeFraudProofs") return calls;
+        const proofs = (kill.args[0] as DisputeFraudProofStruct[]).map(
+            (proof) => ({
+                participant: proof.participant,
+                proofType: toSolidityDisputeFraudProofType(
+                    DisputeFraudProofType.DisputeOnChainSlashesNotSubset
+                ),
+                encodedProof: proof.encodedProof,
+                dispute: proof.dispute
+            })
+        );
+        return [
+            manager.encodeFunctionData("applyDisputeFraudProofs", [proofs]),
+            ...calls.slice(1)
+        ];
     }
 
     /** `calls` with its last call, the upload, rewritten as `kind` says. */

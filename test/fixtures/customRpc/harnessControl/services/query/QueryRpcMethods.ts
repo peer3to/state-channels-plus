@@ -562,6 +562,13 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
             : null;
     }
 
+    /** Hashes of the stored blocks whose confirmation merge waits for an inbound run. */
+    public getBlocksAwaitingInboundRun(): Hash[] {
+        return [
+            ...this.service.storage.queues["entriesAwaitingInboundRun"].keys()
+        ];
+    }
+
     /** Encoded (`Type.MessageBlock`) inbound message block, or null. */
     public getInboundMessageBlock(
         messageBlockHash: Hash
@@ -674,6 +681,23 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
             snapshot !== undefined &&
             disputes.getAuditedState(snapshot.stateMachineStateHash) !==
                 undefined
+        );
+    }
+
+    /**
+     * Whether block history holds the snapshot with `snapshotHash`, or the
+     * state of the snapshot an audit result holds under that hash.
+     */
+    public isAuditedLatestStateInHistory(snapshotHash: Hash): boolean {
+        const { disputes, stateSnapshots, stateMachineStates } =
+            this.service.storage;
+        if (stateSnapshots.getStateSnapshotByHash(snapshotHash)) return true;
+        const audited = disputes.getAuditedSnapshot(snapshotHash);
+        return (
+            audited !== undefined &&
+            stateMachineStates.getStateMachineState(
+                audited.stateMachineStateHash
+            ) !== undefined
         );
     }
 

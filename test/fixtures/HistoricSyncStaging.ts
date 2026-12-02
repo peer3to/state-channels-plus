@@ -117,21 +117,8 @@ export async function applyAnchoredSyncPayloadOverTopUp(
     rejections: string[];
     servedRunLength: number;
 }> {
-    await h.lifecycle.start(3, 3);
-    await h.join.forceInboundJoinWait({
-        participant: h.getPeer(0).address,
-        observePeerIndices: [0, 1, 2]
-    });
-    // final points that consume the top-up
-    await h.transition.advanceState({
-        count: 2,
-        waitForPeers: [0, 1, 2],
-        waitForFinalization: true
-    });
-    const { forkId, latestHeight, payload } = await postAnchorAndServePayload(
-        h,
-        h.getPeer(0)
-    );
+    const { forkId, latestHeight, payload } =
+        await stageAnchoredPayloadOverTopUp(h);
     const servedRunLength = payload.inboundMessageBlocksOfTheLatestFork.length;
     payload.inboundMessageBlocksOfTheLatestFork = mutate(
         payload.inboundMessageBlocksOfTheLatestFork
@@ -147,6 +134,52 @@ export async function applyAnchoredSyncPayloadOverTopUp(
         )),
         servedRunLength
     };
+}
+
+/**
+ * {@link applyAnchoredSyncPayloadOverTopUp} with the run served as is, while
+ * the requester records the state-mutex task held at each of its inbound-run
+ * loads (`recordInboundRunLoads`).
+ */
+export async function applyAnchoredSyncPayloadOverTopUpRecordingRunLoads(
+    h: MathPeerTestHarness
+): Promise<{
+    accepted: boolean;
+    rejections: string[];
+    mutexTasks: (string | null)[];
+}> {
+    const { forkId, latestHeight, payload } =
+        await stageAnchoredPayloadOverTopUp(h);
+    const loads = await h.rpcStub.recordInboundRunLoads(2);
+    try {
+        const applied = await applyPinnedSyncPayload(
+            h,
+            h.getPeer(2),
+            h.getPeer(0),
+            forkId,
+            latestHeight,
+            payload
+        );
+        return { ...applied, mutexTasks: await loads.mutexTasks() };
+    } finally {
+        await loads.restore();
+    }
+}
+
+/** A fork whose final points consumed a top-up of peer 0; peer 0 serves its payload. */
+async function stageAnchoredPayloadOverTopUp(h: MathPeerTestHarness) {
+    await h.lifecycle.start(3, 3);
+    await h.join.forceInboundJoinWait({
+        participant: h.getPeer(0).address,
+        observePeerIndices: [0, 1, 2]
+    });
+    // final points that consume the top-up
+    await h.transition.advanceState({
+        count: 2,
+        waitForPeers: [0, 1, 2],
+        waitForFinalization: true
+    });
+    return await postAnchorAndServePayload(h, h.getPeer(0));
 }
 
 /** `requester` applies `payload` as `responder`'s answer to a pinned request; returns the verdict and recorded rejection reasons. */

@@ -1102,6 +1102,49 @@ export class RpcStubActions<
         };
     }
 
+    /**
+     * Fault injection: a peer loses the inbound block `messageBlockHash` from
+     * its inbound storage; `arrive` delivers it again through the peer's
+     * inbound-message handler.
+     */
+    async forgetInboundMessageBlock(
+        peerIndex: number,
+        messageBlockHash: string
+    ): Promise<{ arrive: () => Promise<void> }> {
+        const ctl = () => this.peerStub(peerIndex);
+        if (
+            !(await ctl()
+                .stubForgetInboundMessageBlock(messageBlockHash)
+                .request())
+        )
+            throw new Error(
+                `Peer ${peerIndex} holds no inbound block ${messageBlockHash}`
+            );
+        return {
+            arrive: async () => {
+                await ctl().restoreForgottenInboundMessageBlocks().request();
+            }
+        };
+    }
+
+    /**
+     * Record, at each of a peer's inbound-run loads (they can recover the run
+     * from the chain), the state-mutex task held then (null: none).
+     */
+    async recordInboundRunLoads(peerIndex: number): Promise<{
+        mutexTasks: () => Promise<(string | null)[]>;
+        restore: () => Promise<void>;
+    }> {
+        const ctl = () => this.peerStub(peerIndex);
+        await ctl().stubRecordInboundRunLoads().request();
+        return {
+            mutexTasks: () => ctl().getInboundRunLoadMutexTasks().request(),
+            restore: async () => {
+                await ctl().restoreInboundRunLoads().request();
+            }
+        };
+    }
+
     async dropSlashLogs(peerIndex: number) {
         return this.dropEventLogs(peerIndex, ["ChainSlashed", "DisputeKilled"]);
     }
@@ -1191,7 +1234,8 @@ export class RpcStubActions<
      * `hold: true` every recorded send parks until `release`, so a second
      * `dispute()` can be observed queueing behind the dispute mutex. With
      * `forward`, `refuseUpload` rewrites a best-effort multicall's upload so
-     * the chain refuses it (see RefusedUploadKind).
+     * the chain refuses it (see RefusedUploadKind), and `refuseKill` rewrites
+     * its leading kill so the chain refuses the whole multicall.
      */
     async recordDisputeSubmissions(
         peerIndex: number,
@@ -1200,6 +1244,7 @@ export class RpcStubActions<
             forward?: boolean;
             failWith?: DisputeSubmissionFailureSpec;
             refuseUpload?: RefusedUploadKind;
+            refuseKill?: boolean;
         } = {}
     ): Promise<DisputeSubmissionRecording> {
         const ctl = () => this.peerStub(peerIndex);
@@ -1208,7 +1253,8 @@ export class RpcStubActions<
                 options.hold ?? false,
                 options.failWith,
                 options.forward ?? false,
-                options.refuseUpload
+                options.refuseUpload,
+                options.refuseKill ?? false
             )
             .request();
         const recorded = () => ctl().getRecordedDisputeSubmissions().request();

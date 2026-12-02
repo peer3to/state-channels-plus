@@ -968,6 +968,10 @@ export class StagedHistory {
                                 ? await sm.stateProofModule.unsafeMergeReceived(
                                       proof,
                                       verdict,
+                                      await sm.stateProofModule.stageMergeReceived(
+                                          proof,
+                                          verdict
+                                      ),
                                       () => {}
                                   )
                                 : null

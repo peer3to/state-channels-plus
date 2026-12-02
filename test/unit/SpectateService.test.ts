@@ -26,6 +26,7 @@ import {
 import {
     applyAnchoredSyncPayload,
     applyAnchoredSyncPayloadOverTopUp,
+    applyAnchoredSyncPayloadOverTopUpRecordingRunLoads,
     forgedOutboundBlock,
     stageAnchoredSyncPayload
 } from "@test/fixtures/HistoricSyncStaging";
@@ -825,6 +826,20 @@ describe("Unit: SpectateService", function () {
             ).to.be.greaterThan(0);
             expect(rejections).to.deep.equal([]);
             expect(accepted).to.equal(true);
+        });
+
+        it("a synced proof whose hops consume a top-up → the inbound runs its staging reads are loaded before the state mutex, never under it, and the payload is accepted", async function () {
+            const { accepted, rejections, mutexTasks } =
+                await applyAnchoredSyncPayloadOverTopUpRecordingRunLoads(
+                    TestSession.getHarness()
+                );
+            expect(rejections).to.deep.equal([]);
+            expect(accepted).to.equal(true);
+            expect(
+                mutexTasks,
+                "premise: the staging loads a run"
+            ).to.not.deep.equal([]);
+            expect(mutexTasks).to.not.include("persistSyncPayload");
         });
 
         it("the fork's inbound run with a block below its first that the fork genesis does not name → unlinked at the lower end, rejected, latest-fork inbound blocks invalid", async function () {

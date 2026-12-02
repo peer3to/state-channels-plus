@@ -2834,13 +2834,15 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         holdSubmissions: boolean,
         failure?: DisputeSubmissionFailureSpec,
         forward = false,
-        refuseUpload?: RefusedUploadKind
+        refuseUpload?: RefusedUploadKind,
+        refuseKill = false
     ): boolean {
         this.service.installDisputeSubmissionRecorder(
             holdSubmissions,
             failure,
             forward,
-            refuseUpload
+            refuseUpload,
+            refuseKill
         );
         return true;
     }
@@ -3445,6 +3447,74 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         this.service.stubOriginals.delete("inboundMessageStorage");
         const held = this.service.heldInboundStorageArgs.splice(0);
         if (replay) for (const args of held) await restored(...args);
+        return true;
+    }
+
+    /**
+     * Fault injection: drop the inbound block `messageBlockHash` from this
+     * peer's inbound storage, as a node that lost it. False when it is not
+     * held.
+     */
+    public stubForgetInboundMessageBlock(messageBlockHash: Hash): boolean {
+        const blockMap = this.service.sm.storage.inboundMessages["blockMap"];
+        const messageBlock = blockMap.get(messageBlockHash);
+        if (!messageBlock) return false;
+        blockMap.delete(messageBlockHash);
+        this.service.forgottenInboundMessageBlocks.set(
+            messageBlockHash,
+            messageBlock
+        );
+        return true;
+    }
+
+    /** The forgotten inbound blocks arrive again through the inbound-message handler. */
+    public async restoreForgottenInboundMessageBlocks(): Promise<boolean> {
+        const forgotten = [...this.service.forgottenInboundMessageBlocks];
+        this.service.forgottenInboundMessageBlocks.clear();
+        for (const [messageBlockHash, messageBlock] of forgotten)
+            await this.service.sm.onInboundMessage(
+                messageBlock,
+                messageBlockHash
+            );
+        return true;
+    }
+
+    /**
+     * Record, at each inbound-run load (`loadSynchronizedInboundRun`, which
+     * can recover the run from the chain), the state-mutex task held then.
+     */
+    public stubRecordInboundRunLoads(): boolean {
+        const sm = this.service.sm;
+        const eventSync = sm.eventSyncService;
+        if (!this.service.stubOriginals.has("inboundRunLoads"))
+            this.service.stubOriginals.set(
+                "inboundRunLoads",
+                eventSync.loadSynchronizedInboundRun
+            );
+        const original = this.service.stubOriginals.get(
+            "inboundRunLoads"
+        ) as typeof eventSync.loadSynchronizedInboundRun;
+        this.service.inboundRunLoadMutexTasks.length = 0;
+        eventSync.loadSynchronizedInboundRun = async (...args) => {
+            this.service.inboundRunLoadMutexTasks.push(
+                sm.mutex["isLocked"] ? (sm.mutex["taskName"] ?? "") : null
+            );
+            return original.apply(eventSync, args);
+        };
+        return true;
+    }
+
+    public getInboundRunLoadMutexTasks(): (string | null)[] {
+        return [...this.service.inboundRunLoadMutexTasks];
+    }
+
+    public restoreInboundRunLoads(): boolean {
+        const eventSync = this.service.sm.eventSyncService;
+        const original = this.service.stubOriginals.get("inboundRunLoads");
+        if (original === undefined) return false;
+        eventSync.loadSynchronizedInboundRun =
+            original as typeof eventSync.loadSynchronizedInboundRun;
+        this.service.stubOriginals.delete("inboundRunLoads");
         return true;
     }
 

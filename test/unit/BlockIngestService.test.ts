@@ -22,6 +22,7 @@ import {
 import {
     holdUnobservedInboundTopUp,
     stageDepartureHopNotFinal,
+    stageJoinAndExitInOneHop,
     stageUnobservedInboundTopUp
 } from "@test/fixtures/SignerAdmissionStaging";
 import { queueHeldReRoot } from "@test/fixtures/StoredProofStaging";
@@ -576,6 +577,57 @@ describe("Unit: BlockIngestService", function () {
             ).to.equal(false);
             // the verdict did not wait for the run: its event is still held
             expect(await held.heldCount()).to.be.greaterThan(0);
+        });
+
+        it("a joiner added and removed in one hop signs a fresh block above its exit → the inbound run its admission reads is loaded before the state mutex, never under it, and the signature is admitted", async function () {
+            const h = TestSession.getHarness();
+            const { forkId, joinerIndex } = await stageJoinAndExitInOneHop(h);
+            const { leader, observer, authored, startHeight } =
+                await h.transition.authorNextBlockOffWireWait({
+                    observerIndex: 0
+                });
+            const confirmation = decodeConfirmation(
+                authored.encodedBlockConfirmation
+            );
+            const joinerSignature = await h
+                .getPeer(joinerIndex)
+                .signer.signMessage(ethers.getBytes(authored.hash));
+            const loads = await h.rpcStub.recordInboundRunLoads(observer.index);
+            try {
+                await h.transition.ingestBlockConfirmationWait({
+                    peerIndex: observer.index,
+                    blockConfirmation: {
+                        signedBlock: confirmation.signedBlock,
+                        signatures: [
+                            ...confirmation.signatures,
+                            joinerSignature as Bytes
+                        ]
+                    },
+                    ingestOptions: {
+                        origin: BlockOrigin.NETWORK,
+                        senderAddress: leader.address
+                    },
+                    keepConnection: true,
+                    processedKeepConnection: true
+                });
+
+                const stored = await h
+                    .control(observer)
+                    .query.getBlockByHeight(forkId, startHeight)
+                    .request();
+                expect(stored!.hash).to.equal(authored.hash);
+                expect(stored!.confirmationSignatures).to.include(
+                    joinerSignature
+                );
+                const mutexTasks = await loads.mutexTasks();
+                expect(
+                    mutexTasks,
+                    "premise: the admission's run is loaded"
+                ).to.not.deep.equal([]);
+                expect(mutexTasks).to.not.include("onBlockConfirmation");
+            } finally {
+                await loads.restore();
+            }
         });
 
         it("a leaver signs a fresh block above its exit at a peer whose departure hop is not final, while a queued stored-proof write is held → judged without waiting for the write: the block is stored with that signature while the write is still held", async function () {

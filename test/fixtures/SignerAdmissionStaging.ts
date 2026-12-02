@@ -71,6 +71,69 @@ export async function stageJoinAndExitInOneHop(
 }
 
 /**
+ * `stageJoinAndExitInOneHop`, then peer 0 loses the newest inbound block of
+ * the run its one hop consumes up to the block at `leaveHeight + 1`, and
+ * holds its inbound storage writes so event recovery cannot restore it: a
+ * signer admission over that hop stays unresolved until `arrive` delivers
+ * the block through the inbound-message handler.
+ */
+export async function stageHopRunLost(h: MathPeerTestHarness): Promise<
+    JoinExitStaging & {
+        lostInboundBlockHash: string;
+        arrive: () => Promise<void>;
+    }
+> {
+    const staging = await stageJoinAndExitInOneHop(h);
+    const peer = h.getPeer(0);
+    const lostInboundBlockHash = await h.execOnHost(
+        peer,
+        (sm, args) =>
+            String(
+                sm.stateProofModule.previous({
+                    forkId: args.forkId,
+                    height: args.height
+                }).snapshot!.snapshotData.latestInboundMessageBlockHash
+            ),
+        { forkId: staging.forkId, height: staging.leaveHeight + 1 }
+    );
+    const storageHold = await h.rpcStub.holdInboundMessageStorage(peer.index);
+    const lost = await h.rpcStub.forgetInboundMessageBlock(
+        peer.index,
+        lostInboundBlockHash
+    );
+    return {
+        ...staging,
+        lostInboundBlockHash,
+        arrive: async () => {
+            await storageHold.release({ replay: false });
+            await lost.arrive();
+        }
+    };
+}
+
+/** Waits until peer `peerIndex` processed `count` confirmations of `blockHash`. */
+export async function waitForConfirmationsProcessed(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    blockHash: string,
+    count: number
+): Promise<void> {
+    const timeoutMs = h.event.protocolEventTimeoutMs();
+    await h.eventCountsBarrier.waitFor(
+        () =>
+            (h
+                .getPeer(peerIndex)
+                .eventSpies.onBlockConfirmationProcessed?.getCalls()
+                .filter((call) => call.args[0] === blockHash).length ?? 0) >=
+            count,
+        {
+            timeoutMs,
+            timeoutMessage: `Peer ${peerIndex} did not process ${count} confirmations of ${blockHash} within ${timeoutMs}ms`
+        }
+    );
+}
+
+/**
  * `stageJoinThenLeave`, then the leaver's departure hop is not final at peer
  * 0, which has not advanced over the blocks above the join block `j` yet.
  * Its final point is the join block, where the leaver is a participant.

@@ -896,6 +896,8 @@ export const stripDisputeReasons: DisputeTamper = (dispute) => {
  * forwarded (`hold` parks each at its send). Timeout checks are suppressed.
  * `lagChainView`: peer 0's read node stays at the block before the dispute's
  * while another node keeps streaming its log, until `chainView.release`.
+ * `refuseKill`: the chain refuses the kill peer 0 sends in its multicall
+ * (not one it sends alone), and peer 0's lone kills are recorded (`kills`).
  */
 export async function stageReasonlessInitialDispute(
     h: MathPeerTestHarness,
@@ -903,6 +905,7 @@ export async function stageReasonlessInitialDispute(
         hold: boolean;
         countStateProofBuilds?: { failFirst: boolean };
         lagChainView?: boolean;
+        refuseKill?: boolean;
     }
 ) {
     await h.scenario.preDisputeSetup({ peerCount: 4 });
@@ -912,8 +915,12 @@ export async function stageReasonlessInitialDispute(
     for (const index of [1, 2, 3]) await h.rpcStub.suppressDisputeKill(index);
     const submissions = await h.rpcStub.recordDisputeSubmissions(0, {
         hold: options.hold,
-        forward: true
+        forward: true,
+        refuseKill: options.refuseKill
     });
+    const kills = options.refuseKill
+        ? await h.rpcStub.recordDisputeFraudProofApplies(0)
+        : undefined;
     const stateProofBuilds = options.countStateProofBuilds
         ? await h.rpcStub.countStateProofBuilds(
               0,
@@ -927,6 +934,7 @@ export async function stageReasonlessInitialDispute(
     return {
         spammer,
         submissions,
+        kills,
         stateProofBuilds,
         chainView,
         /** Until a recorded upload was mined or reverted. */
