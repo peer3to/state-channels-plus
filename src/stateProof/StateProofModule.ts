@@ -250,6 +250,36 @@ class StateProofModule {
     }
 
     /**
+     * The final history of a received `stateProof` that `walk` verified: its
+     * threshold hop points above the local diamond's anchor, each proved by
+     * the received hops up to it from that anchor (`tryProveHopPrefix`).
+     * Nothing is stored.
+     */
+    public async getReceivedFinalHistory(
+        forkId: ForkId,
+        stateProof: StateProofStruct,
+        evidence: StateProofEvidence,
+        walk: ProofTierWalk
+    ): Promise<FinalHistory> {
+        const hops = selectReceivedHops(
+            stateProof,
+            evidence,
+            walk,
+            walk.start ?? getGenesisSnapshot(this.storage, forkId)
+        );
+        const start = await this.getConstructionStart(forkId);
+        const points = hops
+            .map(({ snapshot }) => StateSnapshot.from(snapshot))
+            .filter((point) => isAboveStart(start, point.blockHeight));
+        return {
+            conflictPoints: points,
+            regressionPoints: points,
+            proveAt: (finalHeight) =>
+                this.tryProveHopPrefix(forkId, hops, finalHeight, start)
+        };
+    }
+
+    /**
      * Walks `stateProof` from each trusted start in order: the latest locally
      * finalized state, the local diamond's anchor, the chain's anchor. A tier
      * without a start is skipped. With `fromTier` the local diamond, the
@@ -999,36 +1029,6 @@ class StateProofModule {
     }
 
     /**
-     * The final history of a received `stateProof` that `walk` verified: its
-     * threshold hop points above the local diamond's anchor, each proved by
-     * the received hops up to it from that anchor (`tryProveHopPrefix`).
-     * Nothing is stored.
-     */
-    private async getReceivedFinalHistory(
-        forkId: ForkId,
-        stateProof: StateProofStruct,
-        evidence: StateProofEvidence,
-        walk: ProofTierWalk
-    ): Promise<FinalHistory> {
-        const hops = selectReceivedHops(
-            stateProof,
-            evidence,
-            walk,
-            walk.start ?? getGenesisSnapshot(this.storage, forkId)
-        );
-        const start = await this.getConstructionStart(forkId);
-        const points = hops
-            .map(({ snapshot }) => StateSnapshot.from(snapshot))
-            .filter((point) => isAboveStart(start, point.blockHeight));
-        return {
-            conflictPoints: points,
-            regressionPoints: points,
-            proveAt: (finalHeight) =>
-                this.tryProveHopPrefix(forkId, hops, finalHeight, start)
-        };
-    }
-
-    /**
      * The latest locally finalized state as stored now, without waiting for
      * the queued stored-proof writes (`getLocalFinalizedSnapshot` waits).
      */
@@ -1058,7 +1058,7 @@ class StateProofModule {
      * The final points this peer can prove on `forkId` for a dispute
      * counter: the stored proof's hop points above the local diamond's
      * anchor, fewest hops first. The last one is its latest final point.
-     * Each is proved by `tryBuildFinalProofAt`.
+     * Each is proved by `tryProveFinalPoint`.
      */
     private async getProvableFinalPoints(
         forkId: ForkId

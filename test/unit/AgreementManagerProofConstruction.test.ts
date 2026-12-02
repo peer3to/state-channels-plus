@@ -235,9 +235,11 @@ describe("Unit: AgreementManager proof construction", function () {
                 h.getPeer(auditorIndex),
                 async (sm, args) => {
                     const am = sm.agreementManager;
-                    const above = await sm.stateProofModule[
-                        "tryProveFinalPoint"
-                    ](args.forkId, args.headHeight);
+                    const above = await (
+                        await sm.stateProofModule.getOwnFinalHistory(
+                            args.forkId
+                        )
+                    ).proveAt(args.headHeight);
                     const view = await sm.stateProofModule.buildFinalProof(
                         args.forkId
                     );

@@ -1810,9 +1810,12 @@ export async function readReceivedFinalHistory(
                 served.stateProof,
                 evidence
             );
-            const history = await sm.stateProofModule[
-                "getReceivedFinalHistory"
-            ](args.forkId, served.stateProof, evidence, walk);
+            const history = await sm.stateProofModule.getReceivedFinalHistory(
+                args.forkId,
+                served.stateProof,
+                evidence,
+                walk
+            );
             const points = [];
             for (const point of history.conflictPoints) {
                 const proof = await history.proveAt(point.blockHeight);
