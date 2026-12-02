@@ -110,17 +110,7 @@ export async function stageHopRunLost(
 > {
     const staging = await stageJoinAndExitInOneHop(h, options);
     const peer = h.getPeer(0);
-    const lostInboundBlockHash = await h.execOnHost(
-        peer,
-        (sm, args) =>
-            String(
-                sm.stateProofModule.previous({
-                    forkId: args.forkId,
-                    height: args.height
-                }).snapshot!.snapshotData.latestInboundMessageBlockHash
-            ),
-        { forkId: staging.forkId, height: staging.leaveHeight + 1 }
-    );
+    const lostInboundBlockHash = await hopRunHeadHash(h, staging);
     const storageHold = await h.rpcStub.holdInboundMessageStorage(peer.index);
     const lost = await h.rpcStub.forgetInboundMessageBlock(
         peer.index,
@@ -134,6 +124,39 @@ export async function stageHopRunLost(
             await lost.arrive();
         }
     };
+}
+
+/**
+ * `stageJoinAndExitInOneHop`, then peer 0 loses the newest inbound block of
+ * the run its one hop consumes up to the block at `leaveHeight + 1`. The
+ * chain still holds its log: only event recovery from the chain restores it.
+ */
+export async function stageHopRunRecoverable(
+    h: MathPeerTestHarness,
+    options: { otherNextWriter?: boolean } = {}
+): Promise<JoinExitStaging & { lostInboundBlockHash: string }> {
+    const staging = await stageJoinAndExitInOneHop(h, options);
+    const lostInboundBlockHash = await hopRunHeadHash(h, staging);
+    await h.rpcStub.forgetInboundMessageBlock(0, lostInboundBlockHash);
+    return { ...staging, lostInboundBlockHash };
+}
+
+/** The newest inbound block of the run peer 0's one hop consumes up to the block at `leaveHeight + 1`. */
+async function hopRunHeadHash(
+    h: MathPeerTestHarness,
+    staging: JoinExitStaging
+): Promise<string> {
+    return h.execOnHost(
+        h.getPeer(0),
+        (sm, args) =>
+            String(
+                sm.stateProofModule.previous({
+                    forkId: args.forkId,
+                    height: args.height
+                }).snapshot!.snapshotData.latestInboundMessageBlockHash
+            ),
+        { forkId: staging.forkId, height: staging.leaveHeight + 1 }
+    );
 }
 
 /** Waits until peer `peerIndex` processed `count` confirmations of `blockHash`. */

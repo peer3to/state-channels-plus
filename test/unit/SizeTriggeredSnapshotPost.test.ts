@@ -97,10 +97,17 @@ describe("SnapshotUpdateService.postWhenStoredProofGrown", function () {
         const disputer = remainingPeerIndices.find(
             (peerIndex) => peerIndex !== poster
         )!;
-        // a dispute without milestones fits the small cap and opens the window
+        // no dispute with the proof's milestones fits the small cap, so the
+        // disputer builds one above it; without milestones it fits the
+        // chain's cap and opens the window
+        const restoreUploadCap = await h.rpcStub.raiseDisputeUploadCap(
+            disputer,
+            4 * TWO_HOPS_ABOVE_HALF_CAP
+        );
         await h.tamper.postTamperedDispute(disputer, (dispute) => {
             dispute.input.stateProof.milestones = [];
         });
+        await restoreUploadCap();
 
         const result = await postWhenStoredProofGrown(h, poster, forkId);
 

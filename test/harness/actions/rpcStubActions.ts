@@ -1913,6 +1913,22 @@ export class RpcStubActions<
     }
 
     /**
+     * Raise the upload cap peer `peerIndex`'s dispute builder fits its
+     * disputes against to `maxDisputeUploadBytes`; the chain keeps its own.
+     * Returns the restore.
+     */
+    async raiseDisputeUploadCap(
+        peerIndex: number,
+        maxDisputeUploadBytes: number
+    ): Promise<() => Promise<void>> {
+        const ctl = () => this.peerStub(peerIndex);
+        await ctl().raiseDisputeUploadCap(maxDisputeUploadBytes).request();
+        return async () => {
+            await ctl().restoreDisputeUploadCap().request();
+        };
+    }
+
+    /**
      * Stop a peer running the participant-timeout check, so staging is not cut
      * short by a real timeout dispute. Returns a teardown.
      */

@@ -23,6 +23,7 @@ import {
     holdUnobservedInboundTopUp,
     stageDepartureHopNotFinal,
     ingestFreshBlockAwaitingLostRun,
+    stageHopRunRecoverable,
     stageJoinAndExitInOneHop,
     stageUnobservedInboundTopUp,
     waitForConfirmationsProcessed,
@@ -673,6 +674,76 @@ describe("Unit: BlockIngestService", function () {
                 ).to.not.deep.equal([]);
                 expect(mutexTasks).to.not.include("onBlockConfirmation");
             } finally {
+                await loads.restore();
+            }
+        });
+
+        it("a joiner added and removed in one hop signs a fresh block above its exit, and this peer lost the newest inbound block of that hop's run while the chain keeps its log → the run is recovered from the chain before the state mutex, never under it: the block is never held and is stored on its first judgement with the signature", async function () {
+            const h = TestSession.getHarness();
+            const { forkId, joinerIndex, lostInboundBlockHash } =
+                await stageHopRunRecoverable(h, { otherNextWriter: true });
+            const { leader, observer, authored, startHeight } =
+                await h.transition.authorNextBlockOffWireWait({
+                    observerIndex: 0
+                });
+            const confirmation = decodeConfirmation(
+                authored.encodedBlockConfirmation
+            );
+            const joinerSignature = await h
+                .getPeer(joinerIndex)
+                .signer.signMessage(ethers.getBytes(authored.hash));
+            const query = h.control(observer).query;
+            expect(
+                await query
+                    .getInboundMessageBlock(lostInboundBlockHash)
+                    .request(),
+                "premise: only the chain holds the run's newest block"
+            ).to.equal(null);
+            const loads = await h.rpcStub.recordInboundRunLoads(observer.index);
+            const holds = await h.rpcStub.recordInboundRunHolds(observer.index);
+            try {
+                await h.transition.ingestBlockConfirmationWait({
+                    peerIndex: observer.index,
+                    blockConfirmation: {
+                        signedBlock: confirmation.signedBlock,
+                        signatures: [
+                            ...confirmation.signatures,
+                            joinerSignature as Bytes
+                        ]
+                    },
+                    ingestOptions: {
+                        origin: BlockOrigin.NETWORK,
+                        senderAddress: leader.address
+                    },
+                    keepConnection: true,
+                    processedKeepConnection: true
+                });
+
+                const stored = await query
+                    .getBlockByHeight(forkId, startHeight)
+                    .request();
+                expect(stored, "stored on its first judgement").to.not.equal(
+                    null
+                );
+                expect(stored!.hash).to.equal(authored.hash);
+                expect(stored!.confirmationSignatures).to.include(
+                    joinerSignature
+                );
+                expect(
+                    await holds.holds(),
+                    "never held for the run"
+                ).to.deep.equal([]);
+                expect(
+                    await query
+                        .getInboundMessageBlock(lostInboundBlockHash)
+                        .request(),
+                    "the run's newest block is recovered"
+                ).to.not.equal(null);
+                expect(await loads.mutexTasks()).to.not.include(
+                    "onBlockConfirmation"
+                );
+            } finally {
+                await holds.restore();
                 await loads.restore();
             }
         });

@@ -611,6 +611,7 @@ export class StubService extends ANetworkRpcService<
     private restoreSyncRejections?: () => void;
     private restoreClockOffset?: () => void;
     private restoreTransactionBytes?: () => void;
+    private restoreUploadCap?: () => void;
     /** Reasons passed to the real sync rejection handler. */
     private syncRejectionReasons: string[] = [];
     private restoreDisputeRequests?: () => void;
@@ -1477,6 +1478,36 @@ export class StubService extends ANetworkRpcService<
     public restoreMaxTransactionBytes(): void {
         this.restoreTransactionBytes?.();
         this.restoreTransactionBytes = undefined;
+    }
+
+    /**
+     * Raise the upload cap this host's dispute builder fits its disputes
+     * against to `maxDisputeUploadBytes`, until `restoreDisputeUploadCap`.
+     * The chain keeps its own cap: an upload above it is still refused.
+     */
+    public raiseDisputeUploadCap(maxDisputeUploadBytes: number): void {
+        if (this.restoreUploadCap)
+            throw new Error("raiseDisputeUploadCap - a cap is already raised");
+        // the builder and its memoized cap read are private SDK members
+        const builder: object = Reflect.get(
+            this.sm.disputeManager,
+            "disputeBuilder"
+        );
+        const original: unknown = Reflect.get(
+            builder,
+            "readMaxDisputeUploadBytes"
+        );
+        Reflect.set(builder, "readMaxDisputeUploadBytes", async () =>
+            BigInt(maxDisputeUploadBytes)
+        );
+        this.restoreUploadCap = () => {
+            Reflect.set(builder, "readMaxDisputeUploadBytes", original);
+        };
+    }
+
+    public restoreDisputeUploadCap(): void {
+        this.restoreUploadCap?.();
+        this.restoreUploadCap = undefined;
     }
 
     /** Scoped clock read for deadline tests; the action must be synchronous. */

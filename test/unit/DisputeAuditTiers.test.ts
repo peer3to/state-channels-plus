@@ -4,6 +4,7 @@ import { DisputeFraudProofType } from "@/types/sol-enums";
 import type { Hash } from "@/types/types";
 import { Codec, hash, Type } from "@/utils";
 import { hash as randomHash, randomAddress } from "@test/factory";
+import type { MirrorReadObservation } from "@test/fixtures/customRpc/harnessControl/services/mirror/MirrorService";
 import {
     blockConfirmationAt,
     craftInvalidBlockAfter,
@@ -37,6 +38,7 @@ import {
     stageMirrorMissingTopUp
 } from "@test/fixtures/ProofOwnerStaging";
 import { waitForPrunedBlock } from "@test/fixtures/PruningStaging";
+import { storedProofView } from "@test/fixtures/StoredProofStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import type { DisputeStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import { expect } from "chai";
@@ -195,6 +197,38 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             ).to.deep.equal([false]);
             expect((await conflicts.observation()).chain.reads).to.equal(0);
             expect((await regressions.observation()).chain.reads).to.equal(0);
+        });
+
+        it("an honest dispute, its data posted, that no local tier proves (the auditor holds no final point of its own, its local diamond misses the inbound run a hop consumes) -> the chain's walk accepts it, true, and the accepted proof does not merge: the auditor still holds no final point", async function () {
+            const h = TestSession.getHarness();
+            await stageMirrorMissingConsumedTopUp(h, 1);
+            const forkId = h.activeForkId!;
+            // only the local diamond's walk is local: no final point of its own
+            await keepFinalPointThrough(h, 1, -1);
+            const before = await storedProofView(h, 1, forkId);
+            const { dispute, auditingData } =
+                await h.dispute.fetchConstructedDispute(0);
+            dispute.postedAuditingData = true;
+            const disputer = await storedProofView(h, 0, forkId);
+            // premise: the proof ends at a final point above the auditor's,
+            // and the posted state could base its install
+            expect(disputer!.finalized.height).to.be.greaterThan(
+                before!.finalized.height
+            );
+            const walks = await h.mirror.observe(1, "verifyMilestones");
+
+            const run = await h.dispute.auditDispute(1, dispute, auditingData);
+
+            expect(run).to.include({ outcome: "returned", isValid: true });
+            expect(run.disputeFraudProofCount).to.equal(0);
+            // premise: no local tier proves it, the chain's walk accepts
+            const { local, chain } = await walks.observation();
+            expect(local.answers).to.deep.equal([false]);
+            expect(chain.answers).to.deep.equal([true]);
+            expect(await localFinalizedHeight(h, 1)).to.equal(null);
+            expect(
+                (await storedProofView(h, 1, forkId))!.finalized
+            ).to.deep.equal(before!.finalized);
         });
 
         it("D4: an authentic block conflicts with the local final point -> the conflict counter is stored before any tier walk", async function () {
@@ -904,6 +938,9 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             });
             const audit = h.dispute.auditDispute(auditorIndex, dispute);
             audit.catch(() => undefined);
+            let lowerTierWalks:
+                | { observation: () => Promise<MirrorReadObservation> }
+                | undefined;
             try {
                 await walks.waitUntilHeld([String(latestBlock.hash)]);
                 await h.transition.advanceState({
@@ -916,6 +953,10 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
                 ).to.be.greaterThan(finalBlock.height);
                 expect(await holdsState(h, auditorIndex, final)).to.equal(
                     false
+                );
+                lowerTierWalks = await h.mirror.observe(
+                    auditorIndex,
+                    "verifyMilestones"
                 );
                 await walks.release(String(latestBlock.hash));
             } finally {
@@ -934,6 +975,9 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             expect(run.storedProof?.disputeFraudProofType).to.equal(
                 DisputeFraudProofType.DisputeNotLatestState
             );
+            // the trusted-start walk replayed: no tier below it walked
+            const { local, chain } = await lowerTierWalks!.observation();
+            expect(local.reads + chain.reads).to.equal(0);
         });
     });
 

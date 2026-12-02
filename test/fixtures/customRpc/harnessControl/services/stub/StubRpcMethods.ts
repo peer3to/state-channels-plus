@@ -1707,6 +1707,16 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return true;
     }
 
+    public raiseDisputeUploadCap(maxDisputeUploadBytes: number): boolean {
+        this.service.raiseDisputeUploadCap(maxDisputeUploadBytes);
+        return true;
+    }
+
+    public restoreDisputeUploadCap(): boolean {
+        this.service.restoreDisputeUploadCap();
+        return true;
+    }
+
     public recordSyncRejections(): boolean {
         this.service.recordSyncRejections();
         return true;
