@@ -162,9 +162,10 @@ provider was created by `createRpcNodesProvider` when `LIGHT_CLIENT` was true; s
 runtime gets it, and it is on when the node lists the endpoints (below). The provider loads the light
 client, and with it the EVM's modules, at the first read it may answer: the host-root entry must load no
 EVM (`packageHostRootExport.test.ts`), and it imports the provider. The local EVM is the one
-`createEvm` builds, so its hardfork is the SDK's and not read from the chain. peer3's own precompile
-address (`0x…0800`, `XCM_PRECOMPILE` in `runtime/src/free_lane_rules.rs`) and its constants are written
-into the source and must follow a runtime upgrade by hand. The header check against the Ethereum block
+`createEvm` builds, so its hardfork is the SDK's and not read from the chain. peer3's constants,
+among them the stub its runtime stores at each precompile address it serves itself (`0x60006000fd`), are
+written into the source and must follow a runtime upgrade by hand; the source holds no address of a chain
+precompile ([`REQ-LC-17-A7Y32V` (The application's precompiles run locally)](../specification/runtime/light-client.md#req-lc-17-a7y32v)). The header check against the Ethereum block
 hash guards the decoder against a changed block layout; no honest node makes it fail, so only the unit
 suite exercises it. The limit of 256 passes per read is not reached by any test.
 
@@ -182,7 +183,7 @@ drop the nodes no held key uses, and decide reads from the held nodes.
 decide and has the node prove the rest at that block, holds its lock only while a pass runs, counts an
 answered read by whether it asked the node, and keeps each accepted block's stages
 ([LightClientCounters.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/LightClientCounters.ts.md)). The local EVM runs on Prague, the newest hardfork its
-package knows, with only Ethereum's precompiles 1 to 9 and the code size limit; created code follows
+package knows, with only Ethereum's precompiles 1 to 9, the application's precompiles and the code size limit; created code follows
 the EVM's checkpoints ([LightClientState.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/LightClientState.ts.md)); a call that carries value goes to the node.
 [LightClientRpcProvider.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/LightClientRpcProvider.ts.md) is every runtime's chain access: the light client is on when the node lists
 the endpoints, the question is kept once answered or refused as not served (-32601, and Hardhat's

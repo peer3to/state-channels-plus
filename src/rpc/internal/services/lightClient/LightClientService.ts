@@ -3,6 +3,7 @@ import type { RemoteRoot } from "../../RemoteRoot";
 import type { LightClientHostRoot } from "../../roots/LightClientHostRoot";
 import { ShutdownAdmission } from "../../ShutdownAdmission";
 import type { ContractExecutorInitialization } from "../contractExecutor/ContractExecutorService";
+import { resolveCustomPrecompiles } from "@/evm/EvmCustomPrecompiles";
 import type {
     LightClient,
     NodeId,
@@ -30,7 +31,7 @@ import type { Logger } from "@/utils";
 export type LightClientInitialization = {
     /** The {@link LightClientChain.name} of the chain the nodes serve. */
     chain: string;
-    /** Always empty until the light client's EVM runs the application's precompiles. */
+    /** The application's precompiles, which the light client's EVM runs. */
     customPrecompiles: ContractExecutorInitialization["customPrecompiles"];
 };
 
@@ -67,6 +68,12 @@ export class LightClientService extends AInternalRpcService<LightClientRpcMethod
         const { LightClient } = await import(
             "@/evm/p2pRuntime/rpcNodes/lightClient/LightClient"
         );
+        const customPrecompiles = await resolveCustomPrecompiles(
+            request.customPrecompiles,
+            this.logger,
+            // Local-only: custom precompiles parent their child roots here.
+            this.router.rpcRoot
+        );
         const host = () => this.host().rpc.host;
         this.lightClient = new LightClient({
             reader: chain.createReader(
@@ -80,7 +87,8 @@ export class LightClientService extends AInternalRpcService<LightClientRpcMethod
                 }
             ),
             createPartition: () => chain.createPartition(),
-            chainPrecompiles: chain.chainPrecompiles,
+            precompileStub: chain.precompileStub,
+            customPrecompiles,
             hardfork: chain.hardfork,
             ethereumPrecompiles: chain.ethereumPrecompiles,
             getChainId: async () =>

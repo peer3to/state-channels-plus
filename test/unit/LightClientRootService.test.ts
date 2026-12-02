@@ -1,3 +1,13 @@
+import { LightClientRoot } from "@/rpc/internal/roots/LightClientRoot";
+import { getThreadResources } from "@/utils/threadResources";
+import {
+    answerPrecompileManifest,
+    CHILD_ECHO_BYTES,
+    childRootPrecompileManifest,
+    decodeAnswer,
+    decodeChildAnswer,
+    PRECOMPILE_VALUE
+} from "@test/fixtures/lightClient/LightClientPrecompileManifests";
 import {
     OTHER_NODE,
     SERVING_NODE,
@@ -5,7 +15,9 @@ import {
 } from "@test/fixtures/lightClient/LightClientRootFixture";
 import { peer3CallProof } from "@test/fixtures/lightClient/peer3CallProof";
 import { peer3PartitionPushes } from "@test/fixtures/lightClient/peer3PartitionPushes";
+import { runtimeValueChildren } from "@test/fixtures/node/RuntimeValuePrecompile";
 import { expect } from "chai";
+import { hexlify } from "ethers";
 
 const { contract, messages, blocks, sender } = peer3PartitionPushes;
 const SUBSCRIPTION = "recorded followed topic";
@@ -73,6 +85,67 @@ describe("LightClientService over its RPC surface", function () {
             value: { kind: "return", data: ethCallData },
             source: "nodeProof"
         });
+    });
+
+    it("runs a registered precompile in its EVM, in this thread, where the chain holds the code of a contract", async function () {
+        const started = await startLightClientRoot(
+            undefined,
+            undefined,
+            "inline",
+            undefined,
+            [answerPrecompileManifest()]
+        );
+        hostRoot = started.hostRoot;
+        const { sender: caller, callerContract, data } = peer3CallProof;
+
+        const answer = await started.lightClient
+            .call({ from: caller, to: callerContract, data })
+            .request();
+
+        expect(answer.status).to.equal("answered");
+        if (answer.status !== "answered") return;
+        expect(answer.value.kind).to.equal("return");
+        if (answer.value.kind !== "return") return;
+        expect(decodeAnswer(answer.value.data)).to.deep.equal({
+            value: PRECOMPILE_VALUE,
+            isMainThread: true
+        });
+    });
+
+    it("starts the child root of a registered precompile under its own root, and ends it with the root", async function () {
+        const workersBefore = getThreadResources().workers;
+        const childrenBefore = runtimeValueChildren.length;
+        const started = await startLightClientRoot(
+            undefined,
+            undefined,
+            "inline",
+            undefined,
+            [childRootPrecompileManifest()]
+        );
+        hostRoot = started.hostRoot;
+        const { sender: caller, callerContract, data } = peer3CallProof;
+        const child = runtimeValueChildren[childrenBefore];
+        expect(child.owner).to.be.instanceOf(LightClientRoot);
+        expect(child.owner.children.has(child.child)).to.equal(true);
+        expect(getThreadResources().workers).to.equal(workersBefore + 1);
+
+        const answer = await started.lightClient
+            .call({ from: caller, to: callerContract, data })
+            .request();
+
+        expect(answer.status).to.equal("answered");
+        if (answer.status !== "answered" || answer.value.kind !== "return")
+            return;
+        expect(decodeChildAnswer(answer.value.data)).to.deep.equal({
+            value: PRECOMPILE_VALUE,
+            flag: false,
+            bytes: hexlify(CHILD_ECHO_BYTES)
+        });
+
+        await started.hostRoot.dispose();
+
+        expect(child.child.isClosed).to.equal(true);
+        expect(getThreadResources().workers).to.equal(workersBefore);
     });
 
     it("refuses a push its partition cannot take, with the error that refused it", async function () {

@@ -17,6 +17,7 @@ import type {
     ProvenBlock
 } from "./proof/AProvenStateReader";
 import type APushedPartition from "./proof/APushedPartition";
+import type { EvmNativeCustomPrecompile } from "@/evm/EvmCustomPrecompiles";
 import { createEvm } from "@/evm/EvmFactory";
 import type { Logger } from "@/utils/logging/Logger";
 import { Mutex } from "@/utils/Mutex";
@@ -168,11 +169,10 @@ export type LightClientOptions = {
     reader: AProvenStateReader;
     /** A partition of the chain's proof representation, for one subscription. */
     createPartition: () => APushedPartition;
-    /**
-     * Addresses the chain answers with a precompile of its own that the
-     * local EVM does not reproduce, lowercase.
-     */
-    chainPrecompiles: readonly string[];
+    /** The code the chain stores at each precompile address it serves itself, as 0x-prefixed hex. */
+    precompileStub: string;
+    /** The application's precompiles, which the local EVM runs at their addresses. */
+    customPrecompiles: EvmNativeCustomPrecompile[];
     /** The Ethereum hardfork whose rules the chain's EVM runs. */
     hardfork: string;
     /** The addresses of Ethereum's precompiles the chain serves, lowercase; the local EVM runs no other. */
@@ -205,10 +205,10 @@ export class LightClient {
      * moves {@link evmHeld}'s block, which a call in flight holds.
      */
     private readonly plainHeld: HeldState;
-    /** Precompile addresses of the local EVM; they have no account on chain. */
+    /** Ethereum precompile addresses of the local EVM; they have no account on chain. */
     private readonly precompileAddresses = new Set<string>();
-    /** Lowercase addresses the chain serves with a precompile of its own. */
-    private readonly chainPrecompiles: ReadonlySet<string>;
+    /** Lowercase addresses of the application's precompiles; their accounts are the chain's. */
+    private readonly registeredPrecompiles: ReadonlySet<string>;
     /**
      * One EVM pass at a time: the EVM state and the EVM are one pass's while
      * it runs. A read waiting for a node's proof does not hold it.
@@ -251,11 +251,17 @@ export class LightClient {
 
     constructor(options: LightClientOptions) {
         this.options = options;
-        this.chainPrecompiles = new Set(options.chainPrecompiles);
+        this.registeredPrecompiles = new Set(
+            options.customPrecompiles.map(({ address }) =>
+                address.toString().toLowerCase()
+            )
+        );
         const stateOptions = {
             isLocalOnly: (address: string) =>
                 this.precompileAddresses.has(address),
-            isNodeOnly: (address: string) => this.chainPrecompiles.has(address)
+            isRegistered: (address: string) =>
+                this.registeredPrecompiles.has(address),
+            precompileStub: getBytes(options.precompileStub)
         };
         this.evmHeld = { state: new LightClientState(stateOptions) };
         this.plainHeld = { state: new LightClientState(stateOptions) };
@@ -847,7 +853,8 @@ export class LightClient {
         const evm = await createEvm(
             {
                 stateManager: this.evmHeld.state,
-                blockchain: this.blockHashes()
+                blockchain: this.blockHashes(),
+                customPrecompiles: this.options.customPrecompiles
             },
             this.options.logger
         );
@@ -859,6 +866,8 @@ export class LightClient {
         evm.common.setHardfork(this.options.hardfork);
         const served = new Set(this.options.ethereumPrecompiles);
         for (const address of [...evm.precompiles.keys()]) {
+            // the application's precompiles stay, and their accounts are the chain's
+            if (this.registeredPrecompiles.has(`0x${address}`)) continue;
             // the hardfork's later precompiles and the console's are plain accounts on the chain
             if (served.has(`0x${address}`))
                 this.precompileAddresses.add(`0x${address}`);

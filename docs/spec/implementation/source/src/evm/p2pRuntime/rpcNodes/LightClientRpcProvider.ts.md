@@ -17,3 +17,4 @@
 - [`REQ-LC-13-A4P3HJ` (The light client runs in a root of its own, one per participant, in the thread…)](../../../../../../specification/runtime/light-client.md#req-lc-13-a4p3hj)
 - [`REQ-LC-14-A1TXP1` (What the chain access tells the root is taken in the order it was told)](../../../../../../specification/runtime/light-client.md#req-lc-14-a1txp1)
 - [`REQ-LC-15-X13XBD` (A root that ends is made known, reads fall back, and the next read starts a new…)](../../../../../../specification/runtime/light-client.md#req-lc-15-x13xbd)
+- [`REQ-LC-17-A7Y32V` (The application's precompiles run locally)](../../../../../../specification/runtime/light-client.md#req-lc-17-a7y32v)

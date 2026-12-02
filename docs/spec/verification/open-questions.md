@@ -8,12 +8,11 @@ Existing `OQ-*` IDs are preserved; new questions use the layer-scoped namespace 
 
 ## Index
 
-| ID                                                           | Question                                                                            | Source                  | Affected documents                                                      | Status |
-| ------------------------------------------------------------ | ----------------------------------------------------------------------------------- | ----------------------- | ----------------------------------------------------------------------- | ------ |
-| [`OQ-4-JGDCNX`](open-questions.md#oq-4-jgdcnx)               | Dispute-reduction order-independence: proof and permutation testing                 | Specification analysis  | [protocol/disputes.md](../specification/disputes/disputes.md)           | Open   |
-| [`OQ-46-YWF8AM`](open-questions.md#oq-46-ywf8am)             | Gas usage: component-level evidence for an unused participant and a second contract | Implementation analysis | [runtime/sdk.md](../specification/runtime/sdk.md)                       | Open   |
-| [`OQ-47-8W9VT0`](open-questions.md#oq-47-8w9vt0)             | Live light client evidence: no CI environment runs the peer3 node tests             | Verification analysis   | [runtime/storage-proofs.md](../specification/runtime/storage-proofs.md) | Open   |
-| [`OQ-VER-LC-1-1YW757`](open-questions.md#oq-ver-lc-1-1yw757) | A light client root that reports an error and stays open: no trigger in a test      | Verification analysis   | [runtime/light-client.md](../specification/runtime/light-client.md)     | Open   |
+| ID                                               | Question                                                                            | Source                  | Affected documents                                                      | Status |
+| ------------------------------------------------ | ----------------------------------------------------------------------------------- | ----------------------- | ----------------------------------------------------------------------- | ------ |
+| [`OQ-4-JGDCNX`](open-questions.md#oq-4-jgdcnx)   | Dispute-reduction order-independence: proof and permutation testing                 | Specification analysis  | [protocol/disputes.md](../specification/disputes/disputes.md)           | Open   |
+| [`OQ-46-YWF8AM`](open-questions.md#oq-46-ywf8am) | Gas usage: component-level evidence for an unused participant and a second contract | Implementation analysis | [runtime/sdk.md](../specification/runtime/sdk.md)                       | Open   |
+| [`OQ-47-8W9VT0`](open-questions.md#oq-47-8w9vt0) | Live light client evidence: no CI environment runs the peer3 node tests             | Verification analysis   | [runtime/storage-proofs.md](../specification/runtime/storage-proofs.md) | Open   |
 
 <a id="oq-4-jgdcnx"></a>
 
@@ -70,14 +69,3 @@ Engineer decision of 2026-11-21: running these suites on the local runner is a n
 the repository rule that keeps the local runner to about ten tests. The exception ends with the farm
 rollout, when the workers carry the node binary and the distributed runner runs the suites.
 Status on 2026-11-29: the exception still applies. The suites run on the local runner only until the runner image pins a node with the light client.
-
-<a id="oq-ver-lc-1-1yw757"></a>
-
-## OQ-VER-LC-1-1YW757 — A light client root that reports an error and stays open: no trigger in a test
-
-[`REQ-LC-15-X13XBD.T1.P3`](../specification/runtime/light-client.md#req-lc-15-x13xbd.t1.p3) plans a case for a
-light client root that reports an error and stays open: the chain access logs it as an error and keeps the
-root. No test reaches it. The root's thread reports such an error only for a failure that escapes every
-handler there (an unhandled rejection or an uncaught exception), and the root's own code has no input that
-causes one; a test would have to add a probe to the root's code or a precompile to the root's EVM, which
-phase 2 of the light client work brings. The question closes when a test can make the root's thread report one.

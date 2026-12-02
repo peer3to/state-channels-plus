@@ -29,6 +29,7 @@ import { RemoteLightClient } from "./lightClient/RemoteLightClient";
 import MultiRpcProvider from "./MultiRpcProvider";
 import { isMethodNotServed, NodeSocketSubscriptions } from "./RpcNodeProvider";
 import type RpcNodeProvider from "./RpcNodeProvider";
+import type { EvmCustomPrecompileManifest } from "@/evm/EvmCustomPrecompiles";
 import type { AInternalRpcRoot } from "@/rpc/internal/AInternalRpcRoot";
 import { deserializeError } from "@/rpc/internal/errorWire";
 import type { RemoteRoot } from "@/rpc/internal/RemoteRoot";
@@ -157,6 +158,8 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
     private readonly owner?: AInternalRpcRoot;
     /** Whether the light client root runs in a worker of its own, not in this thread. */
     private readonly dedicatedThread: boolean;
+    /** The application's precompiles, which the light client root's EVM runs. */
+    private readonly customPrecompiles: EvmCustomPrecompileManifest[];
     private readonly chain: LightClientChain;
     private readonly subscriptions: LightClientSubscriptions;
     /** The name each node has for the light client root. */
@@ -209,12 +212,15 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         {
             comparesReads = false,
             dedicatedThread = false,
-            owner
+            owner,
+            customPrecompiles = []
         }: {
             comparesReads?: boolean;
             /** Whether the light client root runs in a worker of its own. */
             dedicatedThread?: boolean;
             owner?: AInternalRpcRoot;
+            /** The application's precompiles, which the light client's EVM runs. */
+            customPrecompiles?: EvmCustomPrecompileManifest[];
         } = {}
     ) {
         super(nodes, logger);
@@ -222,6 +228,7 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         this.comparesReads = comparesReads;
         this.owner = owner;
         this.dedicatedThread = dedicatedThread;
+        this.customPrecompiles = customPrecompiles;
         nodes.forEach((node, index) => this.nodeIds.set(node, `node-${index}`));
         // a node on a new socket may be another node behind the same URL: it is asked again
         for (const node of nodes)
@@ -503,7 +510,17 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
                 placement: this.dedicatedThread
                     ? ("worker" as const)
                     : ("inline" as const),
-                lightClient: { chain: this.chain.name, customPrecompiles: [] }
+                lightClient: {
+                    chain: this.chain.name,
+                    customPrecompiles: this.customPrecompiles.map(
+                        (precompile) => ({
+                            address: precompile.address.toString(),
+                            module: precompile.module,
+                            exportName: precompile.exportName,
+                            options: precompile.options
+                        })
+                    )
+                }
             },
             local: {
                 access: this.nodeAccess(),

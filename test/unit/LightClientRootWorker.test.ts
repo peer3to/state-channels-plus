@@ -1,5 +1,13 @@
 import { getThreadResources } from "@/utils/threadResources";
 import {
+    answerPrecompileManifest,
+    CHILD_ECHO_BYTES,
+    childRootPrecompileManifest,
+    decodeAnswer,
+    decodeChildAnswer,
+    PRECOMPILE_VALUE
+} from "@test/fixtures/lightClient/LightClientPrecompileManifests";
+import {
     OTHER_NODE,
     SERVING_NODE,
     startLightClientRoot,
@@ -8,6 +16,7 @@ import {
 import { peer3CallProof } from "@test/fixtures/lightClient/peer3CallProof";
 import { peer3PartitionPushes } from "@test/fixtures/lightClient/peer3PartitionPushes";
 import { expect } from "chai";
+import { hexlify } from "ethers";
 
 const { contract, messages, blocks, sender } = peer3PartitionPushes;
 const SUBSCRIPTION = "recorded followed topic";
@@ -81,6 +90,56 @@ describe("LightClientService in a worker", function () {
             status: "answered",
             value: { kind: "return", data: ethCallData },
             source: "nodeProof"
+        });
+    });
+
+    it("runs a registered precompile in the worker's EVM, where the chain holds the code of a contract", async function () {
+        const started = await startLightClientRoot(
+            undefined,
+            undefined,
+            "worker",
+            undefined,
+            [answerPrecompileManifest()]
+        );
+        hostRoot = started.hostRoot;
+        const { sender: caller, callerContract, data } = peer3CallProof;
+
+        const answer = await started.lightClient
+            .call({ from: caller, to: callerContract, data })
+            .request();
+
+        expect(answer.status).to.equal("answered");
+        if (answer.status !== "answered") return;
+        expect(answer.value.kind).to.equal("return");
+        if (answer.value.kind !== "return") return;
+        expect(decodeAnswer(answer.value.data)).to.deep.equal({
+            value: PRECOMPILE_VALUE,
+            isMainThread: false
+        });
+    });
+
+    it("starts the child root of a registered precompile under the root in the worker, and answers through it", async function () {
+        const started = await startLightClientRoot(
+            undefined,
+            undefined,
+            "worker",
+            undefined,
+            [childRootPrecompileManifest()]
+        );
+        hostRoot = started.hostRoot;
+        const { sender: caller, callerContract, data } = peer3CallProof;
+
+        const answer = await started.lightClient
+            .call({ from: caller, to: callerContract, data })
+            .request();
+
+        expect(answer.status).to.equal("answered");
+        if (answer.status !== "answered" || answer.value.kind !== "return")
+            return;
+        expect(decodeChildAnswer(answer.value.data)).to.deep.equal({
+            value: PRECOMPILE_VALUE,
+            flag: false,
+            bytes: hexlify(CHILD_ECHO_BYTES)
         });
     });
 

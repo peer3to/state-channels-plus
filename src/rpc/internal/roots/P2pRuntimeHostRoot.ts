@@ -429,7 +429,8 @@ export class P2pRuntimeHostRoot<
             payload.config,
             payload.signerSecret,
             logger,
-            this
+            this,
+            payload.customPrecompiles
         );
         steps.mark("provider");
         const { signer } = this.chainContext;

@@ -1,5 +1,6 @@
 // @spec-test-coverage-ignore: test-owned light client provider over a peer3 node; executable evidence belongs to its calling test declarations
 import { LightClientNodeFixture } from "./LightClientNodeFixture";
+import type { EvmCustomPrecompileManifest } from "@/evm/EvmCustomPrecompiles";
 import {
     LIGHT_CLIENT_METHODS,
     type LightClientStorageBlock
@@ -70,6 +71,8 @@ export class LightClientProviderFixture {
             dedicatedThread?: boolean;
             /** The root the provider's light client root runs under; none when unset. */
             owner?: AInternalRpcRoot;
+            /** The application's precompiles, which the light client's EVM runs. */
+            customPrecompiles?: EvmCustomPrecompileManifest[];
         } = {}
     ): Promise<LightClientProviderFixture> {
         const node = await LightClientNodeFixture.start();
@@ -104,7 +107,8 @@ export class LightClientProviderFixture {
                         process.env.LIGHT_CLIENT_DEDICATED_THREAD !== "false"
                 },
                 logger,
-                options.owner
+                options.owner,
+                options.customPrecompiles
             );
             if (!(provider instanceof LightClientRpcProvider))
                 throw new Error("Expected the light client provider");

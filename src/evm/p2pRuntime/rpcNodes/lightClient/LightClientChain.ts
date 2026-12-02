@@ -20,11 +20,12 @@ export type LightClientChain = {
     /** A partition of the chain's proof representation, for one subscription. */
     createPartition: () => APushedPartition;
     /**
-     * Addresses the chain answers with a precompile of its own that a local
-     * EVM does not reproduce, lowercase. A call that reaches one runs on the
+     * The code the chain stores at each precompile address it serves itself,
+     * as 0x-prefixed hex. An address that holds it and that the application
+     * registered no precompile at is not run locally: the read goes to the
      * node.
      */
-    chainPrecompiles: readonly string[];
+    precompileStub: string;
     /** The Ethereum hardfork whose rules the chain's EVM runs, as `@ethereumjs/common` names it. */
     hardfork: string;
     /**
@@ -55,7 +56,8 @@ export const PEER3_LIGHT_CLIENT_CHAIN: LightClientChain = {
             watch
         ),
     createPartition: () => new FrontierPushedPartition(PEER3_CHAIN_CONSTANTS),
-    chainPrecompiles: ["0x0000000000000000000000000000000000000800"],
+    // `REVERT_STUB`: PUSH1 0, PUSH1 0, REVERT
+    precompileStub: "0x60006000fd",
     hardfork: "prague",
     ethereumPrecompiles: [1, 2, 3, 4, 5, 6, 7, 8, 9].map(
         (index) => `0x${index.toString(16).padStart(40, "0")}`

@@ -26,9 +26,12 @@ export const runtimeValueChildren: RuntimeValueChild[] = [];
 const createRuntimeValuePrecompile: EvmCustomPrecompileFactory<{
     value: bigint;
     bytes: Uint8Array;
+    /** Whether any root may own the precompile, not only the executor's. */
+    acceptAnyOwner?: boolean;
 }> = async (options, context) => {
     const owner = context.owner;
-    if (!(owner instanceof ContractExecutorRoot))
+    if (!owner) throw new Error("Expected a root as the precompile owner");
+    if (!options?.acceptAnyOwner && !(owner instanceof ContractExecutorRoot))
         throw new Error("Expected the executor root as the precompile owner");
     // A real SDK probe child under the supplied owner. It loads no custom
     // precompiles, so it never loads this manifest recursively.

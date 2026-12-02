@@ -1,4 +1,5 @@
 // @spec-test-coverage-ignore: fixture support; executable evidence belongs to its calling test declarations.
+import type { EvmNativeCustomPrecompile } from "@/evm/EvmCustomPrecompiles";
 import { LightClient } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClient";
 import { PEER3_LIGHT_CLIENT_CHAIN } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientChain";
 import type AProvenStateReader from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/AProvenStateReader";
@@ -27,15 +28,17 @@ function lightClientOver(logger: Logger, requestNode: NodeRequest) {
     );
 }
 
-/** A light client that proves state through `reader`. */
+/** A light client that proves state through `reader`, and runs the application's `customPrecompiles`. */
 export function lightClientOverReader(
     logger: Logger,
-    reader: AProvenStateReader
+    reader: AProvenStateReader,
+    customPrecompiles: EvmNativeCustomPrecompile[] = []
 ) {
     const lightClient = new LightClient({
         reader,
         createPartition: PEER3_LIGHT_CLIENT_CHAIN.createPartition,
-        chainPrecompiles: PEER3_LIGHT_CLIENT_CHAIN.chainPrecompiles,
+        precompileStub: PEER3_LIGHT_CLIENT_CHAIN.precompileStub,
+        customPrecompiles,
         hardfork: PEER3_LIGHT_CLIENT_CHAIN.hardfork,
         ethereumPrecompiles: PEER3_LIGHT_CLIENT_CHAIN.ethereumPrecompiles,
         getChainId: async () => CHAIN_ID,

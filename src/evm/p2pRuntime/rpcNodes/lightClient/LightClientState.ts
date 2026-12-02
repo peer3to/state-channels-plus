@@ -9,7 +9,7 @@ import {
     RPCStateManager,
     StorageCache
 } from "@ethereumjs/statemanager";
-import { Account, type Address } from "@ethereumjs/util";
+import { Account, equalsBytes, type Address } from "@ethereumjs/util";
 import { getBytes, hexlify, keccak256 } from "ethers";
 
 /** Keccak-256 of empty code, the code hash of an account without code. */
@@ -51,10 +51,12 @@ export type LightClientStateOptions = {
      */
     isLocalOnly: (address: AccountAddress) => boolean;
     /**
-     * Whether the chain answers calls to `address` with a precompile of its
-     * own that the local EVM does not reproduce.
+     * Whether the application registered a precompile at `address`: the local
+     * EVM runs it, and its account is the chain's like any other.
      */
-    isNodeOnly: (address: AccountAddress) => boolean;
+    isRegistered: (address: AccountAddress) => boolean;
+    /** The code the chain stores at each precompile address it serves itself. */
+    precompileStub: Uint8Array;
 };
 
 /**
@@ -69,7 +71,8 @@ export type LightClientStateOptions = {
  */
 export class LightClientState extends RPCStateManager {
     private readonly isLocalOnly: (address: AccountAddress) => boolean;
-    private readonly isNodeOnly: (address: AccountAddress) => boolean;
+    private readonly isRegistered: (address: AccountAddress) => boolean;
+    private readonly precompileStub: Uint8Array;
     /** The proven chain state; the inherited caches are only the call's writes. */
     private readonly accounts = new Map<AccountAddress, HeldAccount>();
     /** What the running pass found missing, by address. */
@@ -85,7 +88,8 @@ export class LightClientState extends RPCStateManager {
     constructor(options: LightClientStateOptions) {
         super({ provider: UNUSED_PROVIDER_URL, blockTag: 0n });
         this.isLocalOnly = options.isLocalOnly;
-        this.isNodeOnly = options.isNodeOnly;
+        this.isRegistered = options.isRegistered;
+        this.precompileStub = options.precompileStub;
     }
 
     // Overrides RPCStateManager.setBlockTag: the block moves by forgetting
@@ -132,12 +136,12 @@ export class LightClientState extends RPCStateManager {
                 : undefined;
         const accountAddress = toAccountAddress(address);
         if (this.isLocalOnly(accountAddress)) return undefined;
-        this.assertRunsHere(accountAddress);
         const account = this.accountOf(accountAddress);
         this.noteAccountRead(accountAddress, account);
         if (account.code === undefined)
             this.missing(accountAddress).code = true;
         else if (account.fromNode.code) this.hasUsedNodeProof = true;
+        this.assertRunsHere(accountAddress);
         const balance = account.balance ?? 0n;
         const nonce = account.nonce ?? 0n;
         const code = account.code ?? new Uint8Array();
@@ -162,8 +166,9 @@ export class LightClientState extends RPCStateManager {
         const created = this._contractCache.get(address.toString());
         if (created !== undefined) return created;
         const accountAddress = toAccountAddress(address);
+        const code = this.readCode(accountAddress);
         this.assertRunsHere(accountAddress);
-        return this.readCode(accountAddress) ?? new Uint8Array();
+        return code ?? new Uint8Array();
     }
 
     // Overrides RPCStateManager.checkpoint: also keeps the code the call has
@@ -314,9 +319,16 @@ export class LightClientState extends RPCStateManager {
         else if (account.fromNode.account) this.hasUsedNodeProof = true;
     }
 
-    // An address the chain answers with its own precompile is not run here.
+    // An address whose proven code is the chain's precompile stub, and that
+    // the application registered no precompile at, is not run here. Code not
+    // proven yet passes: it is recorded as missing, and the next pass has it.
     private assertRunsHere(address: AccountAddress): void {
-        if (this.isNodeOnly(address))
+        const code = this.accounts.get(address)?.code;
+        if (
+            code !== undefined &&
+            !this.isRegistered(address) &&
+            equalsBytes(code, this.precompileStub)
+        )
             throw new NotLocalError(`${address} is a chain precompile`);
     }
 

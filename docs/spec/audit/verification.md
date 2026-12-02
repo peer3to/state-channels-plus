@@ -517,7 +517,18 @@ Branch `lc-399-followup`, at the commit that adds the worker placement, the boun
 - Faults injected, each restored afterwards: plain reads taking the lock again failed the plain-read case that overtakes a call; dropping the ordering of pushes failed both hand-over cases; a worker's death swallowed without the fallback failed the dying-worker case; a plain read moving the EVM state's block failed the case that keeps it; leaving out the new sync of the subscriptions failed the sync case.
 - `yarn test:parallel:distributed --test-parallel-script --mocha-test-pattern "scripts/*.ts"`: 762 passing.
 
-Limits: the plan case for a root that reports an error and stays open has no test ([`OQ-VER-LC-1-1YW757`](../verification/open-questions.md#oq-ver-lc-1-1yw757)). The case "a read answered from pushed state while a call waits for a proof" passes with and without the lock change, because a call waiting for a proof never held the lock; it is evidence for the worker placement ([`REQ-LC-13-A4P3HJ.T1.P10`](../specification/runtime/light-client.md#req-lc-13-a4p3hj.t1.p10)). The lock requirement is evidenced by the two plain-read unit cases, which the injected faults fail. No farm run and no full gate has run on this head.
+Limits: the case "a read answered from pushed state while a call waits for a proof" passes with and without the lock change, because a call waiting for a proof never held the lock; it is evidence for the worker placement ([`REQ-LC-13-A4P3HJ.T1.P10`](../specification/runtime/light-client.md#req-lc-13-a4p3hj.t1.p10)). The lock requirement is evidenced by the two plain-read unit cases, which the injected faults fail. No farm run and no full gate has run on this head.
+
+## Application precompiles in the light client's EVM: stage A evidence, 2 Dec 2026
+
+Branch `lc-399-followup`, for [`REQ-LC-17-A7Y32V` (The application's precompiles run locally; a precompile of the chain itself is left to the endpoint)](../specification/runtime/light-client.md#req-lc-17-a7y32v) and the case [`REQ-LC-15-X13XBD.T1.P3`](../specification/runtime/light-client.md#req-lc-15-x13xbd.t1.p3).
+
+- The unit cases of the new suite over recorded accounts and of the root in both placements: all 38 cases of the light client unit files pass, with no node.
+- The light client suite with `--parachain`, `PEER3_NODE_LIGHT_CLIENT=1` and `--lc-thread`: 135 passing; the same with `--no-lc-thread`: 135 passing on a quiet rerun, after a first run made under other load had eight cases fail with silent children and no code change; both on a node binary that has the stub at `0x…0800` and none at `0x…0101`.
+- The browser gate `test:browser:light-client`: 1 passing, with the page's worker precompile run in the light client's worker.
+- Faults injected, each restored afterwards: matching the stub by address failed three cases; sending a registered address that holds the stub to the node failed three; keeping an application precompile as an address without an account failed the case that reads its size, balance and code hash; dropping the application's precompiles from the EVM's list failed six; treating every reported error of the root as its end failed the case of the reported error.
+
+Limits: the cases against a node that has the stub at `0x…0101`, and the comparison of a registered precompile's answers with the node's, are not run yet. A plain read of storage at an address that holds the stub is answered from proof, as the node would answer it, because the code is not read for it.
 
 ## Test timing inputs — 2026-11-21
 

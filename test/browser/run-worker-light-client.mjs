@@ -3,6 +3,7 @@ import {
     startBrowserGateServer
 } from "./browserGateServer.mjs";
 import { launchChromium } from "./chromiumLaunch.js";
+import { AbiCoder } from "ethers";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
@@ -70,7 +71,7 @@ if (skip)
 const { chromium } = await loadBrowserTestDependency("playwright");
 
 await test(
-    "browser light client in a worker answers a proven read and a call",
+    "browser light client in a worker answers a proven read, a call and a call to a registered worker precompile",
     { skip },
     async () => {
         const { origin, server } = await startBrowserGateServer({
@@ -131,8 +132,15 @@ await test(
             }).then((response) => response.json());
             assert.equal(result.balance, direct.result);
             assert.equal(result.call, "0x2a");
-            // both answered from proven state, none by the node: the light client ran
-            assert.equal(result.counters.withFallbackRead, 2);
+            // the precompile of the page ran in the worker of the light client's EVM
+            assert.deepEqual(
+                AbiCoder.defaultAbiCoder()
+                    .decode(["uint256", "bool"], result.precompile)
+                    .map(String),
+                ["42", "true"]
+            );
+            // all answered from proven state, none by the node: the light client ran
+            assert.equal(result.counters.withFallbackRead, 3);
             assert.equal(result.counters.failed, 0);
             assert.equal(result.counters.unsupported, 0);
             // one worker for it, the light client root's

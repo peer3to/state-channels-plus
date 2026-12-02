@@ -6,6 +6,7 @@ import { createRoot, type RootStartContext } from "@/rpc/internal/createRoot";
 import type { RemoteRoot } from "@/rpc/internal/RemoteRoot";
 import { LightClientHostRoot } from "@/rpc/internal/roots/LightClientHostRoot";
 import type { LightClientRoot } from "@/rpc/internal/roots/LightClientRoot";
+import type { LightClientInitialization } from "@/rpc/internal/services/lightClient/LightClientService";
 import {
     RECORDED_CHAIN_ID,
     recordedProofRequests,
@@ -50,14 +51,16 @@ export function startOwnerRoot(): Promise<AInternalRpcRoot> {
  * A light client root under a host root, with no provider: the test is the
  * provider, and `requestNode` answers what the root asks of the nodes. The
  * root runs in this thread or, as `placement` says, in a worker, and the host
- * root hangs from `owner` when one is given. Disposing `hostRoot` disposes
+ * root hangs from `owner` when one is given. Its EVM runs the application's
+ * `customPrecompiles`. Disposing `hostRoot` disposes
  * both roots.
  */
 export async function startLightClientRoot(
     requestNode: LightClientNodeAccess["requestNode"] = recordedProofRequests,
     chain: string = PEER3_LIGHT_CLIENT_CHAIN.name,
     placement: "inline" | "worker" = "inline",
-    owner?: AInternalRpcRoot
+    owner?: AInternalRpcRoot,
+    customPrecompiles: LightClientInitialization["customPrecompiles"] = []
 ) {
     const { logger } = recordingLogger("error");
     let started: RemoteRoot<LightClientRoot> | undefined;
@@ -65,7 +68,7 @@ export async function startLightClientRoot(
     const options = {
         args: {
             placement,
-            lightClient: { chain, customPrecompiles: [] }
+            lightClient: { chain, customPrecompiles }
         },
         local: {
             access: {

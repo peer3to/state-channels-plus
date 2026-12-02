@@ -1,3 +1,4 @@
+import type { EvmCustomPrecompileManifest } from "@/evm/EvmCustomPrecompiles";
 import { PEER3_LIGHT_CLIENT_CHAIN } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientChain";
 import LightClientRpcProvider from "@/evm/p2pRuntime/rpcNodes/LightClientRpcProvider";
 import MultiRpcProvider from "@/evm/p2pRuntime/rpcNodes/MultiRpcProvider";
@@ -79,7 +80,8 @@ function anyNodeConnected(nodes: readonly RpcNodeProvider[]): Promise<boolean> {
  * once one node connected; the others keep connecting in the background.
  * Throws once every node's first attempt failed. When the nodes list the
  * light client endpoints, the provider answers chain reads from state the
- * nodes prove, in a root under `owner` when one is given.
+ * nodes prove, in a root under `owner` when one is given; the light client's
+ * EVM runs the application's `customPrecompiles`.
  */
 export async function createRpcNodesProvider(
     config: Pick<
@@ -88,7 +90,8 @@ export async function createRpcNodesProvider(
     > &
         Partial<Pick<Config, "LIGHT_CLIENT_DEDICATED_THREAD">>,
     logger: Logger,
-    owner?: AInternalRpcRoot
+    owner?: AInternalRpcRoot,
+    customPrecompiles?: EvmCustomPrecompileManifest[]
 ): Promise<MultiRpcProvider> {
     const expectedChain: ExpectedChain = {};
     const nodes = resolveProviderUrls(config).map(
@@ -111,7 +114,8 @@ export async function createRpcNodesProvider(
     return new LightClientRpcProvider(nodes, logger, PEER3_LIGHT_CLIENT_CHAIN, {
         comparesReads: config.LIGHT_CLIENT_COMPARE_READS,
         dedicatedThread: config.LIGHT_CLIENT_DEDICATED_THREAD,
-        owner
+        owner,
+        customPrecompiles
     });
 }
 
@@ -123,7 +127,8 @@ export async function createRuntimeChainContext(
     config: Config,
     signerSecret: string,
     logger: Logger,
-    owner?: AInternalRpcRoot
+    owner?: AInternalRpcRoot,
+    customPrecompiles?: EvmCustomPrecompileManifest[]
 ): Promise<RuntimeChainContext> {
     // a bad window size would only surface at the first catch-up
     assertLogQueryMaxBlocks(config.LOG_QUERY_MAX_BLOCKS);
@@ -132,6 +137,11 @@ export async function createRuntimeChainContext(
     const wallet = /^0x[0-9a-fA-F]{64}$/.test(secret)
         ? new Wallet(secret)
         : Wallet.fromPhrase(secret);
-    const provider = await createRpcNodesProvider(config, logger, owner);
+    const provider = await createRpcNodesProvider(
+        config,
+        logger,
+        owner,
+        customPrecompiles
+    );
     return { provider, signer: wallet.connect(provider) };
 }

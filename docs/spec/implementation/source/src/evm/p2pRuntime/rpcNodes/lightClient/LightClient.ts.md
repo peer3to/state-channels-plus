@@ -14,6 +14,7 @@
 - [`REQ-LC-3-W7RRHM` (A failed read falls back to the endpoint and is made known)](../../../../../../../specification/runtime/light-client.md#req-lc-3-w7rrhm)
 - [`REQ-LC-14-A1TXP1` (What the chain access tells the root is taken in the order it was told)](../../../../../../../specification/runtime/light-client.md#req-lc-14-a1txp1)
 - [`REQ-LC-16-SH35JZ` (Plain reads do not wait for a call, and do not move its block)](../../../../../../../specification/runtime/light-client.md#req-lc-16-sh35jz)
+- [`REQ-LC-17-A7Y32V` (The application's precompiles run locally)](../../../../../../../specification/runtime/light-client.md#req-lc-17-a7y32v)
 
 ## UNIT-TEST-LC-13-CMGH9D
 
