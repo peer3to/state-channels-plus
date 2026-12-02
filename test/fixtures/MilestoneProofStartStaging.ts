@@ -4,7 +4,7 @@ import Block from "@/models/Block";
 import StateSnapshot from "@/models/StateSnapshot";
 import { BlockOrigin } from "@/storage/QueueStorage";
 import { DisputeFraudProofType } from "@/types/sol-enums";
-import type { ForkId, Hash } from "@/types/types";
+import type { Address, ForkId, Hash } from "@/types/types";
 import { Codec, hash, Type } from "@/utils";
 import { hash as randomHash, hexString } from "@test/factory";
 import {
@@ -383,6 +383,25 @@ export async function assertKilledOnChain(
         commitments.includes(options.disputeHash),
         "the killed dispute must leave the window"
     ).to.equal(false);
+}
+
+/** The addresses the chain slashed in the transaction that killed `disputer`'s dispute. */
+export async function readKillSlashes(
+    h: MathPeerTestHarness,
+    disputer: Address
+): Promise<Address[]> {
+    const kills = (
+        await h.channelManager.queryFilter(
+            h.channelManager.filters.DisputeKilled(h.channelId)
+        )
+    ).filter((log) => log.args.disputer === disputer);
+    expect(kills.length, `one kill of ${disputer}'s dispute`).to.equal(1);
+    const slashes = await h.channelManager.queryFilter(
+        h.channelManager.filters.ChainSlashed(h.channelId)
+    );
+    return slashes
+        .filter((log) => log.transactionHash === kills[0].transactionHash)
+        .map((log) => log.args.participant as Address);
 }
 
 /**
