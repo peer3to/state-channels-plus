@@ -17,6 +17,7 @@
 - [`REQ-TJOIN-7-NNGTAY` (Terminal channel leave)](../../../../specification/peer-communication/targeted-channel-join.md#req-tjoin-7-nngtay)
 - [`REQ-PROOFSTORE-4-XB8Z9W` (Re-rooting on a chain anchor advance)](../../../../specification/storage/proof-store.md#req-proofstore-4-xb8z9w)
 - [`REQ-PROOFSTORE-7-B5PW2P` (Proof evidence outside block history)](../../../../specification/storage/proof-store.md#req-proofstore-7-b5pw2p)
+- [`REQ-DIS-14-QJ47Y7` (A dispute upload that omits its auditing data MUST post one state snapshot per…)](../../../../specification/disputes/disputes.md#req-dis-14-qj47y7)
 
 ## UNIT-TEST-EVENT-HANDLER-1-RZ2C7W
 

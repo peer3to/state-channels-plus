@@ -79,3 +79,5 @@ peer 1's `onDisputeReducedResultCommitted`, and asserts peer 1 keeps no built di
 - `the final point passes the cut height while its proof is built → no dispute is built`: REQ-DIS-2-PKVZ7E.T1.P40, UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P20
 - `a dispute above the upload cap whose cut height is held by its block alone, below the final point → no dispute is built`: REQ-DIS-2-PKVZ7E.T1.P41, UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P21
 - `the latest dispute above the upload cap while the height this peer last signed fits → the dispute is cut to that height and the chain walks its proof`: REQ-DIS-2-PKVZ7E.T1.P37, UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P18
+- `a milestone snapshot whose encoded size equals the deployed bound → the dispute is built`: REQ-DIS-14-QJ47Y7.T3.P1
+- `a milestone snapshot one byte above the deployed bound → no dispute is built and a dispute attempt sends no transaction`: REQ-DIS-14-QJ47Y7.T3.P2

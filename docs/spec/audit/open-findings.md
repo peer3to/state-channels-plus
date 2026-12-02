@@ -352,6 +352,22 @@ of 4 hops fits one 64 KiB kill (about 1.8 KB to spare). An honest dispute at the
 31 signers. `DisputeBuilder` reads the cap and builds no dispute above it: when the latest dispute
 does not fit, it uploads the highest lower dispute that fits, never one below this peer's own
 latest signed block (that one is killable as not latest), and none when no such height fits.
+
+**Milestone snapshots (2026-12-02):** a dispute that omits its auditing data now posts one milestone
+snapshot per milestone beside it, and a kill can carry such a snapshot next to the dispute and the
+final proof. Each posted snapshot, also inside posted auditing data, is capped at
+`maxMilestoneSnapshotBytes` of ABI-encoded bytes (`ErrorMilestoneSnapshotTooLarge`), a deploy
+parameter read like the upload cap, default 3,072 bytes. At 32 participants, with the dispute at
+the 30,720-byte cap, every posted snapshot at 3,072 bytes and a 4-hop final proof, the final-point
+regression kill is about 65,156 bytes and the conflict kill about 65,188 bytes (derived from the
+measured sizes); the kill-room cases assert that each kill, and the whole-step and block-step
+invalid-state-proof kills, stays below 65,536 bytes on both upload paths. Measured at 4,096 bytes
+they were 66,180, 66,212 and 66,948 bytes (regression, conflict, posted step), so 4,096 does not fit; the largest bound that fits is
+3,392 bytes. A posted dispute whose padded tail block keeps the tail replay out of one transaction
+is still killed by the regression kill. Residuals: final-proof hops whose own snapshots all sit at
+the bound need a bound of about 2,016 bytes; a participant or joiner whose own hop snapshot is above
+the bound builds no dispute; an invalid-state-proof kill whose other posted fields are unbounded can
+still exceed one transaction.
 Residual: colluders who refuse snapshot updates can grow F past 4 hops, and then the kill exceeds
 64 KiB. The auditor then sends no kill: its audit goes on, and it stores the unsendable counter only
 when no other counter applies, while its own dispute still lands
@@ -2948,7 +2964,9 @@ the skipped run. The remaining gas limits are
 
 A padding attacker cannot push the kill past one transaction's calldata: dispute uploads are capped
 at `maxDisputeUploadBytes` (a deploy parameter, default 30,720 bytes of encoded dispute), so a D at
-the cap plus an F of 4 hops signed by 32 participants fits 64 KiB. The finding is resolved for a
+the cap plus an F of 4 hops signed by 32 participants fits 64 KiB; each milestone snapshot an upload
+posts is capped at `maxMilestoneSnapshotBytes` (default 3,072 bytes), so the kill that carries one
+next to that dispute and that final proof still fits. The finding is resolved for a
 padding attacker only while that cap holds; an F above 4 hops is the residual of
 [`FIND-CALLDATA-1-SZ02TK`](open-findings.md#find-calldata-1-sz02tk).
 

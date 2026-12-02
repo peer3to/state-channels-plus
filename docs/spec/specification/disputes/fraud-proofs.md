@@ -300,7 +300,7 @@ document's lists describe the implemented set only.
 
 Fraud-proof soundness assumes the proof contains or references available canonical data, validators agree on
 the same contract runtime-owned predicates, signatures and commitments are authentic, and replay is deterministic.
-Each proof identifies an objective violation and offender. Per-step proof checking avoids re-walking earlier milestones, but hashing and copying the supplied proof still grows with its size. A dispute upload is capped at `maxDisputeUploadBytes` of encoded dispute, a deploy parameter (default 30,720 bytes), so a dispute at the cap leaves room in one 64 KiB kill for a final proof of 4 hops signed by 32 participants.
+Each proof identifies an objective violation and offender. Per-step proof checking avoids re-walking earlier milestones, but hashing and copying the supplied proof still grows with its size. A dispute upload is capped at `maxDisputeUploadBytes` of encoded dispute, a deploy parameter (default 30,720 bytes), so a dispute at the cap leaves room in one 64 KiB kill for a final proof of 4 hops signed by 32 participants. Each milestone snapshot an upload carries is capped at the snapshot bound, a deploy parameter (default 3,072 ABI-encoded bytes), so a kill that carries such a snapshot next to that dispute and that final proof still fits ([`REQ-DIS-14-QJ47Y7`](disputes.md#req-dis-14-qj47y7)).
 Subjective behavior is outside this mechanism. Calldata and non-calldata submission paths must enforce the same
 predicate, and an unsupported or malformed proof must not produce a slash.
 

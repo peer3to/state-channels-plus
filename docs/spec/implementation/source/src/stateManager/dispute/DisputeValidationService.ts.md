@@ -12,6 +12,7 @@
 - [`REQ-SP-9-RNXP56` (Both synchronization and dispute audit try the peer's latest finalized state,…)](../../../../../specification/disputes/state-proofs.md#req-sp-9-rnxp56)
   Contradicts: audit replay can still run over history that sync persistence contaminated with retained, unexecuted proof support and produce an unsupported accusation. The audit itself keeps what it verifies but does not execute as proof evidence; executed history includes its replayed tail ([`FIND-PROOF-PERSISTENCE-1-HYC9DS`](../../../../../audit/open-findings.md#find-proof-persistence-1-hyc9ds)).
 - [`REQ-DIS-12-AXY60R` (Posted auditing data MUST carry an outbound run that, cut at the current…)](../../../../../specification/disputes/disputes.md#req-dis-12-axy60r)
+- [`REQ-DIS-14-QJ47Y7` (A dispute upload that omits its auditing data MUST post one state snapshot per…)](../../../../../specification/disputes/disputes.md#req-dis-14-qj47y7)
 - [`REQ-FP-7-4DD0D7` (A valid dispute fraud proof applied within the kill period kills the committed…)](../../../../../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7)
 - [`REQ-PROOFSTORE-7-B5PW2P` (Proof evidence outside block history)](../../../../../specification/storage/proof-store.md#req-proofstore-7-b5pw2p)
 - [`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](../../../../../specification/peer-communication/synchronization.md#req-sync-5-m7w6jx)
@@ -22,7 +23,7 @@
 Audit order and evidence
 
 - Setup: Corrupt each check alone; serve unavailable required evidence; force local/chain predicate divergence; drive the preflight
-- Oracle: First counterable failure stores exactly one proof; missing or false local verification advances tiers; a missing own milestone snapshot or chain-tier replay base leaves the proof not judged (no counter, true unless the not-latest-state check applies); other required-state failures throw; canonical logic decides; preflight blocks self-slash
+- Oracle: First counterable failure stores exactly one proof; missing or false local verification advances tiers; a missing chain-tier replay base leaves the proof not judged; an omitted-data audit walks with the posted milestone snapshots (no counter, true unless the not-latest-state check applies); other required-state failures throw; canonical logic decides; preflight blocks self-slash
 
 - [ ] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P1` — inbound-tip reality check failure
 - [ ] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P3` — invalid-without-proof throws
@@ -131,7 +132,6 @@ Audit order and evidence
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P107` — After the local mirror cannot establish a consumed-inbound hop, a chain transport failure makes audit throw with no counter
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P108` — An unproven prefix below the local final point is skipped: trusted-start walk accepts without mirror-anchor or chain walk and without counter
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P109` — An unproven prefix above the genesis trusted start produces InvalidStateProof pointing inside that prefix without a block index; canonical step verification accepts it, and the auditor kills the dispute and slashes submitter
-- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P110` — When no tier can supply a forged hop snapshot, the auditor holds no block at that height and auditing data is omitted, the audit does not judge the proof: no throw, no counter, true
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P111` — A forged hop conflicting with a held final block is countered at milestone zero/block zero without a mirror-anchor or chain walk; the auditor kills the dispute with ConflictsWithFinalState, which slashes S, the forged hop's signer, not the disputer
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P112` — After an honest proof is accepted without mirror-anchor or chain walk, replacing its latest snapshot hash with an earlier real snapshot makes audit return InvalidStateProof
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P113` — After posted-data audit succeeds without mirror-anchor or chain walk, omitting data from a dispute requiring it produces LastMilestoneNotFinalAndNoAuditingData
@@ -176,7 +176,6 @@ Audit order and evidence
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P152` — `findSkippedJoin` names the inbound block of the first JOIN by an address outside G's participants, also when G's inbound head is a block this peer does not hold, and the stored regression proof carries it
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P154` — Of two accepted final-history counters that both fit one transaction, the audit stores the later one with the larger slash set
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P155` — When no final-history kill fits one transaction, the audit walks and replays the proof, and the replay's counter is stored instead
-- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P156` — When no final-history kill fits one transaction and the walk cannot finish without omitted data, the unsendable counter is stored and the audit returns false
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P157` — Of two final points of the stored proof below G whose regressions give the same slash set, the audit stores the counter from the one with fewer hops
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P158` — An honest dispute that fails only from the auditor's final point is accepted at the chain's tier; no final proof is built and no final-history check is sent
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P159` — A dispute block that conflicts with audit evidence at a height that is no final point of that evidence offers no conflict check
@@ -188,6 +187,8 @@ Audit order and evidence
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P165` — An older dispute whose latest block the auditor pruned, the window created before that block's wait time: the too-early counter, which the chain accepts and which slashes the disputer
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P166` — The dispute ends at the author's copy of the block the auditor holds, that held block's calldata is posted and its wait not over: no too-early counter; the chain refuses one and slashes its sender
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P167` — A malformed forfeit signature on an early timeout: the audit does not throw and stores the too-early counter, which the chain accepts
+- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P168` — An omitted-data forged hop at a height the auditor holds no block for: the posted milestone snapshot is the walk evidence, and the invalid-state-proof counter at that hop is stored, which the chain accepts
+- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P169` — When the conflict's kill fits no transaction, the walk with the posted milestone snapshots stores the forged hop's invalid-state-proof counter
 
 ## UNIT-TEST-DISPUTE-VALIDATION-SERVICE-2-7H4K2D
 

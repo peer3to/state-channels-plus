@@ -14,6 +14,13 @@ keeps both disputes and slashes B. When the side chain's own tail 1001', signed 
 `reduce` picks 1001', the successor with an empty run holds L once with 50 and total deposits 550, and offering the
 JOIN again reverts with the exact `ErrorDisputeInboundMessageBlocksInvalid` hash-link payload.
 
+Two cases kill an omitted-data dispute with the final point read from the snapshots its upload
+posted. The kill-room cases deploy 32 participants, a dispute at the 30,720-byte upload cap whose
+milestone snapshots are padded to the 3,072-byte snapshot bound, and a 4-hop final proof; each
+builds the regression, conflict, whole-step and block-step counter on both upload paths, asserts
+its calldata is below 65,536 bytes and that the kill lands. The last one pads the posted tail
+block so that the tail replay does not fit, and the regression counter still lands.
+
 ## Tests
 
 - `test_K1_sideChainBypassingALaterJoinerLosesTheReductionToTheJoinersFinalHistory`: REQ-FP-7-4DD0D7.T10.P1, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P218
@@ -66,3 +73,14 @@ JOIN again reverts with the exact `ErrorDisputeInboundMessageBlocksInvalid` hash
 - `test_K16_victimsDisputeWithTheSideChainItSyncedIsKilledAndOnlyTheDoubleSignersAreSlashed`: REQ-FP-7-4DD0D7.T11.P7
 - `test_T3_sideChainAboveTheFinalHeightCarryingATimeoutIsKilledByTheRegression`: REQ-FP-7-4DD0D7.T11.P9
 - `test_T4_sideChainWhoseTailPassesTheFinalHeightCarryingATimeoutIsKilledByTheConflict`: REQ-FP-7-4DD0D7.T11.P16
+- `test_omittedData_sideFinalPointBelowTheFinalPointIsKilledWithThePostedSnapshot`: REQ-DIS-14-QJ47Y7.T1.P45
+- `test_omittedData_signersThatSignedNoTwoBlocksAtOneHeightAreSlashedWithThePostedSnapshot`: REQ-DIS-14-QJ47Y7.T1.P46
+- `test_killRoom_regressionOfADisputeWithoutDataAtBothBounds`: REQ-DIS-14-QJ47Y7.T2.P1
+- `test_killRoom_regressionOfAPostedDisputeAtBothBounds`: REQ-DIS-14-QJ47Y7.T2.P2
+- `test_killRoom_conflictOfADisputeWithoutDataAtBothBounds`: REQ-DIS-14-QJ47Y7.T2.P3
+- `test_killRoom_conflictOfAPostedDisputeAtBothBounds`: REQ-DIS-14-QJ47Y7.T2.P4
+- `test_killRoom_wholeStepOfADisputeWithoutDataAtBothBounds`: REQ-DIS-14-QJ47Y7.T2.P5
+- `test_killRoom_wholeStepOfAPostedDisputeAtBothBounds`: REQ-DIS-14-QJ47Y7.T2.P6
+- `test_killRoom_blockStepOfADisputeWithoutDataAtBothBounds`: REQ-DIS-14-QJ47Y7.T2.P7
+- `test_killRoom_blockStepOfAPostedDisputeAtBothBounds`: REQ-DIS-14-QJ47Y7.T2.P8
+- `test_killRoom_regressionOfAPostedDisputeWhoseTailReplayDoesNotFit`: REQ-DIS-14-QJ47Y7.T2.P9
