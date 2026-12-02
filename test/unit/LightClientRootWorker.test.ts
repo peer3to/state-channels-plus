@@ -1,0 +1,178 @@
+import { getThreadResources } from "@/utils/threadResources";
+import {
+    OTHER_NODE,
+    SERVING_NODE,
+    startLightClientRoot,
+    startOwnerRoot
+} from "@test/fixtures/lightClient/LightClientRootFixture";
+import { peer3CallProof } from "@test/fixtures/lightClient/peer3CallProof";
+import { peer3PartitionPushes } from "@test/fixtures/lightClient/peer3PartitionPushes";
+import { expect } from "chai";
+
+const { contract, messages, blocks, sender } = peer3PartitionPushes;
+const SUBSCRIPTION = "recorded followed topic";
+const LAST_PUSHED = blocks.length - 1;
+
+describe("LightClientService in a worker", function () {
+    let hostRoot: { dispose(): Promise<void> } | undefined;
+    let owner: { dispose(): Promise<void> } | undefined;
+    let workersBefore: number;
+
+    beforeEach(function () {
+        workersBefore = getThreadResources().workers;
+    });
+
+    afterEach(async function () {
+        await hostRoot?.dispose();
+        await owner?.dispose();
+        hostRoot = undefined;
+        owner = undefined;
+        expect(getThreadResources().workers).to.equal(workersBefore);
+    });
+
+    /** Starts a worker root whose node answers nothing, and hands it every recorded push. */
+    async function startPushed() {
+        const started = await startLightClientRoot(
+            async (method) => {
+                throw new Error(
+                    `The light client asked the node for ${method}`
+                );
+            },
+            undefined,
+            "worker"
+        );
+        hostRoot = started.hostRoot;
+        const { lightClient } = started;
+        lightClient.servingChanged(SERVING_NODE, undefined).send();
+        lightClient.subscribed(SUBSCRIPTION, contract, SERVING_NODE).send();
+        for (const message of messages)
+            await lightClient
+                .pushed(SUBSCRIPTION, message, Date.now())
+                .request();
+        return lightClient;
+    }
+
+    it("answers a read from the state its serving node pushed", async function () {
+        const lightClient = await startPushed();
+
+        expect(
+            await lightClient.getStorageAt(contract, "0x14").request()
+        ).to.deep.include({
+            status: "answered",
+            value: blocks[LAST_PUSHED].storage["20"],
+            source: "pushedState"
+        });
+    });
+
+    it("answers a read that needs a node's proof through the host root", async function () {
+        const started = await startLightClientRoot(
+            undefined,
+            undefined,
+            "worker"
+        );
+        hostRoot = started.hostRoot;
+        const { sender: caller, identity, data, ethCallData } = peer3CallProof;
+
+        const answer = await started.lightClient
+            .call({ from: caller, to: identity, data })
+            .request();
+
+        expect(answer).to.deep.include({
+            status: "answered",
+            value: { kind: "return", data: ethCallData },
+            source: "nodeProof"
+        });
+    });
+
+    it("sees the serving node it was told before a read that follows, with nothing awaited between", async function () {
+        const lightClient = await startPushed();
+        const read = () => lightClient.getBalance(sender).request();
+        expect(await read()).to.deep.include({ source: "pushedState" });
+
+        // sent and not awaited: the read behind it must see the other node
+        lightClient.servingChanged(OTHER_NODE, undefined).send();
+        const other = await read();
+        lightClient.servingChanged(SERVING_NODE, undefined).send();
+        const back = await read();
+
+        expect(other.status).to.equal("failed");
+        expect(back).to.deep.include({
+            status: "answered",
+            source: "pushedState"
+        });
+    });
+
+    it("fails a read in flight when the root is disposed", async function () {
+        let asked!: () => void;
+        const requested = new Promise<void>((resolve) => (asked = resolve));
+        const started = await startLightClientRoot(
+            () => {
+                asked();
+                // the node never answers
+                return new Promise(() => {});
+            },
+            undefined,
+            "worker"
+        );
+        hostRoot = started.hostRoot;
+        const outcome = started.lightClient
+            .getBalance(sender)
+            .request()
+            .then(
+                () => undefined,
+                (error: unknown) => error
+            );
+        await requested;
+
+        await hostRoot.dispose();
+
+        expect(await outcome).to.be.instanceOf(Error);
+    });
+
+    it("serves and disposes under its owner when the host root is disposed first", async function () {
+        const root = await startOwnerRoot();
+        owner = root;
+        const started = await startLightClientRoot(
+            undefined,
+            undefined,
+            "worker",
+            root
+        );
+        hostRoot = started.hostRoot;
+        const { sender: caller, identity, data } = peer3CallProof;
+        expect(
+            await started.lightClient
+                .call({ from: caller, to: identity, data })
+                .request()
+        ).to.deep.include({ status: "answered" });
+
+        await started.hostRoot.dispose();
+        await root.dispose();
+
+        expect(started.failures).to.deep.equal([]);
+    });
+
+    it("serves and disposes when the owner's disposal comes first", async function () {
+        const root = await startOwnerRoot();
+        owner = root;
+        const started = await startLightClientRoot(
+            undefined,
+            undefined,
+            "worker",
+            root
+        );
+        hostRoot = started.hostRoot;
+        const { sender: caller, identity, data } = peer3CallProof;
+        expect(
+            await started.lightClient
+                .call({ from: caller, to: identity, data })
+                .request()
+        ).to.deep.include({ status: "answered" });
+
+        await root.dispose();
+        // the provider disposes its host root after the runtime's disposal: safe
+        await started.hostRoot.dispose();
+
+        expect(started.failures).to.deep.equal([]);
+    });
+});

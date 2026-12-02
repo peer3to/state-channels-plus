@@ -6,6 +6,7 @@ import {
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/lightClientWire";
 import LightClientRpcProvider from "@/evm/p2pRuntime/rpcNodes/LightClientRpcProvider";
 import { createRpcNodesProvider } from "@/index";
+import type { AInternalRpcRoot } from "@/rpc/internal/AInternalRpcRoot";
 import type { LogEntry } from "@/utils/logging/Logger";
 import type { RpcNodeProxy } from "@test/fixtures/node/RpcNodeProxy";
 import { recordingLogger } from "@test/fixtures/node/RpcNodesFixture";
@@ -65,6 +66,10 @@ export class LightClientProviderFixture {
             endpoints?: number;
             /** Ask the node every read the light client answers too, and count how they match. */
             comparesReads?: boolean;
+            /** Run the light client root in a worker; the run's `LIGHT_CLIENT_DEDICATED_THREAD` (a worker if unset) when unset. */
+            dedicatedThread?: boolean;
+            /** The root the provider's light client root runs under; none when unset. */
+            owner?: AInternalRpcRoot;
         } = {}
     ): Promise<LightClientProviderFixture> {
         const node = await LightClientNodeFixture.start();
@@ -92,9 +97,14 @@ export class LightClientProviderFixture {
                 {
                     PROVIDER_URL: proxy.url,
                     PROVIDER_URLS: proxies.map(({ url }) => url),
-                    LIGHT_CLIENT_COMPARE_READS: options.comparesReads ?? false
+                    LIGHT_CLIENT_COMPARE_READS: options.comparesReads ?? false,
+                    // as the test config: a worker, unless the runner says otherwise
+                    LIGHT_CLIENT_DEDICATED_THREAD:
+                        options.dedicatedThread ??
+                        process.env.LIGHT_CLIENT_DEDICATED_THREAD !== "false"
                 },
-                logger
+                logger,
+                options.owner
             );
             if (!(provider instanceof LightClientRpcProvider))
                 throw new Error("Expected the light client provider");
