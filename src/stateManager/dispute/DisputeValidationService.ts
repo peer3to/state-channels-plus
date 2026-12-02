@@ -8,6 +8,10 @@ import ADiamondStateMachine from "@/ADiamondStateMachine";
 import AgreementManager from "@/agreementManager";
 import { getEmptyTimeoutStruct } from "@/disputeManager/DisputeBuilder";
 import { Block, StateSnapshot } from "@/models";
+import {
+    type FinalHistoryCandidates,
+    selectFinalHistoryCandidates
+} from "@/stateManager/dispute/selectFinalHistoryCandidates";
 import { getJoiners } from "@/stateProof/hopSigners";
 import type StateProofModule from "@/stateProof/StateProofModule";
 import {
@@ -333,16 +337,26 @@ export default class DisputeValidationService {
         // the snapshot the first block of the last milestone commits
         const latestFinalizedSnapshot = evidence.milestoneSnapshots.at(-1);
         if (!latestFinalizedSnapshot) return [];
+        const { forkId, stateProof } = dispute.input;
+        const anchor = await this.agreementManager.getChainAnchor(forkId);
+        const candidates = selectFinalHistoryCandidates(
+            forkId,
+            stateProof,
+            history,
+            anchor?.blockHeight
+        );
         return [
             ...(await this.findConflictsWithFinalStateCounters(
                 dispute,
                 latestFinalizedSnapshot,
-                history
+                history,
+                candidates
             )),
             ...(await this.findFinalPointRegressionCounters(
                 dispute,
                 latestFinalizedSnapshot,
-                history
+                history,
+                candidates
             ))
         ];
     }
@@ -376,43 +390,17 @@ export default class DisputeValidationService {
      * check is no conflict.
      * The chain also compares the final point's inbound height with that of
      * the dispute's latest finalized point, whose snapshot
-     * `latestFinalizedSnapshot` comes from the audit's `evidence`.
+     * `latestFinalizedSnapshot` comes from the audit's `evidence`. The
+     * conflicts come from `candidates` (`selectFinalHistoryCandidates`).
      */
     private async findConflictsWithFinalStateCounters(
         dispute: DisputeStruct,
         latestFinalizedSnapshot: StateSnapshotStruct,
-        history: FinalHistory
+        history: FinalHistory,
+        candidates: FinalHistoryCandidates
     ) {
-        const { forkId, stateProof } = dispute.input;
-        const anchor = await this.agreementManager.getChainAnchor(forkId);
-        const finalPoints = history.conflictPoints;
-        const conflicts = stateProof.milestones.flatMap((milestone, i) =>
-            milestone.blockConfirmations.flatMap((confirmation, j) => {
-                const block = Block.tryFromBlockConfirmation(confirmation);
-                // the run holding the chain anchor commits the anchor itself
-                if (
-                    !block ||
-                    block.forkId !== forkId ||
-                    (anchor && block.height <= anchor.blockHeight)
-                )
-                    return [];
-                return finalPoints.some(
-                    (point) =>
-                        point.blockHeight === block.height &&
-                        point.hash !== block.stateSnapshotHash
-                )
-                    ? [
-                          {
-                              milestoneIndex: i,
-                              blockIndex: j,
-                              height: block.height
-                          }
-                      ]
-                    : [];
-            })
-        );
         const counters = [];
-        for (const { height, ...conflict } of conflicts) {
+        for (const { height, ...conflict } of candidates.conflicts) {
             const finalProof = await history.proveAt(height);
             // the stored proof changed since its points were read, or its walk
             // fails: skipping is safe for the verdict, the walk and the replay
@@ -476,28 +464,19 @@ export default class DisputeValidationService {
      * (`findSkippedJoin`); without one in this peer's own inbound blocks the
      * chain is not asked. Otherwise the chain checks the named block against
      * both inbound heights itself; the proof is a counter only when it agrees.
+     * G and the final points come from `candidates`
+     * (`selectFinalHistoryCandidates`).
      */
     private async findFinalPointRegressionCounters(
         dispute: DisputeStruct,
         latestFinalizedSnapshot: StateSnapshotStruct,
-        history: FinalHistory
+        history: FinalHistory,
+        candidates: FinalHistoryCandidates
     ) {
-        const { stateProof } = dispute.input;
-        const first = stateProof.milestones.at(-1)?.blockConfirmations[0];
-        const latestFinalized = first && Block.tryFromBlockConfirmation(first);
+        const { latestFinalized, regressionPoints } = candidates;
         if (!latestFinalized) return [];
-        const provable = history.regressionPoints;
-        const latest = provable.at(-1);
-        // G above the latest final point: that point is F, with no fallback;
-        // otherwise every final point below G is a candidate
-        const finalPoints =
-            latest && latestFinalized.height > latest.blockHeight
-                ? [latest]
-                : provable.filter(
-                      (point) => point.blockHeight < latestFinalized.height
-                  );
         const counters = [];
-        for (const finalized of finalPoints) {
+        for (const finalized of regressionPoints) {
             const skippedJoin = this.findSkippedJoin(
                 latestFinalizedSnapshot.snapshotData,
                 finalized.latestInboundMessageBlockHash
