@@ -1,7 +1,7 @@
 import type StateManager from "../StateManager";
 import type AValidationStrategy from "../validationStrategy/AValidationStrategy";
 import DisputeValidationStrategy from "../validationStrategy/DisputeValidationStrategy";
-import { hasStraySignatures } from "@/agreementManager/AgreementManager";
+import { hasStraySignatures } from "@/agreementManager/SignerAdmissionService";
 import { Block } from "@/models";
 import {
     BlockOrigin,
@@ -100,7 +100,7 @@ export default class BlockIngestService {
             entry.predecessor?.snapshot ??
             sm.stateProofModule.previous(entry.block.coordinates).snapshot;
         if (previousBeforeLock)
-            await sm.agreementManager.loadAdmissionRuns(
+            await sm.signerAdmissionService.loadAdmissionRuns(
                 entry.block,
                 previousBeforeLock
             );
@@ -300,13 +300,14 @@ export default class BlockIngestService {
             }
 
             // Signer admission: the signers the chain counts for finality
-            const admission = await sm.agreementManager.getSignerAdmission(
-                block,
-                block.allSignatures,
-                previousStateSnapshot,
-                stateSnapshot,
-                { heldRunsOnly: true }
-            );
+            const admission =
+                await sm.signerAdmissionService.getSignerAdmission(
+                    block,
+                    block.allSignatures,
+                    previousStateSnapshot,
+                    stateSnapshot,
+                    { heldRunsOnly: true }
+                );
 
             if (hasStraySignatures(admission)) {
                 restoreReason = "signers not in participant union";

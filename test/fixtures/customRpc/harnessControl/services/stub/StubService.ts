@@ -2554,18 +2554,18 @@ export class StubService extends ANetworkRpcService<
 
     /**
      * Fault: this peer cannot prove the final point at `blockHeight`
-     * (`tryBuildFinalProofAt` answers undefined there), as when the stored
-     * proof's prefix to that point does not verify. Each call adds one
-     * height; other heights build as usual.
+     * (`StateProofModule.tryProveFinalPoint` answers undefined there), as
+     * when the stored proof's prefix to that point does not verify. Each
+     * call adds one height; other heights build as usual.
      */
     public stubUnprovableFinalPointAt(blockHeight: BlockHeight): void {
-        const agreementManager = this.sm.agreementManager;
+        const stateProofModule = this.sm.stateProofModule;
         this.unprovableFinalHeights.add(blockHeight);
         if (this.stubOriginals.has("unprovableFinalPoint")) return;
         const build =
-            agreementManager.tryBuildFinalProofAt.bind(agreementManager);
+            stateProofModule["tryProveFinalPoint"].bind(stateProofModule);
         this.stubOriginals.set("unprovableFinalPoint", build);
-        agreementManager.tryBuildFinalProofAt = async (forkId, finalHeight) =>
+        stateProofModule["tryProveFinalPoint"] = async (forkId, finalHeight) =>
             this.unprovableFinalHeights.has(finalHeight)
                 ? undefined
                 : build(forkId, finalHeight);
@@ -2574,8 +2574,8 @@ export class StubService extends ANetworkRpcService<
     public restoreUnprovableFinalPoint(): boolean {
         const original = this.stubOriginals.get("unprovableFinalPoint");
         if (original === undefined) return false;
-        this.sm.agreementManager.tryBuildFinalProofAt =
-            original as typeof this.sm.agreementManager.tryBuildFinalProofAt;
+        this.sm.stateProofModule["tryProveFinalPoint"] =
+            original as (typeof this.sm.stateProofModule)["tryProveFinalPoint"];
         this.stubOriginals.delete("unprovableFinalPoint");
         this.unprovableFinalHeights.clear();
         return true;
@@ -5221,17 +5221,18 @@ export class StubService extends ANetworkRpcService<
         afterWalkStart = false
     ): void {
         const agreementManager = this.sm.agreementManager;
+        const stateProofModule = this.sm.stateProofModule;
         if (!this.stubOriginals.has("proofWalkHold"))
             this.stubOriginals.set(
                 "proofWalkHold",
-                agreementManager.walkStateProofTiers.bind(agreementManager)
+                stateProofModule.walkStateProofTiers.bind(stateProofModule)
             );
         const original = this.stubOriginals.get(
             "proofWalkHold"
-        ) as typeof agreementManager.walkStateProofTiers;
+        ) as typeof stateProofModule.walkStateProofTiers;
         const held = this.heldProofWalks;
         let parkedCount = 0;
-        agreementManager.walkStateProofTiers = async function* (
+        stateProofModule.walkStateProofTiers = async function* (
             forkId,
             stateProof,
             evidence,
@@ -5384,8 +5385,8 @@ export class StubService extends ANetworkRpcService<
         this.heldProofWalks.splice(0).forEach((walk) => walk.release());
         const original = this.stubOriginals.get("proofWalkHold");
         if (original === undefined) return false;
-        this.sm.agreementManager.walkStateProofTiers =
-            original as typeof this.sm.agreementManager.walkStateProofTiers;
+        this.sm.stateProofModule.walkStateProofTiers =
+            original as typeof this.sm.stateProofModule.walkStateProofTiers;
         this.stubOriginals.delete("proofWalkHold");
         return true;
     }

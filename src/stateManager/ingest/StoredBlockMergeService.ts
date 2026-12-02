@@ -1,6 +1,6 @@
 import type StateManager from "../StateManager";
 import type AValidationStrategy from "../validationStrategy/AValidationStrategy";
-import { hasStraySignatures } from "@/agreementManager/AgreementManager";
+import { hasStraySignatures } from "@/agreementManager/SignerAdmissionService";
 import type { QueuedBlockEntry } from "@/storage/QueueStorage";
 import { BlockValidationResult } from "@/types";
 import { difference, Logger } from "@/utils";
@@ -71,7 +71,7 @@ export default class StoredBlockMergeService {
             return strategy.noNewSignaturesOnExistingBlock(block);
         }
 
-        const admission = await sm.agreementManager.getSignerAdmission(
+        const admission = await sm.signerAdmissionService.getSignerAdmission(
             block,
             newSignatures,
             previous,

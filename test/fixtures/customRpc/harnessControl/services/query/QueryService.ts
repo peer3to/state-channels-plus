@@ -217,7 +217,7 @@ export class QueryService extends ANetworkRpcService<
         );
         const proof = built.stateProof;
 
-        const chainWalk = await agreementManager.walkFromChainAnchor(
+        const chainWalk = await sm.stateProofModule.walkFromChainAnchor(
             forkId,
             proof,
             built.evidence

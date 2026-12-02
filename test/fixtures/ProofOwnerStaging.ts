@@ -109,7 +109,7 @@ export async function tryBuildProofView(
                     view: null
                 };
             }
-            const chain = await am.walkFromChainAnchor(
+            const chain = await sm.stateProofModule.walkFromChainAnchor(
                 forkId,
                 built.stateProof,
                 built.evidence
@@ -168,7 +168,7 @@ export async function tryBuildProofView(
                     milestoneParticipants: built.stateProof.milestones.map(
                         (milestone) =>
                             (
-                                sm.stateProofModule.getSnapshotFromMilestone(
+                                sm.stateProofModule["getSnapshotFromMilestone"](
                                     milestone
                                 )?.snapshotData.participants ?? []
                             ).map(String)
@@ -237,7 +237,7 @@ export async function walkAllTiersView(
                 stateHash: String(snapshot.snapshotData.stateMachineStateHash)
             });
             const walks = [];
-            for await (const walk of am.walkStateProofTiers(
+            for await (const walk of sm.stateProofModule.walkStateProofTiers(
                 fork,
                 args.stateProof,
                 am.getStoredEvidence(fork, args.stateProof)
@@ -278,7 +278,7 @@ export async function verifyProofView(
                 stateHash: String(snapshot.snapshotData.stateMachineStateHash)
             });
             try {
-                const walk = await am.verifyStateProof(
+                const walk = await sm.stateProofModule.verifyStateProof(
                     fork,
                     args.stateProof,
                     am.getStoredEvidence(fork, args.stateProof)
@@ -1640,7 +1640,7 @@ export async function walkEmptyProofWithGenesis(
                 throw new Error(`No genesis stored for ${args.genesisForkId}`);
             const data = genesis.toStruct().snapshotData;
             const walks = [];
-            for await (const walk of sm.agreementManager.walkStateProofTiers(
+            for await (const walk of sm.stateProofModule.walkStateProofTiers(
                 args.forkId,
                 { milestones: [] },
                 {
@@ -1745,13 +1745,13 @@ export async function walkAcrossAnchorAdvance(
             try {
                 let walk;
                 if (args.tier === "chain")
-                    walk = await am.walkFromChainAnchor(
+                    walk = await sm.stateProofModule.walkFromChainAnchor(
                         forkId,
                         proof,
                         evidence
                     );
                 else
-                    for await (const candidate of am.walkStateProofTiers(
+                    for await (const candidate of sm.stateProofModule.walkStateProofTiers(
                         forkId,
                         proof,
                         evidence
@@ -1796,7 +1796,10 @@ export async function exactFinalProofView(
         async (sm, args) => {
             const am = sm.agreementManager;
             const before = sm.stateProofModule.nextHeight(sm.forkId);
-            const proof = await am.tryBuildFinalProofAt(sm.forkId, args.height);
+            const proof = await sm.stateProofModule["tryProveFinalPoint"](
+                sm.forkId,
+                args.height
+            );
             const after = sm.stateProofModule.nextHeight(sm.forkId);
             if (!proof) return { before, after, proof: null };
             const walk =

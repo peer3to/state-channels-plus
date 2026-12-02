@@ -1726,9 +1726,9 @@ export async function stageLowerHopConflictServedByRelay(
     const finalPointHeights = await h.execOnHost(
         requester,
         async (sm, args) =>
-            (await sm.stateProofModule.getProvableFinalPoints(args.forkId)).map(
-                (point) => point.blockHeight
-            ),
+            (
+                await sm.stateProofModule["getProvableFinalPoints"](args.forkId)
+            ).map((point) => point.blockHeight),
         { forkId }
     );
     const lowerHopHeight = finalPointHeights.find(
@@ -1805,17 +1805,14 @@ export async function readReceivedFinalHistory(
                     Type.StoredProof
                 );
             const before = readStores();
-            const walk = await am.verifyStateProof(
+            const walk = await sm.stateProofModule.verifyStateProof(
                 args.forkId,
                 served.stateProof,
                 evidence
             );
-            const history = await sm.stateProofModule.getReceivedFinalHistory(
-                args.forkId,
-                served.stateProof,
-                evidence,
-                walk
-            );
+            const history = await sm.stateProofModule[
+                "getReceivedFinalHistory"
+            ](args.forkId, served.stateProof, evidence, walk);
             const points = [];
             for (const point of history.conflictPoints) {
                 const proof = await history.proveAt(point.blockHeight);

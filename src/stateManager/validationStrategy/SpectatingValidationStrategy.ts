@@ -4,7 +4,7 @@ import AValidationStrategy, {
 } from "./AValidationStrategy";
 import type BlockValidationStrategy from "./BlockValidationStrategy";
 import type BlockQueueManager from "../ingest/BlockQueueManager";
-import type { SignerAdmission } from "@/agreementManager/AgreementManager";
+import type { SignerAdmission } from "@/agreementManager/SignerAdmissionService";
 import { Block } from "@/models";
 import type P2PManager from "@/P2PManager";
 import Storage from "@/storage";

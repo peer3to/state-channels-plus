@@ -57,7 +57,10 @@ describe("Unit: AgreementManager proof construction", function () {
             async (sm) => {
                 const am = sm.agreementManager;
                 const before = sm.stateProofModule.nextHeight(sm.forkId);
-                const proof = await am.tryBuildFinalProofAt(sm.forkId, 2);
+                const proof = await sm.stateProofModule["tryProveFinalPoint"](
+                    sm.forkId,
+                    2
+                );
                 if (!proof)
                     throw new Error("The virtual final point was not proved");
                 const walk =
@@ -71,8 +74,10 @@ describe("Unit: AgreementManager proof construction", function () {
                         sm.stateProofModule.executedBlock(sm.forkId, 2)!
                     ),
                     unfinalized:
-                        (await am.tryBuildFinalProofAt(sm.forkId, 3)) ===
-                        undefined,
+                        (await sm.stateProofModule["tryProveFinalPoint"](
+                            sm.forkId,
+                            3
+                        )) === undefined,
                     unchanged:
                         sm.stateProofModule.nextHeight(sm.forkId) === before
                 };
@@ -234,10 +239,9 @@ describe("Unit: AgreementManager proof construction", function () {
                 h.getPeer(auditorIndex),
                 async (sm, args) => {
                     const am = sm.agreementManager;
-                    const above = await am.tryBuildFinalProofAt(
-                        args.forkId,
-                        args.headHeight
-                    );
+                    const above = await sm.stateProofModule[
+                        "tryProveFinalPoint"
+                    ](args.forkId, args.headHeight);
                     const view = await sm.stateProofModule.buildFinalProof(
                         args.forkId
                     );

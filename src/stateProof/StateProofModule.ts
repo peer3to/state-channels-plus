@@ -106,6 +106,11 @@ type StoredProofView = {
     firstOpenHeight: BlockHeight;
 };
 
+/** A fork the chain anchor left that this node still executes or audits. */
+type LeftForkId = ForkId;
+/** How many dispute audits of one fork run now. */
+type AuditCount = number;
+
 /** An advance that waits for the state at its new final point (`advanceStoredProof`). */
 type WaitingAdvance = { held: HeldHistory; finalized: StateSnapshot };
 
@@ -152,6 +157,13 @@ class StateProofModule {
     private readonly onChainTimestamps = new Map<TailBlockHash, Timestamp>();
     // forks already reported by `warnUnprovenRun`: one warning per fork
     private unprovenRunForkIds = new Set<ForkId>();
+    // the fork of the latest chain anchor this peer applied
+    private anchorForkId?: ForkId;
+    // forks the chain anchor left that this node still executed or audited:
+    // retried at every anchor event and when the last audit ends
+    private readonly leftForks = new Set<LeftForkId>();
+    // how many running dispute audits hold each fork
+    private readonly auditCountsByFork = new Map<ForkId, AuditCount>();
 
     constructor(
         private storage: Storage,
@@ -219,6 +231,134 @@ class StateProofModule {
                     input.verdict,
                     input.persistChainData
                 );
+        }
+    }
+
+    /**
+     * This peer's own final history on `forkId`: its stored proof's points
+     * (`getProvableFinalPoints`), each proved by `tryProveFinalPoint`.
+     */
+    public async getOwnFinalHistory(forkId: ForkId): Promise<FinalHistory> {
+        const own = await this.getProvableFinalPoints(forkId);
+        return {
+            conflictPoints: own,
+            regressionPoints: own,
+            proveAt: (finalHeight) =>
+                this.tryProveFinalPoint(forkId, finalHeight)
+        };
+    }
+
+    /**
+     * Walks `stateProof` from each trusted start in order: the latest locally
+     * finalized state, the local diamond's anchor, the chain's anchor. A tier
+     * without a start is skipped. With `fromTier` the local diamond, the
+     * local finalized state is only reported, not walked. The caller stops at
+     * the first tier it accepts. Any read error throws: it is no verdict.
+     */
+    public async *walkStateProofTiers(
+        forkId: ForkId,
+        stateProof: StateProofStruct,
+        evidence: StateProofEvidence,
+        fromTier:
+            | ProofTier.LocalFinalized
+            | ProofTier.LocalDiamond = ProofTier.LocalFinalized
+    ): AsyncGenerator<ProofTierWalk> {
+        const input = toWalkInput(this.channelId, forkId, stateProof, evidence);
+        // the final point and its state are read in one step and carried on
+        // every walk: an advance during the walks prunes neither
+        const heldHistory = await this.getHeldHistory(forkId);
+        const localFinalized = heldHistory?.localFinalized;
+        if (localFinalized && fromTier === ProofTier.LocalFinalized)
+            yield {
+                ...(await this.walkAt(
+                    ProofTier.LocalFinalized,
+                    input,
+                    localFinalized
+                )),
+                localFinalized,
+                heldHistory
+            };
+        yield {
+            ...(await this.walkAt(ProofTier.LocalDiamond, input)),
+            localFinalized,
+            heldHistory
+        };
+        yield {
+            ...(await this.walkAt(ProofTier.Chain, input)),
+            localFinalized,
+            heldHistory
+        };
+    }
+
+    /** The chain tier's walk alone. */
+    public async walkFromChainAnchor(
+        forkId: ForkId,
+        stateProof: StateProofStruct,
+        evidence: StateProofEvidence
+    ): Promise<ProofTierWalk> {
+        return this.walkAt(
+            ProofTier.Chain,
+            toWalkInput(this.channelId, forkId, stateProof, evidence)
+        );
+    }
+
+    /**
+     * The first tier from `fromTier` (`walkStateProofTiers`) whose walk
+     * accepts the proof; the chain's walk when none does.
+     */
+    public async verifyStateProof(
+        forkId: ForkId,
+        stateProof: StateProofStruct,
+        evidence: StateProofEvidence,
+        fromTier:
+            | ProofTier.LocalFinalized
+            | ProofTier.LocalDiamond = ProofTier.LocalFinalized
+    ): Promise<ProofTierWalk> {
+        let walk: ProofTierWalk | undefined;
+        for await (walk of this.walkStateProofTiers(
+            forkId,
+            stateProof,
+            evidence,
+            fromTier
+        ))
+            if (walk.valid) return walk;
+        return walk!;
+    }
+
+    /**
+     * The chain anchor is now `anchor`: when it left the fork of the anchor
+     * before it, that fork's audit results and everything else held of it
+     * are dropped once this node no longer executes or audits it. A fork not
+     * released yet is retried at every later anchor event.
+     */
+    public releaseLeftForks(anchor: StateSnapshot): void {
+        const left = this.anchorForkId;
+        this.anchorForkId = anchor.forkID;
+        if (left !== undefined && left !== anchor.forkID)
+            this.leftForks.add(left);
+        for (const forkId of [...this.leftForks])
+            this.tryReleaseLeftFork(forkId);
+    }
+
+    /**
+     * Runs a dispute `audit` of `forkId` and keeps everything held of that
+     * fork until it ends: the fork can be left meanwhile.
+     */
+    public async holdForkDuring<T>(
+        forkId: ForkId,
+        audit: () => Promise<T>
+    ): Promise<T> {
+        const auditCounts = this.auditCountsByFork;
+        auditCounts.set(forkId, (auditCounts.get(forkId) ?? 0) + 1);
+        try {
+            return await audit();
+        } finally {
+            const remaining = auditCounts.get(forkId)! - 1;
+            if (remaining > 0) auditCounts.set(forkId, remaining);
+            else {
+                auditCounts.delete(forkId);
+                if (this.leftForks.has(forkId)) this.tryReleaseLeftFork(forkId);
+            }
         }
     }
 
@@ -357,23 +497,18 @@ class StateProofModule {
     }
 
     /**
-     * The latest point of the stored proof of `forkId` below the block at
-     * `height`: its final point for a block above it, the start of the last
-     * hop for the final block. Undefined without a hop.
+     * The latest point of `forkId` below the block at `height`: the stored
+     * proof's point below it (`getHeldHopStartBelow`), else the start a
+     * construction walks from (`getConstructionStart`).
      */
-    public getHeldHopStartBelow(
+    public async getFinalPointBelow(
         forkId: ForkId,
         height: BlockHeight
-    ): StateSnapshot | undefined {
-        const stored = this.storage.storedProofs.get(forkId);
-        if (!stored || stored.hops.length === 0) return undefined;
-        return [
-            stored.anchorSnapshot,
-            ...stored.hops.map((hop) => hop.snapshot)
-        ]
-            .map((struct) => StateSnapshot.from(struct))
-            .filter((point) => point.isGenesis || point.blockHeight < height)
-            .at(-1);
+    ): Promise<StateSnapshot> {
+        return (
+            this.getHeldHopStartBelow(forkId, height) ??
+            (await this.getConstructionStart(forkId)).snapshot
+        );
     }
 
     /**
@@ -595,14 +730,6 @@ class StateProofModule {
         return held && this.stateAt(held, snapshot);
     }
 
-    /** `stateAt` while the caller holds the mutex. */
-    public unsafeStateAt(
-        held: HeldHistory,
-        snapshot: StateSnapshot
-    ): Promise<Bytes | undefined> {
-        return this.getStateAt(held, snapshot, this.unsafeReplay);
-    }
-
     /**
      * The point after each block of `held`'s open tail, replayed from its
      * final point while the state mutex is held. Undefined when the tail
@@ -682,36 +809,6 @@ class StateProofModule {
     }
 
     /**
-     * Holds again the snapshot after every tail block of `forkId`, and the
-     * state at its head, replayed from its final point. They are a cache of
-     * what the stored proof determines, lost on a restart; the state after
-     * another tail block is not held (`stateAt` replays it). The caller
-     * holds the mutex. False when nothing was replayed: no stored proof, or a
-     * tail that does not execute to its own head.
-     */
-    public async unsafeRebuildTailPoints(forkId: ForkId): Promise<boolean> {
-        const view = this.getView(forkId);
-        if (!view) return false;
-        const points = await this.unsafeReplay(
-            {
-                snapshot: view.finalized,
-                encodedState: view.stored.encodedFinalizedState
-            },
-            this.getOpenTail(view)
-        );
-        if (!points) return false;
-        for (const { snapshot } of points)
-            this.storage.stateSnapshots.storeStateSnapshot(snapshot);
-        const head = points.at(-1);
-        if (head)
-            this.storage.stateMachineStates.storeStateMachineState(
-                head.encodedState,
-                { hash: head.snapshot.stateMachineStateHash }
-            );
-        return true;
-    }
-
-    /**
      * The verdict of a received proof against this node's record; nothing
      * is written. The proof is walked from the trusted starts
      * (`verifyStateProof`); one that fails from every start is `invalid`.
@@ -729,7 +826,7 @@ class StateProofModule {
         const forkId = received.genesis.forkID;
         // 2.9) verify stateProof from the latest trusted start: the local
         // finalized state, the local diamond's anchor, then the chain's
-        const tierWalk = await this.ports.verifyStateProof(
+        const tierWalk = await this.verifyStateProof(
             forkId,
             stateProof,
             evidence
@@ -751,7 +848,7 @@ class StateProofModule {
             tierWalk,
             provenHeight
         )
-            ? await this.ports.verifyStateProof(
+            ? await this.verifyStateProof(
                   forkId,
                   stateProof,
                   evidence,
@@ -831,43 +928,72 @@ class StateProofModule {
     }
 
     /**
-     * The final points this peer can prove on `forkId` for a dispute
-     * counter: the stored proof's hop points above the local diamond's
-     * anchor, fewest hops first. The last one is its latest final point.
-     * Each is proved by `tryBuildFinalProofAt`.
+     * The latest locally finalized state: the stored proof's final point.
+     * None when the stored proof holds no hop (its final point is its
+     * anchor) or none is stored for `forkId`.
      */
-    public async getProvableFinalPoints(
+    public async getLocalFinalizedSnapshot(
         forkId: ForkId
-    ): Promise<StateSnapshot[]> {
-        const start = await this.getConstructionStart(forkId);
-        return (await this.getFinalPoints(forkId)).filter((point) =>
-            isAboveStart(start, point.blockHeight)
+    ): Promise<StateSnapshot | undefined> {
+        await this.storedProofWrites;
+        return this.getHeldLocalFinalizedSnapshot(forkId);
+    }
+
+    public getLastBlockFromMilestone(
+        milestone: MilestoneProofStruct
+    ): Block | undefined {
+        const last = milestone.blockConfirmations.at(-1);
+        return last && Block.fromBlockConfirmation(last);
+    }
+
+    // PRIVATE
+
+    /**
+     * The latest point of the stored proof of `forkId` below the block at
+     * `height`: its final point for a block above it, the start of the last
+     * hop for the final block. Undefined without a hop.
+     */
+    private getHeldHopStartBelow(
+        forkId: ForkId,
+        height: BlockHeight
+    ): StateSnapshot | undefined {
+        const stored = this.storage.storedProofs.get(forkId);
+        if (!stored || stored.hops.length === 0) return undefined;
+        return [
+            stored.anchorSnapshot,
+            ...stored.hops.map((hop) => hop.snapshot)
+        ]
+            .map((struct) => StateSnapshot.from(struct))
+            .filter((point) => point.isGenesis || point.blockHeight < height)
+            .at(-1);
+    }
+
+    /** The local diamond's anchor of `forkId`, else the fork genesis; one read per operation. */
+    private async getConstructionStart(forkId: ForkId): Promise<ProofStart> {
+        const anchor = await readAnchor(
+            this.localDiamondContract,
+            this.channelId,
+            forkId
         );
+        return {
+            canUseOnChainSnapshot: !!anchor,
+            snapshot: anchor ?? getGenesisSnapshot(this.storage, forkId)
+        };
+    }
+
+    /** `stateAt` while the caller holds the mutex. */
+    private unsafeStateAt(
+        held: HeldHistory,
+        snapshot: StateSnapshot
+    ): Promise<Bytes | undefined> {
+        return this.getStateAt(held, snapshot, this.unsafeReplay);
     }
 
     /** The final points of the stored proof of `forkId`, in hop order. */
-    public async getFinalPoints(forkId: ForkId): Promise<StateSnapshot[]> {
+    private async getFinalPoints(forkId: ForkId): Promise<StateSnapshot[]> {
         const stored = await this.readStoredProof(forkId);
         return (stored?.hops ?? []).map(({ snapshot }) =>
             StateSnapshot.from(snapshot)
-        );
-    }
-
-    /** Proves exactly the stored proof's point at `finalHeight`; undefined when it has none there. */
-    public async tryProveFinalPoint(
-        forkId: ForkId,
-        finalHeight: BlockHeight
-    ): Promise<ProofWalkInputStruct | undefined> {
-        const start = await this.getConstructionStart(forkId);
-        if (!isAboveStart(start, finalHeight)) return undefined;
-        const stored = await this.readStoredProof(forkId);
-        if (!stored || this.findHopAt(stored.hops, finalHeight) === -1)
-            return undefined;
-        return this.tryProveHopPrefix(
-            forkId,
-            toProvenHistory(stored).hops,
-            finalHeight,
-            start
         );
     }
 
@@ -877,7 +1003,7 @@ class StateProofModule {
      * the received hops up to it from that anchor (`tryProveHopPrefix`).
      * Nothing is stored.
      */
-    public async getReceivedFinalHistory(
+    private async getReceivedFinalHistory(
         forkId: ForkId,
         stateProof: StateProofStruct,
         evidence: StateProofEvidence,
@@ -902,22 +1028,10 @@ class StateProofModule {
     }
 
     /**
-     * The latest locally finalized state: the stored proof's final point.
-     * None when the stored proof holds no hop (its final point is its
-     * anchor) or none is stored for `forkId`.
-     */
-    public async getLocalFinalizedSnapshot(
-        forkId: ForkId
-    ): Promise<StateSnapshot | undefined> {
-        await this.storedProofWrites;
-        return this.getHeldLocalFinalizedSnapshot(forkId);
-    }
-
-    /**
      * The latest locally finalized state as stored now, without waiting for
      * the queued stored-proof writes (`getLocalFinalizedSnapshot` waits).
      */
-    public getHeldLocalFinalizedSnapshot(
+    private getHeldLocalFinalizedSnapshot(
         forkId: ForkId
     ): StateSnapshot | undefined {
         const stored = this.storage.storedProofs.get(forkId);
@@ -926,21 +1040,8 @@ class StateProofModule {
             : undefined;
     }
 
-    /** The local diamond's anchor of `forkId`, else the fork genesis; one read per operation. */
-    public async getConstructionStart(forkId: ForkId): Promise<ProofStart> {
-        const anchor = await readAnchor(
-            this.localDiamondContract,
-            this.channelId,
-            forkId
-        );
-        return {
-            canUseOnChainSnapshot: !!anchor,
-            snapshot: anchor ?? getGenesisSnapshot(this.storage, forkId)
-        };
-    }
-
     /** The resulting snapshot of the milestone's first block. */
-    public getSnapshotFromMilestone(
+    private getSnapshotFromMilestone(
         milestone: MilestoneProofStruct
     ): StateSnapshot | undefined {
         if (milestone.blockConfirmations.length === 0) {
@@ -952,14 +1053,76 @@ class StateProofModule {
         );
     }
 
-    public getLastBlockFromMilestone(
-        milestone: MilestoneProofStruct
-    ): Block | undefined {
-        const last = milestone.blockConfirmations.at(-1);
-        return last && Block.fromBlockConfirmation(last);
+    /**
+     * The final points this peer can prove on `forkId` for a dispute
+     * counter: the stored proof's hop points above the local diamond's
+     * anchor, fewest hops first. The last one is its latest final point.
+     * Each is proved by `tryBuildFinalProofAt`.
+     */
+    private async getProvableFinalPoints(
+        forkId: ForkId
+    ): Promise<StateSnapshot[]> {
+        const start = await this.getConstructionStart(forkId);
+        return (await this.getFinalPoints(forkId)).filter((point) =>
+            isAboveStart(start, point.blockHeight)
+        );
     }
 
-    // PRIVATE
+    /** Proves exactly the stored proof's point at `finalHeight`; undefined when it has none there. */
+    private async tryProveFinalPoint(
+        forkId: ForkId,
+        finalHeight: BlockHeight
+    ): Promise<ProofWalkInputStruct | undefined> {
+        const start = await this.getConstructionStart(forkId);
+        if (!isAboveStart(start, finalHeight)) return undefined;
+        const stored = await this.readStoredProof(forkId);
+        if (!stored || this.findHopAt(stored.hops, finalHeight) === -1)
+            return undefined;
+        return this.tryProveHopPrefix(
+            forkId,
+            toProvenHistory(stored).hops,
+            finalHeight,
+            start
+        );
+    }
+
+    /**
+     * Releases the left fork `forkId` unless this node still executes or
+     * audits it: drops its audit results and prunes it.
+     */
+    private tryReleaseLeftFork(forkId: LeftForkId): void {
+        if (
+            forkId === this.getActiveForkId() ||
+            this.auditCountsByFork.has(forkId)
+        )
+            return;
+        this.storage.disputes.dropAuditResults(forkId);
+        this.logger.debug("Left fork pruned", {
+            forkId,
+            ...this.storage.pruneFork(forkId)
+        });
+        this.leftForks.delete(forkId);
+    }
+
+    private toTierWalk(
+        tier: ProofTier,
+        result: ProofWalkResultStructOutput
+    ): ProofTierWalk {
+        return {
+            tier,
+            start: result.usedNonGenesisStart
+                ? StateSnapshot.from(result.startSnapshot)
+                : undefined,
+            valid: result.valid,
+            snapshotMismatch: result.snapshotMismatch,
+            finalizedSnapshot: StateSnapshot.from(result.finalizedSnapshot),
+            replayBlockIndex: Number(result.replayBlockIndex),
+            failedMilestoneIndex: Number(result.failedMilestoneIndex),
+            failedBlockIndex: result.isBlockFault
+                ? Number(result.failedBlockIndex)
+                : undefined
+        };
+    }
 
     /**
      * Stores an executed `block` with the snapshot and state after it, then
@@ -1411,7 +1574,7 @@ class StateProofModule {
             forkId,
             stateProof,
             evidence,
-            await this.ports.getOwnFinalHistory(forkId)
+            await this.getOwnFinalHistory(forkId)
         );
         const own = await this.tryBuildStateProof(forkId);
         const reverseKills = own
@@ -1752,9 +1915,7 @@ class StateProofModule {
             // an empty proof walks as the genesis; above an anchor its final
             // point is the anchor
             finalizedSnapshot:
-                hops.length === 0
-                    ? start.snapshot
-                    : StateSnapshot.from(walk.finalizedSnapshot)
+                hops.length === 0 ? start.snapshot : walk.finalizedSnapshot
         };
     }
 
@@ -1982,7 +2143,7 @@ class StateProofModule {
         );
         return (
             walk.valid &&
-            StateSnapshot.from(walk.finalizedSnapshot).hash ===
+            walk.finalizedSnapshot.hash ===
                 StateSnapshot.from(proof.finalizedSnapshot).hash
         );
     }
@@ -2524,19 +2685,43 @@ class StateProofModule {
         stateProof: StateProofStruct,
         evidence: StateProofEvidence,
         start: StateSnapshot
-    ): Promise<ProofWalkResultStructOutput> {
-        const localWalk =
-            await this.localDiamondContract.verifyMilestonesFromTrustedStart.staticCall(
-                toWalkInput(this.channelId, forkId, stateProof, evidence),
-                start.toStruct()
-            );
+    ): Promise<ProofTierWalk> {
+        const input = toWalkInput(this.channelId, forkId, stateProof, evidence);
+        const localWalk = await this.walkAt(
+            ProofTier.LocalFinalized,
+            input,
+            start
+        );
         // a lagging mirror can leave a hop unproven locally (plan: being
         // behind must not make the proof invalid): the chain's walk decides
         return localWalk.valid
             ? localWalk
-            : this.stateChannelManagerContract.verifyMilestones.staticCall(
-                  toWalkInput(this.channelId, forkId, stateProof, evidence)
-              );
+            : this.walkAt(ProofTier.Chain, input);
+    }
+
+    /**
+     * One tier's walk of `input`: from the trusted `start` on the local
+     * diamond when one is given, else from the anchor of the local diamond
+     * or, for the chain tier, of the chain. Every tier walk runs here.
+     */
+    private async walkAt(
+        tier: ProofTier,
+        input: ProofWalkInputStruct,
+        start?: StateSnapshot
+    ): Promise<ProofTierWalk> {
+        const result = start
+            ? await this.localDiamondContract.verifyMilestonesFromTrustedStart.staticCall(
+                  input,
+                  start.toStruct()
+              )
+            : tier === ProofTier.Chain
+              ? await this.stateChannelManagerContract.verifyMilestones.staticCall(
+                    input
+                )
+              : await this.localDiamondContract.verifyMilestones.staticCall(
+                    input
+                );
+        return this.toTierWalk(tier, result);
     }
 
     /** The index of the hop in `hops` whose final point is at `height`, else -1. */
@@ -2572,9 +2757,7 @@ class StateProofModule {
             evidence,
             start.snapshot
         );
-        return walk.valid &&
-            StateSnapshot.from(walk.finalizedSnapshot).blockHeight ===
-                finalHeight
+        return walk.valid && walk.finalizedSnapshot.blockHeight === finalHeight
             ? toWalkInput(this.channelId, forkId, stateProof, evidence)
             : undefined;
     }

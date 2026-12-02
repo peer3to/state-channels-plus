@@ -1,24 +1,16 @@
 import { Block, StateSnapshot } from "@/models";
 import type EventSyncService from "@/stateManager/eventSync/EventSyncService";
-import { getHopSigners, getJoiners } from "@/stateProof/hopSigners";
 import {
     getGenesisSnapshot,
     readAnchor,
-    selectReceivedHops,
-    toWalkInput
+    selectReceivedHops
 } from "@/stateProof/proofHelpers";
 import type StateProofModule from "@/stateProof/StateProofModule";
-import {
-    type FinalHistory,
-    ProofTier,
-    type ProofTierWalk,
-    type StateProofEvidence
-} from "@/stateProof/types";
+import type { ProofTierWalk, StateProofEvidence } from "@/stateProof/types";
 import Storage from "@/storage";
 import { ReduceData } from "@/types";
 import {
     Address,
-    BlockHeight,
     Bytes,
     ChannelId,
     ForkId,
@@ -26,13 +18,8 @@ import {
     Signature
 } from "@/types/types";
 import { Codec, Logger, Type } from "@/utils";
-import type { LocalDiamondContract } from "@/utils/localDiamond";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import { StateChannelManagerInterface } from "@typechain-types";
-import type {
-    ProofWalkInputStruct,
-    ProofWalkResultStructOutput
-} from "@typechain-types/contracts/V1/StateChannelManagerInterface";
 import {
     DisputeConfirmationStruct,
     DisputeStruct,
@@ -41,48 +28,12 @@ import {
 import { StateProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
 import { ZeroHash } from "ethers";
 
-/** A fork the chain anchor left that this node still executes or audits. */
-type LeftForkId = ForkId;
-/** How many dispute audits of one fork run now. */
-type AuditCount = number;
-
 /**
- * A block's signatures outside its admission union, by kind
- * (`getSignerAdmission`). Every other signature is admitted.
- */
-export type SignerAdmission = {
-    /** outside the node-independent union, or an author outside the previous and resulting participants */
-    foreign: Set<Signature>;
-    /** outside this node's union but inside the node-independent one */
-    viewDependent: Set<Signature>;
-    /** judged only with a consumed inbound run, on this node's hop or the hop from the genesis, that it does not hold after event recovery */
-    unresolved: Set<Signature>;
-};
-
-/** Whether `admission` holds any signature outside the admission union. */
-export function hasStraySignatures(admission: SignerAdmission): boolean {
-    return (
-        admission.foreign.size +
-            admission.viewDependent.size +
-            admission.unresolved.size >
-        0
-    );
-}
-
-/**
- * AgreementManager verifies state proofs from the latest trusted start. It
- * also interprets storage for the other agreement reads. The node's own
- * proof belongs to `StateProofModule`.
+ * AgreementManager interprets storage for the agreement reads: signed
+ * blocks, walk evidence, audit results, fork disputes and reduce data. The
+ * node's own proof and every proof walk belong to `StateProofModule`.
  */
 class AgreementManager {
-    // the fork of the latest chain anchor this peer applied
-    private anchorForkId?: ForkId;
-    // forks the chain anchor left that this node still executed or audited:
-    // retried at every anchor event and when the last audit ends
-    private readonly leftForks = new Set<LeftForkId>();
-    // how many running dispute audits hold each fork
-    private readonly auditCountsByFork = new Map<ForkId, AuditCount>();
-
     constructor(
         private storage: Storage,
         private eventSyncService: EventSyncService,
@@ -90,9 +41,6 @@ class AgreementManager {
         private logger: Logger,
         /** the channel is set after construction, so it is read on use */
         private readonly getChannelId: () => ChannelId,
-        /** the fork this node executes: only its stored proof advances */
-        private readonly getActiveForkId: () => ForkId,
-        private readonly localDiamondContract: LocalDiamondContract,
         private readonly stateChannelManagerContract: StateChannelManagerInterface
     ) {
         this.logger = logger.child({ component: "AgreementManager" });
@@ -125,119 +73,6 @@ class AgreementManager {
         );
 
         return block.didEveryoneSign(thresholdAddresses);
-    }
-
-    /**
-     * Proves exactly the stored proof's final point at `finalHeight`
-     * (`getProvableFinalPoints`). The proof is the record's hops up to the
-     * hop whose point is at that height, those wholly below the local
-     * diamond's anchor left out, when they prove that point from the
-     * anchor. The hop keeps its later virtual votes; the view does not move.
-     * Undefined at any other height, at or below the anchor, or when the
-     * walk does not prove that point: no final proof is rebuilt from block
-     * history.
-     */
-    public tryBuildFinalProofAt(
-        forkId: ForkId,
-        finalHeight: BlockHeight
-    ): Promise<ProofWalkInputStruct | undefined> {
-        return this.stateProofModule.tryProveFinalPoint(forkId, finalHeight);
-    }
-
-    /**
-     * This peer's own final history on `forkId`: its stored proof's points
-     * (`getProvableFinalPoints`), each proved by `tryBuildFinalProofAt`.
-     */
-    public async getOwnFinalHistory(forkId: ForkId): Promise<FinalHistory> {
-        const own = await this.stateProofModule.getProvableFinalPoints(forkId);
-        return {
-            conflictPoints: own,
-            regressionPoints: own,
-            proveAt: (finalHeight) =>
-                this.tryBuildFinalProofAt(forkId, finalHeight)
-        };
-    }
-
-    /**
-     * Walks `stateProof` from each trusted start in order: the latest locally
-     * finalized state, the local diamond's anchor, the chain's anchor. A tier
-     * without a start is skipped. With `fromTier` the local diamond, the
-     * local finalized state is only reported, not walked. The caller stops at
-     * the first tier it accepts. Any read error throws: it is no verdict.
-     */
-    public async *walkStateProofTiers(
-        forkId: ForkId,
-        stateProof: StateProofStruct,
-        evidence: StateProofEvidence,
-        fromTier:
-            | ProofTier.LocalFinalized
-            | ProofTier.LocalDiamond = ProofTier.LocalFinalized
-    ): AsyncGenerator<ProofTierWalk> {
-        const input = toWalkInput(this.channelId, forkId, stateProof, evidence);
-        // the final point and its state are read in one step and carried on
-        // every walk: an advance during the walks prunes neither
-        const heldHistory = await this.stateProofModule.getHeldHistory(forkId);
-        const localFinalized = heldHistory?.localFinalized;
-        if (localFinalized && fromTier === ProofTier.LocalFinalized)
-            yield {
-                ...this.toTierWalk(
-                    ProofTier.LocalFinalized,
-                    await this.localDiamondContract.verifyMilestonesFromTrustedStart.staticCall(
-                        input,
-                        localFinalized.toStruct()
-                    )
-                ),
-                localFinalized,
-                heldHistory
-            };
-        const local = this.localDiamondContract;
-        const result = await local.verifyMilestones.staticCall(input);
-        yield {
-            ...this.toTierWalk(ProofTier.LocalDiamond, result),
-            localFinalized,
-            heldHistory
-        };
-        yield {
-            ...(await this.walkFromChainAnchor(forkId, stateProof, evidence)),
-            localFinalized,
-            heldHistory
-        };
-    }
-
-    /** The chain tier's walk alone. */
-    public async walkFromChainAnchor(
-        forkId: ForkId,
-        stateProof: StateProofStruct,
-        evidence: StateProofEvidence
-    ): Promise<ProofTierWalk> {
-        const contract = this.stateChannelManagerContract;
-        const result = await contract.verifyMilestones.staticCall(
-            toWalkInput(this.channelId, forkId, stateProof, evidence)
-        );
-        return this.toTierWalk(ProofTier.Chain, result);
-    }
-
-    /**
-     * The first tier from `fromTier` (`walkStateProofTiers`) whose walk
-     * accepts the proof; the chain's walk when none does.
-     */
-    public async verifyStateProof(
-        forkId: ForkId,
-        stateProof: StateProofStruct,
-        evidence: StateProofEvidence,
-        fromTier:
-            | ProofTier.LocalFinalized
-            | ProofTier.LocalDiamond = ProofTier.LocalFinalized
-    ): Promise<ProofTierWalk> {
-        let walk: ProofTierWalk | undefined;
-        for await (walk of this.walkStateProofTiers(
-            forkId,
-            stateProof,
-            evidence,
-            fromTier
-        ))
-            if (walk.valid) return walk;
-        return walk!;
     }
 
     /**
@@ -312,43 +147,6 @@ class AgreementManager {
             encodedLatestState: latest.encodedState
         });
         return !conflicts;
-    }
-
-    /**
-     * The chain anchor is now `anchor`: when it left the fork of the anchor
-     * before it, that fork's audit results and everything else held of it
-     * are dropped once this node no longer executes or audits it. A fork not
-     * released yet is retried at every later anchor event.
-     */
-    public releaseLeftForks(anchor: StateSnapshot): void {
-        const left = this.anchorForkId;
-        this.anchorForkId = anchor.forkID;
-        if (left !== undefined && left !== anchor.forkID)
-            this.leftForks.add(left);
-        for (const forkId of [...this.leftForks])
-            this.tryReleaseLeftFork(forkId);
-    }
-
-    /**
-     * Runs a dispute `audit` of `forkId` and keeps everything held of that
-     * fork until it ends: the fork can be left meanwhile.
-     */
-    public async holdForkDuring<T>(
-        forkId: ForkId,
-        audit: () => Promise<T>
-    ): Promise<T> {
-        const auditCounts = this.auditCountsByFork;
-        auditCounts.set(forkId, (auditCounts.get(forkId) ?? 0) + 1);
-        try {
-            return await audit();
-        } finally {
-            const remaining = auditCounts.get(forkId)! - 1;
-            if (remaining > 0) auditCounts.set(forkId, remaining);
-            else {
-                auditCounts.delete(forkId);
-                if (this.leftForks.has(forkId)) this.tryReleaseLeftFork(forkId);
-            }
-        }
     }
 
     /** The snapshot of the proof's latest block (held, else an audit result's); the fork genesis for an empty proof. */
@@ -497,183 +295,10 @@ class AgreementManager {
         };
     }
 
-    /**
-     * Signer admission: the block's `signatures` the chain does not count
-     * for its finality from this node's view. A signer is admitted when it is
-     * a previous or resulting participant, a joiner the block consumes, or in
-     * the hop from this node's final point to the block (a leaver whose
-     * departure is not final yet, a joiner that exits within the hop). A
-     * signer outside that union but inside the hop from the fork's genesis,
-     * which no node's view changes, is view-dependent: another honest node
-     * can admit it. The author must be a previous or resulting participant.
-     * Without the resulting snapshot only the block's own union is known.
-     * Both hops end at the previous snapshot: the block's own run adds only
-     * its joiners and the resulting participants, already in its own union,
-     * so the run it carries is never read. Without the previous snapshot the
-     * hops end at the resulting one. A run missing on either hop defers the
-     * signer (unresolved): every node holds its fork's inbound run from the
-     * genesis, as consumed or as served by its sync. With `heldRunsOnly` the
-     * runs are read from local storage only, with no chain call: a caller
-     * under the state mutex loads them before it (`loadAdmissionRuns`).
-     */
-    public async getSignerAdmission(
-        block: Block,
-        signatures: Set<Signature>,
-        previous?: StateSnapshot,
-        resulting?: StateSnapshot,
-        options?: { heldRunsOnly?: boolean }
-    ): Promise<SignerAdmission> {
-        const admission: SignerAdmission = {
-            foreign: new Set(),
-            viewDependent: new Set(),
-            unresolved: new Set()
-        };
-        const members = new Set<Address>(
-            this.storage.getParticipantsUnionFromSnapshots(previous, resulting)
-        );
-        const blockUnion = new Set<Address>([
-            ...members,
-            ...getJoiners(block.messageBlocks)
-        ]);
-        let outside = new Set<Signature>();
-        for (const signature of signatures) {
-            const signer = block.signatureToAddress(signature);
-            if (signature === block.originalSignature) {
-                if (!members.has(signer)) admission.foreign.add(signature);
-            } else if (!blockUnion.has(signer)) outside.add(signature);
-        }
-        if (outside.size === 0) return admission;
-        const genesis = this.storage.stateSnapshots.getGenesisSnapshotByForkId(
-            block.forkId
-        );
-        if (!resulting || !genesis) {
-            for (const signature of outside) admission.foreign.add(signature);
-            return admission;
-        }
-
-        const hopEnd = previous ?? resulting;
-
-        // this node's union: the hop from its final point to the block (for
-        // the final block: the last hop). The
-        // queued stored-proof writes are not awaited: a lagging final point
-        // only widens this union, and the hop from the genesis decides foreign
-        const finalPoint =
-            this.stateProofModule.getHeldHopStartBelow(
-                block.forkId,
-                block.height
-            ) ??
-            (await this.stateProofModule.getConstructionStart(block.forkId))
-                .snapshot;
-        if (finalPoint.blockHeight < block.height) {
-            const nodeUnion = await getHopSigners(
-                this.eventSyncService,
-                finalPoint,
-                hopEnd,
-                { heldRunOnly: options?.heldRunsOnly }
-            );
-            if (!nodeUnion) {
-                admission.unresolved = outside;
-                return admission;
-            }
-            outside = new Set(
-                [...outside].filter(
-                    (signature) =>
-                        !nodeUnion.has(block.signatureToAddress(signature))
-                )
-            );
-            if (outside.size === 0) return admission;
-        }
-
-        // the node-independent union: the hop from the fork's genesis
-        const forkUnion = await getHopSigners(
-            this.eventSyncService,
-            genesis,
-            hopEnd,
-            { heldRunOnly: options?.heldRunsOnly }
-        );
-        if (!forkUnion) {
-            admission.unresolved = outside;
-            return admission;
-        }
-        for (const signature of outside) {
-            if (forkUnion.has(block.signatureToAddress(signature)))
-                admission.viewDependent.add(signature);
-            else admission.foreign.add(signature);
-        }
-        return admission;
-    }
-
-    /**
-     * Loads, with chain recovery, the inbound run a signer admission of
-     * `block` after `previous` reads (`getSignerAdmission`): the run from the
-     * fork's genesis to `previous`, which holds the run from any final point
-     * on the fork. Nothing to load when every confirmation signer is in
-     * `previous`'s participants or the block's joiners, which hold the
-     * resulting participants too. A caller that holds the state mutex calls
-     * this before it, then reads the admission with `heldRunsOnly`.
-     */
-    public async loadAdmissionRuns(
-        block: Block,
-        previous: StateSnapshot
-    ): Promise<void> {
-        const blockUnion = new Set<Address>([
-            ...this.storage.getParticipantsUnionFromSnapshots(previous),
-            ...getJoiners(block.messageBlocks)
-        ]);
-        const hasOutsideSigner = [...block.allSignatures].some(
-            (signature) =>
-                signature !== block.originalSignature &&
-                !blockUnion.has(block.signatureToAddress(signature))
-        );
-        const genesis = this.storage.stateSnapshots.getGenesisSnapshotByForkId(
-            block.forkId
-        );
-        if (!hasOutsideSigner || !genesis) return;
-        await getHopSigners(this.eventSyncService, genesis, previous);
-    }
-
     // PRIVATE
-
-    /**
-     * Releases the left fork `forkId` unless this node still executes or
-     * audits it: drops its audit results and prunes it.
-     */
-    private tryReleaseLeftFork(forkId: LeftForkId): void {
-        if (
-            forkId === this.getActiveForkId() ||
-            this.auditCountsByFork.has(forkId)
-        )
-            return;
-        this.storage.disputes.dropAuditResults(forkId);
-        this.logger.debug("Left fork pruned", {
-            forkId,
-            ...this.storage.pruneFork(forkId)
-        });
-        this.leftForks.delete(forkId);
-    }
 
     private get channelId(): ChannelId {
         return this.getChannelId();
-    }
-
-    private toTierWalk(
-        tier: ProofTier,
-        result: ProofWalkResultStructOutput
-    ): ProofTierWalk {
-        return {
-            tier,
-            start: result.usedNonGenesisStart
-                ? StateSnapshot.from(result.startSnapshot)
-                : undefined,
-            valid: result.valid,
-            snapshotMismatch: result.snapshotMismatch,
-            finalizedSnapshot: StateSnapshot.from(result.finalizedSnapshot),
-            replayBlockIndex: Number(result.replayBlockIndex),
-            failedMilestoneIndex: Number(result.failedMilestoneIndex),
-            failedBlockIndex: result.isBlockFault
-                ? Number(result.failedBlockIndex)
-                : undefined
-        };
     }
 }
 

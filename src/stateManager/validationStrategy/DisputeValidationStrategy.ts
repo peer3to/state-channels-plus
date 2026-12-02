@@ -5,7 +5,7 @@ import AValidationStrategy, {
 import DisputeFraudProofService from "../dispute/DisputeFraudProofService";
 import type DisputeValidationService from "../dispute/DisputeValidationService";
 import FraudProofService from "../utils/FraudProofService";
-import type { SignerAdmission } from "@/agreementManager/AgreementManager";
+import type { SignerAdmission } from "@/agreementManager/SignerAdmissionService";
 import { Block, StateSnapshot } from "@/models";
 
 import Storage from "@/storage";

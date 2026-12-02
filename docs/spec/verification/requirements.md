@@ -768,7 +768,7 @@ Specification cases tested: 2/2.
 Specification cases tested: 7/7.
 
 [`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../specification/storage/proof-store.md#req-proofstore-8-r38ky5)
-Specification cases tested: 28/28.
+Specification cases tested: 27/27.
 
 [`REQ-PROOFSTORE-9-H50Z18` (The tail and the head)](../specification/storage/proof-store.md#req-proofstore-9-h50z18)
 Specification cases tested: 28/28.

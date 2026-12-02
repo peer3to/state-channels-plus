@@ -21,6 +21,7 @@ import {
     StateApplicationService
 } from "./snapshotUpdate";
 import AgreementManager from "../agreementManager/AgreementManager";
+import SignerAdmissionService from "../agreementManager/SignerAdmissionService";
 import EventSyncService from "./eventSync/EventSyncService";
 import BlockQueueManager from "./ingest/BlockQueueManager";
 import FraudProofService from "./utils/FraudProofService";
@@ -88,6 +89,7 @@ class StateManager<
     signerAddress: Address;
     stateProofModule: StateProofModule;
     agreementManager: AgreementManager;
+    signerAdmissionService: SignerAdmissionService;
     stateChannelEventListener: StateChannelEventListener;
     disputeManager: DisputeManager;
     stateChannelManagerContract: StateChannelManagerInterface;
@@ -209,13 +211,6 @@ class StateManager<
                 this.snapshotAssemblyService.unsafeReplay(base, blocks),
             (run, taskName) => this.withMutex(run, { taskName }),
             {
-                verifyStateProof: (forkId, stateProof, evidence, fromTier) =>
-                    this.agreementManager.verifyStateProof(
-                        forkId,
-                        stateProof,
-                        evidence,
-                        fromTier
-                    ),
                 findFinalHistoryKills: (
                     forkId,
                     stateProof,
@@ -228,8 +223,6 @@ class StateManager<
                         evidence,
                         history
                     ),
-                getOwnFinalHistory: (forkId) =>
-                    this.agreementManager.getOwnFinalHistory(forkId),
                 getSignerAddress: () => this.checksumSignerAddress,
                 installLatestState: (snapshot, encodedState, persist) =>
                     this.stateApplicationService.unsafeSetLatestState(
@@ -246,9 +239,12 @@ class StateManager<
             this.stateProofModule,
             this.logger,
             () => this.channelId,
-            () => this.forkId,
-            this.diamondStateMachine.localDiamondContract,
             this.stateChannelManagerContract
+        );
+        this.signerAdmissionService = new SignerAdmissionService(
+            this.storage,
+            this.eventSyncService,
+            this.stateProofModule
         );
         this.disputeManager = new DisputeManager(
             this.channelId,

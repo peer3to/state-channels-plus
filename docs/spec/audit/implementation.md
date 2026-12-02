@@ -194,7 +194,7 @@ The window after that check is closed too. An exit snapshot that lands while the
 built moves the leaver's anchor past its latest block; in the
 [StateProofModule report](../implementation/source/src/stateProof/StateProofModule.ts.md)
 the sibling `tryBuildStateProof` returns no proof below the anchor (this view is behind the chain), as
-`tryBuildFinalProofAt` and `computeLocalFinalizedSnapshot` already did, and `buildStateProof` delegates to it and
+`tryProveFinalPoint` and `computeLocalFinalizedSnapshot` already did, and `buildStateProof` delegates to it and
 keeps the one "below its anchor at height …" throw. In the
 [DisputeManager report](../implementation/source/src/disputeManager/DisputeManager.ts.md) `dispute` treats a
 construction with no proof as a no-op like `ErrorCantParticipateInDispute`: marker rolled back, info log, no
@@ -1287,7 +1287,8 @@ a shallower fraud-proof call path in the contracts, recorded for a separate revi
 
 ## Local-first dispute audit and milestone proof tiers
 
-AgreementManager owns verification from local finalized state, local diamond and canonical chain.
+StateProofModule owns verification from local finalized state, local diamond and canonical chain
+(`walkStateProofTiers`, one tier walk for every tier).
 Only missing or completed false results move to the next tier. Local reverts, executor failures,
 required-state failures and RPC failures propagate; they do not become invalid-proof verdicts.
 Independent availability, below-anchor or final-conflict counters can stop audit before these tiers.

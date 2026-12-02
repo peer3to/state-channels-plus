@@ -25,6 +25,8 @@
 - [`INV-PROOFSTORE-3-VTD51G` (The final point never moves down and never changes at one height)](../../../../specification/storage/proof-store.md#inv-proofstore-3-vtd51g)
 - [`INV-PROOFSTORE-4-H3SWXY` (No write drops a tail block the node signed)](../../../../specification/storage/proof-store.md#inv-proofstore-4-h3swxy)
 - [`REQ-SNAPSTORE-2-Q7E6TQ` (Derived reads fail explicitly)](../../../../specification/storage/snapshots-and-states.md#req-snapstore-2-q7e6tq)
+- [`REQ-SP-9-RNXP56` (Both synchronization and dispute audit try the peer's latest finalized state,…)](../../../../specification/disputes/state-proofs.md#req-sp-9-rnxp56)
+- [`REQ-MIRROR-3-THD7K8` (Cache, never authority)](../../../../specification/enforcement/local-mirror.md#req-mirror-3-thd7k8)
 
 ## UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D
 
@@ -242,3 +244,14 @@ The own proof starts each milestone at a point the stored proof holds.
 - Oracle: The snapshot the first block of each milestone commits is in the stored proof.
 
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-8-VWAG8C.P1` — a join and two exits below the final point: the snapshot each milestone's first block commits is in the stored proof
+
+## UNIT-TEST-AGREEMENT-MANAGER-7-GJPZDX
+
+The audit results and other data of a fork the chain anchor left live until the node no longer executes or audits that fork (`releaseLeftForks`).
+
+- Setup: A pending auditor that holds a dispute's reduced head only as its audit result gets an anchor event on its fork and then one on another fork while it still executes the first; four peers adopt a snapshot, a dispute reduces the channel to the next fork while one honest peer's reduction attempts are held, the adoption reaches that peer, its reduction is released, and the chain adopts a snapshot of the next fork; an audit of a dispute on the left fork is parked before its walk across all that
+- Oracle: The left fork's reduce data, and the left fork's data at the held peer right after the anchor left the fork and after the next anchor event
+
+- [x] `UNIT-TEST-AGREEMENT-MANAGER-7-GJPZDX.P1` — the anchor leaves the fork the auditor still executes: the reduced head held only as its audit result still gives reduce data
+- [x] `UNIT-TEST-AGREEMENT-MANAGER-7-GJPZDX.P2` — the anchor leaves the fork while the held peer still executes it: its data stays; after it follows the reduced fork, the next anchor event prunes it
+- [x] `UNIT-TEST-AGREEMENT-MANAGER-7-GJPZDX.P3` — an audit of the left fork runs: the fork is held, the audit ends without an error, and the fork is released when it ends

@@ -258,14 +258,15 @@ export async function signerAdmissionView(
                 args.previousSnapshotHash
             );
             if (!block || !previous) return null;
-            const admission = await sm.agreementManager.getSignerAdmission(
-                block,
-                new Set(args.signatures),
-                previous,
-                sm.storage.stateSnapshots.getStateSnapshotByHash(
-                    block.stateSnapshotHash
-                )
-            );
+            const admission =
+                await sm.signerAdmissionService.getSignerAdmission(
+                    block,
+                    new Set(args.signatures),
+                    previous,
+                    sm.storage.stateSnapshots.getStateSnapshotByHash(
+                        block.stateSnapshotHash
+                    )
+                );
             const sorted = (signatures: Set<unknown>) =>
                 [...signatures].map(String).sort();
             return {

@@ -292,12 +292,6 @@ export type ProofInput =
 
 /** What the module reads from the services built after it. */
 export type ReceivedProofPorts = {
-    verifyStateProof: (
-        forkId: ForkId,
-        stateProof: StateProofStruct,
-        evidence: StateProofEvidence,
-        fromTier?: ProofTier.LocalFinalized | ProofTier.LocalDiamond
-    ) => Promise<ProofTierWalk>;
     /** the slash sets of the final-history kills `history` gives against `stateProof` (the chain's gate) */
     findFinalHistoryKills: (
         forkId: ForkId,
@@ -305,7 +299,6 @@ export type ReceivedProofPorts = {
         evidence: StateProofEvidence,
         history: FinalHistory
     ) => Promise<Address[][]>;
-    getOwnFinalHistory: (forkId: ForkId) => Promise<FinalHistory>;
     getSignerAddress: () => Address;
     /** installs the state as the latest; `persist` runs in its synchronous step */
     installLatestState: (

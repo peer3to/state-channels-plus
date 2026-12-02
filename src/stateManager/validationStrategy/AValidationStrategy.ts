@@ -1,4 +1,4 @@
-import type { SignerAdmission } from "@/agreementManager/AgreementManager";
+import type { SignerAdmission } from "@/agreementManager/SignerAdmissionService";
 import { Block, StateSnapshot } from "@/models";
 import type { BlockPair } from "@/stateProof/types";
 import type { QueuedBlockEntry } from "@/storage/QueueStorage";

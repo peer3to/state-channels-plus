@@ -176,7 +176,7 @@ export class DisputeService extends ANetworkRpcService<
         forkId: ForkId,
         stateProof: StateProofStruct
     ): Promise<boolean> {
-        const walk = await this.agreementManager.walkFromChainAnchor(
+        const walk = await this.sm.stateProofModule.walkFromChainAnchor(
             forkId,
             stateProof,
             this.agreementManager.getStoredEvidence(forkId, stateProof)

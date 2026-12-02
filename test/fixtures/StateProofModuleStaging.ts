@@ -80,8 +80,11 @@ export async function waitForConstructionStart(
         async () =>
             (await h.execOnHost(h.getPeer(peerIndex), async (sm) =>
                 Number(
-                    (await sm.stateProofModule.getConstructionStart(sm.forkId))
-                        .snapshot.blockHeight
+                    (
+                        await sm.stateProofModule["getConstructionStart"](
+                            sm.forkId
+                        )
+                    ).snapshot.blockHeight
                 )
             )) === height,
         h.event.protocolEventTimeoutMs()
@@ -123,10 +126,10 @@ export async function readFinalPointHeights(
     return h.execOnHost(h.getPeer(peerIndex), async (sm) => {
         const proofs = sm.stateProofModule;
         return {
-            all: (await proofs.getFinalPoints(sm.forkId)).map((point) =>
+            all: (await proofs["getFinalPoints"](sm.forkId)).map((point) =>
                 Number(point.blockHeight)
             ),
-            provable: (await proofs.getProvableFinalPoints(sm.forkId)).map(
+            provable: (await proofs["getProvableFinalPoints"](sm.forkId)).map(
                 (point) => Number(point.blockHeight)
             )
         };
@@ -139,7 +142,7 @@ export async function heldFinalPoint(
     peerIndex: number
 ): Promise<StoredProofView["finalized"] | null> {
     return h.execOnHost(h.getPeer(peerIndex), (sm) => {
-        const held = sm.stateProofModule.getHeldLocalFinalizedSnapshot(
+        const held = sm.stateProofModule["getHeldLocalFinalizedSnapshot"](
             sm.forkId
         );
         return held
@@ -190,7 +193,7 @@ export async function proveFinalPointWith(
                 tail: args.ownHops === "kept" ? stored.tail : []
             });
             try {
-                const proof = await proofs.tryProveFinalPoint(
+                const proof = await proofs["tryProveFinalPoint"](
                     forkId,
                     args.height
                 );
@@ -199,8 +202,9 @@ export async function proveFinalPointWith(
                     await sm.stateChannelManagerContract.verifyMilestones.staticCall(
                         proof
                     );
-                const snapshotType = (await proofs.getConstructionStart(forkId))
-                    .snapshot.constructor as typeof StateSnapshot;
+                const snapshotType = (
+                    await proofs["getConstructionStart"](forkId)
+                ).snapshot.constructor as typeof StateSnapshot;
                 return walk.valid
                     ? String(snapshotType.from(walk.finalizedSnapshot).hash)
                     : null;

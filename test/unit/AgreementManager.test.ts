@@ -1135,8 +1135,8 @@ describe("Unit: AgreementManager", function () {
                     const snapshotType =
                         genesis.constructor as typeof StateSnapshot;
                     // an anchor on the fork, then one on another fork
-                    sm.agreementManager.releaseLeftForks(genesis);
-                    sm.agreementManager.releaseLeftForks(
+                    sm.stateProofModule.releaseLeftForks(genesis);
+                    sm.stateProofModule.releaseLeftForks(
                         snapshotType.from({
                             ...genesis.toStruct(),
                             forkId: args.otherForkId

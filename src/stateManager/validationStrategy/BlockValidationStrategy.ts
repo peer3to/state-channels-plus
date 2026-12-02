@@ -4,7 +4,7 @@ import AValidationStrategy, {
 } from "./AValidationStrategy";
 import type BlockQueueManager from "../ingest/BlockQueueManager";
 import FraudProofService from "../utils/FraudProofService";
-import type { SignerAdmission } from "@/agreementManager/AgreementManager";
+import type { SignerAdmission } from "@/agreementManager/SignerAdmissionService";
 import Clock from "@/Clock";
 import DisputeManager from "@/disputeManager";
 import { Block } from "@/models";

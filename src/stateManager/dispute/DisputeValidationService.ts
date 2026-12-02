@@ -132,7 +132,7 @@ export default class DisputeValidationService {
         dispute: DisputeStruct,
         onChainDisputeAuditingData?: DisputeAuditingDataStruct
     ): Promise<boolean> {
-        return this.agreementManager.holdForkDuring(dispute.input.forkId, () =>
+        return this.stateProofModule.holdForkDuring(dispute.input.forkId, () =>
             this.auditDispute(dispute, onChainDisputeAuditingData)
         );
     }
@@ -286,7 +286,7 @@ export default class DisputeValidationService {
         const counters = await this.findFinalHistoryCounters(
             dispute,
             evidence,
-            await this.agreementManager.getOwnFinalHistory(dispute.input.forkId)
+            await this.stateProofModule.getOwnFinalHistory(dispute.input.forkId)
         );
         const { maxTransactionBytes } = this.stateManager.disputeManager;
         const chosen = chooseFinalHistoryCounter(counters, maxTransactionBytes);
@@ -625,7 +625,7 @@ export default class DisputeValidationService {
         data?: DisputeAuditingDataStruct
     ): Promise<{ walk: ProofTierWalk; latest?: BlockPredecessor } | boolean> {
         const { forkId, stateProof } = dispute.input;
-        for await (const walk of this.agreementManager.walkStateProofTiers(
+        for await (const walk of this.stateProofModule.walkStateProofTiers(
             forkId,
             stateProof,
             evidence
@@ -928,7 +928,7 @@ export default class DisputeValidationService {
         });
         const walk =
             chainWalk ??
-            (await this.agreementManager.walkFromChainAnchor(
+            (await this.stateProofModule.walkFromChainAnchor(
                 dispute.input.forkId,
                 dispute.input.stateProof,
                 evidence

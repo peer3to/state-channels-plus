@@ -6,7 +6,7 @@ import { hash } from "./hash";
 import { localDiamondAbi } from "./localDiamond";
 import type { Logger, LogLevel } from "./logging/Logger";
 import { difference } from "./set";
-import type { SignerAdmission } from "@/agreementManager/AgreementManager";
+import type { SignerAdmission } from "@/agreementManager/SignerAdmissionService";
 import type { DoubleSignatureReport } from "@/cache";
 import Clock from "@/Clock";
 import type { GasUsageRow } from "@/evm/gasUsage/GasUsageTable";

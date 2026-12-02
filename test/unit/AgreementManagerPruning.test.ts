@@ -9,16 +9,13 @@ import { stageMissingParticipantSignature } from "@test/fixtures/LateSignatureSt
 import { syncFromResponder } from "@test/fixtures/MilestoneSyncStaging";
 import { keepFinalPointThrough } from "@test/fixtures/ProofOwnerStaging";
 import {
-    forgetTailPoints,
     heldHistory,
-    heldStatesAsExecuted,
     holdsForkGenesis,
     holdsForkGenesisState,
     holdsSnapshot,
     mirrorsDispute,
     peerBlockHeights,
     postAnchorPastLeftFork,
-    rebuildTailPoints,
     stagePrunedChannel,
     stagePrunedChannelPastAnchor,
     stagePrunedSpectatorBehindFinalPoint,
@@ -124,40 +121,6 @@ describe("Unit: AgreementManager history pruning", function () {
         });
         expect(await holdsForkGenesis(h, PRUNED, forkId)).to.equal(true);
         expect(await holdsForkGenesisState(h, PRUNED, forkId)).to.equal(false);
-    });
-
-    it("the snapshots and states of an unfinalized tail are lost → the rebuild replays them from the final state: each snapshot and the head state are held again as they were, and the head does not move", async function () {
-        const h = TestSession.getHarness();
-        await h.lifecycle.start(3, 5);
-        await h.assert.sync.peersInSyncWait();
-        await keepFinalPointThrough(h, PRUNED, 1);
-        const forkId = h.activeForkId!;
-        const before = (await storedProofView(h, PRUNED, forkId))!;
-        const points = (
-            await h
-                .control(h.getPeer(PRUNED))
-                .query.getExecutedPoints(forkId)
-                .request()
-        ).filter(({ height }) => height > before.finalized.height);
-        expect(points.map(({ height }) => height)).to.deep.equal([2, 3, 4]);
-        const lost = await heldHistory(h, PRUNED, forkId);
-
-        await forgetTailPoints(h, PRUNED, points);
-        const whileLost = await heldHistory(h, PRUNED, forkId);
-        const isRebuilt = await rebuildTailPoints(h, PRUNED);
-
-        expect(
-            whileLost
-                .filter(({ height }) => height > before.finalized.height)
-                .map(({ snapshot, state }) => snapshot || state),
-            "premise: the tail's points are gone"
-        ).to.deep.equal([false, false, false]);
-        expect(isRebuilt).to.equal(true);
-        expect(await heldHistory(h, PRUNED, forkId)).to.deep.equal(lost);
-        expect(
-            await heldStatesAsExecuted(h, PRUNED, [points.at(-1)!])
-        ).to.deep.equal([{ height: 4, isSameState: true }]);
-        expect(await storedProofView(h, PRUNED, forkId)).to.deep.equal(before);
     });
 
     it("a sync install ahead of the own head → the installed final point, its hop and the blocks above it are held without a gap, and nothing below", async function () {

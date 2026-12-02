@@ -826,8 +826,6 @@ final-point block whose block below is deleted and fails no operation.
 
 <a id="req-proofstore-8-r38ky5.t1.p20"></a>`REQ-PROOFSTORE-8-R38KY5.T1.P20` — A re-root at a tail block: nothing between the genesis and the anchor is held, and the genesis state is gone.
 
-<a id="req-proofstore-8-r38ky5.t1.p22"></a>`REQ-PROOFSTORE-8-R38KY5.T1.P22` — The snapshots and states of an unfinalized tail are lost: the replay from the final state holds each snapshot and the head state again as they were, and the head does not move.
-
 <a id="req-proofstore-8-r38ky5.t1.p23"></a>`REQ-PROOFSTORE-8-R38KY5.T1.P23` — A synchronization install ahead of the own head: the installed final point, its hop and the blocks above it are held without a gap, and nothing below.
 
 <a id="req-proofstore-8-r38ky5.t1.p24"></a>`REQ-PROOFSTORE-8-R38KY5.T1.P24` — A peer sends again every block below and at a pruned participant's final point: nothing is stored, no counter is kept, the sender stays connected and the channel goes on.

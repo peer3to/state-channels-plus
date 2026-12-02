@@ -158,7 +158,7 @@ export class EventHandler {
                 this.stateManager.abort();
             });
         // a fork the anchor left keeps no audit result
-        this.stateManager.agreementManager.releaseLeftForks(mirrored);
+        this.stateManager.stateProofModule.releaseLeftForks(mirrored);
         await this.processStateSnapshotUpdated(channelId, stateSnapshot);
     }
 

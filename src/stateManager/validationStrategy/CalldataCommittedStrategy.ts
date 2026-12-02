@@ -3,7 +3,7 @@ import AValidationStrategy, {
     type SyncedProofConflict
 } from "./AValidationStrategy";
 import BlockValidationStrategy from "./BlockValidationStrategy";
-import type { SignerAdmission } from "@/agreementManager/AgreementManager";
+import type { SignerAdmission } from "@/agreementManager/SignerAdmissionService";
 import { Block } from "@/models";
 import type ParticipantTimeoutService from "@/stateManager/chainFallback/ParticipantTimeoutService";
 import type { QueuedBlockEntry } from "@/storage/QueueStorage";
