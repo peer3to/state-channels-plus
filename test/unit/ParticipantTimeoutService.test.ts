@@ -251,6 +251,10 @@ describe("Unit: ParticipantTimeoutService", function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 2);
             const observer = h.getPeer(0);
+            // the other peers' own checks would time the held observer out on
+            // its next turn and dispute the fork before it stores the block
+            for (const index of [1, 2])
+                await h.rpcStub.suppressTimeoutCheck(index);
             const hold = await h.rpcStub.holdBlockWork(
                 observer.index,
                 "confirmation"
