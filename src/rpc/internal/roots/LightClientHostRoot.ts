@@ -28,10 +28,11 @@ export type LightClientHostArguments = {
  */
 export class LightClientHostRoot extends AInternalRpcRoot {
     public readonly host: LightClientHostService;
+    private readonly provider: LightClientHostLocal;
 
     constructor(
         private readonly initialization: LightClientHostArguments,
-        private readonly local: LightClientHostLocal | undefined,
+        local: LightClientHostLocal | undefined,
         context: RootStartContext
     ) {
         if (!local)
@@ -46,6 +47,7 @@ export class LightClientHostRoot extends AInternalRpcRoot {
             null,
             context
         );
+        this.provider = local;
         this.host = new LightClientHostService(this.router, local.access);
     }
 
@@ -62,6 +64,6 @@ export class LightClientHostRoot extends AInternalRpcRoot {
             logger: this.rootLogger.child({ component: LightClientRoot.name }),
             args: this.initialization.lightClient
         });
-        this.local!.lightClientStarted(lightClient);
+        this.provider.lightClientStarted(lightClient);
     }
 }

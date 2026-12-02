@@ -7,6 +7,8 @@ import FrontierPushedPartition from "./proof/substrate/FrontierPushedPartition";
 
 /** What the light client must know of the chain its nodes serve. */
 export type LightClientChain = {
+    /** The name the light client root finds this chain by, in {@link LIGHT_CLIENT_CHAINS}. */
+    name: string;
     /**
      * The reader of the chain's proof representation, over requests to a
      * node and, where a subscription takes them, watches of the keys it proves.
@@ -45,6 +47,7 @@ export type LightClientChain = {
  * to the node. A runtime upgrade that changes either must change these too.
  */
 export const PEER3_LIGHT_CLIENT_CHAIN: LightClientChain = {
+    name: "peer3",
     createReader: (requestNode, watch) =>
         new FrontierProvenStateReader(
             requestNode,
@@ -59,3 +62,7 @@ export const PEER3_LIGHT_CLIENT_CHAIN: LightClientChain = {
     ),
     blockTimeMs: 2_000
 };
+
+/** The chains a light client root can serve, by {@link LightClientChain.name}. */
+export const LIGHT_CLIENT_CHAINS: ReadonlyMap<string, LightClientChain> =
+    new Map([[PEER3_LIGHT_CLIENT_CHAIN.name, PEER3_LIGHT_CLIENT_CHAIN]]);

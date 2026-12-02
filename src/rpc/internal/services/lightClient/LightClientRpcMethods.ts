@@ -1,10 +1,17 @@
 import type { LightClientService } from "./LightClientService";
-import type { LocalCallOutcome } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClient";
+import type {
+    LocalCallOutcome,
+    NodeId
+} from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClient";
 import type {
     PushedReply,
     ReadReply,
     RemoteLocalCall
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientBoundary";
+import type {
+    ContractAddress,
+    SubscriptionKey
+} from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientSubscriptions";
 import { AInternalRpcMethods } from "@/rpc/internal/AInternalRpcMethods";
 
 export class LightClientRpcMethods extends AInternalRpcMethods<LightClientService> {
@@ -39,21 +46,25 @@ export class LightClientRpcMethods extends AInternalRpcMethods<LightClientServic
     ): Promise<ReadReply<string>> {
         return this.service.getCode(address, blockNumber);
     }
-    public subscribed(key: string, contract: string, nodeId: string): void {
+    public subscribed(
+        key: SubscriptionKey,
+        contract: ContractAddress,
+        nodeId: NodeId
+    ): void {
         this.service.subscribed(key, contract, nodeId);
     }
-    public unsubscribed(key: string): void {
+    public unsubscribed(key: SubscriptionKey): void {
         this.service.unsubscribed(key);
     }
     public pushed(
-        key: string,
+        key: SubscriptionKey,
         message: unknown,
         receivedAt: number
     ): PushedReply {
         return this.service.pushed(key, message, receivedAt);
     }
     public servingChanged(
-        nodeId: string | undefined,
+        nodeId: NodeId | undefined,
         blockFloor: number | undefined
     ): void {
         this.service.servingChanged(nodeId, blockFloor);

@@ -1,5 +1,6 @@
 // @spec-test-coverage-ignore: fixture support; executable evidence belongs to its calling test declarations.
 import type { LightClientNodeAccess } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientBoundary";
+import { PEER3_LIGHT_CLIENT_CHAIN } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientChain";
 import { createRoot } from "@/rpc/internal/createRoot";
 import type { RemoteRoot } from "@/rpc/internal/RemoteRoot";
 import { LightClientHostRoot } from "@/rpc/internal/roots/LightClientHostRoot";
@@ -22,12 +23,13 @@ export const OTHER_NODE = "another recorded node";
  * the nodes. Disposing `hostRoot` disposes both roots.
  */
 export async function startLightClientRoot(
-    requestNode: LightClientNodeAccess["requestNode"] = recordedProofRequests
+    requestNode: LightClientNodeAccess["requestNode"] = recordedProofRequests,
+    chain: string = PEER3_LIGHT_CLIENT_CHAIN.name
 ) {
     const { logger } = recordingLogger("error");
     let started: RemoteRoot<LightClientRoot> | undefined;
     const hostRoot = await createRoot(LightClientHostRoot, {
-        args: { lightClient: { customPrecompiles: [] } },
+        args: { lightClient: { chain, customPrecompiles: [] } },
         local: {
             access: {
                 requestNode,

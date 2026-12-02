@@ -488,7 +488,9 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         ]);
         let lightClientRoot: RemoteRoot<LightClientRoot> | undefined;
         const options = {
-            args: { lightClient: { customPrecompiles: [] } },
+            args: {
+                lightClient: { chain: this.chain.name, customPrecompiles: [] }
+            },
             local: {
                 access: this.nodeAccess(),
                 lightClientStarted: (root: RemoteRoot<LightClientRoot>) => {
@@ -505,13 +507,15 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
                   mode: "inline"
               })
             : await createRoot(LightClientHostRoot, options);
-        if (this.destroyed) {
+        if (this.destroyed || !lightClientRoot) {
             await hostRoot.dispose();
-            throw new Error("RPC node provider destroyed; no light client");
+            throw new Error(
+                this.destroyed
+                    ? "RPC node provider destroyed; no light client"
+                    : "The light client root did not start"
+            );
         }
         this.hostRoot = hostRoot;
-        if (!lightClientRoot)
-            throw new Error("The light client root did not start");
         this.startedLightClient = {
             root: lightClientRoot,
             reads: new RemoteLightClient(lightClientRoot)

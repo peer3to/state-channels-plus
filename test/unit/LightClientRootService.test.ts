@@ -130,4 +130,19 @@ describe("LightClientService over its RPC surface", function () {
 
         expect(await outcome).to.be.instanceOf(Error);
     });
+
+    it("fails its start for a chain it does not know", async function () {
+        let failure: unknown;
+        try {
+            hostRoot = (await startLightClientRoot(undefined, "no such chain"))
+                .hostRoot;
+        } catch (error) {
+            failure = error;
+        }
+
+        expect(failure).to.be.instanceOf(Error);
+        expect((failure as Error).message).to.match(
+            /Unknown light client chain 'no such chain'/
+        );
+    });
 });

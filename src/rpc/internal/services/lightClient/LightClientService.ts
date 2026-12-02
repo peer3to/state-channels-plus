@@ -1,9 +1,11 @@
 import { LightClientRpcMethods } from "./LightClientRpcMethods";
 import type { RemoteRoot } from "../../RemoteRoot";
 import type { LightClientHostRoot } from "../../roots/LightClientHostRoot";
+import { ShutdownAdmission } from "../../ShutdownAdmission";
 import type { ContractExecutorInitialization } from "../contractExecutor/ContractExecutorService";
 import type {
     LightClient,
+    NodeId,
     LocalCallOutcome,
     ProvenAnswer
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClient";
@@ -12,7 +14,11 @@ import type {
     ReadReply,
     RemoteLocalCall
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientBoundary";
-import { PEER3_LIGHT_CLIENT_CHAIN } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientChain";
+import { LIGHT_CLIENT_CHAINS } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientChain";
+import type {
+    ContractAddress,
+    SubscriptionKey
+} from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientSubscriptions";
 import { NotLocalError } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientUnavailableError";
 import { AInternalRpcService } from "@/rpc/internal/AInternalRpcService";
 import { serializeError } from "@/rpc/internal/errorWire";
@@ -22,6 +28,8 @@ import type { Logger } from "@/utils";
 
 /** What the root starts with. */
 export type LightClientInitialization = {
+    /** The {@link LightClientChain.name} of the chain the nodes serve. */
+    chain: string;
     /** Always empty until the light client's EVM runs the application's precompiles. */
     customPrecompiles: ContractExecutorInitialization["customPrecompiles"];
 };
@@ -33,10 +41,10 @@ function isProofRejection(error: unknown): boolean {
 
 export class LightClientService extends AInternalRpcService<LightClientRpcMethods> {
     private lightClient?: LightClient;
-    // Set once shutdown begins; later reads settle without entering the light client.
-    private admissionClosed = false;
-    // Caller rejections of admitted reads still running.
-    private readonly admitted = new Set<(error: Error) => void>();
+    private readonly admission = new ShutdownAdmission(
+        "Light client is shutting down",
+        "Light client shut down before the read finished"
+    );
 
     constructor(
         router: InternalRpcRouter,
@@ -50,13 +58,15 @@ export class LightClientService extends AInternalRpcService<LightClientRpcMethod
         return new LightClientRpcMethods(this, sender);
     }
 
-    public async init(_request: LightClientInitialization): Promise<void> {
+    public async init(request: LightClientInitialization): Promise<void> {
+        const chain = LIGHT_CLIENT_CHAINS.get(request.chain);
+        if (!chain)
+            throw new Error(`Unknown light client chain '${request.chain}'`);
         // Loaded here, not at import: the light client brings the EVM's
         // module graph, which only a provider that answers reads pays for.
         const { LightClient } = await import(
             "@/evm/p2pRuntime/rpcNodes/lightClient/LightClient"
         );
-        const chain = PEER3_LIGHT_CLIENT_CHAIN;
         const host = () => this.host().rpc.host;
         this.lightClient = new LightClient({
             reader: chain.createReader(
@@ -143,16 +153,20 @@ export class LightClientService extends AInternalRpcService<LightClientRpcMethod
         );
     }
 
-    public subscribed(key: string, contract: string, nodeId: string): void {
+    public subscribed(
+        key: SubscriptionKey,
+        contract: ContractAddress,
+        nodeId: NodeId
+    ): void {
         this.getLightClient().subscribed(key, contract, nodeId);
     }
 
-    public unsubscribed(key: string): void {
+    public unsubscribed(key: SubscriptionKey): void {
         this.getLightClient().unsubscribed(key);
     }
 
     public pushed(
-        key: string,
+        key: SubscriptionKey,
         message: unknown,
         receivedAt: number
     ): PushedReply {
@@ -163,24 +177,15 @@ export class LightClientService extends AInternalRpcService<LightClientRpcMethod
     }
 
     public servingChanged(
-        nodeId: string | undefined,
+        nodeId: NodeId | undefined,
         blockFloor: number | undefined
     ): void {
         this.getLightClient().servingChanged(nodeId, blockFloor);
     }
 
-    /**
-     * Stops admission and rejects every admitted read at once; each read's
-     * later outcome is dropped. Repeated calls do nothing.
-     */
+    /** Rejects every admitted read at once and admits no more. */
     public closeAdmission(): void {
-        if (this.admissionClosed) return;
-        this.admissionClosed = true;
-        const abandoned = new Error(
-            "Light client shut down before the read finished"
-        );
-        for (const rejectCaller of this.admitted) rejectCaller(abandoned);
-        this.admitted.clear();
+        this.admission.close();
     }
 
     public recordDetachedError(error: unknown): void {
@@ -197,32 +202,26 @@ export class LightClientService extends AInternalRpcService<LightClientRpcMethod
         operation: (lightClient: LightClient) => Promise<ProvenAnswer<T>>,
         toValue: (value: T) => V
     ): Promise<ReadReply<V>> {
-        if (this.admissionClosed)
-            return Promise.reject(new Error("Light client is shutting down"));
-        const running = operation(this.getLightClient()).then(
-            ({ value, block, source }): ReadReply<V> => ({
-                status: "answered",
-                value: toValue(value),
-                block,
-                source
-            }),
-            (error: unknown): ReadReply<V> =>
-                error instanceof NotLocalError
-                    ? { status: "notLocal", message: error.message }
-                    : {
-                          status: "failed",
-                          reason: isProofRejection(error)
-                              ? "proof rejected"
-                              : "read failed",
-                          error: serializeError(error)
-                      }
+        return this.admission.admit(() =>
+            operation(this.getLightClient()).then(
+                ({ value, block, source }): ReadReply<V> => ({
+                    status: "answered",
+                    value: toValue(value),
+                    block,
+                    source
+                }),
+                (error: unknown): ReadReply<V> =>
+                    error instanceof NotLocalError
+                        ? { status: "notLocal", message: error.message }
+                        : {
+                              status: "failed",
+                              reason: isProofRejection(error)
+                                  ? "proof rejected"
+                                  : "read failed",
+                              error: serializeError(error)
+                          }
+            )
         );
-        return new Promise<ReadReply<V>>((resolve, reject) => {
-            this.admitted.add(reject);
-            void running
-                .then(resolve, reject)
-                .finally(() => this.admitted.delete(reject));
-        });
     }
 
     private getLightClient(): LightClient {
