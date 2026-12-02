@@ -521,14 +521,16 @@ Limits: the case "a read answered from pushed state while a call waits for a pro
 
 ## Application precompiles in the light client's EVM: stage A evidence, 2 Dec 2026
 
-Branch `lc-399-followup`, for [`REQ-LC-17-A7Y32V` (The application's precompiles run locally; a precompile of the chain itself is left to the endpoint)](../specification/runtime/light-client.md#req-lc-17-a7y32v) and the case [`REQ-LC-15-X13XBD.T1.P3`](../specification/runtime/light-client.md#req-lc-15-x13xbd.t1.p3).
+Branch `lc-399-followup`, for [`REQ-LC-17-A7Y32V` (The application's precompiles run locally)](../specification/runtime/light-client.md#req-lc-17-a7y32v) and the case [`REQ-LC-15-X13XBD.T1.P3`](../specification/runtime/light-client.md#req-lc-15-x13xbd.t1.p3).
 
 - The unit cases of the new suite over recorded accounts and of the root in both placements: all 38 cases of the light client unit files pass, with no node.
 - The light client suite with `--parachain`, `PEER3_NODE_LIGHT_CLIENT=1` and `--lc-thread`: 135 passing; the same with `--no-lc-thread`: 135 passing on a quiet rerun, after a first run made under other load had eight cases fail with silent children and no code change; both on a node binary that has the stub at `0x…0800` and none at `0x…0101`.
 - The browser gate `test:browser:light-client`: 1 passing, with the page's worker precompile run in the light client's worker.
 - Faults injected, each restored afterwards: matching the stub by address failed three cases; sending a registered address that holds the stub to the node failed three; keeping an application precompile as an address without an account failed the case that reads its size, balance and code hash; dropping the application's precompiles from the EVM's list failed six; treating every reported error of the root as its end failed the case of the reported error.
 
-Limits: the cases against a node that has the stub at `0x…0101`, and the comparison of a registered precompile's answers with the node's, are not run yet. A plain read of storage at an address that holds the stub is answered from proof, as the node would answer it, because the code is not read for it.
+Stage B, on the node binary that stores the stub at `0x…0800` and `0x…0101` (node PR #3 with the stub change, commit `7418e94`): the full light client suite passes in both placements, 138 each, with the three cases of `LightClientPrecompileStub.test.ts` among them, and a fault that makes the stub rule never match fails two of them. The six recorded verifier calls, copied from the node repository's `hardhat_calls.txt`, were first checked against the node's own verifier: all six answers equal the recorded ones.
+
+Limits: the real verifier's local run is not covered here; it is the farm's poker flows. A plain read of storage at an address that holds the stub is answered from proof, as the node would answer it, because the code is not read for it.
 
 ## Test timing inputs — 2026-11-21
 
