@@ -13,11 +13,13 @@ import {
     selectFinalHistoryCandidates
 } from "@/stateManager/dispute/selectFinalHistoryCandidates";
 import { getJoiners } from "@/stateProof/hopSigners";
+import { getGenesisSnapshot } from "@/stateProof/proofHelpers";
 import type StateProofModule from "@/stateProof/StateProofModule";
 import {
     type FinalHistory,
     ProofTier,
     type ProofTierWalk,
+    type ReceivedProof,
     type StateProofEvidence
 } from "@/stateProof/types";
 import Storage from "@/storage";
@@ -130,15 +132,20 @@ export default class DisputeValidationService {
      * counter from the proof, only the checks that need no state
      * (`concludeNotJudged`). Other missing required local data and
      * read errors throw, unless a final-history counter too large to send
-     * was found: that counter is then stored.
+     * was found: that counter is then stored. An accepted proof then merges
+     * into the stored proof (`mergeAcceptedProof`), after the audit's hold.
      */
-    public validateDispute(
+    public async validateDispute(
         dispute: DisputeStruct,
         onChainDisputeAuditingData?: DisputeAuditingDataStruct
     ): Promise<boolean> {
-        return this.stateProofModule.holdForkDuring(dispute.input.forkId, () =>
-            this.auditDispute(dispute, onChainDisputeAuditingData)
+        const isValid = await this.stateProofModule.holdForkDuring(
+            dispute.input.forkId,
+            () => this.auditDispute(dispute, onChainDisputeAuditingData)
         );
+        if (isValid)
+            await this.mergeAcceptedProof(dispute, onChainDisputeAuditingData);
+        return isValid;
     }
 
     /** The chain's eligibility of the last milestone's block at `blockIndex` for a block-specific challenge. */
@@ -225,15 +232,7 @@ export default class DisputeValidationService {
         if (await this.tryCreateOnChainSlashesNotSubsetProof(dispute))
             return false;
 
-        const evidence: StateProofEvidence = data
-            ? {
-                  genesisStateSnapshotData: data.genesisStateSnapshotData,
-                  milestoneSnapshots: data.milestoneSnapshots
-              }
-            : this.agreementManager.getStoredEvidence(
-                  dispute.input.forkId,
-                  dispute.input.stateProof
-              );
+        const evidence = this.getAuditEvidence(dispute, data);
         if (!(await this.isLatestStateCommitted(dispute, evidence, data)))
             return this.rejectStateProof(dispute, evidence, data);
 
@@ -264,6 +263,99 @@ export default class DisputeValidationService {
         }
         finalHistory.storeUnsendable();
         return false;
+    }
+
+    /** The evidence `dispute`'s proof is walked with: the posted data, else this peer's own snapshots. */
+    private getAuditEvidence(
+        dispute: DisputeStruct,
+        data?: DisputeAuditingDataStruct
+    ): StateProofEvidence {
+        return data
+            ? {
+                  genesisStateSnapshotData: data.genesisStateSnapshotData,
+                  milestoneSnapshots: data.milestoneSnapshots
+              }
+            : this.agreementManager.getStoredEvidence(
+                  dispute.input.forkId,
+                  dispute.input.stateProof
+              );
+    }
+
+    /**
+     * Merges the proof of an accepted dispute of the active fork into the
+     * stored proof as a synced proof merges: its verdict against the stored
+     * proof (`StateProofModule.classify`) is applied through
+     * `StateProofModule.apply`. An extended or compacted proof is written,
+     * with the install of its final point when this peer is below it; a
+     * proof that ends below this peer's own final point gives only its
+     * smaller hops (`compaction`), never a state. Any other verdict changes
+     * nothing. It runs after the audit's hold of the fork; the write checks
+     * that the stored proof did not change since its staging. The served
+     * state is the posted latest finalized state: without posted data only
+     * this peer's own state at the final point can base an install. A failed
+     * merge leaves the audit's verdict as it is.
+     */
+    private async mergeAcceptedProof(
+        dispute: DisputeStruct,
+        data?: DisputeAuditingDataStruct
+    ): Promise<void> {
+        const { forkId, stateProof } = dispute.input;
+        if (!this.stateManager.isActiveFork(forkId)) return;
+        const metadata = { dispute: LoggerUtils.getDisputeMetadata(dispute) };
+        try {
+            const received: ReceivedProof = {
+                stateProof,
+                evidence: this.getAuditEvidence(dispute, data),
+                genesis: getGenesisSnapshot(this.storage, forkId),
+                // no served state: hash("0x") commits to no snapshot
+                encodedFinalizedState:
+                    (data?.latestFinalizedStateStateMachineState ??
+                        "0x") as Bytes
+            };
+            const verdict = await this.stateProofModule.classify(received);
+            if (verdict.kind === "extended" || verdict.kind === "compacted") {
+                const merged = await this.stateProofModule.apply({
+                    kind: "proof",
+                    received,
+                    verdict,
+                    // the audit stored the posted runs; the install's
+                    // replay to the final point adds its outbound blocks
+                    persistChainData: (replayed) => {
+                        for (const { outboundMessageBlock } of replayed)
+                            if (outboundMessageBlock)
+                                this.storage.outboundMessages.store(
+                                    outboundMessageBlock
+                                );
+                    }
+                });
+                this.logger.info("Accepted dispute proof merged", {
+                    ...metadata,
+                    kind: verdict.kind,
+                    merged
+                });
+                return;
+            }
+            if (
+                verdict.kind === "known" &&
+                verdict.isBelowFinalPoint &&
+                verdict.compaction
+            ) {
+                const isCompacted = await this.stateProofModule.apply({
+                    kind: "compaction",
+                    forkId,
+                    compaction: verdict.compaction
+                });
+                this.logger.info(
+                    "Accepted dispute proof below the final point compacts the stored proof",
+                    { ...metadata, isCompacted }
+                );
+            }
+        } catch (error) {
+            this.logger.warn(
+                "Accepted dispute proof not merged: the stored proof stays",
+                { ...metadata, error: errorMessage(error) }
+            );
+        }
     }
 
     /**
