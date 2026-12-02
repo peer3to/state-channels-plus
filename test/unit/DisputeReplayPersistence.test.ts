@@ -692,8 +692,8 @@ describe("Unit: DisputeValidationService replay persistence", function () {
                 h.getPeer(staged.auditorIndex),
                 (sm, args, modules) =>
                     modules.Codec.encode(
-                        sm.p2pManager.localRpc.dispute
-                            .heldEvidence(args.forkId, args.stateProof)
+                        sm.agreementManager
+                            .getStoredEvidence(args.forkId, args.stateProof)
                             .milestoneSnapshots.at(-1)!,
                         modules.Type.StateSnapshot
                     ) as string,

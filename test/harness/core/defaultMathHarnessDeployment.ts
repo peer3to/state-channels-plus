@@ -30,8 +30,7 @@ export async function deployDefaultMathOnChainContracts(
         timeConfig: params.timeConfig,
         disputeExecutionGasLimit: params.disputeExecutionGasLimit,
         facetAddresses: params.facetAddresses,
-        maxDisputeUploadBytes: params.maxDisputeUploadBytes,
-        maxMilestoneSnapshotBytes: params.maxMilestoneSnapshotBytes
+        maxDisputeUploadBytes: params.maxDisputeUploadBytes
     });
 
     return deployment.address;

@@ -41,11 +41,7 @@ export async function assertPromotionDisputeStanding() {
                     Codec.decode(
                         prepared.encodedDisputeConfirmation,
                         Type.DisputeConfirmation
-                    ),
-                    Codec.decode(
-                        prepared.encodedAuditingData,
-                        Type.DisputeAuditingData
-                    ).milestoneSnapshots
+                    )
                 );
         } catch (error) {
             rejection = tryDecodeCustomError(error)?.name;

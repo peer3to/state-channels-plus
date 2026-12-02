@@ -320,13 +320,6 @@ export class DisputeTamperingActions<
             `Peer ${authorPeerIndex} submitting tampered dispute for fork ${targetForkId}`
         );
 
-        const milestoneSnapshots = dispute.postedAuditingData
-            ? []
-            : await this.harness.dispute.postedMilestoneSnapshots(
-                  dispute,
-                  auditingData.milestoneSnapshots
-              );
-
         // This upload bypasses the poster's DisputeManager, so its own audit
         // of it would dispute the same window again; the contract takes one
         // dispute per participant per window. Its kills still go out.
@@ -342,10 +335,7 @@ export class DisputeTamperingActions<
                           disputeConfirmation,
                           auditingData
                       )
-                    : await channelManager.uploadDispute(
-                          disputeConfirmation,
-                          milestoneSnapshots
-                      );
+                    : await channelManager.uploadDispute(disputeConfirmation);
                 receipt = await txResp.wait();
             } catch (error) {
                 if (!options.final) throw error;
@@ -364,7 +354,6 @@ export class DisputeTamperingActions<
                         else
                             await channelManager.uploadDispute.staticCall(
                                 disputeConfirmation,
-                                milestoneSnapshots,
                                 { blockTag }
                             );
                         replayed = "the replay passed";

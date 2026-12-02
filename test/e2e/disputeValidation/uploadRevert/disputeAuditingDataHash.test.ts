@@ -46,15 +46,14 @@ describe("E2E: dispute validation / uploadRevert / disputeAuditingDataHash", fun
         await h.scenario.preDisputeSetupCalldataPath();
         const peer = h.getPeer(3);
 
-        const { dispute, disputeConfirmation, auditingData } =
+        const { dispute, disputeConfirmation } =
             await h.dispute.fetchConstructedDispute(peer.index);
         expect(dispute.postedAuditingData).to.equal(true);
         await h.tamper.resignDispute(peer.signer, dispute, disputeConfirmation);
 
         try {
             await peer.p2pInstance.stateChannelManagerContract.uploadDispute(
-                disputeConfirmation,
-                auditingData.milestoneSnapshots
+                disputeConfirmation
             );
             expect.fail("expected revert");
         } catch (error: unknown) {

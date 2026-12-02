@@ -38,9 +38,6 @@ export class HarnessContext {
     /** Last tampered dispute object (set by Byzantine blocks) */
     tamperedDisputes: DisputeStruct[] = [];
 
-    /** Snapshots crafted blocks commit to, which no peer holds (set by `craftCoSignedBlock`) */
-    craftedSnapshots: StateSnapshot[] = [];
-
     /** last milestone snapshot before posting snapshot (set by Context.capturePrePostSnapshotContext) */
     lastMilestoneSnapshot?: StateSnapshot;
 
@@ -78,8 +75,6 @@ export type HarnessDeploymentParams = {
     facetAddresses?: string[];
     /** The deployed dispute upload cap in bytes; unset keeps the contract default. */
     maxDisputeUploadBytes?: number;
-    /** The deployed bound of one encoded milestone snapshot in bytes; unset keeps the contract default. */
-    maxMilestoneSnapshotBytes?: number;
 };
 
 export type HarnessOnChainContractsDeploymentParams = HarnessDeploymentParams;
@@ -156,8 +151,6 @@ export type HarnessOptions<
     disputeExecutionGasLimit?: number;
     /** The deployed dispute upload cap in bytes; unset keeps the contract default. */
     maxDisputeUploadBytes?: number;
-    /** The deployed bound of one encoded milestone snapshot in bytes; unset keeps the contract default. */
-    maxMilestoneSnapshotBytes?: number;
     autoConnect?: boolean;
     /** Maximum SDK peers to boot at once. Defaults to two; see PeerTestHarness.setup. */
     peerSetupConcurrency?: number;

@@ -313,7 +313,6 @@ export class PeerTestHarness<
                 options?.disputeExecutionGasLimit ??
                 DEFAULT_HARNESS_DISPUTE_EXECUTION_GAS_LIMIT,
             maxDisputeUploadBytes: options?.maxDisputeUploadBytes,
-            maxMilestoneSnapshotBytes: options?.maxMilestoneSnapshotBytes,
             autoConnect: options?.autoConnect !== false,
             peerSetupConcurrency: options?.peerSetupConcurrency,
             configOverrides: options?.configOverrides || {},
@@ -506,9 +505,8 @@ export class PeerTestHarness<
                     tc: sortedTc,
                     sm: String(stateMachineGasLimit),
                     de: String(disputeExecutionGasLimit),
-                    // the upload bounds are baked into the proxy: 0 is the default
+                    // the upload cap is baked into the proxy: 0 is the default
                     upload: this.options.maxDisputeUploadBytes ?? 0,
-                    snapshot: this.options.maxMilestoneSnapshotBytes ?? 0,
                     maximum:
                         this.options.maxChannelParticipants ??
                         DEFAULT_MAX_CHANNEL_PARTICIPANTS,
@@ -627,9 +625,7 @@ export class PeerTestHarness<
                         harnessConfig: this.harnessConfig,
                         facetAddresses,
                         maxDisputeUploadBytes:
-                            this.options.maxDisputeUploadBytes,
-                        maxMilestoneSnapshotBytes:
-                            this.options.maxMilestoneSnapshotBytes
+                            this.options.maxDisputeUploadBytes
                     }
                 );
                 this.logger.debug(

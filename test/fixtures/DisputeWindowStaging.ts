@@ -38,8 +38,7 @@ export async function assertStateOnlyContribution(
     );
     await (
         await opener.p2pInstance.stateChannelManagerContract.uploadDispute(
-            opening.disputeConfirmation,
-            opening.auditingData.milestoneSnapshots
+            opening.disputeConfirmation
         )
     ).wait();
     const contract = contributor.p2pInstance.stateChannelManagerContract;
@@ -49,8 +48,7 @@ export async function assertStateOnlyContribution(
               contribution.auditingData
           ])
         : contract.interface.encodeFunctionData("uploadDispute", [
-              contribution.disputeConfirmation,
-              contribution.auditingData.milestoneSnapshots
+              contribution.disputeConfirmation
           ]);
     const transaction = await contract.multicall([upload]);
     await transaction.wait();
@@ -103,19 +101,13 @@ export async function assertMissingWindowRefused(
             await h
                 .getPeer(0)
                 .p2pInstance.stateChannelManagerContract.uploadDispute(
-                    opening.disputeConfirmation,
-                    opening.auditingData.milestoneSnapshots
+                    opening.disputeConfirmation
                 )
         ).wait();
         await sleep(h.event.evidencePeriodWaitMs(1));
     }
     const contract = contributor.p2pInstance.stateChannelManagerContract;
-    await expect(
-        contract.uploadDispute(
-            contribution.disputeConfirmation,
-            contribution.auditingData.milestoneSnapshots
-        )
-    )
+    await expect(contract.uploadDispute(contribution.disputeConfirmation))
         .to.be.revertedWithCustomError(
             contract,
             "RaceConditionDisputeWindowNotOpen"
@@ -124,8 +116,7 @@ export async function assertMissingWindowRefused(
     await expect(
         contract.multicall([
             contract.interface.encodeFunctionData("uploadDispute", [
-                contribution.disputeConfirmation,
-                contribution.auditingData.milestoneSnapshots
+                contribution.disputeConfirmation
             ])
         ])
     )

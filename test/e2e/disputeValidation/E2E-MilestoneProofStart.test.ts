@@ -67,23 +67,15 @@ describe("E2E: dispute validation / milestone proof start", function () {
             await assertEarlierStartAuditorKills(h, staging, posted);
         });
 
-        it("E10 ext: omitted data, an inserted milestone above the chain anchor skips a height (broken retained link) → the earlier-start auditor kills it on chain from its own snapshots; newer-start auditors accept", async function () {
+        it("E10 ext: omitted data, an inserted milestone above the chain anchor repeats the earlier-start auditor's final block (broken retained link) → the earlier-start auditor kills it on chain from its own snapshots; newer-start auditors accept", async function () {
             const h = TestSession.getHarness();
             const staging = await stageSplitStartAuditors(h);
-            const [first, second] = await Promise.all([
-                getBlockConfirmation(
-                    h,
-                    staging.submitter,
-                    staging.forkId,
-                    staging.hopHeight - 2
-                ),
-                getBlockConfirmation(
-                    h,
-                    staging.submitter,
-                    staging.forkId,
-                    staging.hopHeight
-                )
-            ]);
+            const kept = await getBlockConfirmation(
+                h,
+                staging.submitter,
+                staging.forkId,
+                staging.hopHeight - 1
+            );
 
             const posted = await postSelfRemovalDispute(
                 h,
@@ -91,9 +83,11 @@ describe("E2E: dispute validation / milestone proof start", function () {
                 (dispute) => {
                     expect(dispute.postedAuditingData).to.equal(false);
                     expectFinalHeadProof(dispute, staging.finalHeight);
-                    // H-3 then H-1: the run does not link through H-2
+                    // H-2 then H-2 again: the run does not link to a next
+                    // height. H-2 is the earlier-start auditor's final point,
+                    // so it still holds that block's snapshot
                     dispute.input.stateProof.milestones.unshift({
-                        blockConfirmations: [first, second]
+                        blockConfirmations: [kept, kept]
                     });
                 },
                 { malicious: true }

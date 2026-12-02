@@ -1,8 +1,9 @@
 // @spec-test-coverage-ignore: own final point staging exercised by explicit StateProofModule declarations
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
 import type StateSnapshot from "@/models/StateSnapshot";
+import { toProvenHistory } from "@/stateProof/storedTail";
 import type { StoredProof } from "@/types/disputes";
-import type { BlockHeight } from "@/types/types";
+import type { BlockHeight, ForkId } from "@/types/types";
 import { Codec, Type } from "@/utils";
 import {
     type StoredProofView,
@@ -25,6 +26,47 @@ export async function stageOwnFinalPoint(
     const view = await storedProofView(h, 0);
     expect(view?.hopHeights, "premise: a stored hop").to.not.be.empty;
     return view!.finalized;
+}
+
+/**
+ * Three peers finalize blocks 0..1 and then 2..4, every block signed by all.
+ * Peer 0's stored proof is then kept with its hop at block 1 in front of its
+ * last hop, as when its compaction does not verify: a valid proof with two
+ * milestones. No peer checks writer timeouts or starts a dispute, and no
+ * block follows, so nothing compacts it again. Returns the stored hop heights.
+ */
+export async function stageStoredProofWithEarlierHop(
+    h: MathPeerTestHarness
+): Promise<{ forkId: ForkId; hopHeights: number[][] }> {
+    await h.lifecycle.start(3, 2); // blocks 0..1
+    const indices = h.peers.map((peer) => peer.index);
+    for (const index of indices) await h.rpcStub.suppressTimeoutCheck(index);
+    await h.dispute.suppressDisputeInitiation(indices);
+    const forkId = h.activeForkId!;
+    const earlier = await storedProofView(h, 0, forkId);
+    const [earlierHop] = toProvenHistory(
+        Codec.decode(earlier!.encoded, Type.StoredProof)
+    ).hops.slice(-1);
+    expect(earlierHop, "premise: a stored hop at block 1").to.not.equal(
+        undefined
+    );
+    await h.transition.advanceState({
+        count: 3,
+        waitForPeers: indices,
+        waitForFinalization: true
+    });
+    const later = Codec.decode(
+        (await storedProofView(h, 0, forkId))!.encoded,
+        Type.StoredProof
+    );
+    await installStoredProof(h, 0, {
+        ...later,
+        hops: [earlierHop, ...later.hops]
+    });
+    return {
+        forkId,
+        hopHeights: (await storedProofView(h, 0, forkId))!.hopHeights
+    };
 }
 
 /** Hops that a staged record holds: the peer's own, or its own with every signature dropped. */

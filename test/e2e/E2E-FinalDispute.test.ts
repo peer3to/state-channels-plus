@@ -1,5 +1,4 @@
 import { Status } from "@/types";
-import { Codec, Type } from "@/utils";
 import {
     commitmentOf,
     committedDisputeLogs
@@ -35,7 +34,7 @@ describe("E2E: final dispute resolution", function () {
         )!;
         const validationCalls = await h.execOnHost(
             targetPeer,
-            async (sm, args, modules) => {
+            async (sm, args) => {
                 const validation = sm.disputeValidationService;
                 const original = validation.validateDispute.bind(validation);
                 let calls = 0;
@@ -53,12 +52,7 @@ describe("E2E: final dispute resolution", function () {
                         false,
                         args.windowCreationTimestamp,
                         args.coordinate,
-                        args.encodedMilestoneSnapshots.map((encoded) =>
-                            modules.Codec.decode(
-                                encoded,
-                                modules.Type.StateSnapshot
-                            )
-                        )
+                        args.disputeAuditingData
                     );
                     return calls;
                 } finally {
@@ -76,12 +70,7 @@ describe("E2E: final dispute resolution", function () {
                     blockNumber: finalLog.blockNumber,
                     logIndex: finalLog.logIndex
                 },
-                encodedMilestoneSnapshots: (
-                    await h.dispute.postedMilestoneSnapshots(staged.dispute)
-                ).map(
-                    (snapshot) =>
-                        Codec.encode(snapshot, Type.StateSnapshot) as string
-                )
+                disputeAuditingData: undefined
             }
         );
         expect(validationCalls).to.equal(0);

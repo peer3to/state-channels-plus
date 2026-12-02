@@ -115,36 +115,9 @@ export class DisputeRpcMethods extends ANetworkRpcMethods<DisputeService> {
     /** Run the real dispute audit on this peer; verdict + stored-proof projection. */
     public runDisputeValidation(
         encodedDispute: string,
-        options:
-            | { encodedAuditingData: string }
-            | { encodedMilestoneSnapshots: string[] }
+        options?: { encodedAuditingData?: string }
     ): Promise<DisputeValidationRun> {
         return this.service.runDisputeValidation(encodedDispute, options);
-    }
-
-    /**
-     * Per milestone of `encodedStateProof` the snapshot its first block
-     * commits to, encoded (`Type.StateSnapshot`); null for one this peer does
-     * not hold.
-     */
-    public getHeldMilestoneSnapshots(encodedStateProof: string): {
-        encodedSnapshots: (string | null)[];
-    } {
-        return {
-            encodedSnapshots: this.service
-                .heldMilestoneSnapshots(
-                    Codec.decode(encodedStateProof, Type.StateProof)
-                )
-                .map(
-                    (snapshot) =>
-                        snapshot &&
-                        (Codec.encode(
-                            snapshot.toStruct(),
-                            Type.StateSnapshot
-                        ) as string)
-                )
-                .map((encoded) => encoded ?? null)
-        };
     }
 
     /**

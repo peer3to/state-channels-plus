@@ -3,11 +3,7 @@ import Block from "@/models/Block";
 import { FraudProofType, toSolidityFraudProofType } from "@/types/sol-enums";
 import type { Address, ForkId, Hash } from "@/types/types";
 import { Codec, Type } from "@/utils";
-import {
-    buildAndEncodeBlock,
-    hash as randomHash,
-    stateSnapshot
-} from "@test/factory";
+import { buildAndEncodeBlock, hash as randomHash } from "@test/factory";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import { expect } from "chai";
 
@@ -36,8 +32,7 @@ async function coSign(
 /**
  * An authentic block at `height` of `forkId` by `author`, confirmed by
  * `coSigners`, linked to `previousBlockHash` (a random hash when omitted,
- * so it links to nothing), committing no state transition result but a
- * snapshot nobody holds: an upload that posts it takes it from the context.
+ * so it links to nothing), committing no state transition result.
  */
 export async function craftCoSignedBlock(
     h: MathPeerTestHarness,
@@ -50,11 +45,6 @@ export async function craftCoSignedBlock(
     }
 ): Promise<Block> {
     const author = peerOf(h, options.author);
-    const committed = stateSnapshot({
-        forkId: options.forkId,
-        blockHeight: options.height
-    });
-    h.context.craftedSnapshots.push(committed);
     const encoded = await buildAndEncodeBlock(author.signer, {
         header: {
             channelId: h.channelId,
@@ -62,8 +52,7 @@ export async function craftCoSignedBlock(
             transactionCnt: options.height,
             participant: author.address
         },
-        previousBlockHash: options.previousBlockHash ?? randomHash(),
-        stateSnapshotHash: committed.hash
+        previousBlockHash: options.previousBlockHash ?? randomHash()
     });
     return coSign(
         h,

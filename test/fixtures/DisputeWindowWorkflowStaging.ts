@@ -419,10 +419,7 @@ export async function prepareLateFalseTimeoutDispute(
                   disputeConfirmation,
                   auditingData
               )
-            : await contract.uploadDispute.estimateGas(
-                  disputeConfirmation,
-                  auditingData.milestoneSnapshots
-              );
+            : await contract.uploadDispute.estimateGas(disputeConfirmation);
         const request = dispute.postedAuditingData
             ? await contract.uploadDisputeWithCalldata.populateTransaction(
                   disputeConfirmation,
@@ -431,7 +428,6 @@ export async function prepareLateFalseTimeoutDispute(
               )
             : await contract.uploadDispute.populateTransaction(
                   disputeConfirmation,
-                  auditingData.milestoneSnapshots,
                   { gasLimit }
               );
         // Fee and chain metadata reads also belong before the deadline wait.
