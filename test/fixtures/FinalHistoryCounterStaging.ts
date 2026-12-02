@@ -19,6 +19,8 @@ import {
 } from "@test/fixtures/OmittedInboundJoinerStaging";
 import { leaveUnposted } from "@test/fixtures/UnpostedExitStaging";
 import type { BlockConfirmationStruct } from "@typechain-types/contracts/V1/types/DataTypes";
+import type { DisputeConflictsWithFinalStateStruct } from "@typechain-types/contracts/V1/types/DisputeFraudProofTypes";
+import type { DisputeStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import { expect } from "chai";
 
 /**
@@ -50,11 +52,43 @@ export async function forgeBlockSignedBy(
 }
 
 /**
+ * The slash set of a conflict kill `counter` at a tail block of `dispute`,
+ * read from the dispute's own blocks: every signer of the conflicting block
+ * and of the blocks after it in its milestone (the staged runs are linked),
+ * that is also in the signer set of the counter's final point.
+ */
+export async function tailConflictSlashes(
+    h: MathPeerTestHarness,
+    dispute: DisputeStruct,
+    counter: DisputeConflictsWithFinalStateStruct
+): Promise<string[]> {
+    const run = dispute.input.stateProof.milestones[
+        Number(counter.milestoneIndex)
+    ]!.blockConfirmations.slice(Number(counter.blockIndex));
+    const runSigners = new Set(
+        run.flatMap((confirmation) =>
+            [
+                ...Block.fromBlockConfirmation(confirmation).allSignerAddresses
+            ].map((address) => String(address).toLowerCase())
+        )
+    );
+    const finalWalk = await h.channelManager.verifyMilestones.staticCall(
+        counter.finalProof
+    );
+    return [...finalWalk.finalizedSignerSet].filter((address) =>
+        runSigners.has(address.toLowerCase())
+    );
+}
+
+/**
  * {@link stageColludersForkAfterAnchor}, then the colluders' omitted-data
  * dispute also carries a forged final point at pending Charlie's final
  * height, authored by colluder 1 and confirmed by colluder 2 but not signed
- * by the disputer (peer 0). Only Charlie's kill may land: the colluders' kills
- * are suppressed. `beforeDispute` runs right before the upload with
+ * by the disputer (peer 0). It is the first block of an earlier milestone,
+ * whose threshold the chain cannot check from the dispute, so its counter
+ * slashes nobody; the tail block at that height in the last milestone gives
+ * the counter that slashes. Only Charlie's kill may land: the colluders'
+ * kills are suppressed. `beforeDispute` runs right before the upload with
  * Charlie's index. Returns the staging, Charlie's final height, the forged
  * final point, the posted dispute and what `beforeDispute` returned.
  */
@@ -75,8 +109,8 @@ export async function postForgedFinalPointConflict<TPrepared = undefined>(
         confirmerIndices: [2]
     });
     const prepared = await beforeDispute?.(staged.charlieIndex);
-    // the forged block is the first block of its own milestone, so it is
-    // a final point of the dispute; the last milestone keeps the anchor
+    // the forged block is the first block of its own milestone before the
+    // last one, which keeps the anchor
     const { dispute } = await h.tamper.postTamperedDispute(0, (tampered) =>
         replaceStateProof(tampered, [
             { blockConfirmations: [forgedFinalPoint] },
@@ -167,7 +201,9 @@ export async function stageExitPointAboveJoin(
  * one block below Charlie's latest final point, whose conflict he cannot
  * prove, and a tail block at that final point
  * (`appendTailAboveBypassHop`). The dispute carries two counters: the tail
- * block's conflict, which slashes nobody, and the hop's regression.
+ * block's conflict, which slashes nobody (its only signer Bob left before
+ * that final point, so he is outside its signer set), and the hop's
+ * regression.
  */
 export async function stageTailConflictAboveBypassHop(h: MathPeerTestHarness) {
     const history = await stageSeatedJoinerHistory(h);

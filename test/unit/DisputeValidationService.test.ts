@@ -1957,8 +1957,10 @@ describe("Unit: DisputeValidationService", function () {
                 final.latestInboundMessageBlockHash,
                 "F is past Charlie's JOIN"
             ).to.equal(history.charlieFinal.latestInboundMessageBlockHash);
-            // a tail block's conflict slashes nobody; the stored regression
-            // slashes the two signers of G that also signed F
+            // the tail block's only signer, Bob, left before Charlie's latest
+            // final point, so its conflict slashes nobody; the stored
+            // regression slashes the signers counted on G's milestone that
+            // are in F's signer set
             const [isKill, slashes] =
                 await h.channelManager.isDisputeFinalPointRegression.staticCall(
                     dispute,

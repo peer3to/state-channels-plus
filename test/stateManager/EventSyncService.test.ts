@@ -28,7 +28,7 @@ describe("EventSyncService", function () {
         await assertRecoveredSlashTimestampAndDedup(TestSession.getHarness());
     });
 
-    it("authoritative slash recovery after a final-history kill whose ChainSlashed logs the killer lost → its local diamond gains exactly the two double signers, not the disputer", async function () {
+    it("authoritative slash recovery after a final-history kill whose ChainSlashed logs the killer lost → its local diamond gains exactly the kill's slashes", async function () {
         await assertFinalHistoryKillSlashRecovery(TestSession.getHarness());
     });
 

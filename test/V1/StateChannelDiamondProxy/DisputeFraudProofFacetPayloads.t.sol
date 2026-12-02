@@ -37,7 +37,8 @@ contract TimeoutTooEarlyPayloadHarness is DisputeFraudProofFacet, UtilityFacet {
     }
 
     function handleTimeoutTooEarly(bytes memory encodedProof, Dispute memory dispute) external view returns (address) {
-        return _handleTimeoutTooEarly(encodedProof, dispute);
+        (address killTarget,) = _handleTimeoutTooEarly(encodedProof, dispute);
+        return killTarget;
     }
 }
 

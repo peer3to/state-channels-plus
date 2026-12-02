@@ -320,12 +320,24 @@ describe("Unit: SpectateService sync proof verification order", function () {
             anchor,
             localFinalized!.height
         );
+        // the relay did not sign the conflicting block: only its author did
+        const stored = (await h
+            .control(requester)
+            .query.getBlockByHeight(forkId, localFinalized!.height)
+            .request())!;
+        const relayIndex = [0, 1].find(
+            (index) => h.getPeer(index).address !== stored.author
+        )!;
         const outcome = await applyPayloads(
             h,
             requester,
             forkId,
             [conflicting],
-            { observeWalks: true, readLocalFinality: true }
+            {
+                observeWalks: true,
+                readLocalFinality: true,
+                responderIndex: relayIndex
+            }
         );
         expect(outcome.walks!.trustedStart.local.answers).to.include(false);
         expect(outcome.walks!.storage.local.answers).to.deep.equal([true]);
@@ -347,6 +359,51 @@ describe("Unit: SpectateService sync proof verification order", function () {
             finalizedHash: String(anchor.hash),
             isStateHeld: false
         });
+    });
+
+    it("a participant requester served an authentic tail block conflicting with its local final point, co-signed by the responder that also signed that final point → the conflict kill slashes the responder: not installed, kept as sync evidence, the responder is rejected and blacklisted", async function () {
+        const h = TestSession.getHarness();
+        const { forkId, anchor, payload } = await stageAnchoredHistory(h, {
+            blocksAfter: 2
+        });
+        const requester = h.getPeer(2);
+        const localFinalized = (await localFinalizedView(h, requester.index))!;
+        const stored = (await h
+            .control(requester)
+            .query.getBlockByHeight(forkId, localFinalized.height)
+            .request())!;
+        // the one participant that is neither the requester nor the author
+        const responderIndex = [0, 1].find(
+            (index) => h.getPeer(index).address !== stored.author
+        )!;
+        // premise: the responder signed the requester's final block
+        expect(stored.confirmationSignerAddresses).to.include(
+            h.getPeer(responderIndex).address
+        );
+        const served = await servingConflictAt(
+            h,
+            payload,
+            anchor,
+            localFinalized.height,
+            [responderIndex]
+        );
+
+        const outcome = await applyPayloads(h, requester, forkId, [served], {
+            responderIndex
+        });
+
+        expect(outcome.outcomes[0]).to.deep.include({
+            accepted: false,
+            threw: ""
+        });
+        expect(outcome.stateWrites).to.deep.equal([0]);
+        expect(outcome.rejections).to.deep.equal([
+            "side chain signed by the responder"
+        ]);
+        expect(outcome.blacklisted).to.equal(true);
+        expect(
+            (await syncEvidenceView(h, requester, anchor))?.finalizedHash
+        ).to.equal(String(anchor.hash));
     });
 
     describe("install decision below the own final point", function () {

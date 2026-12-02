@@ -628,7 +628,7 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             expect(lagging.disputeFraudProofCount).to.equal(0);
         });
 
-        it("U42: an auditor holding a final block at the hop's height kills the dispute with DisputeConflictsWithFinalState, which the chain accepts and which slashes exactly the forged hop's signer", async function () {
+        it("U42: an auditor holding a final block at the hop's height kills the dispute with DisputeConflictsWithFinalState, which the chain accepts and which slashes nobody: the forged hop is the first block of an earlier milestone, whose threshold the chain cannot check from the dispute", async function () {
             const h = TestSession.getHarness();
             const { forkId, disputer, kills, dispute, forgedHopSigner } =
                 await postForgedFinalHopDispute(h);
@@ -660,10 +660,18 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             expect(kill.appliedProofTypes).to.deep.equal([
                 DisputeFraudProofType.DisputeConflictsWithFinalState
             ]);
-            // the forged hop is the first block of its milestone and only its
-            // author signed it; every participant signed the auditor's final
-            // point, so the author alone signed both
-            await h.assert.dispute.slashedOnChainExactly([forgedHopSigner]);
+            // premise: the forged hop's author signed the auditor's final
+            // point, so a slash of it would show here
+            const finalWalk =
+                await h.channelManager.verifyMilestones.staticCall(
+                    proof.finalProof
+                );
+            expect([...finalWalk.finalizedSignerSet]).to.include(
+                forgedHopSigner
+            );
+            // the dispute does not prove an earlier milestone's threshold,
+            // so the conflict at its first block slashes nobody
+            await h.assert.dispute.slashedOnChainExactly([]);
         });
 
         it("the same forged hop, but the conflict's kill does not fit the auditor's per-transaction calldata limit -> the audit does not stop at the conflict: it walks the proof, which cannot finish without the omitted data, so the unsendable counter is stored: false + DisputeConflictsWithFinalState", async function () {

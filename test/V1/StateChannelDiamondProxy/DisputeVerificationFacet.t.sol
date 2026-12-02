@@ -127,7 +127,8 @@ contract DisputeExpiryGuardHarness is
         external
         returns (address)
     {
-        return _handleDisputeBlockAuthorNotParticipant(encodedProof, dispute);
+        (address killTarget,) = _handleDisputeBlockAuthorNotParticipant(encodedProof, dispute);
+        return killTarget;
     }
 
     /// the chain snapshot a block challenge's region is established against
@@ -194,7 +195,8 @@ contract DisputeExpiryGuardHarness is
         view
         returns (address)
     {
-        return _handleDisputeOnChainSlashesNotSubset(encodedProof, dispute);
+        (address killTarget,) = _handleDisputeOnChainSlashesNotSubset(encodedProof, dispute);
+        return killTarget;
     }
 
     function handleInvalidDisputeReason(bytes memory encodedProof, Dispute memory dispute)
@@ -202,7 +204,8 @@ contract DisputeExpiryGuardHarness is
         pure
         returns (address)
     {
-        return _handleInvalidDisputeReason(encodedProof, dispute);
+        (address killTarget,) = _handleInvalidDisputeReason(encodedProof, dispute);
+        return killTarget;
     }
 }
 

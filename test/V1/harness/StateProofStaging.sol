@@ -10,6 +10,7 @@ import {DisputeManagerFacet} from "../../../contracts/V1/StateChannelDiamondProx
 import {DisputeVerificationFacet} from "../../../contracts/V1/StateChannelDiamondProxy/DisputeVerificationFacet.sol";
 import {FraudProofFacet} from "../../../contracts/V1/StateChannelDiamondProxy/FraudProofFacet.sol";
 import {StateProofFacet} from "../../../contracts/V1/StateChannelDiamondProxy/StateProofFacet.sol";
+import {StateSnapshotFacet} from "../../../contracts/V1/StateChannelDiamondProxy/StateSnapshotFacet.sol";
 import {UtilityFacet} from "../../../contracts/V1/StateChannelDiamondProxy/UtilityFacet.sol";
 import {_delegatecall, _isAddressInArray} from "../../../contracts/V1/StateChannelDiamondProxy/utils/GeneralUtils.sol";
 import {MathState, MathStateMachine} from "../../../contracts/V1/examples/MathStateMachine/MathStateMachine.sol";
@@ -39,6 +40,7 @@ contract StateProofHarness is
     DisputeFraudProofFacet,
     DisputeVerificationFacet,
     DisputeManagerFacet,
+    StateSnapshotFacet,
     DisputeWindowSeeding,
     InboundSeeding
 {
@@ -82,6 +84,11 @@ contract StateProofHarness is
     }
 
     /// commits `dispute` in its fork's open window the way `uploadDispute` leaves it
+    /// StateSnapshotFacet's prune after a landed snapshot: the dispute data and the inbound blocks below its head
+    function clearStorage(bytes32 channelId, bytes32 snapshotInboundHash, bool isChannelClosed) external {
+        _clearStorage(channelId, snapshotInboundHash, isChannelClosed);
+    }
+
     function seedDispute(Dispute memory dispute) external {
         DisputeWindow storage window =
             _seedDisputeWindow(dispute.input.channelId, dispute.input.forkId, block.timestamp, block.timestamp);
@@ -450,6 +457,13 @@ abstract contract StateProofStaging is DiamondHarness {
         _replaceBlock(milestone, blockIndex, b, signers);
     }
 
+    /// block `blockIndex` keeps its content and is signed by `signers` (its author first); the hash is unchanged, so
+    /// later blocks keep their links and signatures
+    function _coSign(MilestoneProof memory milestone, uint256 blockIndex, uint256[] memory signers) internal pure {
+        milestone.blockConfirmations[blockIndex] =
+            _blockConfirmation(milestone.blockConfirmations[blockIndex].signedBlock.encodedBlock, signers);
+    }
+
     /// block `blockIndex` no longer links to its predecessor: a structure offense; later blocks are relinked
     function _breakLinkAt(MilestoneProof memory milestone, uint256 blockIndex) internal view {
         Block memory b = _decode(milestone, blockIndex);
@@ -579,7 +593,7 @@ abstract contract StateProofStaging is DiamondHarness {
     }
 
     /// `challenger`'s final-history conflict held: `dispute` is killed and exactly `slashes`, the addresses that signed
-    /// both conflicting final points, are slashed; the disputer and the challenger only when they are among them
+    /// both conflicting histories, are slashed; the disputer and the challenger only when they are among them
     function _assertConflictKilledBy(Dispute memory dispute, address challenger, address[] memory slashes)
         internal
         view

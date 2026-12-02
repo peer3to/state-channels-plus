@@ -12,7 +12,10 @@ import {
     stageBlindPendingBelowRealAnchor,
     stageColludersForkAfterAnchor
 } from "@test/fixtures/DisputeAuditStaging";
-import { postForgedFinalPointConflict } from "@test/fixtures/FinalHistoryCounterStaging";
+import {
+    postForgedFinalPointConflict,
+    tailConflictSlashes
+} from "@test/fixtures/FinalHistoryCounterStaging";
 import { readDisputeKill } from "@test/fixtures/OmittedInboundJoinerStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { expect } from "chai";
@@ -23,7 +26,7 @@ import { expect } from "chai";
 // pending, without the state at the anchor, so he cannot replay their tail.
 
 describe("E2E: dispute validation / dispute that conflicts with a final state", function () {
-    it("the colluders' omitted-data dispute that forks right after the chain anchor is killed on chain by pending Charlie's DisputeConflictsWithFinalState from his own final state, and nobody is slashed: the conflicting blocks are tail blocks of the colluders' last milestone, no final point of theirs", async function () {
+    it("the colluders' omitted-data dispute that forks right after the chain anchor is killed on chain by pending Charlie's DisputeConflictsWithFinalState from his own final state at a tail block of their last milestone, and exactly the colluders that signed that block or a block linked after it are slashed; the colluder that signed none of them is not", async function () {
         const h = TestSession.getHarness();
         const staged = await stageColludersForkAfterAnchor(h);
         const charlie = h.getPeer(staged.charlieIndex);
@@ -82,14 +85,19 @@ describe("E2E: dispute validation / dispute that conflicts with a final state", 
             anchorHeight: staged.anchor.blockHeight,
             auditorFinalHeight: finalHeight!
         });
-        await h.assert.dispute.slashedOnChainExactly([]);
+        // each crafted block is signed by its author alone, peer 0 or 1;
+        // all three colluders signed Charlie's final point
+        const slashed = await tailConflictSlashes(h, dispute, counter);
+        expect(slashed, "premise: the tail has signers").to.not.deep.equal([]);
+        expect(slashed).to.not.include(h.getPeer(2).address);
+        await h.assert.dispute.slashedOnChainExactly(slashed);
         await h.assert.dispute.mirroredSlashesExactly(
             [1, 2, staged.charlieIndex],
-            []
+            slashed
         );
         await h.assert.dispute.notBlacklistedBy(
             [staged.charlieIndex],
-            disputer.address
+            h.getPeer(2).address
         );
         // the counter needed no state at the anchor
         expect(
@@ -97,7 +105,7 @@ describe("E2E: dispute validation / dispute that conflicts with a final state", 
         ).to.equal(false);
     });
 
-    it("the colluders' omitted-data dispute also carries a forged final point at pending Charlie's final height, authored by colluder 1 and confirmed by colluder 2 but not signed by the disputer → Charlie's DisputeConflictsWithFinalState kill lands on chain and slashes exactly colluders 1 and 2, who signed both conflicting final points", async function () {
+    it("the colluders' omitted-data dispute also carries a forged final point at pending Charlie's final height as the first block of an earlier milestone, authored by colluder 1 and confirmed by colluder 2 → its counter slashes nobody, since the chain cannot check that milestone's threshold; Charlie's DisputeConflictsWithFinalState kill lands at the tail block of the last milestone instead and slashes exactly its signers and those of the blocks linked after it, not colluder 2", async function () {
         const h = TestSession.getHarness();
         const { staged, finalHeight, forgedFinalPoint, dispute } =
             await postForgedFinalPointConflict(h);
@@ -131,9 +139,11 @@ describe("E2E: dispute validation / dispute that conflicts with a final state", 
             kill.appliedEncodedProofs[0]!,
             DisputeFraudProofType.DisputeConflictsWithFinalState
         );
-        // the kill names the forged final point, not a tail block
-        expect(Number(counter.milestoneIndex)).to.equal(0);
-        expect(Number(counter.blockIndex)).to.equal(0);
+        // the kill names a tail block of the last milestone, not the forged
+        // final point
+        expect(Number(counter.milestoneIndex)).to.equal(
+            dispute.input.stateProof.milestones.length - 1
+        );
         await expectConflictWithAuditorsFinalBlock(h, {
             auditorIndex: staged.charlieIndex,
             dispute,
@@ -151,13 +161,23 @@ describe("E2E: dispute validation / dispute that conflicts with a final state", 
             first.address,
             second.address
         ]);
-        await h.assert.dispute.slashedOnChainExactly([
-            first.address,
-            second.address
-        ]);
+        // the forged final point at that height is accepted, and slashes
+        // nobody
+        const [isForgedKill, forgedSlashes] =
+            await h.channelManager.isDisputeConflictingWithFinalState.staticCall(
+                dispute,
+                { ...counter, milestoneIndex: 0, blockIndex: 0 }
+            );
+        expect(isForgedKill).to.equal(true);
+        expect([...forgedSlashes]).to.deep.equal([]);
+        // the crafted tail is signed by peers 0 and 1 only
+        const slashed = await tailConflictSlashes(h, dispute, counter);
+        expect(slashed, "premise: the tail has signers").to.not.deep.equal([]);
+        expect(slashed).to.not.include(second.address);
+        await h.assert.dispute.slashedOnChainExactly(slashed);
         await h.assert.dispute.mirroredSlashesExactly(
             [1, 2, staged.charlieIndex],
-            [first.address, second.address]
+            slashed
         );
     });
 
