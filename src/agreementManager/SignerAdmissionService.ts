@@ -149,7 +149,9 @@ class SignerAdmissionService {
      * on the fork. Nothing to load when every confirmation signer is in
      * `previous`'s participants or the block's joiners, which hold the
      * resulting participants too. A caller that holds the state mutex calls
-     * this before it, then reads the admission with `heldRunsOnly`.
+     * this before it, then reads the admission with `heldRunsOnly`. A
+     * signature that recovers no signer has none to admit: the pipeline
+     * drops it under the mutex (`normalizeConfirmationSignatures`).
      */
     public async loadAdmissionRuns(
         block: Block,
@@ -159,10 +161,17 @@ class SignerAdmissionService {
             ...this.storage.getParticipantsUnionFromSnapshots(previous),
             ...getJoiners(block.messageBlocks)
         ]);
+        const isOutsideSigner = (signature: Signature) => {
+            try {
+                return !blockUnion.has(block.signatureToAddress(signature));
+            } catch {
+                return false;
+            }
+        };
         const hasOutsideSigner = [...block.allSignatures].some(
             (signature) =>
                 signature !== block.originalSignature &&
-                !blockUnion.has(block.signatureToAddress(signature))
+                isOutsideSigner(signature)
         );
         const genesis = this.storage.stateSnapshots.getGenesisSnapshotByForkId(
             block.forkId
