@@ -5,6 +5,7 @@ import type { Address, BlockHeight, ForkId } from "@/types/types";
 import { Codec, Type } from "@/utils";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import { storedProofView } from "@test/fixtures/StoredProofStaging";
+import { authorUntilTurnOf } from "@test/fixtures/UnpostedExitStaging";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 
@@ -126,10 +127,10 @@ async function nextInTurnOrder(
 /**
  * Four peers with every snapshot post and timeout check off, so the chain
  * anchor stays at the genesis and the stored proofs keep their exit hops.
- * Peer 3 leaves while peer 1's broadcast is suppressed: peer 1 signs the
- * leave block, and no other peer receives that signature. Its broadcast is
- * restored only once it holds every other signature on the leave block, so
- * nothing relays that block again. Then `blocksAfter` blocks finalize the
+ * Peer 3 leaves on its next turn while peer 1's broadcast is suppressed:
+ * peer 1 signs the leave block, and no other peer receives that signature.
+ * Its broadcast is restored only once it holds every other signature on the
+ * leave block, so nothing relays that block again. Then `blocksAfter` blocks finalize the
  * leave, and peer 1's signature reaches the others on the blocks above it
  * only. Returns the fork, the silenced peer 1, the observer peer 0 and the
  * height of the leave block.
@@ -147,6 +148,7 @@ export async function stageExitHopMissingSignature(
     const leaverIndex = 3;
     const silenced = h.getPeer(1);
     const observer = h.getPeer(0);
+    await authorUntilTurnOf(h, leaverIndex, [0, 1, 2, leaverIndex]);
     await h.byzantine.stubBroadcast(silenced.index);
     await h.transition.participantLeaveStateTransition({
         leaverIndex,

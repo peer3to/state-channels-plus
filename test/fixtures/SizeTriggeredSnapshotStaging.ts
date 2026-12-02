@@ -7,6 +7,7 @@ import {
 } from "@/stateManager/snapshotUpdate/sizeTrigger";
 import type { SizeTriggeredPost } from "@/stateManager/snapshotUpdate/SnapshotUpdateService";
 import type { Address, ForkId } from "@/types/types";
+import { authorUntilTurnOf } from "@test/fixtures/UnpostedExitStaging";
 
 /**
  * A dispute upload cap whose half is below the encoded size of one hop of
@@ -24,10 +25,10 @@ export const TWO_HOPS_ABOVE_HALF_CAP = 2_048;
 
 /**
  * Starts four peers with `TWO_HOPS_ABOVE_HALF_CAP` and no idle-writer
- * timeout. Peer 3 leaves with its snapshot posts suppressed, so no post of
- * its own lands its exit, and the other three author blocks to a final
- * point above the exit: their stored proofs hold the exit hop and the last
- * hop. With `suppressRemainingPosts` their posts send nothing either.
+ * timeout. Peer 3 leaves on its next turn with its snapshot posts
+ * suppressed, so no post of its own lands its exit, and the other three
+ * author blocks to a final point above the exit: their stored proofs hold
+ * the exit hop and the last hop. With `suppressRemainingPosts` their posts send nothing either.
  */
 export async function stageKeptExitHop(
     h: MathPeerTestHarness,
@@ -50,6 +51,10 @@ export async function stageKeptExitHop(
         : [h.getPeer(leaverIndex)];
     for (const peer of suppressed)
         await h.control(peer).stub.stubPostStateSnapshot().request();
+    await authorUntilTurnOf(h, leaverIndex, [
+        ...remainingPeerIndices,
+        leaverIndex
+    ]);
     await h.transition.participantLeaveStateTransition({
         leaverIndex,
         waitForFinalization: true

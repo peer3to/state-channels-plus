@@ -1758,10 +1758,11 @@ export async function stageLowerHopConflictServedByRelay(
 }
 
 /**
- * `peer`'s signing on `forkId`, where it writes next: it is asked to write
- * the fork's next block, then whether its stored copy of that block carries
- * its own signature (no stored copy: none), and whether it holds an own
- * dispute marker on the fork.
+ * `peer`'s signing on `forkId`, where it writes next: it is asked to write,
+ * then whether its stored copy of the block above its latest block of the
+ * fork carries its own signature (no stored copy: none), and whether it
+ * holds an own dispute marker on the fork. The height comes from the blocks
+ * it executed on the fork, so a write on a fork that replaced it is not read.
  */
 export async function readSigningOn(
     h: MathPeerTestHarness,
@@ -1771,9 +1772,13 @@ export async function readSigningOn(
     const query = h.control(peer).query;
     expect(
         await query.getNextToWrite().request(),
-        "premise: it writes next on the fork"
+        "premise: it writes next"
     ).to.equal(peer.address);
-    const nextHeight = await query.getNextBlockHeight(forkId).request();
+    const latestHeight = await query.getLatestBlockHeight(forkId).request();
+    expect(latestHeight, "premise: it holds a block of the fork").to.not.equal(
+        null
+    );
+    const nextHeight = latestHeight! + 1;
     // resolves once its block production has committed the block or declined
     await peer.p2pInstance.p2pContractInstance.add(1);
     const signers = await blockSignersAt(h, peer.index, forkId, nextHeight);

@@ -137,8 +137,9 @@ export async function applyAnchoredSyncPayloadOverTopUp(
 }
 
 /**
- * {@link applyAnchoredSyncPayloadOverTopUp} with the run served as is, while
- * the requester records the state-mutex task held at each of its inbound-run
+ * A blind spectator (`stageHopOverTopUpForBlindSpectator`) applies peer 0's
+ * payload, whose hop above the spectator's final point consumes a top-up,
+ * while it records the state-mutex task held at each of its inbound-run
  * loads (`recordInboundRunLoads`).
  */
 export async function applyAnchoredSyncPayloadOverTopUpRecordingRunLoads(
@@ -148,14 +149,14 @@ export async function applyAnchoredSyncPayloadOverTopUpRecordingRunLoads(
     rejections: string[];
     mutexTasks: (string | null)[];
 }> {
-    const { forkId, latestHeight, payload } =
-        await stageAnchoredPayloadOverTopUp(h);
-    const loads = await h.rpcStub.recordInboundRunLoads(2);
+    const { forkId, spectator, responder, latestHeight, payload } =
+        await stageHopOverTopUpForBlindSpectator(h);
+    const loads = await h.rpcStub.recordInboundRunLoads(spectator.index);
     try {
         const applied = await applyPinnedSyncPayload(
             h,
-            h.getPeer(2),
-            h.getPeer(0),
+            spectator,
+            responder,
             forkId,
             latestHeight,
             payload
@@ -164,6 +165,68 @@ export async function applyAnchoredSyncPayloadOverTopUpRecordingRunLoads(
     } finally {
         await loads.restore();
     }
+}
+
+/**
+ * Three participants and a synced spectator that then drops every
+ * network-delivered block confirmation. Peer 0 posts the anchor, then final
+ * points above it consume a top-up of peer 0: the spectator's final point
+ * stays at the anchor, and peer 0's payload for its head carries a hop that
+ * consumes the top-up's inbound run.
+ */
+async function stageHopOverTopUpForBlindSpectator(h: MathPeerTestHarness) {
+    await h.lifecycle.start(3, 0);
+    const participants = [0, 1, 2];
+    // created and synced before block 0 so startup cannot spend the next
+    // author's timestamp window
+    const spectator = h.getPeer((await h.join.addSpectatorWait()).index);
+    await h.transition.advanceState({
+        count: 3,
+        waitForPeers: participants,
+        waitForFinalization: true
+    });
+    await h.assert.sync.peersInSyncWait({
+        peerIndices: [...participants, spectator.index]
+    });
+    await h.rpcStub.dropNetworkConfirmations(spectator.index);
+    const forkId = h.activeForkId!;
+    const responder = h.getPeer(0);
+    expect(
+        await h.transition.postSnapshotWait({
+            peerIndex: responder.index,
+            forkId: String(forkId)
+        })
+    ).to.not.equal(undefined);
+    await h.join.forceInboundJoinWait({
+        participant: responder.address,
+        observePeerIndices: participants
+    });
+    // final points above the anchor that consume the top-up
+    await h.transition.advanceState({
+        count: 2,
+        waitForPeers: participants,
+        waitForFinalization: true
+    });
+    const latestHeight = (await h
+        .control(responder)
+        .query.getLatestBlockHeight(forkId)
+        .request())!;
+    expect(
+        await h.control(spectator).query.getLatestBlockHeight(forkId).request(),
+        "premise: the spectator is behind the served head"
+    ).to.be.lessThan(latestHeight);
+    const served = await h
+        .control(responder)
+        .spectate.generateSyncPayload(h.channelId, forkId, latestHeight)
+        .request({ timeoutMs: h.event.protocolEventTimeoutMs() });
+    expect(served).to.not.equal(null);
+    return {
+        forkId,
+        spectator,
+        responder,
+        latestHeight,
+        payload: Codec.decode(served!.encodedSyncPayload, Type.SyncPayload)
+    };
 }
 
 /** A fork whose final points consumed a top-up of peer 0; peer 0 serves its payload. */

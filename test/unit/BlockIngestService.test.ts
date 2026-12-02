@@ -458,6 +458,50 @@ describe("Unit: BlockIngestService", function () {
             );
         });
 
+        it("a fresh block whose confirmations carry a signature that recovers no signer → its admission loads no run for it: the signature is stripped, the sender cut, and the block stored", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 0);
+            const { leader, observer, authored, startHeight, forkId } =
+                await h.transition.authorNextBlockOffWireWait();
+            const confirmation = decodeConfirmation(
+                authored.encodedBlockConfirmation
+            );
+            // r = 0: the contracts reject it, so no signer recovers
+            const malformedSignature = "0x" + "00".repeat(64) + "1b";
+
+            await h.transition.ingestBlockConfirmationWait({
+                peerIndex: observer.index,
+                blockConfirmation: {
+                    signedBlock: confirmation.signedBlock,
+                    signatures: [
+                        ...confirmation.signatures,
+                        malformedSignature as Bytes
+                    ]
+                },
+                ingestOptions: {
+                    origin: BlockOrigin.NETWORK,
+                    senderAddress: leader.address
+                },
+                waitForProcessed: false
+            });
+
+            const query = h.control(observer).query;
+            await h.event.waitForBlockConfirmationProcessed({
+                peerIndex: observer.index,
+                blockHash: authored.hash
+            });
+            expect(
+                await query.isBlacklisted(leader.address).request()
+            ).to.equal(true);
+            const stored = await query
+                .getBlockByHeight(forkId, startHeight)
+                .request();
+            expect(stored!.hash).to.equal(authored.hash);
+            expect(stored!.confirmationSignatures).to.not.include(
+                malformedSignature
+            );
+        });
+
         it("a never-member key signs a fresh block whose own carried inbound run the peer cannot fetch → judged at once: its signature is stripped, the sender cut, and the block stored while the run's events are still held", async function () {
             const h = TestSession.getHarness();
             const lagging = 2;

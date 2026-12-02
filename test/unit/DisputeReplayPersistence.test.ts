@@ -981,7 +981,7 @@ describe("Unit: DisputeValidationService replay persistence", function () {
             ).to.equal(true);
         });
 
-        it("U87: the dispute's blocks leave the pending auditor's JOIN unconsumed -> the latest state is the audit result, the auditor stays PENDING_PARTICIPANT with its view and force-join state unchanged", async function () {
+        it("U87: the dispute's blocks leave the pending auditor's JOIN unconsumed -> the latest state is the audit result, the auditor stays PENDING_PARTICIPANT with its force-join state unchanged and its view moved to the proof's final point", async function () {
             const h = TestSession.getHarness();
             const staged = await stagePendingAuditorBehindJoin(h, {
                 consumeJoin: false
@@ -1007,9 +1007,17 @@ describe("Unit: DisputeValidationService replay persistence", function () {
             );
 
             expect(run).to.include({ outcome: "returned", isValid: true });
-            expect(await activeView(h, staged.pendingIndex)).to.deep.equal(
-                before
+            // the accepted proof's merge installs its final point (the first
+            // block of the last milestone): only the next height moves
+            const finalPoint = Block.fromBlockConfirmation(
+                staged.dispute.input.stateProof.milestones.at(-1)!
+                    .blockConfirmations[0]
             );
+            expect(finalPoint.height).to.be.at.least(before.nextBlockHeight);
+            expect(await activeView(h, staged.pendingIndex)).to.deep.equal({
+                ...before,
+                nextBlockHeight: finalPoint.height + 1
+            });
             expect(
                 await holdsAuditedState(
                     h,

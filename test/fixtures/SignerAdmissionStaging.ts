@@ -54,13 +54,33 @@ export async function signStoredBlockAs(
  * `stageJoinThenLeave` (with its `exitPost` option), then peer 0 has not
  * advanced over its blocks yet: it holds no final point above the genesis.
  * Its one hop from the genesis spans the join and the exit, and the joiner
- * is in neither the genesis nor the post-exit snapshot.
+ * is in neither the genesis nor the post-exit snapshot. With
+ * `otherNextWriter`, one more fully signed block follows first when peer 0
+ * writes next, so peer 1 writes the next block.
  */
 export async function stageJoinAndExitInOneHop(
     h: MathPeerTestHarness,
-    options: { exitPost?: "landed" | "suppressed" } = {}
+    options: {
+        exitPost?: "landed" | "suppressed";
+        otherNextWriter?: boolean;
+    } = {}
 ): Promise<JoinExitStaging> {
     const staging = await stageJoinThenLeave(h, options);
+    if (options.otherNextWriter) {
+        const query = h.control(h.getPeer(0)).query;
+        if ((await query.getNextToWrite().request()) === h.getPeer(0).address) {
+            await h.transition.advanceState({
+                count: 1,
+                waitForPeers: [0, 1],
+                waitForFinalization: true
+            });
+            staging.latestHeight++;
+        }
+        expect(
+            await query.getNextToWrite().request(),
+            "premise: peer 1 writes next"
+        ).to.equal(h.getPeer(1).address);
+    }
     await h
         .control(h.getPeer(0))
         .stub.rebuildStoredProof(staging.forkId, { finalizeThrough: -1 })
@@ -79,13 +99,16 @@ export async function stageJoinAndExitInOneHop(
  * signer admission over that hop stays unresolved until `arrive` delivers
  * the block through the inbound-message handler.
  */
-export async function stageHopRunLost(h: MathPeerTestHarness): Promise<
+export async function stageHopRunLost(
+    h: MathPeerTestHarness,
+    options: { otherNextWriter?: boolean } = {}
+): Promise<
     JoinExitStaging & {
         lostInboundBlockHash: string;
         arrive: () => Promise<void>;
     }
 > {
-    const staging = await stageJoinAndExitInOneHop(h);
+    const staging = await stageJoinAndExitInOneHop(h, options);
     const peer = h.getPeer(0);
     const lostInboundBlockHash = await h.execOnHost(
         peer,
@@ -282,12 +305,15 @@ export async function signerAdmissionView(
 }
 
 /**
- * `stageHopRunLost`; the next writer authors its block off-wire and peer 0
- * ingests it from the network with the joiner's signature added. That
- * signature needs the inbound run peer 0 lost, so the block waits for it.
+ * `stageHopRunLost` with peer 1 as the next writer; it authors its block
+ * off-wire and peer 0 ingests it from the network with the joiner's
+ * signature added. That signature needs the inbound run peer 0 lost, so the
+ * block waits for it.
  */
 export async function ingestFreshBlockAwaitingLostRun(h: MathPeerTestHarness) {
-    const { forkId, joinerIndex, arrive } = await stageHopRunLost(h);
+    const { forkId, joinerIndex, arrive } = await stageHopRunLost(h, {
+        otherNextWriter: true
+    });
     const { leader, observer, authored, startHeight } =
         await h.transition.authorNextBlockOffWireWait({
             observerIndex: 0

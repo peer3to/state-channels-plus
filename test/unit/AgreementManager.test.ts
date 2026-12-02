@@ -842,6 +842,13 @@ describe("Unit: AgreementManager", function () {
                     (await qd.getNextBlockHeight(forkId).request()) === 4,
                 h.event.protocolEventTimeoutMs()
             );
+            // the stored proof advances after the commit, in passes: block
+            // 1's state is replayed between them
+            await waitFor(
+                async () =>
+                    (await localFinalizedView(h, 3, forkId))?.height === 1,
+                h.event.protocolEventTimeoutMs()
+            );
 
             const [a, b, c, d] = h.peers.map((peer) => peer.address);
             const s1 = await signersAt(1);
