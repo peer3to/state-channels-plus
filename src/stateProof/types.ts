@@ -175,6 +175,9 @@ export enum ConflictLoser {
 /** A received block and the different block this node holds at its height. */
 export type BlockPair = { held: Block; received: Block };
 
+/** A block pair with every signer of both blocks but this node (`findDoubleSigners`). */
+export type DoubleSignedPair = BlockPair & { doubleSigners: Set<Address> };
+
 /** The verdict of a received proof against this node's record (`classify`). */
 export type ProofVerdict =
     | { kind: "invalid"; reason: string }
@@ -196,7 +199,7 @@ export type ProofVerdict =
           loser?: ConflictLoser;
           /** the slash sets of the final-history kills that hold against the received proof */
           doubleSigners: Address[];
-          blockPairs: BlockPair[];
+          blockPairs: DoubleSignedPair[];
           /** the conflict was found on a proof that passes from this node's final point */
           isFromFinalPoint: boolean;
           /** the received proof ends below this node's final point */

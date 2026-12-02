@@ -1,6 +1,6 @@
 import type { SignerAdmission } from "@/agreementManager/SignerAdmissionService";
 import { Block, StateSnapshot } from "@/models";
-import type { BlockPair } from "@/stateProof/types";
+import type { DoubleSignedPair } from "@/stateProof/types";
 import type { QueuedBlockEntry } from "@/storage/QueueStorage";
 import { BlockValidationResult, Signature } from "@/types";
 import type { Address, ForkId } from "@/types/types";
@@ -21,7 +21,7 @@ export type ParticipantSnapshots = {
 export type SyncedProofConflict = {
     forkId: ForkId;
     /** each pair of different blocks at one height with every signer of both but this peer (`findDoubleSigners`) */
-    doubleSignedPairs: (BlockPair & { doubleSigners: Set<Address> })[];
+    doubleSignedPairs: DoubleSignedPair[];
     /** the served final history kills this node's own proof: its own history is the side chain */
     isOwnHistoryKilled: boolean;
 };

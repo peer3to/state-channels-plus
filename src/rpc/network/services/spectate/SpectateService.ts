@@ -6,7 +6,6 @@ import type P2PManager from "@/P2PManager";
 import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
 import { HandshakeCompletedGuard } from "@/rpc/network/guards";
 import type { ReductionComputation } from "@/stateManager/reduction/ReductionComputationService";
-import { findDoubleSigners } from "@/stateManager/utils/findDoubleSigners";
 import {
     ConflictLoser,
     type InstallableVerdict,
@@ -1461,14 +1460,7 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
             return { synced: false };
         }
         const stateManager = this.p2pManager.stateManager;
-        const doubleSignedPairs = verdict.blockPairs.map((pair) => ({
-            ...pair,
-            doubleSigners: findDoubleSigners(
-                pair.held,
-                pair.received,
-                stateManager.checksumSignerAddress
-            )
-        }));
+        const doubleSignedPairs = verdict.blockPairs;
         const bothHistoriesSigners = new Set<Address>([
             ...verdict.doubleSigners,
             ...doubleSignedPairs.flatMap(({ doubleSigners }) => [

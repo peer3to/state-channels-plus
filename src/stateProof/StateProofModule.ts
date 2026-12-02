@@ -46,6 +46,7 @@ import {
 } from "./types";
 import { Block, BlockCoordinates, StateProof, StateSnapshot } from "@/models";
 import type EventSyncService from "@/stateManager/eventSync/EventSyncService";
+import { findDoubleSigners } from "@/stateManager/utils/findDoubleSigners";
 import type Storage from "@/storage";
 import type { BlockPredecessor } from "@/storage/QueueStorage";
 
@@ -1610,7 +1611,10 @@ class StateProofModule {
             : { kind: "undecided", walk };
     }
 
-    /** A conflict verdict: its basis is a same-height pair when one exists, else an inbound regression. */
+    /**
+     * A conflict verdict: its basis is a same-height pair when one exists,
+     * else an inbound regression. Each pair carries its double signers.
+     */
     private toConflict(
         walk: ProofTierWalk,
         blockPairs: BlockPair[],
@@ -1629,7 +1633,14 @@ class StateProofModule {
                     ? ConflictBasis.SameHeight
                     : ConflictBasis.InboundRegression,
             ...found,
-            blockPairs,
+            blockPairs: blockPairs.map((pair) => ({
+                ...pair,
+                doubleSigners: findDoubleSigners(
+                    pair.held,
+                    pair.received,
+                    this.ports.getSignerAddress()
+                )
+            })),
             walk,
             ownPoint:
                 this.getView(forkId)?.finalized ??
