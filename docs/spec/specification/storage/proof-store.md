@@ -26,9 +26,11 @@ membership hops above the construction anchor and the latest point that can be p
 node keeps them in one **stored proof** for its active fork, together with the executed blocks above
 that point and the state at the head, so a reader takes the proven part, the unfinalized tail and the
 head from it. Proofs the node verifies for other
-purposes (a dispute audit, a synchronization) never enter executed history or the stored proof, and
-the node keeps no copy of them: an audit keeps only its audit result in the dispute store
-([dispute-evidence.md](./dispute-evidence.md)), and a synchronization keeps nothing of a proof it
+purposes (a dispute audit, a synchronization) never enter executed history, and the node keeps no
+copy of them: an audit keeps its audit result in the dispute store
+([dispute-evidence.md](./dispute-evidence.md)), a proof enters the stored proof only through the merge
+of a synchronization or of an accepted dispute audit
+([`REQ-PROOFSTORE-3-FDNJYN`](proof-store.md#req-proofstore-3-fdnjyn)), and a synchronization keeps nothing of a proof it
 does not install ([`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](../peer-communication/synchronization.md#req-sync-5-m7w6jx)).
 
 Terms used in this document:
@@ -150,7 +152,8 @@ new final point, and the node holds the state there. The walk runs on the local 
 asks the chain only when the local walk completes with a false result; an error is no result and
 keeps the record. When the minimal form does not verify, the node MUST try the hops as appended and
 log it, so one bad drop or cut never stops the advance. An advance with no later final point writes
-nothing. The dispute audit never writes the stored proof.
+nothing. The dispute audit's walk and replay never write the stored proof; only the merge of an
+accepted audit's proof does ([`REQ-PROOFSTORE-3-FDNJYN`](proof-store.md#req-proofstore-3-fdnjyn)).
 
 **<a id="req-proofstore-3-fdnjyn"></a>`REQ-PROOFSTORE-3-FDNJYN` — Seeding from a verified
 synchronization.** After a received proof verifies in synchronization
@@ -177,6 +180,14 @@ received proof that ends at the stored final point changes nothing it proves; th
 it enter the tail as executed blocks. When the run consumed by the
 last hop is not held, so that hop cannot be cut, nothing is written. A received proof is merged
 only through its verdict against the stored proof ([`REQ-PROOFSTORE-10-0TA996`](proof-store.md#req-proofstore-10-0ta996)).
+The proof of a dispute that the node's audit accepts on its active fork is merged the same way once
+the audit has ended, never while the audit holds the fork: its verdict against the stored proof is
+applied as a synchronization applies it. An extended or compacted proof is written, with the install
+of its final point when the node's height is below it; a proof that ends below the own final point
+gives only its smaller hops and installs no state; any other verdict writes nothing. The served state
+is the posted latest finalized state; without posted data only the node's own state at the final point
+can base an install. The write drops itself when the record changed since its staging. Proposed, for
+the design owner's decision (2026-12-02).
 How a received proof merges with a stored proof it does not extend is
 [`OQ-SPEC-PROOFSTORE-4-WJWVVW`](../open-questions.md#oq-spec-proofstore-4-wjwvvw) beyond those verdicts.
 
@@ -228,7 +239,8 @@ local final point is the record's final point when the record holds a hop, and n
 final points the node can prove for a counter are the record's hop points above the local mirror's
 anchor, fewest hops first; the exact final proof at such a point is the record's hops up to that
 hop. A hop that the minimal form dropped is no longer such a point. At any other height the node has
-no final proof: an audit keeps no proof, so it adds no such point.
+no final proof: an audit adds such a point only through the merge of its accepted proof
+([`REQ-PROOFSTORE-3-FDNJYN`](proof-store.md#req-proofstore-3-fdnjyn)).
 
 **<a id="req-proofstore-8-r38ky5"></a>`REQ-PROOFSTORE-8-R38KY5` — History pruning.** There is no
 setting: every node prunes. With each write of the stored proof, in the same synchronous step, the
@@ -336,9 +348,10 @@ merge writes only the stored proof and the state it names. The verdict is one of
   hops, or as many hops in fewer bytes, than the record's and verify from the anchor; those hops then
   replace the record's, its points stay, and the responder takes no verdict. Decided by the design
   owner (review of 2026-12-02, F11): "merge a verified received proof into the stored proof, then bring
-  it back to minimal form". That this is built only for an agreeing proof that ends below the own
-  final point, and not for an audited proof, is proposed, for the design owner's decision
-  (2026-12-02);
+  it back to minimal form". That this is built for an agreeing proof that ends below the own final
+  point, received in a synchronization or accepted by a dispute audit
+  ([`REQ-PROOFSTORE-3-FDNJYN`](proof-store.md#req-proofstore-3-fdnjyn)), is proposed, for the design
+  owner's decision (2026-12-02);
 - lost own block: above the own final point it holds a block this node signed and does not hold; it
   merges as an extension does and the block is replayed;
 - undecided: it passes only from a start below the own final point and no final-history kill holds;
@@ -418,7 +431,8 @@ trust boundary is proof intake: a received proof is untrusted until it verifies.
 
 - **Poisoned history.** A verified proof can carry signed blocks that never executed. Kept as
   executed history, such a block could displace an honest block or ground a false accusation against an
-  honest author. An audit keeps only its audit result, a synchronization keeps nothing of a proof it
+  honest author. An audit keeps its audit result and merges into the stored proof only a proof it
+  accepted, as a synchronization merges one; a synchronization keeps nothing of a proof it
   does not install, and a dispute replay stores nothing
   ([`REQ-PROOFSTORE-8-R38KY5`](proof-store.md#req-proofstore-8-r38ky5)).
 - **Torn install.** A state installed without its stored proof, or a stored proof published for an
@@ -539,7 +553,7 @@ the merge; a record moved past the received final point is kept and the merge go
 **Setup and stimulus:**
 
 Queue an advance for a fork after the active fork changed; hold a re-root of the record across a
-successor fork's genesis install; let an audit verify a later final point than the node's own.
+successor fork's genesis install.
 
 **Expected result:**
 
@@ -549,8 +563,6 @@ since its read is dropped; no writer outside the node's own history moves the fi
 **Required permutations:**
 
 <a id="inv-proofstore-2-4k6815.t1.p1"></a>`INV-PROOFSTORE-2-4K6815.T1.P1` — An advance of the old fork after a fork change writes nothing, and the new fork's record stays.
-
-<a id="inv-proofstore-2-4k6815.t1.p2"></a>`INV-PROOFSTORE-2-4K6815.T1.P2` — An audit that verifies a later final point than the node's own leaves the stored proof unchanged.
 
 <a id="inv-proofstore-2-4k6815.t1.p3"></a>`INV-PROOFSTORE-2-4K6815.T1.P3` — A re-root of the old fork's record, held while the successor fork's genesis install writes the successor's record, writes nothing when released, and the successor's record stays.
 
@@ -665,14 +677,17 @@ final point.
 
 Synchronize a node to a later final point than its own, and to the final point it already holds;
 synchronize from the own final point with a last hop that the served final point covers; apply the
-compaction of a proof that ends below the own final point, directly and through the real sync request.
+compaction of a proof that ends below the own final point, directly and through the real sync request;
+let a dispute audit accept a proof that ends at a later final point than the auditor's own, its state
+posted, directly and from the chain's dispute event.
 
 **Expected result:**
 
 A later final point is written with its state; the same final point changes nothing; a last hop that
 the received final point covers is dropped; a compaction below the own final point replaces the
 record's hops up to the received final point and keeps the record's points, with no penalty for the
-responder.
+responder; an accepted audit's proof merges as a synchronization's does: the record ends at its final
+point with its state.
 
 **Required permutations:**
 
@@ -685,6 +700,10 @@ responder.
 <a id="req-proofstore-3-fdnjyn.t1.p4"></a>`REQ-PROOFSTORE-3-FDNJYN.T1.P4` — The compaction of a proof that ends below the own final point is applied: the record keeps its final point and holds the received hop and its own hop above it.
 
 <a id="req-proofstore-3-fdnjyn.t1.p5"></a>`REQ-PROOFSTORE-3-FDNJYN.T1.P5` — Through the real sync request, a responder whose proof ends below the member's final point and holds the signature its exit hop lacks: the stored proof takes the smaller exit hop and keeps its final point, and the responder is not penalized.
+
+<a id="req-proofstore-3-fdnjyn.t1.p6"></a>`REQ-PROOFSTORE-3-FDNJYN.T1.P6` — A dispute audit accepts a proof that ends at a later final point than the auditor's own, its state posted: the proof merges, and the stored proof ends at that final point with its state.
+
+<a id="req-proofstore-3-fdnjyn.t1.p7"></a>`REQ-PROOFSTORE-3-FDNJYN.T1.P7` — Through the chain's dispute event, a pending participant below the head audits an honest dispute whose auditing data is posted: once the audit ends, its stored proof ends at the disputer's final point with its state.
 
 #### <a id="req-proofstore-4-xb8z9w.t1"></a>`REQ-PROOFSTORE-4-XB8Z9W.T1`
 

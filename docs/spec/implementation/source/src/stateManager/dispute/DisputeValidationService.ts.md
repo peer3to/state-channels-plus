@@ -13,6 +13,7 @@
   Contradicts: audit replay can still run over history that sync persistence contaminated with retained, unexecuted proof support and produce an unsupported accusation. The audit itself keeps only its audit result (the latest snapshot and, when held, its state) of what it verifies but does not execute; executed history includes its replayed tail ([`FIND-PROOF-PERSISTENCE-1-HYC9DS`](../../../../../audit/open-findings.md#find-proof-persistence-1-hyc9ds)).
 - [`REQ-DIS-12-AXY60R` (Posted auditing data MUST carry an outbound run that, cut at the current…)](../../../../../specification/disputes/disputes.md#req-dis-12-axy60r)
 - [`REQ-FP-7-4DD0D7` (A valid dispute fraud proof applied within the kill period kills the committed…)](../../../../../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7)
+- [`REQ-PROOFSTORE-3-FDNJYN` (Seeding from a verified synchronization)](../../../../../specification/storage/proof-store.md#req-proofstore-3-fdnjyn)
 - [`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](../../../../../specification/peer-communication/synchronization.md#req-sync-5-m7w6jx)
   Partial: `findReverseFinalHistoryKills` finds the regression kill only when `findSkippedJoin` finds the skipped JOIN in this peer's own inbound store ([`FIND-SYNC-REVERSE-JOIN-1-RMCAQE`](../../../../../audit/open-findings.md#find-sync-reverse-join-1-rmcaqe)).
 
@@ -183,6 +184,7 @@ Audit order and evidence
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P165` — An older dispute whose latest block the auditor pruned, the window created before that block's wait time: the too-early counter, which the chain accepts and which slashes the disputer
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P166` — The dispute ends at the author's copy of the block the auditor holds, that held block's calldata is posted and its wait not over: no too-early counter; the chain refuses one and slashes its sender
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P167` — A malformed forfeit signature on an early timeout: the audit does not throw and stores the too-early counter, which the chain accepts
+- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P168` — An accepted dispute whose proof ends at a later final point than the auditor's own, its state posted: after the audit the proof merges into the stored proof, which ends at that final point with its state
 
 ## UNIT-TEST-DISPUTE-VALIDATION-SERVICE-2-7H4K2D
 

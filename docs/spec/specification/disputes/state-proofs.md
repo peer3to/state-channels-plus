@@ -159,7 +159,11 @@ not required. For example, finality at 70 does not require retaining a separate 
 A dispute audit whose walk accepted the proof and whose replay was valid keeps only an audit result
 for that dispute in the dispute store: the latest snapshot the audit accepted and, when held, the
 encoded latest state there ([dispute-evidence.md](../storage/dispute-evidence.md)). No block,
-snapshot, state or membership change point is written for it, and no proof is kept. When a hop's
+snapshot, state or membership change point is written for it by the audit. Once the audit has
+ended, an accepted proof of the active fork merges into the stored proof as a synchronization's does
+([`REQ-PROOFSTORE-3-FDNJYN` (Seeding from a verified synchronization)](../storage/proof-store.md#req-proofstore-3-fdnjyn)):
+that merge, not the audit result, may install the proof's final point (proposed, for the design
+owner's decision, 2026-12-02). When a hop's
 final block that the walk verified conflicts with the block held at its height, the audit result
 is kept as well, and the conflict is judged again (proposed, for the design owner's decision,
 2026-12-02: the reduction needs it, and the auditor follows the reduced fork). The
@@ -598,7 +602,7 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-10-jmvhtb.t2.p10"></a>`REQ-SP-10-JMVHTB.T2.P10` — A side dispute replays the same author's re-signed copy of the honest tail block at a height the view leaves free, then the honest dispute replays the real block there; the side replay leaves no block there, the honest dispute is valid with no dispute counter and no proof against the real block's author, and the honest latest state is the audit result.
 
-<a id="req-sp-10-jmvhtb.t2.p11"></a>`REQ-SP-10-JMVHTB.T2.P11` — A threshold-final head an audit verified but never executed is kept only as the dispute's audit result: no store of executed or replayed blocks holds its block, snapshot or state, and the audit result holds the snapshot and the state.
+<a id="req-sp-10-jmvhtb.t2.p11"></a>`REQ-SP-10-JMVHTB.T2.P11` — A threshold-final head an audit verified above the auditor's final point, its state posted: the audit result holds the snapshot and the state, and the merge of the accepted proof installs the head's state.
 
 <a id="req-sp-10-jmvhtb.t2.p13"></a>`REQ-SP-10-JMVHTB.T2.P13` — The final-dispute genesis inputs read a latest snapshot and state kept only as an audit result.
 
@@ -846,7 +850,7 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 **Required permutations:**
 
-<a id="req-sp-8-9zccej.t2.p1"></a>`REQ-SP-8-9ZCCEJ.T2.P1` — An audit-verified final block above the active view is not block history, and no exact final proof at its height is built, since an audit keeps no proof; default construction remains bounded by the active view.
+<a id="req-sp-8-9zccej.t2.p1"></a>`REQ-SP-8-9ZCCEJ.T2.P1` — An audit-verified final block above the active view, its state posted, merges with the accepted proof: the exact final proof at its height is built, and default construction ends at it.
 
 <a id="req-sp-8-9zccej.t2.p2"></a>`REQ-SP-8-9ZCCEJ.T2.P2` — Backward search finds the latest final point and retains its unfinalized tail inside one chain-valid milestone.
 

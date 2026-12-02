@@ -129,7 +129,7 @@ Specification cases tested: 3/11. Untested: T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T
 Specification cases tested: 4/4.
 
 [`INV-PROOFSTORE-2-4K6815` (The record may lag history but never lead it)](../specification/storage/proof-store.md#inv-proofstore-2-4k6815)
-Specification cases tested: 3/3.
+Specification cases tested: 2/2.
 
 [`INV-PROOFSTORE-3-VTD51G` (The final point never moves down and never changes at one height)](../specification/storage/proof-store.md#inv-proofstore-3-vtd51g)
 Specification cases tested: 2/2.
@@ -249,7 +249,7 @@ Specification cases tested: 1/6. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P6.
 Specification cases tested: 1/5. Untested: T1.P1, T1.P2, T1.P4, T1.P5.
 
 [`REQ-BLOCK-PIPE-11-DCHAJ2` (Signature admission by participant union)](../specification/block-progression/block-processing.md#req-block-pipe-11-dchaj2)
-Specification cases tested: 17/21. Untested: T1.P1, T1.P5, T1.P6, T1.P12.
+Specification cases tested: 18/22. Untested: T1.P1, T1.P5, T1.P6, T1.P12.
 
 [`REQ-CDSTORE-1-ECWBNY` (Coordinate-keyed calldata with exact matching)](../specification/storage/calldata-and-timeouts.md#req-cdstore-1-ecwbny)
 Specification cases tested: 2/5. Untested: T1.P1, T1.P4, T1.P5.
@@ -756,7 +756,7 @@ Specification cases tested: 2/2.
 Specification cases tested: 21/21.
 
 [`REQ-PROOFSTORE-3-FDNJYN` (Seeding from a verified synchronization)](../specification/storage/proof-store.md#req-proofstore-3-fdnjyn)
-Specification cases tested: 5/5.
+Specification cases tested: 7/7.
 
 [`REQ-PROOFSTORE-4-XB8Z9W` (Re-rooting on a chain anchor advance)](../specification/storage/proof-store.md#req-proofstore-4-xb8z9w)
 Specification cases tested: 9/9.
