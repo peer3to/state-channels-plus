@@ -756,7 +756,7 @@ Specification cases tested: 2/2.
 Specification cases tested: 21/21.
 
 [`REQ-PROOFSTORE-3-FDNJYN` (Seeding from a verified synchronization)](../specification/storage/proof-store.md#req-proofstore-3-fdnjyn)
-Specification cases tested: 7/7.
+Specification cases tested: 8/8.
 
 [`REQ-PROOFSTORE-4-XB8Z9W` (Re-rooting on a chain anchor advance)](../specification/storage/proof-store.md#req-proofstore-4-xb8z9w)
 Specification cases tested: 9/9.

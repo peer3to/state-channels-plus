@@ -185,6 +185,7 @@ Audit order and evidence
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P166` — The dispute ends at the author's copy of the block the auditor holds, that held block's calldata is posted and its wait not over: no too-early counter; the chain refuses one and slashes its sender
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P167` — A malformed forfeit signature on an early timeout: the audit does not throw and stores the too-early counter, which the chain accepts
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P168` — An accepted dispute whose proof ends at a later final point than the auditor's own, its state posted: after the audit the proof merges into the stored proof, which ends at that final point with its state
+- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P169` — An accepted honest dispute, its state posted, that no local tier proves (the auditor holds no final point of its own, its local diamond misses the inbound run a hop consumes) and the chain's walk accepts: the proof is not merged and not walked again, and the auditor's stored proof keeps its final point
 
 ## UNIT-TEST-DISPUTE-VALIDATION-SERVICE-2-7H4K2D
 

@@ -161,7 +161,8 @@ A dispute audit whose walk accepted the proof and whose replay was valid keeps o
 for that dispute in the dispute store: the latest snapshot the audit accepted and, when held, the
 encoded latest state there ([dispute-evidence.md](../storage/dispute-evidence.md)). No block,
 snapshot, state or membership change point is written for it by the audit. Once the audit has
-ended, an accepted proof of the active fork merges into the stored proof as a synchronization's does
+ended, a proof of the active fork that the audit accepted from a local start (the node's own final
+point or the local mirror's anchor) merges into the stored proof as a synchronization's does
 ([`REQ-PROOFSTORE-3-FDNJYN` (Seeding from a verified synchronization)](../storage/proof-store.md#req-proofstore-3-fdnjyn)):
 that merge, not the audit result, may install the proof's final point (proposed, for the design
 owner's decision, 2026-12-02). When a hop's

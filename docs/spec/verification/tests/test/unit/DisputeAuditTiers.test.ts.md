@@ -6,7 +6,7 @@ Test file: [test/unit/DisputeAuditTiers.test.ts](../../../../../../test/unit/Dis
 
 Exercises the three audit proof tiers with real local and chain state. Cases check missing or stale starts, fatal execution failures, protected history, exact counter targets and replay fallback.
 
-Snapshot state-hash tampering uses the shared byzantine harness action. One case parks the audit after its walk reads the held history and before the replay (`holdProofWalks` with `afterWalkStart`), advances the final point so the old final state is pruned, and then releases the walk.
+Snapshot state-hash tampering uses the shared byzantine harness action. One case parks the audit after its walk reads the held history and before the replay (`holdProofWalks` with `afterWalkStart`), advances the final point so the old final state is pruned, and then releases the walk; it also observes the local and chain `verifyMilestones` walks from the release on and expects none, so the replay ran at the first tier. One case rebuilds the auditor's stored proof with no final point of its own while its mirror misses a consumed top-up, so only the chain's walk accepts an honest dispute with posted data; the auditor's stored final point is read before and after the audit.
 
 ## Tests
 
@@ -14,6 +14,7 @@ Snapshot state-hash tampering uses the shared byzantine harness action. One case
 - `U27: no locally finalized state -> the local diamond's walk accepts, no chain walk, true`: REQ-SP-9-RNXP56.T1.P1, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P24
 - `U28: the local diamond misses the inbound run a hop consumes -> no local tier proves it, the chain's walk accepts, true`: REQ-SP-9-RNXP56.T1.P2, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P25
 - `an honest dispute that fails only from the auditor's final point (its local diamond misses the inbound run a hop consumes) -> no final-history counter is offered and no final proof is built: true, no proof`: REQ-FP-7-4DD0D7.T10.P53, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P158
+- `an honest dispute, its data posted, that no local tier proves (the auditor holds no final point of its own, its local diamond misses the inbound run a hop consumes) -> the chain's walk accepts it, true, and the accepted proof does not merge: the auditor still holds no final point`: REQ-PROOFSTORE-3-FDNJYN.T1.P8, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P169
 - `D4: an authentic block conflicts with the local final point -> the conflict counter is stored before any tier walk`: REQ-FP-7-4DD0D7.T2.P1, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P34
 - `U28 (audit entry): the mirror holds no same-fork anchor (it walks from the genesis) and its walk fails -> the chain's anchor walk accepts, true`: REQ-SP-9-RNXP56.T1.P3, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P26
 - `U29: every tier rejects the proof (the posted snapshot of block 0 is block 1's) -> invalid at the chain, false + DisputeInvalidStateProof`: REQ-SP-9-RNXP56.T7.P2, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P105

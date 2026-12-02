@@ -170,7 +170,8 @@ counter punishing the submitter.
   that kill again alone. An upload refused because the evidence period already expired lost that
   race to another auditor's evidence: it is a no-op, with or without a kill in front of it
   ([`OQ-SPEC-EVIDENCE-RACE-1-TKNWBJ` (Interpreting a lost evidence race)](../open-questions.md#oq-spec-evidence-race-1-tknwbj)). A kill-and-dispute refused as a whole because its kill
-  is moot (the chain refuses it as a race another landing settled, as a lone kill's no-op) sends
+  is moot (the chain refuses it as a race another landing settled, as a lone kill's no-op), at the
+  send or in the block that mined it, sends
   the node's own upload again without the kill, then the kill alone, and a failed kill stays fatal.
   Any other failure of the whole (a kill period already over, a gas cap below the replay, a refused
   upload) is handled as the upload's failure, with no resend. A replacement queued behind the node's own

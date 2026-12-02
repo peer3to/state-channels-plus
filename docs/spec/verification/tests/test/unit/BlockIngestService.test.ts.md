@@ -52,7 +52,10 @@ held. A spectator synced above an anchor that consumed a top-up it never stored,
 held, strips a never-member signature without cutting the sender and stores the block at once.
 A joiner added and removed in one hop signs a fresh block above its exit while a recording stub
 notes the state-mutex task at every inbound-run load: runs are loaded, none while the mutex is held
-for the block, and the signature is stored.
+for the block, and the signature is stored. In a second case the observer lost the newest inbound
+block of that run (`stageHopRunRecoverable`) and its inbound writes run, so only event recovery from
+the chain restores it: the recovery runs before the mutex, the block is never held for the run
+(`recordInboundRunHolds`), and it is stored on its first judgement with the signature.
 
 Two cases hold a fresh block for an inbound run its observer lost
 (`ingestFreshBlockAwaitingLostRun`): the observer's own hop lost the newest inbound block of its
@@ -90,3 +93,4 @@ agreement window and expires: it is neither held nor queued, and it is not store
 - `a fresh block held for an inbound run this peer lost, and the run never arrives → it leaves the hold only once its agreement window has ended, so the next judgment expires it: it is never held again`: REQ-BLOCK-PIPE-11-DCHAJ2.T1.P24, UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P70
 - `a leaver signs a fresh block above its exit at a peer whose departure hop is not final, while a queued stored-proof write is held → judged without waiting for the write: the block is stored with that signature while the write is still held`: REQ-BLOCK-PIPE-11-DCHAJ2.T1.P20
 - `a joiner added and removed in one hop signs a fresh block above its exit → the inbound run its admission reads is loaded before the state mutex, never under it, and the signature is admitted`: UNIT-TEST-BLOCK-INGEST-1-JV64AS.P16
+- `a joiner added and removed in one hop signs a fresh block above its exit, and this peer lost the newest inbound block of that hop's run while the chain keeps its log → the run is recovered from the chain before the state mutex, never under it: the block is never held and is stored on its first judgement with the signature`: UNIT-TEST-BLOCK-INGEST-1-JV64AS.P17

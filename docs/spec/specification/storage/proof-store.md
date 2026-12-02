@@ -182,7 +182,11 @@ last hop is not held, so that hop cannot be cut, nothing is written. A received 
 only through its verdict against the stored proof ([`REQ-PROOFSTORE-10-0TA996`](proof-store.md#req-proofstore-10-0ta996)).
 The proof of a dispute that the node's audit accepts on its active fork is merged the same way once
 the audit has ended, never while the audit holds the fork: its verdict against the stored proof is
-applied as a synchronization applies it. An extended or compacted proof is written, with the install
+applied as a synchronization applies it. The verdict is taken from the walk that accepted the proof
+in the audit, from the node's own final point or the local mirror's anchor; the proof is never
+walked again for the merge. A proof the audit accepted only from the chain's anchor, or did not
+judge, is not merged: a proof that the node's own walks did not prove does not change the stored
+proof on another walk's say-so, and it can still arrive by synchronization. An extended or compacted proof is written, with the install
 of its final point when the node's height is below it; a proof that ends below the own final point
 gives only its smaller hops and installs no state; any other verdict writes nothing. The served state
 is the posted latest finalized state; without posted data only the node's own state at the final point
@@ -679,7 +683,8 @@ Synchronize a node to a later final point than its own, and to the final point i
 synchronize from the own final point with a last hop that the served final point covers; apply the
 compaction of a proof that ends below the own final point, directly and through the real sync request;
 let a dispute audit accept a proof that ends at a later final point than the auditor's own, its state
-posted, directly and from the chain's dispute event.
+posted, directly and from the chain's dispute event; let a dispute audit accept such a proof only from
+the chain's anchor.
 
 **Expected result:**
 
@@ -687,7 +692,8 @@ A later final point is written with its state; the same final point changes noth
 the received final point covers is dropped; a compaction below the own final point replaces the
 record's hops up to the received final point and keeps the record's points, with no penalty for the
 responder; an accepted audit's proof merges as a synchronization's does: the record ends at its final
-point with its state.
+point with its state; a proof accepted only from the chain's anchor does not merge: the record keeps
+its final point.
 
 **Required permutations:**
 
@@ -704,6 +710,8 @@ point with its state.
 <a id="req-proofstore-3-fdnjyn.t1.p6"></a>`REQ-PROOFSTORE-3-FDNJYN.T1.P6` — A dispute audit accepts a proof that ends at a later final point than the auditor's own, its state posted: the proof merges, and the stored proof ends at that final point with its state.
 
 <a id="req-proofstore-3-fdnjyn.t1.p7"></a>`REQ-PROOFSTORE-3-FDNJYN.T1.P7` — Through the chain's dispute event, a pending participant below the head audits an honest dispute whose auditing data is posted: once the audit ends, its stored proof ends at the disputer's final point with its state.
+
+<a id="req-proofstore-3-fdnjyn.t1.p8"></a>`REQ-PROOFSTORE-3-FDNJYN.T1.P8` — A dispute audit accepts an honest proof, its state posted, that ends above the auditor's final point, but no local tier proves it (the auditor holds no final point of its own and its local mirror misses the inbound run a hop consumes) and only the chain's walk accepts it: the proof does not merge, and the stored proof keeps its final point.
 
 #### <a id="req-proofstore-4-xb8z9w.t1"></a>`REQ-PROOFSTORE-4-XB8Z9W.T1`
 

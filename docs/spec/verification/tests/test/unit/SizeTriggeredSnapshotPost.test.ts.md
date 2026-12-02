@@ -11,8 +11,9 @@ it also checks that the chain snapshot stays at genesis. The two-hop cases stage
 2,048-byte cap: peer 3 leaves with its own exit post suppressed and the others author a final point
 above the exit, with every post suppressed, so each record holds the exit hop and the last hop. The
 poster is found with `isSnapshotPoster` from the record's final point. A member's top-up on chain
-gives the pending-inbound case; a tampered dispute without milestones, uploaded by a non-poster,
-opens the window for the disputed-fork case.
+gives the pending-inbound case. For the disputed-fork case a non-poster builds its dispute under a
+raised local cap (no dispute that carries the two hops fits 2,048 bytes), strips its milestones, and
+uploads it: it fits the chain's cap and opens the window.
 
 ## Tests
 
