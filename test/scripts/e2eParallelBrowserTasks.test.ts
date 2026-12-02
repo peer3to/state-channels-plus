@@ -249,7 +249,8 @@ describe("parallel browser task discovery", function () {
             "run-p2p-webrtc-e2e",
             "run-transport-holepunch-e2e",
             "run-transport-local-e2e",
-            "run-worker-contract-executor"
+            "run-worker-contract-executor",
+            "run-worker-light-client"
         ]);
     });
 
@@ -355,7 +356,8 @@ describe("parallel browser task discovery", function () {
             "run-p2p-webrtc-e2e",
             "run-transport-holepunch-e2e",
             "run-transport-local-e2e",
-            "run-worker-contract-executor"
+            "run-worker-contract-executor",
+            "run-worker-light-client"
         ]);
     });
 
