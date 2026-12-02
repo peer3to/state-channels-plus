@@ -155,52 +155,39 @@ export default class DisputeValidationService {
     }
 
     /**
-     * The final-history kills a proof this peer did not build meets against
-     * this peer's final history, none stored: the slash set of each counter
-     * the chain accepts (`findFinalHistoryCounters`). Empty when no kill
-     * holds: the proof then shows no conflict with this peer's final history.
+     * The slash set of each final-history counter the chain accepts against
+     * `stateProof` with F from `history`, none stored. The proof is judged
+     * as the state proof of a synthetic dispute of `forkId` that carries
+     * nothing else, so it never reaches a commitment check. Empty when no
+     * kill holds: the proof then shows no conflict with that history.
      */
-    public async findFinalHistoryKills(
-        forkId: ForkId,
-        stateProof: StateProofStruct,
-        evidence: StateProofEvidence
-    ): Promise<Address[][]> {
-        return await this.findSyntheticDisputeKills(
-            forkId,
-            stateProof,
-            evidence,
-            await this.agreementManager.getOwnFinalHistory(forkId)
-        );
-    }
-
-    /**
-     * The reverse direction: the final-history kills the final history of
-     * a received `stateProof` that `walk` verified meets against this
-     * peer's own proof, none stored. This peer's proof is the one its
-     * dispute would carry, through its latest block with the tail
-     * (`tryBuildStateProof`); F comes from the received hops
-     * (`getReceivedFinalHistory`). A holding kill shows this peer's own
-     * history is the side chain. Empty without an own proof.
-     */
-    public async findReverseFinalHistoryKills(
+    public async findSyntheticDisputeKills(
         forkId: ForkId,
         stateProof: StateProofStruct,
         evidence: StateProofEvidence,
-        walk: ProofTierWalk
+        history: FinalHistory
     ): Promise<Address[][]> {
-        const own = await this.stateProofModule.tryBuildStateProof(forkId);
-        if (!own) return [];
-        return await this.findSyntheticDisputeKills(
-            forkId,
-            own.stateProof,
-            own.evidence,
-            await this.stateProofModule.getReceivedFinalHistory(
+        const dispute: DisputeStruct = {
+            input: {
+                channelId: this.stateManager.channelId,
                 forkId,
+                latestStateSnapshotHash: ethers.ZeroHash,
+                latestInboundMessageBlockHash: ethers.ZeroHash,
+                lastInboundMessageBlockHeight: 0,
                 stateProof,
-                evidence,
-                walk
-            )
-        );
+                onChainSlashes: [],
+                disputeAuditingDataHash: ethers.ZeroHash,
+                disputer: ethers.ZeroAddress,
+                timeout: getEmptyTimeoutStruct(),
+                selfRemoval: false,
+                requireExistingDisputeWindow: false
+            },
+            postedAuditingData: false,
+            outputSnapshotDataHash: ethers.ZeroHash
+        };
+        return (
+            await this.findFinalHistoryCounters(dispute, evidence, history)
+        ).map(({ slashes }) => slashes);
     }
 
     /** `validateDispute` while its fork is held. */
@@ -335,41 +322,6 @@ export default class DisputeValidationService {
                 chosen.store();
             }
         };
-    }
-
-    /**
-     * The slash set of each final-history counter the chain accepts against
-     * `stateProof` with F from `history`, none stored. The proof is judged
-     * as the state proof of a synthetic dispute of `forkId` that carries
-     * nothing else, so it never reaches a commitment check.
-     */
-    private async findSyntheticDisputeKills(
-        forkId: ForkId,
-        stateProof: StateProofStruct,
-        evidence: StateProofEvidence,
-        history: FinalHistory
-    ): Promise<Address[][]> {
-        const dispute: DisputeStruct = {
-            input: {
-                channelId: this.stateManager.channelId,
-                forkId,
-                latestStateSnapshotHash: ethers.ZeroHash,
-                latestInboundMessageBlockHash: ethers.ZeroHash,
-                lastInboundMessageBlockHeight: 0,
-                stateProof,
-                onChainSlashes: [],
-                disputeAuditingDataHash: ethers.ZeroHash,
-                disputer: ethers.ZeroAddress,
-                timeout: getEmptyTimeoutStruct(),
-                selfRemoval: false,
-                requireExistingDisputeWindow: false
-            },
-            postedAuditingData: false,
-            outputSnapshotDataHash: ethers.ZeroHash
-        };
-        return (
-            await this.findFinalHistoryCounters(dispute, evidence, history)
-        ).map(({ slashes }) => slashes);
     }
 
     /**

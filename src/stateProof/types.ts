@@ -1,5 +1,6 @@
 import type { Block, StateSnapshot } from "@/models";
-import type { BlockHeight, Bytes } from "@/types/types";
+import type { StoredProof, StoredProofHop } from "@/types/disputes";
+import type { Address, BlockHeight, Bytes, ForkId } from "@/types/types";
 import type { ProofWalkInputStruct } from "@typechain-types/contracts/V1/StateChannelManagerInterface";
 import type {
     MessageBlockStruct,
@@ -92,4 +93,128 @@ export type FinalHistory = {
     proveAt: (
         finalHeight: BlockHeight
     ) => Promise<ProofWalkInputStruct | undefined>;
+};
+
+/** A proof received in sync: the walk inputs, its fork genesis and the served state at its final point. */
+export type ReceivedProof = {
+    stateProof: StateProofStruct;
+    evidence: StateProofEvidence;
+    /** the fork genesis the sync checked (2.6) */
+    genesis: StateSnapshot;
+    encodedFinalizedState: Bytes;
+};
+
+/** The state a sync installs and where its last-run replay starts. */
+export type ReplayBase = StatePoint & {
+    /** the blocks from the base's to the final point, replayed before the install */
+    blocks: Block[];
+};
+
+/** What an installable verdict installs: the walk, the replay base and the tail above the final point. */
+export type ReceivedInstall = {
+    walk: ProofTierWalk;
+    base: ReplayBase;
+    /** the received blocks above the final point, for the block pipeline */
+    replay: Block[];
+    /** the latest block the proof reaches; -1 for the fork genesis */
+    provenHeight: BlockHeight;
+};
+
+/** Why a received proof and this node's record conflict. */
+export enum ConflictBasis {
+    /** a block of the received proof and a held block differ at one height */
+    SameHeight = "sameHeight",
+    /** a final-history kill holds and no held block differs: an inbound regression */
+    InboundRegression = "inboundRegression"
+}
+
+/** Which history loses a conflict. */
+export enum ConflictLoser {
+    Received = "received",
+    Own = "own",
+    Both = "both"
+}
+
+/** A received block and the different block this node holds at its height. */
+export type BlockPair = { held: Block; received: Block };
+
+/** The verdict of a received proof against this node's record (`classify`). */
+export type ProofVerdict =
+    | { kind: "invalid"; reason: string }
+    | ({ kind: "extended" } & ReceivedInstall)
+    | ({
+          kind: "compacted";
+          /** the record the smaller hops replace the hops of */
+          record: StoredProof;
+          hops: StoredProofHop[];
+      } & ReceivedInstall)
+    | ({ kind: "known"; isBelowFinalPoint: false } & ReceivedInstall)
+    | { kind: "known"; isBelowFinalPoint: true; walk: ProofTierWalk }
+    | { kind: "undecided"; walk: ProofTierWalk }
+    | ({ kind: "lostOwnBlock"; height: BlockHeight } & ReceivedInstall)
+    | {
+          kind: "conflict";
+          basis: ConflictBasis;
+          /** undefined when no final-history kill holds in either direction */
+          loser?: ConflictLoser;
+          /** the slash sets of the final-history kills that hold against the received proof */
+          doubleSigners: Address[];
+          blockPairs: BlockPair[];
+          /** the conflict was found on a proof that passes from this node's final point */
+          isFromFinalPoint: boolean;
+          /** the received proof ends below this node's final point */
+          isBelowFinalPoint: boolean;
+          walk: ProofTierWalk;
+          ownPoint: StateSnapshot;
+          receivedPoint: StateSnapshot;
+      };
+
+/** A verdict `unsafeMergeReceived` writes: the received proof installs from its replay base. */
+export type InstallableVerdict = Extract<ProofVerdict, { base: ReplayBase }>;
+
+/** The result of `unsafeMergeReceived`. */
+export enum MergeResult {
+    /** the record and the state are written, or the node already holds that point */
+    Merged = "merged",
+    /** the record changed since the verdict, or cannot be written now: ask again */
+    Stale = "stale",
+    /** an executed block conflicts, or the install failed: nothing written */
+    Aborted = "aborted"
+}
+
+/** The verdict of a re-root to a new anchor (`reRootStoredProof`). */
+export enum ReRootVerdict {
+    ReRooted = "rerooted",
+    Known = "known",
+    /** the anchor is above this node's head: it is behind the chain */
+    Behind = "behind",
+    /** the record changed meanwhile: the next chain event re-roots again */
+    Undecided = "undecided",
+    /** the anchor is not on this node's history */
+    Conflict = "conflict"
+}
+
+/** What the module reads from the services built after it. */
+export type ReceivedProofPorts = {
+    verifyStateProof: (
+        forkId: ForkId,
+        stateProof: StateProofStruct,
+        evidence: StateProofEvidence,
+        fromTier?: ProofTier.LocalFinalized | ProofTier.LocalDiamond
+    ) => Promise<ProofTierWalk>;
+    /** the slash sets of the final-history kills `history` gives against `stateProof` (the chain's gate) */
+    findFinalHistoryKills: (
+        forkId: ForkId,
+        stateProof: StateProofStruct,
+        evidence: StateProofEvidence,
+        history: FinalHistory
+    ) => Promise<Address[][]>;
+    getOwnFinalHistory: (forkId: ForkId) => Promise<FinalHistory>;
+    getSignerAddress: () => Address;
+    /** installs the state as the latest; `persist` runs in its synchronous step */
+    installLatestState: (
+        snapshot: StateSnapshot,
+        encodedState: Bytes,
+        persist: () => boolean
+    ) => Promise<boolean>;
 };

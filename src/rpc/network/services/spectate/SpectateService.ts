@@ -1,17 +1,20 @@
 import SpectateServiceRpcMethods from "./SpectateRpcMethods";
 import { DisconnectPolicy } from "@/DisconnectPolicy";
 import { END_OF_BLOCK_LOG_INDEX } from "@/eventHandlers/EventHandler";
-import { Block, StateSnapshot } from "@/models";
+import { StateSnapshot } from "@/models";
 import type P2PManager from "@/P2PManager";
 import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
 import { HandshakeCompletedGuard } from "@/rpc/network/guards";
 import type { ReductionComputation } from "@/stateManager/reduction/ReductionComputationService";
 import { findDoubleSigners } from "@/stateManager/utils/findDoubleSigners";
 import {
-    ProofTier,
-    type ProofTierWalk,
-    type StatePoint,
-    type StateProofEvidence
+    type BlockPair,
+    ConflictLoser,
+    type InstallableVerdict,
+    MergeResult,
+    type ProofVerdict,
+    type ReceivedProof,
+    type ReplayedPoint
 } from "@/stateProof/types";
 import NetworkTransport from "@/transport/NetworkTransport";
 import { DisputeWindowVerification, SyncPayload } from "@/types";
@@ -23,23 +26,10 @@ import { channelKey } from "@/utils/channelKey";
 import { errorMessage } from "@/utils/errorMessage";
 import { isLocalEvmExecutionFailure } from "@/utils/evmErrorHandler";
 import { LoggerUtils } from "@/utils/LoggerUtils";
+import type { MessageBlockStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 import { DisputeStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import { StateProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
 import { ZeroHash } from "ethers";
-
-/** The state a sync installs and where its last-run replay starts. */
-type SyncReplayBase = StatePoint & {
-    /** the blocks from the base's to the final point, replayed before the install */
-    blocks: Block[];
-};
-
-type VerifiedSync = {
-    walk: ProofTierWalk;
-    evidence: StateProofEvidence;
-    base: SyncReplayBase;
-    /** windows this sync's own reduction verified: only their reduce input is stored */
-    selfReducedForkIds: Set<ForkId>;
-};
 
 export interface SyncRequest {
     channelId: ChannelId;
@@ -66,30 +56,25 @@ function isResponderSyncingResponse(
 }
 
 /**
- * `walk` passed only from a trusted start below this peer's own final point
- * (the local diamond's or the chain's anchor, or the fork genesis), not from
- * that final point. An anchor at or above the final point is this peer's
- * start: a proof walked from it is walked from where this peer stands.
+ * The prefix of `run` that links by hash from `lowerBlockHash` up to the
+ * block with `upperBlockHash`: empty when the two are equal. Undefined when
+ * the run does not link from the lower end or does not reach the upper one.
  */
-function passedBelowOwnFinalPoint(walk: ProofTierWalk): boolean {
-    const localFinalized = walk.localFinalized;
-    if (!localFinalized || walk.tier === ProofTier.LocalFinalized) return false;
-    return (walk.start?.blockHeight ?? -1) < localFinalized.blockHeight;
-}
-
-/**
- * `walk` passed from this peer's own final point, but the proof ends below
- * it (`provenHeight`): the walk skipped every milestone and checked nothing
- * of the proof.
- */
-function checkedNothingBelowOwnFinalPoint(
-    walk: ProofTierWalk,
-    provenHeight: number
-): boolean {
-    return (
-        walk.tier === ProofTier.LocalFinalized &&
-        provenHeight < walk.localFinalized!.blockHeight
-    );
+export function getLinkedInboundRun(
+    run: MessageBlockStruct[],
+    lowerBlockHash: Hash,
+    upperBlockHash: Hash
+): MessageBlockStruct[] | undefined {
+    if (upperBlockHash === lowerBlockHash) return [];
+    let previousBlockHash = lowerBlockHash;
+    for (const [index, messageBlock] of run.entries()) {
+        if (messageBlock.previousBlockHash !== previousBlockHash)
+            return undefined;
+        previousBlockHash = hash(Codec.encode(messageBlock, Type.MessageBlock));
+        if (previousBlockHash === upperBlockHash)
+            return run.slice(0, index + 1);
+    }
+    return undefined;
 }
 
 /** A sync request's result for its caller. */
@@ -225,6 +210,38 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
         } finally {
             this.inFlightByPeerAddress.delete(normalizedPeerAddress);
         }
+    }
+
+    /**
+     * Syncs to `snapshot` from a connected participant of it, one at a time
+     * until one sync succeeds. False when none does.
+     */
+    public async syncToSnapshot(
+        channelId: ChannelId,
+        snapshot: StateSnapshot
+    ): Promise<boolean> {
+        const stateManager = this.p2pManager.stateManager;
+        const connected = this.p2pManager.getConnectedPeers();
+        for (const participant of snapshot.snapshotData.participants) {
+            const peerAddress = getChecksumAddress(participant);
+            if (
+                peerAddress === stateManager.checksumSignerAddress ||
+                !connected.has(peerAddress)
+            )
+                continue;
+            const result = await this.requestSync(
+                peerAddress,
+                channelId,
+                snapshot.forkID,
+                snapshot.blockHeight
+            );
+            if (result === SyncResult.Synced) return true;
+        }
+        this.logger.warn("syncToSnapshot - no sync to the snapshot succeeded", {
+            channelId,
+            snapshot: LoggerUtils.getSnapshotMetadata(snapshot)
+        });
+        return false;
     }
 
     /** End every pending wait for a window's chain reduction. */
@@ -707,22 +724,16 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
             }
 
             // 2.6) verify final genesisSnapshot is correct -> abort otherwise
-            // Three checks: forkId resolves to this snapshot, forkId == keccak256(snapshotData)
-            // and encoded state matches the declared hash.
+            // Two checks: forkId resolves to this snapshot and forkId == keccak256(snapshotData).
+            // The genesis state is not served: a proof without a block carries it as its final state.
             const finalForkIdMatchesGenesisForkId =
                 currentForkId === syncPayload.latestForkGenesisSnapshot.forkId;
             const isGenesisValid =
                 await diamondStateMachine.localDiamondContract.isGenesisSnapshotWithoutTimeCheck(
                     syncPayload.latestForkGenesisSnapshot
                 );
-            const stateHashMatch =
-                syncPayload.latestForkGenesisSnapshot.snapshotData
-                    .stateMachineStateHash ===
-                hash(syncPayload.latestForkGenesisEncodedState);
             const isCorrectGenesis =
-                finalForkIdMatchesGenesisForkId &&
-                isGenesisValid &&
-                stateHashMatch;
+                finalForkIdMatchesGenesisForkId && isGenesisValid;
 
             if (!isCorrectGenesis)
                 return this.rejectSync(peerAddress, "genesis snapshot invalid");
@@ -848,72 +859,29 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
                     );
             }
 
-            // 2.9) verify stateProof from the latest trusted start: the local
-            // finalized state, the local diamond's anchor, then the chain's
+            // 2.9) the verdict of the served proof against this node's
+            // record (`classify`), walked from the latest trusted start
             const forkId = genesisSnapshot.forkID;
-            const agreementManager = stateManager.agreementManager;
-            const evidence = {
-                genesisStateSnapshotData:
-                    syncPayload.latestForkGenesisSnapshot.snapshotData,
-                milestoneSnapshots: syncPayload.milestoneSnapshots
+            const received: ReceivedProof = {
+                stateProof: syncPayload.stateProof,
+                evidence: {
+                    genesisStateSnapshotData:
+                        syncPayload.latestForkGenesisSnapshot.snapshotData,
+                    milestoneSnapshots: syncPayload.milestoneSnapshots
+                },
+                genesis: genesisSnapshot,
+                encodedFinalizedState:
+                    syncPayload.latestFinalizedEncodedState as Bytes
             };
-            const tierWalk = await agreementManager.verifyStateProof(
-                forkId,
-                syncPayload.stateProof,
-                evidence
-            );
-            // fails from every start: a broken proof
-            if (!tierWalk.valid)
-                return this.rejectSync(peerAddress, "milestones invalid");
-            const milestones = syncPayload.stateProof.milestones;
-            // blocks below the anchor are unchecked and may not decode
-            const lastRun = (milestones.at(-1)?.blockConfirmations ?? []).map(
-                (bc) => Block.tryFromBlockConfirmation(bc) ?? undefined
-            );
-            // the walk decoded the last block
-            const provenHeight = lastRun.at(-1)?.height ?? -1;
-            // a pass from the local final point that checked nothing is
-            // walked from the anchor tiers: a pass there is judged against
-            // the final history below, so a kill below that point is seen
-            const anchorWalk = checkedNothingBelowOwnFinalPoint(
-                tierWalk,
-                provenHeight
-            )
-                ? await agreementManager.verifyStateProof(
-                      forkId,
-                      syncPayload.stateProof,
-                      evidence,
-                      ProofTier.LocalDiamond
-                  )
-                : undefined;
-            const walk = anchorWalk?.valid ? anchorWalk : tierWalk;
-            // a valid proof ending below this peer's finalized state is too old
-            const localFinalized = walk.localFinalized;
-            const knownFinalHeight = Math.max(
-                localFinalized?.blockHeight ?? -1,
-                walk.start?.blockHeight ?? -1
-            );
-            // a pass from a start below this peer's own final point alone
-            // never installs: it keeps its stored proof and state
-            if (passedBelowOwnFinalPoint(walk))
-                return await this.declineUncheckedProof(
-                    peerAddress,
-                    forkId,
-                    syncPayload,
-                    { evidence, walk },
-                    provenHeight < knownFinalHeight
-                );
-            if (provenHeight < knownFinalHeight)
-                return this.rejectSync(
-                    peerAddress,
-                    "proof ends below the finalized state"
-                );
-
-            const base = this.getReplayBase(syncPayload, walk, lastRun);
-            if (!base)
-                return this.rejectSync(
-                    peerAddress,
-                    "served state does not reach the final point"
+            const verdict =
+                await stateManager.stateProofModule.classify(received);
+            if (!("base" in verdict))
+                return await this.actOnVerdict(peerAddress, received, verdict);
+            const { walk, base, provenHeight } = verdict;
+            if (verdict.kind === "lostOwnBlock")
+                this.logger.warn(
+                    "applySyncResponse - the served proof holds a block this peer signed and does not hold",
+                    { peerAddress, height: verdict.height }
                 );
 
             // 2.10) verify outboundMessageBlocks of the latest fork from the on-chain anchor (1) when it is on
@@ -949,40 +917,50 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
             if (!isValidBalance)
                 return this.rejectSync(peerAddress, "balance invariant failed");
 
+            // 2.12) the fork's joiners: the served inbound run must link from
+            // the genesis inbound head and reach the final point's inbound head
+            const inboundMessageBlocksOfTheLatestFork = getLinkedInboundRun(
+                syncPayload.inboundMessageBlocksOfTheLatestFork,
+                genesisSnapshot.latestInboundMessageBlockHash,
+                walk.finalizedSnapshot.latestInboundMessageBlockHash
+            );
+            if (!inboundMessageBlocksOfTheLatestFork)
+                return this.rejectSync(
+                    peerAddress,
+                    "latest-fork inbound blocks invalid"
+                );
+
             // 4) Persist the verified material; existing data is kept
-            const { shouldAbort, isStale } = await this.persistSyncPayload(
+            const merged = await this.persistSyncPayload(
                 {
                     ...syncPayload,
                     disputeWindows: linkedDisputeWindows,
                     outboundMessageBlocksUpToLatestGenesis,
-                    outboundMessageBlocksOfTheLatestFork
+                    outboundMessageBlocksOfTheLatestFork,
+                    inboundMessageBlocksOfTheLatestFork
                 },
-                {
-                    walk,
-                    evidence,
-                    base,
-                    selfReducedForkIds: reducedByThisSync
-                }
+                received,
+                verdict,
+                reducedByThisSync
             );
             // a stored proof written meanwhile, or one this peer cannot store
             // yet, is no fault of the responder: no verdict, the sync retry
             // asks again
-            if (isStale) {
+            if (merged === MergeResult.Stale) {
                 this.logger.warn(
                     "applySyncResponse - the proof cannot be stored now, no verdict",
                     { peerAddress }
                 );
                 return { synced: false };
             }
-            if (shouldAbort)
+            if (merged === MergeResult.Aborted)
                 return this.rejectSync(
                     peerAddress,
                     "payload persistence aborted"
                 );
 
             // 5) replay the last run from the installed point
-            // from the final point on, every block is decoded and linked
-            const tail = lastRun.slice(walk.replayBlockIndex) as Block[];
+            const tail = verdict.replay;
             this.logger.debug(
                 `Spectate sync - BlockConfirmation pipeline for ${tail.length} blocks from height ${walk.finalizedSnapshot.blockHeight + 1}`
             );
@@ -1205,15 +1183,6 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
         if (!latestForkGenesisSnapshot) {
             throw new Error(`No genesis snapshot found for fork ${forkId}`);
         }
-        const latestForkGenesisEncodedState =
-            stateManager.storage.stateMachineStates.getStateMachineState(
-                latestForkGenesisSnapshot.snapshotData.stateMachineStateHash
-            ) ?? latestComputation?.reducedEncodedStateMachineState;
-        if (!latestForkGenesisEncodedState) {
-            throw new Error(
-                `No encoded state found for latest fork genesis state hash ${latestForkGenesisSnapshot.snapshotData.stateMachineStateHash}`
-            );
-        }
 
         let outboundMessageBlocksUpToLatestGenesis: SyncPayload["outboundMessageBlocksUpToLatestGenesis"] =
             [];
@@ -1264,7 +1233,7 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
             ) ??
             (stateHash ===
             latestForkGenesisSnapshot.snapshotData.stateMachineStateHash
-                ? latestForkGenesisEncodedState
+                ? latestComputation?.reducedEncodedStateMachineState
                 : undefined);
         if (!latestFinalizedEncodedState) {
             throw new Error(
@@ -1292,16 +1261,27 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
                               outboundStart.latestOutboundMessageBlockHash
                       }
                   );
+        // the fork's joiners: its inbound run from the genesis to the final point
+        const inboundMessageBlocksOfTheLatestFork =
+            await stateManager.eventSyncService.loadSynchronizedInboundRun(
+                latestFinalizedSnapshot.latestInboundMessageBlockHash,
+                latestForkGenesisSnapshot.latestInboundMessageBlockHash,
+                latestForkGenesisSnapshot.timestamp
+            );
+        if (!inboundMessageBlocksOfTheLatestFork)
+            throw new Error(
+                `No inbound run of fork ${forkId} up to its final point`
+            );
         // Return payload with all available data
         const syncPayload: SyncPayload = {
             disputeWindows,
             latestForkGenesisSnapshot: latestForkGenesisSnapshot.toStruct(),
-            latestForkGenesisEncodedState,
             stateProof: latestStateProof,
             milestoneSnapshots,
             latestFinalizedEncodedState,
             outboundMessageBlocksUpToLatestGenesis,
             outboundMessageBlocksOfTheLatestFork,
+            inboundMessageBlocksOfTheLatestFork,
             // read after every chain read above, and covering logs a faster
             // node streamed into the local diamond: the payload reflects no
             // chain state past it
@@ -1361,140 +1341,30 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
     }
 
     /**
-     * The verified point with a held state: the walk's final point with this
-     * peer's own state or the served state, else an earlier point of the
-     * last run (or the genesis before block 0) whose served state the run's
-     * next blocks carry to the final point. An earlier point must link by
-     * hash to the verified final block, so the replay can only reach the
-     * verified state. A later point would skip unfinalized blocks: none.
-     */
-    private getReplayBase(
-        syncPayload: SyncPayload,
-        walk: ProofTierWalk,
-        lastRun: (Block | undefined)[]
-    ): SyncReplayBase | undefined {
-        const finalized = walk.finalizedSnapshot;
-        const ownState =
-            this.p2pManager.stateManager.storage.getStateIncludingEvidence(
-                finalized.stateMachineStateHash
-            );
-        const servedState = syncPayload.latestFinalizedEncodedState as Bytes;
-        const servedHash = hash(servedState);
-        if (ownState !== undefined || finalized.commitsToState(servedState))
-            return {
-                snapshot: finalized,
-                encodedState: ownState ?? servedState,
-                blocks: []
-            };
-        // the verified final block is the one before the walk's tail
-        const finalIndex = walk.replayBlockIndex - 1;
-        const linksToFinal = (from: number) => {
-            for (let i = from; i < finalIndex; i++) {
-                const [lower, upper] = [lastRun[i], lastRun[i + 1]];
-                if (!lower || !upper || upper.previousBlockHash !== lower.hash)
-                    return false;
-            }
-            return true;
-        };
-        // every block of a linked run decoded
-        const getRun = (from: number) =>
-            lastRun.slice(from, finalIndex + 1) as Block[];
-        const genesis = StateSnapshot.from(
-            syncPayload.latestForkGenesisSnapshot
-        );
-        const first = lastRun[0];
-        if (
-            genesis.stateMachineStateHash === servedHash &&
-            first?.height === 0 &&
-            first.previousBlockHash === genesis.hash &&
-            linksToFinal(0)
-        )
-            return {
-                snapshot: genesis,
-                encodedState: servedState,
-                blocks: getRun(0)
-            };
-        for (const struct of syncPayload.milestoneSnapshots) {
-            const snapshot = StateSnapshot.from(struct);
-            if (snapshot.stateMachineStateHash !== servedHash) continue;
-            const index = lastRun.findIndex(
-                (block) => block?.stateSnapshotHash === snapshot.hash
-            );
-            if (index !== -1 && index < finalIndex && linksToFinal(index))
-                return {
-                    snapshot,
-                    encodedState: servedState,
-                    blocks: getRun(index + 1)
-                };
-        }
-        return undefined;
-    }
-
-    /**
      * Persists the verified sync: dispute windows, the genesis, outbound
      * runs, the stored proof the walk gives, then installs the walk's final
-     * point unless this peer's height on its fork is already at or above it.
-     * From an earlier base the blocks up to the final point are replayed
-     * first. Existing data is never overwritten. The stored proof is stored
-     * in the same synchronous step that installs its final point, so no task
-     * sees it before the fork swap. `isStale`: the install aborted because
-     * the stored proof changed after it was staged or cannot be stored now
-     * (no fault of the responder).
+     * point unless this peer's height on its fork is already at or above it
+     * (`unsafeMergeReceived`, which writes the chain data passed here in the
+     * same synchronous step). Existing data is never overwritten.
      */
     public async persistSyncPayload(
         syncPayload: SyncPayload,
-        verified: VerifiedSync
-    ): Promise<{ shouldAbort: boolean; isStale: boolean }> {
+        received: ReceivedProof,
+        verdict: InstallableVerdict,
+        selfReducedForkIds: Set<ForkId>
+    ): Promise<MergeResult> {
         const stateManager = this.p2pManager.stateManager;
-        const { walk, evidence, base } = verified;
         return await stateManager.withMutex(
             async () => {
                 this.logger.debug(`Persisting sync payload`, syncPayload);
                 const storage = stateManager.storage;
-                const finalized = walk.finalizedSnapshot;
-                const forkId = finalized.forkID;
-                // verified history conflicting with what this peer executed: abort
-                if (
-                    stateManager.agreementManager.conflictsWithExecuted(
-                        syncPayload.stateProof,
-                        walk
-                    )
-                )
-                    return { shouldAbort: true, isStale: false };
-                const replayed =
-                    await stateManager.snapshotAssemblyService.unsafeReplay(
-                        base,
-                        base.blocks
-                    );
-                if (!replayed) return { shouldAbort: true, isStale: false };
-                const { encodedState } = replayed.at(-1) ?? base;
-                // the stored proof the walk proves, written with the install
-                const storedProof =
-                    await stateManager.stateProofModule.stageSyncedStoredProof(
-                        syncPayload.stateProof,
-                        evidence,
-                        walk,
-                        StateSnapshot.from(
-                            syncPayload.latestForkGenesisSnapshot
-                        ),
-                        encodedState
-                    );
-                if (!storedProof) return { shouldAbort: false, isStale: true };
-                let isStale = false;
-                const persistHistory = () => {
-                    // the stored proof changed since it was staged: abort
-                    // rather than install without it
-                    if (storedProof.isStale()) {
-                        isStale = true;
-                        return false;
-                    }
+                const persistChainData = (replayed: ReplayedPoint[]) => {
                     for (const dw of syncPayload.disputeWindows) {
                         // no reduction checks a confirmation's signatures, so the
                         // window's disputes come from chain logs only. only this
                         // sync's own reduction checked the rest of a window's reduce
                         // input; a chain-final or early-return window ran no check
-                        if (!verified.selfReducedForkIds.has(dw.forkId))
-                            continue;
+                        if (!selfReducedForkIds.has(dw.forkId)) continue;
                         storage.stateSnapshots.storeStateSnapshot(
                             StateSnapshot.from(dw.latestStateSnapshot)
                         );
@@ -1506,9 +1376,7 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
                         }
                     }
                     // a held genesis is trusted; past genesis on chain the payload's timestamp is unchecked
-                    const genesisSnapshot = StateSnapshot.from(
-                        syncPayload.latestForkGenesisSnapshot
-                    );
+                    const genesisSnapshot = received.genesis;
                     if (
                         !storage.stateSnapshots.getGenesisSnapshotByForkId(
                             genesisSnapshot.forkID
@@ -1517,55 +1385,30 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
                         storage.stateSnapshots.storeStateSnapshot(
                             genesisSnapshot
                         );
-                    storage.stateMachineStates.storeStateMachineState(
-                        syncPayload.latestForkGenesisEncodedState,
-                        {
-                            hash: syncPayload.latestForkGenesisSnapshot
-                                .snapshotData.stateMachineStateHash
-                        }
-                    );
                     for (const omb of syncPayload.outboundMessageBlocksUpToLatestGenesis)
                         storage.outboundMessages.store(omb);
                     for (const omb of syncPayload.outboundMessageBlocksOfTheLatestFork)
                         storage.outboundMessages.store(omb);
+                    storage.inboundMessages.storeVerifiedRun(
+                        syncPayload.inboundMessageBlocksOfTheLatestFork,
+                        received.genesis.latestInboundMessageBlockHash
+                    );
                     for (const { outboundMessageBlock } of replayed)
                         if (outboundMessageBlock)
                             storage.outboundMessages.store(
                                 outboundMessageBlock
                             );
-                    storedProof.write();
-                    return true;
                 };
-
-                // the install is monotonic: on the same fork it never moves
-                // the height the live pipeline executes at down
-                const finalHeight = finalized.isGenesis
-                    ? -1
-                    : finalized.blockHeight;
-                const localLatestHeight =
-                    stateManager.stateProofModule.nextHeight(forkId) - 1;
-                const holdsFinalPoint =
-                    stateManager.forkId === forkId &&
-                    localLatestHeight >= finalHeight;
-                if (holdsFinalPoint) {
-                    if (!persistHistory())
-                        return { shouldAbort: true, isStale };
-                    this.logger.info(
-                        "Sync keeps the local state: it already holds the installed point or a later one",
-                        { forkId, finalHeight, localLatestHeight }
+                const merged =
+                    await stateManager.stateProofModule.unsafeMergeReceived(
+                        received,
+                        verdict,
+                        persistChainData
                     );
-                    return { shouldAbort: false, isStale: false };
-                }
-                // an abort after the VM write restores the VM
-                const installed =
-                    await stateManager.stateApplicationService.unsafeSetLatestState(
-                        finalized.toStruct(),
-                        encodedState,
-                        undefined,
-                        persistHistory
-                    );
-                this.logger.debug(`Finished persisting sync payload`);
-                return { shouldAbort: !installed, isStale };
+                this.logger.debug(`Finished persisting sync payload`, {
+                    merged
+                });
+                return merged;
             },
             { taskName: "persistSyncPayload" }
         );
@@ -1585,117 +1428,100 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
     }
 
     /**
-     * A proof that verified only from a start below this peer's own final
-     * point is not installed: the peer keeps its stored proof and state.
-     * When a final-history kill holds with this peer's final history as F,
-     * the proof is a side chain: it is kept as sync evidence, and the
-     * responder is rejected only when a kill's slash set shows it signed
-     * both histories; a peer that only relayed it is not penalized.
-     * In the reverse direction the proof's final history kills this peer's
-     * own proof: its own history is the side chain. When only that holds,
-     * the proof is kept as sync evidence, this peer stops signing on the
-     * fork for good (`stopSigning`), and no dispute is opened and no
-     * responder penalized for it. When both directions hold, the proof is
-     * a side chain as above and this peer keeps signing.
-     * Otherwise the proof shows no conflict but cannot be checked from the
-     * final point: no verdict and no close, and the next sync request asks
-     * again. A proof ending below the final point (`isTooOld`) stays a
-     * too-old proof.
-     * Before any record is written, every signer of both a checked block
-     * of the proof and this peer's stored block at that coordinate gets a
-     * double-sign proof (`storeDoubleSignProofs`). A participant then
-     * disputes the fork at once, except when only the reverse direction
-     * holds: there the proofs are only stored.
+     * The action on a verdict that installs nothing, until the immediate
+     * actions replace it. `invalid`: the responder is rejected. `known` below
+     * the final point stays a too-old proof. `undecided`: no verdict and no
+     * close, the next sync request asks again. A `conflict` found from the
+     * final point aborts the payload as before. Any other conflict first
+     * stores a double-sign proof against every signer of both blocks of a
+     * pair (`storeDoubleSignProofs`); a participant then disputes the fork
+     * at once, except when only this peer's own history loses. When no kill
+     * decides it, the proof is treated as `known` or `undecided`. When a kill
+     * holds, the proof is kept as sync evidence. The received proof loses:
+     * the responder is rejected only when a kill's slash set shows it signed
+     * both histories; a peer that only relayed it is not penalized. Only this
+     * peer's own history loses: it stops signing on the fork for good
+     * (`stopSigning`), and no dispute is opened and no responder penalized
+     * for it. Both lose: the proof is a side chain as above and this peer
+     * keeps signing.
      */
-    private async declineUncheckedProof(
+    private async actOnVerdict(
         peerAddress: string,
-        forkId: ForkId,
-        syncPayload: SyncPayload,
-        { evidence, walk }: Pick<VerifiedSync, "evidence" | "walk">,
-        isTooOld: boolean
+        received: ReceivedProof,
+        verdict: Exclude<ProofVerdict, InstallableVerdict>
     ): Promise<SyncOutcome> {
-        const stateManager = this.p2pManager.stateManager;
-        const doubleSigners = this.storeDoubleSignProofs(
-            forkId,
-            syncPayload.stateProof,
-            walk
-        );
-        const disputeOnDoubleSign = () => {
-            if (
-                doubleSigners.length > 0 &&
-                isCommittedParticipantStatus(stateManager.status)
-            )
-                stateManager.disputeManager.requestDispute(forkId);
-        };
-        const disputeValidation = stateManager.disputeValidationService;
-        const kills = await disputeValidation.findFinalHistoryKills(
-            forkId,
-            syncPayload.stateProof,
-            evidence
-        );
-        const reverseKills =
-            await disputeValidation.findReverseFinalHistoryKills(
-                forkId,
-                syncPayload.stateProof,
-                evidence,
-                walk
+        if (verdict.kind === "invalid")
+            return this.rejectSync(peerAddress, verdict.reason);
+        const tooOld = () =>
+            this.rejectSync(
+                peerAddress,
+                "proof ends below the finalized state"
             );
+        if (verdict.kind === "known") return tooOld();
+        const walk = verdict.walk;
         const metadata = {
             peerAddress,
             tier: walk.tier,
             finalized: LoggerUtils.getSnapshotMetadata(walk.finalizedSnapshot),
-            localFinalized: LoggerUtils.getSnapshotMetadata(
-                walk.localFinalized!
-            )
+            localFinalized: walk.localFinalized
+                ? LoggerUtils.getSnapshotMetadata(walk.localFinalized)
+                : undefined
         };
-        if (kills.length === 0 && reverseKills.length === 0) {
-            disputeOnDoubleSign();
-            if (isTooOld)
-                return this.rejectSync(
-                    peerAddress,
-                    "proof ends below the finalized state"
-                );
+        const noVerdict = () => {
             this.logger.info(
                 "applySyncResponse - the proof does not verify from the local final point and shows no conflict: not installed, no verdict",
                 metadata
             );
             return { synced: false };
+        };
+        if (verdict.kind === "undecided") return noVerdict();
+        // verified history conflicting with what this peer executed: abort
+        if (verdict.isFromFinalPoint)
+            return this.rejectSync(peerAddress, "payload persistence aborted");
+        const stateManager = this.p2pManager.stateManager;
+        const forkId = walk.finalizedSnapshot.forkID;
+        const blockDoubleSigners = this.storeDoubleSignProofs(
+            verdict.blockPairs
+        );
+        const disputeOnDoubleSign = () => {
+            if (
+                blockDoubleSigners.length > 0 &&
+                isCommittedParticipantStatus(stateManager.status)
+            )
+                stateManager.disputeManager.requestDispute(forkId);
+        };
+        if (!verdict.loser) {
+            disputeOnDoubleSign();
+            return verdict.isBelowFinalPoint ? tooOld() : noVerdict();
         }
         const evidenceKey = stateManager.agreementManager.persistSyncEvidence(
             forkId,
-            syncPayload.stateProof,
-            evidence,
+            received.stateProof,
+            received.evidence,
             walk,
-            syncPayload.latestFinalizedEncodedState as Bytes,
+            received.encodedFinalizedState,
             await stateManager.disputeManager.getMaxDisputeUploadBytes()
         );
         // only the served final history kills this peer's proof: its own
         // history is the side chain; the fork choice decides once disputed
-        if (kills.length === 0) {
+        if (verdict.loser === ConflictLoser.Own) {
             stateManager.storage.stopSigning(forkId);
             this.logger.warn(
                 "applySyncResponse - the served final history kills the stored proof: signing stopped on the fork, kept as sync evidence",
-                {
-                    ...metadata,
-                    evidenceKey,
-                    ...LoggerUtils.getSlashSetMetadata([
-                        ...new Set(reverseKills.flat())
-                    ])
-                }
+                { ...metadata, evidenceKey }
             );
             return { synced: false };
         }
         disputeOnDoubleSign();
-        const signers = [...new Set(kills.flat())];
         this.logger.warn(
             "applySyncResponse - side chain served: not installed, kept as sync evidence",
             {
                 ...metadata,
                 evidenceKey,
-                ...LoggerUtils.getSlashSetMetadata(signers)
+                ...LoggerUtils.getSlashSetMetadata(verdict.doubleSigners)
             }
         );
-        if (signers.includes(getChecksumAddress(peerAddress)))
+        if (verdict.doubleSigners.includes(getChecksumAddress(peerAddress)))
             return this.rejectSync(
                 peerAddress,
                 "side chain signed by the responder"
@@ -1705,46 +1531,23 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
 
     /**
      * A double-sign proof against every signer, other than this peer, of
-     * both a block `walk` checked in `stateProof` (above its start) and this
-     * peer's stored block at that coordinate (`findDoubleSigners`), stored
-     * in the fraud proofs. Returns those signers.
+     * both blocks of each pair (`findDoubleSigners`), stored in the fraud
+     * proofs. Returns those signers.
      */
-    private storeDoubleSignProofs(
-        forkId: ForkId,
-        stateProof: StateProofStruct,
-        walk: ProofTierWalk
-    ): Address[] {
+    private storeDoubleSignProofs(blockPairs: BlockPair[]): Address[] {
         const stateManager = this.p2pManager.stateManager;
         const fraudProofService =
             stateManager.blockValidationStrategy.fraudProofService;
-        const startHeight = walk.start?.blockHeight ?? -1;
         const doubleSigners = new Set<Address>();
-        for (const { blockConfirmations } of stateProof.milestones)
-            for (const confirmation of blockConfirmations) {
-                const block = Block.tryFromBlockConfirmation(confirmation);
-                if (
-                    !block ||
-                    block.forkId !== forkId ||
-                    block.height <= startHeight
-                )
-                    continue;
-                const stored = stateManager.stateProofModule.heldBlock(
-                    forkId,
-                    block.height
-                );
-                if (!stored) continue;
-                const signers = findDoubleSigners(
-                    stored,
-                    block,
-                    stateManager.checksumSignerAddress
-                );
-                fraudProofService.createDoubleSignProofs(
-                    stored,
-                    block,
-                    signers
-                );
-                for (const signer of signers) doubleSigners.add(signer);
-            }
+        for (const { held, received } of blockPairs) {
+            const signers = findDoubleSigners(
+                held,
+                received,
+                stateManager.checksumSignerAddress
+            );
+            fraudProofService.createDoubleSignProofs(held, received, signers);
+            for (const signer of signers) doubleSigners.add(signer);
+        }
         if (doubleSigners.size > 0)
             this.logger.warn(
                 "applySyncResponse - the served proof and this peer's blocks are double signed: proofs stored",

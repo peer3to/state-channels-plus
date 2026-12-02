@@ -82,8 +82,9 @@ export class Storage {
     /**
      * Deletes the snapshots of `forkId` in neither set and the states no
      * held snapshot needs: those of `statefulHashes` keep their state, the
-     * others of `pointHashes` do not. The fork genesis and the points of the
-     * blocks dispute audits replayed are kept with their states.
+     * others of `pointHashes` do not. The fork genesis is kept, with its
+     * state only when it is in `statefulHashes`. The points of the blocks
+     * dispute audits replayed are kept with their states.
      */
     prunePoints(
         forkId: ForkId,
@@ -93,11 +94,10 @@ export class Storage {
         const genesis = this.stateSnapshots.getGenesisSnapshotByForkId(forkId);
         const stateful = new Set([
             ...statefulHashes,
-            ...this.blocks.getStateSnapshotHashes(forkId),
-            ...(genesis ? [genesis.hash] : [])
+            ...this.blocks.getStateSnapshotHashes(forkId)
         ]);
         const stateless = new Set(
-            [...pointHashes].filter(
+            [...pointHashes, ...(genesis ? [genesis.hash] : [])].filter(
                 (snapshotHash) => !stateful.has(snapshotHash)
             )
         );

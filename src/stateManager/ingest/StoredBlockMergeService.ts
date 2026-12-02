@@ -30,7 +30,7 @@ export default class StoredBlockMergeService {
         const block = entry.block;
         // the stored proof's own copy: a signature that only a dispute audit
         // stored is still new to it
-        const existingBlock = sm.stateProofModule.tailBlock(
+        const existingBlock = sm.stateProofModule.signableBlock(
             block.forkId,
             block.hash
         );
@@ -110,7 +110,7 @@ export default class StoredBlockMergeService {
         const validationResult =
             await strategy.goodNewSignaturesOnExistingBlock(block);
 
-        const persisted = sm.stateProofModule.tailBlock(
+        const persisted = sm.stateProofModule.signableBlock(
             block.forkId,
             block.hash
         );
@@ -124,9 +124,6 @@ export default class StoredBlockMergeService {
                 p2pEventHooks: sm.p2pEventHooks,
                 logger: this.logger
             });
-            // late signatures can move our own final point
-            if (persisted.forkId === sm.forkId)
-                void sm.stateProofModule.advanceStoredProof(persisted.forkId);
         }
 
         return validationResult;

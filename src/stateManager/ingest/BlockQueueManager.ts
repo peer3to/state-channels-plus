@@ -779,7 +779,7 @@ export default class BlockQueueManager {
 
     private isBlockStored(block: Block): boolean {
         return (
-            this.stateManager.stateProofModule.tailBlock(
+            this.stateManager.stateProofModule.signableBlock(
                 block.forkId,
                 block.hash
             ) !== undefined

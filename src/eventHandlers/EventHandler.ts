@@ -3,6 +3,7 @@ import { Block, StateSnapshot } from "@/models";
 import P2pEventHooks from "@/P2pEventHooks";
 import type StateManager from "@/stateManager";
 import type { ReductionGenesis } from "@/stateManager/reduction";
+import { ReRootVerdict } from "@/stateProof/types";
 import Storage from "@/storage";
 import { Status } from "@/types";
 import { isCommittedParticipantStatus } from "@/types/flags";
@@ -142,7 +143,20 @@ export class EventHandler {
         // the anchor moved: the stored proof of its fork is rooted there. Not
         // awaited: the re-root waits for queued proof writes, which can wait
         // for event recovery.
-        void this.stateManager.stateProofModule.reRootStoredProof(mirrored);
+        void this.stateManager.stateProofModule
+            .reRootStoredProof(mirrored)
+            .then((verdict) =>
+                this.onReRootVerdict(channelId, stateSnapshot, verdict)
+            )
+            .catch((error) => {
+                // the continuation is not awaited: its fatal error aborts
+                // the runtime here, never as an unhandled rejection
+                this.logger.error(
+                    "onStateSnapshotUpdated - anchor handling failed, aborting",
+                    { channelId, error: errorMessage(error) }
+                );
+                this.stateManager.abort();
+            });
         // a fork the anchor left keeps no proof evidence
         this.stateManager.agreementManager.dropLeftForkEvidence(mirrored);
         await this.processStateSnapshotUpdated(channelId, stateSnapshot);
@@ -377,62 +391,111 @@ export class EventHandler {
         );
     }
 
+    /**
+     * Acts on the re-root to a new on-chain anchor (`reRootStoredProof`):
+     * an anchor that is not on this node's history is an unknown snapshot
+     * (`onUnknownSnapshot`); an anchor above its head starts a sync to it;
+     * an undecided re-root waits for the next chain event.
+     */
+    private async onReRootVerdict(
+        channelId: ChannelId,
+        stateSnapshot: StateSnapshotStruct,
+        verdict: ReRootVerdict
+    ): Promise<void> {
+        const anchor = StateSnapshot.from(stateSnapshot);
+        switch (verdict) {
+            case ReRootVerdict.Conflict:
+                await this.onUnknownSnapshot(channelId, stateSnapshot);
+                return;
+            case ReRootVerdict.Behind:
+                await this.stateManager.p2pManager.localRpc.spectateService.syncToSnapshot(
+                    channelId,
+                    anchor
+                );
+                return;
+            case ReRootVerdict.Undecided:
+                this.logger.debug(
+                    "onStateSnapshotUpdated - re-root undecided, the next chain event re-roots again",
+                    { channelId, hash: anchor.hash }
+                );
+                return;
+        }
+    }
+
+    /** A chain snapshot that is not on this node's history. */
+    private async onUnknownSnapshot(
+        channelId: ChannelId,
+        stateSnapshot: StateSnapshotStruct
+    ): Promise<void> {
+        const updatedSnapshot = StateSnapshot.from(stateSnapshot);
+        const { stateProofModule } = this.stateManager;
+        const status = this.stateManager.status;
+        if (status === Status.SYNCED) {
+            // TODO: call stateManager.abort() here; it drops to OPENED and disposes,
+            // but no resync path exists yet.
+
+            this.logger.warn(
+                "onStateSnapshotUpdated - unknown snapshot while SYNCED, should abort + resync",
+                { channelId, hash: updatedSnapshot.hash }
+            );
+            return;
+        }
+        if (isCommittedParticipantStatus(status)) {
+            const snapshotParticipants = stateSnapshot.snapshotData
+                .participants as Address[];
+            const signerRemoved =
+                !this.stateManager.membershipService.includesSigner(
+                    snapshotParticipants
+                );
+            // a removal (a leave, a slash, an eviction): the leave service
+            // observes it and reports onLeftChannel. A pending joiner is
+            // never listed: its join service ends the join (seated,
+            // refused, expired, or dropped by the chain).
+            if (signerRemoved) return;
+            const currentForkId = this.stateManager.forkId;
+            if (updatedSnapshot.forkID !== currentForkId) {
+                // Chain events carry no cross-event ordering. Join the
+                // fork's one reduction operation before deciding the
+                // announced snapshot is unknown.
+                await this.stateManager.reductionManager.tryReduce(
+                    currentForkId
+                );
+            }
+            // the re-root found it off this fork's history; another fork's
+            // snapshot is unknown unless the reduction made it known
+            if (
+                updatedSnapshot.forkID === currentForkId ||
+                !stateProofModule.knowsPoint(updatedSnapshot)
+            ) {
+                this.logger.error(
+                    "onStateSnapshotUpdated - unknown snapshot while participant/pending, fatal",
+                    {
+                        channelId,
+                        status,
+                        hash: updatedSnapshot.hash
+                    }
+                );
+                throw new Error(
+                    `onStateSnapshotUpdated: unknown snapshot ${updatedSnapshot.hash} while status=${status}`
+                );
+            }
+        }
+    }
+
     private async processStateSnapshotUpdated(
         channelId: ChannelId,
         stateSnapshot: StateSnapshotStruct
     ): Promise<void> {
         // TODO - gate this TS handler by ascending (blockNumber, logIndex); the local-EVM mirror already does
 
-        const updatedSnapshot = StateSnapshot.from(stateSnapshot);
-        const { stateProofModule } = this.stateManager;
-        if (!stateProofModule.knowsPoint(updatedSnapshot)) {
-            const status = this.stateManager.status;
-            if (status === Status.SYNCED) {
-                // TODO: call stateManager.abort() here; it drops to OPENED and disposes,
-                // but no resync path exists yet.
-
-                this.logger.warn(
-                    "onStateSnapshotUpdated - unknown snapshot while SYNCED, should abort + resync",
-                    { channelId, hash: updatedSnapshot.hash }
-                );
-                return;
-            }
-            if (isCommittedParticipantStatus(status)) {
-                const snapshotParticipants = stateSnapshot.snapshotData
-                    .participants as Address[];
-                const signerRemoved =
-                    !this.stateManager.membershipService.includesSigner(
-                        snapshotParticipants
-                    );
-                // a removal (a leave, a slash, an eviction): the leave service
-                // observes it and reports onLeftChannel. A pending joiner is
-                // never listed: its join service ends the join (seated,
-                // refused, expired, or dropped by the chain).
-                if (signerRemoved) return;
-                const currentForkId = this.stateManager.forkId;
-                if (updatedSnapshot.forkID !== currentForkId) {
-                    // Chain events carry no cross-event ordering. Join the
-                    // fork's one reduction operation before deciding the
-                    // announced snapshot is unknown.
-                    await this.stateManager.reductionManager.tryReduce(
-                        currentForkId
-                    );
-                }
-                if (!stateProofModule.knowsPoint(updatedSnapshot)) {
-                    this.logger.error(
-                        "onStateSnapshotUpdated - unknown snapshot while participant/pending, fatal",
-                        {
-                            channelId,
-                            status,
-                            hash: updatedSnapshot.hash
-                        }
-                    );
-                    throw new Error(
-                        `onStateSnapshotUpdated: unknown snapshot ${updatedSnapshot.hash} while status=${status}`
-                    );
-                }
-            }
-        }
+        // a snapshot not on this node's history is left to the re-root
+        // verdict (onReRootVerdict): no leave or close is read from it
+        if (
+            !this.stateManager.stateProofModule.knowsPoint(
+                StateSnapshot.from(stateSnapshot)
+            )
+        )
+            return;
 
         const snapshotParticipants = stateSnapshot.snapshotData
             .participants as Address[];

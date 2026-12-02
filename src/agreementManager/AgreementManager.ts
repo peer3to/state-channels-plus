@@ -44,9 +44,6 @@ import {
 import { StateProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
 import { dataLength, ZeroHash } from "ethers";
 
-// the most genesis-hop misses remembered for one fork
-const MAX_GENESIS_HOP_MISSES = 256;
-
 /** A fork the chain anchor left that this node still executes or audits. */
 type LeftForkId = ForkId;
 /** How many dispute audits of one fork run now. */
@@ -59,9 +56,9 @@ type AuditCount = number;
 export type SignerAdmission = {
     /** outside the node-independent union, or an author outside the previous and resulting participants */
     foreign: Set<Signature>;
-    /** outside this node's union but inside the node-independent one, or not judgeable against it for a run this node lacks */
+    /** outside this node's union but inside the node-independent one */
     viewDependent: Set<Signature>;
-    /** judged only with a consumed inbound run on this node's own hop that it does not hold after event recovery */
+    /** judged only with a consumed inbound run, on this node's hop or the hop from the genesis, that it does not hold after event recovery */
     unresolved: Set<Signature>;
 };
 
@@ -88,13 +85,6 @@ class AgreementManager {
     private readonly leftForks = new Set<LeftForkId>();
     // how many running dispute audits hold each fork
     private readonly auditCountsByFork = new Map<ForkId, AuditCount>();
-    // the upper inbound hashes of hops from `forkId`'s genesis whose run event
-    // recovery could not supply: a later signer on such a hop is stripped
-    // without another chain log scan. Reset on another fork.
-    private genesisHopMisses?: {
-        forkId: ForkId;
-        upperInboundHashes: Set<Hash>;
-    };
 
     constructor(
         private storage: Storage,
@@ -456,51 +446,6 @@ class AgreementManager {
             .filter((block) => block.height === height);
     }
 
-    /**
-     * Whether a block `walk` checked of a synced `stateProof` conflicts with
-     * the block this peer executed at its height: each kept milestone from
-     * its first block, the run holding the start from the start block,
-     * selected by position as the walk selects them. The last milestone's
-     * blocks from the walk's tail, by block identity also where the proof
-     * repeats one earlier, are left to their own replay.
-     */
-    public conflictsWithExecuted(
-        stateProof: StateProofStruct,
-        walk: ProofTierWalk
-    ): boolean {
-        const start = walk.start;
-        const lastIndex = stateProof.milestones.length - 1;
-        const tail = new Set<Hash>();
-        const kept: Block[] = [];
-        stateProof.milestones.forEach((milestone, i) => {
-            const blocks = milestone.blockConfirmations.map((confirmation) =>
-                Block.tryFromBlockConfirmation(confirmation)
-            );
-            const first = blocks[0];
-            const last = blocks.at(-1);
-            // wholly below the start: dropped by the walk, never verified
-            if (start && (!last || last.height < start.blockHeight)) return;
-            const holdsStart = !!start && first!.height <= start.blockHeight;
-            const fromIndex = holdsStart
-                ? start!.blockHeight - first!.height
-                : 0;
-            blocks.forEach((block, j) => {
-                if (j < fromIndex) return;
-                if (i === lastIndex && j >= walk.replayBlockIndex)
-                    tail.add(block!.hash);
-                else kept.push(block!);
-            });
-        });
-        return kept.some((block) => {
-            if (tail.has(block.hash)) return false;
-            const executed = this.stateProofModule.executedBlock(
-                block.forkId,
-                block.height
-            );
-            return executed && !executed.equals(block);
-        });
-    }
-
     /** The snapshot of the proof's latest block (held, else from proof evidence); the fork genesis for an empty proof. */
     public getLatestSnapshotFromStateProof(
         stateProof: StateProofStruct,
@@ -659,11 +604,9 @@ class AgreementManager {
      * Both hops end at the previous snapshot: the block's own run adds only
      * its joiners and the resulting participants, already in its own union,
      * so the run it carries is never read. Without the previous snapshot the
-     * hops end at the resulting one. A run missing on this node's hop defers
-     * the signer (unresolved); one missing only on the hop from the genesis
-     * cannot arrive by waiting, so the signer is view-dependent. That miss is
-     * remembered per fork and hop end, so a later signer on the same hop is
-     * stripped without another chain log scan.
+     * hops end at the resulting one. A run missing on either hop defers the
+     * signer (unresolved): every node holds its fork's inbound run from the
+     * genesis, as consumed or as served by its sync.
      */
     public async getSignerAdmission(
         block: Block,
@@ -701,11 +644,15 @@ class AgreementManager {
 
         const hopEnd = previous ?? resulting;
 
-        // this node's union: the hop from its final point to the block. The
+        // this node's union: the hop from its final point to the block (for
+        // the final block: the last hop). The
         // queued stored-proof writes are not awaited: a lagging final point
         // only widens this union, and the hop from the genesis decides foreign
         const finalPoint =
-            this.stateProofModule.getHeldLocalFinalizedSnapshot(block.forkId) ??
+            this.stateProofModule.getHeldHopStartBelow(
+                block.forkId,
+                block.height
+            ) ??
             (await this.stateProofModule.getConstructionStart(block.forkId))
                 .snapshot;
         if (finalPoint.blockHeight < block.height) {
@@ -728,14 +675,13 @@ class AgreementManager {
         }
 
         // the node-independent union: the hop from the fork's genesis
-        const forkUnion = this.isGenesisHopMiss(block.forkId, hopEnd)
-            ? undefined
-            : await getHopSigners(this.eventSyncService, genesis, hopEnd);
+        const forkUnion = await getHopSigners(
+            this.eventSyncService,
+            genesis,
+            hopEnd
+        );
         if (!forkUnion) {
-            // waiting cannot supply a run this hop needs and recovery cannot
-            // return: stripped like a view-dependent signer
-            this.recordGenesisHopMiss(block.forkId, hopEnd);
-            admission.viewDependent = outside;
+            admission.unresolved = outside;
             return admission;
         }
         for (const signature of outside) {
@@ -812,26 +758,6 @@ class AgreementManager {
                 ? Number(result.failedBlockIndex)
                 : undefined
         };
-    }
-
-    /** Whether event recovery already failed the hop from `forkId`'s genesis to `hopEnd`. */
-    private isGenesisHopMiss(forkId: ForkId, hopEnd: StateSnapshot): boolean {
-        return (
-            this.genesisHopMisses?.forkId === forkId &&
-            this.genesisHopMisses.upperInboundHashes.has(
-                hopEnd.snapshotData.latestInboundMessageBlockHash as Hash
-            )
-        );
-    }
-
-    /** Remembers a failed recovery of the hop from `forkId`'s genesis to `hopEnd`; the oldest goes first at the bound. */
-    private recordGenesisHopMiss(forkId: ForkId, hopEnd: StateSnapshot): void {
-        if (this.genesisHopMisses?.forkId !== forkId)
-            this.genesisHopMisses = { forkId, upperInboundHashes: new Set() };
-        const misses = this.genesisHopMisses.upperInboundHashes;
-        misses.add(hopEnd.snapshotData.latestInboundMessageBlockHash as Hash);
-        if (misses.size > MAX_GENESIS_HOP_MISSES)
-            misses.delete(misses.values().next().value!);
     }
 }
 

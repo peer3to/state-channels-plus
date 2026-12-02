@@ -206,7 +206,38 @@ class StateManager<
             this.diamondStateMachine.localDiamondContract,
             this.stateChannelManagerContract,
             (base, blocks) =>
-                this.snapshotAssemblyService.unsafeReplay(base, blocks)
+                this.snapshotAssemblyService.unsafeReplay(base, blocks),
+            {
+                verifyStateProof: (forkId, stateProof, evidence, fromTier) =>
+                    this.agreementManager.verifyStateProof(
+                        forkId,
+                        stateProof,
+                        evidence,
+                        fromTier
+                    ),
+                findFinalHistoryKills: (
+                    forkId,
+                    stateProof,
+                    evidence,
+                    history
+                ) =>
+                    this.disputeValidationService.findSyntheticDisputeKills(
+                        forkId,
+                        stateProof,
+                        evidence,
+                        history
+                    ),
+                getOwnFinalHistory: (forkId) =>
+                    this.agreementManager.getOwnFinalHistory(forkId),
+                getSignerAddress: () => this.checksumSignerAddress,
+                installLatestState: (snapshot, encodedState, persist) =>
+                    this.stateApplicationService.unsafeSetLatestState(
+                        snapshot.toStruct(),
+                        encodedState,
+                        undefined,
+                        persist
+                    )
+            }
         );
         this.agreementManager = new AgreementManager(
             this.storage,
