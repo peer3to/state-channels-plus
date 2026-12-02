@@ -20,6 +20,10 @@ import {
 
 export const SLOT_STRIDE = 10;
 
+/** hardhat.config.ts accounts.mnemonic: account N is the same on every chain. */
+const HARDHAT_MNEMONIC =
+    "test test test test test test test test test test test junk";
+
 /** Returns the slot index from env, validated and defaulting to 0. */
 export function slotIndex(): number {
     const raw = Number(process.env.E2E_SLOT_INDEX ?? 0);
@@ -29,6 +33,23 @@ export function slotIndex(): number {
 /** Maps a peer's local index (0-based within a test) to its absolute account index. */
 export function slotAccountIndex(localIndex: number): number {
     return slotIndex() * SLOT_STRIDE + localIndex;
+}
+
+/** The wallet of absolute account `index`, connected to `provider`. */
+export function accountWallet(index: number, provider: Provider): HDNodeWallet {
+    return HDNodeWallet.fromPhrase(
+        HARDHAT_MNEMONIC,
+        undefined,
+        `m/44'/60'/0'/0/${index}`
+    ).connect(provider);
+}
+
+/** The wallet of this slot's account `localIndex`, connected to `provider`. */
+export function slotWallet(
+    localIndex: number,
+    provider: Provider
+): HDNodeWallet {
+    return accountWallet(slotAccountIndex(localIndex), provider);
 }
 
 /**

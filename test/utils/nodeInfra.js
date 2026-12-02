@@ -133,6 +133,18 @@ function infraNodeFlags() {
 const isParachain = () => process.env.PARACHAIN === "1";
 
 /**
+ * A parachain run's NODE_OPTIONS: its test processes and their SDK threads
+ * preload the fee quote from the runner's repository, as a consumer project
+ * has no copy of its own.
+ */
+function feeQuoteNodeOptions(nodeOptions, runnerRoot) {
+    if (!runnerRoot)
+        throw new Error("A parachain run needs the runner repository root");
+    const preload = path.join(runnerRoot, "test/utils/peer3FeeData.js");
+    return `${nodeOptions ?? ""} -r ${preload}`.trim();
+}
+
+/**
  * The peer3 dev node's arguments: `seal` is "interval" or "manual", `chain`
  * is "test" or "test-other" (the same chain under a second EVM chain id).
  * Archive state: Frontier's eth_getLogs skips blocks whose state is pruned
@@ -579,7 +591,24 @@ function startGasMonitor(slots, onNewPeak, intervalMs = 1000) {
     return { stop: () => clearInterval(timer), gasPeak };
 }
 
+/**
+ * The run's slot node (HARDHAT_NODE_URL), or a node of our own started with
+ * `options` when there is none, as `{ url, stop }`: `stop` ends only a node
+ * this call started.
+ */
+async function slotNodeOrOwn(options) {
+    const url = process.env.HARDHAT_NODE_URL;
+    if (url) {
+        await waitForHardhatNode(url);
+        return { url, stop: () => {} };
+    }
+    const node = await startHardhatNode(options);
+    return { url: node.url, stop: () => node.stop() };
+}
+
 module.exports = {
+    feeQuoteNodeOptions,
+    slotNodeOrOwn,
     getFreePort,
     startDhtBootstrapper,
     waitForHardhatNode,

@@ -61,6 +61,9 @@ import {
     StateProofStruct
 } from "@typechain-types/contracts/V1/types/ProofTypes";
 
+// a walk this long without a final point makes the proof grow with the fork
+const UNPROVEN_RUN_WARNING_LENGTH = 32;
+
 /** The hash of a tail block. */
 type TailBlockHash = Hash;
 
@@ -104,6 +107,8 @@ class StateProofModule {
     private readonly snapshotHashes = new WeakMap<StateSnapshotStruct, Hash>();
     // the on-chain timestamps of posted tail blocks: dropped with their block
     private readonly onChainTimestamps = new Map<TailBlockHash, Timestamp>();
+    // forks already reported by `warnUnprovenRun`: one warning per fork
+    private unprovenRunForkIds = new Set<ForkId>();
 
     constructor(
         private storage: Storage,
@@ -1871,7 +1876,66 @@ class StateProofModule {
             }
         }
 
+        if (collectedBlocks.length >= UNPROVEN_RUN_WARNING_LENGTH)
+            this.warnUnprovenRun(
+                collectedBlocks,
+                previousThresholdSnapshot,
+                thresholdBlock,
+                thresholdSigners,
+                collectedSigners
+            );
         return undefined;
+    }
+
+    /** Names the required signers a long run never collected; once per fork. */
+    private warnUnprovenRun(
+        blocks: Block[],
+        previousThresholdSnapshot: StateSnapshot,
+        thresholdBlock: Block | undefined,
+        thresholdSigners: Set<Address>,
+        collectedSigners: Set<Address>
+    ): void {
+        const forkId = blocks[0].forkId;
+        if (this.unprovenRunForkIds.has(forkId)) return;
+        this.unprovenRunForkIds.add(forkId);
+        // the run is linked, so its ends are its lowest and highest heights
+        const ends = [blocks[0].height, blocks[blocks.length - 1].height];
+        const thresholdSnapshot =
+            thresholdBlock &&
+            this.storage.stateSnapshots.getStateSnapshotByHash(
+                thresholdBlock.stateSnapshotHash
+            );
+        this.logger.warn(
+            "No final point in a long block run: the state proof carries every block",
+            {
+                forkId,
+                blockCount: blocks.length,
+                lowestHeight: Math.min(ends[0], ends[1]),
+                highestHeight: Math.max(ends[0], ends[1]),
+                previousFinalPoint: {
+                    height: previousThresholdSnapshot.blockHeight,
+                    hash: previousThresholdSnapshot.hash,
+                    isGenesis: previousThresholdSnapshot.isGenesis,
+                    participants:
+                        previousThresholdSnapshot.snapshotData.participants,
+                    latestInboundMessageBlockHash:
+                        previousThresholdSnapshot.snapshotData
+                            .latestInboundMessageBlockHash
+                },
+                thresholdBlock: thresholdBlock && {
+                    height: thresholdBlock.height,
+                    participants: thresholdSnapshot?.snapshotData.participants,
+                    latestInboundMessageBlockHash:
+                        thresholdSnapshot?.snapshotData
+                            .latestInboundMessageBlockHash
+                },
+                thresholdSigners: [...thresholdSigners],
+                collectedSigners: [...collectedSigners],
+                missingSigners: [
+                    ...difference(thresholdSigners, collectedSigners)
+                ]
+            }
+        );
     }
 
     /**

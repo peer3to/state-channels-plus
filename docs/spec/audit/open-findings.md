@@ -321,6 +321,101 @@ Hardhat chain has no size limit, so no test reaches this.
 
 **Status:** Open; high. Engineer decision pending on the direction.
 
+## State proof size and finality liveness
+
+<a id="find-proof-size-1-hmvk6n"></a>
+
+### FIND-PROOF-SIZE-1-HMVK6N
+
+**Current defect:** Nothing bounds the size of a state proof. `StateProofModule.tryBuildStateProof`
+([StateProofModule.ts](../implementation/source/src/stateProof/StateProofModule.ts.md)) falls
+back to one run of every block from the anchor (block 0 at the fork genesis) when it finds no later
+final point. The run grows with each block. No rule posts a snapshot to move the anchor up when the
+proof gets too big. The local check `verifyMilestonesFromTrustedStart` then runs out of gas, and no
+peer can sync. The dispute upload cap `maxDisputeUploadBytes` of PR #627 covers dispute uploads
+only, not the sync proof.
+
+Observed 2026-11-27/29 on peer3-testnet, poker table `game2`
+(`0x85f0759eb971229e10aaffd03eafefb1dcaa25f486b943c2ae772d0f24077626`):
+
+- A timeout reduction at 21:03 UTC made fork `0xde8c524a…`. Its genesis lists one participant
+  (`0x7Bb4E29C…`), and its inbound head is the JOIN block (`0x1c51…`, height 10) of the joiner that
+  timed out (`0x48aEF9c9…`). The genesis was posted on-chain at height 0, and no later snapshot was
+  posted.
+- The lone participant wrote about 13,000 blocks with no chain event and no inbound message. Each
+  block logged `didntSign: []`.
+- Every spectate request from 06:38 on failed with "Local EVM execution failed: out of gas" in
+  `completeStateProof`. The first failure came at about 4,000 blocks (about 3 MB of input against
+  the `0xffffff` gas cap), and each later failure took longer. So the proof carried every block.
+- Root cause unknown. With one signer, the fallback needs a required signer that the lone
+  participant's signatures never match. `didntSign` uses the checksum-normalized snapshot union,
+  so the extra address must come from `getMilestoneThresholdSigners`: a consumed joiner, or its raw
+  (not normalized) address comparison. Neither is proven.
+- Not reproduced: four scenarios built a one-block proof on the deployed and the current SDK: a
+  lone survivor of a timeout, a lone participant whose joiner times out before its first block, a
+  timeout after a consumed JOIN and a snapshot post, and "a lone survivor of a timeout keeps
+  writing" in poker-contracts `timeout-eviction.spec.ts`.
+- Diagnostic: "No final point in a long block run", once per fork, with the required, collected
+  and missing signers. The bots deployed on 2026-11-29 log it at 100 or more blocks; the SDK in
+  this tree logs it at 32 or more (`UNPROVEN_RUN_WARNING_LENGTH`). It has no test: no known
+  scenario leaves a required signer unsigned while the others write, so it stays a diagnostic
+  until the root cause is found.
+
+**Proposed direction (Luka, 2026-11-29):** give a state proof a maximum size. When the next proof
+would pass it, post a state snapshot so the anchor moves up and the history below is pruned.
+
+**Status:** Open; root cause unknown, direction to confirm against the pruning work in PR #627.
+
+<a id="find-finality-stall-1-f8rkbb"></a>
+
+### FIND-FINALITY-STALL-1-F8RKBB
+
+**Current defect:** No rule acts when finality stops advancing. A timeout
+(`ParticipantTimeoutService`, [ParticipantTimeoutService.ts](../implementation/source/src/stateManager/chainFallback/ParticipantTimeoutService.ts.md))
+fires only when the next writer writes no block in time. A participant that writes no block but is
+never the next writer, or a required signer that never signs (for example a consumed joiner that
+left), is never disputed. Blocks keep coming, none becomes final, and the proof grows without end
+([`FIND-PROOF-SIZE-1-HMVK6N`](open-findings.md#find-proof-size-1-hmvk6n)).
+
+In the `game2` case such a rule would not have fired even if it had existed in its likely form:
+the per-block check (`didEveryoneSignBlock`, logged as `didntSign`) said every block was signed by
+all. The rule has to use the same required-signer set as the proof builder, or the two disagree.
+
+**Proposed direction (Luka, 2026-11-29):** when no block becomes final within K blocks, with K the
+maximum number of participants, start an exit on-chain (a dispute that removes the non-signers).
+
+**Status:** Open; engineer decision needed on the trigger and on which signers the exit removes.
+
+<a id="find-sync-outbound-1-h5nk7j"></a>
+
+### FIND-SYNC-OUTBOUND-1-H5NK7J
+
+**Current defect:** Step 2.10 of `SpectateService.applySyncResponse`
+([SpectateService.ts](../implementation/source/src/rpc/network/services/spectate/SpectateService.ts.md))
+checks the served latest-fork outbound run up to the replay base. `getReplayBase` can return the
+requester's own finalized state. The server serves the run only up to its own final point. When the
+requester's own final point is above the server's with an exit between them, the honest run is
+"too short". The requester rejects it as "latest-fork outbound blocks invalid" and blacklists the
+server.
+
+Observed 2026-11-20 on peer3-testnet, poker table `game3` (fork `0xf2e6eb79…`):
+
+- A temporary opener (`0x4CDa…`) and `0x2b33…` reopened the channel. The bot's real key
+  (`0x2cDC…`) joined as a pending participant and synced once without problems.
+- Block 6 was the temporary opener's exit. The real key applied it with every required signature,
+  so its own final point was h6 with one exit. The servers' final point was h4, with no exit.
+- Blocks from its sources then made the real key check them through `syncBlockSource` (the intake
+  path for a source no longer seated, or `probeSource`). Both honest answers (proof to h4, empty
+  run) were rejected in the same second, and both servers were blacklisted.
+
+The blacklist itself stays (Luka, 2026-11-29); only the check is wrong.
+
+**Proposed direction:** plan `temp/plan/40-sync-outbound-check-to-proven-point`. Judge the served
+run only up to its own top block, and reach an own-state base through the requester's stored
+outbound blocks.
+
+**Status:** Open; plan written, not implemented.
+
 ## Transaction size limit
 
 <a id="find-calldata-1-sz02tk"></a>
