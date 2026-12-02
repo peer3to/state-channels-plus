@@ -22,8 +22,8 @@ the first block's snapshot of each milestone with the stored proof.
 
 ## Tests
 
-- `final points advance over several blocks → the blocks, snapshots and states below the final point are gone; the final-point block with its snapshot and state, the tail and the fork genesis stay`: REQ-PROOFSTORE-8-R38KY5.T1.P2
-- `a snapshot update moves the chain anchor → below it the blocks, snapshots and states are gone; the anchor block with its snapshot and state and the fork genesis with its state stay`: REQ-PROOFSTORE-8-R38KY5.T1.P3, REQ-STOR-4-MF6FT6.T1.P1, REQ-STOR-4-MF6FT6.T1.P3
+- `final points advance over several blocks → the blocks, snapshots and states below the final point are gone; the final-point block with its snapshot and state, the tail and the fork genesis snapshot stay; the genesis state stays while the genesis is the anchor`: REQ-PROOFSTORE-8-R38KY5.T1.P2
+- `a snapshot update moves the chain anchor → below it the blocks, snapshots and states are gone; the anchor block with its snapshot and state and the fork genesis snapshot stay; the genesis state is gone`: REQ-PROOFSTORE-8-R38KY5.T1.P3, REQ-STOR-4-MF6FT6.T1.P1, REQ-STOR-4-MF6FT6.T1.P3
 - `a re-root while the local diamond mirrors a dispute on the fork → the old anchor's snapshot is deleted all the same`: REQ-PROOFSTORE-8-R38KY5.T1.P5, REQ-STOR-4-MF6FT6.T1.P2
 - `a late signature advances the final point while the local diamond mirrors a dispute on the active fork → the blocks and states the new final hop skips are still deleted`: REQ-PROOFSTORE-8-R38KY5.T1.P16
 - `a re-root at a snapshot no stored hop lies above (the stored final point) whose state is not held → the stored proof is kept unchanged and nothing is deleted`: REQ-PROOFSTORE-4-XB8Z9W.T1.P4

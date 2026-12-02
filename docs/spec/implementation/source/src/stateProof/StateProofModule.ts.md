@@ -21,6 +21,9 @@
 - [`INV-PROOFSTORE-2-4K6815` (The record may lag history but never lead it)](../../../../specification/storage/proof-store.md#inv-proofstore-2-4k6815)
 - [`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../../../../specification/storage/proof-store.md#req-proofstore-8-r38ky5)
 - [`REQ-PROOFSTORE-9-H50Z18` (The tail and the head)](../../../../specification/storage/proof-store.md#req-proofstore-9-h50z18)
+- [`REQ-PROOFSTORE-10-0TA996` (The verdict on a received proof)](../../../../specification/storage/proof-store.md#req-proofstore-10-0ta996)
+- [`INV-PROOFSTORE-3-VTD51G` (The final point never moves down and never changes at one height)](../../../../specification/storage/proof-store.md#inv-proofstore-3-vtd51g)
+- [`INV-PROOFSTORE-4-H3SWXY` (No write drops a tail block the node signed)](../../../../specification/storage/proof-store.md#inv-proofstore-4-h3swxy)
 - [`REQ-SNAPSTORE-2-Q7E6TQ` (Derived reads fail explicitly)](../../../../specification/storage/snapshots-and-states.md#req-snapstore-2-q7e6tq)
 
 ## UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D
@@ -87,7 +90,7 @@ Proof construction
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P59` — an exact final proof keeps later virtual votes and rejects the unfinalized support height
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P60` — a chain anchor advance during verification returns the checked start and skips malformed old history in persistence
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P61` — a mirror anchor advance during verification returns the checked start and skips malformed old history in persistence
-- [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P62` — Exact construction at a join height is the stored proof's prefix to its join hop, verifies on chain at exactly that height without moving the view, and does not change when a stored block's sole later vote is removed
+- [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P62` — Exact construction at a join height is the stored proof's prefix to its join hop and verifies on chain at exactly that height without moving the view
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P63` — Exact construction at an exit height is the stored proof's prefix to its exit hop, verifies on chain at exactly that height without the leaver, and does not change when a stored block's sole later confirmation is removed
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P64` — A spectator audits a real exit proof above its frozen view, then constructs exactly the exit point with later union votes; canonical verification accepts, the exit is the only milestone, and the view stays frozen
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P65` — For an exact target after an earlier exit, audit-persisted evidence above a frozen view produces both overlapping hops with their full union signatures; canonical verification ends at exactly the target and the view stays frozen
@@ -98,6 +101,7 @@ Proof construction
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P70` — Snapshot posting with the block below a participant change, below the stored final point, pruned still sends the update, and the chain adopts the stored final point
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P71` — The pruned block below a participant change, below the stored final point, leaves the local final tier walking the proof and accepting it; no later tier runs
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P72` — The run of the stored final point ends above the head (a synced run not replayed to its end): construction gives no proof, and a proof once the replay ends
+- [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P73` — Exact construction at a join height whose member's sole vote is a later one that completes no run (four members, two offline) is the stored proof's prefix to its join hop, and does not change when that later vote is removed
 
 ## UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB
 
@@ -188,7 +192,7 @@ The tail and the head follow executed blocks, admitted signatures and installs, 
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P2` — an advance: the tail starts above the new final point, the head stays
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P3` — the run of the final point goes on into the tail: its blocks are stored in the tail only, and the hop proves with them
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P4` — a late signature on a tail block: the next advance moves the final point
-- [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P5` — a signature on a block at or below the final point: the stored proof does not change
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P5` — a signature on a block below the final block: the stored proof does not change
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P6` — a block above the next height that links to the head: refused, the stored proof does not change
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P7` — a block at the next height that does not link to the head: refused, the stored proof does not change
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P8` — a first block that does not link to the genesis: refused, the stored proof does not change
@@ -204,6 +208,10 @@ The tail and the head follow executed blocks, admitted signatures and installs, 
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P19` — a dispute audit replayed another block at the next height: the executed block is appended there and is the one read
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P20` — a proof through the head is requested while an advance runs, and a block is appended before it is built: it ends at that block
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P21` — a tail block whose snapshot is not held during an advance: the build fails, nothing is written, the stored proof stays and the failure is logged
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P22` — a signature on the final block: it joins the last hop's run, and the exit hop it now covers is dropped
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P23` — a final block appended with no advance call: the stored proof advances to it by itself
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P24` — a late signature that makes a tail block final, with no advance call: the stored proof advances to it by itself
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P25` — a signature on the final block of a one-hop proof: the last hop's run is cut to the final block
 
 ## UNIT-TEST-STATE-PROOF-MODULE-6-GF1SDF
 
@@ -213,9 +221,9 @@ After every write of the stored proof the fork holds its points alone.
 - Oracle: The held points per height equal a hand-written list.
 
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-6-GF1SDF.P1` — blocks are appended above the genesis: the genesis and every block are held with snapshot and state
-- [x] `UNIT-TEST-STATE-PROOF-MODULE-6-GF1SDF.P2` — an advance: below the final point nothing but the genesis is held
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-6-GF1SDF.P2` — an advance from the genesis anchor: below the final point only the genesis is held, with its state, since it is the anchor
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-6-GF1SDF.P3` — an exit hop stays below the final point: its block and snapshot are held, its state is not
-- [x] `UNIT-TEST-STATE-PROOF-MODULE-6-GF1SDF.P4` — a re-root at a tail block: nothing between the genesis and the anchor is held
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-6-GF1SDF.P4` — a re-root at a tail block: nothing between the genesis and the anchor is held, and the genesis state is gone
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-6-GF1SDF.P5` — a dispute audit replayed a block that the final point passes: that block stays held with its snapshot and state
 
 ## UNIT-TEST-STATE-PROOF-MODULE-7-HY7ZSR

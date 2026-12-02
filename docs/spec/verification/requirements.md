@@ -129,10 +129,16 @@ Specification cases tested: 1/7. Untested: T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1
 Specification cases tested: 3/11. Untested: T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P7, T1.P8, T1.P9.
 
 [`INV-PROOFSTORE-1-0N80S6` (The proof write and the state install are one step)](../specification/storage/proof-store.md#inv-proofstore-1-0n80s6)
-Specification cases tested: 3/3.
+Specification cases tested: 5/5.
 
 [`INV-PROOFSTORE-2-4K6815` (The record may lag history but never lead it)](../specification/storage/proof-store.md#inv-proofstore-2-4k6815)
 Specification cases tested: 3/3.
+
+[`INV-PROOFSTORE-3-VTD51G` (The final point never moves down and never changes at one height)](../specification/storage/proof-store.md#inv-proofstore-3-vtd51g)
+Specification cases tested: 2/2.
+
+[`INV-PROOFSTORE-4-H3SWXY` (No write drops a tail block the node signed)](../specification/storage/proof-store.md#inv-proofstore-4-h3swxy)
+Specification cases tested: 1/1.
 
 [`INV-RPC-1-SJS2T6` (Identity-bound dispatch)](../specification/peer-communication/rpc.md#inv-rpc-1-sjs2t6)
 Specification cases tested: 3/6. Untested: T1.P2, T1.P4, T1.P5.
@@ -162,7 +168,7 @@ Specification cases tested: 0/19.
 Specification cases tested: 1/1.
 
 [`INV-SYNC-1-XCQZ28` (Nothing trusted on receipt)](../specification/peer-communication/synchronization.md#inv-sync-1-xcqz28)
-Specification cases tested: 17/23. Untested: T1.P1, T1.P3, T1.P4, T1.P5, T1.P6, T1.P17.
+Specification cases tested: 21/27. Untested: T1.P1, T1.P3, T1.P4, T1.P5, T1.P6, T1.P17.
 
 [`INV-SYNC-2-AT3RXE` (Requester-anchored validation)](../specification/peer-communication/synchronization.md#inv-sync-2-at3rxe)
 Specification cases tested: 6/7. Untested: T1.P2.
@@ -252,7 +258,7 @@ Specification cases tested: 1/6. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P6.
 Specification cases tested: 1/5. Untested: T1.P1, T1.P2, T1.P4, T1.P5.
 
 [`REQ-BLOCK-PIPE-11-DCHAJ2` (Signature admission by participant union)](../specification/block-progression/block-processing.md#req-block-pipe-11-dchaj2)
-Specification cases tested: 16/20. Untested: T1.P1, T1.P5, T1.P6, T1.P12.
+Specification cases tested: 14/18. Untested: T1.P1, T1.P5, T1.P6, T1.P12.
 
 [`REQ-CDSTORE-1-ECWBNY` (Coordinate-keyed calldata with exact matching)](../specification/storage/calldata-and-timeouts.md#req-cdstore-1-ecwbny)
 Specification cases tested: 2/5. Untested: T1.P1, T1.P4, T1.P5.
@@ -759,13 +765,13 @@ Specification cases tested: 17/18. Untested: T1.P6.
 Specification cases tested: 2/2.
 
 [`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](../specification/storage/proof-store.md#req-proofstore-2-dbn7sy)
-Specification cases tested: 18/18.
+Specification cases tested: 20/20.
 
 [`REQ-PROOFSTORE-3-FDNJYN` (Seeding from a verified synchronization)](../specification/storage/proof-store.md#req-proofstore-3-fdnjyn)
 Specification cases tested: 3/3.
 
 [`REQ-PROOFSTORE-4-XB8Z9W` (Re-rooting on a chain anchor advance)](../specification/storage/proof-store.md#req-proofstore-4-xb8z9w)
-Specification cases tested: 5/5.
+Specification cases tested: 9/9.
 
 [`REQ-PROOFSTORE-5-ZH56D4` (Reset on a fork change)](../specification/storage/proof-store.md#req-proofstore-5-zh56d4)
 Specification cases tested: 2/2.
@@ -780,7 +786,10 @@ Specification cases tested: 11/11.
 Specification cases tested: 25/25.
 
 [`REQ-PROOFSTORE-9-H50Z18` (The tail and the head)](../specification/storage/proof-store.md#req-proofstore-9-h50z18)
-Specification cases tested: 28/28.
+Specification cases tested: 30/30.
+
+[`REQ-PROOFSTORE-10-0TA996` (The verdict on a received proof)](../specification/storage/proof-store.md#req-proofstore-10-0ta996)
+Specification cases tested: 19/19.
 
 [`REQ-PSCSTORE-1-7BDTEV` (Change points from the tail snapshots)](../specification/disputes/state-proofs.md#req-pscstore-1-7bdtev)
 Specification cases tested: 2/2.
@@ -993,7 +1002,7 @@ Specification cases tested: 1/6. Untested: T1.P1, T1.P2, T1.P3, T1.P5, T1.P6.
 Specification cases tested: 17/20. Untested: T1.P2, T1.P4, T1.P7.
 
 [`REQ-SYNC-2-TNT4F4` (Economic soundness before adoption)](../specification/peer-communication/synchronization.md#req-sync-2-tnt4f4)
-Specification cases tested: 1/3. Untested: T1.P1, T1.P3.
+Specification cases tested: 0/3.
 
 [`REQ-SYNC-3-1P5ZHT` (Suffix through the standard pipeline)](../specification/peer-communication/synchronization.md#req-sync-3-1p5zht)
 Specification cases tested: 0/3.

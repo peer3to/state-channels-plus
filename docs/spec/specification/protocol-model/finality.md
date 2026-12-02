@@ -166,9 +166,8 @@ snapshot (its resulting snapshot when it has no previous one), not only the bloc
 and resulting sets. A joiner added and removed within that hop, or a leaver whose departure hop is
 not yet final, is admitted. Nodes at different final points can disagree on one signer; such a
 signer is stripped without blame, and only a signer outside the hop from the fork genesis
-penalizes its supplier. When the inbound run of the hop from the fork genesis is missing and event
-recovery cannot supply it, waiting cannot help, so the signer is stripped without blame like a
-view-dependent signer
+penalizes its supplier. Every node holds the fork's inbound run from the fork genesis, so a
+missing run on either hop defers the judgement until it is stored
 ([`REQ-BLOCK-PIPE-11-DCHAJ2` (Signature admission by participant union)](../block-progression/block-processing.md#req-block-pipe-11-dchaj2)).
 
 **One agreement threshold; the chain verifies views of it.** The formulas above are not

@@ -118,5 +118,5 @@ once the chain is past genesis, does not abort and stores no proof.
 - `repositions the state machine to the block's predecessor before the leader check`: none
 - `the same candidate crosses the future→next boundary as storage advances → NOT_READY then DISCONNECT`: none
 - `concurrent probes are serialized → every one gets an uncorrupted patch/restore`: none
-- `genuine inbound consumed as the snapshot's inbound head, absent locally -> not flagged`: UNIT-TEST-VALIDATION-SERVICE-1-3EJ7YV.P36
+- `genuine inbound consumed as the snapshot's inbound head, held from the sync -> not flagged`: UNIT-TEST-VALIDATION-SERVICE-1-3EJ7YV.P36
 - `fabricated inbound one above the snapshot's inbound head -> flagged`: UNIT-TEST-VALIDATION-SERVICE-1-3EJ7YV.P37

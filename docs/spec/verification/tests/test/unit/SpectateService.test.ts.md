@@ -98,6 +98,10 @@ blacklist.
 - `milestone snapshot at the requester's own finalized point altered → accepted from that point, the altered snapshot is not stored`: none
 - `every milestone below the on-chain anchor with a forged newer snapshot → rejected, milestones invalid`: UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P33
 - `outbound block above the on-chain anchor forged → rejected, latest-fork outbound blocks invalid`: UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P31
+- `the fork's inbound run served as is over a consumed top-up → accepted`: INV-SYNC-1-XCQZ28.T1.P24
+- `the fork's inbound run with a block below its first that the fork genesis does not name → unlinked at the lower end, rejected, latest-fork inbound blocks invalid`: INV-SYNC-1-XCQZ28.T1.P25
+- `the fork's inbound run with its last block changed → unlinked at the upper end, rejected, latest-fork inbound blocks invalid`: INV-SYNC-1-XCQZ28.T1.P26
+- `the fork's inbound run left out over a consumed top-up → missing, rejected, latest-fork inbound blocks invalid`: INV-SYNC-1-XCQZ28.T1.P27
 - `served window still in its kill period → not accepted, no verdict naming the window, responder not blacklisted`: REQ-SYNC-4-AWHFPA.T1.P1
 - `served window in its kill period the requester has not applied → not accepted, no verdict naming the window, responder not blacklisted`: REQ-SYNC-4-AWHFPA.T1.P6
 - `served window the chain does not hold → rejected, dispute window not on chain`: REQ-SYNC-4-AWHFPA.T1.P2

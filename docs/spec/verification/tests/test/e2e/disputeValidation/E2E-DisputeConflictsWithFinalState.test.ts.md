@@ -4,7 +4,7 @@ Test file: [test/e2e/disputeValidation/E2E-DisputeConflictsWithFinalState.test.t
 
 ## Overview
 
-Audits conflicting final heads from real peers, including a pending auditor. Checks conflict counters and the resulting dispute kills and slashes. After each kill, the peers that observed it mirror exactly the on-chain slash set in their local diamonds, and Charlie has not blacklisted a disputer the kill did not slash.
+Audits conflicting final heads from real peers, including a pending auditor. Checks conflict counters and the resulting dispute kills and slashes. After each kill, the peers that observed it mirror exactly the on-chain slash set in their local diamonds, and Charlie has not blacklisted a disputer the kill did not slash. In the control case every sync of pending Charlie after his first one fails, so the anchor post does not bring him to the anchor state.
 
 ## Tests
 

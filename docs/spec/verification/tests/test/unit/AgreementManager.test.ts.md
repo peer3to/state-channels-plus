@@ -52,7 +52,5 @@ The reduced-head case reads reduce data on a spectator that never received the w
 - `reduced head the node never received → undefined, not a throw`: UNIT-TEST-AGREEMENT-MANAGER-2-FY9GCX.P4
 - `reduced head snapshot held without its state → undefined, not a throw (needs a synced proof hop that is the reduced head)`: none
 - `a stored block above an exit, every run it needs stored → the leaver is admitted at the peer whose departure hop is not final and view-dependent at the peer past the exit; a never-member key is foreign at both`: REQ-BLOCK-PIPE-11-DCHAJ2.T1.P16
-- `a genesis-hop miss remembered on one fork, then a miss of the same hop on another fork → the other fork scans the chain logs for it, and the first fork scans them again`: UNIT-TEST-AGREEMENT-MANAGER-3-ZBC869.P2
-- `257 genesis-hop misses on one fork, one more than it remembers → the oldest is forgotten and scanned again, the second oldest is still stripped without a scan`: UNIT-TEST-AGREEMENT-MANAGER-3-ZBC869.P3
 - `the chain anchor leaves the fork while the auditor still executes it → the head it kept only as audit evidence stays: its reduce data is found`: REQ-PROOFSTORE-7-B5PW2P.T1.P10, UNIT-TEST-AGREEMENT-MANAGER-7-GJPZDX.P1
 - `a dispute moves the chain anchor to the reduced fork while an honest peer's reduction is held → that peer keeps the left fork's proof evidence; once it follows the reduced fork, the next anchor event drops it`: REQ-PROOFSTORE-7-B5PW2P.T1.P11, UNIT-TEST-AGREEMENT-MANAGER-7-GJPZDX.P2

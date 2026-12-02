@@ -25,6 +25,7 @@
 - [`REQ-MSGSTORE-1-6ME9D7` (Content-addressed store with tip tracking)](../../../../../../../specification/storage/message-blocks.md#req-msgstore-1-6me9d7)
 - [`INV-PROOFSTORE-1-0N80S6` (The proof write and the state install are one step)](../../../../../../../specification/storage/proof-store.md#inv-proofstore-1-0n80s6)
 - [`REQ-PROOFSTORE-3-FDNJYN` (Seeding from a verified synchronization)](../../../../../../../specification/storage/proof-store.md#req-proofstore-3-fdnjyn)
+- [`REQ-PROOFSTORE-10-0TA996` (The verdict on a received proof)](../../../../../../../specification/storage/proof-store.md#req-proofstore-10-0ta996)
 
 ## UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT
 
@@ -178,3 +179,17 @@ Responder proving
 - [x] `UNIT-TEST-SPECTATE-SERVICE-2-CHK2PD.P9` — a recovered dispute window identifies a successor whose genesis is not installed; proof serving uses the computed genesis before installation
 - [ ] `UNIT-TEST-SPECTATE-SERVICE-2-CHK2PD.P10` — a disputed window whose disputes the responder holds but whose reduce consumed an inbound block its local diamond applied and its inbound storage lacks: the request fails with an error reply and the requester is not blacklisted
 - [x] `UNIT-TEST-SPECTATE-SERVICE-2-CHK2PD.P11` — a disputed window the responder reads from chain events but whose reduced head it never received (a spectator cut off before that block): the request fails with an error reply and the responder stores no fraud proof
+
+## UNIT-TEST-SPECTATE-SERVICE-3-DR93SK
+
+The served inbound run of a fork links by hash from the fork genesis's inbound head up to the final point's inbound head.
+
+- Setup: Factory-built linked message blocks from a random lower head; `getLinkedInboundRun` with equal heads, an upper head inside the run, a run that starts from another block, one that never reaches the upper head, one with a block that does not link to the block before it, and no run
+- Oracle: The returned run equals the hand-picked prefix, empty for equal heads, and undefined for every unlinked or missing run
+
+- [x] `UNIT-TEST-SPECTATE-SERVICE-3-DR93SK.P1` — both inbound heads equal: an empty run, whatever was served
+- [x] `UNIT-TEST-SPECTATE-SERVICE-3-DR93SK.P2` — a linked run that passes the upper head: only the blocks up to it
+- [x] `UNIT-TEST-SPECTATE-SERVICE-3-DR93SK.P3` — a run whose first block names another block below it: unlinked at the lower end, undefined
+- [x] `UNIT-TEST-SPECTATE-SERVICE-3-DR93SK.P4` — a linked run that never reaches the upper head: unlinked at the upper end, undefined
+- [x] `UNIT-TEST-SPECTATE-SERVICE-3-DR93SK.P5` — a block that does not link to the one before it, below the upper head: undefined
+- [x] `UNIT-TEST-SPECTATE-SERVICE-3-DR93SK.P6` — no run while the heads differ: missing, undefined
