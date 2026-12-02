@@ -28,7 +28,12 @@ describe("Unit: StateProofModule", function () {
             });
             await waitForConstructionStart(h, 0, anchor.blockHeight);
             // the anchor is block 2: two hops at or below it, two above
-            await installStoredProof(h, 0, storedProof(forkId, 4));
+            const signers = h.peers.map((peer) => peer.signer);
+            await installStoredProof(
+                h,
+                0,
+                await storedProof(forkId, 4, 0, signers)
+            );
 
             const { all } = await readFinalPointHeights(h, 0);
 
@@ -41,7 +46,12 @@ describe("Unit: StateProofModule", function () {
                 blocksAfter: 1
             });
             await waitForConstructionStart(h, 0, anchor.blockHeight);
-            await installStoredProof(h, 0, storedProof(forkId, 4));
+            const signers = h.peers.map((peer) => peer.signer);
+            await installStoredProof(
+                h,
+                0,
+                await storedProof(forkId, 4, 0, signers)
+            );
 
             const { provable } = await readFinalPointHeights(h, 0);
 
@@ -62,7 +72,12 @@ describe("Unit: StateProofModule", function () {
         it("a stored proof without hops → no held final point", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(2, 0);
-            await installStoredProof(h, 0, storedProof(h.activeForkId!, 0));
+            const signers = h.peers.map((peer) => peer.signer);
+            await installStoredProof(
+                h,
+                0,
+                await storedProof(h.activeForkId!, 0, 0, signers)
+            );
 
             expect(await heldFinalPoint(h, 0)).to.equal(null);
         });

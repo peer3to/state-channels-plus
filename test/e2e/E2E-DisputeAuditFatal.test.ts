@@ -16,7 +16,7 @@ import { expect } from "chai";
 
 /**
  * E21: audit workflows on a live, committed dispute that fail or cannot
- * judge the proof. A failing read is fatal: the auditor's event pipeline
+ * judge the proof, and one that judges it only from the posted snapshot. A failing read is fatal: the auditor's event pipeline
  * fails with the error. Absent local data is no evidence: the proof is not
  * judged, the dispute is stored as audited and the auditor's own dispute
  * build runs. Neither stores a counter or sends a kill.
@@ -141,7 +141,7 @@ describe("E2E: fatal dispute audits", function () {
         ).to.equal(height);
     });
 
-    it("E21: an auditor that cannot build the on-chain evidence for a proof it cannot verify (a milestone snapshot it must hold is missing) does not judge the proof: no unsupported counter, no kill; the dispute is stored as audited and its own dispute build, whose snapshot the stored proof holds, runs and adds no evidence", async function () {
+    it("E21: an auditor without its own snapshot judges the omitted-data proof from the posted snapshot: the walk from its final point accepts it, no counter, no kill; the dispute is stored as audited and its own dispute build, whose snapshot the stored proof holds, runs and adds no evidence", async function () {
         const h = TestSession.getHarness();
         const { forkId, writer, auditor, authored, height } =
             await stageAuditorBehindLastFinalBlock(h);
@@ -166,6 +166,10 @@ describe("E2E: fatal dispute audits", function () {
             auditor.index,
             "isCorrectLatestState"
         );
+        const walks = await h.mirror.observe(
+            auditor.index,
+            "verifyMilestonesFromTrustedStart"
+        );
         const evidence = await h.rpcStub.recordEvidenceComparisons(
             auditor.index
         );
@@ -184,7 +188,7 @@ describe("E2E: fatal dispute audits", function () {
             Type.Dispute
         );
         // omitted auditing data and a last milestone the auditor must hop
-        // to from its own lower final point, with its own snapshots
+        // to from its own lower final point, with the posted snapshot
         expect(opening.postedAuditingData).to.equal(false);
         expect(lastMilestoneFirstBlock(opening).hash).to.equal(authored.hash);
 
@@ -192,6 +196,14 @@ describe("E2E: fatal dispute audits", function () {
             async () => (await reads.observation()).local.reads > 0,
             h.event.protocolEventTimeoutMs()
         );
+        await waitFor(
+            async () => (await walks.observation()).local.answers.length > 0,
+            h.event.protocolEventTimeoutMs()
+        );
+        expect(
+            (await walks.observation()).local.answers,
+            "the walk from the auditor's final point accepts the proof"
+        ).to.not.include(false);
         // the audit passes the dispute on; the own dispute build that
         // follows reads this peer's latest snapshot from the stored proof
         await waitFor(

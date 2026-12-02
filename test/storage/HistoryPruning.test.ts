@@ -280,10 +280,10 @@ describe("History pruning stores", () => {
             await Clock.init(ethers.provider);
         });
 
-        it("prunePoints → the message blocks, the queue entry, the block calldata, the fraud proof, the proof evidence and the stored proof all stay", () => {
+        it("prunePoints → the message blocks, the queue entry, the block calldata, the fraud proof, the proof evidence and the stored proof all stay", async () => {
             const storage = new Storage();
             const history = storeForkHistory(storage, 5);
-            const read = storeNeverPrunedItems(storage, history);
+            const read = await storeNeverPrunedItems(storage, history);
             storage.blocks.deleteFork(history.forkId);
             const before = read();
             expect(Object.values(before)).to.not.include(undefined);
@@ -298,10 +298,10 @@ describe("History pruning stores", () => {
             expect(read()).to.deep.equal(before);
         });
 
-        it("pruneFork → the message blocks, the queue entry, the block calldata, the fraud proof, the proof evidence and the stored proof all stay", () => {
+        it("pruneFork → the message blocks, the queue entry, the block calldata, the fraud proof, the proof evidence and the stored proof all stay", async () => {
             const storage = new Storage();
             const history = storeForkHistory(storage, 5);
-            const read = storeNeverPrunedItems(storage, history);
+            const read = await storeNeverPrunedItems(storage, history);
             const before = read();
             expect(Object.values(before)).to.not.include(undefined);
 

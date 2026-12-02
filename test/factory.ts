@@ -4,6 +4,7 @@
 // boots the whole Hardhat runtime — incl. hardhat-foundry's sync `forge config`
 // exec — blocking the worker's event loop for ~800ms.
 import { Block, StateSnapshot } from "@/models";
+import { toStoredProof } from "@/stateProof/storedTail";
 import type {
     ProofEvidence,
     ProvenHistory,
@@ -757,7 +758,10 @@ export function milestoneProof(
 /**
  * A stored proof of `forkId`: a proven history (see `provenHistory`) with one
  * tail block above its final point. The latest snapshot is that block's, with
- * the state there (hashing to its state hash).
+ * the state there (hashing to its state hash). With `signers`, the tail block
+ * is signed as the hop blocks are, and the record is built as the module
+ * builds it (`toStoredProof`): the run's signers are its last run signers.
+ * Without, every signature is a placeholder: only for codec round trips.
  */
 export function storedProof(
     forkId: ForkId,
@@ -776,7 +780,47 @@ export function storedProof(
     anchorHeight: number = 0,
     signers?: ethers.Signer[]
 ): StoredProof | Promise<StoredProof> {
-    const height = anchorHeight + hopCount + 1;
+    if (signers)
+        return signedStoredProof(forkId, hopCount, anchorHeight, signers);
+    const { tailBlock, latestSnapshot, encodedLatestState } = storedProofHead(
+        forkId,
+        anchorHeight + hopCount + 1
+    );
+    return {
+        ...provenHistory(forkId, hopCount, anchorHeight),
+        lastRunSigners: [ethers.Wallet.createRandom().address],
+        tail: [
+            { signedBlock: tailBlock.signedBlock, signatures: [signature()] }
+        ],
+        latestSnapshot: latestSnapshot.toStruct(),
+        encodedLatestState
+    };
+}
+
+async function signedStoredProof(
+    forkId: ForkId,
+    hopCount: number,
+    anchorHeight: number,
+    signers: ethers.Signer[]
+): Promise<StoredProof> {
+    const { tailBlock, latestSnapshot, encodedLatestState } = storedProofHead(
+        forkId,
+        anchorHeight + hopCount + 1,
+        (await signers[0].getAddress()) as Address
+    );
+    const signedTail = await signedBy(tailBlock, signers);
+    return toStoredProof(
+        await provenHistory(forkId, hopCount, anchorHeight, signers),
+        {
+            tail: [signedTail.blockConfirmationStruct],
+            latestSnapshot: latestSnapshot.toStruct(),
+            encodedLatestState
+        }
+    );
+}
+
+/** A stored proof's tail block at `height`, with its snapshot and the state there. */
+function storedProofHead(forkId: ForkId, height: number, author?: Address) {
     const encodedLatestState = hexString(64);
     const latestSnapshot = stateSnapshot({
         forkId,
@@ -786,22 +830,24 @@ export function storedProof(
         }
     });
     const tailBlock = block({
-        header: transactionHeader({ forkId, transactionCnt: height }),
+        header: transactionHeader({
+            forkId,
+            transactionCnt: height,
+            ...(author ? { participant: author } : {})
+        }),
         stateSnapshotHash: latestSnapshot.hash
     });
-    const withHead = (proven: ProvenHistory): StoredProof => ({
-        ...proven,
-        lastRunSigners: [ethers.Wallet.createRandom().address],
-        tail: [
-            { signedBlock: tailBlock.signedBlock, signatures: [signature()] }
-        ],
-        latestSnapshot: latestSnapshot.toStruct(),
-        encodedLatestState
-    });
-    if (!signers)
-        return withHead(provenHistory(forkId, hopCount, anchorHeight));
-    return provenHistory(forkId, hopCount, anchorHeight, signers).then(
-        withHead
+    return { tailBlock, latestSnapshot, encodedLatestState };
+}
+
+/** `unsigned` authored by the first of `signers` and co-signed by the others. */
+async function signedBy(
+    unsigned: Block,
+    [author, ...coSigners]: ethers.Signer[]
+): Promise<Block> {
+    const signed = await unsigned.signAsAuthor(author);
+    return signed.expandSignatures(
+        await Promise.all(coSigners.map((signer) => signed.sign(signer)))
     );
 }
 
@@ -898,11 +944,9 @@ async function signedProvenHistory(
     );
     for (const hop of proof.hops) {
         const [confirmation] = hop.milestone.blockConfirmations;
-        const hopBlock = await Block.fromSignedBlock(
-            confirmation.signedBlock
-        ).signAsAuthor(author);
-        hopBlock.expandSignatures(
-            await Promise.all(coSigners.map((signer) => hopBlock.sign(signer)))
+        const hopBlock = await signedBy(
+            Block.fromSignedBlock(confirmation.signedBlock),
+            [author, ...coSigners]
         );
         hop.milestone.blockConfirmations = [hopBlock.blockConfirmationStruct];
     }

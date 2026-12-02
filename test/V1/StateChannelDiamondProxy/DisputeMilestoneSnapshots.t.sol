@@ -105,6 +105,14 @@ contract DisputeMilestoneSnapshotsTest is StateProofStaging {
         _expectUploadReverts(dispute, _entries(_snapshot(11, genesisData.participants)), 0);
     }
 
+    function test_mismatch_snapshotOfAFirstBlockOfAnotherChannelReverts() public {
+        Block memory foreign = _foreignFirstBlock(keccak256("other channel"), forkId);
+        (Dispute memory dispute, StateSnapshot[] memory posted) = _secondMilestone(abi.encode(foreign));
+
+        // the foreign block commits `_unrelated()`; the entry is another snapshot
+        _expectUploadReverts(dispute, _entries(posted[0], _snapshot(778, genesisData.participants)), 1);
+    }
+
     // ---- the same-fork anchor ----
 
     function test_anchor_firstBlockOneAboveTheAnchorIsChecked() public {
@@ -374,10 +382,6 @@ contract DisputeMilestoneSnapshotsTest is StateProofStaging {
         _assertKilled(dispute);
     }
 
-    function test_unbound_firstBlockOfAnotherChannelIsKilledWithThePostedArray() public {
-        _assertForeignFirstBlockKilled(keccak256("other channel"), forkId);
-    }
-
     function test_unbound_firstBlockOfAnotherForkIsKilledWithThePostedArray() public {
         _assertForeignFirstBlockKilled(CHANNEL, keccak256("other fork"));
     }
@@ -564,15 +568,20 @@ contract DisputeMilestoneSnapshotsTest is StateProofStaging {
     /// a second milestone whose first block names `channelId` and `blockForkId` and commits the posted entry lands,
     /// and the array as posted kills it
     function _assertForeignFirstBlockKilled(bytes32 channelId, bytes32 blockForkId) internal {
-        Block memory foreign = _block(20, keccak256("block 19"), keccak256(abi.encode(_unrelated())));
-        foreign.transaction.header.channelId = channelId;
-        foreign.transaction.header.forkId = blockForkId;
-        (Dispute memory dispute, StateSnapshot[] memory posted) = _secondMilestone(abi.encode(foreign));
+        (Dispute memory dispute, StateSnapshot[] memory posted) =
+            _secondMilestone(abi.encode(_foreignFirstBlock(channelId, blockForkId)));
 
         _upload(dispute, posted);
         _apply(dispute, DisputeFraudProofType.DisputeInvalidStateProof, _invalidBlockStep(posted, 1, 0));
 
         _assertKilled(dispute);
+    }
+
+    /// a block at 20 that names `channelId` and `blockForkId` and commits `_unrelated()`
+    function _foreignFirstBlock(bytes32 channelId, bytes32 blockForkId) internal view returns (Block memory foreign) {
+        foreign = _block(20, keccak256("block 19"), keccak256(abi.encode(_unrelated())));
+        foreign.transaction.header.channelId = channelId;
+        foreign.transaction.header.forkId = blockForkId;
     }
 
     /// a snapshot no staged block commits to

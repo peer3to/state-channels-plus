@@ -6,6 +6,7 @@ import {
     hexString,
     messageBlock,
     proofEvidence,
+    randomWallet,
     stateSnapshot,
     storedProof,
     transactionHeader
@@ -96,10 +97,10 @@ export function storeForkHistory(
  * Stores in `storage`, on `history`'s fork, one item of each kind a prune
  * never deletes: an inbound and an outbound message block, a queue entry at
  * height 1, the calldata of the stored block at height 1, a fraud proof, an
- * audit proof-evidence record and the stored proof. Returns a read of all
- * of them, to compare before and after a prune.
+ * audit proof-evidence record and the stored proof, signed by two wallets.
+ * Returns a read of all of them, to compare before and after a prune.
  */
-export function storeNeverPrunedItems(
+export async function storeNeverPrunedItems(
     storage: Storage,
     history: StoredForkHistory
 ) {
@@ -120,7 +121,10 @@ export function storeNeverPrunedItems(
         hash(),
         proofEvidence(forkId, 1)
     );
-    storage.storedProofs.set(forkId, storedProof(forkId, 1));
+    storage.storedProofs.set(
+        forkId,
+        await storedProof(forkId, 1, 0, [randomWallet(), randomWallet()])
+    );
     return () => ({
         inbound: storage.inboundMessages.getMessageBlock(inboundHash),
         outbound: storage.outboundMessages.getMessageBlock(outboundHash),

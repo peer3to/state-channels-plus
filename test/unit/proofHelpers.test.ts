@@ -1,42 +1,10 @@
-import { StateSnapshot } from "@/models";
-import { isAboveStart, selectReceivedHops } from "@/stateProof/proofHelpers";
-import { ProofTier, type ProofTierWalk } from "@/stateProof/types";
-import type { StoredProof, StoredProofHop } from "@/types/disputes";
+import { isAboveStart } from "@/stateProof/proofHelpers";
 import * as factory from "@test/factory";
+import {
+    genesisSnapshot,
+    selectHops
+} from "@test/fixtures/ProofHelpersStaging";
 import { expect } from "chai";
-
-/** A genesis snapshot: its fork ID is its snapshot data hash. */
-function genesisSnapshot(): StateSnapshot {
-    const snapshot = factory.stateSnapshot({ blockHeight: 0 });
-    return StateSnapshot.from({
-        ...snapshot.toStruct(),
-        forkId: snapshot.snapshotDataHash
-    });
-}
-
-/** The received hops `selectReceivedHops` takes from `proof`, as a served proof with one milestone per hop. */
-function selectHops(
-    proof: StoredProof,
-    start: StateSnapshot | undefined,
-    replayBlockIndex: number
-): StoredProofHop[] {
-    const walk: ProofTierWalk = {
-        tier: ProofTier.Chain,
-        valid: true,
-        finalizedSnapshot: StateSnapshot.from(proof.finalizedSnapshot),
-        replayBlockIndex,
-        failedMilestoneIndex: 0
-    };
-    return selectReceivedHops(
-        { milestones: proof.hops.map(({ milestone }) => milestone) },
-        {
-            genesisStateSnapshotData: factory.snapshotData(),
-            milestoneSnapshots: proof.hops.map(({ snapshot }) => snapshot)
-        },
-        walk,
-        start
-    );
-}
 
 describe("selectReceivedHops", function () {
     // one block per milestone: no tail starts at index 1

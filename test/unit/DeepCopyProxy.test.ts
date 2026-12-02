@@ -1,44 +1,10 @@
-import * as factory from "../factory";
-import { Block } from "@/models";
-import { deepCopyProxy } from "@/utils";
+import {
+    proxiedBlocks,
+    sig,
+    signatureCount
+} from "@test/fixtures/DeepCopyProxyStaging";
 import { expect } from "chai";
-import { ethers } from "hardhat";
 import { describe, it } from "mocha";
-
-const sig = () => ethers.hexlify(ethers.randomBytes(65));
-
-/** A store of blocks that yields them one at a time. */
-class YieldingBlocks {
-    constructor(private readonly blocks: Block[]) {}
-
-    public get(height: number): Block | undefined {
-        return this.blocks.find((block) => block.height === height);
-    }
-
-    public delete(height: number): void {
-        this.blocks.splice(
-            this.blocks.findIndex((block) => block.height === height),
-            1
-        );
-    }
-
-    public *walk(): Generator<Block> {
-        for (let index = 0; index < this.blocks.length; index++)
-            yield this.blocks[index];
-    }
-}
-
-const signatureCount = (store: YieldingBlocks, height: number): number =>
-    store.get(height)!.confirmationSignatures.size;
-
-function proxiedBlocks(heights: number[]): YieldingBlocks {
-    const forkId = factory.hash();
-    return deepCopyProxy(
-        new YieldingBlocks(
-            heights.map((height) => factory.blockAt(forkId, height))
-        )
-    );
-}
 
 describe("deepCopyProxy over a method that yields its results", () => {
     it("the first yielded block is mutated → the stored block does not change", () => {

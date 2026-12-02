@@ -4,7 +4,6 @@ import {
     DisputeFraudProofType,
     toSolidityDisputeFraudProofType
 } from "@/types/sol-enums";
-import type { Hash } from "@/types/types";
 import { Codec, hash, Type } from "@/utils";
 import { chainAcceptsDisputeProof } from "@test/fixtures/ChainProofVerdict";
 import { uploadSelfRemovalDispute } from "@test/fixtures/ChallengeBoundaryStaging";
@@ -12,22 +11,19 @@ import {
     committedDisputeLogs,
     killedDisputeLogs
 } from "@test/fixtures/DisputeWindowWorkflowStaging";
-import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import {
+    expectReductionContinuesCharlie,
     forgeSideChainFinalProof,
-    type JoinerBypassDispute,
+    postBypassBelowFinalPoint,
     postJoinerBypassDispute,
-    readChainReductionWait,
+    readCharliesCommittedState,
     readDisputeKill,
-    readLocalFinalSnapshot,
     readMathState,
-    readStoredSnapshot,
-    type SeatedJoinerHistory,
+    readOwnDisputeState,
     stageSeatedJoinerHistory
 } from "@test/fixtures/OmittedInboundJoinerStaging";
 import { disputeOnHost } from "@test/fixtures/ReplayGasLimitStaging";
 import { MathTestSession as TestSession } from "@test/harness";
-import type { MathStateDecoded } from "@test/utils/mathHarnessAbi";
 import type { StateSnapshotStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 import type { DisputeAuditingDataStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import { expect } from "chai";
@@ -587,156 +583,3 @@ describe("E2E: dispute validation / dispute final point regression", function ()
         ).to.include(log!.commitment);
     });
 });
-
-/** The Math state of the dispute Charlie committed as `commitment`. */
-async function readOwnDisputeState(
-    h: MathPeerTestHarness,
-    history: SeatedJoinerHistory,
-    commitment: Hash
-): Promise<MathStateDecoded> {
-    const charlie = h.getPeer(history.charlieIndex);
-    const charliesDispute = await h
-        .control(charlie)
-        .query.getDispute(commitment)
-        .request();
-    expect(charliesDispute, "Charlie holds his dispute").to.exist;
-    const charliesLatest = await readStoredSnapshot(
-        h,
-        charlie.index,
-        Codec.decode(charliesDispute!.encodedDispute, Type.Dispute).input
-            .latestStateSnapshotHash as Hash
-    );
-    return readMathState(h, charlie.index, charliesLatest);
-}
-
-/**
- * The reduction continues `charliesState` on the successor fork, where
- * Charlie is seated with his balance. Returns the successor fork's state.
- */
-async function expectReductionContinuesCharlie(
-    h: MathPeerTestHarness,
-    history: SeatedJoinerHistory,
-    charliesState: MathStateDecoded
-): Promise<MathStateDecoded> {
-    const charlie = h.getPeer(history.charlieIndex);
-    await h.assert.dispute.reductionCompletedWait({
-        sourceForkId: history.forkId,
-        peerIndices: [charlie.index]
-    });
-
-    const successorForkId = await h
-        .control(charlie)
-        .query.getCompletedReductionForkId(history.forkId)
-        .request();
-    expect(successorForkId).to.not.equal(null);
-    expect(
-        await readChainReductionWait(h, history.forkId),
-        "the chain reduced to Charlie's successor fork"
-    ).to.equal(successorForkId);
-    const genesisHash = await h
-        .control(charlie)
-        .query.getGenesisSnapshotHash(successorForkId!)
-        .request();
-    expect(genesisHash, "Charlie holds the successor genesis").to.exist;
-    const successorState = await readMathState(
-        h,
-        charlie.index,
-        await readStoredSnapshot(h, charlie.index, genesisHash!)
-    );
-    expect(
-        successorState.number,
-        "the successor fork continues Charlie's latest state"
-    ).to.equal(charliesState.number);
-    const charlieSeat = successorState.participants.indexOf(charlie.address);
-    expect(
-        charlieSeat,
-        "Charlie is seated on the successor fork"
-    ).to.be.at.least(0);
-    expect(
-        successorState.balances[charlieSeat],
-        "Charlie keeps his balance from his history"
-    ).to.equal(
-        charliesState.balances[
-            charliesState.participants.indexOf(charlie.address)
-        ]
-    );
-    return successorState;
-}
-
-/** The Math state of Charlie's dispute, once it is committed beside the bypass. */
-async function readCharliesCommittedState(
-    h: MathPeerTestHarness,
-    history: SeatedJoinerHistory
-): Promise<MathStateDecoded> {
-    const charlie = h.getPeer(history.charlieIndex);
-    await h.assert.dispute.committedWait({
-        peersIndices: [charlie.index],
-        expectedCount: 2
-    });
-    const charliesLog = (await committedDisputeLogs(h)).find(
-        (log) =>
-            log.forkId === history.forkId && log.disputer === charlie.address
-    );
-    expect(charliesLog, "Charlie posted his own dispute").to.exist;
-    return readOwnDisputeState(h, history, charliesLog!.commitment);
-}
-
-/**
- * Alice posts the bypass dispute with its hop, which is also its last block,
- * strictly between the old final point past Charlie's JOIN and Charlie's
- * later one. Checks that Charlie's own proof holds no final point past the
- * JOIN at or below the hop.
- */
-async function postBypassBelowFinalPoint(
-    h: MathPeerTestHarness,
-    history: SeatedJoinerHistory
-): Promise<JoinerBypassDispute> {
-    const charlie = h.getPeer(history.charlieIndex);
-    await h.transition.advanceState({
-        count: 3,
-        waitForPeers: [history.aliceIndex, charlie.index],
-        waitForFinalization: true
-    });
-    const final = await readLocalFinalSnapshot(
-        h,
-        charlie.index,
-        history.forkId
-    );
-    const height = history.charlieFinal.blockHeight + 1;
-    expect(height, "the hop lies below Charlie's final point").to.be.lessThan(
-        final.blockHeight
-    );
-    const own = await h.dispute.fetchConstructedDispute(
-        charlie.index,
-        history.forkId
-    );
-    expect(
-        own.auditingData.milestoneSnapshots.map((snapshot) =>
-            Number(snapshot.blockHeight)
-        ),
-        "Charlie's proof holds no final point at or below the hop"
-    ).to.deep.equal([final.blockHeight]);
-
-    const posted = await postJoinerBypassDispute(h, history, undefined, {
-        height
-    });
-
-    expect(
-        posted.dispute.input.stateProof.milestones.flatMap((milestone) =>
-            milestone.blockConfirmations.map(
-                (confirmation) =>
-                    Block.fromBlockConfirmation(confirmation).height
-            )
-        ),
-        "no block of the bypass reaches Charlie's final height"
-    ).to.deep.equal([height]);
-    expect(
-        await chainAcceptsDisputeProof(
-            h.channelManager,
-            posted.dispute,
-            posted.auditingData
-        ),
-        "the chain walks the hop from the anchor without Charlie"
-    ).to.equal(true);
-    return posted;
-}
