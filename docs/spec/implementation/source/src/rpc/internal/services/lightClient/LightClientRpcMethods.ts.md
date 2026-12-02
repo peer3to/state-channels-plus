@@ -1,6 +1,6 @@
 # LightClientRpcMethods.ts
 
-> **Source:** [src/rpc/internal/services/lightClient/LightClientRpcMethods.ts](../../../../../../../../../../src/rpc/internal/services/lightClient/LightClientRpcMethods.ts)
+> **Source:** [src/rpc/internal/services/lightClient/LightClientRpcMethods.ts](../../../../../../../../../src/rpc/internal/services/lightClient/LightClientRpcMethods.ts)
 
 ## Requirements
 

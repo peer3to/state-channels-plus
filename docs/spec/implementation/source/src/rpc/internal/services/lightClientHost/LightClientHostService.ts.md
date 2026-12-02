@@ -1,6 +1,6 @@
 # LightClientHostService.ts
 
-> **Source:** [src/rpc/internal/services/lightClientHost/LightClientHostService.ts](../../../../../../../../../../src/rpc/internal/services/lightClientHost/LightClientHostService.ts)
+> **Source:** [src/rpc/internal/services/lightClientHost/LightClientHostService.ts](../../../../../../../../../src/rpc/internal/services/lightClientHost/LightClientHostService.ts)
 
 ## Requirements
 

@@ -1,6 +1,6 @@
 # LightClientRootEntry.ts
 
-> **Source:** [src/rpc/internal/worker/LightClientRootEntry.ts](../../../../../../../../../src/rpc/internal/worker/LightClientRootEntry.ts)
+> **Source:** [src/rpc/internal/worker/LightClientRootEntry.ts](../../../../../../../../src/rpc/internal/worker/LightClientRootEntry.ts)
 
 ## Requirements
 

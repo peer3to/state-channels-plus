@@ -1,6 +1,6 @@
 # LightClientBoundary.ts
 
-> **Source:** [src/evm/p2pRuntime/rpcNodes/lightClient/LightClientBoundary.ts](../../../../../../../../../../src/evm/p2pRuntime/rpcNodes/lightClient/LightClientBoundary.ts)
+> **Source:** [src/evm/p2pRuntime/rpcNodes/lightClient/LightClientBoundary.ts](../../../../../../../../../src/evm/p2pRuntime/rpcNodes/lightClient/LightClientBoundary.ts)
 
 ## Requirements
 

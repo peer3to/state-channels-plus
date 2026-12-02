@@ -1,6 +1,6 @@
 # ShutdownAdmission.ts
 
-> **Source:** [src/rpc/internal/ShutdownAdmission.ts](../../../../../../../../src/rpc/internal/ShutdownAdmission.ts)
+> **Source:** [src/rpc/internal/ShutdownAdmission.ts](../../../../../../../src/rpc/internal/ShutdownAdmission.ts)
 
 ## Requirements
 

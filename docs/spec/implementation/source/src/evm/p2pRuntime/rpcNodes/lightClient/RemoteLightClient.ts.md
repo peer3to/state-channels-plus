@@ -1,6 +1,6 @@
 # RemoteLightClient.ts
 
-> **Source:** [src/evm/p2pRuntime/rpcNodes/lightClient/RemoteLightClient.ts](../../../../../../../../../../src/evm/p2pRuntime/rpcNodes/lightClient/RemoteLightClient.ts)
+> **Source:** [src/evm/p2pRuntime/rpcNodes/lightClient/RemoteLightClient.ts](../../../../../../../../../src/evm/p2pRuntime/rpcNodes/lightClient/RemoteLightClient.ts)
 
 ## Requirements
 
