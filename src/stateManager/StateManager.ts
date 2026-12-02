@@ -531,6 +531,7 @@ class StateManager<
         this.storage.inboundMessages.store(messageBlock, {
             hash: messageBlockHash
         });
+        this.blockQueueManager.onInboundRunStored();
     }
 
     public async withMutex<T>(

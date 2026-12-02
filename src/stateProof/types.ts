@@ -201,6 +201,16 @@ export type ProofVerdict =
 /** A verdict `unsafeMergeReceived` writes: the received proof installs from its replay base. */
 export type InstallableVerdict = Extract<ProofVerdict, { base: ReplayBase }>;
 
+/**
+ * A stored proof staged for an install (`stageMergeReceived`): `isStale` is
+ * true when the stored proof changed since in a way the install must not
+ * overwrite; `write` stores it with the state at its final point.
+ */
+export type StagedProofWrite = {
+    isStale: () => boolean;
+    write: (encodedFinalizedState: Bytes) => void;
+};
+
 /** The result of `unsafeMergeReceived`. */
 export enum MergeResult {
     /** the record and the state are written, or the node already holds that point */

@@ -430,11 +430,8 @@ export default class EventSyncService {
         channelId: ChannelId = this.channelId
     ): Promise<MessageBlockStruct[] | undefined> {
         // the honest path holds the whole run -> no chain call at all
-        const run = this.storage.inboundMessages.tryGetMessageBlocksInRange({
-            upperBlockHash,
-            lowerBlockHash
-        });
-        if (!run.missingBlockHash) return run.blocks;
+        const held = this.getHeldInboundRun(upperBlockHash, lowerBlockHash);
+        if (held) return held;
         return this.recoverInboundRun(
             channelId,
             upperBlockHash,
@@ -442,6 +439,21 @@ export default class EventSyncService {
             notBefore,
             await Clock.getBlockchainTime()
         );
+    }
+
+    /**
+     * The inbound run (lowerBlockHash, upperBlockHash] as local storage has
+     * it, with no chain call; `undefined` when a block of it is missing.
+     */
+    getHeldInboundRun(
+        upperBlockHash: Hash,
+        lowerBlockHash: Hash
+    ): MessageBlockStruct[] | undefined {
+        const run = this.storage.inboundMessages.tryGetMessageBlocksInRange({
+            upperBlockHash,
+            lowerBlockHash
+        });
+        return run.missingBlockHash ? undefined : run.blocks;
     }
 
     /**

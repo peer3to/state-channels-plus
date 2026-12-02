@@ -92,6 +92,19 @@ export default class BlockIngestService {
         let stateBeforeTransitionValidation: Bytes | undefined;
         let restoreReason = "aborted before success";
 
+        // the signer admission reads under the mutex only the inbound runs
+        // held then: their chain recovery runs here. A block executed
+        // meanwhile can move the previous snapshot; a run the admission then
+        // lacks leaves the signer unresolved
+        const previousBeforeLock =
+            entry.predecessor?.snapshot ??
+            sm.stateProofModule.previous(entry.block.coordinates).snapshot;
+        if (previousBeforeLock)
+            await sm.agreementManager.loadAdmissionRuns(
+                entry.block,
+                previousBeforeLock
+            );
+
         try {
             await sm.mutex.lock({ taskName: "onBlockConfirmation" });
             strategy =
@@ -291,7 +304,8 @@ export default class BlockIngestService {
                 block,
                 block.allSignatures,
                 previousStateSnapshot,
-                stateSnapshot
+                stateSnapshot,
+                { heldRunsOnly: true }
             );
 
             if (hasStraySignatures(admission)) {
@@ -354,6 +368,8 @@ export default class BlockIngestService {
                 inboundMessageBlocks,
                 previousStateSnapshot.latestInboundMessageBlockHash
             );
+            if (inboundMessageBlocks.length > 0)
+                sm.blockQueueManager.onInboundRunStored();
 
             const blockMeta = LoggerUtils.getBlockMetadata(block, sm.storage);
             this.logger.info(

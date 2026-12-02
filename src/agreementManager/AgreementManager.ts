@@ -512,13 +512,16 @@ class AgreementManager {
      * so the run it carries is never read. Without the previous snapshot the
      * hops end at the resulting one. A run missing on either hop defers the
      * signer (unresolved): every node holds its fork's inbound run from the
-     * genesis, as consumed or as served by its sync.
+     * genesis, as consumed or as served by its sync. With `heldRunsOnly` the
+     * runs are read from local storage only, with no chain call: a caller
+     * under the state mutex loads them before it (`loadAdmissionRuns`).
      */
     public async getSignerAdmission(
         block: Block,
         signatures: Set<Signature>,
         previous?: StateSnapshot,
-        resulting?: StateSnapshot
+        resulting?: StateSnapshot,
+        options?: { heldRunsOnly?: boolean }
     ): Promise<SignerAdmission> {
         const admission: SignerAdmission = {
             foreign: new Set(),
@@ -565,7 +568,8 @@ class AgreementManager {
             const nodeUnion = await getHopSigners(
                 this.eventSyncService,
                 finalPoint,
-                hopEnd
+                hopEnd,
+                { heldRunOnly: options?.heldRunsOnly }
             );
             if (!nodeUnion) {
                 admission.unresolved = outside;
@@ -584,7 +588,8 @@ class AgreementManager {
         const forkUnion = await getHopSigners(
             this.eventSyncService,
             genesis,
-            hopEnd
+            hopEnd,
+            { heldRunOnly: options?.heldRunsOnly }
         );
         if (!forkUnion) {
             admission.unresolved = outside;
@@ -596,6 +601,35 @@ class AgreementManager {
             else admission.foreign.add(signature);
         }
         return admission;
+    }
+
+    /**
+     * Loads, with chain recovery, the inbound run a signer admission of
+     * `block` after `previous` reads (`getSignerAdmission`): the run from the
+     * fork's genesis to `previous`, which holds the run from any final point
+     * on the fork. Nothing to load when every confirmation signer is in
+     * `previous`'s participants or the block's joiners, which hold the
+     * resulting participants too. A caller that holds the state mutex calls
+     * this before it, then reads the admission with `heldRunsOnly`.
+     */
+    public async loadAdmissionRuns(
+        block: Block,
+        previous: StateSnapshot
+    ): Promise<void> {
+        const blockUnion = new Set<Address>([
+            ...this.storage.getParticipantsUnionFromSnapshots(previous),
+            ...getJoiners(block.messageBlocks)
+        ]);
+        const hasOutsideSigner = [...block.allSignatures].some(
+            (signature) =>
+                signature !== block.originalSignature &&
+                !blockUnion.has(block.signatureToAddress(signature))
+        );
+        const genesis = this.storage.stateSnapshots.getGenesisSnapshotByForkId(
+            block.forkId
+        );
+        if (!hasOutsideSigner || !genesis) return;
+        await getHopSigners(this.eventSyncService, genesis, previous);
     }
 
     // PRIVATE

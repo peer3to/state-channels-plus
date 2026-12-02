@@ -70,6 +70,10 @@ export class QueueStorage {
     private readonly queuedBlocks: Map<Hash, QueuedBlockEntry> = new Map();
     private readonly blocksByCoordinates: Map<CoordinateKey, Set<Hash>> =
         new Map();
+    // stored blocks whose confirmation merge waits for a consumed inbound
+    // run this node lacks, by block hash
+    private readonly entriesAwaitingInboundRun: Map<Hash, QueuedBlockEntry> =
+        new Map();
 
     constructor(maxChannelParticipants = DEFAULT_MAX_CHANNEL_PARTICIPANTS) {
         if (
@@ -145,6 +149,24 @@ export class QueueStorage {
                 entry.block.height
             );
         }
+    }
+
+    /**
+     * Holds a stored block's entry until an inbound run arrives
+     * (`takeEntriesAwaitingInboundRun`), merged into the one already held
+     * for that block.
+     */
+    holdUntilInboundRun(entry: QueuedBlockEntry): void {
+        const existing = this.entriesAwaitingInboundRun.get(entry.block.hash);
+        if (existing) this.mergeEntry(existing, entry);
+        else this.entriesAwaitingInboundRun.set(entry.block.hash, entry);
+    }
+
+    /** Removes and returns the entries held until an inbound run arrives. */
+    takeEntriesAwaitingInboundRun(): QueuedBlockEntry[] {
+        const entries = [...this.entriesAwaitingInboundRun.values()];
+        this.entriesAwaitingInboundRun.clear();
+        return entries;
     }
 
     private mergeEntry(
@@ -279,6 +301,7 @@ export class QueueStorage {
     clear(): void {
         this.queuedBlocks.clear();
         this.blocksByCoordinates.clear();
+        this.entriesAwaitingInboundRun.clear();
     }
 
     private addHashToCoordinateIndex(

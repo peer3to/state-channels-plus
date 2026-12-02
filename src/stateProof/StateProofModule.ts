@@ -32,6 +32,7 @@ import {
     type ReplayedPoint,
     ReRootVerdict,
     type StatePoint,
+    type StagedProofWrite,
     type StateProofEvidence,
     type UnsafeReplay,
     type WithStateMutex
@@ -929,19 +930,41 @@ class StateProofModule {
     }
 
     /**
+     * The stored proof an installable `verdict` of `received` gives
+     * (`unsafeMergeReceived` writes it). Its chain reads run here, before the
+     * caller takes the mutex; undefined when it gives none now.
+     */
+    public stageMergeReceived(
+        received: ReceivedProof,
+        verdict: InstallableVerdict
+    ): Promise<StagedProofWrite | undefined> {
+        const forkId = verdict.walk.finalizedSnapshot.forkID;
+        return verdict.kind === "compacted"
+            ? Promise.resolve(this.stageCompaction(forkId, verdict))
+            : this.stageReceivedProof(
+                  received.stateProof,
+                  received.evidence,
+                  verdict.walk,
+                  received.genesis
+              );
+    }
+
+    /**
      * Writes an installable `verdict` of `received` (`classify`): from an
      * earlier base the blocks up to the final point are replayed first, then
-     * the stored proof the walk gives is written with `persistChainData` in
-     * one synchronous step, which also installs the walk's final point
-     * unless this node's height on its fork is already at or above it.
-     * Existing data is never overwritten. `Stale`: the stored proof changed
-     * since the verdict or cannot be stored now (no fault of the sender).
-     * `Aborted`: a checked block now conflicts with an executed one, or the
-     * replay or the install failed. The caller holds the mutex.
+     * the `staged` stored proof (`stageMergeReceived`) is written with
+     * `persistChainData` in one synchronous step, which also installs the
+     * walk's final point unless this node's height on its fork is already at
+     * or above it. Existing data is never overwritten. `Stale`: the stored
+     * proof changed since the verdict or the staging, or cannot be stored now
+     * (no fault of the sender). `Aborted`: a checked block now conflicts with
+     * an executed one, or the replay or the install failed. The caller holds
+     * the mutex.
      */
     public async unsafeMergeReceived(
         received: ReceivedProof,
         verdict: InstallableVerdict,
+        staged: StagedProofWrite | undefined,
         persistChainData: (replayed: ReplayedPoint[]) => void
     ): Promise<MergeResult> {
         const { walk, base } = verdict;
@@ -955,15 +978,9 @@ class StateProofModule {
         const { encodedState } = replayed.at(-1) ?? base;
         // the stored proof the walk proves, written with the install
         const storedProof =
-            verdict.kind === "compacted"
-                ? this.stageCompaction(forkId, verdict)
-                : await this.stageReceivedProof(
-                      received.stateProof,
-                      received.evidence,
-                      walk,
-                      received.genesis,
-                      encodedState
-                  );
+            staged && finalized.commitsToState(encodedState)
+                ? staged
+                : undefined;
         if (!storedProof) return MergeResult.Stale;
         let isStale = false;
         const persist = () => {
@@ -974,7 +991,7 @@ class StateProofModule {
                 return false;
             }
             persistChainData(replayed);
-            storedProof.write();
+            storedProof.write(encodedState);
             return true;
         };
         const failed = () =>
@@ -1161,10 +1178,10 @@ class StateProofModule {
      * the stored hops plus the received hops above it, in the minimal form an
      * own advance gives; from an anchor (or the genesis) the received hops
      * alone. `write` stores only a later final point than the one then
-     * stored. `isStale` is true when a proof that extends the stored one
-     * finds the stored proof changed since: the install then aborts, so it
-     * never commits without its proof. `encodedFinalizedState` is the state
-     * at the walk's final point. `genesis` is the
+     * stored, with the state at the walk's final point. `isStale` is true
+     * when a proof that extends the stored one finds the stored proof
+     * changed since: the install then aborts, so it never commits without
+     * its proof. `genesis` is the
      * proof's fork genesis, which the install may store. Undefined, and
      * nothing to install, when the received proof gives no stored proof: its
      * last run cannot be cut (the consumed inbound run is not held), the
@@ -1174,11 +1191,9 @@ class StateProofModule {
         stateProof: StateProofStruct,
         evidence: StateProofEvidence,
         walk: ProofTierWalk,
-        genesis: StateSnapshot,
-        encodedFinalizedState: Bytes
-    ): Promise<{ isStale: () => boolean; write: () => void } | undefined> {
+        genesis: StateSnapshot
+    ): Promise<StagedProofWrite | undefined> {
         const finalized = walk.finalizedSnapshot;
-        if (!finalized.commitsToState(encodedFinalizedState)) return undefined;
         await this.storedProofWrites;
         const forkId = finalized.forkID;
         const isKept = (current: StoredProof | undefined) =>
@@ -1209,11 +1224,10 @@ class StateProofModule {
             start
         );
         if (!received) return undefined;
-        const appended: ProvenHistory = {
+        const appended = {
             anchorSnapshot: held?.anchorSnapshot ?? start.toStruct(),
             hops: [...(held?.hops ?? []), ...received],
-            finalizedSnapshot: finalized.toStruct(),
-            encodedFinalizedState
+            finalizedSnapshot: finalized.toStruct()
         };
         // an extension is brought to its minimal form like an own advance.
         // The plain append is the fallback when that does not verify
@@ -1253,12 +1267,12 @@ class StateProofModule {
                     !getHeldHead()
                 );
             },
-            write: () => {
+            write: (encodedFinalizedState) => {
                 if (isKept(this.storage.storedProofs.get(forkId))) return;
                 // the install of this final point: no executed block above it
                 this.writeStoredProof(
                     forkId,
-                    candidate,
+                    { ...candidate, encodedFinalizedState },
                     getHeldHead() ?? {
                         ...this.toHead(finalized, encodedFinalizedState),
                         tail: pointBlock
@@ -1508,7 +1522,7 @@ class StateProofModule {
     private stageCompaction(
         forkId: ForkId,
         { record, hops }: { record: StoredProof; hops: StoredProofHop[] }
-    ): { isStale: () => boolean; write: () => void } {
+    ): StagedProofWrite {
         const isStale = () =>
             !this.isSamePoints(this.storage.storedProofs.get(forkId), record);
         return {
@@ -1829,9 +1843,9 @@ class StateProofModule {
      * shortest prefix that proves its hop. Undefined, and logged, when that
      * does not verify from the anchor.
      */
-    private async tryMinimize(
-        proof: ProvenHistory
-    ): Promise<ProvenHistory | undefined> {
+    private async tryMinimize<
+        T extends Omit<ProvenHistory, "encodedFinalizedState">
+    >(proof: T): Promise<T | undefined> {
         const anchor = StateSnapshot.from(proof.anchorSnapshot);
         const hops = await this.cutRuns(
             anchor,
@@ -1848,7 +1862,9 @@ class StateProofModule {
     }
 
     /** Whether a walk of `proof` from its anchor proves exactly its final point. */
-    private async isProvenFromAnchor(proof: ProvenHistory): Promise<boolean> {
+    private async isProvenFromAnchor(
+        proof: Omit<ProvenHistory, "encodedFinalizedState">
+    ): Promise<boolean> {
         const anchor = StateSnapshot.from(proof.anchorSnapshot);
         const { stateProof, evidence } = this.toProofInput(
             anchor.forkID,
@@ -2222,7 +2238,7 @@ class StateProofModule {
     private getHeadAbove(
         point: StateSnapshot,
         forkId: ForkId,
-        proven: ProvenHistory
+        proven: Omit<ProvenHistory, "encodedFinalizedState">
     ): ProofHead | undefined {
         const view = this.getView(forkId);
         if (!view) return undefined;

@@ -727,6 +727,8 @@ export default class DisputeValidationService {
                 justPersist: true
             });
         }
+        if (data.inboundMessageBlocks.length > 0)
+            this.stateManager.blockQueueManager.onInboundRunStored();
         for (const messageBlock of outboundRun) {
             this.storage.outboundMessages.store(messageBlock, {
                 justPersist: true

@@ -24,23 +24,27 @@ export function getJoiners(
 /**
  * The signers the chain counts for one hop: the start's and the end's
  * participants plus every joiner whose JOIN the hop consumes. Undefined
- * when the consumed run is missing after event recovery.
+ * when the consumed run is missing after event recovery, or, with
+ * `heldRunOnly`, when local storage does not hold it (no chain call).
  */
 export async function getHopSigners(
     eventSyncService: EventSyncService,
     start: StateSnapshot,
-    end: StateSnapshot
+    end: StateSnapshot,
+    options?: { heldRunOnly?: boolean }
 ): Promise<Set<Address> | undefined> {
     const upper = end.snapshotData.latestInboundMessageBlockHash as Hash;
     const lower = start.snapshotData.latestInboundMessageBlockHash as Hash;
     const consumedRun =
         upper === lower
             ? []
-            : await eventSyncService.loadSynchronizedInboundRun(
-                  upper,
-                  lower,
-                  start.timestamp
-              );
+            : options?.heldRunOnly
+              ? eventSyncService.getHeldInboundRun(upper, lower)
+              : await eventSyncService.loadSynchronizedInboundRun(
+                    upper,
+                    lower,
+                    start.timestamp
+                );
     if (!consumedRun) return undefined;
     return new Set<Address>([
         ...(start.snapshotData.participants as Address[]),

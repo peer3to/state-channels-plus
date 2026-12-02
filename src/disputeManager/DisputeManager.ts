@@ -150,7 +150,9 @@ class DisputeManager {
      * kill goes alone first and the upload follows, and a kill too large to
      * send alone is not sent (`killDispute`). In a multicall the upload is best
      * effort: the kill and fraud proofs land even when the upload is refused,
-     * and that refusal is handled as a refused lone upload. A refusal because
+     * and that refusal is handled as a refused lone upload. A kill that
+     * reverts reverts the whole multicall: the upload is then sent again
+     * without it, and the kill goes alone after it. A refusal because
      * the chain's inbound head is newer than our anchor loads the missing
      * inbound run and disputes again; `refusedInboundHead` is that head, so a
      * retry refused at the same head made no progress and is fatal. Without
@@ -278,7 +280,7 @@ class DisputeManager {
                           ]),
                           this.maxTransactionBytes
                       );
-            const isKillInMulticall = killDelivery === KillDelivery.InMulticall;
+            let isKillInMulticall = killDelivery === KillDelivery.InMulticall;
             if (isKillInMulticall) calls.unshift(kill!.killCalldata);
             if (killDelivery === KillDelivery.Alone) {
                 // the kill and our upload do not fit one transaction: the
@@ -302,46 +304,80 @@ class DisputeManager {
             }
             // a kill too large to send alone stays out: `killDispute` in the
             // finally below logs it and sends nothing
-            const bestEffort = calls.length > 0;
-            if (bestEffort) {
-                // the kill and fraud proofs land before the upload (which
-                // counts the fraud proofs' slashes, not the kill's), and stay
-                // landed when the upload is refused
-                calls.push(uploadDisputeCalldata);
-                const estimate = this.estimateBestEffortMulticall(calls);
-                const replays =
-                    (isKillInMulticall && replaysStateTransition(killProof!)) ||
-                    fraudProofsToApply.some(replaysStateTransition);
-                const gasLimit = await this.fraudProofGasLimit(
-                    estimate.then(({ gas }) => gas),
-                    replays
-                );
-                if (replays) replayGasLimit = gasLimit;
-                estimatedUploadRefusal = (await estimate).refusal;
-                txResponse =
-                    await this.stateChannelManagerContract.multicallBestEffortLast(
-                        calls,
-                        { gasLimit }
-                    );
-            } else if (shouldPostAuditingData) {
-                // TODO - revisit postedAuditingData under early finalization
-                txResponse =
-                    await this.stateChannelManagerContract.uploadDisputeWithCalldata(
-                        disputeConfirmation,
-                        auditingData
-                    );
-            } else {
-                txResponse =
-                    await this.stateChannelManagerContract.uploadDispute(
-                        disputeConfirmation
-                    );
-            }
+            let bestEffort = calls.length > 0;
+            // the kill and fraud proofs land before the upload (which counts
+            // the fraud proofs' slashes, not the kill's), and stay landed when
+            // the upload is refused
+            if (bestEffort) calls.push(uploadDisputeCalldata);
+            let receipt: ethers.TransactionReceipt | null;
+            // a resend without the kill is the same dispute: its initiation is reported once
+            let isInitiationReported = false;
+            for (;;) {
+                try {
+                    if (bestEffort) {
+                        const estimate =
+                            this.estimateBestEffortMulticall(calls);
+                        const replays =
+                            (isKillInMulticall &&
+                                replaysStateTransition(killProof!)) ||
+                            fraudProofsToApply.some(replaysStateTransition);
+                        const gasLimit = await this.fraudProofGasLimit(
+                            estimate.then(({ gas }) => gas),
+                            replays
+                        );
+                        if (replays) replayGasLimit = gasLimit;
+                        estimatedUploadRefusal = (await estimate).refusal;
+                        txResponse =
+                            await this.stateChannelManagerContract.multicallBestEffortLast(
+                                calls,
+                                { gasLimit }
+                            );
+                    } else if (shouldPostAuditingData) {
+                        // TODO - revisit postedAuditingData under early finalization
+                        txResponse =
+                            await this.stateChannelManagerContract.uploadDisputeWithCalldata(
+                                disputeConfirmation,
+                                auditingData
+                            );
+                    } else {
+                        txResponse =
+                            await this.stateChannelManagerContract.uploadDispute(
+                                disputeConfirmation
+                            );
+                    }
 
-            this.p2pEventHooks.onInitiatingDispute?.(
-                hash(Codec.encode(dispute, Type.Dispute)),
-                dispute
-            );
-            const receipt = await txResponse.wait();
+                    if (!isInitiationReported)
+                        this.p2pEventHooks.onInitiatingDispute?.(
+                            hash(Codec.encode(dispute, Type.Dispute)),
+                            dispute
+                        );
+                    isInitiationReported = true;
+                    receipt = await txResponse.wait();
+                    break;
+                } catch (error) {
+                    // only an earlier call reverts the best-effort multicall:
+                    // our upload does not depend on the kill, so it is sent
+                    // again without it, and the kill goes alone in the
+                    // finally below. A failure the kill did not cause fails
+                    // the resend too and is handled there.
+                    if (!isKillInMulticall) throw error;
+                    this.logger.warn(
+                        "dispute: the multicall with the kill failed, our dispute is sent again without the kill",
+                        {
+                            forkId,
+                            channelId: this.channelId,
+                            error: errorMessage(error)
+                        }
+                    );
+                    isKillInMulticall = false;
+                    calls.shift();
+                    bestEffort = calls.length > 1;
+                    if (!bestEffort) calls.length = 0;
+                    replayGasLimit = undefined;
+                    estimatedUploadRefusal = undefined;
+                    txResponse = undefined;
+                }
+            }
             if (isKillInMulticall) killSent = true;
             const refusal = bestEffort
                 ? await this.lastCallRefusal(receipt!, estimatedUploadRefusal)

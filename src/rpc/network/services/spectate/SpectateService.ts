@@ -1343,7 +1343,9 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
      * runs, the stored proof the walk gives, then installs the walk's final
      * point unless this peer's height on its fork is already at or above it
      * (`unsafeMergeReceived`, which writes the chain data passed here in the
-     * same synchronous step). Existing data is never overwritten.
+     * same synchronous step). Existing data is never overwritten. The stored
+     * proof is staged before the mutex (its chain reads), and the install
+     * checks inside it that the staging is not stale.
      */
     public async persistSyncPayload(
         syncPayload: SyncPayload,
@@ -1352,6 +1354,10 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
         selfReducedForkIds: Set<ForkId>
     ): Promise<MergeResult> {
         const stateManager = this.p2pManager.stateManager;
+        const staged = await stateManager.stateProofModule.stageMergeReceived(
+            received,
+            verdict
+        );
         return await stateManager.withMutex(
             async () => {
                 this.logger.debug(`Persisting sync payload`, syncPayload);
@@ -1391,6 +1397,7 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
                         syncPayload.inboundMessageBlocksOfTheLatestFork,
                         received.genesis.latestInboundMessageBlockHash
                     );
+                    stateManager.blockQueueManager.onInboundRunStored();
                     for (const { outboundMessageBlock } of replayed)
                         if (outboundMessageBlock)
                             storage.outboundMessages.store(
@@ -1401,6 +1408,7 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
                     await stateManager.stateProofModule.unsafeMergeReceived(
                         received,
                         verdict,
+                        staged,
                         persistChainData
                     );
                 this.logger.debug(`Finished persisting sync payload`, {

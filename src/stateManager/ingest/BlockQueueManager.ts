@@ -402,6 +402,32 @@ export default class BlockQueueManager {
     }
 
     /**
+     * Puts back an entry whose signer admission needs a consumed inbound run
+     * this node lacks. A stored block's merge waits until an inbound run
+     * arrives (`onInboundRunStored`) rather than retrying at once; any other
+     * entry is restored (`restoreQueuedEntry`).
+     */
+    public awaitInboundRun(
+        entry: QueuedBlockEntry,
+        strategy: AValidationStrategy
+    ): void {
+        if (!this.isBlockStored(entry.block)) {
+            this.restoreQueuedEntry(entry, strategy);
+            return;
+        }
+        this.stateManager.storage.queues.holdUntilInboundRun(entry);
+    }
+
+    /** An inbound run arrived: the stored blocks' merges that wait for one run again. */
+    public onInboundRunStored(): void {
+        for (const entry of this.stateManager.storage.queues.takeEntriesAwaitingInboundRun())
+            this.scheduleStoredBlockConfirmationMerge(
+                entry,
+                this.stateManager.getActiveValidationStrategy(entry.block)
+            );
+    }
+
+    /**
      * Consult the kill-period cache BEFORE scheduling (avoid task-queue pressure
      * under a junk flood), then hand off to the coalescing gate. Awaited from
      * ingest, but only cheap mirror/cache reads - never the reduction itself.
