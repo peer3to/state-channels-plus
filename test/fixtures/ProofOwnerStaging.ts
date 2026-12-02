@@ -590,6 +590,15 @@ export async function stageMirrorMissingTopUp(
     await h.join.forceInboundJoinWait({ participant: h.getPeer(0).address });
     await h.transition.advanceState({ count: 2, waitForFinalization: true });
     await h.assert.sync.peersInSyncWait();
+    // the head's last signature queues each peer's stored-proof advance to
+    // it; that advance walks the proof (the lagging peer's on the chain
+    // too), so it must be written before a test observes the walks
+    const headHeight = await latestStoredHeight(h, options.laggingIndex);
+    for (const peer of h.peers)
+        expect(
+            (await localFinalizedView(h, peer.index))?.height,
+            "every peer's own final point reaches the fully signed head"
+        ).to.equal(headHeight);
     expect(
         await held.heldCount(),
         "the lagging mirror must have missed the top-up"
