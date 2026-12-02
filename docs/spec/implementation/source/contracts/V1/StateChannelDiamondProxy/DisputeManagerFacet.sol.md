@@ -15,6 +15,7 @@
 - [`INV-TRUST-1-6TYWDH` (Every safety-relevant disagreement MUST be resolvable by the chain from…)](../../../../../specification/security/trust-model.md#inv-trust-1-6tywdh)
 - [`REQ-TRUST-1-K5PS99` (Version one uses only objective, deterministic, mathematically verifiable…)](../../../../../specification/security/trust-model.md#req-trust-1-k5ps99)
 - [`REQ-DATA-1-1KNRQS` (Decoders reject malformed, truncated, trailing, out-of-range, wrong-tag, and…)](../../../../../specification/protocol-model/data-types.md#req-data-1-1knrqs)
+- [`REQ-DA-1-NVV85Z` (Block data whose calldata commitment is posted MUST be recoverable from the…)](../../../../../specification/security/data-availability.md#req-da-1-nvv85z)
 
 ## UNIT-TEST-DISPUTE-WINDOW-ADMISSION-1-B7XWZB
 
@@ -68,3 +69,7 @@ Upload bookkeeping
 - [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P27` — a threshold-confirmed dispute that omits one chain-slashed member opens a normal window with no reduced result; `reduce` over it at window end lists every chain-slashed member
 - [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P28` — an unlisted chain slash of a non-member does not keep a threshold-confirmed dispute from finalizing at upload
 - [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P29` — a threshold-confirmed dispute that omits a chain-slashed pending joiner opens a normal window
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P30` — an omitted-data upload with two milestones reverts with `ErrorOmittedAuditingDataMilestoneCount` carrying the fork, the count and the bound of one, without mutation
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P31` — an omitted-data upload with one milestone is accepted
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P32` — an omitted-data upload with an empty proof is accepted
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P33` — a posted-data upload with two milestones is accepted
