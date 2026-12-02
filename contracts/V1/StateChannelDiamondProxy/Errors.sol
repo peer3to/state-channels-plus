@@ -76,6 +76,7 @@ error ErrorDisputeAlreadyPosted(bytes32 forkId, address disputer);
 error ErrorCantParticipateInDispute(bytes32 channelId, address participant);
 error ErrorAuditingDataHashMismatch(bytes32 expectedAuditingDataHash, bytes32 providedAuditingDataHash);
 error ErrorDisputePostedAuditingDataMismatch(bool expectedPostedAuditingData, bool actualPostedAuditingData);
+error ErrorOmittedAuditingDataMilestoneCount(bytes32 forkId, uint256 milestoneCount, uint256 maxMilestoneCount);
 
 //Reduce errors
 error ErrorNoDisputesProvided();

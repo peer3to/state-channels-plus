@@ -9,6 +9,10 @@ contract DisputeManagerFacet is StateChannelCommon {
     function uploadDispute(DisputeConfirmation memory disputeConfirmation) public {
         Dispute memory dispute = abi.decode(disputeConfirmation.signedDispute.encodedDispute, (Dispute));
         require(!dispute.postedAuditingData, ErrorDisputePostedAuditingDataMismatch(false, dispute.postedAuditingData));
+        // a dispute that omits its auditing data carries only its last milestone (an empty proof, the fork genesis,
+        // none): an auditor above an earlier milestone holds no snapshot to judge it with
+        uint256 milestoneCount = dispute.input.stateProof.milestones.length;
+        if (milestoneCount > 1) revert ErrorOmittedAuditingDataMilestoneCount(dispute.input.forkId, milestoneCount, 1);
         _uploadDispute(disputeConfirmation);
     }
 
