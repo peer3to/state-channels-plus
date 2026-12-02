@@ -40,10 +40,10 @@ Requester verification chain
 - [ ] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P4` — no-transaction property
 - [ ] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P5` — valid adoption + suffix replay
 - [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P6` — one-in-flight per peer
-- [ ] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P7` — forged genesis snapshot
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P7` — forged genesis snapshot
 - [ ] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P8` — forged state proof
 - [ ] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P9` — forged latest finalized state
-- [ ] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P10` — forged pre-genesis outbound blocks
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P10` — forged pre-genesis outbound blocks
 - [ ] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P11` — forged latest-fork outbound blocks
 - [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P12` — participant served a real proof behind the on-chain snapshot: nothing installed, its head kept, the responder neither rejected nor blacklisted
 - [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P13` — same-fork proof remains adoptable when its exact target snapshot lands before validation
@@ -160,6 +160,11 @@ Requester verification chain
 - [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P132` — Repeated occurrences of the same block contribute distinct signatures that merge in storage; the tail applies and reconstruction through the tail keeps the received hops as verified and proves the merged block final
 - [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P133` — An install that aborts because the stored proof changed after the staging returns not synced with no rejection, and the responder is not blacklisted
 - [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P135` — a synced proof whose hops consume an inbound top-up: the stored-proof staging loads those inbound runs before the state mutex, none is loaded while the mutex is held for the payload, and the payload is accepted
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P136` — an answer whose bytes do not decode as a sync payload (the first half of a real one): rejected as payload undecodable, the responder blacklisted
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P137` — an unreduced served window with a dispute whose bytes do not decode: rejected as dispute undecodable before any local reduction, the responder blacklisted, nothing of the window persisted
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P138` — a chain-final window the chain has not adopted, served with a reduced fork other than the chain's result: rejected as reduced fork mismatch, the responder blacklisted, the requester stays on the source fork
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P139` — an honest payload applied to a pinned request for a fork it neither ends on nor passes through: rejected as requested fork is not the latest, the responder blacklisted
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P140` — a genesis-only payload applied to a pinned request for height 0 of its fork: rejected as state proof has no block, the responder blacklisted
 
 ## UNIT-TEST-SPECTATE-SERVICE-2-CHK2PD
 
