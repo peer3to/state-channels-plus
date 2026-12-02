@@ -282,8 +282,9 @@ class AgreementManager {
      * Keeps the `latest` point an audit of `disputeHash` accepted as its
      * audit result, for the reduction of its window: its snapshot, and its
      * state when held. No block, snapshot, state or change point is written.
-     * When a hop's final block of `stateProof` that `walk` verified conflicts
-     * with the block held at its height, nothing is kept (false).
+     * The result is kept also when a hop's final block of `stateProof` that
+     * `walk` verified conflicts with the block held at its height: the
+     * reduction of the window needs it. False on such a conflict.
      */
     public persistAuditResult(
         disputeHash: Hash,
@@ -305,13 +306,12 @@ class AgreementManager {
             );
             return !!stored && stored.hash !== block.hash;
         });
-        if (conflicts) return false;
         this.storage.disputes.storeAuditResult(disputeHash, {
             forkId,
             latestSnapshot: latest.snapshot,
             encodedLatestState: latest.encodedState
         });
-        return true;
+        return !conflicts;
     }
 
     /**

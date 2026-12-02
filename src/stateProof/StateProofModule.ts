@@ -127,6 +127,10 @@ class StateProofModule {
     };
     // the state that replay gave; the advance to its final point uses it once
     private replayedFinalPoint?: StatePoint;
+    // the head the last append replaced, with its state: the advance that
+    // append queues reads it, so the common advance needs no replay. One
+    // point, kept until an advance writes or the next append replaces it
+    private appendedOverHead?: StatePoint;
     // the stored proof last read, decoded; a write replaces the stored proof
     private view?: StoredProofView;
     // decoded blocks of the stored proof; they are handed out as copies only
@@ -287,7 +291,8 @@ class StateProofModule {
      * written only when it verifies from its anchor and nothing else wrote
      * its points meanwhile; a block appended meanwhile is kept. Called for
      * the active fork only; never by the dispute audit. The state at a new
-     * final point below the head is not held: it is replayed from the old
+     * final point below the head is not held, except at the head the last
+     * append replaced: it is replayed from the old
      * final point while the state mutex is held, outside the write queue (a
      * mutex holder can wait for that queue), and the advance runs again.
      */
@@ -320,7 +325,20 @@ class StateProofModule {
         // the state at an anchor in the open tail is replayed before the
         // write: the write queue cannot wait for the state mutex
         const held = await this.getHeldHistory(anchor.forkID);
-        const encodedAnchorState = held && (await this.stateAt(held, anchor));
+        // a failed replay leaves the state unknown: the re-root then decides
+        // as without it
+        const encodedAnchorState =
+            held &&
+            (await this.stateAt(held, anchor).catch((error) => {
+                this.logger.warn(
+                    "Re-root: the replay to the new anchor failed",
+                    {
+                        anchor: LoggerUtils.getSnapshotMetadata(anchor),
+                        error: errorMessage(error)
+                    }
+                );
+                return undefined;
+            }));
         return (
             (await this.enqueueStoredProofWrite(() =>
                 this.tryReRootStoredProof(anchor, encodedAnchorState)
@@ -373,6 +391,12 @@ class StateProofModule {
             });
             return false;
         }
+        // the write prunes the outgoing head's state; the advance it
+        // enables reads it here
+        this.appendedOverHead = {
+            snapshot: view.latest,
+            encodedState: view.stored.encodedLatestState
+        };
         this.writeStoredProof(forkId, toProvenHistory(view.stored), {
             tail: [...view.stored.tail, block.blockConfirmationStruct],
             ...this.toHeadPoint(after.snapshot, after.encodedState)
@@ -1740,6 +1764,7 @@ class StateProofModule {
         }
         this.writeStoredProof(forkId, advanced, head);
         this.replayedFinalPoint = undefined;
+        this.appendedOverHead = undefined;
         this.logger.debug("Stored proof advanced", {
             forkId,
             finalized: LoggerUtils.getSnapshotMetadata(advancedTo),
@@ -1747,12 +1772,15 @@ class StateProofModule {
         });
     }
 
-    /** The state at `finalized` when held: in storage (the head's), else the one replayed for it. */
+    /** The state at `finalized` when held: in storage (the head's), else the head the last append replaced, else the one replayed for it. */
     private getFinalPointState(finalized: StateSnapshot): Bytes | undefined {
         return (
             this.storage.stateMachineStates.getStateMachineState(
                 finalized.stateMachineStateHash
             ) ??
+            (this.appendedOverHead?.snapshot.hash === finalized.hash
+                ? this.appendedOverHead.encodedState
+                : undefined) ??
             (this.replayedFinalPoint?.snapshot.hash === finalized.hash
                 ? this.replayedFinalPoint.encodedState
                 : undefined)

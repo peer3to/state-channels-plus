@@ -6,7 +6,7 @@ import DisputeFraudProofService from "../dispute/DisputeFraudProofService";
 import type DisputeValidationService from "../dispute/DisputeValidationService";
 import FraudProofService from "../utils/FraudProofService";
 import type { SignerAdmission } from "@/agreementManager/AgreementManager";
-import { Block } from "@/models";
+import { Block, StateSnapshot } from "@/models";
 
 import Storage from "@/storage";
 import type {
@@ -64,7 +64,12 @@ export default class DisputeValidationStrategy extends AValidationStrategy {
          * builds no proof.
          */
         private readonly accusation: ReplayAccusation,
-        logger: Logger
+        logger: Logger,
+        /**
+         * snapshot hash -> a snapshot the replay produced before this block;
+         * a replay stores none, so storage alone does not hold them
+         */
+        private readonly replayedSnapshots: ReadonlyMap<Hash, StateSnapshot>
     ) {
         super();
         this.logger = logger.child({ component: "DisputeValidation" });
@@ -220,7 +225,7 @@ export default class DisputeValidationStrategy extends AValidationStrategy {
         const resultingStateSnapshot =
             this.storage.stateSnapshots.getStateSnapshotByHash(
                 block.stateSnapshotHash
-            );
+            ) ?? this.replayedSnapshots.get(block.stateSnapshotHash);
         // the resulting snapshot is not held yet: the replay executes the
         // block and the participant-union check judges the author. A replay
         // that may store only the invalid-block counter also executes it: the

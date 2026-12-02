@@ -268,7 +268,9 @@ export class ValidationProbeService extends ANetworkRpcService<
             predecessor,
             this.sm.disputeValidationService,
             ReplayAccusation.Any,
-            this.sm.logger
+            this.sm.logger,
+            // a one-block probe: no earlier replayed snapshot
+            new Map()
         );
     }
 

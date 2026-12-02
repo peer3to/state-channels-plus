@@ -692,7 +692,7 @@ export default class DisputeValidationService {
      * also stores its inbound run and the verified outbound run above the
      * chain anchor (`verifyOutboundRun`). False when a final block of the
      * proof conflicts with this peer's stored history (the audit result is
-     * then not kept).
+     * kept anyway: the reduction of the window needs it).
      */
     private persistVerifiedProof(
         dispute: DisputeStruct,
@@ -703,8 +703,9 @@ export default class DisputeValidationService {
         data?: DisputeAuditingDataStruct
     ): boolean {
         const { forkId, stateProof } = dispute.input;
-        // a final block conflicting with this peer's history is not kept
-        const isPersisted = this.agreementManager.persistAuditResult(
+        // the audit result is kept also when a final block conflicts with
+        // this peer's history
+        const agreesWithHistory = this.agreementManager.persistAuditResult(
             hash(Codec.encode(dispute, Type.Dispute)),
             forkId,
             stateProof,
@@ -715,12 +716,12 @@ export default class DisputeValidationService {
                 encodedState: latest?.state
             }
         );
-        if (!isPersisted)
+        if (!agreesWithHistory)
             this.logger.warn(
-                "Dispute proof conflicts with stored history: its audit result is not kept",
+                "Dispute proof conflicts with stored history: its audit result is kept for the reduction",
                 { dispute: LoggerUtils.getDisputeMetadata(dispute) }
             );
-        if (!data) return isPersisted;
+        if (!data) return agreesWithHistory;
         for (const messageBlock of data.inboundMessageBlocks) {
             this.storage.inboundMessages.store(messageBlock, {
                 justPersist: true
@@ -731,7 +732,7 @@ export default class DisputeValidationService {
                 justPersist: true
             });
         }
-        return isPersisted;
+        return agreesWithHistory;
     }
 
     /**
@@ -782,6 +783,11 @@ export default class DisputeValidationService {
             return { outcome: ReplayOutcome.NotJudged };
         }
         let predecessor = base;
+        // snapshot hash -> a snapshot this replay produced (the base and each
+        // replayed block's); held in memory for this audit only
+        const replayedSnapshots = new Map<Hash, StateSnapshot>([
+            [base.snapshot.hash, base.snapshot]
+        ]);
         for (
             let blockIndex = walk.replayBlockIndex;
             blockIndex < tail.length;
@@ -794,7 +800,8 @@ export default class DisputeValidationService {
                 predecessor,
                 this,
                 accusation,
-                this.logger
+                this.logger,
+                replayedSnapshots
             );
             const isOk =
                 await this.stateManager.blockIngestService.onBlockConfirmationStruct(
@@ -836,6 +843,10 @@ export default class DisputeValidationService {
                     `Replayed block ${blockIndex} left no snapshot and state`
                 );
             predecessor = strategy.replayed;
+            replayedSnapshots.set(
+                predecessor.snapshot.hash,
+                predecessor.snapshot
+            );
         }
         return { outcome: ReplayOutcome.Valid, latest: predecessor };
     }
