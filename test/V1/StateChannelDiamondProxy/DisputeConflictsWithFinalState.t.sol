@@ -345,7 +345,7 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
         vm.warp(block.timestamp + 1);
 
         vm.prank(bob);
-        harness.uploadDispute(_uploadConfirmation(replacement), _entries(_snapshot(5, genesisData.participants)));
+        harness.uploadDispute(_uploadConfirmation(replacement));
 
         _assertTheReplacementAloneIsCommitted(killed, replacement);
     }
@@ -482,9 +482,7 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
     function _killAndUploadInOneMulticall(Dispute memory killed, Dispute memory replacement) internal {
         bytes[] memory calls = new bytes[](2);
         calls[0] = abi.encodeCall(harness.applyDisputeFraudProofs, (_emptyConflictKill(killed)));
-        calls[1] = abi.encodeCall(
-            harness.uploadDispute, (_uploadConfirmation(replacement), _entries(_snapshot(5, genesisData.participants)))
-        );
+        calls[1] = abi.encodeCall(harness.uploadDispute, (_uploadConfirmation(replacement)));
         vm.prank(bob);
         harness.multicall(calls);
     }

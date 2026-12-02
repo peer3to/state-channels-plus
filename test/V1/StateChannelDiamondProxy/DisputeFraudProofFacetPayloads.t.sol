@@ -90,7 +90,7 @@ contract DisputeFraudProofFacetPayloadsTest is DiamondHarness {
         vm.warp(FIRST_UPLOAD_TIMESTAMP);
         DisputeConfirmation memory aliceConfirmation = _disputeConfirmation(EVIDENCE_CHANNEL_ID, forkId, ALICE_PK);
         vm.prank(vm.addr(ALICE_PK));
-        diamond.uploadDispute(aliceConfirmation, new StateSnapshot[](0));
+        diamond.uploadDispute(aliceConfirmation);
 
         // the window opened at the first upload, so its evidence period ends one
         // evidence time later; land strictly past it
@@ -103,7 +103,7 @@ contract DisputeFraudProofFacetPayloadsTest is DiamondHarness {
             abi.encodeWithSelector(RaceConditionDisputeEvidencePeriodExpired.selector, evidencePeriodEnd, lateTimestamp)
         );
         vm.prank(vm.addr(BOB_PK));
-        diamond.uploadDispute(bobConfirmation, new StateSnapshot[](0));
+        diamond.uploadDispute(bobConfirmation);
     }
 
     function test_uploadDispute_nonCanonicalEncodedDispute_revertsThroughDiamond() public {
@@ -114,7 +114,7 @@ contract DisputeFraudProofFacetPayloadsTest is DiamondHarness {
 
         vm.prank(vm.addr(ALICE_PK));
         vm.expectRevert(abi.encodeWithSelector(ErrorNonCanonicalEncoding.selector));
-        diamond.uploadDispute(confirmation, new StateSnapshot[](0));
+        diamond.uploadDispute(confirmation);
         assertEq(diamond.getWindowCommitments(EVIDENCE_CHANNEL_ID, forkId).length, 0, "window was created");
     }
 

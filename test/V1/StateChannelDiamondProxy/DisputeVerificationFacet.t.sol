@@ -1245,7 +1245,7 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         firstDispute.input.latestInboundMessageBlockHash = snapshot.snapshotData.latestInboundMessageBlockHash;
         firstDispute.input.lastInboundMessageBlockHeight = snapshot.snapshotData.latestInboundMessageBlockHeight;
         vm.prank(participants[0]);
-        diamond.uploadDispute(_confirmation(firstDispute), new StateSnapshot[](0));
+        diamond.uploadDispute(_confirmation(firstDispute));
 
         uint256 eligibleAt = block.timestamp + 1;
         vm.warp(eligibleAt);
@@ -1262,7 +1262,7 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         // the error now carries (windowCreationTimestamp, minTimestamp); this case
         // pins the identity only -- the argument values are asserted end to end.
         vm.expectPartialRevert(RaceConditionDisputeTimeoutWindowCreatedTooEarly.selector);
-        diamond.uploadDispute(_confirmation(timeoutDispute), new StateSnapshot[](0));
+        diamond.uploadDispute(_confirmation(timeoutDispute));
     }
 
     function test_validateTimeoutCalldataPostedProof_validProof_returnsTrueAndPreservesOriginForkId() public {
@@ -1502,13 +1502,10 @@ contract DisputeVerificationFacetTest is DiamondHarness {
             blockThreeSnapshotHash = keccak256(abi.encode(three));
         }
 
-        StateSnapshot[] memory milestoneSnapshots = new StateSnapshot[](1);
-        milestoneSnapshots[0] = abi.decode(abi.encode(two), (StateSnapshot));
-        milestoneSnapshots[0].blockHeight = 1;
         MilestoneProof memory run;
         run.blockConfirmations = new BlockConfirmation[](3);
         run.blockConfirmations[0].signedBlock =
-            _runBlock(2, 1, genesis, keccak256("block 0"), keccak256(abi.encode(milestoneSnapshots[0])));
+            _runBlock(2, 1, genesis, keccak256("block 0"), keccak256("the snapshot of block 1"));
         run.blockConfirmations[0].signatures = new bytes[](1);
         run.blockConfirmations[0].signatures[0] = _sign(1, run.blockConfirmations[0].signedBlock.encodedBlock);
         run.blockConfirmations[1].signedBlock = _runBlock(
@@ -1527,7 +1524,7 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         dispute.input.stateProof.milestones = new MilestoneProof[](1);
         dispute.input.stateProof.milestones[0] = run;
         vm.prank(participants[0]);
-        diamond.uploadDispute(_confirmation(dispute), milestoneSnapshots);
+        diamond.uploadDispute(_confirmation(dispute));
         assertEq(diamond.getWindowCommitments(CHANNEL_ID, genesis.forkId).length, 1, "dispute committed");
 
         FraudProof memory fault = FraudProof({

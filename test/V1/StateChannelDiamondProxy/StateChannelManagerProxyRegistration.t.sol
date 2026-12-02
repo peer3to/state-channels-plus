@@ -34,7 +34,6 @@ contract DuplicateRouteRegistrationHarness is StateChannelManagerProxy {
             0,
             0,
             0,
-            0,
             0
         )
     {
@@ -44,12 +43,11 @@ contract DuplicateRouteRegistrationHarness is StateChannelManagerProxy {
 
 contract StateChannelManagerProxyRegistrationTest is Test {
     function _deployUtilityProxy() internal returns (StateChannelManagerProxy proxy) {
-        return _deployUtilityProxyWithSizeBounds(0, 0);
+        return _deployUtilityProxyWithUploadCap(0);
     }
 
-    /// a proxy whose routes all reach one UtilityFacet, deployed with the upload cap `maxDisputeUploadBytes` and the
-    /// snapshot bound `maxMilestoneSnapshotBytes`
-    function _deployUtilityProxyWithSizeBounds(uint256 maxDisputeUploadBytes, uint256 maxMilestoneSnapshotBytes)
+    /// a proxy whose routes all reach one UtilityFacet, deployed with the upload cap `maxDisputeUploadBytes`
+    function _deployUtilityProxyWithUploadCap(uint256 maxDisputeUploadBytes)
         internal
         returns (StateChannelManagerProxy proxy)
     {
@@ -71,8 +69,7 @@ contract StateChannelManagerProxyRegistrationTest is Test {
             0,
             0,
             0,
-            maxDisputeUploadBytes,
-            maxMilestoneSnapshotBytes
+            maxDisputeUploadBytes
         );
     }
 
@@ -156,7 +153,6 @@ contract StateChannelManagerProxyRegistrationTest is Test {
             0,
             0,
             0,
-            0,
             0
         );
     }
@@ -168,26 +164,14 @@ contract StateChannelManagerProxyRegistrationTest is Test {
     }
 
     function test_maxDisputeUploadBytes_readsTheDeployParameter() public {
-        StateChannelManagerProxy proxy = _deployUtilityProxyWithSizeBounds(12_345, 0);
+        StateChannelManagerProxy proxy = _deployUtilityProxyWithUploadCap(12_345);
 
         assertEq(StateChannelManagerInterface(address(proxy)).getMaxDisputeUploadBytes(), 12_345);
     }
 
     function test_maxDisputeUploadBytes_zeroDeployParameterReadsTheDefault() public {
-        StateChannelManagerProxy proxy = _deployUtilityProxyWithSizeBounds(0, 12_345);
+        StateChannelManagerProxy proxy = _deployUtilityProxyWithUploadCap(0);
 
         assertEq(StateChannelManagerInterface(address(proxy)).getMaxDisputeUploadBytes(), 30_720);
-    }
-
-    function test_maxMilestoneSnapshotBytes_readsTheDeployParameter() public {
-        StateChannelManagerProxy proxy = _deployUtilityProxyWithSizeBounds(0, 12_345);
-
-        assertEq(StateChannelManagerInterface(address(proxy)).getMaxMilestoneSnapshotBytes(), 12_345);
-    }
-
-    function test_maxMilestoneSnapshotBytes_zeroDeployParameterReadsTheDefault() public {
-        StateChannelManagerProxy proxy = _deployUtilityProxyWithSizeBounds(12_345, 0);
-
-        assertEq(StateChannelManagerInterface(address(proxy)).getMaxMilestoneSnapshotBytes(), 3_072);
     }
 }

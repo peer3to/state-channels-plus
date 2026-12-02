@@ -531,19 +531,13 @@ contract FraudProofFacetTest is TimeoutCalldataPostedStaging {
         returns (Dispute memory dispute, DisputeFraudProof[] memory proofs)
     {
         PostedBlockBase memory genesisBase = _openHonestChannel();
-        (SignedBlock memory firstBlock, PostedBlockBase memory firstBase) = _honestBlock(AUTHOR_PK, genesisBase, 0);
+        (SignedBlock memory firstBlock,) = _honestBlock(AUTHOR_PK, genesisBase, 0);
         StateProof memory stateProof;
         stateProof.milestones = new MilestoneProof[](1);
         stateProof.milestones[0].blockConfirmations = new BlockConfirmation[](1);
         stateProof.milestones[0].blockConfirmations[0].signedBlock = firstBlock;
         dispute = _uploadTimeoutDispute(
-            diamond,
-            HONEST_CHANNEL_ID,
-            genesisBase.latestStateSnapshot.forkId,
-            stateProof,
-            firstBase.latestStateSnapshot,
-            vm.addr(PEER_PK),
-            PEER_PK
+            diamond, HONEST_CHANNEL_ID, genesisBase.latestStateSnapshot.forkId, stateProof, vm.addr(PEER_PK), PEER_PK
         );
 
         DisputeInvalidBlockInStateProofApplyFraudProof memory nested;

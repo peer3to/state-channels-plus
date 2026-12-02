@@ -668,7 +668,7 @@ contract SameForkSnapshotKillPeriodTest is DiamondHarness {
             )
         );
         vm.prank(vm.addr(PK_A));
-        diamond.uploadDispute(stale, _milestoneSnapshots());
+        diamond.uploadDispute(stale);
 
         // step 3 - no window opened -> dave's adoption lands
         (MilestoneProof[] memory adoptProofs, StateSnapshot[] memory adoptSnapshots) = _makeSameForkSnapshot(
@@ -727,7 +727,7 @@ contract SameForkSnapshotKillPeriodTest is DiamondHarness {
             channelId, forkId, disputerPk, head.latestInboundMessageBlockHash, head.latestInboundMessageBlockHeight
         );
         vm.prank(vm.addr(disputerPk));
-        diamond.uploadDispute(confirmation, _milestoneSnapshots());
+        diamond.uploadDispute(confirmation);
     }
 
     function _signedDispute(

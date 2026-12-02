@@ -10,7 +10,6 @@ contract ThresholdShortcutChainSlashesHarness is DisputeManagerFacet, DisputeVer
         evidenceTime = 10;
         utilityFacetAddress = address(new UtilityFacet());
         maxDisputeUploadBytes = type(uint256).max;
-        maxMilestoneSnapshotBytes = type(uint256).max;
     }
 
     function seedParticipants(bytes32 channelId, address[] memory participants) external {
@@ -135,7 +134,7 @@ contract ThresholdShortcutChainSlashesTest is Test {
         (uint8 v, bytes32 r, bytes32 s) = vm.sign(DISPUTER_KEY, digest);
         confirmation.signedDispute.signature = abi.encodePacked(r, s, v);
         vm.prank(disputer);
-        target.uploadDispute(confirmation, new StateSnapshot[](0));
+        target.uploadDispute(confirmation);
     }
 
     function _assertFinalizedAtUpload() internal view {

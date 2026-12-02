@@ -85,8 +85,7 @@ abstract contract DiamondHarness is Test {
                         0, // evidenceTime -> default
                         0, // disputeExecutionGasLimit -> default
                         MAX_CHANNEL_PARTICIPANTS,
-                        0, // maxDisputeUploadBytes -> default
-                        0 // maxMilestoneSnapshotBytes -> default
+                        0 // maxDisputeUploadBytes -> default
                     )
                 )
             )
@@ -262,15 +261,8 @@ abstract contract DiamondHarness is Test {
         milestoneBlock.transaction.header.forkId = forkId;
         milestoneBlock.transaction.header.participant = vm.addr(pks[0]);
         milestoneBlock.transaction.header.transactionCnt = 1;
-        milestoneBlock.stateSnapshotHash = keccak256(abi.encode(_milestoneSnapshots()[0]));
         milestone.blockConfirmations = new BlockConfirmation[](1);
         milestone.blockConfirmations[0] = _blockConfirmation(abi.encode(milestoneBlock), pks);
-    }
-
-    /// the snapshot `_milestone`'s block commits, as its upload posts it
-    function _milestoneSnapshots() internal pure returns (StateSnapshot[] memory snapshots) {
-        snapshots = new StateSnapshot[](1);
-        snapshots[0].blockHeight = 1;
     }
 
     function _blockConfirmation(bytes memory encodedBlock, uint256[] memory pks)
