@@ -133,6 +133,10 @@ write. The other faults that such a replay finds accuse nobody: the audit replay
 anchor never accuses, since that anchor can lie below the chain's. The chain tier stays the one that
 gives every other replay counter.
 
+A dispute that omits its auditing data carries at most one milestone, its last (none for a dispute of
+the fork genesis); the chain refuses the upload of more
+([`REQ-DA-1-NVV85Z`](../security/data-availability.md#req-da-1-nvv85z)). Its audit therefore never
+judges an earlier milestone without posted data.
 With history pruned, the omitted-data counter needs a milestone snapshot that only the disputer may
 hold when the milestone starts below this peer's own final point. No dispute posts those snapshots:
 the design owner rejected that (review of 2026-12-02, §3: "We do not need to post the snapshots, and
