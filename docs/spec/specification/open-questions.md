@@ -63,7 +63,7 @@ Existing `OQ-*` IDs are preserved; new questions use the layer-scoped namespace 
 | [`OQ-SPEC-PROOFSTORE-10-66ZDB2`](open-questions.md#oq-spec-proofstore-10-66zdb2)           | Snapshot updates that bound the stored proof                                                                                                                | Specification analysis                        | [storage/proof-store.md](./storage/proof-store.md), [disputes/fraud-proofs.md](./disputes/fraud-proofs.md)                                                                                                                 | Open                              |
 | [`OQ-SPEC-PROOFSTORE-11-9X8JFG`](open-questions.md#oq-spec-proofstore-11-9x8jfg)           | Missing-evidence policy with pruned storage                                                                                                                 | Specification analysis                        | [storage/proof-store.md](./storage/proof-store.md), [disputes/state-proofs.md](./disputes/state-proofs.md)                                                                                                                 | Resolved                          |
 | [`OQ-SPEC-PROOFSTORE-12-HVMC6K`](open-questions.md#oq-spec-proofstore-12-hvmc6k)           | Ordering of stored-proof writers and readers                                                                                                                | Specification analysis                        | [storage/proof-store.md](./storage/proof-store.md), [peer-communication/synchronization.md](./peer-communication/synchronization.md)                                                                                       | Resolved                          |
-| [`OQ-SPEC-KILL-SLASH-1-SKT6EY`](open-questions.md#oq-spec-kill-slash-1-skt6ey)             | Slash set of the final-history kills from a threshold-final milestone                                                                                       | Specification analysis                        | [disputes/fraud-proofs.md](./disputes/fraud-proofs.md)                                                                                                                                                                     | Open                              |
+| [`OQ-SPEC-KILL-SLASH-1-SKT6EY`](open-questions.md#oq-spec-kill-slash-1-skt6ey)             | Slash set of the final-history kills from a threshold-final milestone                                                                                       | Specification analysis                        | [disputes/fraud-proofs.md](./disputes/fraud-proofs.md)                                                                                                                                                                     | Resolved                          |
 
 ## Register assumptions and constraints
 
@@ -1053,22 +1053,23 @@ while holding the state lock. Recorded as [`INV-PROOFSTORE-1-0N80S6` (The proof 
 
 ## OQ-SPEC-KILL-SLASH-1-SKT6EY — Slash set of the final-history kills from a threshold-final milestone
 
-Open. Should the final-history kills (`DisputeFinalPointRegression`,
-`DisputeConflictsWithFinalState`) take the slash set S only from a dispute milestone that reaches
-its threshold, and from every signer that the milestone's run counts toward that point's finality,
-not only the direct signers of its first block? The current rule, decided 2026-11-25, takes S from
-the direct signatures on G, the first block of the dispute's last milestone (or on the conflicting
-block B), and needs no extra calldata ([fraud-proofs.md §3](disputes/fraud-proofs.md)). The kill
-does not check that G is threshold-final, so a dispute whose last milestone starts at a block one
-node signed can put that node in S alone, while the disputer and any signer of a later linked block
-are not slashed. Owner: [disputes/fraud-proofs.md](./disputes/fraud-proofs.md). Alternatives: (1)
-keep the direct-signature rule (current); (2) require only that G's milestone reaches its
+**Resolved (design owner, 2026-11-30, confirmed 2026-12-02):** option (3). His decision, quoted:
+"My decision (11-30): option 3. Slash everyone with a contradiction, including signers that build
+on top of the contradicting reality (virtual voting)." and "My decision holds (12-02). The cost
+argument does not hold. It is much cheaper to slash at once when fraud is detected than to tolerate
+it now and hope to slash it later." The question was whether the final-history kills
+(`DisputeFinalPointRegression`, `DisputeConflictsWithFinalState`) take the slash set S only from a
+dispute milestone that reaches its threshold, and from every signer that the milestone's run counts
+toward that point's finality, not only the direct signers of its first block. Alternatives: (1)
+keep the direct-signature rule of 2026-11-25; (2) require only that G's milestone reaches its
 threshold, which does not stop the case where the other signers sign the next linked block instead
 of G; (3) require the threshold and take S from every signer the milestone's run counts toward G's
-finality. Option (3) costs one extra pass over the last run, and an estimated 100–250 B of runtime
-code in `StateProofFacet`. It changes the slash-set definition, so it is a decision for the design
-owner. Blocking effect: none for the kill itself; until a restarted node keeps its own head, a node
-that restarts without persistence can be slashed alone through such a dispute. Affected layers:
-implementation
+finality. Under (1) a dispute whose last milestone starts at a block one node signed put that node
+in S alone, while the signers of later linked blocks were not slashed. The rule is now in [fraud-proofs.md §3](disputes/fraud-proofs.md): the threshold
+walk of the dispute's last milestone gives the D side, with no extra snapshot or calldata; a tail
+block's conflict takes the signers of that block and of the blocks linked after it; the chain
+anchor as F has its participants as U_F. The restart case named in the first draft is out of scope
+by the design owner's decision ([`FIND-DISPUTE-11-2VZK00`](../audit/open-findings.md#find-dispute-11-2vzk00)).
+Affected layers: implementation
 ([StateProofFacet](../implementation/source/contracts/V1/StateChannelDiamondProxy/StateProofFacet.sol.md)),
 audit ([`FIND-DISPUTE-11-2VZK00`](../audit/open-findings.md#find-dispute-11-2vzk00)).

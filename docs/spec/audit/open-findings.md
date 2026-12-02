@@ -3104,11 +3104,13 @@ notes carry the measured count for the engineer's review.
 
 ### FIND-DISPUTE-9-2T8SPQ
 
-**Limit:** the regression kill's set S is U_F intersected with the direct signers of G, the first
-block of the dispute's last milestone. U_F counts the joiners whose JOIN F consumed. A joiner that
-signed F and also signed G (for example because it followed the side history before F became
-visible to it) is in S and is slashed with the colluders, although it never proposed either
-history. The rule is the decided one: signing two conflicting final points is the offense.
+**Limit:** the regression kill's set S is U_F intersected with the signers that the threshold walk
+of the dispute's last milestone counts (G, its first block, and the blocks linked after it). U_F
+counts the joiners whose JOIN F consumed. A joiner that signed F and also signed a block of that
+milestone (for example because it followed the side history before F became visible to it) is in S
+and is slashed with the colluders, although it never proposed either history. The rule is the
+decided one ([`OQ-SPEC-KILL-SLASH-1-SKT6EY`](../specification/open-questions.md#oq-spec-kill-slash-1-skt6ey)):
+signing both conflicting histories is the offense.
 
 **Status:** Open; low. Documented, not fixed: signing both final points is objective
 equivocation, and a node that persists its head never signs both.
@@ -3124,8 +3126,10 @@ equivocation, and a node that persists its head never signs both.
 ### FIND-DISPUTE-10-HS949A
 
 **Limit:** a final-history kill always kills but slashes only S, which is empty when the
-conflicting block is a tail block of its milestone, when F is the walk's start, or when nobody
-signed both final points. A disputer can therefore post a dispute that it expects to be killed
+conflicting block is the first block of an earlier milestone, when the dispute's walk does not
+prove the threshold of its last milestone (the threshold is not reached, its consumed inbound run is
+not stored, a genesis block zero stays unfinalized, or the milestone before it is a hop above the
+anchor), or when nobody signed both histories. A disputer can therefore post a dispute that it expects to be killed
 this way (or kill its own dispute) and leave the window without a slash, where any other dispute
 counter would slash it. The kill still removes the dispute, so it gains no reduction outcome; it
 only avoids the slash.
@@ -3136,32 +3140,28 @@ for the engineer's review.
 
 **Evidence:**
 [DisputeConflictsWithFinalState.t.sol](../verification/tests/test/V1/StateChannelDiamondProxy/DisputeConflictsWithFinalState.t.sol.md)
-(`test_case2_victimsSideChainDisputeKilledAtATailBlockSlashesNobody`,
-`test_slashSet_membershipTurnoverGivesAnEmptySetAndStillKills`),
-[DisputeFinalPointRegression.t.sol](../verification/tests/test/V1/StateChannelDiamondProxy/DisputeFinalPointRegression.t.sol.md)
-(`test_K11_chainAnchorAsTheFinalPointKillsASideChainBelowItsInbound`).
+(`test_slashSet_disputeHopBelowItsThresholdSlashesNobody`,
+`test_slashSet_hopSignedOnlyByNewMembersGivesAnEmptySetAndStillKills`).
 
 <a id="find-dispute-11-2vzk00"></a>
 
 ### FIND-DISPUTE-11-2VZK00
 
-**Limit:** a node that restarts without persistence, synchronizes another branch and signs its
-first block can sign two conflicting final points without intent. It is then in the set S of a
-final-history kill and is slashed. The fix is the restored-head hold of PR #596, which keeps a
-restarted node from signing before it restores its own head.
+**Limit:** a node that restarts without persistence, synchronizes another branch and signs on it
+can sign two conflicting histories without intent. It is then in the set S of a final-history kill
+and is slashed.
 
-**Status:** Open; medium until PR #596 lands. Accepted until PR #596, re-confirmed on the
-corrected evidence below (proposed, for the design owner's decision, 2026-11-29). Depends on PR #596; no change in this
-kill. Whether the kill should take S only from a threshold-final milestone is
+**Status:** Resolved: out of scope by the design owner's decision (2026-12-02). Restart and
+persistence cases are not part of this card's design and do not justify it. The slash set itself
+was decided in
 [`OQ-SPEC-KILL-SLASH-1-SKT6EY`](../specification/open-questions.md#oq-spec-kill-slash-1-skt6ey).
 
-**Evidence:** the kill does not check that G, the first block of the dispute's last milestone, is
-threshold-final, and S counts only direct signatures on G. A dispute whose last milestone starts at
-a block the restarted node signed puts that node in S alone; the disputer and any signer of a later
-linked block are not slashed. A final side chain is not needed for the kill. `BlockDoubleSign`
-already reaches a restarted node that signs a second block at one height, without this kill. A hold
-on signing after a restart needs the persisted head of PR #596; the restored-head hold carries its
-own tests.
+**Evidence:** S now comes from the threshold walk of the dispute's last milestone, or for a tail
+block from that block and the blocks linked after it ([fraud-proofs.md §3](../specification/disputes/fraud-proofs.md)).
+A first block of the last milestone that only one node signed no longer puts it in S alone: that
+milestone does not reach its threshold, so the kill slashes nobody. A tail block that only one node
+signed, with no linked block after it, still puts that node in S alone. `BlockDoubleSign` already
+reaches a node that signs a second block at one height, without this kill.
 
 <a id="find-dispute-12-v556w3"></a>
 

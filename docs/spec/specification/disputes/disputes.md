@@ -190,7 +190,7 @@ While the kill period runs, anyone may apply dispute fraud proofs against commit
 valid proof (it establishes the dispute's disputer as the offender) removes the
 commitment from the window and slashes the disputer. A final-history kill
 (`DisputeConflictsWithFinalState`, `DisputeFinalPointRegression`) instead slashes its set S, the
-addresses that signed both conflicting final points, which can be empty
+addresses that signed both conflicting histories, which can be empty
 ([fraud-proofs.md §3](./fraud-proofs.md)). An invalid proof slashes its submitter only
 when the submitter is dispute-eligible ([`REQ-FP-6-TS1QAV`](fraud-proofs.md#req-fp-6-ts1qav)). A target that is no longer
 committed (already killed, or never uploaded) is a no-op; an expired kill period reverts the whole
