@@ -130,16 +130,6 @@ export class QueryService extends ANetworkRpcService<
         );
     }
 
-    /** `shouldSignBlock` on the block this peer executed at the coordinate, for `participantsUnion`; null without one. */
-    async wouldSignBlock(
-        forkId: ForkId,
-        height: BlockHeight,
-        participantsUnion: Address[]
-    ): Promise<boolean | null> {
-        const block = this.getBlockAt(forkId, height);
-        return block ? await this.wouldSign(block, participantsUnion) : null;
-    }
-
     /** Project a live `Block` into a serializable bundle for the harness. */
     toBlockBundle(block: Block): BlockBundle {
         return {

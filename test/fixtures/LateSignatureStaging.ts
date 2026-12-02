@@ -193,8 +193,8 @@ export async function storedHopBlock(
     );
 }
 
-/** The signers of the block peer `peerIndex` holds at `height` of `forkId`. */
-async function blockSignersAt(
+/** The signers of the block peer `peerIndex` holds at `height` of `forkId`; empty when it holds none. */
+export async function blockSignersAt(
     h: MathPeerTestHarness,
     peerIndex: number,
     forkId: ForkId,

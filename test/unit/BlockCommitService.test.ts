@@ -1,19 +1,26 @@
 import { Status } from "@/types";
-import { addressesEqual } from "@/utils";
+import type { Address } from "@/types/types";
 import {
     assertCommitCachePreserved,
     assertRefusedAppendAborts,
     assertSpectatorCommit
 } from "@test/fixtures/CommitEligibilityFixture";
+import {
+    observerSignsIngestedBlock,
+    ownSignaturesOnBlockPostedOnChain
+} from "@test/fixtures/CommitSigningStaging";
 import { readTrackedJoin } from "@test/fixtures/ForceJoinCountingStaging";
-import { assertLeaverRelaysNothingAfterItsLeave } from "@test/fixtures/LeaverRelayFixture";
-import { keepFinalPointThrough } from "@test/fixtures/ProofOwnerStaging";
+import { blockSignersAt } from "@test/fixtures/LateSignatureStaging";
+import {
+    assertLeaverRelaysNothingAfterItsLeave,
+    assertLeaverSignsNothingAfterItsLeave
+} from "@test/fixtures/LeaverRelayFixture";
 import { MathTestSession as TestSession } from "@test/harness";
 import { expect } from "chai";
 
 // shouldSignBlock is the commit step's sign/no-sign policy; its arms are
-// driven directly (bracket access - the method is private) against real
-// stored blocks, with the disqualifying condition staged per case.
+// observed through the commit itself: whether the committing peer's own
+// signature is on its stored copy of the block.
 
 describe("Unit: BlockCommitService", function () {
     it("a spectator commit persists state and calls success without signing or gossip", async () => {
@@ -38,66 +45,21 @@ describe("Unit: BlockCommitService", function () {
     describe("shouldSignBlock", function () {
         it("an ordinary block from a participant → signed", async function () {
             const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 1);
-            const forkId = h.activeForkId!;
 
-            const signed = await h.execOnHost(
-                h.getPeer(1),
-                async (sm, args) => {
-                    const block = sm.stateProofModule.latest(
-                        args.forkId
-                    )?.block;
-                    if (!block) throw new Error("no stored block");
-                    return await sm.blockCommitService["shouldSignBlock"](
-                        block,
-                        sm.stateProofModule.getParticipantsUnion(
-                            block.coordinates
-                        )
-                    );
-                },
-                { forkId }
-            );
+            const signed = await observerSignsIngestedBlock(h, {
+                blacklistAuthor: false
+            });
+
             expect(signed).to.equal(true);
         });
 
         it("a block authored by a blacklisted peer → not signed", async function () {
             const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 1);
-            const forkId = h.activeForkId!;
 
-            // evaluate on a peer that is not the author, after blacklisting
-            // the author
-            const author = await h.execOnHost(
-                h.getPeer(0),
-                async (sm, args) =>
-                    String(
-                        sm.stateProofModule.latest(args.forkId)!.block!.author
-                    ),
-                { forkId }
-            );
-            const observer = h.peers.find(
-                (p) => !addressesEqual(p.address, author)
-            )!;
+            const signed = await observerSignsIngestedBlock(h, {
+                blacklistAuthor: true
+            });
 
-            const signed = await h.execOnHost(
-                observer,
-                async (sm, args) => {
-                    const block = sm.stateProofModule.latest(
-                        args.forkId
-                    )?.block;
-                    if (!block) throw new Error("no stored block");
-                    sm.p2pManager.disconnectAndBlacklistPeerByEvmAddress(
-                        block.author
-                    );
-                    return await sm.blockCommitService["shouldSignBlock"](
-                        block,
-                        sm.stateProofModule.getParticipantsUnion(
-                            block.coordinates
-                        )
-                    );
-                },
-                { forkId }
-            );
             expect(signed).to.equal(false);
         });
 
@@ -105,138 +67,44 @@ describe("Unit: BlockCommitService", function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 1);
             const forkId = h.activeForkId!;
-            const {
-                peer: { index: spectatorIndex }
-            } = await h.join.addSpectatorAuthoring({
+            const { peer: spectator } = await h.join.addSpectatorAuthoring({
                 authoringPeerIndices: [0, 1, 2],
                 minimumBlocks: 2,
                 maximumBlocks: 20
             });
+            const query = h.control(spectator).query;
+            const height = (await query
+                .getLatestBlockHeight(forkId)
+                .request())!;
 
-            const r = await h.execOnHost(
-                h.getPeer(spectatorIndex),
-                async (sm, args) => {
-                    const block = sm.stateProofModule.latest(
-                        args.forkId
-                    )?.block;
-                    if (!block) throw new Error("spectator has no block");
-                    return {
-                        status: sm.status,
-                        signed: await sm.blockCommitService["shouldSignBlock"](
-                            block,
-                            sm.stateProofModule.getParticipantsUnion(
-                                block.coordinates
-                            )
-                        )
-                    };
-                },
-                { forkId }
+            const signers = await blockSignersAt(
+                h,
+                spectator.index,
+                forkId,
+                height
             );
-            expect(r.status).to.equal(Status.SYNCED);
-            expect(r.signed).to.equal(false);
+
+            expect(await query.getStatus().request()).to.equal(Status.SYNCED);
+            expect(
+                signers.size,
+                "premise: the spectator holds the block"
+            ).to.be.greaterThan(0);
+            expect(signers.has(spectator.address as Address)).to.equal(false);
         });
 
-        it("a participant that joined after the block → outside its union, not signed", async function () {
-            const h = TestSession.getHarness();
-            await h.lifecycle.start(2, 0, {
-                timeConfig: {
-                    p2pTime: 2,
-                    agreementTime: 4,
-                    chainFallbackTime: 4,
-                    evidenceTime: 6
-                }
-            });
-            const forkId = h.activeForkId!;
-            const { peer: joiner } = await h.join.addSpectatorAuthoring({
-                authoringPeerIndices: [0, 1],
-                minimumBlocks: 2,
-                maximumBlocks: 20
-            });
-            await h.assert.sync.peersInSyncWait();
-            // the pre-join tip: the newest block whose union cannot contain
-            // the joiner (a joiner does not sync genesis-era history)
-            const preJoinHeight =
-                (await h
-                    .control(h.getPeer(0))
-                    .query.getNextBlockHeight(forkId)
-                    .request()) - 1;
-            const prepared = await h.join.buildJoinChannelConfirmation({
-                joiner,
-                channelId: h.channelId
-            });
-            const joinPromise = joiner.p2pInstance.p2pSigner.joinChannel(
-                prepared.confirmation,
-                prepared.expectedSnapshotHash,
-                prepared.expectedForkId
-            );
-
-            // The join lands independently on-chain. Keep the live channel
-            // authoring while that happens instead of consuming its next
-            // authoring window in a blocking join wait.
-            await h.transition.advanceState({ count: 1 });
-            await joinPromise;
-            await h.assert.storage.honestPeersObserveInboundMessageWait();
-            await h.transition.advanceState({ count: 1 });
-            await h.event.waitUntilPeerStatus(
-                joiner.index,
-                Status.PARTICIPATING
-            );
-
-            const query = h.control(h.getPeer(joiner.index)).query;
-            expect(
-                await query.getStatus().request(),
-                "the joiner must be PARTICIPATING"
-            ).to.equal(Status.PARTICIPATING);
-            expect(
-                await query
-                    .wouldSignBlock(forkId, preJoinHeight, [
-                        h.getPeer(0).address,
-                        h.getPeer(1).address
-                    ])
-                    .request()
-            ).to.equal(false);
+        it("a leaver with its exit pending, on the blocks after its leave block → outside their union, not signed", async () => {
+            await assertLeaverSignsNothingAfterItsLeave();
         });
 
         it("a block posted on-chain → the next-to-write peer does not sign, others do", async function () {
             const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 1);
-            const forkId = h.activeForkId!;
 
-            const next = await h.query.getNextPeerToWrite();
-            const other = h.peers.find((p) => p.index !== next.index)!;
+            const signed = await ownSignaturesOnBlockPostedOnChain(h);
 
-            const evaluate = async (peerIndex: number) => {
-                // the head as right after its commit, not final yet
-                await keepFinalPointThrough(h, peerIndex, -1);
-                return h.execOnHost(
-                    h.getPeer(peerIndex),
-                    async (sm, args) => {
-                        const block = sm.stateProofModule.latest(
-                            args.forkId
-                        )?.block;
-                        if (!block) throw new Error("no stored block");
-                        sm.stateProofModule.apply({
-                            kind: "posted",
-                            forkId: args.forkId,
-                            blockHash: block.hash,
-                            timestamp: Number(block.timestamp) + 1
-                        });
-                        const withTimestamp = sm.stateProofModule.latest(
-                            args.forkId
-                        )!.block!;
-                        return await sm.blockCommitService["shouldSignBlock"](
-                            withTimestamp,
-                            sm.stateProofModule.getParticipantsUnion(
-                                block.coordinates
-                            )
-                        );
-                    },
-                    { forkId }
-                );
-            };
-
-            expect(await evaluate(next.index)).to.equal(false);
-            expect(await evaluate(other.index)).to.equal(true);
+            expect(signed).to.deep.equal({
+                nextWriterSigned: false,
+                otherSigned: true
+            });
         });
     });
 

@@ -1,13 +1,10 @@
 import Block from "@/models/Block";
 import { findDoubleSigners } from "@/stateManager/utils/findDoubleSigners";
-import type { Address, ForkId } from "@/types/types";
+import type { ForkId } from "@/types/types";
 import * as factory from "@test/factory";
 import { expect } from "chai";
-import type { ethers } from "ethers";
 
 const FORK_ID = factory.hash() as ForkId;
-
-const addressOf = (wallet: ethers.HDNodeWallet): Address => wallet.address;
 
 describe("Unit: findDoubleSigners", function () {
     it("two different blocks at one height → exactly the signers of both, author or co-signer; a signer of one block only is not one", async function () {
@@ -25,14 +22,10 @@ describe("Unit: findDoubleSigners", function () {
             previousBlockHash: factory.hash()
         });
 
-        const found = findDoubleSigners(
-            first,
-            second,
-            addressOf(factory.randomWallet())
-        );
+        const found = findDoubleSigners(first, second, factory.randomAddress());
 
         expect([...found].sort()).to.deep.equal(
-            [addressOf(alice), addressOf(bob)].sort()
+            [alice.address, bob.address].sort()
         );
     });
 
@@ -50,8 +43,8 @@ describe("Unit: findDoubleSigners", function () {
         });
 
         expect([
-            ...findDoubleSigners(first, second, addressOf(bob))
-        ]).to.deep.equal([addressOf(alice)]);
+            ...findDoubleSigners(first, second, bob.address)
+        ]).to.deep.equal([alice.address]);
     });
 
     it("the same signers on blocks at two heights → none", async function () {
@@ -69,8 +62,7 @@ describe("Unit: findDoubleSigners", function () {
         });
 
         expect(
-            findDoubleSigners(first, second, addressOf(factory.randomWallet()))
-                .size
+            findDoubleSigners(first, second, factory.randomAddress()).size
         ).to.equal(0);
     });
 
@@ -89,8 +81,7 @@ describe("Unit: findDoubleSigners", function () {
         });
 
         expect(
-            findDoubleSigners(first, second, addressOf(factory.randomWallet()))
-                .size
+            findDoubleSigners(first, second, factory.randomAddress()).size
         ).to.equal(0);
     });
 
@@ -105,8 +96,7 @@ describe("Unit: findDoubleSigners", function () {
         copy.expandSignatures([await copy.sign(bob)]);
 
         expect(
-            findDoubleSigners(first, copy, addressOf(factory.randomWallet()))
-                .size
+            findDoubleSigners(first, copy, factory.randomAddress()).size
         ).to.equal(0);
     });
 
@@ -126,11 +116,7 @@ describe("Unit: findDoubleSigners", function () {
         second.expandSignatures([`0x${"11".repeat(64)}1d`]);
 
         expect([
-            ...findDoubleSigners(
-                first,
-                second,
-                addressOf(factory.randomWallet())
-            )
-        ]).to.deep.equal([addressOf(alice)]);
+            ...findDoubleSigners(first, second, factory.randomAddress())
+        ]).to.deep.equal([alice.address]);
     });
 });

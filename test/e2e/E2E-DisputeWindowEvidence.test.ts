@@ -311,17 +311,21 @@ describe("E2E: evidence in the dispute window", function () {
         // the opener's and the late peer's audits of the higher dispute keep
         // the off-wire block's snapshot and state as the audit result; the
         // replayed block stays out of block history
-        const holdsAuditedOffWireState = (peerIndex: number) =>
-            h
-                .control(h.getPeer(peerIndex))
-                .query.hasAuditedLatestState(authored.stateSnapshotHash as Hash)
-                .request();
+        const offWireStateHash = authored.stateSnapshotHash as Hash;
         await waitFor(
-            () => holdsAuditedOffWireState(opener.index),
+            () =>
+                h
+                    .control(opener)
+                    .query.hasAuditedLatestState(offWireStateHash)
+                    .request(),
             h.event.protocolEventTimeoutMs()
         );
         await waitFor(
-            () => holdsAuditedOffWireState(late.index),
+            () =>
+                h
+                    .control(late)
+                    .query.hasAuditedLatestState(offWireStateHash)
+                    .request(),
             h.event.protocolEventTimeoutMs()
         );
         expect(

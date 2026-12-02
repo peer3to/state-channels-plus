@@ -468,12 +468,9 @@ describe("Unit: DisputeBuilder", function () {
                 disputer,
                 async (sm, args) => {
                     const { stateProofModule: proofs } = sm;
-                    const finalHeight = () =>
-                        Number(
-                            sm.storage.storedProofs.get(args.forkId)!
-                                .finalizedSnapshot.blockHeight
-                        );
-                    const finalBefore = finalHeight();
+                    const finalBefore = (await proofs.getLocalFinalizedSnapshot(
+                        args.forkId
+                    ))!.blockHeight;
                     // Stage the missing signature at the cut proof's build;
                     // the advance and the construction remain real.
                     const tryBuild = proofs.tryBuildStateProof;
@@ -503,7 +500,9 @@ describe("Unit: DisputeBuilder", function () {
                         );
                         return {
                             finalBefore,
-                            finalAfter: finalHeight(),
+                            finalAfter: (await proofs.getLocalFinalizedSnapshot(
+                                args.forkId
+                            ))!.blockHeight,
                             cutHeights,
                             isBuilt: built !== undefined
                         };

@@ -1,18 +1,18 @@
 import {
     proxiedBlocks,
-    sig,
-    signatureCount
+    signatureCount,
+    signaturesOn
 } from "@test/fixtures/DeepCopyProxyStaging";
 import { expect } from "chai";
 import { describe, it } from "mocha";
 
 describe("deepCopyProxy over a method that yields its results", () => {
-    it("the first yielded block is mutated → the stored block does not change", () => {
+    it("the first yielded block is mutated → the stored block does not change", async () => {
         const store = proxiedBlocks([0]);
         const storedSignatureCount = signatureCount(store, 0);
 
         const [yieldedBlock] = store.walk();
-        yieldedBlock.expandSignatures([sig(), sig()]);
+        yieldedBlock.expandSignatures(await signaturesOn(yieldedBlock, 2));
 
         expect(yieldedBlock.confirmationSignatures.size).to.equal(
             storedSignatureCount + 2
@@ -32,12 +32,12 @@ describe("deepCopyProxy over a method that yields its results", () => {
         expect(remainingHeights).to.deep.equal([2]);
     });
 
-    it("the second yielded block is mutated → the stored block does not change", () => {
+    it("the second yielded block is mutated → the stored block does not change", async () => {
         const store = proxiedBlocks([0, 1]);
         const storedSignatureCount = signatureCount(store, 1);
 
         const [, secondYielded] = store.walk();
-        secondYielded.expandSignatures([sig(), sig()]);
+        secondYielded.expandSignatures(await signaturesOn(secondYielded, 2));
 
         expect(secondYielded.height).to.equal(1);
         expect(signatureCount(store, 1)).to.equal(storedSignatureCount);

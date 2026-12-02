@@ -9,6 +9,16 @@ type HarnessPeer = ReturnType<MathPeerTestHarness["getPeer"]>;
 /** This runtime's tracked join, as `storage.forceJoin` holds it. */
 export type TrackedJoin = JoinRecord;
 
+/** The chain's total deposits of the harness channel. */
+export async function readChannelTotalDeposits(
+    h: MathPeerTestHarness
+): Promise<bigint> {
+    return BigInt(
+        (await h.channelManager.getChannelBalance(h.channelId)).totalDeposits
+            .amount
+    );
+}
+
 /** The peer's tracked join, read on its host; null when no join is tracked. */
 export async function readTrackedJoin(
     h: MathPeerTestHarness,

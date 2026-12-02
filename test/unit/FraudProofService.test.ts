@@ -1,4 +1,3 @@
-import type Block from "@/models/Block";
 import FraudProofService from "@/stateManager/utils/FraudProofService";
 import Storage from "@/storage";
 import { FraudProofType, toSolidityFraudProofType } from "@/types/sol-enums";
@@ -10,10 +9,6 @@ import { expect } from "chai";
 import { ethers } from "ethers";
 
 const FORK_ID = factory.hash() as ForkId;
-
-/** The address that signed `block`'s hash with `signature`. */
-const signerOf = (block: Block, signature: string) =>
-    ethers.verifyMessage(ethers.getBytes(block.hash), signature);
 
 describe("Unit: FraudProofService", function () {
     it("double-sign proofs for two signers of both blocks → one stored proof per signer, each with that signer's own signature on each block", async function () {
@@ -53,13 +48,13 @@ describe("Unit: FraudProofService", function () {
                 participant: stored.participant,
                 proofType: Number(stored.proofType),
                 block1: proof.block1.encodedBlock,
-                block1Signer: signerOf(
-                    conflicting,
+                block1Signer: ethers.verifyMessage(
+                    ethers.getBytes(conflicting.hash),
                     proof.block1.signature as string
                 ),
                 block2: proof.block2.encodedBlock,
-                block2Signer: signerOf(
-                    original,
+                block2Signer: ethers.verifyMessage(
+                    ethers.getBytes(original.hash),
                     proof.block2.signature as string
                 )
             };

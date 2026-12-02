@@ -6,7 +6,8 @@ Exercises: [DeepCopyProxy.ts](../../../../implementation/source/src/utils/DeepCo
 ## Overview
 
 The suite wraps a small store that yields factory-built blocks one at a time with `deepCopyProxy`. It
-mutates the first and the second yielded block and reads the stored one again, deletes a block after
+mutates the first and the second yielded block, by adding two real signatures of fresh factory
+wallets on its hash, and reads the stored one again, deletes a block after
 the walk started, breaks out of a walk, and walks an empty store.
 
 ## Tests

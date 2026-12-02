@@ -1023,15 +1023,6 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
         return this.service.wouldSignLatestBlock(forkId);
     }
 
-    /** Whether this peer signs the block it executed at the coordinate, of `participantsUnion`; null without one. */
-    public wouldSignBlock(
-        forkId: ForkId,
-        height: BlockHeight,
-        participantsUnion: Address[]
-    ): Promise<boolean | null> {
-        return this.service.wouldSignBlock(forkId, height, participantsUnion);
-    }
-
     public hasDisputeConfirmation(disputeHash: Hash): boolean {
         return !!this.service.storage.disputes.getDisputeConfirmation(
             disputeHash

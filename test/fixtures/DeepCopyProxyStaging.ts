@@ -1,10 +1,18 @@
 // @spec-test-coverage-ignore: deep-copy proxy staging; executable evidence belongs to the DeepCopyProxy declarations
 import * as factory from "../factory";
 import { Block } from "@/models";
+import type { Signature } from "@/types/types";
 import { deepCopyProxy } from "@/utils";
-import { ethers } from "ethers";
 
-export const sig = () => ethers.hexlify(ethers.randomBytes(65));
+/** The signatures of `count` fresh wallets on `block`'s hash. */
+export function signaturesOn(
+    block: Block,
+    count: number
+): Promise<Signature[]> {
+    return Promise.all(
+        Array.from({ length: count }, () => block.sign(factory.randomWallet()))
+    );
+}
 
 /** A store of blocks that yields them one at a time. */
 export class YieldingBlocks {

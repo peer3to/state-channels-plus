@@ -2,7 +2,10 @@ import Clock from "@/Clock";
 import StateSnapshot from "@/models/StateSnapshot";
 import { Status } from "@/types";
 import { Codec, hash, tryDecodeCustomError, Type } from "@/utils";
-import { readTrackedJoin } from "@test/fixtures/ForceJoinCountingStaging";
+import {
+    readChannelTotalDeposits,
+    readTrackedJoin
+} from "@test/fixtures/ForceJoinCountingStaging";
 import { expectNoPeerPunished } from "@test/fixtures/JoinSnapshotRetryStaging";
 import { rejectionOf } from "@test/fixtures/ProvenSubmissionFailureStaging";
 import { MathTestSession as TestSession } from "@test/harness";
@@ -653,12 +656,7 @@ describe("E2E: Join channel race conditions", function () {
                 );
 
             const wrongPin = `0x${"77".repeat(32)}`;
-            const readDeposits = async () =>
-                BigInt(
-                    (await h.channelManager.getChannelBalance(h.channelId))
-                        .totalDeposits.amount
-                );
-            const depositsBefore = await readDeposits();
+            const depositsBefore = await readChannelTotalDeposits(h);
             expectDecodedError(
                 await rejectionOf(
                     participant.p2pInstance.stateChannelManagerContract.topUpBalance.staticCall(
@@ -678,7 +676,9 @@ describe("E2E: Join channel race conditions", function () {
                     prepared.expectedForkId
                 )
             ).to.equal(true);
-            expect((await readDeposits()) - depositsBefore).to.equal(50n);
+            expect(
+                (await readChannelTotalDeposits(h)) - depositsBefore
+            ).to.equal(50n);
             await expectNoPeerPunished(h, [0, 1]);
             const state = await h.execOnHost(
                 participant,
