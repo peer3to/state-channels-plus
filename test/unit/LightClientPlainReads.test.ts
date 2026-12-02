@@ -44,6 +44,9 @@ describe("LightClient plain reads and EVM passes", function () {
         ]);
         await balance;
 
+        // the EVM starts on the first call, which takes more than microtask turns
+        await lightClient.call({ to: HELD, data: "0x" });
+
         const settled: string[] = [];
         const call = lightClient
             .call({ to: HELD, data: "0x" })
