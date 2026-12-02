@@ -1338,13 +1338,7 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 **Required permutations:**
 
-<a id="req-sp-9-rnxp56.t6.p1"></a>`REQ-SP-9-RNXP56.T6.P1` — For an inserted above-anchor hop lacking required confirmations, the earlier-start auditor kills with exactly InvalidStateProof and is not slashed, while newer-start auditors confirm the same dispute and store no counters.
-
-<a id="req-sp-9-rnxp56.t6.p2"></a>`REQ-SP-9-RNXP56.T6.P2` — For an inserted earlier retained run that repeats the earlier-start auditor's final block instead of linking to the next height, that auditor kills with exactly InvalidStateProof and is not slashed, while newer-start auditors confirm the same dispute and store no counters.
-
 <a id="req-sp-9-rnxp56.t6.p3"></a>`REQ-SP-9-RNXP56.T6.P3` — For a posted earlier-milestone snapshot row substituted with the final head snapshot, the earlier-start auditor kills with exactly InvalidStateProof and is not slashed, while newer-start auditors confirm the same dispute and store no counters.
-
-<a id="req-sp-9-rnxp56.t6.p4"></a>`REQ-SP-9-RNXP56.T6.P4` — A malformed milestone wholly below the chain anchor is skipped: auditors confirm the dispute, retain their original below-anchor block, never store the forged block and do not slash the submitter.
 
 <a id="req-sp-9-rnxp56.t6.p5"></a>`REQ-SP-9-RNXP56.T6.P5` — An omitted-data last run containing undecodable bytes before its interior chain anchor is confirmed by every listed auditor with no stored counter and no submitter slash; the channel resolves.
 
@@ -1398,7 +1392,7 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-9-rnxp56.t7.p5"></a>`REQ-SP-9-RNXP56.T7.P5` — An unproven prefix below the local final point is skipped: trusted-start walk accepts without mirror-anchor or chain walk and without counter.
 
-<a id="req-sp-9-rnxp56.t7.p6"></a>`REQ-SP-9-RNXP56.T7.P6` — An unproven prefix above the genesis trusted start produces InvalidStateProof pointing inside that prefix without a block index; canonical step verification accepts it, and the auditor kills the dispute and slashes submitter.
+<a id="req-sp-9-rnxp56.t7.p6"></a>`REQ-SP-9-RNXP56.T7.P6` — An unproven prefix above the genesis trusted start produces InvalidStateProof pointing inside that prefix without a block index; canonical step verification accepts it; the chain refuses the upload of that two-milestone omitted-data dispute.
 
 <a id="req-sp-9-rnxp56.t7.p7"></a>`REQ-SP-9-RNXP56.T7.P7` — When no tier can supply a forged hop snapshot, the auditor holds no block at that height and auditing data is omitted, the audit does not judge the proof: no throw, no counter, the dispute is valid.
 
