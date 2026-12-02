@@ -98,12 +98,12 @@ export const codecValues = {
             }
         ],
         latestForkGenesisSnapshot: snapshot(),
-        latestForkGenesisEncodedState: factory.hexString(4),
         stateProof: codecValues.stateProof(),
         milestoneSnapshots: [snapshot()],
         latestFinalizedEncodedState: factory.hexString(4),
         outboundMessageBlocksUpToLatestGenesis: [factory.messageBlock()],
         outboundMessageBlocksOfTheLatestFork: [factory.messageBlock()],
+        inboundMessageBlocksOfTheLatestFork: [factory.messageBlock()],
         chainBlock: 7n
     }),
     storedProof: () => factory.storedProof(factory.hash(), 2),

@@ -15,7 +15,6 @@ import { stageSeatedJoinerHistory } from "@test/fixtures/OmittedInboundJoinerSta
 import {
     localFinalizedView,
     stageFinalBlocks,
-    postAnchor,
     postSnapshotFrom,
     storedConfirmations
 } from "@test/fixtures/ProofOwnerStaging";
@@ -42,6 +41,7 @@ import {
     stageRelinkedHistoryOverMissedTopUp,
     stageSigningStoppedBySync,
     syncAboveHeldQueuedBlock,
+    syncOnAnchorAboveOwnFinalPoint,
     syncEvidenceView
 } from "@test/fixtures/SyncProofStaging";
 import { MathTestSession as TestSession } from "@test/harness";
@@ -1038,7 +1038,7 @@ describe("Unit: SpectateService sync proof verification order", function () {
             }
         });
 
-        it("an observer that cannot check a continuation from its final point stays on its stored proof; once the chain anchor moves above that final point the next answer walks from the anchor, the observer's start, and installs", async function () {
+        it("an observer that cannot check a continuation from its final point stays on its stored proof; once the chain anchor moves above that final point its re-root finds the anchor behind it and it syncs: the answer walks from the anchor, the observer's start, and installs", async function () {
             const h = TestSession.getHarness();
             const staged = await stageOwnFinalPointBehindMissedTopUp(h);
             try {
@@ -1056,24 +1056,17 @@ describe("Unit: SpectateService sync proof verification order", function () {
                 expect(before.stateWrites).to.deep.equal([0]);
                 expect(before.rejections).to.deep.equal([]);
 
-                const anchor = await postAnchor(h);
-                expect(anchor.height).to.be.greaterThan(
-                    staged.localFinalized.height
-                );
-                const after = await applyPayloads(
+                const after = await syncOnAnchorAboveOwnFinalPoint(
                     h,
                     staged.requester,
-                    staged.forkId,
-                    ["served"],
-                    { observeWalks: true }
+                    staged.forkId
                 );
-                const servedHead = proofHeights(after.served!).at(-1)!.at(-1)!;
-                expect(after.walks!.storage.local.answers).to.deep.equal([
-                    true
-                ]);
-                expect(after.outcomes).to.deep.equal([
-                    { accepted: true, threw: "", head: servedHead }
-                ]);
+                expect(after.anchorHeight).to.be.greaterThan(
+                    staged.localFinalized.height
+                );
+                expect(after.walkAnswers).to.not.be.empty;
+                expect(after.walkAnswers).to.not.include(false);
+                expect(after.head).to.equal(after.responderHead);
                 expect(after.rejections).to.deep.equal([]);
                 expect(after.blacklisted).to.equal(false);
             } finally {

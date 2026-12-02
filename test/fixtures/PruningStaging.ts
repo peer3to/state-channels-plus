@@ -339,7 +339,7 @@ export async function holdsSnapshot(
     );
 }
 
-/** Whether peer `peerIndex` holds the genesis snapshot of `forkId` and its state. */
+/** Whether peer `peerIndex` holds the genesis snapshot of `forkId`. */
 export async function holdsForkGenesis(
     h: MathPeerTestHarness,
     peerIndex: number,
@@ -350,7 +350,20 @@ export async function holdsForkGenesis(
         async (sm, args) =>
             sm.storage.stateSnapshots.getGenesisSnapshotByForkId(
                 args.forkId
-            ) !== undefined &&
+            ) !== undefined,
+        { forkId }
+    );
+}
+
+/** Whether peer `peerIndex` holds the state of the genesis snapshot of `forkId`. */
+export async function holdsForkGenesisState(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    forkId: ForkId
+): Promise<boolean> {
+    return h.execOnHost(
+        h.getPeer(peerIndex),
+        async (sm, args) =>
             sm.storage.getGenesisStateMachineState(args.forkId) !== undefined,
         { forkId }
     );

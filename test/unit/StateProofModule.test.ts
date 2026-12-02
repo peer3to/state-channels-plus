@@ -147,6 +147,26 @@ describe("Unit: StateProofModule", function () {
     });
 
     describe("minimal stored proof", function () {
+        it("a block appended that is final, with no advance call → the stored proof advances by itself to it", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+
+            await history.append({ members: "ABC" });
+            await history.append({ members: "ABC" });
+
+            expect(await history.hops()).to.deep.equal(["1 ABC"]);
+        });
+
+        it("a signature that makes the tail block final, with no advance call → the stored proof advances by itself to it", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+            await history.appendAndAdvance([{ members: "ABC" }]);
+            await history.append({ members: "ABC", signers: "AB" });
+            expect(await history.hops(), "premise").to.deep.equal(["0 ABC"]);
+
+            await history.sign(1, "C");
+
+            expect(await history.hops()).to.deep.equal(["1 ABC"]);
+        });
+
         it("a join hop, then a final point above it → the join hop is gone", async function () {
             const history = await StagedHistory.start(TestSession.getHarness());
             await history.appendAndAdvance([
@@ -259,14 +279,14 @@ describe("Unit: StateProofModule", function () {
         it("the minimal form does not verify from the anchor → the proof advances without it", async function () {
             const history = await StagedHistory.start(TestSession.getHarness());
             // the node counts no joiner for D's JOIN, the contract counts D
-            await history.append(
-                { members: "ABCD", joins: "D" },
+            await history.appendAll(
+                [
+                    { members: "ABCD", joins: "D" },
+                    { members: "ABC", signers: "DABC" },
+                    { members: "ABC" }
+                ],
                 "held without messages"
             );
-            await history.appendAll([
-                { members: "ABC", signers: "DABC" },
-                { members: "ABC" }
-            ]);
 
             await history.advance();
 
@@ -469,7 +489,43 @@ describe("Unit: StateProofModule", function () {
             });
         });
 
-        it("a signature on a block at or below the final point → the stored proof does not change", async function () {
+        it("a signature on the final block → kept in the last hop's run: the exit hop it now covers is dropped", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+            await history.appendAndAdvance([
+                { members: "ABC" },
+                { members: "AB", signers: "CAB" },
+                { members: "AB" },
+                { members: "AB" }
+            ]);
+            expect(await history.hops(), "premise").to.deep.equal([
+                "1 ABC",
+                "3 AB"
+            ]);
+
+            const isAdded = await history.sign(3, "C");
+
+            expect(isAdded).to.equal(true);
+            expect(await history.hops()).to.deep.equal(["3 ABC"]);
+        });
+
+        it("a signature on the final block of a one-hop proof → the last hop's run is cut to the final block", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+            await history.appendAndAdvance([
+                { members: "ABC", signers: "A" },
+                { members: "ABC", signers: "AB" },
+                { members: "ABC", signers: "C" }
+            ]);
+            expect(await history.hops(), "premise").to.deep.equal([
+                "1 AB, 2 C"
+            ]);
+
+            const isAdded = await history.sign(1, "C");
+
+            expect(isAdded).to.equal(true);
+            expect(await history.hops()).to.deep.equal(["1 ABC"]);
+        });
+
+        it("a signature on a block below the final block → the stored proof does not change", async function () {
             const h = TestSession.getHarness();
             const history = await StagedHistory.start(h);
             await history.appendAndAdvance([
@@ -479,13 +535,10 @@ describe("Unit: StateProofModule", function () {
             ]);
             const before = await storedProofView(h, 0);
 
-            const added = [
-                await history.sign(0, "C"),
-                await history.sign(1, "D")
-            ];
+            const isAdded = await history.sign(0, "C");
 
             expect(before!.finalized.height).to.equal(1);
-            expect(added).to.deep.equal([false, false]);
+            expect(isAdded).to.equal(false);
             expect(await storedProofView(h, 0)).to.deep.equal(before);
         });
 
@@ -562,9 +615,11 @@ describe("Unit: StateProofModule", function () {
 
         it("a block appended while an advance runs → it stays above the new final point", async function () {
             const history = await StagedHistory.start(TestSession.getHarness());
-            await history.appendAll([{ members: "ABC" }]);
 
-            await history.appendDuringAdvance({ members: "ABC", signers: "A" });
+            await history.appendDuringAdvance(
+                { members: "ABC" },
+                { members: "ABC", signers: "A" }
+            );
 
             expect(await history.head()).to.deep.equal({
                 finalizedHeight: 0,
@@ -688,12 +743,11 @@ describe("Unit: StateProofModule", function () {
 
         it("a proof through the head is requested while an advance runs, and a block is appended before it is built → it ends at that block", async function () {
             const history = await StagedHistory.start(TestSession.getHarness());
-            await history.append({ members: "ABC" });
 
-            const headHeight = await history.headOfProofBuiltDuringAdvance({
-                members: "ABC",
-                signers: "A"
-            });
+            const headHeight = await history.headOfProofBuiltDuringAdvance(
+                { members: "ABC" },
+                { members: "ABC", signers: "A" }
+            );
 
             expect(headHeight).to.equal(1);
         });
@@ -715,7 +769,7 @@ describe("Unit: StateProofModule", function () {
             ]);
         });
 
-        it("an advance → below the final point nothing but the genesis is held", async function () {
+        it("an advance from the genesis anchor → below the final point only the genesis is held, with its state: it is the anchor", async function () {
             const history = await StagedHistory.start(TestSession.getHarness());
             await history.appendAll([
                 { members: "ABC" },
@@ -752,7 +806,7 @@ describe("Unit: StateProofModule", function () {
             ]);
         });
 
-        it("a re-root at a tail block → nothing between the genesis and the anchor is held", async function () {
+        it("a re-root at a tail block → nothing between the genesis and the anchor is held, and the genesis state is gone", async function () {
             const history = await StagedHistory.start(TestSession.getHarness());
             await history.appendAndAdvance([
                 { members: "ABC" },
@@ -763,7 +817,7 @@ describe("Unit: StateProofModule", function () {
             await history.reRoot(1);
 
             expect(await history.heldPoints()).to.deep.equal([
-                "genesis snapshot state",
+                "genesis snapshot",
                 "1 block snapshot state",
                 "2 block snapshot state"
             ]);

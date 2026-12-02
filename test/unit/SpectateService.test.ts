@@ -6,6 +6,7 @@ import {
 } from "@/rpc/network/services/spectate/SpectateService";
 import { Status } from "@/types";
 import { Codec, Type } from "@/utils";
+import { hash, messageBlock } from "@test/factory";
 import {
     appendForgedInboundSuccessor,
     applyDisputeWindowInboundSyncPayload,
@@ -24,6 +25,7 @@ import {
 } from "@test/fixtures/GenesisTimestampSyncStaging";
 import {
     applyAnchoredSyncPayload,
+    applyAnchoredSyncPayloadOverTopUp,
     forgedOutboundBlock,
     stageAnchoredSyncPayload
 } from "@test/fixtures/HistoricSyncStaging";
@@ -809,6 +811,77 @@ describe("Unit: SpectateService", function () {
                 "latest-fork outbound blocks invalid"
             ]);
         });
+
+        it("the fork's inbound run served as is over a consumed top-up → accepted", async function () {
+            const { accepted, rejections, servedRunLength } =
+                await applyAnchoredSyncPayloadOverTopUp(
+                    TestSession.getHarness(),
+                    (run) => run
+                );
+            expect(
+                servedRunLength,
+                "premise: a run is served"
+            ).to.be.greaterThan(0);
+            expect(rejections).to.deep.equal([]);
+            expect(accepted).to.equal(true);
+        });
+
+        it("the fork's inbound run with a block below its first that the fork genesis does not name → unlinked at the lower end, rejected, latest-fork inbound blocks invalid", async function () {
+            const { accepted, rejections, servedRunLength } =
+                await applyAnchoredSyncPayloadOverTopUp(
+                    TestSession.getHarness(),
+                    (run) => [
+                        messageBlock({ previousBlockHash: hash() }),
+                        ...run
+                    ]
+                );
+            expect(
+                servedRunLength,
+                "premise: a run is served"
+            ).to.be.greaterThan(0);
+            expect(accepted).to.equal(false);
+            expect(rejections).to.deep.equal([
+                "latest-fork inbound blocks invalid"
+            ]);
+        });
+
+        it("the fork's inbound run with its last block changed → unlinked at the upper end, rejected, latest-fork inbound blocks invalid", async function () {
+            const { accepted, rejections, servedRunLength } =
+                await applyAnchoredSyncPayloadOverTopUp(
+                    TestSession.getHarness(),
+                    (run) => [
+                        ...run.slice(0, -1),
+                        {
+                            ...run.at(-1)!,
+                            timestamp: BigInt(run.at(-1)!.timestamp) + 1n
+                        }
+                    ]
+                );
+            expect(
+                servedRunLength,
+                "premise: a run is served"
+            ).to.be.greaterThan(0);
+            expect(accepted).to.equal(false);
+            expect(rejections).to.deep.equal([
+                "latest-fork inbound blocks invalid"
+            ]);
+        });
+
+        it("the fork's inbound run left out over a consumed top-up → missing, rejected, latest-fork inbound blocks invalid", async function () {
+            const { accepted, rejections, servedRunLength } =
+                await applyAnchoredSyncPayloadOverTopUp(
+                    TestSession.getHarness(),
+                    () => []
+                );
+            expect(
+                servedRunLength,
+                "premise: a run is served"
+            ).to.be.greaterThan(0);
+            expect(accepted).to.equal(false);
+            expect(rejections).to.deep.equal([
+                "latest-fork inbound blocks invalid"
+            ]);
+        });
     });
 
     describe("dispute window not yet reduced", function () {
@@ -901,7 +974,7 @@ describe("Unit: SpectateService", function () {
                         forkId,
                         latestStateSnapshot: payload.latestForkGenesisSnapshot,
                         latestEncodedStateMachineState:
-                            payload.latestForkGenesisEncodedState,
+                            payload.latestFinalizedEncodedState,
                         inboundMessageBlocksAppliedInReduce: [],
                         reducedForkId: ethers.hexlify(ethers.randomBytes(32))
                     });

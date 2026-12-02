@@ -151,7 +151,7 @@ describe("History pruning stores", () => {
     });
 
     describe("Storage.prunePoints", () => {
-        it("points 1 (no state) and 3, 4 (with state) kept of points 0..4 → snapshots 0 and 2 and states 0..2 are gone, the fork genesis with its state and another fork stay", () => {
+        it("points 1 (no state) and 3, 4 (with state) kept of points 0..4 → snapshots 0 and 2 and states 0..2 are gone, the fork genesis stays without its state, another fork stays", () => {
             const storage = new Storage();
             const history = storeForkHistory(storage, 5);
             const other = storeForkHistory(storage, 2);
@@ -163,7 +163,7 @@ describe("History pruning stores", () => {
                 new Set([history.snapshots[1].hash, history.snapshots[3].hash])
             );
 
-            expect(pruned).to.deep.equal({ snapshotCount: 2, stateCount: 3 });
+            expect(pruned).to.deep.equal({ snapshotCount: 2, stateCount: 4 });
             expect(heldSnapshotHeights(storage, history)).to.deep.equal([
                 1, 3, 4
             ]);
@@ -175,7 +175,7 @@ describe("History pruning stores", () => {
             ).to.equal(history.genesis.hash);
             expect(
                 storage.getGenesisStateMachineState(history.forkId)
-            ).to.not.equal(undefined);
+            ).to.equal(undefined);
             expect(heldSnapshotHeights(storage, other)).to.deep.equal([0, 1]);
             expect(heldStateHeights(storage, other)).to.deep.equal([0, 1]);
         });
@@ -192,7 +192,7 @@ describe("History pruning stores", () => {
             expect(heldStateHeights(storage, history)).to.deep.equal([1]);
         });
 
-        it("a deleted point whose state is also a kept point's → that state stays", () => {
+        it("a deleted point whose state is also a kept point's → that state stays, the genesis state is gone", () => {
             const storage = new Storage();
             const history = storeForkHistory(storage, 4, {
                 sharedStateHeights: [2, 3]
@@ -205,11 +205,11 @@ describe("History pruning stores", () => {
                 new Set()
             );
 
-            expect(pruned).to.deep.equal({ snapshotCount: 3, stateCount: 2 });
+            expect(pruned).to.deep.equal({ snapshotCount: 3, stateCount: 3 });
             expect(heldStateHeights(storage, history)).to.deep.equal([2, 3]);
         });
 
-        it("a deleted point whose state is also the fork genesis state → the genesis state stays", () => {
+        it("a deleted point whose state is also the fork genesis state, the genesis kept with its state → the genesis state stays", () => {
             const storage = new Storage();
             const history = storeForkHistory(storage, 3, {
                 genesisStateHeights: [0]
@@ -218,7 +218,7 @@ describe("History pruning stores", () => {
 
             const pruned = storage.prunePoints(
                 history.forkId,
-                new Set([history.snapshots[2].hash]),
+                new Set([history.genesis.hash, history.snapshots[2].hash]),
                 new Set()
             );
 
@@ -228,14 +228,17 @@ describe("History pruning stores", () => {
             ).to.not.equal(undefined);
         });
 
-        it("every point kept with its state → nothing is deleted", () => {
+        it("every point and the genesis kept with their states → nothing is deleted", () => {
             const storage = new Storage();
             const history = storeForkHistory(storage, 3);
             storage.blocks.deleteFork(history.forkId);
 
             const pruned = storage.prunePoints(
                 history.forkId,
-                new Set(history.snapshots.map((snapshot) => snapshot.hash)),
+                new Set([
+                    history.genesis.hash,
+                    ...history.snapshots.map((snapshot) => snapshot.hash)
+                ]),
                 new Set()
             );
 

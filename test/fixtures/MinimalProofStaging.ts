@@ -2,11 +2,18 @@
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
 import { Block, StateSnapshot } from "@/models";
 import { toProvenHistory, toStoredProof } from "@/stateProof/storedTail";
+import { ProofTier } from "@/stateProof/types";
 import type { StoredProofHop } from "@/types/disputes";
 import type { Address, BlockHeight, Bytes, ForkId, Hash } from "@/types/types";
 import { Codec, Type } from "@/utils";
 import * as factory from "@test/factory";
 import { suppressTimeoutChecks } from "@test/fixtures/OlderDisputeStaging";
+import {
+    classifyProof,
+    type EncodedProof,
+    ownProof,
+    type VerdictView
+} from "@test/fixtures/ProofVerdictStaging";
 import { installStoredProof } from "@test/fixtures/StateProofModuleStaging";
 import {
     ownStateProof,
@@ -122,45 +129,65 @@ export class StagedHistory {
         await this.stage(block);
         const staged = this.blocks.at(-1)!;
         if (staged.inbound) await this.storeInbound(staged.inbound, joinRecord);
-        await this.h.execOnHost(
-            this.h.getPeer(0),
-            async (sm, args, modules) => {
-                const { storage } = sm;
-                const genesis =
-                    storage.stateSnapshots.getGenesisSnapshotByForkId(
-                        sm.forkId
-                    )!;
-                const snapshotType =
-                    genesis.constructor as typeof StateSnapshot;
-                const snapshot = snapshotType.from(
-                    modules.Codec.decode(
-                        args.encodedSnapshot,
-                        modules.Type.StateSnapshot
-                    )
-                );
-                storage.stateSnapshots.storeStateSnapshot(snapshot);
-                storage.stateMachineStates.storeStateMachineState(
-                    args.encodedState
-                );
-                const block = sm.stateProofModule.getLastBlockFromMilestone({
-                    blockConfirmations: [
-                        modules.Codec.decode(
-                            args.encodedConfirmation,
-                            modules.Type.BlockConfirmation
-                        )
-                    ]
-                })!;
-                sm.stateProofModule.appendBlock(block, {
-                    snapshot,
-                    encodedState: args.encodedState
-                });
-            },
-            encodeStaged(staged)
-        );
+        await this.mergeAround({ staged });
     }
 
-    async appendAll(blocks: HistoryBlock[]): Promise<void> {
-        for (const block of blocks) await this.append(block);
+    /**
+     * Peer 0 classifies `proof`, then stores the next block of the history
+     * (its own block, executed while the merge waits for the mutex), then
+     * merges `proof` with that verdict. Returns the verdict kind and the
+     * merge result; the result is null when the verdict installs nothing.
+     */
+    async appendBetweenVerdictAndMerge(
+        proof: EncodedProof,
+        block: HistoryBlock
+    ) {
+        await this.stage(block);
+        return (await this.mergeAround({
+            staged: this.blocks.at(-1)!,
+            received: proof
+        }))!;
+    }
+
+    /**
+     * Peer 0 merges `proof`, and its stored proof becomes `encodedLaterRecord`
+     * while the merge stages the stored proof the verdict gives (at the
+     * stage's walk from the genesis), as an own advance or a re-root outside
+     * the mutex makes it. Returns the verdict kind and the merge result; the
+     * result is null when the verdict installs nothing.
+     */
+    async mergeWhileRecordMoves(
+        proof: EncodedProof,
+        encodedLaterRecord: string
+    ) {
+        const { stub } = this.h.control(this.h.getPeer(0));
+        await stub.holdStoredProofWalkFrom(this.genesis.hash).request();
+        const merged = this.mergeAround({ received: proof });
+        await waitFor(
+            async () =>
+                (await stub.getStoredProofWalkHoldEntered().request()) === 1
+        );
+        await this.restoreRecord(encodedLaterRecord);
+        await stub.releaseStoredProofWalk().request();
+        return (await merged)!;
+    }
+
+    /**
+     * Peer 0 appends `blocks` in order, each with `joinRecord`, while its
+     * stored-proof write queue is held: the advances they queue run as one,
+     * after the last block.
+     */
+    async appendAll(
+        blocks: HistoryBlock[],
+        joinRecord: JoinRecord = "held"
+    ): Promise<void> {
+        const { stub } = this.h.control(this.h.getPeer(0));
+        await stub.holdStoredProofWrites().request();
+        try {
+            for (const block of blocks) await this.append(block, joinRecord);
+        } finally {
+            await stub.releaseStoredProofWrites().request();
+        }
     }
 
     /** The next block of the history, which no peer holds; it names `previousHash` as the block below it. */
@@ -174,6 +201,57 @@ export class StagedHistory {
     /** The hash of the block at `height`. */
     hashOf(height: BlockHeight): Hash {
         return this.blocks[height].block.hash;
+    }
+
+    /**
+     * Another block at `height` than the staged one, which no peer holds:
+     * linked to the block below, its snapshot one second later. Returns its
+     * encoded confirmation, its encoded snapshot and the state after it.
+     */
+    async alternativeAt(block: HistoryBlock, height: BlockHeight) {
+        const previousHash =
+            height === 0 ? this.genesis.hash : this.hashOf(height - 1);
+        const {
+            block: alternative,
+            snapshot,
+            encodedState
+        } = await this.buildNext(block, previousHash, height, 1);
+        return {
+            encodedConfirmation: String(
+                Codec.encode(
+                    alternative.blockConfirmationStruct,
+                    Type.BlockConfirmation
+                )
+            ),
+            encodedSnapshot: String(
+                Codec.encode(snapshot.toStruct(), Type.StateSnapshot)
+            ),
+            encodedState: String(encodedState)
+        };
+    }
+
+    /** The encoded confirmation of the block at `height`, with every signature it was staged with. */
+    confirmationOf(height: BlockHeight): string {
+        return String(
+            Codec.encode(
+                this.blocks[height].block.blockConfirmationStruct,
+                Type.BlockConfirmation
+            )
+        );
+    }
+
+    /** Peer 0's stored proof record, encoded, once its queued writes are done. */
+    async storedRecord(): Promise<string> {
+        return (await storedProofView(this.h, 0))!.encoded;
+    }
+
+    /** Peer 0's stored proof record becomes `encodedRecord` again. */
+    async restoreRecord(encodedRecord: string): Promise<void> {
+        await installStoredProof(
+            this.h,
+            0,
+            Codec.decode(encodedRecord, Type.StoredProof)
+        );
     }
 
     /**
@@ -360,14 +438,18 @@ export class StagedHistory {
         );
     }
 
-    /** Peer 0 appends `block` while an advance of its stored proof waits at its walk. */
-    async appendDuringAdvance(block: HistoryBlock): Promise<void> {
+    /**
+     * Peer 0 appends `finalBlock`, then `block` while the advance that
+     * `finalBlock` queued waits at its walk.
+     */
+    async appendDuringAdvance(
+        finalBlock: HistoryBlock,
+        block: HistoryBlock
+    ): Promise<void> {
         const { stub } = this.h.control(this.h.getPeer(0));
         await stub.holdStoredProofWalkFrom(this.genesis.hash).request();
-        await this.h.execOnHost(this.h.getPeer(0), (sm) => {
-            // detached: the advance waits at its walk until released
-            void sm.stateProofModule.advanceStoredProof(sm.forkId);
-        });
+        // the advance the append queues waits at its walk until released
+        await this.append(finalBlock);
         await waitFor(
             async () =>
                 (await stub.getStoredProofWalkHoldEntered().request()) === 1
@@ -748,19 +830,18 @@ export class StagedHistory {
 
     /**
      * The height of the last block of a proof that peer 0 starts to build
-     * through its head while an advance of its stored proof waits at its
-     * walk, when it appends `block` before the advance goes on.
+     * through its head while the advance that appending `finalBlock` queued
+     * waits at its walk, when it appends `block` before the advance goes on.
      */
     async headOfProofBuiltDuringAdvance(
+        finalBlock: HistoryBlock,
         block: HistoryBlock
     ): Promise<BlockHeight> {
         const peer = this.h.getPeer(0);
         const { stub } = this.h.control(peer);
         await stub.holdStoredProofWalkFrom(this.genesis.hash).request();
-        await this.h.execOnHost(peer, (sm) => {
-            // detached: the advance waits at its walk until released
-            void sm.stateProofModule.advanceStoredProof(sm.forkId);
-        });
+        // the advance the append queues waits at its walk until released
+        await this.append(finalBlock);
         await waitFor(
             async () =>
                 (await stub.getStoredProofWalkHoldEntered().request()) === 1
@@ -823,16 +904,111 @@ export class StagedHistory {
             .join("");
     }
 
+    /**
+     * Peer 0 classifies `received`, stores `staged`, then merges `received`
+     * with that verdict; each step only when what it takes is given. Returns
+     * the verdict kind and the merge result (null when the verdict installs
+     * nothing); null without `received`.
+     */
+    private async mergeAround({
+        staged,
+        received
+    }: {
+        staged?: StagedBlock;
+        received?: EncodedProof;
+    }) {
+        return this.h.execOnHost(
+            this.h.getPeer(0),
+            async (sm, args, modules) => {
+                const { storage } = sm;
+                const genesis =
+                    storage.stateSnapshots.getGenesisSnapshotByForkId(
+                        sm.forkId
+                    )!;
+                const proof = args.received && {
+                    stateProof: modules.Codec.decode(
+                        args.received.encodedStateProof,
+                        modules.Type.StateProof
+                    ),
+                    evidence: {
+                        genesisStateSnapshotData: genesis.snapshotData,
+                        milestoneSnapshots:
+                            args.received.encodedMilestoneSnapshots.map(
+                                (encoded) =>
+                                    modules.Codec.decode(
+                                        encoded,
+                                        modules.Type.StateSnapshot
+                                    )
+                            )
+                    },
+                    genesis,
+                    encodedFinalizedState: args.received.encodedFinalizedState
+                };
+                const verdict =
+                    proof && (await sm.stateProofModule.classify(proof));
+                if (args.staged) {
+                    const snapshotType =
+                        genesis.constructor as typeof StateSnapshot;
+                    const snapshot = snapshotType.from(
+                        modules.Codec.decode(
+                            args.staged.encodedSnapshot,
+                            modules.Type.StateSnapshot
+                        )
+                    );
+                    storage.stateSnapshots.storeStateSnapshot(snapshot);
+                    storage.stateMachineStates.storeStateMachineState(
+                        args.staged.encodedState
+                    );
+                    const block = sm.stateProofModule.getLastBlockFromMilestone(
+                        {
+                            blockConfirmations: [
+                                modules.Codec.decode(
+                                    args.staged.encodedConfirmation,
+                                    modules.Type.BlockConfirmation
+                                )
+                            ]
+                        }
+                    )!;
+                    sm.stateProofModule.appendBlock(block, {
+                        snapshot,
+                        encodedState: args.staged.encodedState
+                    });
+                }
+                if (!proof || !verdict) return null;
+                return {
+                    kind: verdict.kind,
+                    result:
+                        "base" in verdict
+                            ? await sm.stateProofModule.unsafeMergeReceived(
+                                  proof,
+                                  verdict,
+                                  () => {}
+                              )
+                            : null
+                };
+            },
+            {
+                staged: staged ? encodeStaged(staged) : null,
+                received: received ?? null
+            },
+            { timeoutMs: this.h.event.hostExecTimeoutMs() }
+        );
+    }
+
     private member(letter: MemberLetter): Member {
         return this.members.get(letter)!;
     }
 
     private async buildNext(
         { members, signers = members, joins }: HistoryBlock,
-        previousBlockHash: Hash
+        previousBlockHash: Hash,
+        height: BlockHeight = this.blocks.length,
+        delay = 0
     ): Promise<StagedBlock> {
-        const height = this.blocks.length;
-        const previous = this.lastSnapshot();
+        const previous =
+            height === this.blocks.length
+                ? this.lastSnapshot()
+                : (this.blocks[height - 1]?.snapshot ?? this.genesis);
         const encodedState = ethers.hexlify(
             ethers.toUtf8Bytes(`state at ${height}`)
         );
@@ -863,7 +1039,7 @@ export class StagedHistory {
             },
             forkId: this.genesis.forkID,
             blockHeight: height,
-            timestamp: this.genesis.timestamp + height + 1
+            timestamp: this.genesis.timestamp + height + 1 + delay
         });
         const [author, ...confirmers] = [...signers];
         const unsigned = factory.block({
@@ -1024,6 +1200,44 @@ export async function assertRandomHistoryProof(
         expect((await history.hops()).length).to.be.at.most(leaveCount + 1);
     }
     expect(leaveCount, "premise: members left").to.be.greaterThan(1);
+}
+
+/**
+ * Peer 0 advances over the random history of `seed`, block by block, and
+ * keeps its record at each final point. Its proof of the whole history,
+ * honest by construction, passes from the anchor; classified against each
+ * earlier kept record it also passes from that record's final point: it
+ * is never `undecided` or a `conflict` (peer 0 signed blocks above that
+ * point that the kept record no longer holds, so the verdict is
+ * `lostOwnBlock` or `extended`).
+ */
+export async function assertHonestProofPassesFromEarlierFinalPoints(
+    h: MathPeerTestHarness,
+    seed: number
+): Promise<void> {
+    const history = await StagedHistory.start(h);
+    const records: string[] = [];
+    for (const block of randomHistory(seed, 16)) {
+        await history.appendAndAdvance([block]);
+        if (block.isFinal) records.push(await history.storedRecord());
+    }
+    const peer = h.getPeer(0);
+    const proof = await ownProof(h, peer);
+    const latest = await history.storedRecord();
+    const verdicts: Pick<VerdictView, "kind" | "tier">[] = [];
+    for (const record of records.slice(0, -1)) {
+        await history.restoreRecord(record);
+        const { kind, tier } = await classifyProof(h, peer, proof);
+        verdicts.push({ kind, tier });
+    }
+    await history.restoreRecord(latest);
+    expect(verdicts.length, "premise: earlier final points").to.be.greaterThan(
+        1
+    );
+    for (const verdict of verdicts) {
+        expect(verdict.tier).to.equal(ProofTier.LocalFinalized);
+        expect(["extended", "lostOwnBlock"]).to.include(verdict.kind);
+    }
 }
 
 function encodeMessageBlock(messageBlock: MessageBlockStruct): string {

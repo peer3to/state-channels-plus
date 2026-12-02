@@ -1,10 +1,8 @@
-import { randomWallet } from "../factory";
 import { BlockOrigin } from "@/storage/QueueStorage";
 import { BlockValidationResult } from "@/types";
 import { Codec, Type } from "@/utils";
 import { stageMissingParticipantSignature } from "@test/fixtures/LateSignatureStaging";
 import {
-    decodeConfirmation,
     keepFinalPointThrough,
     localFinalizedView,
     stageJoinThenLeave
@@ -16,8 +14,7 @@ import {
 import {
     signStoredBlockAs,
     stageDepartureHopNotFinal,
-    stageJoinAndExitInOneHop,
-    stageSpectatorTailBlockWithoutGenesisRun
+    stageJoinAndExitInOneHop
 } from "@test/fixtures/SignerAdmissionStaging";
 import { assertSpectatorStoredMerge } from "@test/fixtures/SpectatorSilenceFixture";
 import { storedProofView } from "@test/fixtures/StoredProofStaging";
@@ -622,85 +619,6 @@ describe("Unit: StoredBlockMergeService", function () {
             expect(
                 await query.isBlacklisted(sender.address).request()
             ).to.equal(false);
-        });
-
-        it("a never-member key signs a stored block at a spectator that holds no inbound run below its synced point and cannot fetch one → stripped, DUPLICATE, not re-queued", async function () {
-            const h = TestSession.getHarness();
-            const { forkId, spectator, topUpHash, height } =
-                await stageSpectatorTailBlockWithoutGenesisRun(h);
-            const query = h.control(spectator).query;
-            const stored = await query
-                .getBlockByHeight(forkId, height)
-                .request();
-            const confirmation = decodeConfirmation(
-                stored!.encodedBlockConfirmation
-            );
-            const straySignature = await randomWallet().signMessage(
-                ethers.getBytes(stored!.hash)
-            );
-
-            const r = await h.transition.runStoredBlockMerge({
-                peerIndex: spectator.index,
-                confirmation: {
-                    signedBlock: confirmation.signedBlock,
-                    signatures: [
-                        ...confirmation.signatures.map(String),
-                        straySignature
-                    ]
-                }
-            });
-
-            // stripped like a view-dependent signer: no wait for the run
-            expect(r.result).to.equal(BlockValidationResult.DUPLICATE);
-            expect(r.persistedSignatures).to.not.include(straySignature);
-            expect(
-                await query.getInboundMessageBlock(topUpHash).request()
-            ).to.equal(null);
-        });
-
-        it("a second never-member key signs the same stored block at that spectator -> stripped, DUPLICATE, with no new chain log scan for the genesis hop whose recovery already failed", async function () {
-            const h = TestSession.getHarness();
-            const { forkId, spectator, height } =
-                await stageSpectatorTailBlockWithoutGenesisRun(h);
-            const query = h.control(spectator).query;
-            const stub = h.control(spectator).stub;
-            const stored = await query
-                .getBlockByHeight(forkId, height)
-                .request();
-            const confirmation = decodeConfirmation(
-                stored!.encodedBlockConfirmation
-            );
-            const mergeWithStraySignature = async () =>
-                h.transition.runStoredBlockMerge({
-                    peerIndex: spectator.index,
-                    confirmation: {
-                        signedBlock: confirmation.signedBlock,
-                        signatures: [
-                            ...confirmation.signatures.map(String),
-                            await randomWallet().signMessage(
-                                ethers.getBytes(stored!.hash)
-                            )
-                        ]
-                    }
-                });
-            await stub.stubCountChainLogQueries().request();
-
-            const first = await mergeWithStraySignature();
-            const scansAfterFirst = await stub
-                .getChainLogQueryCount()
-                .request();
-            const second = await mergeWithStraySignature();
-
-            expect(first.result).to.equal(BlockValidationResult.DUPLICATE);
-            expect(
-                scansAfterFirst,
-                "the first stray signer's recovery scanned the chain logs"
-            ).to.be.greaterThan(0);
-            expect(second.result).to.equal(BlockValidationResult.DUPLICATE);
-            expect(
-                await stub.getChainLogQueryCount().request(),
-                "the second stray signer is stripped without a scan"
-            ).to.equal(scansAfterFirst);
         });
     });
 });

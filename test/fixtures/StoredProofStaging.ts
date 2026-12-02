@@ -143,6 +143,27 @@ export async function storedFinalPointHeights(
     return (view?.hopHeights ?? []).map(([pointHeight]) => pointHeight);
 }
 
+/**
+ * The final block of peer `peerIndex`'s stored proof of `forkId`, the first
+ * block of its last hop's run, as the peer stores it: its hash and its
+ * confirmation signers. Null without a hop.
+ */
+export async function storedFinalBlock(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    forkId?: ForkId
+) {
+    const view = await storedProofView(h, peerIndex, forkId);
+    const final =
+        view && provenBy(view).hops.at(-1)?.milestone.blockConfirmations[0];
+    if (!final) return null;
+    const block = Block.fromBlockConfirmation(final);
+    return {
+        hash: String(block.hash),
+        signers: [...block.confirmationSignerAddresses].map(String)
+    };
+}
+
 /** What the stored proof of `view` proves: all of it but its tail and head. */
 function provenBy(view: StoredProofView): ProvenHistory {
     return toProvenHistory(Codec.decode(view.encoded, Type.StoredProof));

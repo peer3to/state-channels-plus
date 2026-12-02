@@ -10,6 +10,7 @@ import {
     heldHistory,
     heldStatesAsExecuted,
     holdsForkGenesis,
+    holdsForkGenesisState,
     holdsSnapshot,
     mirrorsDispute,
     peerBlockHeights,
@@ -33,7 +34,7 @@ import { expect } from "chai";
 const PRUNED = 0;
 
 describe("Unit: AgreementManager history pruning", function () {
-    it("final points advance over several blocks → the blocks, snapshots and states below the final point are gone; the final-point block with its snapshot and state, the tail and the fork genesis stay", async function () {
+    it("final points advance over several blocks → the blocks, snapshots and states below the final point are gone; the final-point block with its snapshot and state, the tail and the fork genesis snapshot stay; the genesis state stays while the genesis is the anchor", async function () {
         const h = TestSession.getHarness();
         const { forkId } = await stagePrunedChannel(h, { blockCount: 5 });
         const stored = (await storedProofView(h, PRUNED, forkId))!;
@@ -55,9 +56,10 @@ describe("Unit: AgreementManager history pruning", function () {
         }
         expect(stored.isStateHeld, "the stored final state").to.equal(true);
         expect(await holdsForkGenesis(h, PRUNED, forkId)).to.equal(true);
+        expect(await holdsForkGenesisState(h, PRUNED, forkId)).to.equal(true);
     });
 
-    it("a snapshot update moves the chain anchor → below it the blocks, snapshots and states are gone; the anchor block with its snapshot and state and the fork genesis with its state stay", async function () {
+    it("a snapshot update moves the chain anchor → below it the blocks, snapshots and states are gone; the anchor block with its snapshot and state and the fork genesis snapshot stay; the genesis state is gone", async function () {
         const h = TestSession.getHarness();
         const { forkId } = await stagePrunedChannel(h, { blockCount: 3 });
         h.event.resetEventSpies();
@@ -92,6 +94,7 @@ describe("Unit: AgreementManager history pruning", function () {
             state: true
         });
         expect(await holdsForkGenesis(h, PRUNED, forkId)).to.equal(true);
+        expect(await holdsForkGenesisState(h, PRUNED, forkId)).to.equal(false);
     });
 
     it("the snapshots and states of an unfinalized tail are lost → the rebuild replays them from the final state: each is held again as it was, and the head does not move", async function () {

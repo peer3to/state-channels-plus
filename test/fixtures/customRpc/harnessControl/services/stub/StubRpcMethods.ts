@@ -56,6 +56,7 @@ import {
     type SyncRequest,
     SyncResult
 } from "@/rpc/network/services/spectate/SpectateService";
+import type { ReRootVerdict } from "@/stateProof/types";
 import type NetworkTransport from "@/transport/NetworkTransport";
 import type { Status } from "@/types";
 import type {
@@ -567,6 +568,16 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
     /** Results of the held applications that finished after their release. */
     public getHeldSpectateSyncApplicationResults(): boolean[] {
         return this.service.spectateSyncApplicationResults;
+    }
+
+    /**
+     * Releases the held applications and keeps the hold's mode: with
+     * `fail`, every later application fails too. False without a hold.
+     */
+    public releaseHeldSpectateSyncApplication(): boolean {
+        const gate = this.service.spectateSyncApplicationGate;
+        gate?.release();
+        return !!gate;
     }
 
     public restoreHoldSpectateSyncApplication(): boolean {
@@ -2305,6 +2316,25 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return true;
     }
 
+    /** Park the stored-proof write queue until `releaseStoredProofWrites`. */
+    public holdStoredProofWrites(): boolean {
+        this.service.holdStoredProofWrites();
+        return true;
+    }
+
+    public releaseStoredProofWrites(): boolean {
+        return this.service.releaseStoredProofWrites();
+    }
+
+    public stubReRootVerdict(verdict: ReRootVerdict): boolean {
+        this.service.stubReRootVerdict(verdict);
+        return true;
+    }
+
+    public restoreReRootVerdict(): boolean {
+        return this.service.restoreReRootVerdict();
+    }
+
     public getStoredProofWalkHoldEntered(): number {
         return this.service.getStoredProofWalkHoldEntered();
     }
@@ -2536,10 +2566,9 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return true;
     }
 
-    /** Re-root this peer's stored proof at a snapshot it had at its head. */
-    public async reRootStoredProof(snapshotHash: Hash): Promise<boolean> {
-        await this.service.reRootStoredProof(snapshotHash);
-        return true;
+    /** Re-root this peer's stored proof at a snapshot it had at its head; the re-root's verdict. */
+    public async reRootStoredProof(snapshotHash: Hash): Promise<ReRootVerdict> {
+        return await this.service.reRootStoredProof(snapshotHash);
     }
 
     /** The same, detached: it waits at a held walk. */

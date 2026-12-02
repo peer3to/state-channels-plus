@@ -29,6 +29,7 @@ import type MembershipService from "@/stateManager/membership/MembershipService"
 import type StateManager from "@/stateManager/StateManager";
 import type AValidationStrategy from "@/stateManager/validationStrategy/AValidationStrategy";
 import { toProvenHistory, toStoredProof } from "@/stateProof/storedTail";
+import { ReRootVerdict } from "@/stateProof/types";
 import type { JoinRecord } from "@/storage/ForceJoinStorage";
 import { BlockOrigin, type QueuedBlockEntry } from "@/storage/QueueStorage";
 import type NetworkTransport from "@/transport/NetworkTransport";
@@ -123,6 +124,7 @@ export type StubKey =
     | "chainViewStream"
     | "chainViewWait"
     | "proofWalkHold"
+    | "reRootVerdict"
     | "auditingDataBuild"
     | "disputeKillMulticall"
     | "stateProofBuilds"
@@ -642,6 +644,9 @@ export class StubService extends ANetworkRpcService<
         release: () => void;
         restore: () => void;
     };
+    // the release of the write parked at the front of the stored-proof
+    // write queue (`holdStoredProofWrites`)
+    private storedProofWritesRelease?: () => void;
     // accepted discovery sockets this realm's listeners stopped reading
     private heldAcceptedSockets: WebSocket[] = [];
     // listener port -> the listener read at that port; a closed listener
@@ -4515,9 +4520,10 @@ export class StubService extends ANetworkRpcService<
 
     /**
      * Re-root this peer's stored proof at the snapshot with `snapshotHash`,
-     * one it had at its head (the node itself may have pruned it).
+     * one it had at its head (the node itself may have pruned it), with
+     * the re-root's verdict.
      */
-    public reRootStoredProof(snapshotHash: Hash): Promise<void> {
+    public reRootStoredProof(snapshotHash: Hash): Promise<ReRootVerdict> {
         const point = this.executedHistory.getPoint(snapshotHash);
         if (!point)
             throw new Error(`reRootStoredProof: unknown ${snapshotHash}`);
@@ -5242,6 +5248,55 @@ export class StubService extends ANetworkRpcService<
                 start
             );
         };
+    }
+
+    /**
+     * Park the stored-proof write queue: every write queued from now on, an
+     * advance a block or signature queues too, waits until
+     * `releaseStoredProofWrites`.
+     */
+    public holdStoredProofWrites(): void {
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        this.storedProofWritesRelease = release;
+        void this.sm.stateProofModule["enqueueStoredProofWrite"](() => gate);
+    }
+
+    /** Release the parked stored-proof write queue. */
+    public releaseStoredProofWrites(): boolean {
+        const release = this.storedProofWritesRelease;
+        if (!release) return false;
+        this.storedProofWritesRelease = undefined;
+        release();
+        return true;
+    }
+
+    /**
+     * Test-harness override of the verdict every later re-root to a new
+     * on-chain anchor reports (`reRootStoredProof`): the re-root still runs,
+     * its caller then acts on `verdict`.
+     */
+    public stubReRootVerdict(verdict: ReRootVerdict): void {
+        const module = this.sm.stateProofModule;
+        if (!this.stubOriginals.has("reRootVerdict"))
+            this.stubOriginals.set("reRootVerdict", module.reRootStoredProof);
+        const original = this.stubOriginals.get(
+            "reRootVerdict"
+        ) as typeof module.reRootStoredProof;
+        module.reRootStoredProof = async (anchor) => {
+            await original.call(module, anchor);
+            return verdict;
+        };
+    }
+
+    /** Restore the real re-root verdict. */
+    public restoreReRootVerdict(): boolean {
+        const original = this.stubOriginals.get("reRootVerdict");
+        if (original === undefined) return false;
+        const module = this.sm.stateProofModule;
+        module.reRootStoredProof = original as typeof module.reRootStoredProof;
+        this.stubOriginals.delete("reRootVerdict");
+        return true;
     }
 
     /** How many walks entered the `holdStoredProofWalkFrom` hold (0 or 1). */

@@ -25,6 +25,7 @@ import {
     postAnchor
 } from "@test/fixtures/ProofOwnerStaging";
 import { runtimeIsClosed } from "@test/fixtures/RuntimeRootObservation";
+import { storedProofView } from "@test/fixtures/StoredProofStaging";
 import { leaveUnposted } from "@test/fixtures/UnpostedExitStaging";
 import type { MirrorUpdateHold } from "@test/harness/actions/MirrorActions";
 import { waitFor } from "@test/utils/waitFor";
@@ -1093,6 +1094,54 @@ export async function stageOwnFinalPointBehindMissedTopUp(
         restoreGossip: async () =>
             void (await stub.restoreDropNetworkConfirmations().request())
     };
+}
+
+/**
+ * Peer 0 posts a chain anchor above `requester`'s own final point while
+ * `requester`'s local diamond walks and sync rejections are recorded. The
+ * re-root of its stored proof finds the anchor above its head, so it syncs
+ * by itself. Returns once its stored proof is rooted at the anchor and its
+ * head reached it (a record with no hop above its anchor names no own
+ * final point): the walk answers, its head and peer 0's, its sync rejections and whether it
+ * blacklisted peer 0.
+ */
+export async function syncOnAnchorAboveOwnFinalPoint(
+    h: MathPeerTestHarness,
+    requester: Peer,
+    forkId: string
+) {
+    const control = h.control(requester);
+    await control.stub.recordSyncRejections().request();
+    const walks = await h.mirror.observe(requester.index, "verifyMilestones");
+    try {
+        const anchor = await postAnchor(h);
+        await waitFor(
+            async () =>
+                (await storedProofView(h, requester.index, forkId))?.anchor
+                    .hash === anchor.hash &&
+                ((await control.query.getLatestBlockHeight(forkId).request()) ??
+                    -1) >= anchor.height,
+            h.event.protocolEventTimeoutMs()
+        );
+        return {
+            anchorHeight: anchor.height,
+            walkAnswers: (await walks.observation()).local.answers,
+            head: await control.query.getLatestBlockHeight(forkId).request(),
+            responderHead: await h
+                .control(h.getPeer(0))
+                .query.getLatestBlockHeight(forkId)
+                .request(),
+            rejections: await control.stub
+                .restoreRecordedSyncRejections()
+                .request(),
+            blacklisted: await control.query
+                .isBlacklisted(h.getPeer(0).address)
+                .request()
+        };
+    } finally {
+        await walks.restore();
+        await control.stub.restoreRecordedSyncRejections().request();
+    }
 }
 
 /**

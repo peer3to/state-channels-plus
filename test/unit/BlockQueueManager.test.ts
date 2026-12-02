@@ -10,6 +10,7 @@ import {
     stagePrunedObserver,
     withQueuedBlockMadePast
 } from "@test/fixtures/PastBlockStaging";
+import { localFinalizedView } from "@test/fixtures/ProofOwnerStaging";
 import { assertDeployedMaximum } from "@test/fixtures/QueueDeploymentFixture";
 import {
     assertStoredTipCopyDrainsNextBlock,
@@ -24,6 +25,7 @@ import {
     assertSyncingAbsentSenderTakesOneStrike,
     stageAbsentGossipAcrossUnreducedWindow
 } from "@test/fixtures/QueueNetworkRetentionFixture";
+import { storedFinalBlock } from "@test/fixtures/StoredProofStaging";
 import { MathTestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -571,13 +573,17 @@ describe("Unit: BlockQueueManager", () => {
                     })
                     .request()
             ).to.equal(true);
+            // the merged signatures make the head final. Its stored copy is
+            // read: the query keeps showing a block this test stripped as
+            // stripped once it leaves the tail
             await waitFor(
                 async () =>
-                    (await signers()).length ===
-                    head.confirmationSignerAddresses.length,
+                    (await localFinalizedView(h, observer.index))?.height === 2,
                 h.event.protocolEventTimeoutMs()
             );
-            expect(await signers()).to.have.members(
+            const final = (await storedFinalBlock(h, observer.index, forkId))!;
+            expect(final.hash).to.equal(head.hash);
+            expect(final.signers).to.have.members(
                 head.confirmationSignerAddresses
             );
             expect(

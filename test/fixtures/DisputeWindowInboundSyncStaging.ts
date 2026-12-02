@@ -122,7 +122,6 @@ function redirectDisputesAndFabricateReducedFork(
     window.reducedForkId = fabricatedForkId;
     payload.milestoneSnapshots = [];
     payload.stateProof.milestones = [];
-    payload.latestFinalizedEncodedState = payload.latestForkGenesisEncodedState;
     payload.outboundMessageBlocksOfTheLatestFork = [];
 }
 

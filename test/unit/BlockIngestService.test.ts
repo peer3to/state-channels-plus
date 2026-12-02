@@ -22,7 +22,6 @@ import {
 import {
     holdUnobservedInboundTopUp,
     stageDepartureHopNotFinal,
-    stageSpectatorWithoutGenesisRun,
     stageUnobservedInboundTopUp
 } from "@test/fixtures/SignerAdmissionStaging";
 import { queueHeldReRoot } from "@test/fixtures/StoredProofStaging";
@@ -681,57 +680,6 @@ describe("Unit: BlockIngestService", function () {
             } finally {
                 await reRoot.release();
             }
-        });
-
-        it("a never-member key signs a fresh block at a spectator that holds no inbound run below its synced point and cannot fetch one → stripped without penalty on the first judgement: the block is stored without it and the sender is not cut", async function () {
-            const h = TestSession.getHarness();
-            const { spectator, topUpHash } =
-                await stageSpectatorWithoutGenesisRun(h);
-            const { leader, observer, authored, startHeight, forkId } =
-                await h.transition.authorNextBlockOffWireWait({
-                    observerIndex: spectator.index
-                });
-            const confirmation = decodeConfirmation(
-                authored.encodedBlockConfirmation
-            );
-            const straySignature = signEncodedBlock(
-                factory.randomWallet(),
-                confirmation.signedBlock.encodedBlock as Bytes
-            );
-
-            await h.transition.ingestBlockConfirmationWait({
-                peerIndex: observer.index,
-                blockConfirmation: {
-                    signedBlock: confirmation.signedBlock,
-                    signatures: [
-                        ...confirmation.signatures,
-                        straySignature as Bytes
-                    ]
-                },
-                ingestOptions: {
-                    origin: BlockOrigin.NETWORK,
-                    senderAddress: leader.address
-                },
-                keepConnection: true,
-                processedKeepConnection: true
-            });
-
-            const query = h.control(observer).query;
-            const stored = await query
-                .getBlockByHeight(forkId, startHeight)
-                .request();
-            expect(stored, "stored on its first judgement").to.not.equal(null);
-            expect(stored!.hash).to.equal(authored.hash);
-            expect(stored!.confirmationSignatures).to.not.include(
-                straySignature
-            );
-            expect(
-                await query.isBlacklisted(leader.address).request()
-            ).to.equal(false);
-            // judged without the run: it is still not stored
-            expect(
-                await query.getInboundMessageBlock(topUpHash).request()
-            ).to.equal(null);
         });
     });
 

@@ -350,7 +350,7 @@ describe("E2E: history pruning", function () {
         await h.assert.sync.peersInSyncWait();
     });
 
-    it("the signature missing on a participant's final block reaches it late → the stored proof does not take it and the sender stays connected", async function () {
+    it("the signature missing on a participant's final block reaches it late → the stored proof takes it: its last hop's run ends at the final block, and the sender stays connected", async function () {
         const h = TestSession.getHarness();
         const { forkId, writer, finalHeight } =
             await stagePrunedFinalPointMissingSignature(h);
@@ -358,6 +358,10 @@ describe("E2E: history pruning", function () {
         expect(before.finalized.height, "premise: its final point").to.equal(
             finalHeight
         );
+        expect(
+            before.hopHeights.at(-1),
+            "premise: the last hop's run reaches the block above the final block"
+        ).to.deep.equal([finalHeight, finalHeight + 1]);
         const held = Block.fromBlockConfirmation(
             await blockConfirmationAt(h, writer.index, finalHeight)
         );
@@ -377,12 +381,31 @@ describe("E2E: history pruning", function () {
                 origin: BlockOrigin.NETWORK,
                 senderAddress: late.address
             },
-            keepConnection: true
+            keepConnection: true,
+            // its processed event fired when the block was first stored
+            waitForProcessed: false
         });
-
-        expect(await storedProofView(h, writer.index, forkId)).to.deep.equal(
-            before
+        // the merge stores the late signature and queues the compaction
+        await waitFor(
+            async () =>
+                Block.fromBlockConfirmation(
+                    await blockConfirmationAt(h, writer.index, finalHeight)
+                ).allSignerAddresses.has(late.address),
+            h.event.protocolEventTimeoutMs()
         );
+
+        const after = (await storedProofView(h, writer.index, forkId))!;
+        expect({
+            anchor: after.anchor,
+            finalized: after.finalized,
+            isStateHeld: after.isStateHeld,
+            hopHeights: after.hopHeights
+        }).to.deep.equal({
+            anchor: before.anchor,
+            finalized: before.finalized,
+            isStateHeld: before.isStateHeld,
+            hopHeights: [...before.hopHeights.slice(0, -1), [finalHeight]]
+        });
         const { query } = h.control(h.getPeer(writer.index));
         expect(await query.isBlacklisted(late.address).request()).to.equal(
             false

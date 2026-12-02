@@ -977,9 +977,10 @@ async function stageLateSignerAbove(
 }
 
 /**
- * Two peers; a spectator syncs and joins (peer 2) and the join block is
- * fully signed. Then the participant whose turn is third after the join
- * goes offline and the two others author two blocks without its signature.
+ * Two peers (or `participantCount`); a spectator syncs and joins and the
+ * join block is fully signed. Then every participant whose turn is neither
+ * of the next two after the join goes offline, and the two others author
+ * two blocks without their signatures.
  */
 export async function stageFinalJoinThenUnfinalizedTail(
     h: MathPeerTestHarness,
@@ -991,24 +992,33 @@ export async function stageFinalJoinThenUnfinalizedTail(
          * it is a confirmation that a test can strip
          */
         offlineConfirmsJoin?: boolean;
+        /** the participants before the join: 2 (default) or 3 */
+        participantCount?: 2 | 3;
     } = {}
 ): Promise<{
     forkId: ForkId;
     anchor: { hash: string; height: number } | null;
     joinHeight: number;
     observerIndex: number;
+    /** an offline peer; with `offlineConfirmsJoin`, one that did not author the join block */
     offlineIndex: number;
+    /** every offline peer */
+    offlineIndices: number[];
     latestHeight: number;
 }> {
-    await h.lifecycle.start(2, 0);
-    await suppressTimeoutChecks(h, [0, 1]);
+    const participantCount = options.participantCount ?? 2;
+    const participants = [...Array(participantCount).keys()];
+    await h.lifecycle.start(participantCount, 0);
+    await suppressTimeoutChecks(h, participants);
     const { peer: spectator } = await h.join.addSpectatorAuthoring({
-        authoringPeerIndices: [0, 1],
+        authoringPeerIndices: participants,
         minimumBlocks: 2,
         maximumBlocks: 20
     });
     await suppressTimeoutChecks(h, [spectator.index]);
-    await h.assert.sync.peersInSyncWait({ peerIndices: [0, 1, 2] });
+    // after the join the writers cycle this roster from the next writer
+    const roster = [...participants, spectator.index];
+    await h.assert.sync.peersInSyncWait({ peerIndices: roster });
     const forkId = h.activeForkId!;
     const query = h.control(h.getPeer(0)).query;
     const anchor = options.postAnchor ? await postAnchor(h) : null;
@@ -1017,7 +1027,9 @@ export async function stageFinalJoinThenUnfinalizedTail(
     // roster[j % 3] (the writer index is the block height); they differ
     // unless j % 6 is 0 or 1.
     let refresh = options.postAnchor ? 1 : 0;
-    if (options.offlineConfirmsJoin)
+    // with three participants two peers go offline, and at most one of them
+    // authors the join block
+    if (options.offlineConfirmsJoin && participantCount === 2)
         while (
             [0, 1].includes(
                 (Number(await query.getNextBlockHeight(forkId).request()) +
@@ -1029,7 +1041,7 @@ export async function stageFinalJoinThenUnfinalizedTail(
     if (refresh > 0)
         await h.transition.advanceState({
             count: refresh,
-            waitForPeers: [0, 1, 2],
+            waitForPeers: roster,
             waitForFinalization: true
         });
     await h.join.joinChannelWait({ joiner: spectator });
@@ -1037,7 +1049,7 @@ export async function stageFinalJoinThenUnfinalizedTail(
     const joinHeight = Number(await query.getNextBlockHeight(forkId).request());
     await h.transition.advanceState({
         count: 1,
-        waitForPeers: [0, 1, 2],
+        waitForPeers: roster,
         waitForFinalization: false
     });
     expect(
@@ -1046,7 +1058,7 @@ export async function stageFinalJoinThenUnfinalizedTail(
     ).to.include(joinHeight);
     // every peer holds the join block with every signature
     await waitFor(async () => {
-        for (const index of [0, 1, 2])
+        for (const index of roster)
             if (
                 (await h
                     .control(h.getPeer(index))
@@ -1056,19 +1068,27 @@ export async function stageFinalJoinThenUnfinalizedTail(
                 return false;
         return true;
     }, h.event.protocolEventTimeoutMs());
-    // after the join the writers cycle the roster [peer 0, peer 1, joiner]
-    // from the next writer: the third in the cycle authors neither j + 1 nor
-    // j + 2 and goes offline
-    const roster = [0, 1, spectator.index];
+    // from the next writer, every peer after the second in the cycle
+    // authors neither j + 1 nor j + 2 and goes offline
     const nextWriter = peerIndexOf(h, await query.getNextToWrite().request());
-    const offlineIndex = roster[(roster.indexOf(nextWriter) + 2) % 3];
+    const offlineIndices = roster
+        .slice(2)
+        .map(
+            (_, i) =>
+                roster[(roster.indexOf(nextWriter) + 2 + i) % roster.length]
+        );
+    const joinAuthor = await authorIndexAt(h, 0, joinHeight);
+    const offlineIndex = options.offlineConfirmsJoin
+        ? offlineIndices.find((index) => index !== joinAuthor)!
+        : offlineIndices[0];
     if (options.offlineConfirmsJoin)
         expect(
-            await authorIndexAt(h, 0, joinHeight),
+            offlineIndex,
             "the offline peer did not author the join block"
-        ).to.not.equal(offlineIndex);
-    const online = [0, 1, 2].filter((index) => index !== offlineIndex);
-    await h.network.blacklistAndDisconnectPeer(offlineIndex);
+        ).to.not.equal(joinAuthor);
+    const online = roster.filter((index) => !offlineIndices.includes(index));
+    for (const index of offlineIndices)
+        await h.network.blacklistAndDisconnectPeer(index);
     await h.transition.advanceState({
         count: 2,
         waitForPeers: online,
@@ -1076,15 +1096,16 @@ export async function stageFinalJoinThenUnfinalizedTail(
     });
     for (const height of [joinHeight + 1, joinHeight + 2])
         expect(
-            await authorIndexAt(h, online[0], height),
-            `block ${height} is not the offline peer's`
-        ).to.not.equal(offlineIndex);
+            offlineIndices,
+            `block ${height} is not an offline peer's`
+        ).to.not.include(await authorIndexAt(h, online[0], height));
     return {
         forkId,
         anchor,
         joinHeight,
         observerIndex: online[0],
         offlineIndex,
+        offlineIndices,
         latestHeight: joinHeight + 2
     };
 }
@@ -1818,10 +1839,17 @@ export async function exactFinalProofView(
     );
 }
 
-/** A join needs the offline member's sole confirmation on a later real block. */
+/**
+ * Three participants and a joiner; two members stay offline after the join.
+ * One of them, which did not author the join block, has its confirmation of
+ * the join block moved to the latest block: its sole vote is a later one.
+ * The other offline member signs nothing after the join block, so that
+ * later vote completes no run and the stored final point stays the join.
+ */
 export async function stageExactJoinWithLaterVote(h: MathPeerTestHarness) {
     const staged = await stageFinalJoinThenUnfinalizedTail(h, {
-        offlineConfirmsJoin: true
+        offlineConfirmsJoin: true,
+        participantCount: 3
     });
     const { observerIndex, offlineIndex, forkId, joinHeight, latestHeight } =
         staged;

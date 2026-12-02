@@ -179,7 +179,7 @@ describe("E2E: Malicious updateSnapshot", function () {
         expect(args.outboundMessageBlockCount).to.equal(1n);
     });
 
-    it("colluded inflated stateMachineState balance → updateStateSnapshotSameFork succeeds, spectator aborts on balance invariant", async function () {
+    it("colluded inflated stateMachineState balance → updateStateSnapshotSameFork succeeds, every colluder aborts on its own re-root conflict, and a spectator aborts without installing a state", async function () {
         const h = TestSession.getHarness();
 
         await h.lifecycle.start(3, 1, {
@@ -254,25 +254,10 @@ describe("E2E: Malicious updateSnapshot", function () {
             "on-chain snapshot must commit to the inflated stateMachineStateHash"
         );
 
-        // The spectator fetches stateMachine bytes via p2p, keyed by on-chain
-        // hash; every peer must serve the inflated bytes for the spectator to
-        // reach the balance-invariant check.
-        // Every peer must serve the inflated bytes for the spectator to reach
-        // the balance-invariant check — store them host-side on each peer.
-        await Promise.all(
-            h.peers.map((p) =>
-                h.execOnHost(
-                    p,
-                    (sm, args) => {
-                        sm.storage.stateMachineStates.storeStateMachineState(
-                            args.encoded,
-                            { hash: args.hash }
-                        );
-                    },
-                    { encoded: inflatedEncodedState, hash: inflatedHash }
-                )
-            )
-        );
+        // the colluders' own records do not hold the inflated snapshot: the
+        // re-root to it is a conflict, and a participant aborts on it
+        const colluders = h.peers.map((peer) => peer.index);
+        await h.event.waitForPeers("onAbort", colluders, 1);
 
         // Spawn-only, classified: the participants no longer agree with the
         // chain after the colluded snapshot, so no block may be authored
@@ -286,12 +271,9 @@ describe("E2E: Malicious updateSnapshot", function () {
         await h.event.waitForPeers("onAbort", [spectator.index], 1);
         await waitFor(() => host.isClosed, h.event.protocolEventTimeoutMs());
         expect(
-            h.event.getEventCallCount(spectator.index, "onSetState")
+            h.event.getEventCallCount(spectator.index, "onSetState"),
+            "the spectator never installs a state"
         ).to.equal(0);
-        await h.assert.sync.spectatorNoTransportToPeersWait({
-            spectatorPeerIndex: spectator.index,
-            peerIndices: [0, 1]
-        });
         await TestSession.settleDetached({
             expectedErrorIncludes: "connectToChannel failed"
         });

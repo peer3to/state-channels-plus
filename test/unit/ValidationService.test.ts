@@ -243,8 +243,8 @@ describe("Unit: ValidationService", function () {
         await assertObserverHook("blockForkIsDisputed");
     });
     describe("detectForgedInboundMessageBlock", function () {
-        // the spectator synced after the prune -> it never stored the top-up, so only the chain answers
-        it("genuine inbound consumed as the snapshot's inbound head, absent locally -> not flagged", async function () {
+        // the spectator synced after the prune -> the sync served the fork's inbound run, so it holds the top-up
+        it("genuine inbound consumed as the snapshot's inbound head, held from the sync -> not flagged", async function () {
             const h = TestSession.getHarness();
             const { prunedInbound, forkId } = await stagePrunedGenuineInbound();
             const spectator = await h.join.addSpectatorDetached();
@@ -256,8 +256,9 @@ describe("Unit: ValidationService", function () {
                 await h
                     .control(spectator)
                     .query.getInboundMessageBlock(prunedHash)
-                    .request()
-            ).to.equal(null);
+                    .request(),
+                "the sync served the fork's inbound run"
+            ).to.not.equal(null);
             const encoded = await factory.buildAndEncodeBlock(
                 h.getPeer(0).signer,
                 {

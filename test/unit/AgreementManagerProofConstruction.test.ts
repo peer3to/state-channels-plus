@@ -88,22 +88,21 @@ describe("Unit: AgreementManager proof construction", function () {
         });
     });
 
-    it("TO1: the exact final proof at a join height is the stored proof's prefix to its join hop: it verifies on chain at exactly that height without moving the view, and removing a stored block's sole later vote leaves it unchanged", async function () {
+    it("TO1: the exact final proof at a join height is the stored proof's prefix to its join hop: it verifies on chain at exactly that height without moving the view", async function () {
         const h = TestSession.getHarness();
-        const {
-            observerIndex,
-            offlineIndex,
-            forkId,
-            joinHeight,
-            latestHeight
-        } = await stageExactJoinWithLaterVote(h);
+        const { observerIndex, forkId, joinHeight } =
+            await stageFinalJoinThenUnfinalizedTail(h, {
+                offlineConfirmsJoin: true
+            });
         const points = await storedFinalPointHeights(h, observerIndex, forkId);
         expect(
             points,
             "the join is a final point of the stored proof"
         ).to.include(joinHeight);
         const stored = await storedProofView(h, observerIndex, forkId);
+
         const result = await exactFinalProofView(h, observerIndex, joinHeight);
+
         expect(result.after).to.equal(result.before);
         expect(result.proof?.valid).to.equal(true);
         expect(result.proof?.usedNonGenesisStart).to.equal(false);
@@ -115,6 +114,33 @@ describe("Unit: AgreementManager proof construction", function () {
         ).to.deep.equal(
             stored!.hopHeights.slice(0, points.indexOf(joinHeight) + 1)
         );
+    });
+
+    it("TO1: a member's sole vote on the join block is a later one that completes no run → the exact final proof at the join height stays the stored proof's prefix, and removing that later vote leaves it unchanged", async function () {
+        const h = TestSession.getHarness();
+        const {
+            observerIndex,
+            offlineIndex,
+            forkId,
+            joinHeight,
+            latestHeight
+        } = await stageExactJoinWithLaterVote(h);
+        const points = await storedFinalPointHeights(h, observerIndex, forkId);
+        expect(
+            points.at(-1),
+            "premise: the later vote completes no run, the join stays the final point"
+        ).to.equal(joinHeight);
+        const stored = await storedProofView(h, observerIndex, forkId);
+        const result = await exactFinalProofView(h, observerIndex, joinHeight);
+        expect(result.proof?.valid).to.equal(true);
+        expect(
+            result.proof?.milestones.map((run) =>
+                run.map((block) => block.height)
+            )
+        ).to.deep.equal(
+            stored!.hopHeights.slice(0, points.indexOf(joinHeight) + 1)
+        );
+
         await h
             .control(h.getPeer(observerIndex))
             .stub.stripStoredBlockSignature(

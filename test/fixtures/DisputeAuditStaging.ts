@@ -2657,7 +2657,8 @@ export async function stageLaggingAuditorBelowAnchor(h: MathPeerTestHarness) {
 
 /**
  * Three participants. A spectator (Charlie) syncs and stops receiving block
- * gossip. The participants then finalize two blocks, post the chain anchor A
+ * gossip; every later sync of his fails, so the anchor post does not bring
+ * him to it. The participants then finalize two blocks, post the chain anchor A
  * at the latest and author block A + 1, none of which Charlie holds; Charlie
  * then joins (PENDING_PARTICIPANT). The join comes after the anchor post: an
  * unconsumed JOIN on chain blocks a snapshot update. Peer 0's
@@ -2678,6 +2679,10 @@ export async function stageBlindPendingBelowRealAnchor(h: MathPeerTestHarness) {
     });
     await h.rpcStub.suppressTimeoutCheck(charlie.index);
     await h.rpcStub.dropNetworkConfirmations(charlie.index);
+    // a spectator behind the posted anchor syncs to it: Charlie's syncs fail
+    const { stub } = h.control(charlie);
+    await stub.stubHoldSpectateSyncApplication(undefined, true).request();
+    await stub.releaseHeldSpectateSyncApplication().request();
     await h.transition.advanceState({
         count: 2,
         waitForPeers: [0, 1, 2],

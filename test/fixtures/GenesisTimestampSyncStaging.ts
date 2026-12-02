@@ -175,8 +175,10 @@ export async function syncForgedSuccessorGenesisBeforeFirstBlock(
     const successorGenesisHash = StateSnapshot.from(
         served.latestForkGenesisSnapshot
     ).hash;
+    // premise - no block on the successor: its final point is its genesis
+    expect(served.stateProof.milestones).to.deep.equal([]);
     const successorState = decodeMathState(
-        String(served.latestForkGenesisEncodedState)
+        String(served.latestFinalizedEncodedState)
     );
     const writer =
         successorState.participants[

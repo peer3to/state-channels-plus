@@ -44,7 +44,7 @@ type TwoFinalPoints = {
  * `pendingJoiner`, the observer then joins: a pending participant whose
  * join no block consumes yet.
  */
-async function stageSourcesAtTwoFinalPoints(
+export async function stageSourcesAtTwoFinalPoints(
     h: MathPeerTestHarness,
     pendingJoiner: boolean
 ): Promise<TwoFinalPoints> {

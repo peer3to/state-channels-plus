@@ -11,6 +11,7 @@ import { suppressTimeoutChecks } from "@test/fixtures/OlderDisputeStaging";
 import type { TestPeer } from "@test/harness/core/types";
 import { waitFor } from "@test/utils/waitFor";
 import type { MathStateMachine } from "@typechain-types";
+import type { MessageBlockStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 import { expect } from "chai";
 import { id } from "ethers";
 
@@ -101,6 +102,51 @@ export async function applyAnchoredSyncPayload(
         latestHeight,
         payload
     );
+}
+
+/**
+ * {@link applyAnchoredSyncPayload} on a fork whose final points consumed a
+ * top-up of peer 0: the served inbound run of the fork is not empty.
+ * `mutate` alters the served run; returns also the run's length as served.
+ */
+export async function applyAnchoredSyncPayloadOverTopUp(
+    h: MathPeerTestHarness,
+    mutate: (run: MessageBlockStruct[]) => MessageBlockStruct[]
+): Promise<{
+    accepted: boolean;
+    rejections: string[];
+    servedRunLength: number;
+}> {
+    await h.lifecycle.start(3, 3);
+    await h.join.forceInboundJoinWait({
+        participant: h.getPeer(0).address,
+        observePeerIndices: [0, 1, 2]
+    });
+    // final points that consume the top-up
+    await h.transition.advanceState({
+        count: 2,
+        waitForPeers: [0, 1, 2],
+        waitForFinalization: true
+    });
+    const { forkId, latestHeight, payload } = await postAnchorAndServePayload(
+        h,
+        h.getPeer(0)
+    );
+    const servedRunLength = payload.inboundMessageBlocksOfTheLatestFork.length;
+    payload.inboundMessageBlocksOfTheLatestFork = mutate(
+        payload.inboundMessageBlocksOfTheLatestFork
+    );
+    return {
+        ...(await applyPinnedSyncPayload(
+            h,
+            h.getPeer(2),
+            h.getPeer(0),
+            forkId,
+            latestHeight,
+            payload
+        )),
+        servedRunLength
+    };
 }
 
 /** `requester` applies `payload` as `responder`'s answer to a pinned request; returns the verdict and recorded rejection reasons. */
