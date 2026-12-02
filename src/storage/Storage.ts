@@ -8,7 +8,6 @@ import { ForceExitStorage } from "./ForceExitStorage";
 import { ForceJoinStorage } from "./ForceJoinStorage";
 import { FraudProofStorage } from "./FraudProofStorage";
 import { MessageBlockStorage } from "./MessageBlockStorage";
-import { ProofEvidenceStorage } from "./ProofEvidenceStorage";
 import { QueueStorage } from "./QueueStorage";
 import { StateMachineStateStorage } from "./StateMachineStateStorage";
 import {
@@ -22,7 +21,6 @@ import { StateSnapshot } from "@/models";
 import { ForkId, Bytes, Hash } from "@/types/types";
 import { Address } from "@/types/types";
 import { deepCopyProxy, getChecksumAddress } from "@/utils";
-import type { Logger } from "@/utils/logging/Logger";
 
 /** What one prune deleted, per store. */
 export type PrunedPoints = {
@@ -48,12 +46,10 @@ export class Storage {
     public readonly eventSync: EventSyncStorage;
     public readonly blacklist: BlacklistStorage;
     public readonly storedProofs: StoredProofStorage;
-    public readonly proofEvidence: ProofEvidenceStorage;
 
     // `maxChannelParticipants` comes from the deployed contract, so the queue's
-    // and the sync evidence's retention bounds follow the chain instead of
-    // restating it.
-    constructor(maxChannelParticipants?: number, logger?: Logger) {
+    // retention bound follows the chain instead of restating it.
+    constructor(maxChannelParticipants?: number) {
         this.blocks = deepCopyProxy(new BlockStorage());
         this.inboundMessages = deepCopyProxy(new MessageBlockStorage());
         this.outboundMessages = deepCopyProxy(new MessageBlockStorage());
@@ -72,10 +68,6 @@ export class Storage {
         this.blacklist = deepCopyProxy(new BlacklistStorage());
         // immutable: its readers are on hot paths and take no copy
         this.storedProofs = new StoredProofStorage();
-        // the queue owns the validated bound and its default
-        this.proofEvidence = deepCopyProxy(
-            new ProofEvidenceStorage(this.queues.maxChannelParticipants, logger)
-        );
         return deepCopyProxy(this);
     }
 
@@ -133,40 +125,19 @@ export class Storage {
         };
     }
 
-    /** The snapshot of `snapshotHash`: a held one, else one kept as proof evidence. */
-    getSnapshotIncludingEvidence(
-        snapshotHash: Hash
-    ): StateSnapshot | undefined {
+    /** The snapshot of `snapshotHash`: a held one, else a dispute audit result's. */
+    getSnapshotIncludingAudited(snapshotHash: Hash): StateSnapshot | undefined {
         return (
             this.stateSnapshots.getStateSnapshotByHash(snapshotHash) ??
-            this.proofEvidence.getSnapshot(snapshotHash)
+            this.disputes.getAuditedSnapshot(snapshotHash)
         );
     }
 
-    /**
-     * This peer authors and signs nothing on `forkId`: it disputes the fork,
-     * or a synced proof showed its own history there to be the side chain.
-     */
-    isSigningStopped(forkId: ForkId): boolean {
-        return (
-            this.disputes.didIDispute(forkId) ||
-            this.proofEvidence.hasStoppedSigning(forkId)
-        );
-    }
-
-    /**
-     * Stops this peer's signing on `forkId` for good: a synced proof showed
-     * its own history there to be the side chain (`isSigningStopped`).
-     */
-    stopSigning(forkId: ForkId): void {
-        this.proofEvidence.stopSigning(forkId);
-    }
-
-    /** The state of `stateHash`: a held one, else one kept as proof evidence. */
-    getStateIncludingEvidence(stateHash: Hash): Bytes | undefined {
+    /** The state of `stateHash`: a held one, else a dispute audit result's. */
+    getStateIncludingAudited(stateHash: Hash): Bytes | undefined {
         return (
             this.stateMachineStates.getStateMachineState(stateHash) ??
-            this.proofEvidence.getStateMachineState(stateHash)
+            this.disputes.getAuditedState(stateHash)
         );
     }
 

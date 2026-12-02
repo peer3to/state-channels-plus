@@ -1,5 +1,6 @@
 import AValidationStrategy, {
-    ParticipantSnapshots
+    ParticipantSnapshots,
+    type SyncedProofConflict
 } from "./AValidationStrategy";
 import type BlockValidationStrategy from "./BlockValidationStrategy";
 import type BlockQueueManager from "../ingest/BlockQueueManager";
@@ -170,6 +171,17 @@ export default class SpectatingValidationStrategy extends AValidationStrategy {
                 doubleSigners
             );
         // Provable fraud by a channel participant - stop following this channel.
+        this.abort();
+        return BlockValidationResult.DISPUTE;
+    }
+    public async syncedProofConflictDetected(
+        conflict: SyncedProofConflict
+    ): Promise<BlockValidationResult> {
+        if (isCommittedParticipantStatus(this.p2pManager.stateManager.status))
+            return this.blockValidationStrategy.syncedProofConflictDetected(
+                conflict
+            );
+        // Two signed histories of one fork - stop following this channel.
         this.abort();
         return BlockValidationResult.DISPUTE;
     }

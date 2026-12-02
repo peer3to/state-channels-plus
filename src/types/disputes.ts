@@ -30,13 +30,6 @@ export const StoredProofHopEthersType = `tuple(
     ${StateSnapshotEthersType} snapshot
 )`;
 
-export const ProvenHistoryEthersType = `tuple(
-    ${StateSnapshotEthersType} anchorSnapshot,
-    ${StoredProofHopEthersType}[] hops,
-    ${StateSnapshotEthersType} finalizedSnapshot,
-    bytes encodedFinalizedState
-)`;
-
 export const StoredProofEthersType = `tuple(
     ${StateSnapshotEthersType} anchorSnapshot,
     ${StoredProofHopEthersType}[] hops,
@@ -44,13 +37,6 @@ export const StoredProofEthersType = `tuple(
     bytes encodedFinalizedState,
     address[] lastRunSigners,
     ${BlockConfirmationEthersType}[] tail,
-    ${StateSnapshotEthersType} latestSnapshot,
-    bytes encodedLatestState
-)`;
-
-export const ProofEvidenceEthersType = `tuple(
-    bytes32 forkId,
-    ${ProvenHistoryEthersType} proof,
     ${StateSnapshotEthersType} latestSnapshot,
     bytes encodedLatestState
 )`;
@@ -216,18 +202,6 @@ export type StoredProof = ProvenHistory &
         /** the signers whose signatures the run of the last hop carries; a read cuts the run to them */
         lastRunSigners: Address[];
     };
-
-/**
- * A proof kept as evidence (audit or sync), outside the stored proof: the
- * proven run and the latest point seen on `forkId` with its state there.
- */
-export type ProofEvidence = {
-    forkId: ForkId;
-    proof: ProvenHistory;
-    latestSnapshot: StateSnapshotStruct;
-    /** the state machine state at `latestSnapshot`; `0x` when not held */
-    encodedLatestState: Bytes;
-};
 
 // DisputeFraudProofs etheres types
 

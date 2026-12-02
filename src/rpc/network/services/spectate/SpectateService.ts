@@ -8,7 +8,6 @@ import { HandshakeCompletedGuard } from "@/rpc/network/guards";
 import type { ReductionComputation } from "@/stateManager/reduction/ReductionComputationService";
 import { findDoubleSigners } from "@/stateManager/utils/findDoubleSigners";
 import {
-    type BlockPair,
     ConflictLoser,
     type InstallableVerdict,
     MergeResult,
@@ -18,7 +17,6 @@ import {
 } from "@/stateProof/types";
 import NetworkTransport from "@/transport/NetworkTransport";
 import { DisputeWindowVerification, SyncPayload } from "@/types";
-import { isCommittedParticipantStatus } from "@/types/flags";
 import type { ChecksumAddress } from "@/types/types";
 import { Address, Bytes, ChannelId, Hash, ForkId } from "@/types/types";
 import { Codec, getChecksumAddress, hash, Type } from "@/utils";
@@ -876,7 +874,7 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
             const verdict =
                 await stateManager.stateProofModule.classify(received);
             if (!("base" in verdict))
-                return await this.actOnVerdict(peerAddress, received, verdict);
+                return await this.actOnVerdict(peerAddress, verdict);
             const { walk, base, provenHeight } = verdict;
             if (verdict.kind === "lostOwnBlock")
                 this.logger.warn(
@@ -1428,36 +1426,25 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
     }
 
     /**
-     * The action on a verdict that installs nothing, until the immediate
-     * actions replace it. `invalid`: the responder is rejected. `known` below
-     * the final point stays a too-old proof. `undecided`: no verdict and no
-     * close, the next sync request asks again. A `conflict` found from the
-     * final point aborts the payload as before. Any other conflict first
-     * stores a double-sign proof against every signer of both blocks of a
-     * pair (`storeDoubleSignProofs`); a participant then disputes the fork
-     * at once, except when only this peer's own history loses. When no kill
-     * decides it, the proof is treated as `known` or `undecided`. When a kill
-     * holds, the proof is kept as sync evidence. The received proof loses:
-     * the responder is rejected only when a kill's slash set shows it signed
-     * both histories; a peer that only relayed it is not penalized. Only this
-     * peer's own history loses: it stops signing on the fork for good
-     * (`stopSigning`), and no dispute is opened and no responder penalized
-     * for it. Both lose: the proof is a side chain as above and this peer
-     * keeps signing.
+     * The action on a verdict that installs nothing. `invalid`: the
+     * responder is rejected. An old proof (`known` below the final point)
+     * and a proof with no verdict (`undecided`) cost the responder nothing;
+     * the next sync request asks again. A `conflict` is handed to the sync
+     * pipeline's strategy (`syncedProofConflictDetected`) with every pair's
+     * double signers (`findDoubleSigners`) and whether the served final
+     * history kills this peer's own proof (it loses alone or with the
+     * received one): a participant disputes at once on a proven double
+     * signer or a killed own history, a spectator aborts. Nothing of the
+     * proof is kept. The responder is rejected only when it signed both
+     * histories, as a double signer of a pair or in a kill's slash set; a
+     * peer that only relayed the proof is not penalized.
      */
     private async actOnVerdict(
         peerAddress: string,
-        received: ReceivedProof,
         verdict: Exclude<ProofVerdict, InstallableVerdict>
     ): Promise<SyncOutcome> {
         if (verdict.kind === "invalid")
             return this.rejectSync(peerAddress, verdict.reason);
-        const tooOld = () =>
-            this.rejectSync(
-                peerAddress,
-                "proof ends below the finalized state"
-            );
-        if (verdict.kind === "known") return tooOld();
         const walk = verdict.walk;
         const metadata = {
             peerAddress,
@@ -1467,93 +1454,61 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
                 ? LoggerUtils.getSnapshotMetadata(walk.localFinalized)
                 : undefined
         };
-        const noVerdict = () => {
+        if (verdict.kind === "known") {
+            this.logger.info(
+                "applySyncResponse - the proof ends below the local final point and shows no conflict: not installed, no penalty",
+                metadata
+            );
+            return { synced: false };
+        }
+        if (verdict.kind === "undecided") {
             this.logger.info(
                 "applySyncResponse - the proof does not verify from the local final point and shows no conflict: not installed, no verdict",
                 metadata
             );
             return { synced: false };
-        };
-        if (verdict.kind === "undecided") return noVerdict();
-        // verified history conflicting with what this peer executed: abort
-        if (verdict.isFromFinalPoint)
-            return this.rejectSync(peerAddress, "payload persistence aborted");
+        }
         const stateManager = this.p2pManager.stateManager;
-        const forkId = walk.finalizedSnapshot.forkID;
-        const blockDoubleSigners = this.storeDoubleSignProofs(
-            verdict.blockPairs
-        );
-        const disputeOnDoubleSign = () => {
-            if (
-                blockDoubleSigners.length > 0 &&
-                isCommittedParticipantStatus(stateManager.status)
+        const doubleSignedPairs = verdict.blockPairs.map((pair) => ({
+            ...pair,
+            doubleSigners: findDoubleSigners(
+                pair.held,
+                pair.received,
+                stateManager.checksumSignerAddress
             )
-                stateManager.disputeManager.requestDispute(forkId);
-        };
-        if (!verdict.loser) {
-            disputeOnDoubleSign();
-            return verdict.isBelowFinalPoint ? tooOld() : noVerdict();
-        }
-        const evidenceKey = stateManager.agreementManager.persistSyncEvidence(
-            forkId,
-            received.stateProof,
-            received.evidence,
-            walk,
-            received.encodedFinalizedState,
-            await stateManager.disputeManager.getMaxDisputeUploadBytes()
-        );
-        // only the served final history kills this peer's proof: its own
-        // history is the side chain; the fork choice decides once disputed
-        if (verdict.loser === ConflictLoser.Own) {
-            stateManager.storage.stopSigning(forkId);
-            this.logger.warn(
-                "applySyncResponse - the served final history kills the stored proof: signing stopped on the fork, kept as sync evidence",
-                { ...metadata, evidenceKey }
+        }));
+        const bothHistoriesSigners = new Set<Address>([
+            ...verdict.doubleSigners,
+            ...doubleSignedPairs.flatMap(({ doubleSigners }) => [
+                ...doubleSigners
+            ])
+        ]);
+        const result =
+            await stateManager.spectatingValidationStrategy.syncedProofConflictDetected(
+                {
+                    forkId: walk.finalizedSnapshot.forkID,
+                    doubleSignedPairs,
+                    isOwnHistoryKilled:
+                        verdict.loser === ConflictLoser.Own ||
+                        verdict.loser === ConflictLoser.Both
+                }
             );
-            return { synced: false };
-        }
-        disputeOnDoubleSign();
         this.logger.warn(
-            "applySyncResponse - side chain served: not installed, kept as sync evidence",
+            "applySyncResponse - the served proof conflicts with this peer's record: not installed, not kept",
             {
                 ...metadata,
-                evidenceKey,
-                ...LoggerUtils.getSlashSetMetadata(verdict.doubleSigners)
+                basis: verdict.basis,
+                loser: verdict.loser,
+                result,
+                ...LoggerUtils.getSlashSetMetadata([...bothHistoriesSigners])
             }
         );
-        if (verdict.doubleSigners.includes(getChecksumAddress(peerAddress)))
+        if (bothHistoriesSigners.has(getChecksumAddress(peerAddress)))
             return this.rejectSync(
                 peerAddress,
-                "side chain signed by the responder"
+                "both histories signed by the responder"
             );
         return { synced: false };
-    }
-
-    /**
-     * A double-sign proof against every signer, other than this peer, of
-     * both blocks of each pair (`findDoubleSigners`), stored in the fraud
-     * proofs. Returns those signers.
-     */
-    private storeDoubleSignProofs(blockPairs: BlockPair[]): Address[] {
-        const stateManager = this.p2pManager.stateManager;
-        const fraudProofService =
-            stateManager.blockValidationStrategy.fraudProofService;
-        const doubleSigners = new Set<Address>();
-        for (const { held, received } of blockPairs) {
-            const signers = findDoubleSigners(
-                held,
-                received,
-                stateManager.checksumSignerAddress
-            );
-            fraudProofService.createDoubleSignProofs(held, received, signers);
-            for (const signer of signers) doubleSigners.add(signer);
-        }
-        if (doubleSigners.size > 0)
-            this.logger.warn(
-                "applySyncResponse - the served proof and this peer's blocks are double signed: proofs stored",
-                LoggerUtils.getSlashSetMetadata([...doubleSigners])
-            );
-        return [...doubleSigners];
     }
 
     private rejectSync(peerAddress: string, reason: string): SyncOutcome {

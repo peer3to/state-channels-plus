@@ -1,8 +1,9 @@
 import type { SignerAdmission } from "@/agreementManager/AgreementManager";
 import { Block, StateSnapshot } from "@/models";
+import type { BlockPair } from "@/stateProof/types";
 import type { QueuedBlockEntry } from "@/storage/QueueStorage";
 import { BlockValidationResult, Signature } from "@/types";
-import type { Address } from "@/types/types";
+import type { Address, ForkId } from "@/types/types";
 import {
     BlockConfirmationStruct,
     MessageBlockStruct
@@ -11,6 +12,18 @@ import {
 export type ParticipantSnapshots = {
     previous: StateSnapshot;
     resulting: StateSnapshot;
+};
+
+/**
+ * A proof served in sync that conflicts with this node's record
+ * (`StateProofModule.classify`): two signed histories of one fork.
+ */
+export type SyncedProofConflict = {
+    forkId: ForkId;
+    /** each pair of different blocks at one height with every signer of both but this peer (`findDoubleSigners`) */
+    doubleSignedPairs: (BlockPair & { doubleSigners: Set<Address> })[];
+    /** the served final history kills this node's own proof: its own history is the side chain */
+    isOwnHistoryKilled: boolean;
 };
 
 export default abstract class AValidationStrategy {
@@ -87,6 +100,15 @@ export default abstract class AValidationStrategy {
         conflictingBlock: Block,
         block: Block,
         doubleSigners: Set<Address>
+    ): Promise<BlockValidationResult>;
+
+    /**
+     * A synced proof conflicts with this node's record. Each double signer
+     * of a pair gets one double-sign proof; a double signer or a killed own
+     * history is a dispute reason. Nothing is installed or kept either way.
+     */
+    public abstract syncedProofConflictDetected(
+        conflict: SyncedProofConflict
     ): Promise<BlockValidationResult>;
 
     public abstract invalidStateTransitionDetected(

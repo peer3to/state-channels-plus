@@ -157,8 +157,8 @@ export class EventHandler {
                 );
                 this.stateManager.abort();
             });
-        // a fork the anchor left keeps no proof evidence
-        this.stateManager.agreementManager.dropLeftForkEvidence(mirrored);
+        // a fork the anchor left keeps no audit result
+        this.stateManager.agreementManager.releaseLeftForks(mirrored);
         await this.processStateSnapshotUpdated(channelId, stateSnapshot);
     }
 
@@ -614,7 +614,7 @@ export class EventHandler {
                     );
                 // read with the snapshot: the final point may pass it meanwhile
                 const latestStateMachineState =
-                    this.storage.getStateIncludingEvidence(
+                    this.storage.getStateIncludingAudited(
                         latestSnapshot.stateMachineStateHash as Hash
                     );
                 const inboundMessageBlocks =

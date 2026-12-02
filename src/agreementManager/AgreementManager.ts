@@ -3,7 +3,6 @@ import type EventSyncService from "@/stateManager/eventSync/EventSyncService";
 import { getHopSigners, getJoiners } from "@/stateProof/hopSigners";
 import {
     getGenesisSnapshot,
-    isAboveStart,
     readAnchor,
     selectReceivedHops,
     toWalkInput
@@ -16,9 +15,7 @@ import {
     type StateProofEvidence
 } from "@/stateProof/types";
 import Storage from "@/storage";
-import type { EvidenceKey } from "@/storage/keys";
 import { ReduceData } from "@/types";
-import type { StoredProofHop } from "@/types/disputes";
 import {
     Address,
     BlockHeight,
@@ -42,7 +39,7 @@ import {
     ReduceOutputStruct
 } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import { StateProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
-import { dataLength, ZeroHash } from "ethers";
+import { ZeroHash } from "ethers";
 
 /** A fork the chain anchor left that this node still executes or audits. */
 type LeftForkId = ForkId;
@@ -131,34 +128,8 @@ class AgreementManager {
     }
 
     /**
-     * The final points audit evidence of `forkId` adds for a conflict
-     * counter: the hop points of each record that agrees with this peer's
-     * stored proof, above the local diamond's anchor, at heights where the
-     * stored proof has no final point. A record whose hop point conflicts
-     * with one of the stored proof's points is skipped. Each is proved by
-     * `tryBuildFinalProofAt`.
-     */
-    public async getEvidenceFinalPoints(
-        forkId: ForkId
-    ): Promise<StateSnapshot[]> {
-        const start = await this.stateProofModule.getConstructionStart(forkId);
-        const own = await this.stateProofModule.getFinalPoints(forkId);
-        return (await this.getAgreeingEvidenceHops(forkId))
-            .flat()
-            .map(({ snapshot }) => StateSnapshot.from(snapshot))
-            .filter(
-                (point) =>
-                    !own.some(
-                        (ownPoint) => ownPoint.blockHeight === point.blockHeight
-                    ) && isAboveStart(start, point.blockHeight)
-            );
-    }
-
-    /**
-     * Proves exactly a final point at `finalHeight`: the stored proof's
-     * point there (`getProvableFinalPoints`), else, only when the stored
-     * proof has no point at that height, a point of agreeing audit evidence
-     * (`getEvidenceFinalPoints`). The proof is the record's hops up to the
+     * Proves exactly the stored proof's final point at `finalHeight`
+     * (`getProvableFinalPoints`). The proof is the record's hops up to the
      * hop whose point is at that height, those wholly below the local
      * diamond's anchor left out, when they prove that point from the
      * anchor. The hop keeps its later virtual votes; the view does not move.
@@ -170,26 +141,17 @@ class AgreementManager {
         forkId: ForkId,
         finalHeight: BlockHeight
     ): Promise<ProofWalkInputStruct | undefined> {
-        return this.stateProofModule.tryProveFinalPoint(
-            forkId,
-            finalHeight,
-            () => this.getAgreeingEvidenceHops(forkId)
-        );
+        return this.stateProofModule.tryProveFinalPoint(forkId, finalHeight);
     }
 
     /**
      * This peer's own final history on `forkId`: its stored proof's points
-     * (`getProvableFinalPoints`), for a conflict also those of agreeing
-     * audit evidence (`getEvidenceFinalPoints`), each proved by
-     * `tryBuildFinalProofAt`.
+     * (`getProvableFinalPoints`), each proved by `tryBuildFinalProofAt`.
      */
     public async getOwnFinalHistory(forkId: ForkId): Promise<FinalHistory> {
-        const [own, evidence] = await Promise.all([
-            this.stateProofModule.getProvableFinalPoints(forkId),
-            this.getEvidenceFinalPoints(forkId)
-        ]);
+        const own = await this.stateProofModule.getProvableFinalPoints(forkId);
         return {
-            conflictPoints: [...own, ...evidence],
+            conflictPoints: own,
             regressionPoints: own,
             proveAt: (finalHeight) =>
                 this.tryBuildFinalProofAt(forkId, finalHeight)
@@ -275,8 +237,8 @@ class AgreementManager {
 
     /**
      * The walk evidence for a proof this peer did not build: the fork
-     * genesis and each milestone's snapshot from storage (else from proof
-     * evidence) by its first block's commitment. An entry the walk never reads (a dropped or anchor-holding
+     * genesis and each milestone's snapshot from storage by its first
+     * block's commitment. An entry the walk never reads (a dropped or anchor-holding
      * run) is filled with the genesis when storage lacks it; a read entry
      * that is missing makes that walk report a snapshot mismatch.
      */
@@ -293,7 +255,7 @@ class AgreementManager {
                         first && Block.tryFromBlockConfirmation(first);
                     const snapshot =
                         block &&
-                        this.storage.getSnapshotIncludingEvidence(
+                        this.storage.stateSnapshots.getStateSnapshotByHash(
                             block.stateSnapshotHash
                         );
                     return (snapshot ?? genesis).toStruct();
@@ -312,26 +274,19 @@ class AgreementManager {
     }
 
     /**
-     * Keeps what an audit's accepted `walk` verified of `stateProof` as the
-     * audit evidence of `disputeHash`, outside block history: the start (the
-     * fork genesis without one), each threshold hop above it as received
-     * with the snapshot it proves, the walk's final point with
-     * `encodedFinalizedState` and the dispute's `latest` point with its
-     * state (`0x` when not held). No block, snapshot or change point is
-     * written. When a hop's final block conflicts with the block stored at
-     * its height or with a final block of other evidence of its fork,
-     * nothing is kept (false).
+     * Keeps the `latest` point an audit of `disputeHash` accepted as its
+     * audit result, for the reduction of its window: its snapshot, and its
+     * state when held. No block, snapshot, state or change point is written.
+     * When a hop's final block of `stateProof` that `walk` verified conflicts
+     * with the block held at its height, nothing is kept (false).
      */
-    public persistAuditEvidence(
+    public persistAuditResult(
         disputeHash: Hash,
         forkId: ForkId,
         stateProof: StateProofStruct,
         evidence: StateProofEvidence,
         walk: ProofTierWalk,
-        states: {
-            encodedFinalizedState?: Bytes;
-            latest: { snapshot: StateSnapshot; encodedState?: Bytes };
-        }
+        latest: { snapshot: StateSnapshot; encodedState?: Bytes }
     ): boolean {
         const start = walk.start ?? getGenesisSnapshot(this.storage, forkId);
         const hops = selectReceivedHops(stateProof, evidence, walk, start);
@@ -343,94 +298,24 @@ class AgreementManager {
                 forkId,
                 block.height
             );
-            return [
-                ...(stored ? [stored] : []),
-                ...this.getEvidenceFinalBlocks(forkId, block.height)
-            ].some((other) => other.hash !== block.hash);
+            return !!stored && stored.hash !== block.hash;
         });
         if (conflicts) return false;
-        this.storage.proofEvidence.setAuditEvidence(disputeHash, {
+        this.storage.disputes.storeAuditResult(disputeHash, {
             forkId,
-            proof: {
-                anchorSnapshot: start.toStruct(),
-                hops,
-                finalizedSnapshot: walk.finalizedSnapshot.toStruct(),
-                encodedFinalizedState: states.encodedFinalizedState ?? "0x"
-            },
-            latestSnapshot: states.latest.snapshot.toStruct(),
-            encodedLatestState: states.latest.encodedState ?? "0x"
+            latestSnapshot: latest.snapshot,
+            encodedLatestState: latest.encodedState
         });
         return true;
     }
 
     /**
-     * Keeps a synced `stateProof` that `walk` verified but the sync does not
-     * install as sync evidence of `forkId`, outside block history: the walk's
-     * start (the fork genesis without one), each threshold hop above it as
-     * received with the snapshot it proves, and the walk's final point with
-     * `encodedFinalizedState` (`0x` when it is not the state there), which is
-     * also its latest point. Nothing else is written. Undefined when the hops
-     * do not fit in a dispute upload (`maxDisputeUploadBytes`: no dispute
-     * can carry that history) or the fork holds the maximum of sync records.
-     */
-    public persistSyncEvidence(
-        forkId: ForkId,
-        stateProof: StateProofStruct,
-        evidence: StateProofEvidence,
-        walk: ProofTierWalk,
-        encodedFinalizedState: Bytes | undefined,
-        maxDisputeUploadBytes: bigint
-    ): EvidenceKey | undefined {
-        const start = walk.start ?? getGenesisSnapshot(this.storage, forkId);
-        const hops = selectReceivedHops(stateProof, evidence, walk, start);
-        const hopBytes = dataLength(
-            Codec.encode(
-                { milestones: hops.map(({ milestone }) => milestone) },
-                Type.StateProof
-            )
-        );
-        if (BigInt(hopBytes) > maxDisputeUploadBytes) {
-            this.logger.warn(
-                "Sync evidence not kept: its hops do not fit in a dispute upload",
-                {
-                    forkId,
-                    finalized: LoggerUtils.getSnapshotMetadata(
-                        walk.finalizedSnapshot
-                    ),
-                    ...LoggerUtils.getTransactionSizeMetadata(
-                        hopBytes,
-                        Number(maxDisputeUploadBytes)
-                    )
-                }
-            );
-            return undefined;
-        }
-        const finalized = walk.finalizedSnapshot.toStruct();
-        const state =
-            encodedFinalizedState !== undefined &&
-            walk.finalizedSnapshot.commitsToState(encodedFinalizedState)
-                ? encodedFinalizedState
-                : "0x";
-        return this.storage.proofEvidence.setSyncEvidence({
-            forkId,
-            proof: {
-                anchorSnapshot: start.toStruct(),
-                hops,
-                finalizedSnapshot: finalized,
-                encodedFinalizedState: state
-            },
-            latestSnapshot: finalized,
-            encodedLatestState: state
-        });
-    }
-
-    /**
      * The chain anchor is now `anchor`: when it left the fork of the anchor
-     * before it, that fork's proof evidence and everything else held of it
+     * before it, that fork's audit results and everything else held of it
      * are dropped once this node no longer executes or audits it. A fork not
      * released yet is retried at every later anchor event.
      */
-    public dropLeftForkEvidence(anchor: StateSnapshot): void {
+    public releaseLeftForks(anchor: StateSnapshot): void {
         const left = this.anchorForkId;
         this.anchorForkId = anchor.forkID;
         if (left !== undefined && left !== anchor.forkID)
@@ -461,21 +346,7 @@ class AgreementManager {
         }
     }
 
-    /** The final blocks (each hop's first block) at `height` that audit evidence of `forkId` holds. */
-    public getEvidenceFinalBlocks(
-        forkId: ForkId,
-        height: BlockHeight
-    ): Block[] {
-        return this.storage.proofEvidence
-            .getForkAuditEvidence(forkId)
-            .flatMap(({ proof }) => proof.hops)
-            .map(({ milestone }) =>
-                Block.fromBlockConfirmation(milestone.blockConfirmations[0])
-            )
-            .filter((block) => block.height === height);
-    }
-
-    /** The snapshot of the proof's latest block (held, else from proof evidence); the fork genesis for an empty proof. */
+    /** The snapshot of the proof's latest block (held, else an audit result's); the fork genesis for an empty proof. */
     public getLatestSnapshotFromStateProof(
         stateProof: StateProofStruct,
         forkId: ForkId
@@ -483,7 +354,7 @@ class AgreementManager {
         const latestBlock = this.getLatestBlockFromStateProof(stateProof);
         if (!latestBlock) return getGenesisSnapshot(this.storage, forkId);
 
-        const latestSnapshot = this.storage.getSnapshotIncludingEvidence(
+        const latestSnapshot = this.storage.getSnapshotIncludingAudited(
             latestBlock.stateSnapshotHash
         );
 
@@ -530,7 +401,7 @@ class AgreementManager {
         );
     }
 
-    /** The reduced head's snapshot and state (held, else from proof evidence) with the inbound run the reduce applied. */
+    /** The reduced head's snapshot and state (held, else an audit result's) with the inbound run the reduce applied. */
     public async getReduceData(
         forkId: ForkId,
         reducedOutput: ReduceOutputStruct
@@ -564,13 +435,13 @@ class AgreementManager {
         } else {
             // Normal case - use the block's state snapshot
             reducedLatestStateSnapshot =
-                this.storage.getSnapshotIncludingEvidence(
+                this.storage.getSnapshotIncludingAudited(
                     reducedOutput.latestBlock.stateSnapshotHash
                 );
             // Get the corresponding stateMachineState
             reducedLatestEncodedStateMachineState =
                 reducedLatestStateSnapshot &&
-                this.storage.getStateIncludingEvidence(
+                this.storage.getStateIncludingAudited(
                     reducedLatestStateSnapshot.stateMachineStateHash
                 );
             // a node behind a non-genesis reduced head never received its
@@ -725,7 +596,7 @@ class AgreementManager {
 
     /**
      * Releases the left fork `forkId` unless this node still executes or
-     * audits it: drops its proof evidence and prunes it.
+     * audits it: drops its audit results and prunes it.
      */
     private tryReleaseLeftFork(forkId: LeftForkId): void {
         if (
@@ -733,37 +604,12 @@ class AgreementManager {
             this.auditCountsByFork.has(forkId)
         )
             return;
-        this.storage.proofEvidence.dropFork(forkId);
+        this.storage.disputes.dropAuditResults(forkId);
         this.logger.debug("Left fork pruned", {
             forkId,
             ...this.storage.pruneFork(forkId)
         });
         this.leftForks.delete(forkId);
-    }
-
-    /**
-     * The hops of each audit evidence record of `forkId` whose hop points
-     * agree with the stored proof's: a record with another snapshot at one of
-     * the stored proof's final heights is left out. Sync evidence is no final
-     * point source: it serves snapshot lookups only.
-     */
-    private async getAgreeingEvidenceHops(
-        forkId: ForkId
-    ): Promise<StoredProofHop[][]> {
-        const own = await this.stateProofModule.getFinalPoints(forkId);
-        return this.storage.proofEvidence
-            .getForkAuditEvidence(forkId)
-            .map(({ proof }) => proof.hops)
-            .filter((hops) =>
-                hops.every(({ snapshot }) => {
-                    const point = StateSnapshot.from(snapshot);
-                    return own.every(
-                        (ownPoint) =>
-                            ownPoint.blockHeight !== point.blockHeight ||
-                            ownPoint.hash === point.hash
-                    );
-                })
-            );
     }
 
     private get channelId(): ChannelId {

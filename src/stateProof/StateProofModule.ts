@@ -930,36 +930,22 @@ class StateProofModule {
         );
     }
 
-    /**
-     * Proves exactly the stored proof's point at `finalHeight`, else, only
-     * when the stored proof has no point at that height, that of the first of
-     * `getOtherHops` (the hops of other records) that proves one there.
-     */
+    /** Proves exactly the stored proof's point at `finalHeight`; undefined when it has none there. */
     public async tryProveFinalPoint(
         forkId: ForkId,
-        finalHeight: BlockHeight,
-        getOtherHops: () => Promise<StoredProofHop[][]>
+        finalHeight: BlockHeight
     ): Promise<ProofWalkInputStruct | undefined> {
         const start = await this.getConstructionStart(forkId);
         if (!isAboveStart(start, finalHeight)) return undefined;
         const stored = await this.readStoredProof(forkId);
-        if (stored && this.findHopAt(stored.hops, finalHeight) !== -1)
-            return this.tryProveHopPrefix(
-                forkId,
-                toProvenHistory(stored).hops,
-                finalHeight,
-                start
-            );
-        for (const hops of await getOtherHops()) {
-            const proof = await this.tryProveHopPrefix(
-                forkId,
-                hops,
-                finalHeight,
-                start
-            );
-            if (proof) return proof;
-        }
-        return undefined;
+        if (!stored || this.findHopAt(stored.hops, finalHeight) === -1)
+            return undefined;
+        return this.tryProveHopPrefix(
+            forkId,
+            toProvenHistory(stored).hops,
+            finalHeight,
+            start
+        );
     }
 
     /**
@@ -1446,7 +1432,7 @@ class StateProofModule {
         lastRun: (Block | undefined)[]
     ): ReplayBase | undefined {
         const finalized = walk.finalizedSnapshot;
-        const ownState = this.storage.getStateIncludingEvidence(
+        const ownState = this.storage.stateMachineStates.getStateMachineState(
             finalized.stateMachineStateHash
         );
         const servedState = received.encodedFinalizedState;

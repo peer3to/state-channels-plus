@@ -1,5 +1,6 @@
 import AValidationStrategy, {
-    ParticipantSnapshots
+    ParticipantSnapshots,
+    type SyncedProofConflict
 } from "./AValidationStrategy";
 import DisputeFraudProofService from "../dispute/DisputeFraudProofService";
 import type DisputeValidationService from "../dispute/DisputeValidationService";
@@ -249,6 +250,14 @@ export default class DisputeValidationStrategy extends AValidationStrategy {
             doubleSigners
         );
         return BlockValidationResult.SUCCESS; // so we continue 'syncing' and checking new blocks
+    }
+    public async syncedProofConflictDetected(
+        _conflict: SyncedProofConflict
+    ): Promise<BlockValidationResult> {
+        // a dispute replay judges a posted proof, never a synced one
+        throw new Error(
+            "DisputeValidationStrategy - syncedProofConflictDetected should not be called"
+        );
     }
     public async invalidStateTransitionDetected(
         block: Block

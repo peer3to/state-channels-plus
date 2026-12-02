@@ -1,5 +1,6 @@
 import AValidationStrategy, {
-    ParticipantSnapshots
+    ParticipantSnapshots,
+    type SyncedProofConflict
 } from "./AValidationStrategy";
 import type BlockQueueManager from "../ingest/BlockQueueManager";
 import FraudProofService from "../utils/FraudProofService";
@@ -186,6 +187,41 @@ export default class BlockValidationStrategy extends AValidationStrategy {
             doubleSigners
         );
         this.disputeManager.requestDispute(block.forkId);
+        return BlockValidationResult.DISPUTE;
+    }
+    public async syncedProofConflictDetected({
+        forkId,
+        doubleSignedPairs,
+        isOwnHistoryKilled
+    }: SyncedProofConflict): Promise<BlockValidationResult> {
+        const provenPairs = doubleSignedPairs.filter(
+            ({ doubleSigners }) => doubleSigners.size > 0
+        );
+        for (const { held, received, doubleSigners } of provenPairs)
+            this.fraudProofService.createDoubleSignProofs(
+                held,
+                received,
+                doubleSigners
+            );
+        // no double signer and the own history stands: the chain has no
+        // check for this conflict yet, so there is no dispute reason
+        if (provenPairs.length === 0 && !isOwnHistoryKilled)
+            return BlockValidationResult.SUCCESS;
+        this.logger.warn("Synced proof conflict: disputing", {
+            forkId,
+            isOwnHistoryKilled,
+            ...LoggerUtils.getSlashSetMetadata([
+                ...new Set(
+                    provenPairs.flatMap(({ doubleSigners }) => [
+                        ...doubleSigners
+                    ])
+                )
+            ])
+        });
+        // a killed own history whose served side consumed inbound ours
+        // skipped has the forced-inbound reason; an upload without any
+        // reason is refused by the chain and changes nothing
+        this.disputeManager.requestDispute(forkId);
         return BlockValidationResult.DISPUTE;
     }
     public async invalidStateTransitionDetected(

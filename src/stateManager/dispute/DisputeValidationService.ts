@@ -364,8 +364,7 @@ export default class DisputeValidationService {
      * with the final history (under one honest peer, two realities cannot
      * both be final). For this peer's own history the final points are its
      * stored proof's (its hop points and its latest final point,
-     * `getProvableFinalPoints`) and, at heights where it has none, those of
-     * audit evidence that agrees with it (`getEvidenceFinalPoints`). A block at any other height is no
+     * `getProvableFinalPoints`). A block at any other height is no
      * conflict, even when this peer holds a block there. Each conflict is
      * offered to the chain with the prefix that proves that point; every one
      * the chain accepts is a counter. A block the dispute's walk does not
@@ -680,13 +679,13 @@ export default class DisputeValidationService {
     }
 
     /**
-     * Keeps the proof material the accepted walk verified as this dispute's
-     * audit evidence, outside block history, with the finalized state the
-     * walk ends at and the dispute's latest state (the replayed tail's end).
-     * With posted data it also stores its inbound run and the verified
-     * outbound run above the chain anchor (`verifyOutboundRun`). False when
-     * a final block of the proof conflicts with this peer's stored history
-     * or other evidence (the evidence is then not kept).
+     * Keeps the dispute's latest point (the replayed tail's end, else the
+     * final point the accepted walk ends at) with its state as this
+     * dispute's audit result, outside block history. With posted data it
+     * also stores its inbound run and the verified outbound run above the
+     * chain anchor (`verifyOutboundRun`). False when a final block of the
+     * proof conflicts with this peer's stored history (the audit result is
+     * then not kept).
      */
     private persistVerifiedProof(
         dispute: DisputeStruct,
@@ -712,23 +711,17 @@ export default class DisputeValidationService {
                 "Dispute audit: the replayed tail left no stored latest snapshot and state"
             );
         // a final block conflicting with this peer's history is not kept
-        const isPersisted = this.agreementManager.persistAuditEvidence(
+        const isPersisted = this.agreementManager.persistAuditResult(
             hash(Codec.encode(dispute, Type.Dispute)),
             forkId,
             stateProof,
             evidence,
             walk,
-            {
-                encodedFinalizedState,
-                latest: {
-                    snapshot: latest.snapshot,
-                    encodedState: latest.state
-                }
-            }
+            { snapshot: latest.snapshot, encodedState: latest.state }
         );
         if (!isPersisted)
             this.logger.warn(
-                "Dispute proof conflicts with stored history: its evidence is not kept",
+                "Dispute proof conflicts with stored history: its audit result is not kept",
                 { dispute: LoggerUtils.getDisputeMetadata(dispute) }
             );
         if (!data) return isPersisted;
@@ -869,7 +862,7 @@ export default class DisputeValidationService {
         return state === undefined ? undefined : { block, snapshot, state };
     }
 
-    /** The full state at the walk's final snapshot: held (or kept as evidence), else the posted one when it is that state. */
+    /** The full state at the walk's final snapshot: held, else the posted one when it is that state. */
     private getFinalizedState(
         walk: ProofTierWalk,
         data?: DisputeAuditingDataStruct
@@ -880,7 +873,7 @@ export default class DisputeValidationService {
             | Bytes
             | undefined;
         return (
-            this.storage.getStateIncludingEvidence(stateHash) ??
+            this.storage.stateMachineStates.getStateMachineState(stateHash) ??
             (posted !== undefined &&
             walk.finalizedSnapshot.commitsToState(posted)
                 ? posted
@@ -1239,7 +1232,7 @@ export default class DisputeValidationService {
         const isOlderDispute =
             !!walk.start && latestHeight < walk.start.blockHeight;
         const latestStateSnapshot =
-            this.storage.getSnapshotIncludingEvidence(
+            this.storage.getSnapshotIncludingAudited(
                 dispute.input.latestStateSnapshotHash as Hash
             ) ??
             (data ? StateSnapshot.from(data.latestStateSnapshot) : undefined) ??
@@ -1250,7 +1243,7 @@ export default class DisputeValidationService {
                   ));
         const latestStateMachineState =
             latestStateSnapshot &&
-            this.storage.getStateIncludingEvidence(
+            this.storage.getStateIncludingAudited(
                 latestStateSnapshot.stateMachineStateHash
             );
 
@@ -1450,7 +1443,7 @@ export default class DisputeValidationService {
         const latestSnapshotForThreshold =
             latestStateSnapshot ??
             (latestBlock &&
-                this.storage.getSnapshotIncludingEvidence(
+                this.storage.getSnapshotIncludingAudited(
                     latestBlock.stateSnapshotHash
                 ));
         // the snapshot of a block below the final point can be gone: the

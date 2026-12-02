@@ -1,5 +1,6 @@
 import AValidationStrategy, {
-    ParticipantSnapshots
+    ParticipantSnapshots,
+    type SyncedProofConflict
 } from "./AValidationStrategy";
 import BlockValidationStrategy from "./BlockValidationStrategy";
 import type { SignerAdmission } from "@/agreementManager/AgreementManager";
@@ -100,6 +101,14 @@ export default class CalldataCommittedStrategy extends AValidationStrategy {
             conflictingBlock,
             block,
             doubleSigners
+        );
+    }
+    public async syncedProofConflictDetected(
+        _conflict: SyncedProofConflict
+    ): Promise<BlockValidationResult> {
+        // a chain-committed block is judged alone, never a synced proof
+        throw new Error(
+            "CalldataCommittedStrategy - syncedProofConflictDetected should not be called"
         );
     }
     public async invalidStateTransitionDetected(
