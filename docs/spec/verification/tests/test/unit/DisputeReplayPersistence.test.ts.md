@@ -6,6 +6,10 @@ Test file: [test/unit/DisputeReplayPersistence.test.ts](../../../../../../test/u
 
 Replays dispute evidence with explicit predecessor state. Checks that a replay stores no block, snapshot or state, that its latest point is the dispute's audit result, and that live membership, force-join scheduling and view remain unchanged. The audit cases check that unexecuted support is never stored, that a side dispute's replay leaves nothing for the honest tail to conflict with, and that each reader of an audited head (the final-dispute latest snapshot and state, and reduce data) finds it in that dispute's audit result. The lagging-auditor cases stage a participant that dropped the tail, audit the window's dispute with omitted and with posted auditing data, and audit a second dispute of the same head in the same window. Expected blocks and snapshots come from the disputer's own history or the forged dispute, not from the auditor's store.
 
+One pending-auditor case audits a dispute cut to the chain anchor block alone, its auditing data
+omitted, at an auditor that lacks the anchor state: the audit result holds the anchor snapshot and
+no state.
+
 ## Tests
 
 - `U40: a participant auditor that missed the unfinalized tail replays it from its finalized state -> true; no replayed block or state is stored, the latest state is the audit result`: REQ-SP-10-JMVHTB.T2.P1, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P35
@@ -30,3 +34,4 @@ Replays dispute evidence with explicit predecessor state. Checks that a replay s
 - `a threshold-final head an audit verified and never executed → no store of blocks holds its block, snapshot or state; the audit result holds the snapshot and the state`: REQ-SP-10-JMVHTB.T2.P11
 - `a head an audit kept only as its audit result → that dispute's latest snapshot and state for a final dispute are the head's`: REQ-SP-10-JMVHTB.T2.P13
 - `the window reduces to a head the auditor kept only as its audit result → its reduce data is found`: REQ-SP-10-JMVHTB.T2.P15
+- `a dispute whose last milestone is only the chain anchor block, its auditing data omitted, audited by a pending auditor that lacks the anchor state -> nothing is replayed; the audit result holds the anchor snapshot and no state`: REQ-SP-10-JMVHTB.T2.P22

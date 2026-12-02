@@ -14,8 +14,9 @@ settlement via `resolveDisputeWait`, and post-resolution snapshot posting. Both 
 run: a settled fork disputes without auditing calldata, a pending-join fork with it. The
 fraud-proof group kills internally valid but baseless or tampered disputes (`InvalidDisputeReason`,
 `DisputeInvalidStateProof`). The partial-syncing group shows a disconnected peer recovering
-committed disputes and reducing from persisted proof data, and peers storing block/state data
-delivered by a dispute for heights they never received. The pending-join writer-timeout test is
+committed disputes and reducing from persisted proof data, and a peer that missed the dispute's
+tail: with the reduction held, every honest peer holds the dispute's latest state as its audit
+result, and the replaying peer's block history does not hold the replayed state. The pending-join writer-timeout test is
 skipped on a known product race. Per-field dispute-input and state-proof audits are out of scope
 (`test/e2e/disputeValidation/*`), as are `DisputeManager` branch permutations
 (`test/unit/DisputeManager.test.ts`). The valid-dispute case, the spam and double-fault kills

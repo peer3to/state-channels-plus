@@ -449,3 +449,18 @@ waits for a running initial sync. Blocking effect: none; the cost is repeated ch
 decision: only if it shows up as a cost, whether a probe sync should wait for a running initial sync.
 Owner: [implementation report](source/src/stateManager/ingest/BlockQueueManager.ts.md); affected:
 [synchronization](../specification/peer-communication/synchronization.md).
+
+<a id="oq-impl-unresolved-requeue-1-56xqz0"></a>
+
+## OQ-IMPL-UNRESOLVED-REQUEUE-1-56XQZ0 — A fresh block with an unresolved signer admission is dequeued again at once
+
+A stored block's later copy whose signer admission lacks an earlier consumed inbound run waits for
+the next stored inbound run (`BlockQueueManager.awaitInboundRun`). A block not stored yet returns to
+the queue instead, and the drain that follows its dequeue (`executeQueuedEntry`) dequeues it again
+at once, repeating the admission's run loads until the run arrives or the queue deadline drops it.
+
+Alternatives: (1) keep it, bounded by the queue deadline (current); (2) hold the fresh block's entry
+until an inbound run is stored, keeping its queue deadline; (3) keep it queued but skip it in the
+drain until an inbound run is stored. Proposed, for the design owner's decision: (2), the same event
+as the stored-block case. Owner: [implementation report](source/src/stateManager/ingest/BlockQueueManager.ts.md);
+affected: [block processing](../specification/block-progression/block-processing.md).

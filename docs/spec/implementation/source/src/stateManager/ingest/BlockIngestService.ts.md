@@ -33,6 +33,7 @@ Origin-aware execution
 - [x] `UNIT-TEST-BLOCK-INGEST-1-JV64AS.P11` — A failing tail block also appearing as earlier milestone support still fails actual tail replay at its last-milestone position; the wrapped counter is stored and the failed block is absent
 - [x] `UNIT-TEST-BLOCK-INGEST-1-JV64AS.P12` — An injected internal failure on the second dispute-replay tail block throws without a counter; neither the failed block nor the earlier replayed block is stored
 - [x] `UNIT-TEST-BLOCK-INGEST-1-JV64AS.P15` — a valid block parked on the state mutex when the runtime is disposed: nothing leaves the runtime once the mutex frees
+- [x] `UNIT-TEST-BLOCK-INGEST-1-JV64AS.P16` — the inbound runs a fresh block's signer admission reads are loaded before the state mutex; under the mutex the admission reads only the runs held then, and no run is loaded while the mutex is held for the block
 
 ## UNIT-TEST-BLOCK-INGEST-2-8ZE5Z8
 

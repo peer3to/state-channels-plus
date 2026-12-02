@@ -159,6 +159,7 @@ Requester verification chain
 - [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P131` — the same lagging node under the opened-status refresh (`StateManager.refreshOpenedStatusFromChain`): its pinned `isChannelOpen` read at the lagged head loses the event ordering and the local anchor keeps the newer exit snapshot
 - [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P132` — Repeated occurrences of the same block contribute distinct signatures that merge in storage; the tail applies and reconstruction through the tail keeps the received hops as verified and proves the merged block final
 - [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P133` — An install that aborts because the stored proof changed after the staging returns not synced with no rejection, and the responder is not blacklisted
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P135` — a synced proof whose hops consume an inbound top-up: the stored-proof staging loads those inbound runs before the state mutex, none is loaded while the mutex is held for the payload, and the payload is accepted
 
 ## UNIT-TEST-SPECTATE-SERVICE-2-CHK2PD
 

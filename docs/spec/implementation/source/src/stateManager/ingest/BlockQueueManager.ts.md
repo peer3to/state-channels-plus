@@ -18,6 +18,7 @@
 - [`REQ-QSTORE-2-VYWJAQ` (Independent source allowances)](../../../../../specification/storage/queue.md#req-qstore-2-vywjaq)
 - [`REQ-QSTORE-3-DEKYG6` (Queue scheduling)](../../../../../specification/storage/queue.md#req-qstore-3-dekyg6)
 - [`REQ-BLOCK-PIPE-2-PCXNT6` (Complete pre-execution validation)](../../../../../specification/block-progression/block-processing.md#req-block-pipe-2-pcxnt6)
+- [`REQ-BLOCK-PIPE-11-DCHAJ2` (Signature admission by participant union)](../../../../../specification/block-progression/block-processing.md#req-block-pipe-11-dchaj2)
 - [`REQ-RUNTIME-3-VQXW59` (Lifecycle convergence)](../../../../../specification/runtime/execution.md#req-runtime-3-vqxw59)
 - [`REQ-SYNC-4-AWHFPA` (No verdict for a dispute window the chain has not reduced)](../../../../../specification/peer-communication/synchronization.md#req-sync-4-awhfpa)
 
@@ -72,3 +73,4 @@ Intake gates, lifetime and drain scheduling
 - [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P59` — an intake-gate sync whose payload fails validation: the sync blacklists the sender and the copy is not queued
 - [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P60` — an absent sender still in its own initial sync answers the intake-gate sync that it is still syncing: one sync request, one counted close, the sender is not blacklisted and the copy is not queued
 - [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P61` — a queued block's source still in its own initial sync answers the expiry probe that it is still syncing: one counted close and no blacklist
+- [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P67` — a later copy of a stored block whose signer admission lacks an earlier consumed inbound run is held off the queue: no merge runs until an inbound run is stored, then one merge admits and persists the signature

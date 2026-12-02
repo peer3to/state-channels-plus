@@ -50,6 +50,9 @@ stored: a never-member signature is stripped and the sender cut, and a leaver si
 whose departure hop is not final is stored, both on the first judgement while the event is still
 held. A spectator synced above an anchor that consumed a top-up it never stored, with its events
 held, strips a never-member signature without cutting the sender and stores the block at once.
+A joiner added and removed in one hop signs a fresh block above its exit while a recording stub
+notes the state-mutex task at every inbound-run load: runs are loaded, none while the mutex is held
+for the block, and the signature is stored.
 
 ## Tests
 
@@ -75,3 +78,4 @@ held, strips a never-member signature without cutting the sender and stores the 
 - `a never-member key signs a fresh block whose own carried inbound run the peer cannot fetch → judged at once: its signature is stripped, the sender cut, and the block stored while the run's events are still held`: REQ-BLOCK-PIPE-11-DCHAJ2.T1.P15
 - `a leaver signs a fresh block above its exit, the block carrying an inbound run the peer cannot fetch, at a peer whose departure hop is not final → admitted at once: the block is stored with that signature and the sender is not cut`: REQ-BLOCK-PIPE-11-DCHAJ2.T1.P14
 - `a leaver signs a fresh block above its exit at a peer whose departure hop is not final, while a queued stored-proof write is held → judged without waiting for the write: the block is stored with that signature while the write is still held`: REQ-BLOCK-PIPE-11-DCHAJ2.T1.P20
+- `a joiner added and removed in one hop signs a fresh block above its exit → the inbound run its admission reads is loaded before the state mutex, never under it, and the signature is admitted`: UNIT-TEST-BLOCK-INGEST-1-JV64AS.P16

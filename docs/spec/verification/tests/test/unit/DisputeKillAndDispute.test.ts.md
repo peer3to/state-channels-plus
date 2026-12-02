@@ -20,6 +20,10 @@ succeeded makes it reject with "dispute upload reverted: 0x". In both the kill l
 recorded multicall, nothing was applied alone, the marker is false and the window holds only the other
 replacement.
 
+A stub refuses the kill so the kill-and-dispute multicall reverts as a whole; the test reads the
+recorded multicall (reverted, not waited), the lone upload sent after it (landed), its window
+commitment, one initiation event, another peer's committed copy, and the kill applied alone.
+
 ## Tests
 
 - `U127: the initial dispute names a state below the peer's view -> the first audit finds more evidence and the peer's own dispute lands at once`: REQ-DISPUTE-PIPE-6-6FZB9M.T3.P1, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P41, UNIT-TEST-EVENT-HANDLER-1-RZ2C7W.P25
@@ -38,3 +42,4 @@ replacement.
 - `a kill lands while a slow auditor's kill and dispute is in flight → the replacement it queues is built and its lone upload, refused because the evidence period closed, is a no-op`: REQ-DISPUTE-PIPE-6-6FZB9M.T1.P13, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P49
 - `CN-5: the kill and the auditor's own dispute do not fit one transaction -> the kill goes alone first, then the dispute alone; it lists no slash, needs the open window, and lands`: REQ-FP-7-4DD0D7.T11.P25
 - `CN-5: the kill and the auditor's own dispute do not fit one transaction, and the lone kill's send fails -> its own dispute is still uploaded and lands without a slash; the spammer stays unslashed and the kill's failure surfaces after the upload`: REQ-FP-7-4DD0D7.T11.P26
+- `the kill in the auditor's kill-and-dispute multicall reverts and with it the whole multicall -> its own dispute is sent again alone and lands, then the kill goes alone and lands`: REQ-DISPUTE-PIPE-6-6FZB9M.T3.P5, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P57

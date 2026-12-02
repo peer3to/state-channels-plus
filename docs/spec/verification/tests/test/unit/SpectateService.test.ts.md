@@ -62,6 +62,9 @@ event bus while it waits, leave the responder at one request; the chain's own re
 brings the second request and the sync returns true. Disposing the service while the applied
 outcome is held, before the wait starts, makes the sync return false at once with one request and no
 blacklist.
+An anchored payload whose hops consume a top-up is applied while the same recording stub notes the
+state-mutex task at every inbound-run load: runs are loaded, none while the mutex is held for the
+payload, and the payload is accepted with no rejection.
 
 ## Tests
 
@@ -143,3 +146,4 @@ blacklist.
 - `genesis-case window snapshot with only the timestamp changed → rejected, window genesis timestamp mismatch, responder blacklisted, the held genesis is kept`: UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P127
 - `genesis-case window snapshot unaltered → accepted, responder not blacklisted, the genesis stays the genuine one`: UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P128
 - `genesis-case window applied while the chain has not yet expired its kill period → not synced with no verdict, the window named unsettled, responder not blacklisted, the held genesis is kept`: UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P129
+- `a synced proof whose hops consume a top-up → the inbound runs its staging reads are loaded before the state mutex, never under it, and the payload is accepted`: UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P135

@@ -609,6 +609,8 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-10-jmvhtb.t2.p21"></a>`REQ-SP-10-JMVHTB.T2.P21` — Two audits in one window: the lagging participant audits the window's dispute, then a second dispute of the same head; both are valid with no counter, nothing replayed is stored, the head's state is an audit result, and the window's reduce data is found.
 
+<a id="req-sp-10-jmvhtb.t2.p22"></a>`REQ-SP-10-JMVHTB.T2.P22` — A dispute whose last milestone ends at its final point, with auditing data omitted, audited by a node that does not hold that point's state: nothing is replayed; the audit result holds the latest snapshot and no state.
+
 #### <a id="req-sp-9-rnxp56.t2"></a>`REQ-SP-9-RNXP56.T2`
 
 **Requirements / invariants:**
