@@ -65,7 +65,8 @@ contract LocalDiamond is StateChannelManagerProxy {
             _evidenceTime,
             _disputeExecutionGasLimit,
             _maxChannelParticipants,
-            0 // the mirror never runs an upload: the default upload bound
+            0, // the mirror never runs an upload: the default upload bound
+            0 // and the default snapshot bound
         )
     {}
 

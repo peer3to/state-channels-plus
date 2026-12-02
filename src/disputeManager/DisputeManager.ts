@@ -219,7 +219,7 @@ class DisputeManager {
             if (!constructed) {
                 this.storage.disputes.storeDisputedFork(forkId, false);
                 this.logger.info(
-                    "no dispute: this view is behind the chain's anchor, a synced run is not replayed to its end, or no valid dispute fits the upload cap",
+                    "no dispute: this view is behind the chain's anchor, a synced run is not replayed to its end, no valid dispute fits the upload cap, or a milestone snapshot is above the chain's bound",
                     { forkId, channelId: this.channelId }
                 );
                 return {};

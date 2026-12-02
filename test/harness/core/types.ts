@@ -75,6 +75,8 @@ export type HarnessDeploymentParams = {
     facetAddresses?: string[];
     /** The deployed dispute upload cap in bytes; unset keeps the contract default. */
     maxDisputeUploadBytes?: number;
+    /** The deployed bound of one encoded milestone snapshot in bytes; unset keeps the contract default. */
+    maxMilestoneSnapshotBytes?: number;
 };
 
 export type HarnessOnChainContractsDeploymentParams = HarnessDeploymentParams;
@@ -151,6 +153,8 @@ export type HarnessOptions<
     disputeExecutionGasLimit?: number;
     /** The deployed dispute upload cap in bytes; unset keeps the contract default. */
     maxDisputeUploadBytes?: number;
+    /** The deployed bound of one encoded milestone snapshot in bytes; unset keeps the contract default. */
+    maxMilestoneSnapshotBytes?: number;
     autoConnect?: boolean;
     /** Maximum SDK peers to boot at once. Defaults to two; see PeerTestHarness.setup. */
     peerSetupConcurrency?: number;

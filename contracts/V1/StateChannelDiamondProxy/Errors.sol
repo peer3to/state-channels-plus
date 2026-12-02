@@ -71,6 +71,9 @@ error CantWithdrawMoreThanDeposits(uint256 totalDepositAmount, uint256 totalWith
 //Dispute errors
 error ErrorDisputerNotMsgSender(address expectedDisputer, address actualSender);
 error ErrorDisputeUploadTooLarge(uint256 encodedDisputeBytes, uint256 maxDisputeUploadBytes);
+error ErrorMilestoneSnapshotTooLarge(
+    uint256 snapshotIndex, uint256 encodedSnapshotBytes, uint256 maxMilestoneSnapshotBytes
+);
 // The snapshots posted next to a dispute that omits its auditing data are not one per milestone (`mismatchIndex` is the
 // milestone count then), or the one at `mismatchIndex` is not the snapshot its milestone's first block commits to.
 error ErrorMilestoneSnapshotsMismatch(uint256 milestoneCount, uint256 snapshotCount, uint256 mismatchIndex);

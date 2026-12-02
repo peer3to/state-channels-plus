@@ -48,11 +48,21 @@ contract StateProofHarness is
         evidenceTime = 10;
         // the upload size cap has its own cases (DisputeWindowAdmission)
         maxDisputeUploadBytes = type(uint256).max;
+        // the snapshot size bound has its own cases (DisputeMilestoneSnapshots)
+        maxMilestoneSnapshotBytes = type(uint256).max;
         utilityFacetAddress = utilityFacet;
         stateProofFacetAddress = stateProofFacet;
         fraudProofFacetAddress = fraudProofFacet;
         disputeVerificationFacetAddress = address(this);
         stateMachineImplementation = MathStateMachine(stateMachine);
+    }
+
+    function setMaxDisputeUploadBytes(uint256 maxBytes) external {
+        maxDisputeUploadBytes = maxBytes;
+    }
+
+    function setMaxMilestoneSnapshotBytes(uint256 maxBytes) external {
+        maxMilestoneSnapshotBytes = maxBytes;
     }
 
     /// the routed StateProofFacet reads, the `isGenesisSnapshotWithoutTimeCheck` self-call and the

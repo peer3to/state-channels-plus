@@ -1,17 +1,23 @@
 pragma solidity ^0.8.8;
 
 import {StateProofStaging} from "../harness/StateProofStaging.sol";
-import {ErrorMilestoneSnapshotsMismatch} from "../../../contracts/V1/StateChannelDiamondProxy/Errors.sol";
+import {
+    ErrorMilestoneSnapshotTooLarge,
+    ErrorMilestoneSnapshotsMismatch
+} from "../../../contracts/V1/StateChannelDiamondProxy/Errors.sol";
 import {DisputeFraudProofType, MilestoneProof} from "../../../contracts/V1/types/ProofTypes.sol";
 import "../../../contracts/V1/types/DataTypes.sol";
 import "../../../contracts/V1/types/DisputeTypes.sol";
 
 /// The milestone snapshots an upload without auditing data posts: one per milestone, each the one its milestone's first
 /// block commits to unless that block is at or below the same-fork anchor or does not decode. The chain only checks and
-/// emits them. The channel {A, B} is anchored at height 5 unless a case says otherwise; A uploads, B challenges.
+/// emits them. Each encoded entry is bounded, also when the dispute posts its auditing data. The channel {A, B} is
+/// anchored at height 5 unless a case says otherwise; A uploads, B challenges.
 // test naming: test_<subject>_<scenario>
 contract DisputeMilestoneSnapshotsTest is StateProofStaging {
     uint256 internal constant ABOVE_ANCHOR = ANCHOR_HEIGHT + 1;
+    /// a whole number of words, so an encoding can be exactly at it
+    uint256 internal constant SNAPSHOT_BOUND = 3_072;
 
     function setUp() public {
         _stageGenesisChannel();
@@ -167,6 +173,94 @@ contract DisputeMilestoneSnapshotsTest is StateProofStaging {
         _expectUploadReverts(dispute, _entries(_unrelated()), 0);
     }
 
+    // ---- the size of one snapshot ----
+
+    function test_size_everySnapshotAtTheBoundLands() public {
+        harness.setMaxMilestoneSnapshotBytes(SNAPSHOT_BOUND);
+        (Dispute memory dispute, StateSnapshot[] memory snapshots) =
+            _paddedHops(SNAPSHOT_BOUND, SNAPSHOT_BOUND, SNAPSHOT_BOUND);
+
+        _upload(dispute, snapshots);
+
+        assertTrue(harness.isCommitted(dispute));
+    }
+
+    function test_size_oneByteOverTheBoundReverts() public {
+        harness.setMaxMilestoneSnapshotBytes(SNAPSHOT_BOUND - 1);
+        (Dispute memory dispute, StateSnapshot[] memory snapshots) = _paddedHops(1_024, SNAPSHOT_BOUND, 1_024);
+
+        _expectTooLarge(dispute, snapshots, 1, SNAPSHOT_BOUND, SNAPSHOT_BOUND - 1);
+    }
+
+    function test_size_firstSnapshotOverTheBoundReverts() public {
+        harness.setMaxMilestoneSnapshotBytes(SNAPSHOT_BOUND);
+        (Dispute memory dispute, StateSnapshot[] memory snapshots) = _paddedHops(SNAPSHOT_BOUND + 32, 1_024, 1_024);
+
+        _expectTooLarge(dispute, snapshots, 0, SNAPSHOT_BOUND + 32, SNAPSHOT_BOUND);
+    }
+
+    function test_size_middleSnapshotOverTheBoundReverts() public {
+        harness.setMaxMilestoneSnapshotBytes(SNAPSHOT_BOUND);
+        (Dispute memory dispute, StateSnapshot[] memory snapshots) = _paddedHops(1_024, SNAPSHOT_BOUND + 32, 1_024);
+
+        _expectTooLarge(dispute, snapshots, 1, SNAPSHOT_BOUND + 32, SNAPSHOT_BOUND);
+    }
+
+    function test_size_lastSnapshotOverTheBoundReverts() public {
+        harness.setMaxMilestoneSnapshotBytes(SNAPSHOT_BOUND);
+        (Dispute memory dispute, StateSnapshot[] memory snapshots) = _paddedHops(1_024, 1_024, SNAPSHOT_BOUND + 32);
+
+        _expectTooLarge(dispute, snapshots, 2, SNAPSHOT_BOUND + 32, SNAPSHOT_BOUND);
+    }
+
+    function test_size_ignoredSnapshotBelowTheAnchorOverTheBoundReverts() public {
+        harness.setMaxMilestoneSnapshotBytes(SNAPSHOT_BOUND);
+        (Dispute memory dispute, StateSnapshot[] memory snapshots) = _belowAndAboveAnchor();
+        _pad(snapshots[0], SNAPSHOT_BOUND + 32);
+
+        _expectTooLarge(dispute, snapshots, 0, SNAPSHOT_BOUND + 32, SNAPSHOT_BOUND);
+    }
+
+    function test_size_postedSnapshotsAtTheBoundLand() public {
+        harness.setMaxMilestoneSnapshotBytes(SNAPSHOT_BOUND);
+        (Dispute memory dispute, StateSnapshot[] memory snapshots) =
+            _paddedHops(SNAPSHOT_BOUND, SNAPSHOT_BOUND, SNAPSHOT_BOUND);
+        DisputeAuditingData memory data = _postData(dispute, snapshots);
+
+        _uploadPosted(dispute, data);
+
+        assertTrue(harness.isCommitted(dispute));
+    }
+
+    function test_size_postedSnapshotOneByteOverTheBoundReverts() public {
+        harness.setMaxMilestoneSnapshotBytes(SNAPSHOT_BOUND - 1);
+        (Dispute memory dispute, StateSnapshot[] memory snapshots) = _paddedHops(1_024, SNAPSHOT_BOUND, 1_024);
+
+        _expectPostedTooLarge(dispute, snapshots, 1, SNAPSHOT_BOUND, SNAPSHOT_BOUND - 1);
+    }
+
+    function test_size_postedFirstSnapshotOverTheBoundReverts() public {
+        harness.setMaxMilestoneSnapshotBytes(SNAPSHOT_BOUND);
+        (Dispute memory dispute, StateSnapshot[] memory snapshots) = _paddedHops(SNAPSHOT_BOUND + 32, 1_024, 1_024);
+
+        _expectPostedTooLarge(dispute, snapshots, 0, SNAPSHOT_BOUND + 32, SNAPSHOT_BOUND);
+    }
+
+    function test_size_postedLastSnapshotOverTheBoundReverts() public {
+        harness.setMaxMilestoneSnapshotBytes(SNAPSHOT_BOUND);
+        (Dispute memory dispute, StateSnapshot[] memory snapshots) = _paddedHops(1_024, 1_024, SNAPSHOT_BOUND + 32);
+
+        _expectPostedTooLarge(dispute, snapshots, 2, SNAPSHOT_BOUND + 32, SNAPSHOT_BOUND);
+    }
+
+    function test_size_postedSnapshotBelowTheAnchorOverTheBoundReverts() public {
+        harness.setMaxMilestoneSnapshotBytes(SNAPSHOT_BOUND);
+        (Dispute memory dispute, StateSnapshot[] memory snapshots) = _belowAndAboveAnchor();
+        _pad(snapshots[0], SNAPSHOT_BOUND + 32);
+
+        _expectPostedTooLarge(dispute, snapshots, 0, SNAPSHOT_BOUND + 32, SNAPSHOT_BOUND);
+    }
+
     // ---- the anchor moves between build and landing ----
 
     function test_anchorMoves_honestArrayLandsAfterTheAnchorRoseOverItsFirstMilestones() public {
@@ -292,6 +386,78 @@ contract DisputeMilestoneSnapshotsTest is StateProofStaging {
         assertEq(harness.commitmentCount(CHANNEL, forkId), 0, "no dispute is committed");
     }
 
+    /// the upload reverts on the encoded size of the snapshot at `index` and opens no window
+    function _expectTooLarge(
+        Dispute memory dispute,
+        StateSnapshot[] memory snapshots,
+        uint256 index,
+        uint256 encodedBytes,
+        uint256 bound
+    ) internal {
+        DisputeConfirmation memory confirmation = _uploadConfirmation(dispute);
+        vm.expectRevert(abi.encodeWithSelector(ErrorMilestoneSnapshotTooLarge.selector, index, encodedBytes, bound));
+        vm.prank(dispute.input.disputer);
+        harness.uploadDispute(confirmation, snapshots);
+        assertEq(harness.commitmentCount(CHANNEL, forkId), 0, "no dispute is committed");
+    }
+
+    /// `_expectTooLarge` of an upload posting its auditing data
+    function _expectPostedTooLarge(
+        Dispute memory dispute,
+        StateSnapshot[] memory snapshots,
+        uint256 index,
+        uint256 encodedBytes,
+        uint256 bound
+    ) internal {
+        DisputeAuditingData memory data = _postData(dispute, snapshots);
+        DisputeConfirmation memory confirmation = _uploadConfirmation(dispute);
+        vm.expectRevert(abi.encodeWithSelector(ErrorMilestoneSnapshotTooLarge.selector, index, encodedBytes, bound));
+        vm.prank(dispute.input.disputer);
+        harness.uploadDisputeWithCalldata(confirmation, data);
+        assertEq(harness.commitmentCount(CHANNEL, forkId), 0, "no dispute is committed");
+    }
+
+    function _uploadPosted(Dispute memory dispute, DisputeAuditingData memory data) internal {
+        DisputeConfirmation memory confirmation = _uploadConfirmation(dispute);
+        vm.prank(dispute.input.disputer);
+        harness.uploadDisputeWithCalldata(confirmation, data);
+    }
+
+    /// `dispute` commits to posting `snapshots` with its auditing data
+    function _postData(Dispute memory dispute, StateSnapshot[] memory snapshots)
+        internal
+        view
+        returns (DisputeAuditingData memory data)
+    {
+        data.genesisStateSnapshotData = genesisData;
+        data.milestoneSnapshots = snapshots;
+        dispute.postedAuditingData = true;
+        dispute.input.disputeAuditingDataHash = keccak256(abi.encode(data));
+    }
+
+    /// pads `snapshot`'s free balance data so it encodes to `encodedBytes`
+    function _pad(StateSnapshot memory snapshot, uint256 encodedBytes) internal pure {
+        snapshot.snapshotData.totalWithdrawals.data = new bytes(encodedBytes - abi.encode(snapshot).length);
+        assertEq(abi.encode(snapshot).length, encodedBytes, "premise: the snapshot has the size under test");
+    }
+
+    /// `_threeHops` whose snapshots encode to the given sizes
+    function _paddedHops(uint256 firstBytes, uint256 secondBytes, uint256 thirdBytes)
+        internal
+        view
+        returns (Dispute memory dispute, StateSnapshot[] memory snapshots)
+    {
+        snapshots = _entries(
+            _snapshot(10, genesisData.participants),
+            _snapshot(20, genesisData.participants),
+            _snapshot(30, genesisData.participants)
+        );
+        _pad(snapshots[0], firstBytes);
+        _pad(snapshots[1], secondBytes);
+        _pad(snapshots[2], thirdBytes);
+        dispute = _hopsOf(snapshots);
+    }
+
     /// the three-hop dispute with another snapshot at `index` alone
     function _expectMismatchReverts(uint256 index) internal {
         (Dispute memory dispute, StateSnapshot[] memory snapshots) = _threeHops();
@@ -306,7 +472,12 @@ contract DisputeMilestoneSnapshotsTest is StateProofStaging {
             _snapshot(20, genesisData.participants),
             _snapshot(30, genesisData.participants)
         );
-        dispute = _disputeBy(
+        dispute = _hopsOf(snapshots);
+    }
+
+    /// A's dispute of one hop per entry of the three `snapshots`
+    function _hopsOf(StateSnapshot[] memory snapshots) internal view returns (Dispute memory) {
+        return _disputeBy(
             alice,
             _three(
                 _hopRun(snapshots[0], 1, _signers(ALICE_KEY, BOB_KEY)),

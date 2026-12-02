@@ -13,6 +13,7 @@ contract DisputeManagerFacet is StateChannelCommon {
     {
         Dispute memory dispute = abi.decode(disputeConfirmation.signedDispute.encodedDispute, (Dispute));
         require(!dispute.postedAuditingData, ErrorDisputePostedAuditingDataMismatch(false, dispute.postedAuditingData));
+        _requireMilestoneSnapshotSizes(milestoneSnapshots);
         _requireMilestoneSnapshots(dispute, milestoneSnapshots);
         (bool isFinal, uint256 creationTimestamp) = _uploadDispute(disputeConfirmation);
 
@@ -37,6 +38,7 @@ contract DisputeManagerFacet is StateChannelCommon {
             dispute.input.disputeAuditingDataHash == disputeAuditingDataHash,
             ErrorAuditingDataHashMismatch(dispute.input.disputeAuditingDataHash, disputeAuditingDataHash)
         );
+        _requireMilestoneSnapshotSizes(disputeAuditingData.milestoneSnapshots);
         (bool isFinal, uint256 creationTimestamp) = _uploadDispute(disputeConfirmation);
 
         emit DisputeCommittedWithAuditingData(
@@ -50,6 +52,19 @@ contract DisputeManagerFacet is StateChannelCommon {
     }
 
     // ********************** Internal/private functions
+
+    /// A kill carries a posted snapshot next to the dispute and a final proof: the bound keeps room for them in one
+    /// transaction. Every entry counts: a moved anchor or fork can make any of them the one a kill needs.
+    function _requireMilestoneSnapshotSizes(StateSnapshot[] memory milestoneSnapshots) internal view {
+        uint256 maxSnapshotBytes = _getMaxMilestoneSnapshotBytes();
+        for (uint256 i = 0; i < milestoneSnapshots.length; i++) {
+            uint256 encodedSnapshotBytes = abi.encode(milestoneSnapshots[i]).length;
+            require(
+                encodedSnapshotBytes <= maxSnapshotBytes,
+                ErrorMilestoneSnapshotTooLarge(i, encodedSnapshotBytes, maxSnapshotBytes)
+            );
+        }
+    }
 
     /// One snapshot per milestone, each the one its milestone's first block commits to. A first block at or below the
     /// same-fork anchor, or one that does not decode, binds none: the walk reads no snapshot for it.

@@ -15,6 +15,7 @@ contract DisputeWindowAdmissionHarness is DisputeManagerFacet, DisputeWindowSeed
         evidenceTime = 10;
         utilityFacetAddress = address(new UtilityFacet());
         maxDisputeUploadBytes = type(uint256).max;
+        maxMilestoneSnapshotBytes = type(uint256).max;
     }
 
     function setMaxDisputeUploadBytes(uint256 maxBytes) external {

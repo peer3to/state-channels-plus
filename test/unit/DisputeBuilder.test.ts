@@ -25,6 +25,9 @@ const BELOW_ANY_DISPUTE_UPLOAD_CAP = 512;
 // 0..1, of the dispute at block 1 (2,144 bytes, signed by all) and at block 2
 // (3,168 bytes, unsigned by the disputer): see the premises of the cut test
 const CUT_DISPUTE_UPLOAD_CAP = 2_656;
+// the encoded size of a three-peer channel's milestone snapshot: see the
+// premise of the bound test
+const MILESTONE_SNAPSHOT_BYTES = 768;
 
 describe("Unit: DisputeBuilder", function () {
     describe("constructDispute → reuse", function () {
@@ -607,6 +610,73 @@ describe("Unit: DisputeBuilder", function () {
                     cut.auditingData
                 )
             ).to.equal(true);
+        });
+    });
+
+    describe("constructDispute → milestone snapshot bound", function () {
+        it("a milestone snapshot whose encoded size equals the deployed bound → the dispute is built", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 2, {
+                maxMilestoneSnapshotBytes: MILESTONE_SNAPSHOT_BYTES
+            }); // blocks 0..1
+
+            const built = await h.dispute.fetchConstructedDispute(
+                0,
+                h.activeForkId!
+            );
+
+            // premise: the bound is the size of the one milestone snapshot
+            expect(
+                built.auditingData.milestoneSnapshots.map((snapshot) =>
+                    ethers.dataLength(
+                        Codec.encode(snapshot, Type.StateSnapshot)
+                    )
+                )
+            ).to.deep.equal([MILESTONE_SNAPSHOT_BYTES]);
+        });
+
+        it("a milestone snapshot one byte above the deployed bound → no dispute is built and a dispute attempt sends no transaction", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 2, {
+                maxMilestoneSnapshotBytes: MILESTONE_SNAPSHOT_BYTES - 1
+            }); // blocks 0..1
+            const forkId = h.activeForkId!;
+            const peer = h.getPeer(0);
+            for (const { index } of h.peers)
+                await h.rpcStub.suppressTimeoutCheck(index);
+            const sentBefore = await h.provider.getTransactionCount(
+                peer.address,
+                "pending"
+            );
+
+            const r = await h.execOnHost(
+                peer,
+                async (sm, args) => {
+                    const built = await sm.disputeManager.constructDispute(
+                        args.forkId
+                    );
+                    const attempt = await sm.disputeManager.dispute(
+                        args.forkId
+                    );
+                    return {
+                        isBuilt: built !== undefined,
+                        attempt,
+                        isForkHeldAsDisputed: sm.storage.disputes.didIDispute(
+                            args.forkId
+                        )
+                    };
+                },
+                { forkId }
+            );
+
+            expect(r).to.deep.equal({
+                isBuilt: false,
+                attempt: {},
+                isForkHeldAsDisputed: false
+            });
+            expect(
+                await h.provider.getTransactionCount(peer.address, "pending")
+            ).to.equal(sentBefore);
         });
     });
 

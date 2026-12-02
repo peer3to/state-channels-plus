@@ -11,10 +11,11 @@ export async function assertDeployedMaximum(maximum?: number) {
     const expected = maximum ?? DEFAULT_MAX_CHANNEL_PARTICIPANTS;
     const managerAddress = await h.channelManager.getAddress();
     // Coupled to contracts/V1/StateChannelDiamondProxy/StateChannelManagerStorage.sol:
-    // slots 0..6 are p2pTime, agreementTime, chainFallbackTime, evidenceTime,
-    // gasLimit, maxChannelParticipants and maxDisputeUploadBytes (uint256 each);
-    // implementation is slot 7. Update this index if that storage layout changes.
-    const implementationSlot = await h.provider.getStorage(managerAddress, 7);
+    // slots 0..7 are p2pTime, agreementTime, chainFallbackTime, evidenceTime,
+    // gasLimit, maxChannelParticipants, maxDisputeUploadBytes and
+    // maxMilestoneSnapshotBytes (uint256 each);
+    // implementation is slot 8. Update this index if that storage layout changes.
+    const implementationSlot = await h.provider.getStorage(managerAddress, 8);
     const implementation = ethers.getAddress(
         ethers.dataSlice(implementationSlot, 12)
     );

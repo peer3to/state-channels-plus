@@ -10,6 +10,7 @@ contract ThresholdShortcutChainSlashesHarness is DisputeManagerFacet, DisputeVer
         evidenceTime = 10;
         utilityFacetAddress = address(new UtilityFacet());
         maxDisputeUploadBytes = type(uint256).max;
+        maxMilestoneSnapshotBytes = type(uint256).max;
     }
 
     function seedParticipants(bytes32 channelId, address[] memory participants) external {

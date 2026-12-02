@@ -324,6 +324,11 @@ contract UtilityFacet is UtilityFacetInterface, StateChannelCommon {
         return _getMaxDisputeUploadBytes();
     }
 
+    /// The largest encoded milestone snapshot, in bytes, a dispute upload accepts.
+    function getMaxMilestoneSnapshotBytes() public view returns (uint256) {
+        return _getMaxMilestoneSnapshotBytes();
+    }
+
     function getBlockCallDataCommitment(bytes32 channelId, bytes32 forkId, uint256 blockHeight, address participant)
         public
         view

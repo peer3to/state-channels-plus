@@ -92,6 +92,7 @@ abstract contract StateChannelManagerInterface is StateChannelManagerEvents {
     function getMaxChannelParticipants() public view virtual returns (uint256);
 
     function getMaxDisputeUploadBytes() public view virtual returns (uint256);
+    function getMaxMilestoneSnapshotBytes() public view virtual returns (uint256);
 
     function getBlockCallDataCommitment(bytes32 channelId, bytes32 forkId, uint256 blockHeight, address participant)
         public

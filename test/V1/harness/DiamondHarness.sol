@@ -85,7 +85,8 @@ abstract contract DiamondHarness is Test {
                         0, // evidenceTime -> default
                         0, // disputeExecutionGasLimit -> default
                         MAX_CHANNEL_PARTICIPANTS,
-                        0 // maxDisputeUploadBytes -> default
+                        0, // maxDisputeUploadBytes -> default
+                        0 // maxMilestoneSnapshotBytes -> default
                     )
                 )
             )

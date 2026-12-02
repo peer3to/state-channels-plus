@@ -10,9 +10,11 @@ import {
 } from "../../../contracts/V1/StateChannelDiamondProxy/Errors.sol";
 import {
     DisputeConflictsWithFinalState,
-    DisputeFinalPointRegression
+    DisputeFinalPointRegression,
+    DisputeInvalidBlockInStateProofApplyFraudProof,
+    DisputeInvalidStateProof
 } from "../../../contracts/V1/types/DisputeFraudProofTypes.sol";
-import {BlockDoubleSignProof} from "../../../contracts/V1/types/FraudProofTypes.sol";
+import {BlockDoubleSignProof, BlockInvalidStateTransitionProof} from "../../../contracts/V1/types/FraudProofTypes.sol";
 import {MESSAGE_TYPE_JOIN} from "../../../contracts/V1/types/MessageTypeHashes.sol";
 import "../../../contracts/V1/types/DataTypes.sol";
 import "../../../contracts/V1/types/DisputeTypes.sol";
@@ -56,6 +58,11 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
     uint256 internal constant SHORT_CONFLICT_RUN = 16;
     /// the largest final proof's hop count a kill must carry next to a dispute at the upload cap
     uint256 internal constant FINAL_HOP_BOUND = 4;
+    /// the hop count an upload at the cap holds at 32 participants
+    uint256 internal constant LARGE_UPLOAD_HOPS = 5;
+    /// the padding of the posted dispute whose tail replay does not fit: the tail block's data and the state before it
+    uint256 internal constant PADDED_TAIL_BYTES = 18_000;
+    uint256 internal constant PADDED_STATE_BYTES = 18_000;
     /// the per-block bounds on F's walk over its consumed inbound blocks, cooled: measured 13,051 gas per block
     /// (TOP_UP_RUN top-ups and L's JOIN); the bounds keep a factor of two each way. A walk that skips the inbound
     /// blocks costs a few hundred gas per block and falls below the lower bound
@@ -1326,6 +1333,112 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
         console.log("kill transaction gas", transactionGas);
     }
 
+    // ---- the room a kill keeps next to a padded upload ----
+
+    function test_killRoom_regressionOfADisputeWithoutDataAtBothBounds() public {
+        FullUpload memory full = _fullUpload(1000, false);
+
+        _uploadFull(full);
+        bytes memory kill = _regressionKill(full);
+
+        _assertKillFits(full, kill);
+    }
+
+    function test_killRoom_regressionOfAPostedDisputeAtBothBounds() public {
+        FullUpload memory full = _fullUpload(1000, true);
+
+        _uploadFull(full);
+        bytes memory kill = _regressionKill(full);
+
+        _assertKillFits(full, kill);
+    }
+
+    /// F's last hop is at 90: the side final point at 90 commits another snapshot
+    function test_killRoom_conflictOfADisputeWithoutDataAtBothBounds() public {
+        FullUpload memory full = _fullUpload(90, false);
+
+        _uploadFull(full);
+        bytes memory kill = _conflictKill(full);
+
+        _assertKillFits(full, kill);
+    }
+
+    function test_killRoom_conflictOfAPostedDisputeAtBothBounds() public {
+        FullUpload memory full = _fullUpload(90, true);
+
+        _uploadFull(full);
+        bytes memory kill = _conflictKill(full);
+
+        _assertKillFits(full, kill);
+    }
+
+    function test_killRoom_wholeStepOfADisputeWithoutDataAtBothBounds() public {
+        FullUpload memory full = _fullFaultyUpload(false);
+
+        _uploadFull(full);
+        bytes memory kill = _stepKill(full, false);
+
+        _assertKillFits(full, kill);
+    }
+
+    function test_killRoom_wholeStepOfAPostedDisputeAtBothBounds() public {
+        FullUpload memory full = _fullFaultyUpload(true);
+
+        _uploadFull(full);
+        bytes memory kill = _stepKill(full, false);
+
+        _assertKillFits(full, kill);
+    }
+
+    function test_killRoom_blockStepOfADisputeWithoutDataAtBothBounds() public {
+        FullUpload memory full = _fullFaultyUpload(false);
+        _breakLastBlock(full);
+
+        _uploadFull(full);
+        bytes memory kill = _stepKill(full, true);
+
+        _assertKillFits(full, kill);
+    }
+
+    function test_killRoom_blockStepOfAPostedDisputeAtBothBounds() public {
+        FullUpload memory full = _fullFaultyUpload(true);
+        _breakLastBlock(full);
+
+        _uploadFull(full);
+        bytes memory kill = _stepKill(full, true);
+
+        _assertKillFits(full, kill);
+    }
+
+    /// The posted side dispute pads its one tail block and the state before it: the replay challenge of that block
+    /// carries the block twice and the state, and does not fit; the regression kill carries the block once.
+    function test_killRoom_regressionOfAPostedDisputeWhoseTailReplayDoesNotFit() public {
+        FullUpload memory full = _fullUploadWith(1000, true, PADDED_TAIL_BYTES, PADDED_STATE_BYTES);
+        BlockConfirmation[] memory blocks = full.side.input.stateProof.milestones[0].blockConfirmations;
+        BlockInvalidStateTransitionProof memory replay;
+        replay.invalidBlock = blocks[1].signedBlock;
+        replay.previousBlock = blocks[0].signedBlock;
+        replay.previousBlockStateSnapshot = full.snapshots[0];
+        replay.previousStateStateMachineState = full.data.latestFinalizedStateStateMachineState;
+        DisputeInvalidBlockInStateProofApplyFraudProof memory challenge;
+        challenge.blockIndex = 1;
+        challenge.fraudProof.encodedProof = abi.encode(replay);
+
+        _uploadFull(full);
+        assertTrue(_isEligible(full.side, 1), "premise: the tail block can be challenged by its replay");
+        assertGt(
+            _killCall(
+                full.side, DisputeFraudProofType.DisputeInvalidBlockInStateProofApplyFraudProof, abi.encode(challenge)
+            )
+            .length,
+            MAX_CALLDATA_BYTES,
+            "premise: the replay challenge does not fit"
+        );
+        bytes memory kill = _regressionKill(full);
+
+        _assertKillFits(full, kill);
+    }
+
     // ---- the side dispute without auditing data ----
 
     function test_omittedData_sideFinalPointBelowTheFinalPointIsKilledWithThePostedSnapshot() public {
@@ -1669,6 +1782,200 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
             _conflicts(dispute, DisputeConflictsWithFinalState(finalProof, 0, 0, latestFinalized)),
             "no latest finalized point: no conflict"
         );
+    }
+
+    // ---- the upload at both size bounds ----
+
+    /// A side dispute whose encoding is exactly the deployed upload cap and whose every milestone snapshot is exactly
+    /// the deployed snapshot bound, and the proof of the seated last participant's final point with FINAL_HOP_BOUND
+    /// hops. `data` is its posted auditing data, empty when it posts none.
+    struct FullUpload {
+        Dispute side;
+        StateSnapshot[] snapshots;
+        DisputeAuditingData data;
+        ProofWalkInput finalProof;
+        uint256 uploadCap;
+        address challenger;
+    }
+
+    /// one hop of the openers at `height` and one tail block of A
+    function _fullUpload(uint256 height, bool posted) internal returns (FullUpload memory) {
+        return _fullUploadWith(height, posted, 0, 0);
+    }
+
+    /// `_fullUpload` whose tail block carries `tailBytes` of transaction data and whose hop's state ends in `stateBytes`
+    /// of padding
+    function _fullUploadWith(uint256 height, bool posted, uint256 tailBytes, uint256 stateBytes)
+        internal
+        returns (FullUpload memory full)
+    {
+        (uint256[] memory keys, address[] memory openers, bytes32 openingHash) = _stageFullUpload(full);
+        (StateSnapshot memory point, bytes memory state) =
+            _mathSnapshot(height, openers, new uint256[](openers.length), openingHash, 1);
+        state = bytes.concat(state, _junk(stateBytes));
+        point.snapshotData.stateMachineStateHash = keccak256(state);
+        _padToSnapshotBound(point);
+        full.snapshots = _entries(point);
+        MilestoneProof memory run = _hopRun(point, 2, _withoutLastKey(keys));
+        (StateSnapshot memory latest,) =
+            _mathSnapshot(height + 1, openers, new uint256[](openers.length), openingHash, 1);
+        Block memory tail = _decode(run, 1);
+        tail.transaction.body.data = _junk(tailBytes);
+        tail.stateSnapshotHash = keccak256(abi.encode(latest));
+        _replaceBlock(run, 1, tail, _signers(ALICE_KEY));
+        full.side = _disputeBy(alice, _one(run));
+        _fillUpload(full, latest, state, posted);
+    }
+
+    /// LARGE_UPLOAD_HOPS hops, the last one without the openers' threshold
+    function _fullFaultyUpload(bool posted) internal returns (FullUpload memory full) {
+        (uint256[] memory keys, address[] memory openers, bytes32 openingHash) = _stageFullUpload(full);
+        MilestoneProof[] memory milestones = new MilestoneProof[](LARGE_UPLOAD_HOPS);
+        full.snapshots = new StateSnapshot[](LARGE_UPLOAD_HOPS);
+        bytes memory latestState;
+        for (uint256 i = 0; i < LARGE_UPLOAD_HOPS; i++) {
+            (full.snapshots[i], latestState) =
+                _mathSnapshot(1000 + 10 * i, openers, new uint256[](openers.length), openingHash, 1);
+            _padToSnapshotBound(full.snapshots[i]);
+            milestones[i] =
+                _hopRun(full.snapshots[i], 1, i == LARGE_UPLOAD_HOPS - 1 ? _signers(ALICE_KEY) : _withoutLastKey(keys));
+        }
+        full.side = _disputeBy(alice, milestones);
+        _fillUpload(full, full.snapshots[LARGE_UPLOAD_HOPS - 1], latestState, posted);
+    }
+
+    /// the last milestone's block carries no valid author signature
+    function _breakLastBlock(FullUpload memory full) internal pure {
+        full.side.input.stateProof.milestones[LARGE_UPLOAD_HOPS - 1].blockConfirmations[0].signedBlock.signature =
+            new bytes(65);
+    }
+
+    function _stageFullUpload(FullUpload memory full)
+        internal
+        returns (uint256[] memory keys, address[] memory openers, bytes32 openingHash)
+    {
+        address[] memory set;
+        bytes32 joinHash;
+        (set, keys, openingHash, joinHash) = _seedLargeChannel();
+        openers = _withoutLast(set);
+        full.challenger = set[LARGE_PARTICIPANTS - 1];
+        full.uploadCap = deployDiamond().getMaxDisputeUploadBytes();
+        harness.setMaxDisputeUploadBytes(full.uploadCap);
+        harness.setMaxMilestoneSnapshotBytes(deployDiamond().getMaxMilestoneSnapshotBytes());
+        MilestoneProof[] memory milestones = new MilestoneProof[](FINAL_HOP_BOUND);
+        StateSnapshot[] memory snapshots = new StateSnapshot[](FINAL_HOP_BOUND);
+        for (uint256 i = 0; i < FINAL_HOP_BOUND; i++) {
+            (snapshots[i],) = _mathSnapshot(60 + 10 * i, set, new uint256[](LARGE_PARTICIPANTS), joinHash, 3);
+            milestones[i] = _hopRun(snapshots[i], 1, keys);
+        }
+        full.finalProof = _finalProof(forkId, milestones, snapshots);
+        full.finalProof.genesisStateSnapshotData = genesisData;
+    }
+
+    /// pads `point`'s free balance data so its encoding is exactly the deployed snapshot bound
+    function _padToSnapshotBound(StateSnapshot memory point) internal {
+        uint256 bound = deployDiamond().getMaxMilestoneSnapshotBytes();
+        point.snapshotData.totalWithdrawals.data = _junk(bound - abi.encode(point).length);
+        assertEq(abi.encode(point).length, bound, "premise: the snapshot is exactly at the bound");
+    }
+
+    /// the chain's inbound head, the posted data, and free timeout bytes up to exactly the upload cap
+    function _fillUpload(FullUpload memory full, StateSnapshot memory latest, bytes memory latestState, bool posted)
+        internal
+        view
+    {
+        Dispute memory side = full.side;
+        // F's hops consumed every inbound block
+        side.input.latestInboundMessageBlockHash =
+        full.finalProof.milestoneSnapshots[0].snapshotData.latestInboundMessageBlockHash;
+        side.input.lastInboundMessageBlockHeight = 3;
+        side.input.latestStateSnapshotHash = keccak256(abi.encode(latest));
+        if (posted) {
+            full.data.genesisStateSnapshotData = genesisData;
+            full.data.milestoneSnapshots = full.snapshots;
+            full.data.latestStateSnapshot = latest;
+            full.data.latestFinalizedStateStateMachineState = latestState;
+            side.postedAuditingData = true;
+            side.input.disputeAuditingDataHash = keccak256(abi.encode(full.data));
+        }
+        side.input.timeout.participantSignatureOnPreviousBlock = _junk(full.uploadCap - abi.encode(side).length);
+    }
+
+    function _junk(uint256 length) internal pure returns (bytes memory data) {
+        data = new bytes(length);
+        for (uint256 i = 0; i < length; i++) {
+            data[i] = 0xff;
+        }
+    }
+
+    function _uploadFull(FullUpload memory full) internal {
+        assertEq(abi.encode(full.side).length, full.uploadCap, "premise: the dispute is exactly at the cap");
+        DisputeConfirmation memory confirmation = _uploadConfirmation(full.side);
+        bytes memory callData = full.side.postedAuditingData
+            ? abi.encodeCall(harness.uploadDisputeWithCalldata, (confirmation, full.data))
+            : abi.encodeCall(harness.uploadDispute, (confirmation, full.snapshots));
+        assertLe(callData.length, MAX_CALLDATA_BYTES, "premise: the upload fits one transaction");
+        vm.prank(alice);
+        (bool landed,) = address(harness).call(callData);
+        assertTrue(landed && harness.isCommitted(full.side), "premise: the upload lands");
+        console.log("upload calldata bytes", callData.length);
+    }
+
+    function _killCall(Dispute memory dispute, DisputeFraudProofType proofType, bytes memory encodedProof)
+        internal
+        view
+        returns (bytes memory)
+    {
+        DisputeFraudProof[] memory proofs = new DisputeFraudProof[](1);
+        proofs[0] = DisputeFraudProof({
+            proofType: proofType, participant: dispute.input.disputer, dispute: dispute, encodedProof: encodedProof
+        });
+        return abi.encodeCall(harness.applyDisputeFraudProofs, (proofs));
+    }
+
+    function _regressionKill(FullUpload memory full) internal view returns (bytes memory) {
+        return _killCall(
+            full.side,
+            DisputeFraudProofType.DisputeFinalPointRegression,
+            _regressionProof(full.finalProof, full.snapshots[0])
+        );
+    }
+
+    function _conflictKill(FullUpload memory full) internal view returns (bytes memory) {
+        return _killCall(
+            full.side,
+            DisputeFraudProofType.DisputeConflictsWithFinalState,
+            abi.encode(DisputeConflictsWithFinalState(full.finalProof, 0, 0, full.snapshots[0]))
+        );
+    }
+
+    /// the last step's invalid-state-proof kill, as a challenger with every snapshot builds it
+    function _stepKill(FullUpload memory full, bool hasBlockIndex) internal view returns (bytes memory) {
+        DisputeInvalidStateProof memory proof;
+        proof.milestoneIndex = LARGE_UPLOAD_HOPS - 1;
+        proof.hasBlockIndex = hasBlockIndex;
+        if (full.side.postedAuditingData) proof.auditingData = full.data;
+        else proof.auditingData.genesisStateSnapshotData = genesisData;
+        proof.previousStateSnapshot = full.snapshots[LARGE_UPLOAD_HOPS - 2];
+        proof.resultingStateSnapshot = full.snapshots[LARGE_UPLOAD_HOPS - 1];
+        return _killCall(full.side, DisputeFraudProofType.DisputeInvalidStateProof, abi.encode(proof));
+    }
+
+    /// `kill` fits one parachain transaction and the last participant's submission of it kills the dispute
+    function _assertKillFits(FullUpload memory full, bytes memory kill) internal {
+        console.log("kill calldata bytes", kill.length);
+        uint256 calldataGas = _calldataGas(kill);
+        vm.cool(address(harness));
+        vm.prank(full.challenger);
+        uint256 before = gasleft();
+        (bool landed,) = address(harness).call(kill);
+        uint256 transactionGas = TRANSACTION_BASE_GAS + calldataGas + before - gasleft();
+        console.log("kill transaction gas", transactionGas);
+        assertTrue(landed, "the kill does not revert");
+        assertEq(harness.commitmentCount(CHANNEL, forkId), 0, "the dispute is killed");
+        assertFalse(harness.isSlashed(CHANNEL, full.challenger), "the challenger keeps its seat");
+        assertLe(kill.length, MAX_CALLDATA_BYTES, "the kill fits one transaction");
+        assertLt(transactionGas, MAX_TRANSACTION_GAS, "the kill fits one parachain transaction's gas");
     }
 
     // ---- staging ----
