@@ -29,9 +29,11 @@ import {
     CustomEvmError,
     Type,
     Mutex,
+    isProvenSubmissionFailure,
     isReasonlessRevert,
     Logger,
     multicallLastCallRevertData,
+    reExecuteTransaction,
     tryDecodeCustomError,
     tryHandleEvmError
 } from "@/utils";
@@ -683,7 +685,9 @@ class DisputeManager {
                 // again without it, and the kill goes alone in the
                 // finally of `dispute`. Any other failure (a late kill, a cap
                 // below the replay, a refused upload) is the upload's
-                const refusal = tryDecodeCustomError(error)?.name;
+                const refusal = (
+                    await this.multicallRefusal(error, delivery, attempt)
+                )?.name;
                 if (
                     !delivery.isKillInMulticall ||
                     !refusal ||
@@ -707,6 +711,31 @@ class DisputeManager {
                 attempt.txResponse = undefined;
             }
         }
+    }
+
+    /**
+     * The custom error a failed send of `delivery` was refused with. A
+     * mined multicall with the kill that failed has no revert data in its
+     * error: it is re-executed (not sent again) to name the refusal.
+     */
+    private async multicallRefusal(
+        error: unknown,
+        delivery: DisputeDelivery,
+        attempt: DisputeAttempt
+    ): Promise<CustomEvmError | null> {
+        const custom = tryDecodeCustomError(error);
+        if (
+            custom ||
+            !delivery.isKillInMulticall ||
+            !attempt.txResponse ||
+            !isProvenSubmissionFailure(error, null)
+        )
+            return custom;
+        const reExecuted = await reExecuteTransaction(
+            attempt.txResponse,
+            attempt.replayGasLimit
+        );
+        return reExecuted ? tryDecodeCustomError(reExecuted.callError) : null;
     }
 
     /**
