@@ -406,6 +406,12 @@ which also starts the `--parachain` slot nodes), so the tests share no chain
 state. When no node binary can be found, or against a node that does not list
 the endpoints, a test fails at once with `RPC node doesn't support LC endpoints`.
 
+`LightClientPrecompileStub.test.ts` also needs the node to store the revert
+stub at each chain precompile address: node PR #3 plus the stub change
+(`feat/poker-precompile-stub` in `peer3-parachain`, not merged yet). On a node
+without the stub at `0x…0101`, which is every binary built from PR #3 alone,
+its `getCode` asserts fail.
+
 These tests run on the local runner only. No distributed worker protocol
 advertises `lightClient`, because the runner image's pinned node
 (`PEER3_NODE_IMAGE` in
