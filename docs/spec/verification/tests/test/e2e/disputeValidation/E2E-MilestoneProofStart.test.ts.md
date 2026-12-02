@@ -13,7 +13,7 @@ Chain-anchor staging pins the exact snapshot calldata before above-anchor author
 ## Tests
 
 - `E10: omitted data, an inserted hop above the chain anchor lacks the required signatures → the earlier-start auditor kills it on chain from its own snapshots; newer-start auditors accept`: REQ-SP-9-RNXP56.T6.P1, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P61
-- `E10 ext: omitted data, an inserted milestone above the chain anchor skips a height (broken retained link) → the earlier-start auditor kills it on chain from its own snapshots; newer-start auditors accept`: REQ-SP-9-RNXP56.T6.P2, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P62
+- `E10 ext: omitted data, an inserted milestone above the chain anchor repeats the earlier-start auditor's final block (broken retained link) → the earlier-start auditor kills it on chain from its own snapshots; newer-start auditors accept`: REQ-SP-9-RNXP56.T6.P2, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P62
 - `E10: posted data, the row of an earlier milestone above the chain anchor is the head's snapshot → the earlier-start auditor kills it on chain from the posted data; newer-start auditors accept`: REQ-SP-9-RNXP56.T6.P3, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P63
 - `E10 ext: a challenger's forged milestone snapshot against an honest omitted-data dispute → the challenge fails on chain, the challenger is slashed, the disputer is not and its dispute stays committed`: REQ-FP-7-4DD0D7.T7.P3, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P64
 - `E32: a malformed milestone wholly below the chain anchor → every auditor accepts from its trusted start, stores none of it, and the latest-state checks pass`: REQ-SP-9-RNXP56.T6.P4, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P65

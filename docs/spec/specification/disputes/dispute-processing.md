@@ -89,9 +89,7 @@ one, and escalate.
    counters against one dispute, the node sends the one with the largest slash set S that fits the
    65,536-byte transaction limit (the earliest on a tie); a counter that fits no transaction is
    never sent and does not end the audit: the remaining checks still run, and that counter is
-   stored only when they find no other counter or cannot finish. They cannot finish only when the
-   replay base is missing, which only a race causes: the snapshots the dispute posts
-   supply every snapshot the walk reads. When the kill fits but the kill plus the upload
+   stored only when they find no other counter or cannot finish. When the kill fits but the kill plus the upload
    does not, the kill is sent alone first and the node's own dispute is still uploaded in a second
    transaction; a kill that another auditor landed first makes the lone kill a no-op and the upload
    still lands, and a lone kill whose send fails still lets the upload go, its failure reported

@@ -29,7 +29,6 @@
 - [`REQ-LIF-10-QR8NQ9` (Terminal runtime departure)](../../../../specification/settlement/lifecycle.md#req-lif-10-qr8nq9)
 - [`REQ-DISPUTE-PIPE-13-R2QJZN` (Time out only the next height)](../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-13-r2qjzn)
 - [`REQ-FP-7-4DD0D7` (A valid dispute fraud proof applied within the kill period kills the committed…)](../../../../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7)
-- [`REQ-DIS-14-QJ47Y7` (A dispute upload that omits its auditing data MUST post one state snapshot per…)](../../../../specification/disputes/disputes.md#req-dis-14-qj47y7)
 
 ## UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD
 

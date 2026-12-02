@@ -57,6 +57,14 @@ fingerprint that posts its auditing data; the third returns that result. The obs
 are exactly the re-check and the build's confirmation (`[false, false]`) with one local answer: the
 posted dispute is reused with no chain read.
 
+The omitted-data case keeps peer 0's stored proof with its hop at block 1 in front of its last hop
+at block 4 (`stageStoredProofWithEarlierHop`), a valid proof of two milestones whose last one every
+participant signed. It decodes the signed upload: the auditing data is omitted, the proof is the
+block-4 milestone alone, the auditing data names only the snapshot that block commits, and the chain
+accepts the proof (`chainAcceptsDisputeProof`). The posted-data case stages two unposted exits
+(`stageTwoExits`): the latest block lacks the departed participants' signatures, so the data is
+posted, and the upload carries both exit milestones and the latest block, which the chain accepts.
+
 The reduction case constructs on peer 1, lets peer 0 leave through a self-removal dispute, waits for
 peer 1's `onDisputeReducedResultCommitted`, and asserts peer 1 keeps no built dispute for the fork.
 
@@ -73,11 +81,11 @@ peer 1's `onDisputeReducedResultCommitted`, and asserts peer 1 keeps no built di
 - `a newer block committed while construction is held at its state proof → the dispute proves the later block throughout`: UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P2, REQ-DISPUTE-PIPE-6-6FZB9M.T1.P15
 - `our dispute with a timeout claim compared to a self-removal dispute without one → evidence added`: INV-DIS-8-1GY6Q5.T1.P27, UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P15
 - `our dispute without a timeout claim compared to a timeout dispute → no evidence added`: UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P16, INV-DIS-8-1GY6Q5.T1.P33
+- `an own proof of two milestones whose last one every participant signed → the dispute omits its auditing data and uploads only that milestone and its snapshot, which the chain walks`: UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P22, REQ-DA-1-NVV85Z.T1.P7
+- `an own proof of two exit milestones and the latest block, which the departed participants did not sign → the dispute posts its auditing data and uploads every milestone, which the chain walks`: UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P23, REQ-DA-1-NVV85Z.T1.P8
 - `the final point's state held only in the stored proof → the dispute is built and its auditing data carries that state`: UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P19
 - `a dispute naming a snapshot absent from storage → rejects naming that snapshot, no auditing data`: UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P9
 - `a dispute above the deployed upload cap at every height this peer may dispute → no dispute is built`: REQ-DIS-2-PKVZ7E.T1.P36, UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P17
 - `the final point passes the cut height while its proof is built → no dispute is built`: REQ-DIS-2-PKVZ7E.T1.P40, UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P20
 - `a dispute above the upload cap whose cut height is held by its block alone, below the final point → no dispute is built`: REQ-DIS-2-PKVZ7E.T1.P41, UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P21
 - `the latest dispute above the upload cap while the height this peer last signed fits → the dispute is cut to that height and the chain walks its proof`: REQ-DIS-2-PKVZ7E.T1.P37, UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P18
-- `a milestone snapshot whose encoded size equals the deployed bound → the dispute is built`: REQ-DIS-14-QJ47Y7.T3.P1
-- `a milestone snapshot one byte above the deployed bound → no dispute is built and a dispute attempt sends no transaction`: REQ-DIS-14-QJ47Y7.T3.P2

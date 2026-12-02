@@ -27,7 +27,6 @@
 - [`INV-DA-1-TS7HX2` (A posted block-calldata commitment MUST be immutable for its key and binding)](../../../../../specification/security/data-availability.md#inv-da-1-ts7hx2)
 - [`REQ-DATA-1-1KNRQS` (Decoders reject malformed, truncated, trailing, out-of-range, wrong-tag, and…)](../../../../../specification/protocol-model/data-types.md#req-data-1-1knrqs)
 - [`REQ-DIS-2-PKVZ7E` (Upload is limited to eligible disputers)](../../../../../specification/disputes/disputes.md#req-dis-2-pkvz7e)
-- [`REQ-DIS-14-QJ47Y7` (A dispute upload that omits its auditing data MUST post one state snapshot per…)](../../../../../specification/disputes/disputes.md#req-dis-14-qj47y7)
 
 ## UNIT-TEST-MANAGER-PROXY-1-NTYR71
 

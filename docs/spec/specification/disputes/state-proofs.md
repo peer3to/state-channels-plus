@@ -112,17 +112,15 @@ mirror and the chain for that proof. The dispute audit keeps its tiers.
 
 Replay follows the same tier order. Each attempt replays from that tier's verified start and
 state, so a chain anchor can exclude a bad earlier transition. Absent local data is never
-evidence: a dispute that omits its auditing data posts its milestone snapshots with the upload,
-and the audit walks with those ([`REQ-DIS-14-QJ47Y7`](disputes.md#req-dis-14-qj47y7)). When the chain tier's replay base state is neither held nor
+evidence: when the dispute audit omits auditing data and this peer does not hold a milestone
+snapshot the chain-tier counter needs, or the chain tier's replay base state is neither held nor
 posted with its committed hash, the audit logs it and does not judge that proof. It stores no
 counter from it and still applies the checks that need no state: the not-latest-state check, a
 timeout not linked to the proof's latest state, and a timeout at or below this peer's
 threshold-final state (the chain judges that counter before it is stored). The timeout checks
 that read a state, a block before the timeout height or the dispute window do not run. When no
 such check applies, the audit treats the dispute as audited, so the peer's own dispute upload
-still runs. A proof that ends at or below this peer's own final point is judged from that point, so
-a not-judged proof ends above it, and its timeout at or below the threshold-final state is reachable
-only through a race.
+still runs.
 
 One exception is assumed, not approved: a replay that starts at this peer's own final point can give
 the invalid-block counter also when the proof starts elsewhere. The audit stores it only for a block
@@ -135,8 +133,9 @@ anchor never accuses, since that anchor can lie below the chain's. The chain tie
 gives every other replay counter.
 
 With history pruned, the omitted-data counter needs a milestone snapshot that only the disputer may
-hold when the milestone starts below this peer's own final point; the upload posts those snapshots
-([`REQ-DIS-14-QJ47Y7`](disputes.md#req-dis-14-qj47y7)), so the counter is available there too. Internal errors, other
+hold when the milestone starts below this peer's own final point; until a dispute posts those
+snapshots itself, that counter is missing there (assumed, not approved), and the exception above
+covers an invalid block after the final point. Internal errors, other
 unavailable required state and RPC failures are logged and propagated as fatal errors. A thrown
 error is not a false proof result and must not trigger fallback. A malformed retained peer block is instead
 invalid evidence. An older dispute does not require a peer to recover obsolete state merely to
@@ -1262,7 +1261,7 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-9-rnxp56.t5.p8"></a>`REQ-SP-9-RNXP56.T5.P8` — When an auditor lacks the full state at its finalized replay base and the higher dispute posts no auditing data, the audit does not judge the tail: no fraud proof and no kill, the dispute is stored as audited, the auditor's own dispute build runs (and stops on the same missing state), and the auditor keeps its active next height.
 
-<a id="req-sp-9-rnxp56.t5.p10"></a>`REQ-SP-9-RNXP56.T5.P10` — When an auditor behind a newly finalized block lacks its own snapshot of the last milestone's first block and the dispute posts no auditing data, the auditor judges the proof from the posted snapshot: the walk from its own final point accepts the proof, no fraud proof is stored and no kill is sent, the dispute is stored as audited, and the auditor's own dispute build runs, with the snapshot the stored proof holds, and adds no evidence.
+<a id="req-sp-9-rnxp56.t5.p9"></a>`REQ-SP-9-RNXP56.T5.P9` — When an auditor behind a newly finalized block lacks its required milestone snapshot and the dispute posts no auditing data, the audit does not judge the proof: no unsupported fraud proof and no kill, the dispute is stored as audited, and the auditor's own dispute build runs, with the snapshot the stored proof holds, and adds no evidence.
 
 #### <a id="req-sp-8-9zccej.t5"></a>`REQ-SP-8-9ZCCEJ.T5`
 
@@ -1322,7 +1321,7 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-9-rnxp56.t6.p1"></a>`REQ-SP-9-RNXP56.T6.P1` — For an inserted above-anchor hop lacking required confirmations, the earlier-start auditor kills with exactly InvalidStateProof and is not slashed, while newer-start auditors confirm the same dispute and store no counters.
 
-<a id="req-sp-9-rnxp56.t6.p2"></a>`REQ-SP-9-RNXP56.T6.P2` — For an inserted earlier retained run skipping an intermediate height, the earlier-start auditor kills with exactly InvalidStateProof and is not slashed, while newer-start auditors confirm the same dispute and store no counters.
+<a id="req-sp-9-rnxp56.t6.p2"></a>`REQ-SP-9-RNXP56.T6.P2` — For an inserted earlier retained run that repeats the earlier-start auditor's final block instead of linking to the next height, that auditor kills with exactly InvalidStateProof and is not slashed, while newer-start auditors confirm the same dispute and store no counters.
 
 <a id="req-sp-9-rnxp56.t6.p3"></a>`REQ-SP-9-RNXP56.T6.P3` — For a posted earlier-milestone snapshot row substituted with the final head snapshot, the earlier-start auditor kills with exactly InvalidStateProof and is not slashed, while newer-start auditors confirm the same dispute and store no counters.
 
@@ -1382,6 +1381,8 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-9-rnxp56.t7.p6"></a>`REQ-SP-9-RNXP56.T7.P6` — An unproven prefix above the genesis trusted start produces InvalidStateProof pointing inside that prefix without a block index; canonical step verification accepts it, and the auditor kills the dispute and slashes submitter.
 
+<a id="req-sp-9-rnxp56.t7.p7"></a>`REQ-SP-9-RNXP56.T7.P7` — When no tier can supply a forged hop snapshot, the auditor holds no block at that height and auditing data is omitted, the audit does not judge the proof: no throw, no counter, the dispute is valid.
+
 <a id="req-sp-9-rnxp56.t7.p8"></a>`REQ-SP-9-RNXP56.T7.P8` — A pending auditor lacking the proved final state accepts verified posted state bytes, produces no counter, and holds full state by the expected hashes at both replay base and hop after audit.
 
 <a id="req-sp-9-rnxp56.t7.p9"></a>`REQ-SP-9-RNXP56.T7.P9` — Posted finalized-state bytes with the wrong hash are not installed; when the required real replay state is absent, the audit does not judge the tail: no throw, no counter, no tail block replayed, the base state remains absent, the dispute is valid.
@@ -1396,7 +1397,13 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-9-rnxp56.t7.p14"></a>`REQ-SP-9-RNXP56.T7.P14` — With the anchor inside a milestone containing both a preanchor invalid block and postanchor fault, both current and lagging auditors counter only the postanchor fault at its actual index; anchor and past-run indices are ineligible.
 
+<a id="req-sp-9-rnxp56.t7.p15"></a>`REQ-SP-9-RNXP56.T7.P15` — A proof the audit does not judge, whose latest block is below a block the auditor holds signed by the disputer, stores exactly DisputeNotLatestState carrying that block; the dispute is invalid.
+
+<a id="req-sp-9-rnxp56.t7.p16"></a>`REQ-SP-9-RNXP56.T7.P16` — A proof the audit does not judge, whose timeout height is not the one after the proof's latest block, stores exactly TimeoutNotLinkedToLatestState; the dispute is invalid.
+
 <a id="req-sp-9-rnxp56.t7.p17"></a>`REQ-SP-9-RNXP56.T7.P17` — A proof the audit does not judge, with a linked timeout above the auditor's final state whose dispute window has not reached the chain: no timeout check that needs a state or the window runs, no throw, no counter, the dispute is valid.
+
+<a id="req-sp-9-rnxp56.t7.p18"></a>`REQ-SP-9-RNXP56.T7.P18` — A departed disputer's proof the audit does not judge, with a linked timeout at a height the auditor's final state reaches, stores exactly TimeoutSupersededByFinalState, which the chain accepts; the dispute is invalid.
 
 <a id="req-sp-9-rnxp56.t7.p19"></a>`REQ-SP-9-RNXP56.T7.P19` — A proof the audit does not judge because the auditor does not hold its replay base state (its tail starts at the auditor's final point and ends above it), with a timeout one height above the tail, stores exactly TimeoutNotLinkedToLatestState; the dispute is invalid.
 
@@ -1405,12 +1412,6 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 <a id="req-sp-9-rnxp56.t7.p21"></a>`REQ-SP-9-RNXP56.T7.P21` — The block after the auditor's final point is authored by an outsider and commits a snapshot the auditor holds: the invalid-block counter, which the chain accepts and which slashes the disputer.
 
 <a id="req-sp-9-rnxp56.t7.p22"></a>`REQ-SP-9-RNXP56.T7.P22` — An invalid block between the auditor's own final point and a chain anchor its mirror misses: the replay from the own final point accuses nobody, and the chain tier replays from the anchor.
-
-<a id="req-sp-9-rnxp56.t7.p23"></a>`REQ-SP-9-RNXP56.T7.P23` — An omitted-data proof whose forged hop commits a snapshot only the upload posts, at a height the auditor holds no block for: the posted snapshot is the walk evidence, and the audit stores the invalid-state-proof counter at that hop, which the chain accepts.
-
-<a id="req-sp-9-rnxp56.t7.p24"></a>`REQ-SP-9-RNXP56.T7.P24` — A proof truncated below a block the auditor holds signed by the disputer, ending at or below the auditor's own final point, is judged from that point: DisputeNotLatestState carrying that block.
-
-<a id="req-sp-9-rnxp56.t7.p25"></a>`REQ-SP-9-RNXP56.T7.P25` — A timeout one height off over a proof that ends at or below the auditor's own final point is judged from that point: TimeoutNotLinkedToLatestState.
 
 #### <a id="req-sp-7-70emat.t5"></a>`REQ-SP-7-70EMAT.T5`
 

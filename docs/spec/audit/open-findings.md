@@ -447,27 +447,11 @@ of 4 hops fits one 64 KiB kill (about 1.8 KB to spare). An honest dispute at the
 31 signers. `DisputeBuilder` reads the cap and builds no dispute above it: when the latest dispute
 does not fit, it uploads the highest lower dispute that fits, never one below this peer's own
 latest signed block (that one is killable as not latest), and none when no such height fits.
-
-**Milestone snapshots (2026-12-02):** a dispute that omits its auditing data now posts one milestone
-snapshot per milestone beside it, and a kill can carry such a snapshot next to the dispute and the
-final proof. Each posted snapshot, also inside posted auditing data, is capped at
-`maxMilestoneSnapshotBytes` of ABI-encoded bytes (`ErrorMilestoneSnapshotTooLarge`), a deploy
-parameter read like the upload cap, default 3,072 bytes. At 32 participants, with the dispute at
-the 30,720-byte cap, every posted snapshot at 3,072 bytes and a 4-hop final proof, the final-point
-regression kill is about 65,156 bytes and the conflict kill about 65,188 bytes (derived from the
-measured sizes); the kill-room cases assert that each kill, and the whole-step and block-step
-invalid-state-proof kills, stays below 65,536 bytes on both upload paths. Measured at 4,096 bytes
-they were 66,180, 66,212 and 66,948 bytes (regression, conflict, posted step), so 4,096 does not fit; the largest bound that fits is
-3,392 bytes. A posted dispute whose padded tail block keeps the tail replay out of one transaction
-is still killed by the regression kill. Residuals: final-proof hops whose own snapshots all sit at
-the bound need a bound of about 2,016 bytes; a participant or joiner whose own hop snapshot is above
-the bound builds no dispute; an invalid-state-proof kill whose other posted fields are unbounded can
-still exceed one transaction.
 Residual: colluders who refuse snapshot updates can grow F past 4 hops, and then the kill exceeds
 64 KiB. The auditor then sends no kill: its audit goes on, and it stores the unsendable counter only
 when no other counter applies, while its own dispute still lands
 ([`REQ-FP-7-4DD0D7.T11.P23`](../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7.t11.p23),
-[`REQ-FP-7-4DD0D7.T11.P29`](../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7.t11.p29)). An honest history that refuses snapshot updates can also grow its own dispute past the
+[`REQ-FP-7-4DD0D7.T11.P24`](../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7.t11.p24)). An honest history that refuses snapshot updates can also grow its own dispute past the
 cap.
 
 **Accepted residual (decided 2026-11-26):** with the 30,720-byte cap, an honest dispute above the
@@ -581,8 +565,8 @@ Unexecuted retained support can still contaminate installed history through the 
 sync that installs and produce unsupported replay accusations. An audit no longer writes it, and
 neither does a sync that keeps a proof out.
 
-**Disposition:** Audit path resolved by the card #397 evidence store (decided by Ljuba, 2026-11-25,
-evidence-store details 2026-11-27). Sync path narrowed (2026-11-27): a proof that verifies only from
+**Disposition:** Audit path resolved by the card #397 evidence store (proposed, for the design owner's decision (2026-11-25,
+evidence-store details 2026-11-27)). Sync path narrowed (2026-11-27): a proof that verifies only from
 a start below the requester's own final point is not installed
 ([`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](../specification/peer-communication/synchronization.md#req-sync-5-m7w6jx)); it writes nothing to
 block history or the stored proof, and a side chain among them is kept only as sync evidence in
@@ -611,7 +595,7 @@ agreed history or says what the next block is ([`REQ-PROOFSTORE-9-H50Z18` (The t
 left. An honest later tail block at that height by the same author
 yields a correct double-sign proof. By another author, linked to this peer's stored previous block,
 the conflict check now raises no conflict while the side block is above the executed head (fixed
-2026-11-27, decided by Ljuba: [`REQ-BLOCK-PIPE-2-PCXNT6` (Complete pre-execution validation)](../specification/block-progression/block-processing.md#req-block-pipe-2-pcxnt6),
+2026-11-27, proposed, for the design owner's decision: [`REQ-BLOCK-PIPE-2-PCXNT6` (Complete pre-execution validation)](../specification/block-progression/block-processing.md#req-block-pipe-2-pcxnt6),
 tests [`REQ-BLOCK-PIPE-2-PCXNT6.T2.P4`](../specification/block-progression/block-processing.md#req-block-pipe-2-pcxnt6.t2.p4) live and
 [`REQ-SP-10-JMVHTB.T2.P18`](../specification/disputes/state-proofs.md#req-sp-10-jmvhtb.t2.p18) replay). Before the fix it stored a
 proof against the honest author (live: plus a dispute request; replay: a counter against the honest
@@ -717,7 +701,7 @@ updated specification and mappings.
 
 **Current defect:** _Resolved (2026-11-28)._ The conflict check now treats as agreed history only a
 stored block on the hash-linked run that ends at the executed head, found by walking down from the
-head on the conflict path only (since 2026-12-01 the executed blocks of the stored proof; decided by Ljuba, 2026-11-28;
+head on the conflict path only (since 2026-12-01 the executed blocks of the stored proof; proposed, for the design owner's decision (2026-11-28);
 [`REQ-BLOCK-PIPE-2-PCXNT6` (Complete pre-execution validation)](../specification/block-progression/block-processing.md#req-block-pipe-2-pcxnt6), tests
 [`REQ-BLOCK-PIPE-2-PCXNT6.T2.P14`](../specification/block-progression/block-processing.md#req-block-pipe-2-pcxnt6.t2.p14) gap and
 [`REQ-BLOCK-PIPE-2-PCXNT6.T2.P15`](../specification/block-progression/block-processing.md#req-block-pipe-2-pcxnt6.t2.p15) control). A side block a replay stored in a
@@ -767,7 +751,7 @@ equal to the record's does not replace it, so a node with no later final point c
 older anchor. The kept record is unit-tested
 ([`REQ-PROOFSTORE-4-XB8Z9W.T1.P4`](../specification/storage/proof-store.md#req-proofstore-4-xb8z9w.t1.p4)); the sync case is code-traced, not executed.
 
-**Status:** Open (2026-11-28); low. Engineer decision (Ljuba, 2026-11-28): no extra retention for
+**Status:** Open (2026-11-28); low. Proposed, for the design owner's decision (2026-11-28): no extra retention for
 the fallback; keep the record. Later fix, not selected for scheduling: a synchronization installs
 an equal final point when the record's anchor is below the chain anchor.
 
@@ -819,26 +803,19 @@ accepts the gaps below the stored proof's final point, since their absence is ne
 
 A dispute that omits its auditing data is countered with the snapshot that the first block of each of
 its milestones commits. When such a milestone starts below an auditor's own final point, that snapshot
-is pruned at the auditor, so the final-point regression counter could not be built there
-([`REQ-SP-9-RNXP56` (Both synchronization and dispute audit try the peer's latest finalized state,…)](../specification/disputes/state-proofs.md#req-sp-9-rnxp56)). Human decision (Ljuba, 2026-11-30), assumed in the specification, not approved
-by the design owner: (A) an omitting dispute also posts the first-block snapshot of every kept
-milestone, bound by hash; (B) the replay from the own final point may store the invalid-block counter
-when the chain accepts a challenge of that block, done.
+is pruned at the auditor, so the final-point regression counter cannot be built there
+([`REQ-SP-9-RNXP56` (Both synchronization and dispute audit try the peer's latest finalized state,…)](../specification/disputes/state-proofs.md#req-sp-9-rnxp56)).
+The design owner rejected posting milestone snapshots with an omitting dispute (2026-12-02). A dispute
+that omits its auditing data now carries only its last milestone
+([`REQ-DA-1-NVV85Z` (Block data whose calldata commitment is posted MUST be recoverable from the…)](../specification/security/data-availability.md#req-da-1-nvv85z)). An auditor that
+holds no block of that milestone it kept and agreed on cannot judge the proof; when the disputer signed
+a later block, the auditor kills the dispute as `DisputeNotLatestState`. Proposed, for the design
+owner's decision (2026-11-30): the replay from the own final point may store the invalid-block counter
+when the chain accepts a challenge of that block, done. Open for the design owner: how the chain binds
+the snapshot of an agreed block later than the milestone's first block for the kill's inbound
+comparison.
 
-(A) is done: the upload posts one snapshot per milestone and checks it by hash (`a7c770f7a`, the check
-after the race checks in `4f8bd9418`), and the auditor walks with the posted snapshots
-([`REQ-DIS-14-QJ47Y7` (A dispute upload that omits its auditing data MUST post one state snapshot per…)](../specification/disputes/disputes.md#req-dis-14-qj47y7)). The three tests that were red until A, at `b78428294`:
-"FR1: a conflict at a virtually final point produces an on-chain-valid counter" (DisputeAuditTiers.test.ts)
-and "E10 ext: omitted data, an inserted milestone above the chain anchor skips a height …"
-(E2E-MilestoneProofStart.test.ts) are green; the third, the E21 case with a deleted milestone snapshot
-(E2E-DisputeAuditFatal.test.ts), had another cause, its own dispute build, fixed in `75e1b2929`, and now
-asserts that the auditor judges the proof from the posted snapshot.
-
-What remains: an entry whose milestone's first block is at or below the chain's anchor on the
-dispute's fork, or does not decode, is only emitted; no check binds it to a block. The walk reads no
-snapshot for such a milestone, so no counter depends on it.
-
-**Status:** Open (2026-12-02), narrowed to the unbound entries above.
+**Status:** Open (2026-12-02); the binding of an agreed block's snapshot waits on the design owner.
 
 ## Forks left without an anchor
 
@@ -2084,7 +2061,7 @@ the explicit incomplete result of
 ([`REQ-MSGSTORE-1-6ME9D7` (Content-addressed store with tip tracking)](../specification/storage/message-blocks.md#req-msgstore-1-6me9d7)),
 a future production caller would have read a silently truncated run.
 
-**Proposed direction:** Decided (Ljuba, 2026-10-14): remove the method. `getLatestMessageBlocks` is
+**Proposed direction:** Proposed, for the design owner's decision (2026-10-14): remove the method. `getLatestMessageBlocks` is
 deleted; its only test caller that observed a stored run now reads `tryGetMessageBlocksInRange`,
 which reports `missingBlockHash`, and the tests of the method itself are deleted. Rejected: changing
 it to return a `MessageBlockRun`, which would keep a second walk-from-tip read with no production
@@ -3049,7 +3026,7 @@ top-up by a participant that has left G's set also counts), and there is no mini
 JOIN consumed in a final block still needs its joiner's signature, so a finalized joiner stays
 protected. The harm to L is the submitter's slash (`_killDispute` adds it with
 `addOnChainSlashedParticipant`), not the kill: `_generateDisputeOutputState` applies pending inbound
-before slashes, so the winning dispute still admits L. Decided (Ljuba, 2026-11-23): the kill
+before slashes, so the winning dispute still admits L. Proposed, for the design owner's decision (2026-11-23): the kill
 spares the submitter and slashes only the addresses that signed both conflicting final points.
 Landed (2026-11-26): both final-history kills slash their set S
 ([fraud-proofs.md §3](../specification/disputes/fraud-proofs.md)), so L's honest dispute killed by
@@ -3071,9 +3048,7 @@ the skipped run. The remaining gas limits are
 
 A padding attacker cannot push the kill past one transaction's calldata: dispute uploads are capped
 at `maxDisputeUploadBytes` (a deploy parameter, default 30,720 bytes of encoded dispute), so a D at
-the cap plus an F of 4 hops signed by 32 participants fits 64 KiB; each milestone snapshot an upload
-posts is capped at `maxMilestoneSnapshotBytes` (default 3,072 bytes), so the kill that carries one
-next to that dispute and that final proof still fits. The finding is resolved for a
+the cap plus an F of 4 hops signed by 32 participants fits 64 KiB. The finding is resolved for a
 padding attacker only while that cap holds; an F above 4 hops is the residual of
 [`FIND-CALLDATA-1-SZ02TK`](open-findings.md#find-calldata-1-sz02tk).
 
@@ -3155,7 +3130,7 @@ this way (or kill its own dispute) and leave the window without a slash, where a
 counter would slash it. The kill still removes the dispute, so it gains no reduction outcome; it
 only avoids the slash.
 
-**Status:** Open; medium. Accepted by the slash-set decision (Ljuba, 2026-11-23), which is
+**Status:** Open; medium. Accepted by the slash-set proposal (proposed, for the design owner's decision, 2026-11-23), which is
 implemented: the final-history kill spares the submitter and slashes only S. The PR notes carry it
 for the engineer's review.
 
@@ -3176,7 +3151,7 @@ final-history kill and is slashed. The fix is the restored-head hold of PR #596,
 restarted node from signing before it restores its own head.
 
 **Status:** Open; medium until PR #596 lands. Accepted until PR #596, re-confirmed on the
-corrected evidence below (decided by Ljuba, 2026-11-29). Depends on PR #596; no change in this
+corrected evidence below (proposed, for the design owner's decision, 2026-11-29). Depends on PR #596; no change in this
 kill. Whether the kill should take S only from a threshold-final milestone is
 [`OQ-SPEC-KILL-SLASH-1-SKT6EY`](../specification/open-questions.md#oq-spec-kill-slash-1-skt6ey).
 
@@ -3197,7 +3172,7 @@ different blocks at one `(forkId, height)`, author or co-signer. The node detect
 when both blocks had the same author, so a co-signer of two different blocks at one height (card
 case 2, a tail-block conflict) was never reported, although the chain would slash it.
 
-**Status:** Resolved (decided by Ljuba, 2026-11-26 and 2026-11-28; off-chain only). The block
+**Status:** Resolved (proposed, for the design owner's decision, 2026-11-26 and 2026-11-28; off-chain only). The block
 pipeline proves every signer of both blocks at one coordinate except the node itself
 ([`REQ-BLOCK-PIPE-2-PCXNT6` (Complete pre-execution validation)](../specification/block-progression/block-processing.md#req-block-pipe-2-pcxnt6)), and a sync proof kept out does the same against the node's own blocks
 ([`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](../specification/peer-communication/synchronization.md#req-sync-5-m7w6jx)): live and forward sync dispute at once, dispute replay's proofs ride

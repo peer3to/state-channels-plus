@@ -22,5 +22,3 @@ signed-block/timestamp commitment, including a retry at a previously rejected ke
 - `test_postBlockCalldata_canonicalStoresCommitment`: UNIT-TEST-MANAGER-PROXY-1-NTYR71.P22
 - `test_maxDisputeUploadBytes_readsTheDeployParameter`: REQ-DIS-2-PKVZ7E.T1.P38
 - `test_maxDisputeUploadBytes_zeroDeployParameterReadsTheDefault`: REQ-DIS-2-PKVZ7E.T1.P39
-- `test_maxMilestoneSnapshotBytes_readsTheDeployParameter`: REQ-DIS-14-QJ47Y7.T1.P43
-- `test_maxMilestoneSnapshotBytes_zeroDeployParameterReadsTheDefault`: REQ-DIS-14-QJ47Y7.T1.P44
