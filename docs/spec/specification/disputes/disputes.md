@@ -302,6 +302,29 @@ transaction. When nobody sends it in the kill period, a final history that consu
 blocks survives and can win the reduction by length; the joiner then keeps only its deposit in the
 successor fork.
 
+**Assumptions of `reduce`.** The design owner's review of 2026-11-30 (B2) asks that `reduce` work
+with the assumptions of the rest of the design and disclose them: "you accommodate reduce to work
+with those assumptions and disclose those assumptions." `reduce` is unchanged; it relies on these:
+
+- Every dispute that survives the kill period lies on one history. A dispute whose blocks conflict
+  with a final history is killed by the final-history counters ([fraud-proofs.md §3](./fraud-proofs.md)), and a dispute
+  whose latest state is below a block its disputer signed later on the same fork is killed with
+  `NotLatestState`. So two surviving disputes with different blocks at one height exist only when a
+  needed kill was not sent.
+- The latest block of every surviving dispute is a valid transition: an invalid block or state proof
+  is killed by its counter.
+- Under these two, the highest `transactionCnt` is the latest state of that one history. The hash
+  tie-break never chooses between honest histories; it only keeps the result the same for every
+  reducer when the assumptions fail.
+- A false timeout claim is killed, so the lowest real timeout among the survivors is a real one.
+- The kills are transactions. They need a live honest participant or its watchtower in the kill
+  period ([trust-model.md](../security/trust-model.md), A7, A8 and A10). When nobody sends a needed kill, the known limit
+  above applies.
+- The slash set and the inbound tip are read from the chain at window expiry, not from the disputes,
+  so a dispute that lists fewer slashes or an older inbound tip changes neither.
+
+These assumptions are disclosed, not approved by the design owner.
+
 **Tail inbound past the cut (decided 2026-11-20).** A dispute whose unfinal tail consumes an inbound
 block that is not on chain in the kill period (its hash predicted) cannot produce a successor that
 disagrees with its state. The kill period and the cut end at the same time, so the block is absent
@@ -498,6 +521,18 @@ it cannot add; a machine that burns all gas there makes that check revert with n
 derive the same validity, precedence, and canonical-successor result from the same submitted inputs regardless
 of upload or processing order. Outside those assumptions the protocol cannot promise liveness, and it must fail
 closed rather than advance an ambiguous snapshot.
+
+Known limit (assumed, not approved): a node whose own confirmation signature is on a threshold-final
+dispute below its own final point cannot apply that dispute. It throws on the commit event and
+again on recovery, and stays where it was. The signature meant here is the one on the dispute's
+confirmation, not a signature on a block inside its proof: a dispute finalizes at upload only when
+the full on-chain threshold set confirms it, and that set holds the node itself
+([`REQ-DIS-13-SNWKMF`](disputes.md#req-dis-13-snwkmf)). An honest node signs the confirmation of its own dispute only, and builds that dispute
+from its own latest state, which is at or above its final point; it never confirms another
+participant's dispute. So without the node's own confirmation, such a dispute is not threshold-final:
+it takes the normal window with its kill period. There it is killed with `NotLatestState`, since its
+disputer signed a block at or above the node's final point (a final point is final by the
+signatures of every participant) on the same fork.
 
 ## Security considerations
 

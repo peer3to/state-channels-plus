@@ -71,6 +71,11 @@ contract DisputeVerificationFacet is StateChannelCommon {
     /// participant set, so early, late, local and on-chain reducers fold the same candidates; only candidates that
     /// are participants of the reduced latest state take effect (_generateDisputeOutputState). The timeout is the
     /// lowest-height real timeout (participant set); disputes without a timeout claim take no part.
+    /// @dev Assumptions (disputes.md, "Assumptions of reduce"): every dispute that survives the kill period lies on
+    /// one history and its latest block is a valid transition, because a conflicting, stale (`NotLatestState`) or
+    /// invalid dispute is killed in the kill period. The ranking by `transactionCnt` then picks the latest state of
+    /// that history; the hash tie-break only keeps the result deterministic when the assumption fails. The kills are
+    /// transactions: when nobody sends one, a final history that consumed fewer inbound blocks can win by height.
     function reduce(Dispute[] memory disputes) public view returns (ReduceOutput memory reducedOutput) {
         require(disputes.length > 0, ErrorNoDisputesProvided());
         bytes32 channelId = disputes[0].input.channelId;
