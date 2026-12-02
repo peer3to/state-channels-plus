@@ -9,6 +9,7 @@ import { Contract, toBeHex } from "ethers";
 
 const CHANNEL_A = toBeHex(0xa1, 32);
 const FAILED_READ = "Light client failed a read; asking the nodes";
+const SUBSCRIBE = "lightClient_subscribeStorage";
 const ROOT_ENDED =
     "Light client root ended; the nodes answer until a new one starts";
 
@@ -102,5 +103,45 @@ describe("Light client root placement", function () {
             withFallbackRead: 2,
             failed: 1
         });
+    });
+
+    it("has the nodes sync the followed channel into the new root after the worker of the light client died", async function () {
+        captured = CapturedWorkers.start();
+        fixture = await LightClientProviderFixture.start({
+            dedicatedThread: true
+        });
+        const { node, provider, proxy } = fixture;
+        const followed = await node.deploy(PARTITION_CONTRACT);
+        await fixture.follow(followed, CHANNEL_A);
+        const receipt = await node.readWriteLog(followed, CHANNEL_A, 5, 10, 7);
+        await fixture.pushedThrough(receipt.blockNumber);
+        expect(await provider.getStorage(followed, 10)).to.equal(
+            toBeHex(7, 32)
+        );
+        expect(provider.lightClientCounters.fromPushedState).to.equal(1);
+        const subscribesBefore = proxy.forwardedCount(SUBSCRIBE);
+        const acceptedBefore = provider.pushedStateCounters.acceptedBlocks;
+
+        await captured.workers.at(-1)!.terminate();
+        await waitFor(() =>
+            fixture!.loggedErrorMessages().includes(ROOT_ENDED)
+        );
+        // the next read starts the new root, which holds nothing yet
+        expect(await provider.getStorage(followed, 10)).to.equal(
+            toBeHex(7, 32)
+        );
+
+        // the subscription is opened again and its sync fills the new root
+        await waitFor(() => proxy.forwardedCount(SUBSCRIBE) > subscribesBefore);
+        await waitFor(
+            () => provider.pushedStateCounters.acceptedBlocks > acceptedBefore
+        );
+        const before = provider.lightClientCounters.fromPushedState;
+        expect(await provider.getStorage(followed, 10)).to.equal(
+            toBeHex(7, 32)
+        );
+        expect(provider.lightClientCounters.fromPushedState).to.equal(
+            before + 1
+        );
     });
 });
