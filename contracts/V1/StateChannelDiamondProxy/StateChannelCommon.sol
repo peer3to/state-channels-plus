@@ -250,10 +250,6 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
         return maxDisputeUploadBytes;
     }
 
-    function _getMaxMilestoneSnapshotBytes() internal view virtual returns (uint256) {
-        return maxMilestoneSnapshotBytes;
-    }
-
     function _getAllTimes() internal view virtual returns (uint256, uint256, uint256, uint256) {
         return (p2pTime, agreementTime, chainFallbackTime, evidenceTime);
     }

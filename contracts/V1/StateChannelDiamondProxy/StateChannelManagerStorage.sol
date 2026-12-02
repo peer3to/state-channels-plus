@@ -36,9 +36,6 @@ contract StateChannelManagerStorage {
     // Upper bound on a dispute upload's encoded dispute, in bytes. A kill carries the dispute next to a final proof
     // in one transaction, so the bound keeps room for that proof under the calldata limit.
     uint256 internal maxDisputeUploadBytes;
-    // Upper bound on each encoded milestone snapshot posted with a dispute upload, in bytes. A kill can carry one next
-    // to the dispute and a final proof.
-    uint256 internal maxMilestoneSnapshotBytes;
 
     AStateMachine stateMachineImplementation;
 

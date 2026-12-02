@@ -225,8 +225,6 @@ export type DeployFullStackParams = {
     facetAddresses?: string[];
     /** The largest encoded dispute an upload accepts; 0 keeps the contract default. */
     maxDisputeUploadBytes?: number;
-    /** The largest encoded milestone snapshot an upload accepts; 0 keeps the contract default. */
-    maxMilestoneSnapshotBytes?: number;
 };
 
 /**
@@ -248,9 +246,7 @@ export async function deploy(
     // timeConfig/gas-limit state.
     existingFacetAddresses?: string[],
     // 0 keeps the contract's default upload bound
-    maxDisputeUploadBytes: number = 0,
-    // 0 keeps the contract's default snapshot bound
-    maxMilestoneSnapshotBytes: number = 0
+    maxDisputeUploadBytes: number = 0
 ): Promise<{ address: string; contract: StateChannelManagerInterface }> {
     const sender = nonceOrdered(signer);
     const facetAddresses =
@@ -270,8 +266,7 @@ export async function deploy(
                 timeConfig.evidenceTime,
                 disputeExecutionGasLimit,
                 maxChannelParticipants,
-                maxDisputeUploadBytes,
-                maxMilestoneSnapshotBytes
+                maxDisputeUploadBytes
             ]
         }
     );
@@ -302,8 +297,7 @@ export async function deployFullStack(
         disputeExecutionGasLimit,
         maxChannelParticipants,
         facetAddresses,
-        maxDisputeUploadBytes,
-        maxMilestoneSnapshotBytes
+        maxDisputeUploadBytes
     } = params;
 
     const sender = nonceOrdered(signer);
@@ -332,8 +326,7 @@ export async function deployFullStack(
         disputeExecutionGasLimit,
         maxChannelParticipants,
         facetAddresses,
-        maxDisputeUploadBytes,
-        maxMilestoneSnapshotBytes
+        maxDisputeUploadBytes
     );
     return { address, contract: connectStateChannelManager(address, signer) };
 }

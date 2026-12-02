@@ -21,8 +21,7 @@ interface StateChannelManagerEvents {
         DisputeConfirmation disputeConfirmation,
         uint256 disputeCreationTimestamp,
         bool isFinal,
-        uint256 windowCreationTimestamp,
-        StateSnapshot[] milestoneSnapshots
+        uint256 windowCreationTimestamp
     );
 
     event DisputeCommittedWithAuditingData(
