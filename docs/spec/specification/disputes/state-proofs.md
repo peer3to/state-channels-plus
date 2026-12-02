@@ -1370,6 +1370,8 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-9-rnxp56.t6.p17"></a>`REQ-SP-9-RNXP56.T6.P17` — After the same forged below-anchor history, a genuine invalid transition immediately after the chain cutoff produces original index-three transition evidence; a kill lands and only submitter is slashed.
 
+<a id="req-sp-9-rnxp56.t6.p18"></a>`REQ-SP-9-RNXP56.T6.P18` — With posted data, a malformed milestone wholly below the chain anchor: every auditor confirms from its trusted start, stores no counter and none of that milestone, keeps its own block below the anchor, and the disputer is not slashed.
+
 #### <a id="req-sp-9-rnxp56.t7"></a>`REQ-SP-9-RNXP56.T7`
 
 **Requirements / invariants:**

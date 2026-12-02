@@ -181,6 +181,9 @@ Audit order and evidence
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P167` — A malformed forfeit signature on an early timeout: the audit does not throw and stores the too-early counter, which the chain accepts
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P168` — An accepted dispute whose proof ends at a later final point than the auditor's own, its state posted: after the audit the proof merges into the stored proof, which ends at that final point with its state
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P169` — An accepted honest dispute, its state posted, that no local tier proves (the auditor holds no final point of its own, its local diamond misses the inbound run a hop consumes) and the chain's walk accepts: the proof is not merged and not walked again, and the auditor's stored proof keeps its final point
+- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P170` — A posted-data earlier milestone above the chain anchor that repeats the earlier-start auditor's final block (broken retained link): the earlier-start auditor kills with exactly InvalidStateProof and is not slashed, the kill slashes exactly the submitter, newer-start auditors confirm
+- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P171` — A posted-data malformed milestone wholly below the chain anchor: every auditor confirms, stores no counter and none of that milestone, and the disputer is not slashed
+- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P172` — A posted-data earlier milestone with undecodable bytes in a middle block while the head decodes: an auditor kills with exactly InvalidStateProof pointed at that milestone and block, and the kill slashes exactly the submitter
 
 ## UNIT-TEST-DISPUTE-VALIDATION-SERVICE-2-7H4K2D
 
