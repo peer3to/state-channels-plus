@@ -168,8 +168,8 @@ export async function tryBuildProofView(
                     milestoneParticipants: built.stateProof.milestones.map(
                         (milestone) =>
                             (
-                                sm.stateProofModule["getSnapshotFromMilestone"](
-                                    milestone
+                                sm.storage.stateSnapshots.getStateSnapshotByHash(
+                                    blocksOf(milestone)[0].stateSnapshotHash
                                 )?.snapshotData.participants ?? []
                             ).map(String)
                     ),
@@ -1796,10 +1796,9 @@ export async function exactFinalProofView(
         async (sm, args) => {
             const am = sm.agreementManager;
             const before = sm.stateProofModule.nextHeight(sm.forkId);
-            const proof = await sm.stateProofModule["tryProveFinalPoint"](
-                sm.forkId,
-                args.height
-            );
+            const proof = await (
+                await sm.stateProofModule.getOwnFinalHistory(sm.forkId)
+            ).proveAt(args.height);
             const after = sm.stateProofModule.nextHeight(sm.forkId);
             if (!proof) return { before, after, proof: null };
             const walk =

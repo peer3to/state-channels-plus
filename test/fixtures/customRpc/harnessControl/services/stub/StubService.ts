@@ -29,7 +29,7 @@ import type MembershipService from "@/stateManager/membership/MembershipService"
 import type StateManager from "@/stateManager/StateManager";
 import type AValidationStrategy from "@/stateManager/validationStrategy/AValidationStrategy";
 import { toProvenHistory, toStoredProof } from "@/stateProof/storedTail";
-import { ReRootVerdict } from "@/stateProof/types";
+import { type ProofInput, ReRootVerdict } from "@/stateProof/types";
 import type { JoinRecord } from "@/storage/ForceJoinStorage";
 import { BlockOrigin, type QueuedBlockEntry } from "@/storage/QueueStorage";
 import type NetworkTransport from "@/transport/NetworkTransport";
@@ -2553,29 +2553,38 @@ export class StubService extends ANetworkRpcService<
     }
 
     /**
-     * Fault: this peer cannot prove the final point at `blockHeight`
-     * (`StateProofModule.tryProveFinalPoint` answers undefined there), as
-     * when the stored proof's prefix to that point does not verify. Each
-     * call adds one height; other heights build as usual.
+     * Fault: this peer cannot prove the final point at `blockHeight` (the
+     * `proveAt` of `StateProofModule.getOwnFinalHistory` answers undefined
+     * there), as when the stored proof's prefix to that point does not
+     * verify. Each call adds one height; other heights build as usual.
      */
     public stubUnprovableFinalPointAt(blockHeight: BlockHeight): void {
         const stateProofModule = this.sm.stateProofModule;
         this.unprovableFinalHeights.add(blockHeight);
         if (this.stubOriginals.has("unprovableFinalPoint")) return;
-        const build =
-            stateProofModule["tryProveFinalPoint"].bind(stateProofModule);
-        this.stubOriginals.set("unprovableFinalPoint", build);
-        stateProofModule["tryProveFinalPoint"] = async (forkId, finalHeight) =>
-            this.unprovableFinalHeights.has(finalHeight)
-                ? undefined
-                : build(forkId, finalHeight);
+        const getHistory =
+            stateProofModule.getOwnFinalHistory.bind(stateProofModule);
+        this.stubOriginals.set(
+            "unprovableFinalPoint",
+            stateProofModule.getOwnFinalHistory
+        );
+        stateProofModule.getOwnFinalHistory = async (forkId) => {
+            const history = await getHistory(forkId);
+            return {
+                ...history,
+                proveAt: async (finalHeight) =>
+                    this.unprovableFinalHeights.has(finalHeight)
+                        ? undefined
+                        : history.proveAt(finalHeight)
+            };
+        };
     }
 
     public restoreUnprovableFinalPoint(): boolean {
         const original = this.stubOriginals.get("unprovableFinalPoint");
         if (original === undefined) return false;
-        this.sm.stateProofModule["tryProveFinalPoint"] =
-            original as (typeof this.sm.stateProofModule)["tryProveFinalPoint"];
+        this.sm.stateProofModule.getOwnFinalHistory =
+            original as typeof this.sm.stateProofModule.getOwnFinalHistory;
         this.stubOriginals.delete("unprovableFinalPoint");
         this.unprovableFinalHeights.clear();
         return true;
@@ -5330,26 +5339,25 @@ export class StubService extends ANetworkRpcService<
     public stubReRootVerdict(verdict: ReRootVerdict): void {
         const module = this.sm.stateProofModule;
         if (!this.stubOriginals.has("reRootVerdict"))
-            this.stubOriginals.set(
-                "reRootVerdict",
-                module["reRootStoredProof"]
-            );
-        const original = this.stubOriginals.get(
-            "reRootVerdict"
-        ) as (typeof module)["reRootStoredProof"];
-        module["reRootStoredProof"] = async (anchor) => {
-            await original.call(module, anchor);
-            return verdict;
-        };
+            this.stubOriginals.set("reRootVerdict", module.apply);
+        // one signature over the overloads: each input keeps its own result
+        const apply = (
+            this.stubOriginals.get("reRootVerdict") as (
+                input: ProofInput
+            ) => unknown
+        ).bind(module);
+        module.apply = ((input: ProofInput) =>
+            input.kind === "anchor"
+                ? (apply(input) as Promise<ReRootVerdict>).then(() => verdict)
+                : apply(input)) as typeof module.apply;
     }
 
     /** Restore the real re-root verdict. */
     public restoreReRootVerdict(): boolean {
         const original = this.stubOriginals.get("reRootVerdict");
         if (original === undefined) return false;
-        const module = this.sm.stateProofModule;
-        module["reRootStoredProof"] =
-            original as (typeof module)["reRootStoredProof"];
+        this.sm.stateProofModule.apply =
+            original as typeof this.sm.stateProofModule.apply;
         this.stubOriginals.delete("reRootVerdict");
         return true;
     }

@@ -1727,8 +1727,8 @@ export async function stageLowerHopConflictServedByRelay(
         requester,
         async (sm, args) =>
             (
-                await sm.stateProofModule["getProvableFinalPoints"](args.forkId)
-            ).map((point) => point.blockHeight),
+                await sm.stateProofModule.getOwnFinalHistory(args.forkId)
+            ).conflictPoints.map((point) => point.blockHeight),
         { forkId }
     );
     const lowerHopHeight = finalPointHeights.find(

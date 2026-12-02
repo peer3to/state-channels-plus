@@ -78,15 +78,21 @@ export async function waitForConstructionStart(
 ): Promise<void> {
     await waitFor(
         async () =>
-            (await h.execOnHost(h.getPeer(peerIndex), async (sm) =>
-                Number(
-                    (
-                        await sm.stateProofModule["getConstructionStart"](
-                            sm.forkId
-                        )
-                    ).snapshot.blockHeight
-                )
-            )) === height,
+            (await h.execOnHost(h.getPeer(peerIndex), async (sm) => {
+                // the local diamond's anchor, else the fork genesis
+                const { canUseOnChainSnapshot, onChainSnapshot } =
+                    await sm.diamondStateMachine.localDiamondContract.getAnchorSnapshot.staticCall(
+                        sm.channelId,
+                        sm.forkId
+                    );
+                return Number(
+                    canUseOnChainSnapshot
+                        ? onChainSnapshot.blockHeight
+                        : sm.storage.stateSnapshots.getGenesisSnapshotByForkId(
+                              sm.forkId
+                          )!.blockHeight
+                );
+            })) === height,
         h.event.protocolEventTimeoutMs()
     );
 }
@@ -125,13 +131,14 @@ export async function readFinalPointHeights(
 ): Promise<{ all: number[]; provable: number[] }> {
     return h.execOnHost(h.getPeer(peerIndex), async (sm) => {
         const proofs = sm.stateProofModule;
+        // its read waits for the queued stored-proof writes
+        await proofs.getLocalFinalizedSnapshot(sm.forkId);
+        const hops = sm.storage.storedProofs.get(sm.forkId)?.hops ?? [];
         return {
-            all: (await proofs["getFinalPoints"](sm.forkId)).map((point) =>
-                Number(point.blockHeight)
-            ),
-            provable: (await proofs["getProvableFinalPoints"](sm.forkId)).map(
-                (point) => Number(point.blockHeight)
-            )
+            all: hops.map(({ snapshot }) => Number(snapshot.blockHeight)),
+            provable: (
+                await proofs.getOwnFinalHistory(sm.forkId)
+            ).conflictPoints.map((point) => Number(point.blockHeight))
         };
     });
 }
@@ -142,12 +149,15 @@ export async function heldFinalPoint(
     peerIndex: number
 ): Promise<StoredProofView["finalized"] | null> {
     return h.execOnHost(h.getPeer(peerIndex), (sm) => {
-        const held = sm.stateProofModule["getHeldLocalFinalizedSnapshot"](
+        // read from storage: no wait for the queued stored-proof writes
+        const stored = sm.storage.storedProofs.get(sm.forkId);
+        const genesis = sm.storage.stateSnapshots.getGenesisSnapshotByForkId(
             sm.forkId
         );
-        return held
-            ? { hash: String(held.hash), height: Number(held.blockHeight) }
-            : null;
+        if (!stored || stored.hops.length === 0 || !genesis) return null;
+        const snapshotType = genesis.constructor as typeof StateSnapshot;
+        const held = snapshotType.from(stored.finalizedSnapshot);
+        return { hash: String(held.hash), height: Number(held.blockHeight) };
     });
 }
 
@@ -193,18 +203,18 @@ export async function proveFinalPointWith(
                 tail: args.ownHops === "kept" ? stored.tail : []
             });
             try {
-                const proof = await proofs["tryProveFinalPoint"](
-                    forkId,
-                    args.height
-                );
+                const proof = await (
+                    await proofs.getOwnFinalHistory(forkId)
+                ).proveAt(args.height);
                 if (!proof) return null;
                 const walk =
                     await sm.stateChannelManagerContract.verifyMilestones.staticCall(
                         proof
                     );
-                const snapshotType = (
-                    await proofs["getConstructionStart"](forkId)
-                ).snapshot.constructor as typeof StateSnapshot;
+                const snapshotType =
+                    sm.storage.stateSnapshots.getGenesisSnapshotByForkId(
+                        forkId
+                    )!.constructor as typeof StateSnapshot;
                 return walk.valid
                     ? String(snapshotType.from(walk.finalizedSnapshot).hash)
                     : null;

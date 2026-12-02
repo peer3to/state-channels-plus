@@ -492,7 +492,8 @@ describe("Unit: DisputeBuilder", function () {
                                 blockHash: head.hash,
                                 signatures: [await head.sign(sm.signer)]
                             });
-                            await proofs["advanceStoredProof"](args.forkId);
+                            // the signatures queued an advance: its read waits for it
+                            await proofs.getLocalFinalizedSnapshot(args.forkId);
                         }
                         return tryBuild.apply(proofs, buildArgs);
                     };

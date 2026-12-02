@@ -57,10 +57,10 @@ describe("Unit: AgreementManager proof construction", function () {
             async (sm) => {
                 const am = sm.agreementManager;
                 const before = sm.stateProofModule.nextHeight(sm.forkId);
-                const proof = await sm.stateProofModule["tryProveFinalPoint"](
-                    sm.forkId,
-                    2
+                const history = await sm.stateProofModule.getOwnFinalHistory(
+                    sm.forkId
                 );
+                const proof = await history.proveAt(2);
                 if (!proof)
                     throw new Error("The virtual final point was not proved");
                 const walk =
@@ -73,11 +73,7 @@ describe("Unit: AgreementManager proof construction", function () {
                     direct: am.didEveryoneSignBlock(
                         sm.stateProofModule.executedBlock(sm.forkId, 2)!
                     ),
-                    unfinalized:
-                        (await sm.stateProofModule["tryProveFinalPoint"](
-                            sm.forkId,
-                            3
-                        )) === undefined,
+                    unfinalized: (await history.proveAt(3)) === undefined,
                     unchanged:
                         sm.stateProofModule.nextHeight(sm.forkId) === before
                 };
