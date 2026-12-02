@@ -1360,7 +1360,12 @@ class StateProofModule {
     /**
      * The received hops from this node's anchor to its own final point,
      * when they prove it with fewer hops, or as many and fewer bytes, than
-     * the stored proof (rule M4). Undefined otherwise.
+     * the stored proof (rule M4). Undefined otherwise. The verdict's walk
+     * may have proved none of these hops: one from the own final point
+     * checks only the run holding it (a responder's proof built before this
+     * node's signature on its final block arrived). So they are proven from
+     * the anchor here, and a last run without every signer of its hop is
+     * no compaction.
      */
     private async findCompaction(
         received: ReceivedProof,
@@ -2145,7 +2150,11 @@ class StateProofModule {
      * The hops a verified proof proves above `start`, each milestone with
      * its snapshot. The last one keeps only its signature run: its tail is
      * executed history, not part of the stored proof. Undefined when that
-     * run cannot be cut (its consumed inbound run is not held).
+     * run cannot be cut: its consumed inbound run is not held, or it lacks
+     * a signature of one of its hop's signers. A walk proves no received
+     * run at or below its own start, so a `start` below the walk's (the
+     * anchor in `findCompaction`, when the walk passed from this node's own
+     * final point) can select a run that does not prove its hop.
      */
     private async getReceivedHops(
         stateProof: StateProofStruct,
@@ -2163,7 +2172,7 @@ class StateProofModule {
             lastIndex,
             lastIndex
         );
-        if (!signers) return undefined;
+        if (!signers || !this.isSignedBy(last, signers)) return undefined;
         hops[lastIndex] = this.cutRun(last, signers);
         return hops;
     }

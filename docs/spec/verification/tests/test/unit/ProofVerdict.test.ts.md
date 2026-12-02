@@ -22,6 +22,7 @@ walk), and compare the merge result and the record or the executed block.
 ## Tests
 
 - `its own proof → known at its final point, nothing to replay, the record stays`: REQ-PROOFSTORE-10-0TA996.T1.P1
+- `its final block served without its own signature, from before that signature arrived → known at its final point, not compacted`: REQ-PROOFSTORE-10-0TA996.T1.P17
 - `a proof without its milestone snapshots → invalid, milestones invalid`: REQ-PROOFSTORE-10-0TA996.T1.P2
 - `the same final point proven with fewer hops (a late signature lets the exit hop go) → compacted, the record stays until the merge`: REQ-PROOFSTORE-10-0TA996.T1.P3
 - `the same final point proven with more hops than the record → known, not compacted`: REQ-PROOFSTORE-10-0TA996.T1.P4

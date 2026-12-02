@@ -786,7 +786,7 @@ Specification cases tested: 25/25.
 Specification cases tested: 30/30.
 
 [`REQ-PROOFSTORE-10-0TA996` (The verdict on a received proof)](../specification/storage/proof-store.md#req-proofstore-10-0ta996)
-Specification cases tested: 19/19.
+Specification cases tested: 20/20.
 
 [`REQ-PSCSTORE-1-7BDTEV` (Change points from the tail snapshots)](../specification/disputes/state-proofs.md#req-pscstore-1-7bdtev)
 Specification cases tested: 2/2.

@@ -65,6 +65,35 @@ describe("Unit: StateProofModule received proof verdicts", function () {
             expect(await history.storedRecord()).to.equal(before);
         });
 
+        it("its final block served without its own signature, from before that signature arrived → known at its final point, not compacted", async function () {
+            const h = TestSession.getHarness();
+            const history = await StagedHistory.start(h);
+            await history.append({ members: "ABC", signers: "BC" });
+            // the responder's proof: block 0 as the last run, B and C only
+            const servedBeforeOwnSignature = await ownProof(h, h.getPeer(0));
+            await history.sign(0, "A");
+            await history.advance();
+            expect(
+                await history.finalizedHeight(),
+                "premise: block 0 is the own final point"
+            ).to.equal(0);
+            const before = await history.storedRecord();
+
+            const verdict = await classifyProof(
+                h,
+                h.getPeer(0),
+                servedBeforeOwnSignature
+            );
+
+            expect(verdict).to.deep.include({
+                kind: "known",
+                isBelowFinalPoint: false,
+                tier: ProofTier.LocalFinalized,
+                replayHeights: []
+            });
+            expect(await history.storedRecord()).to.equal(before);
+        });
+
         it("a proof without its milestone snapshots → invalid, milestones invalid", async function () {
             const h = TestSession.getHarness();
             const history = await StagedHistory.start(h);

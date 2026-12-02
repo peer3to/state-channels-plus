@@ -347,7 +347,9 @@ merge writes only the stored proof and the state it names. The verdict is one of
   final point; the received hops above the own final point are merged
   ([`REQ-PROOFSTORE-3-FDNJYN`](proof-store.md#req-proofstore-3-fdnjyn));
 - compacted: it proves the own final point with fewer hops, or as many hops and fewer bytes, than
-  the record; those hops replace the record's up to that point;
+  the record; those hops replace the record's up to that point. They are proven from the anchor: a
+  walk from the own final point proves none of them, and a run that lacks a signature of one of its
+  hop's signers proves no hop;
 - known: it ends at the own final point, and its blocks above it are replayed, or it ends below the
   own final point, and nothing is installed;
 - lost own block: above the own final point it holds a block this node signed and does not hold; it
@@ -1001,7 +1003,7 @@ a refused block or signature leaves the record as it was; no appended block is l
 
 **Setup and stimulus:**
 
-Give a member, a spectator and a pending joiner received proofs for each verdict: its own proof, one without milestone snapshots, one proving the own final point with fewer and with more hops, one with a block above the final point that the node signed or did not sign and does not hold, one with a final block that differs from an executed tail block, one that ends below the final point, one at the own final height that conflicts in both directions or kills only the own history, a later final point, an earlier one after the later is installed, a continuation that passes only from the chain's start below the own final point, and a history relinked with every block signed again. Read the verdict without writing.
+Give a member, a spectator and a pending joiner received proofs for each verdict: its own proof, one without milestone snapshots, one proving the own final point with fewer and with more hops, one with a block above the final point that the node signed or did not sign and does not hold, one with a final block that differs from an executed tail block, one that ends below the final point, one at the own final height that conflicts in both directions or kills only the own history, a later final point, an earlier one after the later is installed, a continuation that passes only from the chain's start below the own final point, a history relinked with every block signed again, and the own final block as the last run without the node's own signature. Read the verdict without writing.
 
 **Expected result:**
 
@@ -1040,6 +1042,8 @@ Each proof gets the verdict its case names, with its basis, loser, trusted start
 <a id="req-proofstore-10-0ta996.t1.p15"></a>`REQ-PROOFSTORE-10-0TA996.T1.P15` — A pending joiner below both served final points: the later one is extended, walked from its own final point.
 
 <a id="req-proofstore-10-0ta996.t1.p16"></a>`REQ-PROOFSTORE-10-0TA996.T1.P16` — A pending joiner that installed the later final point is served the earlier one: known.
+
+<a id="req-proofstore-10-0ta996.t1.p17"></a>`REQ-PROOFSTORE-10-0TA996.T1.P17` — A member whose final block is served as the last run without the member's own signature (a proof built before that signature arrived): known at its final point, not compacted, and the verdict is given without an error.
 
 #### <a id="req-proofstore-10-0ta996.t2"></a>`REQ-PROOFSTORE-10-0TA996.T2`
 
