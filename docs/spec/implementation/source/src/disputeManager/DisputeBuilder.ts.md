@@ -51,6 +51,7 @@ Dispute construction reuses a built dispute only while its inputs are unchanged 
 - [x] `UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P23` — an own proof of two exit milestones and the latest block, which the departed participants did not sign: the dispute posts its auditing data and uploads every milestone, and the chain walks it
 - [x] `UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P24` — an own proof past two exits whose last milestone holds the chain anchor: the chain's walk from that anchor proves the one-milestone cut, and the dispute omits its auditing data
 - [x] `UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P25` — the same proof while the chain's walk answers from before the anchor post (its start is the fork genesis, where the departed peers are members) and the omission is allowed: the walk rejects the cut, and the dispute posts its auditing data
+- [x] `UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P26` — a cached dispute that omits its auditing data, then the chain's walk no longer proves its one-milestone cut (inputs unchanged): the next construction builds again and posts the data
 
 ## UNIT-TEST-DISPUTE-MANAGER-2-FB6G5R
 
