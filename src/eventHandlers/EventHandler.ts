@@ -191,6 +191,7 @@ export class EventHandler {
         isFinal: boolean,
         windowCreationTimestamp: Timestamp,
         coordinate: EventCoordinate,
+        milestoneSnapshots: StateSnapshotStruct[],
         disputeAuditingData?: DisputeAuditingDataStruct
     ): Promise<void> {
         const disputeHash = hash(
@@ -206,6 +207,7 @@ export class EventHandler {
             isFinal,
             windowCreationTimestamp,
             coordinate,
+            milestoneSnapshots,
             disputeAuditingData
         ).finally(() => {
             if (this.disputeHandlingPromises.get(disputeHash) === handling) {
@@ -490,6 +492,7 @@ export class EventHandler {
         isFinal: boolean,
         windowCreationTimestamp: Timestamp,
         coordinate: EventCoordinate,
+        milestoneSnapshots: StateSnapshotStruct[],
         disputeAuditingData?: DisputeAuditingDataStruct
     ): Promise<void> {
         const dispute = Codec.decode(
@@ -668,6 +671,7 @@ export class EventHandler {
             const isValid =
                 await this.stateManager.disputeValidationService.validateDispute(
                     dispute,
+                    milestoneSnapshots,
                     disputeAuditingData
                 );
             if (!isValid)
@@ -711,6 +715,7 @@ export class EventHandler {
         const isValid =
             await this.stateManager.disputeValidationService.validateDispute(
                 dispute,
+                milestoneSnapshots,
                 disputeAuditingData
             );
 

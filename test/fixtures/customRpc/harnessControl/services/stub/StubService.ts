@@ -59,6 +59,7 @@ import * as factory from "@test/factory";
 import { signBlockVariant } from "@test/fixtures/QueueAdmissionFixture";
 import { deferred } from "@test/utils/deferred";
 import type { StateChannelManagerInterface } from "@typechain-types";
+import type { StateSnapshotStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 import type {
     DisputeAuditingDataStruct,
     DisputeConfirmationStruct
@@ -5626,7 +5627,11 @@ export class StubService extends ANetworkRpcService<
 
         contract.uploadDispute = this.asRecordingContractMethod(
             contract.uploadDispute,
-            (confirmation: DisputeConfirmationStruct, overrides?: unknown) =>
+            (
+                confirmation: DisputeConfirmationStruct,
+                milestoneSnapshots: StateSnapshotStruct[],
+                overrides?: unknown
+            ) =>
                 record(
                     {
                         method: "uploadDispute",
@@ -5641,6 +5646,7 @@ export class StubService extends ANetworkRpcService<
                     () =>
                         Reflect.apply(originals.uploadDispute, contract, [
                             confirmation,
+                            milestoneSnapshots,
                             ...(overrides ? [overrides] : [])
                         ])
                 )

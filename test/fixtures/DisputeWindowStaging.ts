@@ -38,7 +38,8 @@ export async function assertStateOnlyContribution(
     );
     await (
         await opener.p2pInstance.stateChannelManagerContract.uploadDispute(
-            opening.disputeConfirmation
+            opening.disputeConfirmation,
+            opening.auditingData.milestoneSnapshots
         )
     ).wait();
     const contract = contributor.p2pInstance.stateChannelManagerContract;
@@ -48,7 +49,8 @@ export async function assertStateOnlyContribution(
               contribution.auditingData
           ])
         : contract.interface.encodeFunctionData("uploadDispute", [
-              contribution.disputeConfirmation
+              contribution.disputeConfirmation,
+              contribution.auditingData.milestoneSnapshots
           ]);
     const transaction = await contract.multicall([upload]);
     await transaction.wait();
@@ -101,13 +103,19 @@ export async function assertMissingWindowRefused(
             await h
                 .getPeer(0)
                 .p2pInstance.stateChannelManagerContract.uploadDispute(
-                    opening.disputeConfirmation
+                    opening.disputeConfirmation,
+                    opening.auditingData.milestoneSnapshots
                 )
         ).wait();
         await sleep(h.event.evidencePeriodWaitMs(1));
     }
     const contract = contributor.p2pInstance.stateChannelManagerContract;
-    await expect(contract.uploadDispute(contribution.disputeConfirmation))
+    await expect(
+        contract.uploadDispute(
+            contribution.disputeConfirmation,
+            contribution.auditingData.milestoneSnapshots
+        )
+    )
         .to.be.revertedWithCustomError(
             contract,
             "RaceConditionDisputeWindowNotOpen"
@@ -116,7 +124,8 @@ export async function assertMissingWindowRefused(
     await expect(
         contract.multicall([
             contract.interface.encodeFunctionData("uploadDispute", [
-                contribution.disputeConfirmation
+                contribution.disputeConfirmation,
+                contribution.auditingData.milestoneSnapshots
             ])
         ])
     )

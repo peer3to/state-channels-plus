@@ -38,6 +38,9 @@ export class HarnessContext {
     /** Last tampered dispute object (set by Byzantine blocks) */
     tamperedDisputes: DisputeStruct[] = [];
 
+    /** Snapshots crafted blocks commit to, which no peer holds (set by `craftCoSignedBlock`) */
+    craftedSnapshots: StateSnapshot[] = [];
+
     /** last milestone snapshot before posting snapshot (set by Context.capturePrePostSnapshotContext) */
     lastMilestoneSnapshot?: StateSnapshot;
 

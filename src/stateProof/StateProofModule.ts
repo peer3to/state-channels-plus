@@ -1672,6 +1672,9 @@ class StateProofModule {
     /**
      * The snapshot a built milestone's walk reads: its first block's from
      * storage. The anchor-holding run's entry is never read; the anchor fills it.
+     * The upload's check ignores that entry too: the chain's anchor on this
+     * fork only rises from `start`. Only after the chain left this fork is it
+     * checked, and then the upload reverts with the mismatch and slashes no one.
      */
     private getRequiredMilestoneSnapshot(
         forkId: ForkId,

@@ -9,7 +9,7 @@ describe("E2E: dispute validation / uploadRevert / latestInboundMessageBlockHash
         const forkId = h.activeForkId!;
         const disputer = h.getPeer(0);
 
-        const { dispute, disputeConfirmation } =
+        const { dispute, disputeConfirmation, auditingData } =
             await h.dispute.fetchConstructedDispute(disputer.index, forkId);
         // the genesis anchor sits below the open's inbound block, the chain's inbound head
         dispute.input.latestInboundMessageBlockHash = ethers.ZeroHash;
@@ -30,7 +30,12 @@ describe("E2E: dispute validation / uploadRevert / latestInboundMessageBlockHash
         ).to.equal(true);
 
         const contract = disputer.p2pInstance.stateChannelManagerContract;
-        await expect(contract.uploadDispute(disputeConfirmation))
+        await expect(
+            contract.uploadDispute(
+                disputeConfirmation,
+                auditingData.milestoneSnapshots
+            )
+        )
             .to.be.revertedWithCustomError(
                 contract,
                 "RaceConditionDisputeInboundNotLatest"

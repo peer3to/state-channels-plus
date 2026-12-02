@@ -7,7 +7,7 @@ import { timeoutWaitTime, type TimeConfig } from "@/types";
 import { DisputeFraudProofType } from "@/types/sol-enums";
 import type { Address, ForkId, Hash } from "@/types/types";
 import { Codec, hash, Type } from "@/utils";
-import { buildAndEncodeBlock, hash as randomHash } from "@test/factory";
+import { buildAndEncodeBlock } from "@test/factory";
 import type { HarnessControlRpc } from "@test/fixtures/customRpc/harnessControl/HarnessControlRpc";
 import type {
     DisputeSubmissionFailureSpec,
@@ -55,37 +55,6 @@ import { MaxUint256, Wallet, ZeroAddress } from "ethers";
 
 /** A timeout posted at once is too early: the wait is far above a staging's duration. */
 const WIDE_WAIT_TIME_CONFIG: Partial<TimeConfig> = { chainFallbackTime: 30 };
-
-/**
- * Makes `dispute`, which omits its auditing data, one `auditorIndex` cannot
- * judge: its latest state hash names no state of its proof, and the auditor
- * loses its snapshot of the last milestone's first block, so it holds no
- * snapshot to prove the proof invalid on chain with.
- */
-export async function makeProofUnjudgeable(
-    h: MathPeerTestHarness,
-    auditorIndex: number,
-    dispute: DisputeStruct
-): Promise<void> {
-    expect(
-        dispute.postedAuditingData,
-        "the dispute omits its auditing data"
-    ).to.equal(false);
-    dispute.input.latestStateSnapshotHash = randomHash();
-    const first = Block.fromBlockConfirmation(
-        dispute.input.stateProof.milestones.at(-1)!.blockConfirmations[0]
-    );
-    const control = h.control(h.getPeer(auditorIndex));
-    // below its own final point the auditor has dropped it already
-    if (
-        await control.query
-            .getStateSnapshotStructByHash(first.stateSnapshotHash)
-            .request()
-    )
-        await control.stub
-            .deleteStoredSnapshot(first.stateSnapshotHash)
-            .request();
-}
 
 /**
  * Makes the tail replay of `dispute`, which omits its auditing data, one

@@ -37,7 +37,6 @@ export type TierWalkView = {
     /** null: the tier walked from the fork genesis */
     start: SnapshotRef | null;
     valid: boolean;
-    snapshotMismatch: boolean;
     finalized: SnapshotRef;
     replayBlockIndex: number;
 };
@@ -188,7 +187,6 @@ export async function tryBuildProofView(
                         tier: String(chain.tier),
                         start: chain.start ? ref(chain.start) : null,
                         valid: chain.valid,
-                        snapshotMismatch: chain.snapshotMismatch,
                         finalized: ref(chain.finalizedSnapshot),
                         replayBlockIndex: chain.replayBlockIndex
                     }
@@ -221,7 +219,7 @@ export async function buildProofView(
 
 /**
  * Every tier walk `walkStateProofTiers` yields for `stateProof` on the peer,
- * with the walk evidence read from the peer's storage (`getStoredEvidence`).
+ * with the walk evidence read from the peer's storage (`heldEvidence`).
  */
 export async function walkAllTiersView(
     h: MathPeerTestHarness,
@@ -244,13 +242,15 @@ export async function walkAllTiersView(
             for await (const walk of am.walkStateProofTiers(
                 fork,
                 args.stateProof,
-                am.getStoredEvidence(fork, args.stateProof)
+                sm.p2pManager.localRpc.dispute.heldEvidence(
+                    fork,
+                    args.stateProof
+                )
             ))
                 walks.push({
                     tier: String(walk.tier),
                     start: walk.start ? ref(walk.start) : null,
                     valid: walk.valid,
-                    snapshotMismatch: walk.snapshotMismatch,
                     finalized: ref(walk.finalizedSnapshot),
                     replayBlockIndex: walk.replayBlockIndex
                 });
@@ -285,7 +285,10 @@ export async function verifyProofView(
                 const walk = await am.verifyStateProof(
                     fork,
                     args.stateProof,
-                    am.getStoredEvidence(fork, args.stateProof)
+                    sm.p2pManager.localRpc.dispute.heldEvidence(
+                        fork,
+                        args.stateProof
+                    )
                 );
                 return {
                     thrown: null,
@@ -293,7 +296,6 @@ export async function verifyProofView(
                         tier: String(walk.tier),
                         start: walk.start ? ref(walk.start) : null,
                         valid: walk.valid,
-                        snapshotMismatch: walk.snapshotMismatch,
                         finalized: ref(walk.finalizedSnapshot),
                         replayBlockIndex: walk.replayBlockIndex
                     }
@@ -1704,7 +1706,10 @@ export async function walkAcrossAnchorAdvance(
                     }
                 ]
             };
-            const evidence = am.getStoredEvidence(forkId, proof);
+            const evidence = sm.p2pManager.localRpc.dispute.heldEvidence(
+                forkId,
+                proof
+            );
             const method = contract.getFunction("verifyMilestones");
             const original = method.staticCall;
             const held = async (...callArgs: Parameters<typeof original>) => {

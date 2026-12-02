@@ -1,6 +1,7 @@
 // @spec-test-coverage-ignore: shared dispute staging and resolution helper exercised by owning mapped test declarations
 import type { FinalDisputeResolution } from "./DisputeTamperingActions";
 import { CreateAndResolveDisputeResult } from "../core/types";
+import { StateSnapshot } from "@/models";
 import type { P2pRuntimeHostRoot } from "@/rpc/internal/roots/P2pRuntimeHostRoot";
 import { Status } from "@/types";
 import { FraudProofType } from "@/types/sol-enums";
@@ -12,6 +13,11 @@ import type {
 } from "@test/fixtures/customRpc/harnessControl/HarnessControlRpc";
 import type { DisputeValidationRun } from "@test/fixtures/customRpc/harnessControl/services/dispute/DisputeService";
 import { PeerTestHarness } from "@test/fixtures/PeerTestHarness";
+import {
+    committedMilestoneSnapshotHashes,
+    selectMilestoneSnapshots
+} from "@test/fixtures/PostedMilestoneSnapshots";
+import type { StateSnapshotStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 import type {
     DisputeAuditingDataStruct,
     DisputeConfirmationStruct,
@@ -110,25 +116,84 @@ export class DisputeOrchestrator<
         return uploadBytes;
     }
 
-    /** Run the real dispute audit on `auditorIndex`; decoded seam projection. */
+    /**
+     * The milestone snapshots an upload of `dispute` without auditing data
+     * posts: per milestone the one its first block commits to, from `own`,
+     * the crafted snapshots, or the first peer that holds it. The fork
+     * genesis fills an entry nothing gives.
+     */
+    async postedMilestoneSnapshots(
+        dispute: DisputeStruct,
+        own: StateSnapshotStruct[] = []
+    ): Promise<StateSnapshotStruct[]> {
+        const { forkId, stateProof } = dispute.input;
+        const known = [
+            ...own,
+            ...this.harness.context.craftedSnapshots.map((snapshot) =>
+                snapshot.toStruct()
+            )
+        ];
+        const committed = committedMilestoneSnapshotHashes(stateProof);
+        const knows = () => {
+            const hashes = new Set(
+                known.map((struct) => StateSnapshot.from(struct).hash)
+            );
+            return committed.every((hash) => hash && hashes.has(hash));
+        };
+        for (const { index } of this.harness.peers) {
+            if (knows()) break;
+            const { encodedSnapshots } = await this.harness
+                .control(this.harness.getPeer(index))
+                .dispute.getHeldMilestoneSnapshots(
+                    Codec.encode(stateProof, Type.StateProof) as string
+                )
+                .request();
+            for (const encoded of encodedSnapshots)
+                if (encoded)
+                    known.push(Codec.decode(encoded, Type.StateSnapshot));
+        }
+        const genesis = await this.harness
+            .control(this.harness.getPeer(0))
+            .dispute.getGenesisSnapshotStruct(forkId as ForkId)
+            .request();
+        return selectMilestoneSnapshots(stateProof, known, () =>
+            Codec.decode(genesis!.encodedSnapshot, Type.StateSnapshot)
+        );
+    }
+
+    /**
+     * Run the real dispute audit on `auditorIndex`; decoded seam projection.
+     * Without `auditingData` the audit gets the upload's
+     * `milestoneSnapshots`, by default `postedMilestoneSnapshots`.
+     */
     async auditDispute(
         auditorIndex: number,
         dispute: DisputeStruct,
-        auditingData?: DisputeAuditingDataStruct
+        auditingData?: DisputeAuditingDataStruct,
+        milestoneSnapshots?: StateSnapshotStruct[]
     ): Promise<DisputeValidationRun> {
+        const evidence = auditingData
+            ? {
+                  encodedAuditingData: Codec.encode(
+                      auditingData,
+                      Type.DisputeAuditingData
+                  ) as string
+              }
+            : {
+                  encodedMilestoneSnapshots: (
+                      milestoneSnapshots ??
+                      (await this.postedMilestoneSnapshots(dispute))
+                  ).map(
+                      (snapshot) =>
+                          Codec.encode(snapshot, Type.StateSnapshot) as string
+                  )
+              };
         return (
             this.harness
                 .control(this.harness.getPeer(auditorIndex))
                 .dispute.runDisputeValidation(
                     Codec.encode(dispute, Type.Dispute) as string,
-                    auditingData
-                        ? {
-                              encodedAuditingData: Codec.encode(
-                                  auditingData,
-                                  Type.DisputeAuditingData
-                              ) as string
-                          }
-                        : undefined
+                    evidence
                 )
                 // audits replay blocks + several staticCalls; the default RPC
                 // budget is sized for quick reads, so allow three complete

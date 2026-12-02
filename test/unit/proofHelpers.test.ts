@@ -23,7 +23,6 @@ function selectHops(
     const walk: ProofTierWalk = {
         tier: ProofTier.Chain,
         valid: true,
-        snapshotMismatch: false,
         finalizedSnapshot: StateSnapshot.from(proof.finalizedSnapshot),
         replayBlockIndex,
         failedMilestoneIndex: 0

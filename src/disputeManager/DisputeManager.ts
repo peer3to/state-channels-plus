@@ -333,7 +333,8 @@ class DisputeManager {
             } else {
                 txResponse =
                     await this.stateChannelManagerContract.uploadDispute(
-                        disputeConfirmation
+                        disputeConfirmation,
+                        auditingData.milestoneSnapshots
                     );
             }
 
@@ -591,8 +592,8 @@ class DisputeManager {
 
     /**
      * The upload of `dispute` sent alone: with its auditing data as calldata
-     * when the dispute posts it, else the confirmation only. Its calldata and
-     * its size.
+     * when the dispute posts it, else with its milestone snapshots only. Its
+     * calldata and its size.
      */
     public encodeUpload(
         dispute: DisputeStruct,
@@ -606,7 +607,7 @@ class DisputeManager {
               )
             : this.stateChannelManagerContract.interface.encodeFunctionData(
                   "uploadDispute",
-                  [disputeConfirmation]
+                  [disputeConfirmation, auditingData.milestoneSnapshots]
               );
         return {
             uploadCalldata,

@@ -573,13 +573,17 @@ export async function uploadSelfRemovalDispute(
 export async function uploadStaleDispute(
     h: MathPeerTestHarness,
     peerIndex: number,
-    stale: { disputeConfirmation: DisputeConfirmationStruct }
+    stale: {
+        disputeConfirmation: DisputeConfirmationStruct;
+        auditingData: DisputeAuditingDataStruct;
+    }
 ): Promise<void> {
     h.contextApi.markMaliciousPeer({ maliciousPeerIndex: peerIndex });
     const tx = await h
         .getPeer(peerIndex)
         .p2pInstance.stateChannelManagerContract.uploadDispute(
-            stale.disputeConfirmation
+            stale.disputeConfirmation,
+            stale.auditingData.milestoneSnapshots
         );
     await tx.wait();
 }

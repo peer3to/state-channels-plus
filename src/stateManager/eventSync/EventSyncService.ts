@@ -1000,7 +1000,11 @@ export default class EventSyncService {
                 );
                 break;
             case "DisputeCommitted":
-            case "DisputeCommittedWithAuditingData":
+            case "DisputeCommittedWithAuditingData": {
+                const disputeAuditingData =
+                    eventName === "DisputeCommittedWithAuditingData"
+                        ? args.disputeAuditingData
+                        : undefined;
                 await this.eventHandler.onDisputeCommitted(
                     args.channelId,
                     args.disputeConfirmation,
@@ -1008,11 +1012,12 @@ export default class EventSyncService {
                     args.isFinal,
                     Number(args.windowCreationTimestamp),
                     coordinate,
-                    eventName === "DisputeCommittedWithAuditingData"
-                        ? args.disputeAuditingData
-                        : undefined
+                    disputeAuditingData?.milestoneSnapshots ??
+                        args.milestoneSnapshots,
+                    disputeAuditingData
                 );
                 break;
+            }
             case "ChainSlashed":
                 await this.eventHandler.onChainSlashed(
                     args.channelId,

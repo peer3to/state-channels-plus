@@ -9,6 +9,7 @@ import AgreementManager from "@/agreementManager";
 import { getEmptyTimeoutStruct } from "@/disputeManager/DisputeBuilder";
 import { Block, StateSnapshot } from "@/models";
 import { getJoiners } from "@/stateProof/hopSigners";
+import { getGenesisSnapshot } from "@/stateProof/proofHelpers";
 import type StateProofModule from "@/stateProof/StateProofModule";
 import {
     type FinalHistory,
@@ -122,7 +123,7 @@ export default class DisputeValidationService {
      * chain makes challengeable does too: it needs no milestone snapshot of
      * the proof. A dispute that ends below the trusted final point is not replayed
      * backward. Absent local data is never evidence: a proof this peer
-     * cannot judge for a missing own snapshot or replay base state stores no
+     * cannot judge for a missing replay base state stores no
      * counter from the proof, only the checks that need no state
      * (`concludeNotJudged`). Other missing required local data and
      * read errors throw, unless a final-history counter too large to send
@@ -130,10 +131,15 @@ export default class DisputeValidationService {
      */
     public validateDispute(
         dispute: DisputeStruct,
+        milestoneSnapshots: StateSnapshotStruct[],
         onChainDisputeAuditingData?: DisputeAuditingDataStruct
     ): Promise<boolean> {
         return this.agreementManager.holdForkDuring(dispute.input.forkId, () =>
-            this.auditDispute(dispute, onChainDisputeAuditingData)
+            this.auditDispute(
+                dispute,
+                milestoneSnapshots,
+                onChainDisputeAuditingData
+            )
         );
     }
 
@@ -200,6 +206,7 @@ export default class DisputeValidationService {
     /** `validateDispute` while its fork is held. */
     private async auditDispute(
         dispute: DisputeStruct,
+        milestoneSnapshots: StateSnapshotStruct[],
         onChainDisputeAuditingData?: DisputeAuditingDataStruct
     ): Promise<boolean> {
         if (!(await this.isDisputeInboundHashValid(dispute))) {
@@ -234,15 +241,13 @@ export default class DisputeValidationService {
         if (await this.tryCreateOnChainSlashesNotSubsetProof(dispute))
             return false;
 
-        const evidence: StateProofEvidence = data
-            ? {
-                  genesisStateSnapshotData: data.genesisStateSnapshotData,
-                  milestoneSnapshots: data.milestoneSnapshots
-              }
-            : this.agreementManager.getStoredEvidence(
-                  dispute.input.forkId,
-                  dispute.input.stateProof
-              );
+        const evidence: StateProofEvidence = {
+            genesisStateSnapshotData:
+                data?.genesisStateSnapshotData ??
+                getGenesisSnapshot(this.storage, dispute.input.forkId)
+                    .snapshotData,
+            milestoneSnapshots
+        };
         if (!(await this.isLatestStateCommitted(dispute, evidence, data)))
             return this.rejectStateProof(dispute, evidence, data);
 
@@ -515,8 +520,7 @@ export default class DisputeValidationService {
      * When G is above the latest final point, F is that point, with no
      * fallback. Otherwise F is each final point below G, fewest hops first,
      * so on an equal slash set the smallest kill is chosen. G's snapshot `latestFinalizedSnapshot` comes from the
-     * audit's `evidence` (the posted auditing data, else this peer's stored
-     * snapshots). The proof names the skipped JOIN's block
+     * audit's `evidence` (the milestone snapshots the upload posted). The proof names the skipped JOIN's block
      * (`findSkippedJoin`); without one in this peer's own inbound blocks the
      * chain is not asked. Otherwise the chain checks the named block against
      * both inbound heights itself; the proof is a counter only when it agrees.
@@ -941,10 +945,8 @@ export default class DisputeValidationService {
      * proof's. The counter points at the walk step that fails (any step when
      * only the latest state is wrong), at its block for a per-block fault.
      * With posted data the committed data is the evidence. With omitted data
-     * the evidence is this peer's own snapshots; a snapshot it does not hold
-     * is no evidence, so the proof is not judged (`concludeNotJudged`). The
-     * chain judges the counter before it is stored: a counter it rejects is
-     * fatal.
+     * the evidence is the milestone snapshots the upload posted. The chain
+     * judges the counter before it is stored: a counter it rejects is fatal.
      */
     private async rejectStateProof(
         dispute: DisputeStruct,
@@ -962,13 +964,6 @@ export default class DisputeValidationService {
                 dispute.input.stateProof,
                 evidence
             ));
-        if (!data && walk.snapshotMismatch) {
-            this.logger.warn(
-                "Dispute audit: this peer lacks the milestone snapshots to prove the proof invalid on chain, the proof is not judged",
-                { dispute: LoggerUtils.getDisputeMetadata(dispute) }
-            );
-            return this.concludeNotJudged(dispute);
-        }
         const genesis = this.storage.stateSnapshots
             .getGenesisSnapshotByForkId(dispute.input.forkId)!
             .toStruct();

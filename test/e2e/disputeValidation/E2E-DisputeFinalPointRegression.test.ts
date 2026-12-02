@@ -25,8 +25,10 @@ import {
     type SeatedJoinerHistory,
     stageSeatedJoinerHistory
 } from "@test/fixtures/OmittedInboundJoinerStaging";
+import { disputeOnHost } from "@test/fixtures/ReplayGasLimitStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import type { MathStateDecoded } from "@test/utils/mathHarnessAbi";
+import type { StateSnapshotStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 import type { DisputeAuditingDataStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import { expect } from "chai";
 import { ethers } from "ethers";
@@ -519,6 +521,70 @@ describe("E2E: dispute validation / dispute final point regression", function ()
             )
         ).to.include(hash(Codec.encode(dispute, Type.Dispute)));
         await h.assert.dispute.slashedOnChainExactly([alice.address]);
+    });
+
+    it("T4: seated Charlie, whose stored proof keeps only what it must, disputes without auditing data -> his upload posts, for each milestone above the chain anchor, the snapshot its first block commits to, and the chain commits his dispute", async function () {
+        const h = TestSession.getHarness();
+        const history = await stageSeatedJoinerHistory(h);
+        const charlie = h.getPeer(history.charlieIndex);
+        await h.transition.advanceState({
+            count: 2,
+            waitForPeers: [history.aliceIndex, history.bobIndex, charlie.index],
+            waitForFinalization: true
+        });
+        await h.control(charlie).dispute.setForceExit(true).request();
+
+        await disputeOnHost(h, charlie.index, history.forkId);
+
+        const log = (await committedDisputeLogs(h)).find(
+            (entry) =>
+                entry.forkId === history.forkId &&
+                entry.disputer === charlie.address
+        );
+        expect(log, "the chain committed Charlie's dispute").to.exist;
+        const transaction = await h.provider.getTransaction(
+            log!.transactionHash
+        );
+        const upload = h.channelManager.interface.parseTransaction({
+            data: transaction!.data
+        })!;
+        expect(upload.name, "Charlie omits his auditing data").to.equal(
+            "uploadDispute"
+        );
+        const dispute = Codec.decode(
+            upload.args[0].signedDispute.encodedDispute,
+            Type.Dispute
+        );
+        const firstBlocks = dispute.input.stateProof.milestones.map(
+            ({ blockConfirmations: [first] }) =>
+                Block.fromBlockConfirmation(first)
+        );
+        const above = firstBlocks
+            .map((block, index) => ({ block, index }))
+            .filter(({ block }) => block.height > history.anchor.blockHeight);
+        expect(
+            above.length,
+            "premise: Charlie's proof has a milestone above the anchor"
+        ).to.be.greaterThan(0);
+        const posted = upload.args[1].map(
+            (snapshot: StateSnapshotStruct) =>
+                StateSnapshot.from(
+                    Codec.decode(
+                        Codec.encode(snapshot, Type.StateSnapshot),
+                        Type.StateSnapshot
+                    )
+                ).hash
+        );
+        expect(posted).to.have.length(firstBlocks.length);
+        expect(above.map(({ index }) => posted[index])).to.deep.equal(
+            above.map(({ block }) => block.stateSnapshotHash)
+        );
+        expect(
+            await h.channelManager.getWindowCommitments(
+                h.channelId,
+                history.forkId
+            )
+        ).to.include(log!.commitment);
     });
 });
 

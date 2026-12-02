@@ -12,6 +12,7 @@ import StateSnapshot from "@/models/StateSnapshot";
 import type P2PManager from "@/P2PManager";
 import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
 import DisputeFraudProofService from "@/stateManager/dispute/DisputeFraudProofService";
+import type { StateProofEvidence } from "@/stateProof/types";
 import type NetworkTransport from "@/transport/NetworkTransport";
 import { DisputeFraudProofType } from "@/types/sol-enums";
 import type { Address, BlockHeight, Bytes, ForkId, Hash } from "@/types/types";
@@ -20,6 +21,7 @@ import {
     hash as randomHashFactory,
     blockStructWithTransactionHeader as factoryBlockStructWithHeader
 } from "@test/factory";
+import { selectMilestoneSnapshots } from "@test/fixtures/PostedMilestoneSnapshots";
 import type {
     BlockConfirmationStruct,
     BlockStruct,
@@ -172,6 +174,69 @@ export class DisputeService extends ANetworkRpcService<
                 "expected a finalized state proof, but it proves no final point beyond its start"
             );
     }
+    /**
+     * The snapshot each milestone's first block of `stateProof` commits to,
+     * as this peer holds it (block history or proof evidence) or executed it
+     * before pruning; undefined when it has none.
+     */
+    heldMilestoneSnapshots(
+        stateProof: StateProofStruct
+    ): (StateSnapshot | undefined)[] {
+        return stateProof.milestones.map(({ blockConfirmations: [first] }) => {
+            const block = first && Block.tryFromBlockConfirmation(first);
+            if (!block) return undefined;
+            const hash = block.stateSnapshotHash;
+            return (
+                this.storage.getSnapshotIncludingEvidence(hash) ??
+                this.p2pManager.localRpc.query.executedHistory.getPoint(hash)
+                    ?.snapshot
+            );
+        });
+    }
+
+    /**
+     * The `milestoneSnapshots` this peer's upload of `stateProof` posts: from
+     * `own`, else the ones this peer holds or executed, else the fork genesis.
+     */
+    uploadMilestoneSnapshots(
+        forkId: ForkId,
+        stateProof: StateProofStruct,
+        own: StateSnapshotStruct[]
+    ): StateSnapshotStruct[] {
+        return selectMilestoneSnapshots(
+            stateProof,
+            [
+                ...own,
+                ...this.heldMilestoneSnapshots(stateProof).flatMap(
+                    (snapshot) => (snapshot ? [snapshot.toStruct()] : [])
+                )
+            ],
+            () =>
+                this.storage.stateSnapshots
+                    .getGenesisSnapshotByForkId(forkId)!
+                    .toStruct()
+        );
+    }
+
+    /**
+     * The walk evidence of `stateProof` this peer holds; the fork genesis
+     * fills an entry it does not hold.
+     */
+    heldEvidence(
+        forkId: ForkId,
+        stateProof: StateProofStruct
+    ): StateProofEvidence {
+        return {
+            genesisStateSnapshotData:
+                this.storage.stateSnapshots.getGenesisSnapshotByForkId(forkId)!
+                    .snapshotData,
+            milestoneSnapshots: this.uploadMilestoneSnapshots(
+                forkId,
+                stateProof,
+                []
+            )
+        };
+    }
     private async provesFinalPointBeyondStart(
         forkId: ForkId,
         stateProof: StateProofStruct
@@ -179,7 +244,7 @@ export class DisputeService extends ANetworkRpcService<
         const walk = await this.agreementManager.walkFromChainAnchor(
             forkId,
             stateProof,
-            this.agreementManager.getStoredEvidence(forkId, stateProof)
+            this.heldEvidence(forkId, stateProof)
         );
         if (!walk.valid)
             throw new Error(
@@ -571,6 +636,15 @@ export class DisputeService extends ANetworkRpcService<
             } finally {
                 this.pendingAuditingData = undefined;
             }
+            // an upload without auditing data posts the snapshots the
+            // tampered proof's milestones commit to
+            if (!result.dispute.postedAuditingData)
+                result.auditingData.milestoneSnapshots =
+                    this.uploadMilestoneSnapshots(
+                        forkId,
+                        result.dispute.input.stateProof,
+                        result.auditingData.milestoneSnapshots
+                    );
             await this.resignDispute(
                 result.dispute,
                 result.disputeConfirmation
@@ -603,18 +677,30 @@ export class DisputeService extends ANetworkRpcService<
         };
     }
 
-    /** Run the real dispute audit; project verdict + the stored fraud proof. */
+    /**
+     * Run the real dispute audit; project verdict + the stored fraud proof.
+     * Posted auditing data carries its own milestone snapshots.
+     */
     async runDisputeValidation(
         encodedDispute: string,
-        options?: { encodedAuditingData?: string }
+        options:
+            | { encodedAuditingData: string }
+            | { encodedMilestoneSnapshots: string[] }
     ): Promise<DisputeValidationRun> {
         const dispute = Codec.decode(encodedDispute, Type.Dispute);
-        const auditingData = options?.encodedAuditingData
-            ? Codec.decode(
-                  options.encodedAuditingData,
-                  Type.DisputeAuditingData
-              )
-            : undefined;
+        const auditingData =
+            "encodedAuditingData" in options
+                ? Codec.decode(
+                      options.encodedAuditingData,
+                      Type.DisputeAuditingData
+                  )
+                : undefined;
+        const milestoneSnapshots =
+            "encodedMilestoneSnapshots" in options
+                ? options.encodedMilestoneSnapshots.map((encoded) =>
+                      Codec.decode(encoded, Type.StateSnapshot)
+                  )
+                : auditingData!.milestoneSnapshots;
         let outcome:
             | { outcome: "returned"; isValid: boolean }
             | { outcome: "threw"; threwMessage: string };
@@ -623,6 +709,7 @@ export class DisputeService extends ANetworkRpcService<
                 outcome: "returned",
                 isValid: await this.sm.disputeValidationService.validateDispute(
                     dispute,
+                    milestoneSnapshots,
                     auditingData
                 )
             };

@@ -97,7 +97,8 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             await h
                 .getPeer(0)
                 .p2pInstance.stateChannelManagerContract.uploadDispute(
-                    disputeConfirmation
+                    disputeConfirmation,
+                    await h.dispute.postedMilestoneSnapshots(dispute)
                 )
         ).wait();
         await h.event.waitForPeers("onDisputeKilled", [observerIndex], 1, {
@@ -579,7 +580,7 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             await h.assert.dispute.slashedOnChain(disputer.address);
         });
 
-        it("U42: a hop whose committed snapshot no tier can supply, at a height the auditor holds no block for, with omitted data -> the proof is not judged: no throw, no unsupported counter, true", async function () {
+        it("U42: a hop whose committed snapshot only the upload supplies, at a height the auditor holds no block for, with omitted data -> the posted snapshot is the walk evidence: false + DisputeInvalidStateProof at that hop, which the chain accepts", async function () {
             const h = TestSession.getHarness();
             await stageMirrorMissingConsumedTopUp(h, 1, {
                 suppressWriterTimeouts: true
@@ -637,9 +638,27 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
 
             const lagging = await h.dispute.auditDispute(1, dispute);
 
-            expect(lagging).to.include({ outcome: "returned", isValid: true });
-            expect(lagging.storedProof).to.equal(undefined);
-            expect(lagging.disputeFraudProofCount).to.equal(0);
+            expect(lagging).to.include({ outcome: "returned", isValid: false });
+            expect(lagging.storedProof?.disputeFraudProofType).to.equal(
+                DisputeFraudProofType.DisputeInvalidStateProof
+            );
+            const evidence = Codec.decode(
+                lagging.storedProof!.encodedProof,
+                DisputeFraudProofType.DisputeInvalidStateProof
+            );
+            // the counter points at the forged hop, with the snapshot it commits
+            expect(Number(evidence.milestoneIndex)).to.equal(0);
+            expect(
+                StateSnapshot.from(evidence.resultingStateSnapshot).hash
+            ).to.equal(
+                Block.fromBlockConfirmation(forgedHop).stateSnapshotHash
+            );
+            expect(
+                await h.channelManager.isStateProofStepInvalid.staticCall(
+                    dispute,
+                    evidence
+                )
+            ).to.equal(true);
         });
 
         it("U42: an auditor holding a final block at the hop's height kills the dispute with DisputeConflictsWithFinalState, which the chain accepts and which slashes exactly the forged hop's signer", async function () {
@@ -680,7 +699,7 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             await h.assert.dispute.slashedOnChainExactly([forgedHopSigner]);
         });
 
-        it("the same forged hop, but the conflict's kill does not fit the auditor's per-transaction calldata limit -> the audit does not stop at the conflict: it walks the proof, which cannot finish without the omitted data, so the unsendable counter is stored: false + DisputeConflictsWithFinalState", async function () {
+        it("the same forged hop, but the conflict's kill does not fit the auditor's per-transaction calldata limit -> the audit does not stop at the conflict: it walks the proof with the posted snapshots and stores the counter of the forged hop's step: false + DisputeInvalidStateProof at that hop", async function () {
             const h = TestSession.getHarness();
             // no kill fits: the final-history counter is unsendable, also
             // for the live audit of the posted dispute
@@ -707,13 +726,17 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
                 local.reads + chain.reads,
                 "the audit walked the proof"
             ).to.be.greaterThan(0);
-            // the walk finds no other counter: the unsendable one is stored,
-            // so the auditor still uploads its own dispute
+            // the forged hop's posted snapshot lets the walk judge its step
             expect(run).to.include({ outcome: "returned", isValid: false });
             expect(run.disputeFraudProofCount).to.equal(1);
             expect(run.storedProof?.disputeFraudProofType).to.equal(
-                DisputeFraudProofType.DisputeConflictsWithFinalState
+                DisputeFraudProofType.DisputeInvalidStateProof
             );
+            const evidence = Codec.decode(
+                run.storedProof!.encodedProof,
+                DisputeFraudProofType.DisputeInvalidStateProof
+            );
+            expect(Number(evidence.milestoneIndex)).to.equal(0);
         });
     });
 
