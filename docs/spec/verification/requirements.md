@@ -782,6 +782,9 @@ Specification cases tested: 25/25.
 [`REQ-PROOFSTORE-9-H50Z18` (The tail and the head)](../specification/storage/proof-store.md#req-proofstore-9-h50z18)
 Specification cases tested: 28/28.
 
+[`REQ-PSCSTORE-1-7BDTEV` (Change points from the tail snapshots)](../specification/disputes/state-proofs.md#req-pscstore-1-7bdtev)
+Specification cases tested: 2/2.
+
 [`REQ-QSTORE-1-PS769J`](../specification/peer-communication/block-gossip.md#req-qstore-1-ps769j)
 Specification cases tested: 6/6.
 

@@ -8,6 +8,7 @@
 - [`REQ-SP-1-9YABY1` (A milestone normally proves its first block final, directly or through…)](../../../../specification/disputes/state-proofs.md#req-sp-1-9yaby1)
 - [`REQ-SP-2-ST4JJ4` (Proofs connect the trusted start through required final membership hops to the…)](../../../../specification/disputes/state-proofs.md#req-sp-2-st4jj4)
 - [`REQ-SP-3-SP1JG4` (A membership hop requires signatures from the union of the previous…)](../../../../specification/disputes/state-proofs.md#req-sp-3-sp1jg4)
+- [`REQ-PSCSTORE-1-7BDTEV` (Change points from the tail snapshots)](../../../../specification/disputes/state-proofs.md#req-pscstore-1-7bdtev)
 - [`REQ-SP-8-9ZCCEJ` (Construct proofs from the mirrored chain anchor, which may lag the chain but…)](../../../../specification/disputes/state-proofs.md#req-sp-8-9zccej)
 - [`REQ-FIN-7-RTZWQZ` (The threshold is unanimous over the _relevant participant set_)](../../../../specification/protocol-model/finality.md#req-fin-7-rtzwqz)
 - [`REQ-FIN-4-ZFDDS6` (Consequently, in a channel with N participants, N consecutive blocks authored…)](../../../../specification/protocol-model/finality.md#req-fin-4-zfdds6)
@@ -202,6 +203,7 @@ The tail and the head follow executed blocks, admitted signatures and installs, 
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P18` — the genesis is installed again as opened later, above a block: the stored proof does not change
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P19` — a dispute audit replayed another block at the next height: the executed block is appended there and is the one read
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P20` — a proof through the head is requested while an advance runs, and a block is appended before it is built: it ends at that block
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P21` — a tail block whose snapshot is not held during an advance: the build fails, nothing is written, the stored proof stays and the failure is logged
 
 ## UNIT-TEST-STATE-PROOF-MODULE-6-GF1SDF
 

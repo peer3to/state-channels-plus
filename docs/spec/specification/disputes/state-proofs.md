@@ -72,6 +72,8 @@ to that union. Once a hop finalizes, its resulting set starts the next hop. Unfi
 inbound interval must be available to establish the union. Virtual votes count distinct required
 signers on the consecutive run, including signatures supplied above its first block.
 
+**<a id="req-pscstore-1-7bdtev"></a>`REQ-PSCSTORE-1-7BDTEV` — Change points from the tail snapshots.** Every participant-set change in the tail above the final point is found by comparing the participants of each tail block's resulting snapshot with those of the snapshot before it, starting from the final point's. Each change point starts a forward milestone. A tail block whose snapshot is not held makes the build fail: no proof is written and the stored proof is kept ([`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](../storage/proof-store.md#req-proofstore-2-dbn7sy)). This replaces the change-point store, which recorded the change heights per fork.
+
 ## Construction
 
 **<a id="req-sp-8-9zccej"></a>`REQ-SP-8-9ZCCEJ`.** Construct proofs from the mirrored chain anchor,
@@ -887,6 +889,26 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 <a id="req-sp-3-sp1jg4.t3.p1"></a>`REQ-SP-3-SP1JG4.T3.P1` — A hop consuming then removing a joiner, absent from both endpoint participant sets, is not final at the latest block above the exit without that joiner; adding its signature makes SDK construction retain it and the local canonical walk verify.
 
 <a id="req-sp-3-sp1jg4.t3.p2"></a>`REQ-SP-3-SP1JG4.T3.P2` — An ordinary join hop retains exactly the previous/resulting participant union signatures and produces chain-valid finalized-only and tailed proofs.
+
+#### <a id="req-pscstore-1-7bdtev.t1"></a>`REQ-PSCSTORE-1-7BDTEV.T1`
+
+**Requirements / invariants:**
+
+[`REQ-PSCSTORE-1-7BDTEV`](state-proofs.md#req-pscstore-1-7bdtev)
+
+**Setup and stimulus:**
+
+Append a staged history with joins and exits above the stored final point, or one whose tail block's snapshot is no longer held, and advance the stored proof through the node's public proof surface.
+
+**Expected result:**
+
+A hop starts at each change point that the minimal form keeps; a tail block without its snapshot fails the build, writes nothing and keeps the stored proof.
+
+**Required permutations:**
+
+<a id="req-pscstore-1-7bdtev.t1.p8"></a>`REQ-PSCSTORE-1-7BDTEV.T1.P8` — Joins and two exits in the tail: the stored proof holds a hop at each exit's block, where the minimal form keeps it, and the last hop; the join hops are dropped.
+
+<a id="req-pscstore-1-7bdtev.t1.p9"></a>`REQ-PSCSTORE-1-7BDTEV.T1.P9` — A tail block whose snapshot is not held during an advance: the build fails, nothing is written, the stored proof stays as it was and the failure is logged.
 
 #### <a id="req-sp-4-ncsex4.t3"></a>`REQ-SP-4-NCSEX4.T3`
 

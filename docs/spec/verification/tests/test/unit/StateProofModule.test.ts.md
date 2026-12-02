@@ -20,6 +20,9 @@ walk from the anchor to the last final block. The tail and head cases use the sa
 staging to append blocks to the stored proof (in order, twice, out of order, unlinked, and while an
 advance waits at its walk), sign them late, re-root and install, and compare the final height, the
 tail and the head with hand-written values, or the whole encoded record where a write is refused.
+One of them drops a tail block's snapshot from storage before an advance and reads the failure the
+state proof module logs through `stub.observeStoredProofUpdateFailures`, which records and forwards
+each such warning.
 The held-points cases read the held block, snapshot and state at every height after a write; the read
 cases compare each read by height or hash with hand-written values; the last case compares the first
 block's snapshot of each milestone of the own proof with the points of the stored proof.
@@ -44,7 +47,7 @@ block's snapshot of each milestone of the own proof with the points of the store
 - `the JOINs a hop consumes are not held → the hop stays, until they are held`: UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P8, REQ-PROOFSTORE-2-DBN7SY.T1.P12
 - `the minimal form does not verify from the anchor → the proof advances without it`: UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P9, REQ-PROOFSTORE-2-DBN7SY.T1.P13
 - `an advance with no later final point → nothing is written`: UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P10, REQ-PROOFSTORE-2-DBN7SY.T1.P14
-- `joins and two exits → one hop per exit, and the last one`: UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P11, REQ-PROOFSTORE-2-DBN7SY.T1.P15
+- `joins and two exits → one hop per exit, and the last one`: UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P11, REQ-PROOFSTORE-2-DBN7SY.T1.P15, REQ-PSCSTORE-1-7BDTEV.T1.P8
 - `a random history, seed 5 → the proof walks to the last final block, with at most one hop per exit plus one`: UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P12, REQ-PROOFSTORE-2-DBN7SY.T1.P16
 - `a random history, seed 6 → the proof walks to the last final block, with at most one hop per exit plus one`: UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P13, REQ-PROOFSTORE-2-DBN7SY.T1.P17
 - `a random history, seed 9 → the proof walks to the last final block, with at most one hop per exit plus one`: UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P14, REQ-PROOFSTORE-2-DBN7SY.T1.P18
@@ -52,6 +55,7 @@ block's snapshot of each milestone of the own proof with the points of the store
 - `a re-root below a join hop that the next hop covers → the join hop is gone`: UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P16, REQ-PROOFSTORE-4-XB8Z9W.T1.P6
 - `an executed block is appended → it is the tail, and the head is the state after it`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P1, REQ-PROOFSTORE-9-H50Z18.T1.P1
 - `an advance → the tail starts above the new final point, the head stays`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P2, REQ-PROOFSTORE-9-H50Z18.T1.P2
+- `a tail block whose snapshot is not held during an advance → the build fails: nothing is written, the stored proof stays and the failure is logged`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P21, REQ-PSCSTORE-1-7BDTEV.T1.P9
 - `the run of the final point goes on into the tail → its blocks are stored in the tail only, and the hop proves with them`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P3, REQ-PROOFSTORE-9-H50Z18.T1.P3
 - `a late signature on a tail block → the next advance moves the final point`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P4, REQ-PROOFSTORE-9-H50Z18.T1.P4
 - `a signature on a block at or below the final point → the stored proof does not change`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P5, REQ-PROOFSTORE-9-H50Z18.T1.P5
