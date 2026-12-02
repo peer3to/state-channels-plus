@@ -54,6 +54,13 @@ A joiner added and removed in one hop signs a fresh block above its exit while a
 notes the state-mutex task at every inbound-run load: runs are loaded, none while the mutex is held
 for the block, and the signature is stored.
 
+Two cases hold a fresh block for an inbound run its observer lost
+(`ingestFreshBlockAwaitingLostRun`): the observer's own hop lost the newest inbound block of its
+consumed run and its inbound writes are held, and the block carries the joiner's signature. The
+block is held off the queue and not stored. When the run arrives, the block is judged and stored
+with the signature. When the run never arrives, the block leaves the hold at the end of its
+agreement window and expires: it is neither held nor queued, and it is not stored.
+
 ## Tests
 
 - `fresh signer validation reads the resulting participant union before persisting the snapshot`: UNIT-TEST-BLOCK-INGEST-1-JV64AS.P3
@@ -78,5 +85,6 @@ for the block, and the signature is stored.
 - `a never-member key signs a fresh block whose own carried inbound run the peer cannot fetch → judged at once: its signature is stripped, the sender cut, and the block stored while the run's events are still held`: REQ-BLOCK-PIPE-11-DCHAJ2.T1.P15
 - `a leaver signs a fresh block above its exit, the block carrying an inbound run the peer cannot fetch, at a peer whose departure hop is not final → admitted at once: the block is stored with that signature and the sender is not cut`: REQ-BLOCK-PIPE-11-DCHAJ2.T1.P14
 - `a joiner's signature on a fresh block needs an inbound run this peer lost → the block is held off the queue with no retry and not stored, then judged once the run arrives: stored with the signature`: REQ-BLOCK-PIPE-11-DCHAJ2.T1.P22, UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P68
+- `a fresh block held for an inbound run this peer lost, and the run never arrives → at the end of its agreement window it leaves the hold and expires: not held, not queued, not stored`: REQ-BLOCK-PIPE-11-DCHAJ2.T1.P23, UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P69
 - `a leaver signs a fresh block above its exit at a peer whose departure hop is not final, while a queued stored-proof write is held → judged without waiting for the write: the block is stored with that signature while the write is still held`: REQ-BLOCK-PIPE-11-DCHAJ2.T1.P20
 - `a joiner added and removed in one hop signs a fresh block above its exit → the inbound run its admission reads is loaded before the state mutex, never under it, and the signature is admitted`: UNIT-TEST-BLOCK-INGEST-1-JV64AS.P16

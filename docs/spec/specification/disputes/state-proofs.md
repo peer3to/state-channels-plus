@@ -1426,6 +1426,8 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-9-rnxp56.t7.p22"></a>`REQ-SP-9-RNXP56.T7.P22` — An invalid block between the auditor's own final point and a chain anchor its mirror misses: the replay from the own final point accuses nobody, and the chain tier replays from the anchor.
 
+<a id="req-sp-9-rnxp56.t7.p23"></a>`REQ-SP-9-RNXP56.T7.P23` — The case of P20 posted to live auditors: on the dispute's chain event an auditor's replay from its own final point sends the invalid-block counter, the kill lands and exactly the disputer is slashed.
+
 #### <a id="req-sp-7-70emat.t5"></a>`REQ-SP-7-70EMAT.T5`
 
 **Requirements / invariants:**

@@ -27,6 +27,13 @@ store the exit hop without its signature: one delivers that signature late on th
 and one has a member run the real sync request toward that peer with a payload served two final
 points earlier; both compare the stored proof's anchor, final point and hop heights, and the
 sender's strikes and blacklist or the sync outcome.
+Two cases post a dispute to live auditors that pruned the history it starts in, and read the kill
+on chain. In one, three peers finalize blocks 0..4 and peer 0 posts an omitted-data dispute whose
+one milestone runs from block 1 and ends with an invalid block after the latest one; the auditors
+hold no snapshot of block 1, so only the replay from their own final point can accuse. In the other,
+a pending disputer's view ends at a block the participants pruned, and it times out the next writer
+at once with every timeout check off; the auditor judges the timeout by the dispute's own latest
+block. Both read the applied proof types of the one kill and the chain's slashes.
 
 ## Tests
 
@@ -39,4 +46,6 @@ sender's strikes and blacklist or the sync outcome.
 - `the signature missing on a participant's final block reaches it late → the stored proof takes it: its last hop's run ends at the final block, and the sender stays connected`: REQ-PROOFSTORE-8-R38KY5.T1.P25
 - `the signature missing on an exit hop's block below the final point reaches a member late → its stored proof takes it on that hop, whose run ends at the hop block, and the sender stays connected`: REQ-PROOFSTORE-8-R38KY5.T1.P34
 - `a member syncs from a peer whose proof ends below its final point and holds the signature its exit hop lacks → its stored proof takes the smaller exit hop and keeps its final point, and the responder is not penalized`: REQ-PROOFSTORE-3-FDNJYN.T1.P5
+- `a dispute whose one milestone starts at a block below the auditors' final point, whose snapshot they pruned, and ends with an invalid block after it → an auditor counters with DisputeInvalidBlockInStateProofApplyFraudProof on the chain event, the kill lands and exactly the disputer is slashed`: REQ-SP-9-RNXP56.T7.P23
+- `a pending disputer times out the next writer at once, and the auditor pruned the block before the timeout height → the auditor judges the timeout by the dispute's own latest block: TimeoutTooEarly on the chain event, the kill lands and exactly the disputer is slashed`: REQ-DIS-10-SAHJBN.T1.P28
 - `the next writer of a channel pruned past a chain anchor stays silent → the others time it out with no counter stored, and the reduced fork leaves it out and goes on`: REQ-PROOFSTORE-8-R38KY5.T1.P26
