@@ -562,7 +562,7 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
             : null;
     }
 
-    /** Hashes of the stored blocks whose confirmation merge waits for an inbound run. */
+    /** Hashes of the blocks held until an inbound run arrives (`awaitInboundRun`). */
     public getBlocksAwaitingInboundRun(): Hash[] {
         return [
             ...this.service.storage.queues["entriesAwaitingInboundRun"].keys()

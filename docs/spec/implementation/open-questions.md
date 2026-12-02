@@ -452,15 +452,16 @@ Owner: [implementation report](source/src/stateManager/ingest/BlockQueueManager.
 
 <a id="oq-impl-unresolved-requeue-1-56xqz0"></a>
 
-## OQ-IMPL-UNRESOLVED-REQUEUE-1-56XQZ0 — A fresh block with an unresolved signer admission is dequeued again at once
+## OQ-IMPL-UNRESOLVED-REQUEUE-1-56XQZ0 — A fresh block with an unresolved signer admission waits for an inbound run
 
-A stored block's later copy whose signer admission lacks an earlier consumed inbound run waits for
-the next stored inbound run (`BlockQueueManager.awaitInboundRun`). A block not stored yet returns to
-the queue instead, and the drain that follows its dequeue (`executeQueuedEntry`) dequeues it again
-at once, repeating the admission's run loads until the run arrives or the queue deadline drops it.
+A block whose signer admission lacks an earlier consumed inbound run waits for the next stored
+inbound run (`BlockQueueManager.awaitInboundRun`), whether it is stored or not. A block not stored
+yet keeps its queue deadline while it waits: when the deadline comes first, it returns to the queue
+and expires there. Before, such a block returned to the queue and the drain after its dequeue
+(`executeQueuedEntry`) dequeued it again at once, repeating the admission's run loads.
 
-Alternatives: (1) keep it, bounded by the queue deadline (current); (2) hold the fresh block's entry
-until an inbound run is stored, keeping its queue deadline; (3) keep it queued but skip it in the
-drain until an inbound run is stored. Proposed, for the design owner's decision: (2), the same event
-as the stored-block case. Owner: [implementation report](source/src/stateManager/ingest/BlockQueueManager.ts.md);
+Alternatives: (1) re-dequeue at once, bounded by the queue deadline (before); (2) hold the fresh
+block's entry until an inbound run is stored, keeping its queue deadline (implemented); (3) keep it
+queued but skip it in the drain until an inbound run is stored. Proposed, for the design owner's
+decision: (2), the same event as the stored-block case. Owner: [implementation report](source/src/stateManager/ingest/BlockQueueManager.ts.md);
 affected: [block processing](../specification/block-progression/block-processing.md).

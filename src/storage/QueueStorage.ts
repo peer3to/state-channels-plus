@@ -162,6 +162,13 @@ export class QueueStorage {
         else this.entriesAwaitingInboundRun.set(entry.block.hash, entry);
     }
 
+    /** Removes and returns the entry of `blockHash` held until an inbound run arrives, if any. */
+    takeEntryAwaitingInboundRun(blockHash: Hash): QueuedBlockEntry | undefined {
+        const entry = this.entriesAwaitingInboundRun.get(blockHash);
+        this.entriesAwaitingInboundRun.delete(blockHash);
+        return entry;
+    }
+
     /** Removes and returns the entries held until an inbound run arrives. */
     takeEntriesAwaitingInboundRun(): QueuedBlockEntry[] {
         const entries = [...this.entriesAwaitingInboundRun.values()];

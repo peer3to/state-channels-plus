@@ -120,7 +120,7 @@ export default class BlockValidationStrategy extends AValidationStrategy {
         if (unresolved.size > 0) {
             // admission needs a consumed inbound run this node lacks: wait
             // for it, never reject
-            this.blockQueueManager.awaitInboundRun(entry, this);
+            this.blockQueueManager.awaitInboundRun(entry);
             return BlockValidationResult.NOT_READY;
         }
         // The block itself validated; stray confirmation signatures must not
