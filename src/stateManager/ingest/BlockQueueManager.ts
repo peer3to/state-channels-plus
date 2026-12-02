@@ -411,8 +411,9 @@ export default class BlockQueueManager {
      * Puts back an entry whose signer admission needs a consumed inbound run
      * this node lacks: it waits until an inbound run arrives
      * (`onInboundRunStored`) rather than retrying at once. A block not
-     * stored yet keeps its queue deadline while it waits: at the deadline it
-     * goes back to the queue, which times it out.
+     * stored yet keeps a deadline while it waits: once its agreement window
+     * and its queue lifetime have ended it goes back to the queue, which
+     * times it out.
      */
     public awaitInboundRun(entry: QueuedBlockEntry): void {
         const isFresh = !this.isBlockStored(entry.block);
@@ -652,22 +653,35 @@ export default class BlockQueueManager {
 
     /**
      * Arms the deadline of a fresh block held for an inbound run
-     * (`awaitInboundRun`), once per hold: when its window ends first, it
+     * (`awaitInboundRun`), once per hold: when no run arrives first, it
      * leaves the hold and goes back to the queue, past its deadline, so the
-     * queue timeout handles it.
+     * queue timeout handles it. The deadline is the first second of the
+     * floored clock at which the block fails the agreement-window check
+     * (`abs(now - timestamp) <= agreementTime`) and its queue lifetime is
+     * over: released earlier, it would pass that check, be held again and
+     * be released again at once.
      */
     private scheduleHeldEntryDeadline(entry: QueuedBlockEntry): void {
         const hash = entry.block.hash;
         if (this.heldDeadlineHandles.has(hash)) return;
-        const remainingSeconds = Math.max(
-            this.getRemainingWindowSeconds(entry),
-            0
+        const { agreementTime } = this.timeConfig;
+        const deadline = Math.max(
+            entry.block.timestamp + agreementTime + 1,
+            entry.firstSeenAt + agreementTime
         );
+        // Wall milliseconds until the floored clock reads `deadline`.
+        const delayMs =
+            (deadline - Clock.getTimeInSeconds()) * 1000 - (Date.now() % 1000);
+        // Already past: the block passed the agreement-window check on its
+        // on-chain timestamp (it stays in time), or its window ended while it
+        // was judged. A release would only judge it again; it waits for the
+        // inbound run.
+        if (delayMs <= 0) return;
         this.heldDeadlineHandles.set(
             hash,
             this.timeoutManager.scheduleTask(
                 () => this.releaseHeldEntry(hash),
-                remainingSeconds * 1000,
+                delayMs,
                 `BlockQueueManager.releaseHeldEntry - fork ${entry.block.forkId} - block ${entry.block.height}`
             )
         );
