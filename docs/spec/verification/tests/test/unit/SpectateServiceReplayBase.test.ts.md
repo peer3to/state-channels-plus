@@ -9,8 +9,8 @@ Exercises sync replay from the verified predecessor, including a compact proof w
 The `staged install` cases (staging in `test/fixtures/SyncInstallStaging.ts`) hold the requester's sync
 install after the proof is staged. With a conflicting block stored at the base height in that window as
 a dispute audit stores its replayed blocks, outside the state mutex, the held install commits all the same. Without it the held install commits and the sync reaches the tip with no blacklist. A requester
-that already holds the base, with its executed base block replaced by a conflicting one, aborts before any
-install (the install entry is recorded as never called) and keeps its state. A runtime stopped while the
+that already holds the base, with its executed base block replaced by a conflicting one, installs nothing
+(the install entry is recorded as never called), blames no one, keeps its state, and, as a spectator, aborts. A runtime stopped while the
 install is held returns false, keeps its state and does not blacklist the responder. When the install's
 commit callback throws after the VM write, the VM is written back to the pre-install state, the install
 state equals the state before the sync, the sync rejects with that same error and the responder is not
@@ -36,9 +36,8 @@ stays `SYNCED`; the pending joiner stays `PENDING_PARTICIPANT` through the sync 
 - `requester's latest height one below the served base height → the base is installed, then the sync reaches the tip`: REQ-SP-10-JMVHTB.T5.P18, UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P90
 - `a dispute audit stores a conflicting side block at the served base height between staging and commit → the held install commits and the sync reaches the tip`: UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P105
 - `nothing stored between staging and commit → the held install commits and the sync reaches the tip`: UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P106
-- `requester holds the base and its executed block conflicts with the served history → aborted, local state kept`: UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P107
+- `requester holds the base and its executed block conflicts with the served history → nothing installed, no blame, local state kept, and the spectator aborts`: UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P107
 - `runtime disposed while the install is held → nothing reaches the responder or another peer after the cut, the disposal is not held`: UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P101
 - `the install's commit callback throws after the VM write → VM restored to the pre-install state, fork unchanged, the sync rejects with that error and no verdict on the responder`: UNIT-TEST-STATE-APPLICATION-SERVICE-1-B8V3DR.P18
 - `requester jumped past the base through another source's sync, then a payload based there → local state kept, no install, the next live blocks execute with no fraud proof`: INV-SYNC-3-A7A2ED.T1.P31, UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P108
 - `pending joiner jumped past the base through another source's sync, then a payload based there → local state kept, stays pending, the next live blocks execute with no dispute`: INV-SYNC-3-A7A2ED.T1.P32, UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P109
-- `requester kept the served base's state only as audit evidence and is served other bytes for it → it replays from the evidence state and syncs, the responder is not blacklisted`: REQ-SP-10-JMVHTB.T2.P16

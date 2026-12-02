@@ -23,4 +23,4 @@ timing adjustment is pending.
 - `E13: a participant never signed → the availability counter kills the dispute before the later latest-state check`: REQ-FP-7-4DD0D7.T7.P15, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P82
 - `E13: the pending participant never signed → the availability counter kills the dispute before the later latest-state check`: REQ-FP-7-4DD0D7.T7.P16, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P83
 - `E14: auditors audit a valid dispute with the posted data and accept it`: REQ-SP-9-RNXP56.T6.P10, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P84
-- `E14: the posted latest snapshot breaks the balance invariant; a pending auditor without a final block at the forged head → DisputeInvalidBalanceInvariant kills the dispute, then DisputeConflictsWithFinalState kills the colluders' real-head disputes`: REQ-FP-7-4DD0D7.T7.P17, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P85
+- `E14: the posted latest snapshot breaks the balance invariant; a pending auditor without a final block at the forged head → DisputeInvalidBalanceInvariant kills the dispute`: REQ-FP-7-4DD0D7.T7.P17, UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P85

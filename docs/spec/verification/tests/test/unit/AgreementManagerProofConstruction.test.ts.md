@@ -10,7 +10,7 @@ Blind pending-auditor staging persistently disconnects the auditor before the pa
 
 ## Tests
 
-- `a threshold-final block an audit verified above the view → it is kept as evidence, not block history; the exact final proof at its height comes from that evidence and proves it on chain; the view-bounded construction still ends at the view's final point`: REQ-SP-8-9ZCCEJ.T2.P1, UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P12
+- `a threshold-final block an audit verified above the view → it is not block history and no exact final proof at its height is built (an audit keeps no proof); the view-bounded construction still ends at the view's final point`: REQ-SP-8-9ZCCEJ.T2.P1, UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P12
 - `U22: backward construction finds the latest final point and appends the unfinalized tail to its milestone`: REQ-SP-8-9ZCCEJ.T2.P2, UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P13
 - `U23: a later final starting block whose run overlaps the exit milestone stays a separate last milestone`: REQ-SP-8-9ZCCEJ.T2.P3, UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P14
 - `D6: a hop whose JOIN is consumed and whose joiner exits within it, to the latest block above the exit → without the joiner's signature neither the SDK nor the walk proves that hop final; with it both do, and the SDK's set keeps that signature`: REQ-SP-3-SP1JG4.T3.P1, UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P31
@@ -43,5 +43,3 @@ Blind pending-auditor staging persistently disconnects the auditor before the pa
 - `TO1: the exact final proof at a join height is the stored proof's prefix to its join hop: it verifies on chain at exactly that height without moving the view`: UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P62, REQ-PROOFSTORE-2-DBN7SY.T1.P1
 - `TO1: a member's sole vote on the join block is a later one that completes no run → the exact final proof at the join height stays the stored proof's prefix, and removing that later vote leaves it unchanged`: UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P73
 - `TO1: the exact final proof at an exit height is the stored proof's prefix to its exit hop: it verifies on chain at exactly that height without the leaver, and removing a stored block's sole later confirmation leaves it unchanged`: UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P63, REQ-PROOFSTORE-2-DBN7SY.T1.P2
-- `TO1: an exact exit point above the frozen view keeps later audit votes without advancing the view`: UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P64
-- `TO1: an exact point after an earlier exit builds both overlapping hops above the frozen view`: UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P65

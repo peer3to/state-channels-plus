@@ -16,7 +16,7 @@
 - [`REQ-LIF-10-QR8NQ9` (Terminal runtime departure)](../../../../specification/settlement/lifecycle.md#req-lif-10-qr8nq9)
 - [`REQ-TJOIN-7-NNGTAY` (Terminal channel leave)](../../../../specification/peer-communication/targeted-channel-join.md#req-tjoin-7-nngtay)
 - [`REQ-PROOFSTORE-4-XB8Z9W` (Re-rooting on a chain anchor advance)](../../../../specification/storage/proof-store.md#req-proofstore-4-xb8z9w)
-- [`REQ-PROOFSTORE-7-B5PW2P` (Proof evidence outside block history)](../../../../specification/storage/proof-store.md#req-proofstore-7-b5pw2p)
+- [`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../../../../specification/storage/proof-store.md#req-proofstore-8-r38ky5)
 
 ## UNIT-TEST-EVENT-HANDLER-1-RZ2C7W
 

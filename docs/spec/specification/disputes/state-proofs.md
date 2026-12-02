@@ -153,7 +153,15 @@ at the latest proved final point and replay the tail through normal processing. 
 itself that final point, retain its block, snapshot and full state so its proof can be rebuilt.
 If a later point is final, the older anchor's full state and a separate proof ending at it are
 not required. For example, finality at 70 does not require retaining a separate state at 50.
-Audit evidence persistence alone must not advance the peer's active view or cause it to sign.
+A dispute audit whose walk accepted the proof and whose replay was valid keeps only an audit result
+for that dispute in the dispute store: the latest snapshot the audit accepted and, when held, the
+encoded latest state there ([dispute-evidence.md](../storage/dispute-evidence.md)). No block,
+snapshot, state or membership change point is written for it, and no proof is kept. When a hop's
+final block that the walk verified conflicts with the block held at its height, nothing is kept. The
+reduce data of the dispute's window, the final-dispute genesis and the audit's further checks read
+it. It is dropped with the fork it belongs to once the node releases that fork
+([`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../storage/proof-store.md#req-proofstore-8-r38ky5)).
+Keeping an audit result alone must not advance the peer's active view or cause it to sign.
 
 ## Assumptions and constraints
 
@@ -579,23 +587,17 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-10-jmvhtb.t2.p7"></a>`REQ-SP-10-JMVHTB.T2.P7` — A pending auditor replays a tail that leaves its join unconsumed; latest full state becomes available while pending status, active height and force-join fields stay unchanged.
 
-<a id="req-sp-10-jmvhtb.t2.p8"></a>`REQ-SP-10-JMVHTB.T2.P8` — A dispute carrying a forged, validly signed block as unexecuted support above its tail is audited before the honest dispute whose tail replays the real block at that height; the forged block is neither history nor evidence, the real block is then held, and the honest dispute is valid with no counter.
+<a id="req-sp-10-jmvhtb.t2.p8"></a>`REQ-SP-10-JMVHTB.T2.P8` — A dispute carrying a forged, validly signed block as unexecuted support above its tail is audited before the honest dispute whose tail replays the real block at that height; the forged block is not history, the real block is then held, and the honest dispute is valid with no counter.
 
 <a id="req-sp-10-jmvhtb.t2.p9"></a>`REQ-SP-10-JMVHTB.T2.P9` — The forged support is signed by the honest tail block's own author; the honest dispute is valid with no dispute counter and no double-sign proof, and the real block is held.
 
 <a id="req-sp-10-jmvhtb.t2.p10"></a>`REQ-SP-10-JMVHTB.T2.P10` — A side dispute's replayed tail is stored as replayed blocks: it stores the same author's re-signed copy at a height the view leaves free, then the honest dispute replays the real block there; the honest dispute is valid with no dispute counter, the copy's author gets a double-sign proof, and the honest latest state is held.
 
-<a id="req-sp-10-jmvhtb.t2.p11"></a>`REQ-SP-10-JMVHTB.T2.P11` — A threshold-final head an audit verified but never executed is kept as proof evidence: no store of executed or replayed blocks holds its block, snapshot or state, and the evidence holds the block and the state.
+<a id="req-sp-10-jmvhtb.t2.p11"></a>`REQ-SP-10-JMVHTB.T2.P11` — A threshold-final head an audit verified but never executed is kept only as the dispute's audit result: no store of executed or replayed blocks holds its block, snapshot or state, and the audit result holds the snapshot and the state.
 
-<a id="req-sp-10-jmvhtb.t2.p12"></a>`REQ-SP-10-JMVHTB.T2.P12` — The walk evidence of an omitted-data audit reads a milestone snapshot kept only as proof evidence.
+<a id="req-sp-10-jmvhtb.t2.p13"></a>`REQ-SP-10-JMVHTB.T2.P13` — The final-dispute genesis inputs read a latest snapshot and state kept only as an audit result.
 
-<a id="req-sp-10-jmvhtb.t2.p13"></a>`REQ-SP-10-JMVHTB.T2.P13` — The final-dispute genesis inputs read a latest snapshot and state kept only as proof evidence.
-
-<a id="req-sp-10-jmvhtb.t2.p14"></a>`REQ-SP-10-JMVHTB.T2.P14` — The tail replay base reads a finalized state kept only as proof evidence when the posted data lacks it; the audit is valid with no counter.
-
-<a id="req-sp-10-jmvhtb.t2.p15"></a>`REQ-SP-10-JMVHTB.T2.P15` — Reduce data for a window that reduces to a head kept only as proof evidence is found.
-
-<a id="req-sp-10-jmvhtb.t2.p16"></a>`REQ-SP-10-JMVHTB.T2.P16` — A sync requester that holds the served base's state only as proof evidence replays from that state, though the response carries other bytes for it; the sync succeeds and the responder is not blacklisted.
+<a id="req-sp-10-jmvhtb.t2.p15"></a>`REQ-SP-10-JMVHTB.T2.P15` — Reduce data for a window that reduces to a head kept only as an audit result is found.
 
 <a id="req-sp-10-jmvhtb.t2.p17"></a>`REQ-SP-10-JMVHTB.T2.P17` — The same forged support is audited after the honest dispute; the real block stays held, and auditing the honest dispute again stays valid with no counter.
 
@@ -833,7 +835,7 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 **Required permutations:**
 
-<a id="req-sp-8-9zccej.t2.p1"></a>`REQ-SP-8-9ZCCEJ.T2.P1` — An audit-verified final block above the active view is kept as proof evidence, not block history, and supports an explicit-height chain-valid final proof; default construction remains bounded by the active view.
+<a id="req-sp-8-9zccej.t2.p1"></a>`REQ-SP-8-9ZCCEJ.T2.P1` — An audit-verified final block above the active view is not block history, and no exact final proof at its height is built, since an audit keeps no proof; default construction remains bounded by the active view.
 
 <a id="req-sp-8-9zccej.t2.p2"></a>`REQ-SP-8-9ZCCEJ.T2.P2` — Backward search finds the latest final point and retains its unfinalized tail inside one chain-valid milestone.
 
@@ -1121,11 +1123,11 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-9-rnxp56.t4.p1"></a>`REQ-SP-9-RNXP56.T4.P1` — A spectator with its own later finalized point accepts an earlier-start proof containing a newer unfinalized tail, preserves its finalized block, reaches the same latest state, and does not blacklist the responder.
 
-<a id="req-sp-9-rnxp56.t4.p2"></a>`REQ-SP-9-RNXP56.T4.P2` — A spectator rejects and blacklists a responder serving a valid historical proof ending below its finalized point, preserving its current height and application-state hash.
+<a id="req-sp-9-rnxp56.t4.p2"></a>`REQ-SP-9-RNXP56.T4.P2` — A responder serving a spectator a valid historical proof ending below its finalized point costs nothing: not installed, no rejection, no blacklist, and the spectator keeps its current height and application-state hash.
 
-<a id="req-sp-9-rnxp56.t4.p3"></a>`REQ-SP-9-RNXP56.T4.P3` — A spectator rejects and blacklists an honest isolated spectator whose own proof ends below the requester final point; requester head remains unchanged.
+<a id="req-sp-9-rnxp56.t4.p3"></a>`REQ-SP-9-RNXP56.T4.P3` — An honest isolated spectator whose own proof ends below the requester's final point costs nothing: not installed, no rejection, no blacklist, and the requester head remains unchanged.
 
-<a id="req-sp-9-rnxp56.t4.p4"></a>`REQ-SP-9-RNXP56.T4.P4` — A spectator rejects and blacklists an honest same-key restarted responder whose resynced but later isolated proof is older; the requester preserves its final block and application-state hash.
+<a id="req-sp-9-rnxp56.t4.p4"></a>`REQ-SP-9-RNXP56.T4.P4` — An honest same-key restarted responder whose resynced but later isolated proof is older costs nothing: no rejection, no blacklist, and the requester preserves its final block and application-state hash.
 
 <a id="req-sp-9-rnxp56.t4.p5"></a>`REQ-SP-9-RNXP56.T4.P5` — A pending auditor with no conflicting final block and no required anchor state does not judge the tail of an otherwise real anchored history: no throw, no counter, the dispute is valid.
 

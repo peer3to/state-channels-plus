@@ -44,7 +44,7 @@ Proof construction
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P9` — A compact spectator with later finality and overlapping exit evidence rebuilds its latest proof and retains the latest final state without history below the exit
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P10` — After persistence-only replay above the active view, the auditor constructs its own dispute ending at its frozen height and snapshot; the newer replayed head and full state remain stored without its signature
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P11` — The same disconnected peer reconnects and progresses live; its own constructed dispute uses its latest active snapshot and the new head carries its author or confirmation signature
-- [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P12` — An audit-verified final block above the active view, kept as proof evidence, supports an explicit-height chain-valid final proof; default construction remains bounded by the active view
+- [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P12` — An audit-verified final block above the active view is not block history and no exact final proof at its height is built, since an audit keeps no proof; default construction remains bounded by the active view
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P13` — Backward search finds the latest final point and retains its unfinalized tail inside one chain-valid milestone
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P14` — An exit hop whose supporting run overlaps a later final point keeps that point as a separate last milestone and the chain verifies both
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P15` — Two membership changes each retain minimum forward signer coverage; the latest fully signed head becomes a separate final milestone found backward
@@ -92,8 +92,6 @@ Proof construction
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P61` — a mirror anchor advance during verification returns the checked start and skips malformed old history in persistence
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P62` — Exact construction at a join height is the stored proof's prefix to its join hop and verifies on chain at exactly that height without moving the view
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P63` — Exact construction at an exit height is the stored proof's prefix to its exit hop, verifies on chain at exactly that height without the leaver, and does not change when a stored block's sole later confirmation is removed
-- [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P64` — A spectator audits a real exit proof above its frozen view, then constructs exactly the exit point with later union votes; canonical verification accepts, the exit is the only milestone, and the view stays frozen
-- [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P65` — For an exact target after an earlier exit, audit-persisted evidence above a frozen view produces both overlapping hops with their full union signatures; canonical verification ends at exactly the target and the view stays frozen
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P66` — `tryBuildStateProof` below the mirrored anchor returns no proof: this view is behind the chain, and no proof is built from history below the anchor
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P67` — The pruned block below a participant change, above the anchor and below the stored final point, leaves construction building the stored hops
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P68` — A missing tail block above the stored final point makes construction throw the missing-block error
@@ -119,8 +117,6 @@ The stored proof is written only by the own advance, the sync install, the re-ro
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P9` — a reset at a genesis of a fork with no stored proof makes that genesis, with its state and no hop, the stored proof and drops the old fork's
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P10` — a sync from the own final point whose last hop changes no membership drops that hop, which the served final point covers
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P11` — own final points with no membership change keep one hop, at the latest final point
-- [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P12` — a side chain kept out of a sync is kept as sync evidence under the chain's upload cap, with its start, conflicting hop and final point with its state
-- [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P13` — a side chain whose hops exceed the upload cap is not kept as sync evidence
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P14` — a re-root while the state at the new anchor and the blocks below the final point are pruned passes from the own hop: the anchor moves there, the hop and the final point with its state are kept
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P15` — a re-root of the old fork held across the successor fork's genesis install writes nothing when released and keeps the successor's stored proof
 
@@ -129,7 +125,7 @@ The stored proof is written only by the own advance, the sync install, the re-ro
 The final history of a received proof that a reverse-direction kill takes F from.
 
 - Setup: Three participants with an anchor and two final blocks; participant 2 reads the final history of a served proof that verified only from the anchor, whose final point at participant 2's final height is a crafted threshold-final block signed by all three
-- Oracle: The conflict and regression points are the served hop point above the anchor with the crafted snapshot's hash, its proof ends at exactly that snapshot, no other height is proved, and the stored proof and the fork's proof evidence are unchanged
+- Oracle: The conflict and regression points are the served hop point above the anchor with the crafted snapshot's hash, its proof ends at exactly that snapshot, no other height is proved, and the stored proof is unchanged
 
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-6-DWQN9W.P1` — a served hop point above the anchor is the only point for both kills, proved exactly by its hop prefix; another height has no proof; nothing is stored
 
@@ -147,15 +143,15 @@ The own final points come from the stored hops: listed with or without those the
 
 ## UNIT-TEST-STATE-PROOF-MODULE-2-PW7PY7
 
-Exactly one final point is proved from the stored proof, and from other records only where the stored proof has no point.
+Exactly one final point is proved, from the stored proof only.
 
-- Setup: Three peers with blocks 0..2 final; the stored proof kept, its hop signatures dropped, or its hops removed; other records with the real hops or with their signatures dropped; a height at the mirrored anchor
-- Oracle: The hash the canonical walk of the proof ends at equals the stored final point, or no proof; how often the other records were read
+- Setup: Three peers with blocks 0..2 final; the stored proof kept, its hop signatures dropped, or its hops removed; a height at the mirrored anchor
+- Oracle: The hash the canonical walk of the proof ends at equals the stored final point, or no proof
 
-- [x] `UNIT-TEST-STATE-PROOF-MODULE-2-PW7PY7.P1` — the stored point at the height is proved without reading another record
-- [x] `UNIT-TEST-STATE-PROOF-MODULE-2-PW7PY7.P2` — a stored point that does not prove gives no proof and reads no other record
-- [x] `UNIT-TEST-STATE-PROOF-MODULE-2-PW7PY7.P3` — with no stored point at the height, the first other record that proves it is used
-- [x] `UNIT-TEST-STATE-PROOF-MODULE-2-PW7PY7.P4` — at the mirrored anchor's height there is no proof and no other record is read
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-2-PW7PY7.P1` — the stored point at the height is proved by its own hop
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-2-PW7PY7.P2` — a stored point that does not prove from the anchor gives no proof
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-2-PW7PY7.P3` — with no stored point at the height there is no proof
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-2-PW7PY7.P4` — at the mirrored anchor's height there is no proof
 
 ## UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A
 

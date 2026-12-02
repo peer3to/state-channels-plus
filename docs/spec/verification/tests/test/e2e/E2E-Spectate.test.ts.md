@@ -91,7 +91,7 @@ answered twice, neither peer blacklisted the other and the transport stayed open
 - `should spectate successfully when on-chain snapshot is already on the same fork`: INV-SYNC-1-XCQZ28.T1.P2, UNIT-TEST-SPECTATE-METHODS-1-ZAB4YH.P1, REQ-SYNC-1-T2589H.T1.P1, UNIT-TEST-SPECTATE-SERVICE-2-CHK2PD.P1, REQ-MSG-9-BFN9P5.T1.P1
 - `spectate atomic persistence and setState`: INV-SYNC-3-A7A2ED.T1.P29
 - `skips latest state persistence when local storage is already ahead`: INV-SYNC-3-A7A2ED.T1.P30
-- `aborts spectating when a finalized sync block conflicts with storage`: INV-SYNC-3-A7A2ED.T1.P3
+- `aborts spectating when a finalized sync block conflicts with storage: the sync installs nothing, blames the source for nothing, and the spectator leaves the channel`: INV-SYNC-3-A7A2ED.T1.P3, REQ-SYNC-5-M7W6JX.T1.P18
 - `should spectate successfully even when it must traverse forks (dispute -> reduced fork)`: none
 - `participant whose provider lags a snapshot post syncs from a responder that saw it → the sync waits for its provider to catch up and completes; responder kept`: INV-SYNC-2-AT3RXE.T1.P6
 - `responder injects an inbound successor into an unadopted chain-final window → the synced participant never stores or signs it`: INV-SYNC-1-XCQZ28.T1.P11

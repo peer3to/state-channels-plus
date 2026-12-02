@@ -566,25 +566,27 @@ sync that installs and produce unsupported replay accusations. An audit no longe
 neither does a sync that keeps a proof out.
 
 **Disposition:** Audit path resolved by the card #397 evidence store (proposed, for the design owner's decision (2026-11-25,
-evidence-store details 2026-11-27)). Sync path narrowed (2026-11-27): a proof that verifies only from
+evidence-store details 2026-11-27)). Since 2026-12-02 that store keeps only each audit's audit result. Sync path narrowed (2026-11-27): a proof that verifies only from
 a start below the requester's own final point is not installed
 ([`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](../specification/peer-communication/synchronization.md#req-sync-5-m7w6jx)); it writes nothing to
-block history or the stored proof, and a side chain among them is kept only as sync evidence in
-the same store. A proof that installs seeds the stored proof alone, with no block outside it. Details, the resolution and the remaining regressions below.
+block history or the stored proof, and nothing of it is kept (changed 2026-12-02: a side chain is no
+longer kept as sync evidence). A proof that installs seeds the stored proof alone, with no block outside it. Details, the resolution and the remaining regressions below.
 
 **Resolution (audit path, 2026-11-27).** Block history holds only executed or proven blocks.
 "Executed" includes the blocks an audit replays from a dispute's last-milestone tail: they are
 judged from the block before them and stored by coordinate, first write wins, without moving the
-view. What the walk verifies but does not execute (the start, the hop snapshots, each hop's final
-block and its support, the posted finalized state and the latest point) is written to the proof
-evidence record `dispute:<disputeHash>` in `ProofEvidenceStorage`, not to block history and not as
-change points. Hash-keyed inbound and outbound runs stay in their stores. Readers of that material
-read held data first, else the evidence: reduce data, the final-dispute genesis inputs, the
-milestone snapshots of an omitted-data dispute, the tail replay base, the continue checks, the
-final-history conflict search, and the sync replay base's own state. A fork's evidence is dropped
-when the chain anchor leaves that fork. Evidence:
-[unexecuted support and readers](../verification/tests/test/unit/DisputeReplayPersistence.test.ts.md),
-[evidence lookups](../verification/tests/test/storage/ProofEvidenceStorage.test.ts.md) and
+view. What the walk verifies but does not execute is not written to block history and not as change
+points. Hash-keyed inbound and outbound runs stay in their stores.
+
+**Update (2026-12-02, assumed, not approved).** The proof-evidence store is deleted. An audit keeps
+only its audit result in the dispute store: the dispute's fork, its latest snapshot and, when held,
+its encoded latest state; a hop that conflicts with a held block keeps nothing
+([`REQ-SP-10-JMVHTB` (After successful synchronization, persist the verified start and retained…)](../specification/disputes/state-proofs.md#req-sp-10-jmvhtb)). Reduce data and the final-dispute genesis read
+held data first, else the audit result. The tail replay base is the held state, else the posted
+state. The final-history conflict search uses the stored proof only. A sync keeps nothing of a
+proof it does not install. A fork's audit results are dropped when the fork is released
+([`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../specification/storage/proof-store.md#req-proofstore-8-r38ky5)). Evidence:
+[unexecuted support and readers](../verification/tests/test/unit/DisputeReplayPersistence.test.ts.md) and
 [sync replay base](../verification/tests/test/unit/SpectateServiceReplayBase.test.ts.md).
 
 **Update (2026-12-01).** A node's own executed blocks are in its stored proof only. The block store
@@ -2586,6 +2588,12 @@ Code-traced, not executed.
 
 **Disposition:** Recorded as an open finding; not addressed now. No fix is selected.
 
+**Update (2026-12-02, assumed, not approved):** under the rule proposed in
+[`OQ-SPEC-SYNC-STALE-1-CJTJ6S` (Too-old sync and fork-adoption blacklist policy)](../specification/open-questions.md#oq-spec-sync-stale-1-cjtj6s), a valid proof that ends below the requester's own final point
+and shows no conflict is not installed and costs the responder nothing: no rejection, no blacklist
+([`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](../specification/peer-communication/synchronization.md#req-sync-5-m7w6jx)). The code does this now, so the race above no longer cuts the
+honest responder. The finding stays open until the design owner decides that rule.
+
 <a id="find-sync-8-e9k3yp"></a>
 
 ### FIND-SYNC-8-E9K3YP
@@ -2599,7 +2607,9 @@ reads the on-chain snapshot in step 1 (`fetchAndPersistOnChainSnapshot`), and it
 reads. When it closes the channel (`StateSnapshotFacet._updateStateSnapshot` deletes the snapshot
 and the inbound blocks once no participant is left) or posts a newer exit snapshot, an honest
 payload fails "balance invariant failed", or "proof ends below the finalized state" through the
-local-mirror tiers, and `rejectSync` blacklists the sender. Seen in poker bot E2E runs when
+local-mirror tiers, and `rejectSync` blacklists the sender. (Since 2026-12-02 a valid proof that ends
+below the local final point and shows no conflict costs nothing, under a rule proposed for the
+design owner's decision; the balance-invariant case is unchanged.) Seen in poker bot E2E runs when
 background spectators sync while the seated members' exit posts close the channel. Block intake adds
 to this: `queueBlock` in
 [BlockQueueManager.ts](../implementation/source/src/stateManager/ingest/BlockQueueManager.ts.md)
@@ -3662,8 +3672,8 @@ A served proof is judged in the reverse direction against the requester's own pr
 The regression kill there names the skipped JOIN from the requester's own stored inbound blocks
 only. Those blocks come only from the chain events the requester observed; a sync adds only the
 inbound blocks of the history it installs. A requester that adopted a side chain by sync, and so
-never stored the JOIN that side chain skipped, sees no regression kill. It does not stop signing on
-that fork until its inbound store holds the JOIN; the next sync request asks again. The planned test
+never stored the JOIN that side chain skipped, sees no regression kill. It does not dispute that
+fork, and so keeps signing on it, until its inbound store holds the JOIN; the next sync request asks again. The planned test
 [`REQ-SYNC-5-M7W6JX.T2.P7`](../specification/peer-communication/synchronization.md#req-sync-5-m7w6jx.t2.p7)
 covers only a requester that holds the JOIN. The case without it has no test.
 

@@ -1492,6 +1492,8 @@ The proof owner now separates an exact final height from later virtual-voting su
 
 The exact-height participant-change follow-up adds no production behavior. Its owner-level coverage checks join and exit union evidence beyond the requested final height, removal of the sole later required vote, and both single-hop and two-hop construction from audit evidence above a frozen view. The original whole-plan review inventory remains separate from this scoped correction.
 
+Update (2026-12-02): the proof-evidence store is deleted, so an audit keeps no proof and no exact proof is built from audit evidence; the two frozen-view construction cases are removed.
+
 ## Dispute output state load, local budget exhaustion, and reduce gas — 2026-10-07
 
 **Dispute output computation loads the state once.** `_generateDisputeOutputState` now calls

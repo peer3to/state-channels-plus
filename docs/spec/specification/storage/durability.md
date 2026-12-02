@@ -62,7 +62,7 @@ half-apply.
 proof of the active fork holds it; everything else of the fork is deleted with each write of that proof
 ([`REQ-PROOFSTORE-8-R38KY5` (History pruning)](proof-store.md#req-proofstore-8-r38ky5)). What synchronization serving needs (the final point and its state,
 the fork genesis and its state) and the evidence needed to contest within an open window are part of
-it or kept separately: fraud proofs, disputes, proof evidence and the stored proof are never pruned. Absence of pruned
+it or kept separately: fraud proofs, disputes and the stored proof are never pruned; the audit results of a fork's disputes go when the fork is released. Absence of pruned
 data is never evidence of a conflict or of fraud.
 
 **<a id="req-stor-5-t6eqsa"></a>`REQ-STOR-5-T6EQSA` — Isolation, integrity, and versioned encoding.** Stores are keyed by channel and fork;

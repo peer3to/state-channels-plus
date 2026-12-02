@@ -19,7 +19,7 @@ calldata with writer-timeout checks off, the next writer authors one block, and 
 runs the real sync request toward it.
 Oracles are each peer's held blocks and stored proof, counters, recorded kills and uploads, chain
 dispute logs, slashes, the peers' local fork, and the sync outcome with the requester's rejections,
-blacklist, proof evidence count and held heights. One case sends every old block again from a
+blacklist and held heights. One case sends every old block again from a
 peer, one delivers the signature a final block misses late, and one stops the next writer past a chain
 anchor and follows the timeout to the reduced fork.
 
@@ -29,7 +29,7 @@ anchor and follows the timeout to the reduced fork.
 - `past several final points and a chain anchor advance, honest peers dispute an invalid transition: no auditor stores a counter, the dispute reduces to the next fork and every honest peer follows it; once the chain adopts snapshots of that fork, every honest peer deletes the left fork's history and the channel goes on`: REQ-PROOFSTORE-8-R38KY5.T1.P8
 - `the colluders' dispute that hops from the chain anchor above seated Charlie's final point without his JOIN is still killed by Charlie's DisputeFinalPointRegression, and exactly Alice and Bob are slashed`: REQ-PROOFSTORE-8-R38KY5.T1.P9, REQ-STOR-4-MF6FT6.T1.P5
 - `an auditor whose state at the disputer's final point is pruned (its own final point and latest state are later) stores no counter for that proof, sends no kill, and its own dispute upload lands on chain`: REQ-PROOFSTORE-8-R38KY5.T1.P10
-- `a participant that pruned the history its final hop skips falls behind and syncs from a peer whose proof hops over those heights → the served head is installed, nothing is a conflict, the responder is neither rejected nor blacklisted, no proof evidence is kept, and the pruned heights stay deleted`: REQ-PROOFSTORE-8-R38KY5.T1.P15
+- `a participant that pruned the history its final hop skips falls behind and syncs from a peer whose proof hops over those heights → the served head is installed, nothing is a conflict, the responder is neither rejected nor blacklisted, and the pruned heights stay deleted`: REQ-PROOFSTORE-8-R38KY5.T1.P15
 - `a peer sends again every block below and at a pruned participant's final point → nothing is stored, no counter is kept, the sender stays connected and the channel goes on`: REQ-PROOFSTORE-8-R38KY5.T1.P24
 - `the signature missing on a participant's final block reaches it late → the stored proof takes it: its last hop's run ends at the final block, and the sender stays connected`: REQ-PROOFSTORE-8-R38KY5.T1.P25
 - `the next writer of a channel pruned past a chain anchor stays silent → the others time it out with no counter stored, and the reduced fork leaves it out and goes on`: REQ-PROOFSTORE-8-R38KY5.T1.P26

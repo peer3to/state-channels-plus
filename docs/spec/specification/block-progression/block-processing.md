@@ -58,8 +58,8 @@ For each arriving confirmation:
 5. **Dead-fork gate** ([`REQ-BLOCK-PIPE-9-QA66GT`](block-processing.md#req-block-pipe-9-qa66gt)). A fork the node
    itself is disputing counts as disputed from the moment its own dispute starts
    ([`REQ-DISPUTE-PIPE-8-BVR8XV` (Dispute admission orders block signatures)](../disputes/dispute-processing.md#req-dispute-pipe-8-bvr8xv)): the node authors and
-   signs nothing more on it; the same holds on a fork where a synchronization showed its own
-   history to be the side chain ([`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](../peer-communication/synchronization.md#req-sync-5-m7w6jx)). A block on a fork with an observed dispute is ignored and that fork's queued
+   signs nothing more on it. A synchronization that shows the node's own history there to be the side
+   chain makes it dispute the fork at once ([`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](../peer-communication/synchronization.md#req-sync-5-m7w6jx)), so the same holds. A block on a fork with an observed dispute is ignored and that fork's queued
    work purged — dead-fork state is recovered through the dispute path, never gossip. If the node's
    _own_ current fork is disputed, fork recovery is scheduled (bounded: repeated junk must cost
    O(1) chain reads per window). Recovery runs detached from intake: intake may already hold the
@@ -252,7 +252,10 @@ the fraud evidence for the offender, then escalate to the dispute pipeline
 ([`REQ-BLOCK-PIPE-8-N529VH`](block-processing.md#req-block-pipe-8-n529vh)); the block is rejected. Junk → reject and terminate/exclude the
 suppliers that carried it. Not-yet-ready → restore to the queue. Subjective lateness → park. On
 acceptance the node proceeds to the Stage-7 commit actions, including the counter-signing
-decision ([`REQ-BLOCK-PIPE-10-PHAKE2`](block-processing.md#req-block-pipe-10-phake2)).
+decision ([`REQ-BLOCK-PIPE-10-PHAKE2`](block-processing.md#req-block-pipe-10-phake2)). A synchronized proof that conflicts with the node's record
+([`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](../peer-communication/synchronization.md#req-sync-5-m7w6jx)) → store one double-sign proof per signer of both blocks of each
+pair, other than the node, and dispute the fork when a pair has such a signer or the node's own
+history loses; with neither, there is no dispute reason yet and nothing changes.
 
 A pending participant has an on-chain stake: it reacts to provable participant fraud with a fraud proof and dispute, like a participant, but never counter-signs.
 
@@ -266,13 +269,16 @@ committed, and the prospective joiner goes to interact with someone else). Junk,
 no participant → drop and blacklist the sender, keep spectating — a non-participant must never be
 able to force an abort. Not-yet-ready → restore. Synchronization proof replay accepts historical subjective timestamps. A committed peer replaying such history retains its fraud-proof and dispute reactions. Note the
 classification consequence of the genesis rule above: a genesis conflict the spectator cannot
-prove is junk, not participant fault — the sender is dropped and spectating continues.
+prove is junk, not participant fault — the sender is dropped and spectating continues. A
+synchronized proof that conflicts with the node's record shows two signed histories of one fork: a
+committed peer handles it as live, any other spectator aborts.
 
 **Calldata-committed** — active when the block entered from an on-chain posting. As live
 participant, with two differences: the confirmation carries only the author's signature, so
 signature-merge deviations are impossible in this context (impossible → internal error, per the
 rule above); and an authenticity failure of the posted block is an objective fault by the poster
-(the required proof type is the open question [`OQ-22-99DDSZ` (Inauthentic on-chain calldata is not escalated)](../../implementation/open-questions.md#oq-22-99ddsz)).
+(the required proof type is the open question [`OQ-22-99DDSZ` (Inauthentic on-chain calldata is not escalated)](../../implementation/open-questions.md#oq-22-99ddsz)). A
+chain-committed block is judged alone, so a synchronized-proof conflict is impossible here.
 
 **Dispute replay** — active while auditing a dispute's proof suffix. Live-fork and ordering gates
 off — the proof is a fixed, out-of-live-order sequence on a disputed fork — and the pre-state for
@@ -282,7 +288,8 @@ discovered during replay stores ordinary fraud evidence against every signer of 
 not abort the replay, because the dispute itself may still be honest; that evidence goes on chain with
 the auditor's own dispute upload, together with its kill when the verdict is invalid; and a verdict reflecting only the
 auditor's missing local baseline continues as valid. Replay never counter-signs and never
-publishes.
+publishes. Replay judges a posted proof, never a synchronized one, so a synchronized-proof conflict is
+impossible here.
 
 A compact sync may install a next height without storing every earlier block. A live block at
 an empty height below that next height — arriving by gossip, from the queue, or in a sync replay —
@@ -398,9 +405,8 @@ a disputed fork costs O(1) chain reads per agreement window.
 
 **<a id="req-block-pipe-10-phake2"></a>`REQ-BLOCK-PIPE-10-PHAKE2` — Counter-signing policy.** After commit, a node signs the block iff it
 participates in the channel, is in the block's participant union, and does not have the author
-excluded, and it has not stopped signing on the block's fork: it disputes the fork
-([`REQ-DISPUTE-PIPE-8-BVR8XV` (Dispute admission orders block signatures)](../disputes/dispute-processing.md#req-dispute-pipe-8-bvr8xv)), or a synchronization showed its own history there to be the side chain
-([`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](../peer-communication/synchronization.md#req-sync-5-m7w6jx)). The same stop keeps it from authoring on that fork. `For this protocol version:` the node also refuses to sign an on-chain-posted block when it is
+excluded, and it does not dispute the block's fork
+([`REQ-DISPUTE-PIPE-8-BVR8XV` (Dispute admission orders block signatures)](../disputes/dispute-processing.md#req-dispute-pipe-8-bvr8xv)). Its own dispute also keeps it from authoring on that fork. `For this protocol version:` the node also refuses to sign an on-chain-posted block when it is
 itself the next author, preserving the extra time the post granted ([time.md](../protocol-model/time.md));
 whether that refusal is intended protocol behavior is an open engineer decision
 ([`OQ-24-A4XRTB` (`shouldSignBlock` refusal when next-to-write)](../../implementation/open-questions.md#oq-24-a4xrtb)).

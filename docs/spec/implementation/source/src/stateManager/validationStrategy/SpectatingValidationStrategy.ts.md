@@ -11,6 +11,7 @@
 - [`REQ-MSG-9-BFN9P5` (Spectating MUST be fail-closed)](../../../../../specification/settlement/cross-layer-messages.md#req-msg-9-bfn9p5)
 - [`REQ-BLOCK-PIPE-11-DCHAJ2` (Signature admission by participant union)](../../../../../specification/block-progression/block-processing.md#req-block-pipe-11-dchaj2)
 - [`REQ-PROOFSTORE-9-H50Z18` (The tail and the head)](../../../../../specification/storage/proof-store.md#req-proofstore-9-h50z18)
+- [`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](../../../../../specification/peer-communication/synchronization.md#req-sync-5-m7w6jx)
 
 ## UNIT-TEST-SPECTATINGVALIDATION-STRATEGY-1-CTD8AH
 
@@ -54,3 +55,5 @@ Consequence profile
 - [x] `UNIT-TEST-SPECTATINGVALIDATION-STRATEGY-1-CTD8AH.P34` — a synced observer discards a disputed-fork entry without requeueing, aborting or requesting a dispute
 - [x] `UNIT-TEST-SPECTATINGVALIDATION-STRATEGY-1-CTD8AH.P35` — spectating normalization preserves valid confirmations after a malformed first value
 - [x] `UNIT-TEST-SPECTATINGVALIDATION-STRATEGY-1-CTD8AH.P36` — a synced observer's wrongGenesisDetected while the chain holds the fork past genesis: with no block 0 stored: dropped, no abort, no fraud proof, no dispute, nobody disconnected; the cut against a stored block 0 is the shared live handling ([`UNIT-TEST-BLOCKVALIDATION-STRATEGY-1-TXXZHH.P28`](BlockValidationStrategy.ts.md#unit-test-blockvalidation-strategy-1-txxzhh))
+- [x] `UNIT-TEST-SPECTATINGVALIDATION-STRATEGY-1-CTD8AH.P37` — syncedProofConflictDetected at a committed participant: the live handling (double-sign proofs, the fork disputed), and it stays in the channel
+- [x] `UNIT-TEST-SPECTATINGVALIDATION-STRATEGY-1-CTD8AH.P38` — syncedProofConflictDetected at a spectator, even with no pair and its own history standing: it aborts with no dispute and leaves the channel

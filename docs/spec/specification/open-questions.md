@@ -59,7 +59,7 @@ Existing `OQ-*` IDs are preserved; new questions use the layer-scoped namespace 
 | [`OQ-SPEC-PROOFSTORE-6-GKNPTT`](open-questions.md#oq-spec-proofstore-6-gknptt)             | Full-state retention                                                                                                                                        | Specification analysis                        | [storage/proof-store.md](./storage/proof-store.md), [storage/snapshots-and-states.md](./storage/snapshots-and-states.md)                                                                                                   | Resolved                          |
 | [`OQ-SPEC-PROOFSTORE-7-SQGB7C`](open-questions.md#oq-spec-proofstore-7-sqgb7c)             | Extending the stored proof on demand or with own finality                                                                                                   | Specification analysis                        | [storage/proof-store.md](./storage/proof-store.md)                                                                                                                                                                         | Resolved                          |
 | [`OQ-SPEC-PROOFSTORE-8-07YFKT`](open-questions.md#oq-spec-proofstore-8-07yfkt)             | Re-rooting and base-layer finality of the adoption                                                                                                          | Specification analysis                        | [storage/proof-store.md](./storage/proof-store.md)                                                                                                                                                                         | Open                              |
-| [`OQ-SPEC-PROOFSTORE-9-7CNC80`](open-questions.md#oq-spec-proofstore-9-7cnc80)             | Restart durability of the stored proof and proof evidence                                                                                                   | Specification analysis                        | [storage/proof-store.md](./storage/proof-store.md), [storage/durability.md](./storage/durability.md)                                                                                                                       | Open                              |
+| [`OQ-SPEC-PROOFSTORE-9-7CNC80`](open-questions.md#oq-spec-proofstore-9-7cnc80)             | Restart durability of the stored proof and audit results                                                                                                    | Specification analysis                        | [storage/proof-store.md](./storage/proof-store.md), [storage/durability.md](./storage/durability.md)                                                                                                                       | Open                              |
 | [`OQ-SPEC-PROOFSTORE-10-66ZDB2`](open-questions.md#oq-spec-proofstore-10-66zdb2)           | Snapshot updates that bound the stored proof                                                                                                                | Specification analysis                        | [storage/proof-store.md](./storage/proof-store.md), [disputes/fraud-proofs.md](./disputes/fraud-proofs.md)                                                                                                                 | Open                              |
 | [`OQ-SPEC-PROOFSTORE-11-9X8JFG`](open-questions.md#oq-spec-proofstore-11-9x8jfg)           | Missing-evidence policy with pruned storage                                                                                                                 | Specification analysis                        | [storage/proof-store.md](./storage/proof-store.md), [disputes/state-proofs.md](./disputes/state-proofs.md)                                                                                                                 | Resolved                          |
 | [`OQ-SPEC-PROOFSTORE-12-HVMC6K`](open-questions.md#oq-spec-proofstore-12-hvmc6k)           | Ordering of stored-proof writers and readers                                                                                                                | Specification analysis                        | [storage/proof-store.md](./storage/proof-store.md), [peer-communication/synchronization.md](./peer-communication/synchronization.md)                                                                                       | Resolved                          |
@@ -718,12 +718,12 @@ recovery guarantee; it does not block documentation of the selected fatal-failur
 
 ## OQ-SPEC-SYNC-STALE-1-CJTJ6S — Too-old sync and fork-adoption blacklist policy
 
-Current sync rejects and blacklists a responder whose proof endpoint is below local finality, even if the peer is honestly stale or restarted. A supplied earlier start reaching the local final point is acceptable. Whether to soften the too-old policy remains open. An honest response can also race fork adoption and be blacklisted; the adoption-time policy is not selected.
+**Proposed, for the design owner's decision:** an old valid proof costs nothing. A valid proof whose endpoint is below local finality is not installed and gives no verdict: the responder is neither rejected nor blacklisted, and the requester keeps its state, unless the proof shows a conflict with the requester's record ([`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](peer-communication/synchronization.md#req-sync-5-m7w6jx)). The code does this now; the design owner has not approved it. Before this change, sync rejected and blacklisted such a responder, even when the peer was honestly stale or restarted. A supplied earlier start reaching the local final point is acceptable. An honest response can also race fork adoption and be blacklisted; the adoption-time policy is still open.
 
 Owner: [synchronization](peer-communication/synchronization.md), its requester-anchored validation and failure
 rules. Alternatives are retaining current exclusion or defining a distinct stale/racing-response outcome with
 specified retry and attribution rules. Requested engineer decision: whether either honest stale case should
-avoid blacklisting, and under what evidence. This blocks a softer policy, not the current rejection behavior.
+avoid blacklisting, and under what evidence. The too-old case has the proposed rule above; the fork-adoption race is not selected.
 
 Related finding: a chain block that lands during one sync verification can fail an honest payload
 ([`FIND-SYNC-8-E9K3YP`](../audit/open-findings.md#find-sync-8-e9k3yp)).
@@ -868,7 +868,7 @@ writes the stored proof at a new chain anchor, the node deletes the blocks, snap
 change points of that fork below the anchor, and when the mirror's anchor leaves a fork, that
 fork's history; neither runs while the local mirror holds a dispute on the fork. The anchor block
 with its state and the fork genesis with its state stay for synchronization serving; message
-blocks, calldata, queues, fraud proofs, proof evidence and the stored proof are never deleted.
+blocks, calldata, queues, fraud proofs and the stored proof are never deleted. **Rule changed (2026-12-02):** the proof-evidence store is deleted; the audit results of a fork's disputes go when the fork is released ([`REQ-PROOFSTORE-8-R38KY5` (History pruning)](storage/proof-store.md#req-proofstore-8-r38ky5)).
 Pruning is a setting that is off by default. Rejected: (1) prune nothing, which the card's pruning
 rule replaces; (3) a fixed delay, since the card prunes when the anchor advances. Consequences: a
 late signature on the anchor block reads its union without the block below; a fork left through a
@@ -932,7 +932,7 @@ replaces the record from an anchor with a later final point ([`REQ-PROOFSTORE-3-
 agree with the record below its final point without extending it, carry more hops than the
 minimal form keeps, or conflict with it. Owner: [storage/proof-store.md](./storage/proof-store.md). Alternatives: (1) replace only on a later
 final point (current); (2) merge the agreeing prefix and bring the result to the minimal form of
-[`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](storage/proof-store.md#req-proofstore-2-dbn7sy); (3) keep a conflicting proof only as sync evidence ([`REQ-PROOFSTORE-7-B5PW2P` (Proof evidence outside block history)](storage/proof-store.md#req-proofstore-7-b5pw2p)). Blocking effect: a
+[`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](storage/proof-store.md#req-proofstore-2-dbn7sy); (3) keep a conflicting proof only as sync evidence (that store is deleted: a sync keeps nothing of a proof it does not install, [`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](peer-communication/synchronization.md#req-sync-5-m7w6jx)). Blocking effect: a
 record rooted at an anchor keeps the received hops until the next advance, so until then they can grow it
 toward the dispute size limits. Affected
 layers: synchronization.
@@ -945,10 +945,10 @@ layers: synchronization.
 for the active fork only; a fork change starts the new fork's record at its installed genesis, and
 nothing of the old record enters it ([`REQ-PROOFSTORE-5-ZH56D4` (Reset on a fork change)](storage/proof-store.md#req-proofstore-5-zh56d4), [`REQ-PROOFSTORE-1-V5KEYP` (One stored proof, for the active fork)](storage/proof-store.md#req-proofstore-1-v5keyp)). A proof the node still needs for an old fork
 (a won dispute's reduction, a synchronization of a reduced window, the final-dispute genesis) comes
-from proof evidence, which keeps a fork's records until the chain anchor leaves that fork, not on
-the local fork change ([`REQ-PROOFSTORE-7-B5PW2P` (Proof evidence outside block history)](storage/proof-store.md#req-proofstore-7-b5pw2p)). Rejected: keeping one stored proof per fork, which keeps proofs no
-writer maintains. Recorded as [`REQ-PROOFSTORE-5-ZH56D4` (Reset on a fork change)](storage/proof-store.md#req-proofstore-5-zh56d4) and [`REQ-PROOFSTORE-7-B5PW2P` (Proof evidence outside block history)](storage/proof-store.md#req-proofstore-7-b5pw2p); tests [`REQ-PROOFSTORE-5-ZH56D4.T1.P1`](storage/proof-store.md#req-proofstore-5-zh56d4.t1.p1), [`REQ-PROOFSTORE-5-ZH56D4.T1.P2`](storage/proof-store.md#req-proofstore-5-zh56d4.t1.p2),
-[`INV-PROOFSTORE-2-4K6815.T1.P1`](storage/proof-store.md#inv-proofstore-2-4k6815.t1.p1) and [`REQ-PROOFSTORE-7-B5PW2P.T1.P3`](storage/proof-store.md#req-proofstore-7-b5pw2p.t1.p3).
+from the audit results, which stay until the chain anchor leaves that fork and the node no longer executes or audits it, not on
+the local fork change ([`REQ-SP-10-JMVHTB`](disputes/state-proofs.md#req-sp-10-jmvhtb), [`REQ-PROOFSTORE-8-R38KY5` (History pruning)](storage/proof-store.md#req-proofstore-8-r38ky5)). **Rule changed (2026-12-02):** the proof-evidence store is deleted; an audit keeps only its audit result, and no proof of an old fork is kept. Rejected: keeping one stored proof per fork, which keeps proofs no
+writer maintains. Recorded as [`REQ-PROOFSTORE-5-ZH56D4` (Reset on a fork change)](storage/proof-store.md#req-proofstore-5-zh56d4) and [`REQ-SP-10-JMVHTB`](disputes/state-proofs.md#req-sp-10-jmvhtb); tests [`REQ-PROOFSTORE-5-ZH56D4.T1.P1`](storage/proof-store.md#req-proofstore-5-zh56d4.t1.p1), [`REQ-PROOFSTORE-5-ZH56D4.T1.P2`](storage/proof-store.md#req-proofstore-5-zh56d4.t1.p2),
+and [`INV-PROOFSTORE-2-4K6815.T1.P1`](storage/proof-store.md#inv-proofstore-2-4k6815.t1.p1).
 
 <a id="oq-spec-proofstore-6-gknptt"></a>
 
@@ -956,12 +956,10 @@ writer maintains. Recorded as [`REQ-PROOFSTORE-5-ZH56D4` (Reset on a fork change
 
 **Resolved (Ljuba, 2026-11-25 and 2026-11-27, recommendation accepted):** the stored proof keeps the
 full state only at its final point; it is written only when the node holds that state, and a re-root
-restart needs the state at the new anchor ([`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](storage/proof-store.md#req-proofstore-2-dbn7sy), [`REQ-PROOFSTORE-4-XB8Z9W` (Re-rooting on a chain anchor advance)](storage/proof-store.md#req-proofstore-4-xb8z9w)). Proof evidence keeps the state at the
-proof's final point and at the latest point it saw, each as empty bytes when not held; a state is
-used only when its hash matches its snapshot ([`REQ-PROOFSTORE-7-B5PW2P` (Proof evidence outside block history)](storage/proof-store.md#req-proofstore-7-b5pw2p)). The state at an older anchor or hop is not
+restart needs the state at the new anchor ([`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](storage/proof-store.md#req-proofstore-2-dbn7sy), [`REQ-PROOFSTORE-4-XB8Z9W` (Re-rooting on a chain anchor advance)](storage/proof-store.md#req-proofstore-4-xb8z9w)). Proof evidence kept the state at the
+proof's final point and at the latest point it saw. **Rule changed (2026-12-02):** the proof-evidence store is deleted; an audit result keeps the latest snapshot and its state only when held ([`REQ-SP-10-JMVHTB`](disputes/state-proofs.md#req-sp-10-jmvhtb)). The state at an older anchor or hop is not
 kept. Rejected: keeping the full state at every hop, which multiplies storage for no reader.
-Recorded as [`REQ-PROOFSTORE-1-V5KEYP` (One stored proof, for the active fork)](storage/proof-store.md#req-proofstore-1-v5keyp) and [`REQ-PROOFSTORE-7-B5PW2P` (Proof evidence outside block history)](storage/proof-store.md#req-proofstore-7-b5pw2p); tests [`REQ-PROOFSTORE-3-FDNJYN.T1.P1`](storage/proof-store.md#req-proofstore-3-fdnjyn.t1.p1), [`REQ-PROOFSTORE-4-XB8Z9W.T1.P2`](storage/proof-store.md#req-proofstore-4-xb8z9w.t1.p2), [`REQ-PROOFSTORE-5-ZH56D4.T1.P1`](storage/proof-store.md#req-proofstore-5-zh56d4.t1.p1) and
-[`REQ-PROOFSTORE-7-B5PW2P.T1.P4`](storage/proof-store.md#req-proofstore-7-b5pw2p.t1.p4). **Rule extended (2026-12-01, assumed, not approved):** the stored proof also keeps
+Recorded as [`REQ-PROOFSTORE-1-V5KEYP` (One stored proof, for the active fork)](storage/proof-store.md#req-proofstore-1-v5keyp) and [`REQ-SP-10-JMVHTB`](disputes/state-proofs.md#req-sp-10-jmvhtb); tests [`REQ-PROOFSTORE-3-FDNJYN.T1.P1`](storage/proof-store.md#req-proofstore-3-fdnjyn.t1.p1), [`REQ-PROOFSTORE-4-XB8Z9W.T1.P2`](storage/proof-store.md#req-proofstore-4-xb8z9w.t1.p2), and [`REQ-PROOFSTORE-5-ZH56D4.T1.P1`](storage/proof-store.md#req-proofstore-5-zh56d4.t1.p1). **Rule extended (2026-12-01, assumed, not approved):** the stored proof also keeps
 the state at the executed head.
 
 <a id="oq-spec-proofstore-7-sqgb7c"></a>
@@ -989,10 +987,10 @@ chain tier alone can verify. Affected layers: local mirror.
 
 <a id="oq-spec-proofstore-9-7cnc80"></a>
 
-## OQ-SPEC-PROOFSTORE-9-7CNC80 — Restart durability of the stored proof and proof evidence
+## OQ-SPEC-PROOFSTORE-9-7CNC80 — Restart durability of the stored proof and audit results
 
 Open. Both modules are process memory ([storage/proof-store.md](./storage/proof-store.md)). After a restart the node rebuilds its stored proof
-from what survives, and audit and sync evidence are lost. Owner: [storage/proof-store.md](./storage/proof-store.md). Alternatives: (1) keep
+from what survives, and the audit results are lost. Owner: [storage/proof-store.md](./storage/proof-store.md). Alternatives: (1) keep
 memory only; (2) persist both with the other stores, read back through verification
 ([`REQ-STOR-3-4RJGER` (Restart recovery without trust)](storage/durability.md#req-stor-3-4rjger)), with the proof write and the state
 install in one batch as [`INV-PROOFSTORE-1-0N80S6` (The proof write and the state install are one step)](storage/proof-store.md#inv-proofstore-1-0n80s6) requires. Blocking effect: no guarantee in the proof store presumes

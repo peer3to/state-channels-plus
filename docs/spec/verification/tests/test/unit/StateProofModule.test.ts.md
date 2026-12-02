@@ -11,8 +11,8 @@ factory-built stored proof of four hops at a peer whose mirrored anchor is block
 listed and the provable heights. One queues a re-root of a real stored proof whose walk is held
 (`stub.holdStoredProofWalkFrom`) and reads the held final point meanwhile; one reads it over a
 stored proof without hops. Four call `tryProveFinalPoint` with the stored hops kept, unsigned or
-removed and with other records of the real or the unsigned hops, counting the reads of those
-records and checking the proved point by the canonical walk's final hash. The minimal stored proof cases
+removed, or at the mirrored anchor's height, and check the proved point by the canonical walk's
+final hash; the stored proof is the only source. The minimal stored proof cases
 (staging in `test/fixtures/MinimalProofStaging.ts`) store a factory-built history with listed members
 and signers for each block, advance or re-root the stored proof, and compare each hop's final height
 and run signers with hand-written lists; three seeded random histories check that the stored hops
@@ -33,10 +33,10 @@ block's snapshot of each milestone of the own proof with the points of the store
 - `stored hops below and above the mirrored anchor → only the points above the anchor are provable`: UNIT-TEST-STATE-PROOF-MODULE-1-Q9ZFKF.P2, REQ-PROOFSTORE-6-X7FT2K.T2.P1
 - `a re-root waits in the write queue → the held final point is answered without it`: UNIT-TEST-STATE-PROOF-MODULE-1-Q9ZFKF.P3
 - `a stored proof without hops → no held final point`: UNIT-TEST-STATE-PROOF-MODULE-1-Q9ZFKF.P4, REQ-PROOFSTORE-6-X7FT2K.T2.P2
-- `the stored proof has a point at the height → its own hop proves it, no other record is read`: UNIT-TEST-STATE-PROOF-MODULE-2-PW7PY7.P1, REQ-PROOFSTORE-6-X7FT2K.T2.P3
-- `the stored proof has a point at the height that does not prove from the anchor → no proof, no other record is read`: UNIT-TEST-STATE-PROOF-MODULE-2-PW7PY7.P2, REQ-PROOFSTORE-6-X7FT2K.T2.P4
-- `the stored proof has no point at the height and the first other record there does not prove it → the next record's hops prove it`: UNIT-TEST-STATE-PROOF-MODULE-2-PW7PY7.P3, REQ-PROOFSTORE-6-X7FT2K.T2.P5
-- `the height is the mirrored anchor's → no proof, no other record is read`: UNIT-TEST-STATE-PROOF-MODULE-2-PW7PY7.P4, REQ-PROOFSTORE-6-X7FT2K.T2.P6
+- `the stored proof has a point at the height → its own hop proves it`: UNIT-TEST-STATE-PROOF-MODULE-2-PW7PY7.P1, REQ-PROOFSTORE-6-X7FT2K.T2.P3
+- `the stored proof has a point at the height that does not prove from the anchor → no proof`: UNIT-TEST-STATE-PROOF-MODULE-2-PW7PY7.P2, REQ-PROOFSTORE-6-X7FT2K.T2.P4
+- `the stored proof has no point at the height → no proof`: UNIT-TEST-STATE-PROOF-MODULE-2-PW7PY7.P3, REQ-PROOFSTORE-6-X7FT2K.T2.P5
+- `the height is the mirrored anchor's → no proof`: UNIT-TEST-STATE-PROOF-MODULE-2-PW7PY7.P4, REQ-PROOFSTORE-6-X7FT2K.T2.P6
 - `a block appended that is final, with no advance call → the stored proof advances by itself to it`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P23, REQ-PROOFSTORE-2-DBN7SY.T1.P19
 - `a signature that makes the tail block final, with no advance call → the stored proof advances by itself to it`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P24, REQ-PROOFSTORE-2-DBN7SY.T1.P20
 - `a join hop, then a final point above it → the join hop is gone`: UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P1, REQ-PROOFSTORE-2-DBN7SY.T1.P5
