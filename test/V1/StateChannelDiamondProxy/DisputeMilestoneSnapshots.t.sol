@@ -113,6 +113,14 @@ contract DisputeMilestoneSnapshotsTest is StateProofStaging {
         _expectUploadReverts(dispute, _entries(posted[0], _snapshot(778, genesisData.participants)), 1);
     }
 
+    function test_mismatch_snapshotOfAFirstBlockOfAnotherForkReverts() public {
+        Block memory foreign = _foreignFirstBlock(CHANNEL, keccak256("other fork"));
+        (Dispute memory dispute, StateSnapshot[] memory posted) = _secondMilestone(abi.encode(foreign));
+
+        // the foreign block commits `_unrelated()`; the entry is another snapshot
+        _expectUploadReverts(dispute, _entries(posted[0], _snapshot(778, genesisData.participants)), 1);
+    }
+
     // ---- the same-fork anchor ----
 
     function test_anchor_firstBlockOneAboveTheAnchorIsChecked() public {
@@ -382,10 +390,6 @@ contract DisputeMilestoneSnapshotsTest is StateProofStaging {
         _assertKilled(dispute);
     }
 
-    function test_unbound_firstBlockOfAnotherForkIsKilledWithThePostedArray() public {
-        _assertForeignFirstBlockKilled(CHANNEL, keccak256("other fork"));
-    }
-
     // ---- staging ----
 
     function _upload(Dispute memory dispute, StateSnapshot[] memory snapshots) internal {
@@ -563,18 +567,6 @@ contract DisputeMilestoneSnapshotsTest is StateProofStaging {
             )
         );
         posted = _entries(posted[0], posted[1], last);
-    }
-
-    /// a second milestone whose first block names `channelId` and `blockForkId` and commits the posted entry lands,
-    /// and the array as posted kills it
-    function _assertForeignFirstBlockKilled(bytes32 channelId, bytes32 blockForkId) internal {
-        (Dispute memory dispute, StateSnapshot[] memory posted) =
-            _secondMilestone(abi.encode(_foreignFirstBlock(channelId, blockForkId)));
-
-        _upload(dispute, posted);
-        _apply(dispute, DisputeFraudProofType.DisputeInvalidStateProof, _invalidBlockStep(posted, 1, 0));
-
-        _assertKilled(dispute);
     }
 
     /// a block at 20 that names `channelId` and `blockForkId` and commits `_unrelated()`
