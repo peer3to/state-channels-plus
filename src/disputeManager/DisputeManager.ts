@@ -25,6 +25,7 @@ import {
     DetachedPromises,
     hash,
     Codec,
+    type ContractErrorName,
     CustomEvmError,
     Type,
     Mutex,
@@ -115,6 +116,18 @@ type DisputeAttempt = {
     killAloneFailure?: { error: unknown };
 };
 
+/**
+ * The refusals of a kill another landing made moot (`killDispute` takes
+ * them as no-ops). A kill-and-dispute multicall one of them reverts is sent
+ * again without the kill.
+ */
+const MOOT_KILL_REFUSALS = new Set<ContractErrorName>([
+    "RaceConditionOnChainSlashes",
+    "RaceConditionGenesisTimestampNotAvailable",
+    "RaceConditionUnexpectedBlockCalldataPosted",
+    "RaceConditionBlockHeightTooOld"
+]);
+
 /** The calls of a dispute's upload transaction, as a resend without the kill changes them. */
 type DisputeDelivery = {
     calls: string[];
@@ -192,8 +205,10 @@ class DisputeManager {
      * send alone is not sent (`killDispute`). In a multicall the upload is best
      * effort: the kill and fraud proofs land even when the upload is refused,
      * and that refusal is handled as a refused lone upload. A kill that
-     * reverts reverts the whole multicall: the upload is then sent again
-     * without it, and the kill goes alone after it. A refusal because
+     * reverts reverts the whole multicall. When the chain refuses it as moot
+     * (`MOOT_KILL_REFUSALS`), the upload is sent again without it, and the
+     * kill goes alone after it; any other failure is handled as the
+     * upload's. A refusal because
      * the chain's inbound head is newer than our anchor loads the missing
      * inbound run and disputes again; `refusedInboundHead` is that head, so a
      * retry refused at the same head made no progress and is fatal. Without
@@ -632,9 +647,9 @@ class DisputeManager {
 
     /**
      * Sends the upload as `delivery` plans it until a transaction is mined,
-     * and returns its receipt. A multicall with the kill that fails is sent
-     * again without the kill (`delivery` changes); its initiation is
-     * reported once.
+     * and returns its receipt. A multicall with the kill that a moot kill
+     * reverts (`MOOT_KILL_REFUSALS`) is sent again without the kill
+     * (`delivery` changes); its initiation is reported once.
      */
     private async sendUntilMined(
         forkId: ForkId,
@@ -664,11 +679,17 @@ class DisputeManager {
                 return await attempt.txResponse.wait();
             } catch (error) {
                 // only an earlier call reverts the best-effort multicall:
-                // our upload does not depend on the kill, so it is sent
+                // our upload does not depend on a moot kill, so it is sent
                 // again without it, and the kill goes alone in the
-                // finally of `dispute`. A failure the kill did not cause fails
-                // the resend too and is handled there.
-                if (!delivery.isKillInMulticall) throw error;
+                // finally of `dispute`. Any other failure (a late kill, a cap
+                // below the replay, a refused upload) is the upload's
+                const refusal = tryDecodeCustomError(error)?.name;
+                if (
+                    !delivery.isKillInMulticall ||
+                    !refusal ||
+                    !MOOT_KILL_REFUSALS.has(refusal)
+                )
+                    throw error;
                 this.logger.warn(
                     "dispute: the multicall with the kill failed, our dispute is sent again without the kill",
                     {
