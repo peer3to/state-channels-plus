@@ -69,7 +69,6 @@ export async function stageStoredProofWithEarlierHop(
     };
 }
 
-/** Hops that a staged record holds: the peer's own, or its own with every signature dropped. */
 /** Waits until peer `peerIndex` builds its proofs from an anchor at `height`. */
 export async function waitForConstructionStart(
     h: MathPeerTestHarness,

@@ -21,7 +21,7 @@ import {
  * The local-first reads: each runs on the local diamond first and may be
  * confirmed by the same read on the chain (see `preferLocal`), plus the
  * state-proof walk that the tiers run on the local diamond, then on the chain
- * (`AgreementManager.walkStateProofTiers`).
+ * (`StateProofModule.walkStateProofTiers`).
  */
 export const MIRROR_READS = [
     "isAuditingDataOmissionAllowed",

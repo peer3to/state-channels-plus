@@ -146,7 +146,7 @@ export class DisputeService extends ANetworkRpcService<
         return Clock.getTimeInSeconds();
     }
     /**
-     * Asserts the chain's walk (AgreementManager.walkFromChainAnchor) accepts
+     * Asserts the chain's walk (StateProofModule.walkFromChainAnchor) accepts
      * `stateProof` and proves no final point beyond its trusted start: the
      * latest state is an unfinalized tail.
      */

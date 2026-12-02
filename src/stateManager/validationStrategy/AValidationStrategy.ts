@@ -65,7 +65,7 @@ export default abstract class AValidationStrategy {
 
     /**
      * Signatures on the block recover to addresses outside the block's
-     * admission union (`AgreementManager.getSignerAdmission`), by kind. The
+     * admission union (`SignerAdmissionService.getSignerAdmission`), by kind. The
      * strategy owns the side effects (filtering, disconnecting the byzantine
      * senders, fraud proofs, waiting for a missing inbound run); SUCCESS
      * means the block should continue through the pipeline with the stray
