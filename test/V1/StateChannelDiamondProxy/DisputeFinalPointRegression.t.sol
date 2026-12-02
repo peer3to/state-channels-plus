@@ -889,7 +889,9 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
         (StateSnapshot memory sideHundred,) =
             _mathSnapshot(100, _anchorSet(), _balances(100, 100, 0), openingInboundHash, 1);
         Dispute memory side = _sideDispute(sideHundred);
-        bytes memory encodedProof = _regressionProof(finalProof, sideHundred);
+        // the named JOIN block is stored inside that run, so the cheap checks pass and the read of F's head decides
+        bytes32 storedJoinHash = harness.seedInboundBlock(CHANNEL, _joinBlock(openingInboundHash, 3, joiner, 50));
+        bytes memory encodedProof = _regressionProofWithHint(finalProof, sideHundred, storedJoinHash);
 
         vm.expectRevert(abi.encodeWithSelector(ErrorInboundMessageBlockNotStored.selector, CHANNEL, prunedHead));
         _apply(side, DisputeFraudProofType.DisputeFinalPointRegression, encodedProof);
