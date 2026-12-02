@@ -3,7 +3,8 @@ pragma solidity ^0.8.8;
 import {StateProofStaging} from "../harness/StateProofStaging.sol";
 import {
     ErrorMilestoneSnapshotTooLarge,
-    ErrorMilestoneSnapshotsMismatch
+    ErrorMilestoneSnapshotsMismatch,
+    RaceConditionDisputeWindowNotOpen
 } from "../../../contracts/V1/StateChannelDiamondProxy/Errors.sol";
 import {DisputeFraudProofType, MilestoneProof} from "../../../contracts/V1/types/ProofTypes.sol";
 import "../../../contracts/V1/types/DataTypes.sol";
@@ -259,6 +260,27 @@ contract DisputeMilestoneSnapshotsTest is StateProofStaging {
         _pad(snapshots[0], SNAPSHOT_BOUND + 32);
 
         _expectPostedTooLarge(dispute, snapshots, 0, SNAPSHOT_BOUND + 32, SNAPSHOT_BOUND);
+    }
+
+    // ---- the order of the checks ----
+
+    function test_order_aRaceErrorComesBeforeAMismatch() public {
+        (Dispute memory dispute, StateSnapshot[] memory snapshots) = _threeHops();
+        dispute.input.requireExistingDisputeWindow = true;
+        snapshots[0] = _unrelated();
+        DisputeConfirmation memory confirmation = _uploadConfirmation(dispute);
+
+        vm.expectRevert(abi.encodeWithSelector(RaceConditionDisputeWindowNotOpen.selector, CHANNEL, forkId));
+        vm.prank(alice);
+        harness.uploadDispute(confirmation, snapshots);
+    }
+
+    function test_order_aSnapshotOverTheBoundComesBeforeARaceError() public {
+        harness.setMaxMilestoneSnapshotBytes(SNAPSHOT_BOUND);
+        (Dispute memory dispute, StateSnapshot[] memory snapshots) = _paddedHops(SNAPSHOT_BOUND + 32, 1_024, 1_024);
+        dispute.input.requireExistingDisputeWindow = true;
+
+        _expectTooLarge(dispute, snapshots, 0, SNAPSHOT_BOUND + 32, SNAPSHOT_BOUND);
     }
 
     // ---- the anchor moves between build and landing ----

@@ -14,8 +14,9 @@ contract DisputeManagerFacet is StateChannelCommon {
         Dispute memory dispute = abi.decode(disputeConfirmation.signedDispute.encodedDispute, (Dispute));
         require(!dispute.postedAuditingData, ErrorDisputePostedAuditingDataMismatch(false, dispute.postedAuditingData));
         _requireMilestoneSnapshotSizes(milestoneSnapshots);
-        _requireMilestoneSnapshots(dispute, milestoneSnapshots);
         (bool isFinal, uint256 creationTimestamp) = _uploadDispute(disputeConfirmation);
+        // after the upload's race checks: it never writes the anchor this check reads
+        _requireMilestoneSnapshots(dispute, milestoneSnapshots);
 
         emit DisputeCommitted(
             dispute.input.channelId,
