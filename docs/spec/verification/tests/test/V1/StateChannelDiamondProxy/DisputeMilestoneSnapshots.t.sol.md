@@ -8,13 +8,14 @@ Exercises: [DisputeManagerFacet.sol](../../../../../implementation/source/contra
 Stages the channel {A, B} anchored at height 5 and uploads A's disputes through the diamond
 harness. The event cases read the `DisputeCommitted` log and compare its array with the posted one.
 The length, mismatch and anchor cases post arrays of the wrong length, with one wrong entry at each
-position, swapped, or with the snapshot of a later block of the milestone, and with entries at, above
+position, swapped, with the snapshot of a later block of the milestone, or with a wrong entry for a
+first block of another channel above the anchor's height, and with entries at, above
 and below the anchor, at block zero with only the genesis on chain, and with a chain snapshot of
 another fork; each bad case expects `ErrorMilestoneSnapshotsMismatch` with the exact counts and
 index and no commitment. The anchor-move cases seed a higher anchor or a successor fork between
 build and upload. The unbound cases post an honest array for a dispute whose latest block, first block
-before a final hop, milestone, channel or fork the check cannot bind, and kill the dispute with the
-counter that uses the posted array. The order cases expect the window race error before a mismatch,
+before a final hop or milestone the check cannot bind, or whose first block names another fork,
+and kill the dispute with the counter that uses the posted array. The order cases expect the window race error before a mismatch,
 and the size error before the race error. The size cases pad snapshots to the bound and one word
 over it, at each position, below the anchor, and inside posted auditing data, and expect
 `ErrorMilestoneSnapshotTooLarge` with the exact index, size and bound.
@@ -32,6 +33,7 @@ over it, at each position, below the anchor, and inside posted auditing data, an
 - `test_mismatch_lastSnapshotReverts`: REQ-DIS-14-QJ47Y7.T1.P9
 - `test_mismatch_swappedSnapshotsRevert`: REQ-DIS-14-QJ47Y7.T1.P10
 - `test_mismatch_snapshotOfALaterBlockOfTheMilestoneReverts`: REQ-DIS-14-QJ47Y7.T1.P11
+- `test_mismatch_snapshotOfAFirstBlockOfAnotherChannelReverts`: REQ-DIS-14-QJ47Y7.T1.P47
 - `test_anchor_firstBlockOneAboveTheAnchorIsChecked`: REQ-DIS-14-QJ47Y7.T1.P12
 - `test_anchor_entryOfTheMilestoneStartingAtTheAnchorIsIgnored`: REQ-DIS-14-QJ47Y7.T1.P13
 - `test_anchor_entryOfTheRunHoldingTheAnchorIsIgnored`: REQ-DIS-14-QJ47Y7.T1.P14
@@ -48,8 +50,7 @@ over it, at each position, below the anchor, and inside posted auditing data, an
 - `test_unbound_undecodableFirstBlockBeforeAFinalHopIsKilledAtThatBlockWithThePostedArray`: REQ-DIS-14-QJ47Y7.T1.P25
 - `test_unbound_undecodableFirstBlockBeforeAFinalHopIsKilledByItsWholeStepWithThePostedArray`: REQ-DIS-14-QJ47Y7.T1.P26
 - `test_unbound_emptyMilestoneIsKilledWithThePostedArray`: REQ-DIS-14-QJ47Y7.T1.P27
-- `test_unbound_firstBlockOfAnotherChannelIsKilledWithThePostedArray`: REQ-DIS-14-QJ47Y7.T1.P28
-- `test_unbound_firstBlockOfAnotherForkIsKilledWithThePostedArray`: REQ-DIS-14-QJ47Y7.T1.P29
+- `test_unbound_firstBlockOfAnotherForkIsKilledWithThePostedArray`: REQ-DIS-14-QJ47Y7.T1.P48
 - `test_order_aRaceErrorComesBeforeAMismatch`: REQ-DIS-14-QJ47Y7.T1.P30
 - `test_order_aSnapshotOverTheBoundComesBeforeARaceError`: REQ-DIS-14-QJ47Y7.T1.P31
 - `test_size_everySnapshotAtTheBoundLands`: REQ-DIS-14-QJ47Y7.T1.P32

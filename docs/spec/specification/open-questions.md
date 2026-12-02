@@ -1032,7 +1032,7 @@ drop the state-free checks. Consequences: a conflict at a height whose block is 
 detected; an auditor without the data defers to auditors that hold it. Recorded in
 [`REQ-BLOCK-PIPE-2-PCXNT6` (Complete pre-execution validation)](block-progression/block-processing.md#req-block-pipe-2-pcxnt6), [`REQ-SP-9-RNXP56`](disputes/state-proofs.md#req-sp-9-rnxp56) and
 [storage/proof-store.md](./storage/proof-store.md); tests [`REQ-BLOCK-PIPE-2-PCXNT6.T2.P14`](block-progression/block-processing.md#req-block-pipe-2-pcxnt6.t2.p14), [`REQ-BLOCK-PIPE-2-PCXNT6.T2.P15`](block-progression/block-processing.md#req-block-pipe-2-pcxnt6.t2.p15),
-[`REQ-SP-9-RNXP56.T4.P5`](disputes/state-proofs.md#req-sp-9-rnxp56.t4.p5), [`REQ-SP-9-RNXP56.T5.P8`](disputes/state-proofs.md#req-sp-9-rnxp56.t5.p8), [`REQ-SP-9-RNXP56.T5.P9`](disputes/state-proofs.md#req-sp-9-rnxp56.t5.p9) and
+[`REQ-SP-9-RNXP56.T4.P5`](disputes/state-proofs.md#req-sp-9-rnxp56.t4.p5), [`REQ-SP-9-RNXP56.T5.P8`](disputes/state-proofs.md#req-sp-9-rnxp56.t5.p8) and
 [`REQ-SP-9-RNXP56.T7.P9`](disputes/state-proofs.md#req-sp-9-rnxp56.t7.p9). Since an omitted-data
 upload posts its milestone snapshots ([`REQ-DIS-14-QJ47Y7`](disputes/disputes.md#req-dis-14-qj47y7)), a missing milestone snapshot no
 longer leaves a proof not judged; only a missing replay base state does.

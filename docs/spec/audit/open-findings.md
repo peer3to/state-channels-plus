@@ -819,14 +819,26 @@ accepts the gaps below the stored proof's final point, since their absence is ne
 
 A dispute that omits its auditing data is countered with the snapshot that the first block of each of
 its milestones commits. When such a milestone starts below an auditor's own final point, that snapshot
-is pruned at the auditor, so the final-point regression counter cannot be built there
+is pruned at the auditor, so the final-point regression counter could not be built there
 ([`REQ-SP-9-RNXP56` (Both synchronization and dispute audit try the peer's latest finalized state,…)](../specification/disputes/state-proofs.md#req-sp-9-rnxp56)). Human decision (Ljuba, 2026-11-30), assumed in the specification, not approved
 by the design owner: (A) an omitting dispute also posts the first-block snapshot of every kept
-milestone, bound by hash, a later contract change; (B) the replay from the own final point may store
-the invalid-block counter when the chain accepts a challenge of that block, done. Until A, three tests
-of that counter are red.
+milestone, bound by hash; (B) the replay from the own final point may store the invalid-block counter
+when the chain accepts a challenge of that block, done.
 
-**Status:** Open (2026-12-01); A is planned.
+(A) is done: the upload posts one snapshot per milestone and checks it by hash (`a7c770f7a`, the check
+after the race checks in `4f8bd9418`), and the auditor walks with the posted snapshots
+([`REQ-DIS-14-QJ47Y7` (A dispute upload that omits its auditing data MUST post one state snapshot per…)](../specification/disputes/disputes.md#req-dis-14-qj47y7)). The three tests that were red until A, at `b78428294`:
+"FR1: a conflict at a virtually final point produces an on-chain-valid counter" (DisputeAuditTiers.test.ts)
+and "E10 ext: omitted data, an inserted milestone above the chain anchor skips a height …"
+(E2E-MilestoneProofStart.test.ts) are green; the third, the E21 case with a deleted milestone snapshot
+(E2E-DisputeAuditFatal.test.ts), had another cause, its own dispute build, fixed in `75e1b2929`, and now
+asserts that the auditor judges the proof from the posted snapshot.
+
+What remains: an entry whose milestone's first block is at or below the chain's anchor on the
+dispute's fork, or does not decode, is only emitted; no check binds it to a block. The walk reads no
+snapshot for such a milestone, so no counter depends on it.
+
+**Status:** Open (2026-12-02), narrowed to the unbound entries above.
 
 ## Forks left without an anchor
 

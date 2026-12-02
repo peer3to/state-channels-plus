@@ -1262,7 +1262,7 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-9-rnxp56.t5.p8"></a>`REQ-SP-9-RNXP56.T5.P8` — When an auditor lacks the full state at its finalized replay base and the higher dispute posts no auditing data, the audit does not judge the tail: no fraud proof and no kill, the dispute is stored as audited, the auditor's own dispute build runs (and stops on the same missing state), and the auditor keeps its active next height.
 
-<a id="req-sp-9-rnxp56.t5.p9"></a>`REQ-SP-9-RNXP56.T5.P9` — When an auditor behind a newly finalized block lacks its required milestone snapshot and the dispute posts no auditing data, the audit does not judge the proof: no unsupported fraud proof and no kill, the dispute is stored as audited, and the auditor's own dispute build runs, with the snapshot the stored proof holds, and adds no evidence.
+<a id="req-sp-9-rnxp56.t5.p10"></a>`REQ-SP-9-RNXP56.T5.P10` — When an auditor behind a newly finalized block lacks its own snapshot of the last milestone's first block and the dispute posts no auditing data, the auditor judges the proof from the posted snapshot: the walk from its own final point accepts the proof, no fraud proof is stored and no kill is sent, the dispute is stored as audited, and the auditor's own dispute build runs, with the snapshot the stored proof holds, and adds no evidence.
 
 #### <a id="req-sp-8-9zccej.t5"></a>`REQ-SP-8-9ZCCEJ.T5`
 
