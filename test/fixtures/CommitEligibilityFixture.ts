@@ -5,6 +5,7 @@ import { Codec, Type } from "@/utils";
 import * as factory from "@test/factory";
 import { decodeConfirmation } from "@test/fixtures/ProofOwnerStaging";
 import { keepFinalPointThrough } from "@test/fixtures/ProofOwnerStaging";
+import { readExecutedBlockPoint } from "@test/fixtures/StateApplicationEligibilityFixture";
 import { storedProofView } from "@test/fixtures/StoredProofStaging";
 import { MathTestSession } from "@test/harness";
 import { expect } from "chai";
@@ -14,13 +15,20 @@ export async function assertCommitCachePreserved() {
     const h = MathTestSession.getHarness();
     await h.lifecycle.start(2, 1, { maxChannelParticipants: 3 });
     const newcomer = ethers.Wallet.createRandom().address;
+    // block zero and the state after it, held until the replay below
+    const { block, point } = await readExecutedBlockPoint(h, 0, 0);
     await h.transition.insertParticipantOffChain(newcomer, 0n, {
         waitForPeers: [0, 1],
         waitForFinalization: false
     });
     const result = await h
         .control(h.getPeer(0))
-        .validation.probeReplayCommitCache(newcomer)
+        .validation.probeReplayCommitCache(
+            newcomer,
+            block.encodedBlockConfirmation,
+            point.encodedSnapshot,
+            point.encodedState
+        )
         .request();
     expect(result.before).to.equal(SourceEligibility.ELIGIBLE);
     expect(result.historicalParticipants).not.to.include(newcomer);

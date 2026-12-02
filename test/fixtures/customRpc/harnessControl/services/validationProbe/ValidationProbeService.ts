@@ -893,19 +893,21 @@ export class ValidationProbeService extends ANetworkRpcService<
         return matrix;
     }
 
-    public async probeReplayCommitCache(source: Address) {
+    public async probeReplayCommitCache(
+        source: Address,
+        encodedBlockConfirmation: string,
+        encodedSnapshot: string,
+        encodedState: string
+    ) {
         const sm = this.sm;
         await sm.mutex.lock({ taskName: "probeReplayCommitCache" });
         try {
-            const block = sm.stateProofModule.heldBlock(sm.forkId, 0);
-            if (!block) throw new Error("Expected historical block zero");
-            const snapshot = sm.storage.stateSnapshots.getStateSnapshotByHash(
-                block.stateSnapshotHash
-            )!;
-            const encodedState =
-                sm.storage.stateMachineStates.getStateMachineState(
-                    snapshot.stateMachineStateHash
-                )!;
+            const block = Block.fromBlockConfirmation(
+                Codec.decode(encodedBlockConfirmation, Type.BlockConfirmation)
+            );
+            const snapshot = StateSnapshot.from(
+                Codec.decode(encodedSnapshot, Type.StateSnapshot)
+            );
             const before =
                 sm.membershipService.getCachedSourceEligibility(source);
             const heightBefore = sm.stateProofModule.nextHeight(sm.forkId);

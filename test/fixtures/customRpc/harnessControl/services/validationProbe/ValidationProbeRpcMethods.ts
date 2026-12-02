@@ -38,8 +38,18 @@ export class ValidationProbeRpcMethods extends ANetworkRpcMethods<ValidationProb
         );
     }
 
-    public probeReplayCommitCache(source: Address) {
-        return this.service.probeReplayCommitCache(source);
+    public probeReplayCommitCache(
+        source: Address,
+        encodedBlockConfirmation: string,
+        encodedSnapshot: string,
+        encodedState: string
+    ) {
+        return this.service.probeReplayCommitCache(
+            source,
+            encodedBlockConfirmation,
+            encodedSnapshot,
+            encodedState
+        );
     }
 
     public normalizeConfirmationCopies(
