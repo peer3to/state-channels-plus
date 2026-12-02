@@ -339,6 +339,7 @@ export default class BlockIngestService {
                 {
                     outboundMessageBlock,
                     strategy,
+                    predecessor: entry.predecessor,
                     onBlockCommitted: () => {
                         // The VM keeps the advanced state once the block is
                         // stored - post-commit side-effect failures must not

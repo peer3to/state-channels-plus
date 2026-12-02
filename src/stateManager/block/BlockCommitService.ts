@@ -4,6 +4,7 @@ import type AValidationStrategy from "../validationStrategy/AValidationStrategy"
 import DisputeValidationStrategy from "../validationStrategy/DisputeValidationStrategy";
 import Clock from "@/Clock";
 import { Block, StateSnapshot } from "@/models";
+import type { BlockPredecessor } from "@/storage/QueueStorage";
 import { Status, timeoutWaitTime } from "@/types";
 import { Address, Bytes } from "@/types/types";
 import { Logger } from "@/utils";
@@ -37,6 +38,8 @@ export default class BlockCommitService {
         options?: {
             outboundMessageBlock?: MessageBlockStruct;
             strategy?: AValidationStrategy;
+            /** the replayed block's predecessor (dispute replay only) */
+            predecessor?: BlockPredecessor;
             onBlockCommitted?: () => void;
         }
     ): Promise<void> {
@@ -58,9 +61,10 @@ export default class BlockCommitService {
             if (isParticipant) sm.setStatus(Status.PARTICIPATING);
         }
         // step 2 - the participants before and after the block, while the
-        // snapshot before it is the head's
+        // snapshot before it is the head's (a replay's: its predecessor's)
         const participantsUnion = sm.storage.getParticipantsUnionFromSnapshots(
-            sm.stateProofModule.previous(block.coordinates).snapshot,
+            options?.predecessor?.snapshot ??
+                sm.stateProofModule.previous(block.coordinates).snapshot,
             stateSnapshot
         );
 
@@ -79,15 +83,21 @@ export default class BlockCommitService {
 
         // step 4 - persist the block with its snapshot and state in one
         // synchronous step: a write of the stored proof deletes every point
-        // that is neither its own nor a replayed block's
+        // that is not its own. A replayed block stays in its audit: nothing
+        // is stored, the audit takes the point from its strategy.
         // TODO - quick hack - cleaner code later
-        sm.storage.stateSnapshots.storeStateSnapshot(stateSnapshot);
-        sm.storage.stateMachineStates.storeStateMachineState(
-            encodedStateMachineState,
-            { hash: stateSnapshot.stateMachineStateHash }
-        );
-        if (isDisputeReplay) sm.storage.blocks.storeBlock(block);
+        if (options?.strategy instanceof DisputeValidationStrategy)
+            options.strategy.replayed = {
+                block,
+                snapshot: stateSnapshot,
+                state: encodedStateMachineState
+            };
         else {
+            sm.storage.stateSnapshots.storeStateSnapshot(stateSnapshot);
+            sm.storage.stateMachineStates.storeStateMachineState(
+                encodedStateMachineState,
+                { hash: stateSnapshot.stateMachineStateHash }
+            );
             // the stored proof's tail and head move with the block; a fork
             // left meanwhile has no stored proof
             if (block.forkId === sm.forkId)

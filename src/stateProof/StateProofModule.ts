@@ -19,6 +19,7 @@ import {
     ConflictBasis,
     ConflictLoser,
     type FinalHistory,
+    type HeldHistory,
     type InstallableVerdict,
     MergeResult,
     type ProofStart,
@@ -32,7 +33,8 @@ import {
     ReRootVerdict,
     type StatePoint,
     type StateProofEvidence,
-    type UnsafeReplay
+    type UnsafeReplay,
+    type WithStateMutex
 } from "./types";
 import { Block, BlockCoordinates, StateProof, StateSnapshot } from "@/models";
 import type EventSyncService from "@/stateManager/eventSync/EventSyncService";
@@ -96,20 +98,35 @@ type StoredProofView = {
     firstOpenHeight: BlockHeight;
 };
 
+/** An advance that waits for the state at its new final point (`advanceStoredProof`). */
+type WaitingAdvance = { held: HeldHistory; finalized: StateSnapshot };
+
 /**
  * StateProofModule owns the one state proof this node keeps, for its active
  * fork: it advances, re-roots and resets it, and builds every proof this node
  * gives out from it. It also holds the executed tail above the final point
  * and the state at its head. No other module writes a hop, the final point,
  * a tail block or the head. The executed blocks of the active fork are held
- * here only; a block only a dispute audit replayed is in `storage.blocks`.
+ * here only. Only the states at the final point and the head are kept; the
+ * state after an open tail block is replayed from the final point.
  */
 class StateProofModule {
     // every async write of the stored proof runs here in order; readers
     // wait for the writes queued before them
     private storedProofWrites: Promise<void> = Promise.resolve();
     // the queued advance that has not started yet: a later request joins it
-    private queuedAdvance?: { forkId: ForkId; done: Promise<void> };
+    private queuedAdvance?: {
+        forkId: ForkId;
+        done: Promise<WaitingAdvance | undefined>;
+    };
+    // the replay of the state at the final point an advance waits for: one
+    // per final point, run outside the write queue (`advanceStoredProof`)
+    private finalPointReplay?: {
+        snapshotHash: Hash;
+        done: Promise<boolean>;
+    };
+    // the state that replay gave; the advance to its final point uses it once
+    private replayedFinalPoint?: StatePoint;
     // the stored proof last read, decoded; a write replaces the stored proof
     private view?: StoredProofView;
     // decoded blocks of the stored proof; they are handed out as copies only
@@ -135,6 +152,7 @@ class StateProofModule {
         private readonly localDiamondContract: LocalDiamondContract,
         private readonly stateChannelManagerContract: StateChannelManagerInterface,
         private readonly unsafeReplay: UnsafeReplay,
+        private readonly withStateMutex: WithStateMutex,
         /** the services built after this module, read on use */
         private readonly ports: ReceivedProofPorts
     ) {
@@ -268,18 +286,20 @@ class StateProofModule {
      * and the result is brought to its minimal form (`tryMinimize`). It is
      * written only when it verifies from its anchor and nothing else wrote
      * its points meanwhile; a block appended meanwhile is kept. Called for
-     * the active fork only; never by the dispute audit.
+     * the active fork only; never by the dispute audit. The state at a new
+     * final point below the head is not held: it is replayed from the old
+     * final point while the state mutex is held, outside the write queue (a
+     * mutex holder can wait for that queue), and the advance runs again.
      */
-    public advanceStoredProof(forkId: ForkId): Promise<void> {
-        if (this.queuedAdvance?.forkId === forkId)
-            return this.queuedAdvance.done;
-        const done = this.enqueueStoredProofWrite(async () => {
-            if (this.queuedAdvance?.done === done)
-                this.queuedAdvance = undefined;
-            await this.tryAdvanceStoredProof(forkId);
-        });
-        this.queuedAdvance = { forkId, done };
-        return done;
+    public async advanceStoredProof(forkId: ForkId): Promise<void> {
+        let replayedFor: Hash | undefined;
+        for (;;) {
+            const waiting = await this.queueAdvance(forkId);
+            // done, or the replayed state did not let it reach that point
+            if (!waiting || waiting.finalized.hash === replayedFor) return;
+            if (!(await this.replayFinalPoint(waiting))) return;
+            replayedFor = waiting.finalized.hash;
+        }
     }
 
     /**
@@ -297,9 +317,13 @@ class StateProofModule {
     public async reRootStoredProof(
         anchor: StateSnapshot
     ): Promise<ReRootVerdict> {
+        // the state at an anchor in the open tail is replayed before the
+        // write: the write queue cannot wait for the state mutex
+        const held = await this.getHeldHistory(anchor.forkID);
+        const encodedAnchorState = held && (await this.stateAt(held, anchor));
         return (
             (await this.enqueueStoredProofWrite(() =>
-                this.tryReRootStoredProof(anchor)
+                this.tryReRootStoredProof(anchor, encodedAnchorState)
             )) ?? ReRootVerdict.Undecided
         );
     }
@@ -432,8 +456,7 @@ class StateProofModule {
 
     /**
      * Records when the block with `blockHash` was posted on chain: a tail
-     * block of `forkId`, else one a dispute audit replayed. False when it is
-     * neither.
+     * block of `forkId`. False when it is not one.
      */
     public setOnChainTimestamp(
         forkId: ForkId,
@@ -444,10 +467,7 @@ class StateProofModule {
         const isTailBlock =
             !!view && this.findTailIndex(view, blockHash) !== -1;
         if (isTailBlock) this.onChainTimestamps.set(blockHash, timestamp);
-        return (
-            this.storage.blocks.setOnChainTimestamp(blockHash, timestamp) ||
-            isTailBlock
-        );
+        return isTailBlock;
     }
 
     /**
@@ -508,23 +528,10 @@ class StateProofModule {
         return copy;
     }
 
-    /** `executedBlock`, else the block a dispute audit replayed there. */
-    public heldBlock(
-        forkId: ForkId,
-        at: BlockHeight | Hash
-    ): Block | undefined {
-        return (
-            this.executedBlock(forkId, at) ??
-            (typeof at === "number"
-                ? this.storage.blocks.getBlock(forkId, at)
-                : this.storage.blocks.getBlock(at))
-        );
-    }
-
     /**
      * The snapshot after the block at `coordinates` (below height 0: the
      * fork genesis): of the stored proof's head or final point, else that of
-     * the block held there.
+     * the block executed there.
      */
     public snapshotAt(
         coordinates: BlockCoordinates
@@ -537,7 +544,7 @@ class StateProofModule {
         const view = this.getView(forkId);
         if (view && height === view.nextHeight - 1) return view.latest;
         if (view && height === view.firstOpenHeight - 1) return view.finalized;
-        const block = this.heldBlock(forkId, height);
+        const block = this.executedBlock(forkId, height);
         return (
             block &&
             this.storage.stateSnapshots.getStateSnapshotByHash(
@@ -556,7 +563,8 @@ class StateProofModule {
     } {
         const { forkId, height } = coordinates;
         return {
-            block: height > 0 ? this.heldBlock(forkId, height - 1) : undefined,
+            block:
+                height > 0 ? this.executedBlock(forkId, height - 1) : undefined,
             snapshot: this.snapshotAt({ forkId, height: height - 1 })
         };
     }
@@ -591,33 +599,116 @@ class StateProofModule {
     }
 
     /**
-     * `block` (none: the fork genesis) as a replay predecessor: with the
-     * snapshot it results in and that snapshot's state, when both are held.
+     * The fork genesis of `forkId` as a replay predecessor: with its state,
+     * when both are held.
      */
-    public getPredecessor(
-        forkId: ForkId,
-        block?: Block
-    ): BlockPredecessor | undefined {
-        const snapshot = block
-            ? this.storage.stateSnapshots.getStateSnapshotByHash(
-                  block.stateSnapshotHash
-              )
-            : this.storage.stateSnapshots.getGenesisSnapshotByForkId(forkId);
+    public getGenesisPredecessor(forkId: ForkId): BlockPredecessor | undefined {
+        const snapshot =
+            this.storage.stateSnapshots.getGenesisSnapshotByForkId(forkId);
         const state =
             snapshot &&
             this.storage.stateMachineStates.getStateMachineState(
                 snapshot.stateMachineStateHash
             );
         if (!snapshot || state === undefined) return undefined;
-        return { block, snapshot, state };
+        return { snapshot, state };
     }
 
-    /** The predecessor `block` names, its snapshot and state (`getPredecessor`). */
-    public getPredecessorOf(block: Block): BlockPredecessor | undefined {
+    /**
+     * The predecessor `block` names, with its snapshot and state: the fork
+     * genesis at height 0, else an executed block whose state is held or
+     * replayed from the final point (`unsafeStateAt`). Undefined below the
+     * final point. The caller holds the mutex.
+     */
+    public async unsafeGetPredecessorOf(
+        block: Block
+    ): Promise<BlockPredecessor | undefined> {
         const { forkId, height, previousBlockHash } = block;
-        if (height === 0) return this.getPredecessor(forkId);
-        const previousBlock = this.heldBlock(forkId, previousBlockHash);
-        return previousBlock && this.getPredecessor(forkId, previousBlock);
+        if (height === 0) return this.getGenesisPredecessor(forkId);
+        const view = this.getView(forkId);
+        const previousBlock = this.executedBlock(forkId, previousBlockHash);
+        const snapshot =
+            previousBlock &&
+            this.storage.stateSnapshots.getStateSnapshotByHash(
+                previousBlock.stateSnapshotHash
+            );
+        if (!view || !snapshot) return undefined;
+        const state = await this.unsafeStateAt(
+            this.toHeldHistory(view),
+            snapshot
+        );
+        return state === undefined
+            ? undefined
+            : { block: previousBlock, snapshot, state };
+    }
+
+    /**
+     * The history of `forkId` as its stored proof holds it once the writes
+     * queued before this read are done (`HeldHistory`). Undefined without a
+     * stored proof of it.
+     */
+    public async getHeldHistory(
+        forkId: ForkId
+    ): Promise<HeldHistory | undefined> {
+        await this.storedProofWrites;
+        const view = this.getView(forkId);
+        return view && this.toHeldHistory(view);
+    }
+
+    /**
+     * The state at `snapshot` in `held`: at its final point or head, else
+     * after the open tail block that results in it, replayed from the final
+     * point while the state mutex is held. Undefined for any other snapshot,
+     * or when the tail does not execute to it.
+     */
+    public stateAt(
+        held: HeldHistory,
+        snapshot: StateSnapshot
+    ): Promise<Bytes | undefined> {
+        return this.getStateAt(held, snapshot, (base, blocks) =>
+            this.withStateMutex(
+                () => this.unsafeReplay(base, blocks),
+                "stateAt"
+            )
+        );
+    }
+
+    /**
+     * The state at `snapshot`: held (or a dispute audit result's), else
+     * replayed from the held history of its fork (`stateAt`). The caller does
+     * not hold the mutex. Undefined when neither has it.
+     */
+    public async readState(
+        snapshot: StateSnapshot
+    ): Promise<Bytes | undefined> {
+        const encodedState = this.storage.getStateIncludingAudited(
+            snapshot.stateMachineStateHash
+        );
+        if (encodedState) return encodedState;
+        const held = await this.getHeldHistory(snapshot.forkID);
+        return held && this.stateAt(held, snapshot);
+    }
+
+    /** `stateAt` while the caller holds the mutex. */
+    public unsafeStateAt(
+        held: HeldHistory,
+        snapshot: StateSnapshot
+    ): Promise<Bytes | undefined> {
+        return this.getStateAt(held, snapshot, this.unsafeReplay);
+    }
+
+    /**
+     * The point after each block of `held`'s open tail, replayed from its
+     * final point while the state mutex is held. Undefined when the tail
+     * does not execute to its snapshots.
+     */
+    public replayOpenTail(
+        held: HeldHistory
+    ): Promise<ReplayedPoint[] | undefined> {
+        return this.withStateMutex(
+            () => this.unsafeReplay(held.finalPoint, held.openTail),
+            "replayOpenTail"
+        );
     }
 
     /**
@@ -685,11 +776,12 @@ class StateProofModule {
     }
 
     /**
-     * Holds again the snapshot and state after every tail block of `forkId`,
-     * replayed from its final point. They are a cache of what the stored
-     * proof determines, lost on a restart. The caller holds the mutex. False
-     * when nothing was replayed: no stored proof, or a tail that does not
-     * execute to its own head.
+     * Holds again the snapshot after every tail block of `forkId`, and the
+     * state at its head, replayed from its final point. They are a cache of
+     * what the stored proof determines, lost on a restart; the state after
+     * another tail block is not held (`stateAt` replays it). The caller
+     * holds the mutex. False when nothing was replayed: no stored proof, or a
+     * tail that does not execute to its own head.
      */
     public async unsafeRebuildTailPoints(forkId: ForkId): Promise<boolean> {
         const view = this.getView(forkId);
@@ -702,13 +794,14 @@ class StateProofModule {
             this.getOpenTail(view)
         );
         if (!points) return false;
-        for (const { snapshot, encodedState } of points) {
+        for (const { snapshot } of points)
             this.storage.stateSnapshots.storeStateSnapshot(snapshot);
+        const head = points.at(-1);
+        if (head)
             this.storage.stateMachineStates.storeStateMachineState(
-                encodedState,
-                { hash: snapshot.stateMachineStateHash }
+                head.encodedState,
+                { hash: head.snapshot.stateMachineStateHash }
             );
-        }
         return true;
     }
 
@@ -1287,7 +1380,7 @@ class StateProofModule {
 
     /**
      * Each block of `stateProof` above `walk`'s start with a different block
-     * this peer holds at that coordinate (`heldBlock`).
+     * this peer executed at that coordinate (`executedBlock`).
      */
     private findHeldConflicts(
         forkId: ForkId,
@@ -1305,7 +1398,7 @@ class StateProofModule {
                     block.height <= startHeight
                 )
                     continue;
-                const held = this.heldBlock(forkId, block.height);
+                const held = this.executedBlock(forkId, block.height);
                 if (held && held.hash !== block.hash)
                     pairs.push({ held, received: block });
             }
@@ -1546,7 +1639,67 @@ class StateProofModule {
         return next;
     }
 
-    private async tryAdvanceStoredProof(forkId: ForkId): Promise<void> {
+    /** Queues `tryAdvanceStoredProof`; a request before it starts joins it. */
+    private queueAdvance(forkId: ForkId): Promise<WaitingAdvance | undefined> {
+        if (this.queuedAdvance?.forkId === forkId)
+            return this.queuedAdvance.done;
+        const done = this.enqueueStoredProofWrite(() => {
+            if (this.queuedAdvance?.done === done)
+                this.queuedAdvance = undefined;
+            return this.tryAdvanceStoredProof(forkId);
+        });
+        this.queuedAdvance = { forkId, done };
+        return done;
+    }
+
+    /**
+     * Replays the state at the final point `waiting` names from the history
+     * it was read in (`stateAt`), once per final point; true when it is now
+     * held for the advance.
+     */
+    private replayFinalPoint({
+        held,
+        finalized
+    }: WaitingAdvance): Promise<boolean> {
+        if (this.finalPointReplay?.snapshotHash !== finalized.hash) {
+            const done = this.stateAt(held, finalized)
+                .then((encodedState) => {
+                    if (encodedState === undefined) {
+                        this.logger.warn(
+                            "Stored proof not advanced: the tail does not replay to the new final point",
+                            {
+                                finalized:
+                                    LoggerUtils.getSnapshotMetadata(finalized)
+                            }
+                        );
+                        return false;
+                    }
+                    this.replayedFinalPoint = {
+                        snapshot: finalized,
+                        encodedState
+                    };
+                    return true;
+                })
+                .catch((error) => {
+                    this.logger.warn(
+                        "Stored proof not advanced: the replay to the new final point failed",
+                        { error: errorMessage(error) }
+                    );
+                    return false;
+                });
+            this.finalPointReplay = { snapshotHash: finalized.hash, done };
+        }
+        return this.finalPointReplay.done;
+    }
+
+    /**
+     * The advance of `forkId` (`advanceStoredProof`) in the write queue.
+     * Returns what it waits for when the state at the new final point is
+     * not held: the caller replays it outside the queue.
+     */
+    private async tryAdvanceStoredProof(
+        forkId: ForkId
+    ): Promise<WaitingAdvance | undefined> {
         if (forkId !== this.getActiveForkId()) return;
         const view = this.getView(forkId);
         if (!view) return;
@@ -1557,12 +1710,17 @@ class StateProofModule {
             view.finalized
         );
         if (milestones.length === 0) return;
+        const finalized = this.getSnapshotFromMilestone(milestones.at(-1)!)!;
+        const encodedFinalizedState = this.getFinalPointState(finalized);
+        if (encodedFinalizedState === undefined)
+            return { held: this.toHeldHistory(view), finalized };
         const advanced = await this.tryAppendFinalPoints(
             proven,
             milestones.map((milestone) => ({
                 milestone,
                 snapshot: this.getSnapshotFromMilestone(milestone)!.toStruct()
-            }))
+            })),
+            encodedFinalizedState
         );
         if (!advanced) return;
         // the fork changed meanwhile: writing would drop the new fork's proof
@@ -1581,6 +1739,7 @@ class StateProofModule {
             return;
         }
         this.writeStoredProof(forkId, advanced, head);
+        this.replayedFinalPoint = undefined;
         this.logger.debug("Stored proof advanced", {
             forkId,
             finalized: LoggerUtils.getSnapshotMetadata(advancedTo),
@@ -1588,34 +1747,39 @@ class StateProofModule {
         });
     }
 
+    /** The state at `finalized` when held: in storage (the head's), else the one replayed for it. */
+    private getFinalPointState(finalized: StateSnapshot): Bytes | undefined {
+        return (
+            this.storage.stateMachineStates.getStateMachineState(
+                finalized.stateMachineStateHash
+            ) ??
+            (this.replayedFinalPoint?.snapshot.hash === finalized.hash
+                ? this.replayedFinalPoint.encodedState
+                : undefined)
+        );
+    }
+
     /**
      * `proven` with the final points of `newHops` (in order, each proven from
-     * the one before), in its minimal form. Undefined when the result does
-     * not verify from the anchor or the state at its final point is not held.
+     * the one before) and `encodedFinalizedState` at the last one, in its
+     * minimal form. Undefined when the result does not verify from the anchor.
      */
     private async tryAppendFinalPoints(
         proven: ProvenHistory,
-        newHops: StoredProofHop[]
+        newHops: StoredProofHop[],
+        encodedFinalizedState: Bytes
     ): Promise<ProvenHistory | undefined> {
         const finalized = StateSnapshot.from(newHops.at(-1)!.snapshot);
-        const finalizedState =
-            this.storage.stateMachineStates.getStateMachineState(
-                finalized.stateMachineStateHash
-            );
-        const advanced =
-            finalizedState === undefined
-                ? undefined
-                : await this.tryProveMinimal({
-                      anchorSnapshot: proven.anchorSnapshot,
-                      hops: [...proven.hops, ...newHops],
-                      finalizedSnapshot: finalized.toStruct(),
-                      encodedFinalizedState: finalizedState
-                  });
+        const advanced = await this.tryProveMinimal({
+            anchorSnapshot: proven.anchorSnapshot,
+            hops: [...proven.hops, ...newHops],
+            finalizedSnapshot: finalized.toStruct(),
+            encodedFinalizedState
+        });
         if (!advanced)
             this.logger.warn("Stored proof not advanced", {
                 forkId: finalized.forkID,
-                finalized: LoggerUtils.getSnapshotMetadata(finalized),
-                isStateHeld: finalizedState !== undefined
+                finalized: LoggerUtils.getSnapshotMetadata(finalized)
             });
         return advanced;
     }
@@ -1838,7 +2002,8 @@ class StateProofModule {
     }
 
     private async tryReRootStoredProof(
-        anchor: StateSnapshot
+        anchor: StateSnapshot,
+        encodedAnchorState: Bytes | undefined
     ): Promise<ReRootVerdict> {
         const forkId = anchor.forkID;
         const read = this.storage.storedProofs.get(forkId);
@@ -1860,7 +2025,7 @@ class StateProofModule {
                 hops
             });
         if (!reRooted) {
-            reRooted = this.tryStartProof(anchor);
+            reRooted = this.tryStartProof(anchor, encodedAnchorState);
             isRestart = true;
         }
         const current = this.storage.storedProofs.get(forkId);
@@ -1884,8 +2049,10 @@ class StateProofModule {
                 : ReRootVerdict.Conflict;
         }
         this.writeStoredProof(forkId, reRooted, head);
-        // a restart at the anchor proves the later final points again
-        if (isRestart) await this.tryAdvanceStoredProof(forkId);
+        // a restart at the anchor proves the later final points again; a
+        // state it waits for is replayed after this write
+        if (isRestart && (await this.tryAdvanceStoredProof(forkId)))
+            void this.advanceStoredProof(forkId);
         return ReRootVerdict.ReRooted;
     }
 
@@ -1934,8 +2101,9 @@ class StateProofModule {
     /**
      * Deletes every snapshot of `forkId` that is neither a point of `view`'s
      * stored proof nor of its tail, and every state that is not at its final
-     * point or in its tail. The fork genesis state stays while the genesis is
-     * the anchor: a replay from the anchor executes its first block on it.
+     * point or head: the state after an open tail block is replayed from the
+     * final point (`stateAt`). The fork genesis state stays while the genesis
+     * is the anchor: a replay from the anchor executes its first block on it.
      */
     private prune(forkId: ForkId, { stored }: StoredProofView): void {
         const pruned = this.storage.prunePoints(
@@ -1945,13 +2113,15 @@ class StateProofModule {
                 this.hashOf(stored.latestSnapshot),
                 ...(StateSnapshot.from(stored.anchorSnapshot).isGenesis
                     ? [this.hashOf(stored.anchorSnapshot)]
-                    : []),
+                    : [])
+            ]),
+            new Set([
+                ...this.getPoints(stored).map((struct) => this.hashOf(struct)),
                 ...stored.tail.map(
                     (confirmation) =>
                         this.decode(confirmation).stateSnapshotHash
                 )
-            ]),
-            new Set(this.getPoints(stored).map((struct) => this.hashOf(struct)))
+            ])
         );
         if (pruned.snapshotCount > 0 || pruned.stateCount > 0)
             this.logger.debug("History pruned", { forkId, ...pruned });
@@ -1976,9 +2146,13 @@ class StateProofModule {
         return snapshotHash;
     }
 
-    /** The proof of `start` alone, with its state; undefined when that state is not held. */
-    private tryStartProof(start: StateSnapshot): ProvenHistory | undefined {
+    /** The proof of `start` alone, with its state (`encodedStartState`, else held); undefined when that state is not known. */
+    private tryStartProof(
+        start: StateSnapshot,
+        encodedStartState?: Bytes
+    ): ProvenHistory | undefined {
         const encodedState =
+            encodedStartState ??
             this.storage.stateMachineStates.getStateMachineState(
                 start.stateMachineStateHash
             );
@@ -2047,6 +2221,40 @@ class StateProofModule {
         if (!stored) return undefined;
         if (this.view?.stored !== stored) this.view = this.toView(stored);
         return this.view;
+    }
+
+    /** What `view`'s stored proof holds above its last hop, read in this one step. */
+    private toHeldHistory(view: StoredProofView): HeldHistory {
+        const { stored, finalized, latest } = view;
+        return {
+            localFinalized: stored.hops.length > 0 ? finalized : undefined,
+            finalPoint: {
+                snapshot: finalized,
+                encodedState: stored.encodedFinalizedState
+            },
+            openTail: this.getOpenTail(view),
+            head: { snapshot: latest, encodedState: stored.encodedLatestState }
+        };
+    }
+
+    /** `stateAt` with `replay` for the open tail. */
+    private async getStateAt(
+        held: HeldHistory,
+        snapshot: StateSnapshot,
+        replay: UnsafeReplay
+    ): Promise<Bytes | undefined> {
+        for (const point of [held.finalPoint, held.head])
+            if (point.snapshot.hash === snapshot.hash)
+                return point.encodedState;
+        const index = held.openTail.findIndex(
+            (block) => block.stateSnapshotHash === snapshot.hash
+        );
+        if (index === -1) return undefined;
+        const points = await replay(
+            held.finalPoint,
+            held.openTail.slice(0, index + 1)
+        );
+        return points?.at(-1)?.encodedState;
     }
 
     private toView(stored: StoredProof): StoredProofView {

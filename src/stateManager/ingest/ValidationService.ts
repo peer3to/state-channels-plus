@@ -410,7 +410,7 @@ export default class ValidationService {
 
     private getStoredOnChainTimestamp(block: Block): Timestamp | undefined {
         return (
-            this.stateManager.stateProofModule.heldBlock(
+            this.stateManager.stateProofModule.executedBlock(
                 block.forkId,
                 block.hash
             )?.onChainTimestamp ??
@@ -437,7 +437,7 @@ export default class ValidationService {
         const block = entry.block;
         // conflicting block ?
         const maybePreExistingBlock =
-            this.stateManager.stateProofModule.heldBlock(
+            this.stateManager.stateProofModule.executedBlock(
                 block.forkId,
                 block.height
             );
@@ -513,18 +513,9 @@ export default class ValidationService {
                 block,
                 stateProofModule.previous(block.coordinates)
             ) &&
-            (entry.predecessor ?? stateProofModule.getPredecessorOf(block))
+            (entry.predecessor ??
+                (await stateProofModule.unsafeGetPredecessorOf(block)))
         ) {
-            // a block the stored proof does not hold is a dispute replay's
-            // persistence-only write, not our history: no proof against this
-            // block, its own replay judges it.
-            if (
-                !stateProofModule.executedBlock(
-                    block.forkId,
-                    conflictingBlock.hash
-                )
-            )
-                return BlockValidationResult.SUCCESS;
             this.logger.warn(
                 "checkConflictingBlock - isLinked but conflict detected",
                 {
@@ -634,7 +625,7 @@ export default class ValidationService {
             }
 
             const previousBlockOnChainTimestamp =
-                this.stateManager.stateProofModule.heldBlock(
+                this.stateManager.stateProofModule.executedBlock(
                     previousBlock.forkId,
                     previousBlock.hash
                 )?.onChainTimestamp ?? previousBlock.onChainTimestamp;

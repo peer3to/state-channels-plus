@@ -286,7 +286,10 @@ export default class ParticipantTimeoutService {
             return;
         }
 
-        const updatedBlock = sm.stateProofModule.heldBlock(forkId, blockHeight);
+        const updatedBlock = sm.stateProofModule.executedBlock(
+            forkId,
+            blockHeight
+        );
         if (updatedBlock?.onChainTimestamp) {
             return; // block found and accepted
         }

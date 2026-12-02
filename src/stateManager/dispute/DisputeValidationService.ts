@@ -353,9 +353,14 @@ export default class DisputeValidationService {
         evidence: StateProofEvidence,
         data?: DisputeAuditingDataStruct
     ): Promise<boolean> {
-        const walk = await this.verifyAndReplay(dispute, evidence, data);
-        if (typeof walk === "boolean") return walk;
-        return await this.continueOtherChecks(dispute, walk, data);
+        const verified = await this.verifyAndReplay(dispute, evidence, data);
+        if (typeof verified === "boolean") return verified;
+        return await this.continueOtherChecks(
+            dispute,
+            verified.walk,
+            verified.latest,
+            data
+        );
     }
 
     /**
@@ -606,7 +611,8 @@ export default class DisputeValidationService {
      * Walks the proof and replays the last milestone's unfinalized tail tier
      * by tier. The first tier whose walk and replay both succeed is accepted:
      * the latest state is then proved, so its posted outbound run is judged
-     * (`verifyOutboundRun`) and the verified material persisted. A failure at
+     * (`verifyOutboundRun`) and the verified material persisted; the walk is
+     * returned with the latest point and its state, held in memory only. A failure at
      * a lower tier falls through, except that the replay from this peer's own
      * final point stores the invalid-block counter for a block the chain makes
      * challengeable (false); at the chain tier it stores the counter (false). A proof the chain tier cannot judge for absent local data
@@ -617,7 +623,7 @@ export default class DisputeValidationService {
         dispute: DisputeStruct,
         evidence: StateProofEvidence,
         data?: DisputeAuditingDataStruct
-    ): Promise<ProofTierWalk | boolean> {
+    ): Promise<{ walk: ProofTierWalk; latest?: BlockPredecessor } | boolean> {
         const { forkId, stateProof } = dispute.input;
         for await (const walk of this.agreementManager.walkStateProofTiers(
             forkId,
@@ -636,7 +642,7 @@ export default class DisputeValidationService {
                     .outcome === FinalHistoryOutcome.Stored
             )
                 return false;
-            const outcome = await this.replayLastMilestoneTail(
+            const { outcome, latest } = await this.replayLastMilestoneTail(
                 dispute,
                 walk,
                 data
@@ -656,6 +662,7 @@ export default class DisputeValidationService {
                         dispute,
                         evidence,
                         walk,
+                        latest,
                         outboundRun,
                         data
                     ) &&
@@ -663,7 +670,7 @@ export default class DisputeValidationService {
                         .outcome === FinalHistoryOutcome.Stored
                 )
                     return false;
-                return walk;
+                return { walk, latest };
             }
             // the chain's anchor advanced during the replay: walk again from it
             if (outcome === ReplayOutcome.AnchorMoved)
@@ -679,9 +686,9 @@ export default class DisputeValidationService {
     }
 
     /**
-     * Keeps the dispute's latest point (the replayed tail's end, else the
-     * final point the accepted walk ends at) with its state as this
-     * dispute's audit result, outside block history. With posted data it
+     * Keeps the dispute's `latest` point (the replayed tail's end, else the
+     * final point the accepted walk ends at) with its state, when the audit
+     * has it, as this dispute's audit result, outside block history. With posted data it
      * also stores its inbound run and the verified outbound run above the
      * chain anchor (`verifyOutboundRun`). False when a final block of the
      * proof conflicts with this peer's stored history (the audit result is
@@ -691,25 +698,11 @@ export default class DisputeValidationService {
         dispute: DisputeStruct,
         evidence: StateProofEvidence,
         walk: ProofTierWalk,
+        latest: BlockPredecessor | undefined,
         outboundRun: MessageBlockStruct[],
         data?: DisputeAuditingDataStruct
     ): boolean {
         const { forkId, stateProof } = dispute.input;
-        const finalized = walk.finalizedSnapshot;
-        const encodedFinalizedState = this.getFinalizedState(walk, data);
-        // the latest point: the replayed tail's end, else the final point
-        const tail = stateProof.milestones.at(-1)?.blockConfirmations ?? [];
-        const latest =
-            walk.replayBlockIndex < tail.length
-                ? this.stateProofModule.getPredecessor(
-                      forkId,
-                      Block.fromBlockConfirmation(tail.at(-1)!)
-                  )
-                : { snapshot: finalized, state: encodedFinalizedState };
-        if (!latest)
-            throw new Error(
-                "Dispute audit: the replayed tail left no stored latest snapshot and state"
-            );
         // a final block conflicting with this peer's history is not kept
         const isPersisted = this.agreementManager.persistAuditResult(
             hash(Codec.encode(dispute, Type.Dispute)),
@@ -717,7 +710,10 @@ export default class DisputeValidationService {
             stateProof,
             evidence,
             walk,
-            { snapshot: latest.snapshot, encodedState: latest.state }
+            {
+                snapshot: latest?.snapshot ?? walk.finalizedSnapshot,
+                encodedState: latest?.state
+            }
         );
         if (!isPersisted)
             this.logger.warn(
@@ -741,8 +737,9 @@ export default class DisputeValidationService {
     /**
      * Replays the last milestone's tail from `walk`'s final point on the
      * dispute's own chain, each block judged from the block before it.
-     * Every replayed block, snapshot and state is persisted without moving
-     * this peer's view. Invalid when a block fails; only the chain tier, and
+     * No replayed block, snapshot or state is stored: a valid replay returns
+     * its last point (`latest`; without a tail, the final point with its
+     * state when held). Invalid when a block fails; only the chain tier, and
      * for the invalid-block counter this peer's own final point, stores its
      * counter. A base state this peer does not hold is no
      * evidence: the tail is then not judged.
@@ -751,19 +748,28 @@ export default class DisputeValidationService {
         dispute: DisputeStruct,
         walk: ProofTierWalk,
         data: DisputeAuditingDataStruct | undefined
-    ): Promise<ReplayOutcome> {
+    ): Promise<{ outcome: ReplayOutcome; latest?: BlockPredecessor }> {
         const { forkId } = dispute.input;
         const accusation = REPLAY_ACCUSATIONS[walk.tier];
         const establishesFault = walk.tier === ProofTier.Chain;
         const tail =
             dispute.input.stateProof.milestones.at(-1)?.blockConfirmations ??
             [];
-        if (walk.replayBlockIndex >= tail.length) return ReplayOutcome.Valid;
-        const base = this.getReplayBase(dispute, walk, data);
+        if (walk.replayBlockIndex >= tail.length) {
+            const state = await this.getFinalizedState(walk, data);
+            return {
+                outcome: ReplayOutcome.Valid,
+                latest:
+                    state === undefined
+                        ? undefined
+                        : { snapshot: walk.finalizedSnapshot, state }
+            };
+        }
+        const base = await this.getReplayBase(dispute, walk, data);
         // a lower tier without the state falls through; at the chain tier
         // the tail is not judged
         if (!base) {
-            if (!establishesFault) return ReplayOutcome.Invalid;
+            if (!establishesFault) return { outcome: ReplayOutcome.Invalid };
             this.logger.warn(
                 "Dispute replay: the full state of the finalized snapshot is not held, the tail is not judged",
                 {
@@ -773,7 +779,7 @@ export default class DisputeValidationService {
                     )
                 }
             );
-            return ReplayOutcome.NotJudged;
+            return { outcome: ReplayOutcome.NotJudged };
         }
         let predecessor = base;
         for (
@@ -797,14 +803,14 @@ export default class DisputeValidationService {
                 );
             if (!isOk) {
                 if (strategy.isAccused && !establishesFault)
-                    return ReplayOutcome.Countered;
+                    return { outcome: ReplayOutcome.Countered };
                 if (strategy.isIneligible && establishesFault) {
                     // the chain protects the failing block: only an advanced
                     // anchor explains that; anything else is a bug
                     const anchor =
                         await this.agreementManager.getChainAnchor(forkId);
                     if (anchor?.hash !== walk.start?.hash)
-                        return ReplayOutcome.AnchorMoved;
+                        return { outcome: ReplayOutcome.AnchorMoved };
                     throw new Error(
                         `Dispute replay: the chain does not make block ${blockIndex} challengeable from the anchor it replayed from`
                     );
@@ -823,19 +829,15 @@ export default class DisputeValidationService {
                         tail[blockIndex]
                     )
                 });
-                return ReplayOutcome.Invalid;
+                return { outcome: ReplayOutcome.Invalid };
             }
-            const replayed = this.stateProofModule.getPredecessor(
-                forkId,
-                Block.fromBlockConfirmation(tail[blockIndex])
-            );
-            if (!replayed)
+            if (!strategy.replayed)
                 throw new Error(
-                    `Replayed block ${blockIndex} left no stored snapshot and state`
+                    `Replayed block ${blockIndex} left no snapshot and state`
                 );
-            predecessor = replayed;
+            predecessor = strategy.replayed;
         }
-        return ReplayOutcome.Valid;
+        return { outcome: ReplayOutcome.Valid, latest: predecessor };
     }
 
     /**
@@ -845,37 +847,48 @@ export default class DisputeValidationService {
      * when that state is not available: a snapshot commitment is no
      * substitute for it.
      */
-    private getReplayBase(
+    private async getReplayBase(
         dispute: DisputeStruct,
         walk: ProofTierWalk,
         data?: DisputeAuditingDataStruct
-    ): BlockPredecessor | undefined {
+    ): Promise<BlockPredecessor | undefined> {
         const { forkId } = dispute.input;
         if (walk.replayBlockIndex === 0)
-            return this.stateProofModule.getPredecessor(forkId);
+            return this.stateProofModule.getGenesisPredecessor(forkId);
         const tail = dispute.input.stateProof.milestones.at(-1)!;
         const block = Block.fromBlockConfirmation(
             tail.blockConfirmations[walk.replayBlockIndex - 1]
         );
         const snapshot = walk.finalizedSnapshot;
-        const state = this.getFinalizedState(walk, data);
+        const state = await this.getFinalizedState(walk, data);
         return state === undefined ? undefined : { block, snapshot, state };
     }
 
-    /** The full state at the walk's final snapshot: held, else the posted one when it is that state. */
-    private getFinalizedState(
+    /**
+     * The full state at the walk's final snapshot: from this peer's history
+     * as it held it when the walk began (a prune meanwhile cannot take it;
+     * a point of its open tail is replayed from its final point), else held
+     * now, else the posted one when it is that state.
+     */
+    private async getFinalizedState(
         walk: ProofTierWalk,
         data?: DisputeAuditingDataStruct
-    ): Bytes | undefined {
-        const stateHash = walk.finalizedSnapshot.stateMachineStateHash;
+    ): Promise<Bytes | undefined> {
+        const finalized = walk.finalizedSnapshot;
         // the posted finalized state is used only when it is the walk's
         const posted = data?.latestFinalizedStateStateMachineState as
             | Bytes
             | undefined;
         return (
-            this.storage.stateMachineStates.getStateMachineState(stateHash) ??
-            (posted !== undefined &&
-            walk.finalizedSnapshot.commitsToState(posted)
+            (walk.heldHistory &&
+                (await this.stateProofModule.stateAt(
+                    walk.heldHistory,
+                    finalized
+                ))) ??
+            this.storage.stateMachineStates.getStateMachineState(
+                finalized.stateMachineStateHash
+            ) ??
+            (posted !== undefined && finalized.commitsToState(posted)
                 ? posted
                 : undefined)
         );
@@ -1218,11 +1231,13 @@ export default class DisputeValidationService {
      * accepted tier's trusted start is older than this peer's final state: it
      * is not replayed backward, so only a newer signature by the disputer and
      * the state-free timeout checks apply; the caller then submits its own
-     * newer state. Otherwise the latest state must be held.
+     * newer state. Otherwise the latest state must be known: the audit's
+     * own `latest` point (kept in memory only), else a held one.
      */
     private async continueOtherChecks(
         dispute: DisputeStruct,
         walk: ProofTierWalk,
+        latest: BlockPredecessor | undefined,
         data?: DisputeAuditingDataStruct
     ): Promise<boolean> {
         const { forkId, stateProof } = dispute.input;
@@ -1231,7 +1246,12 @@ export default class DisputeValidationService {
         const latestHeight = latestBlock ? latestBlock.height : -1;
         const isOlderDispute =
             !!walk.start && latestHeight < walk.start.blockHeight;
+        const replayedLatest =
+            latest?.snapshot.hash === dispute.input.latestStateSnapshotHash
+                ? latest
+                : undefined;
         const latestStateSnapshot =
+            replayedLatest?.snapshot ??
             this.storage.getSnapshotIncludingAudited(
                 dispute.input.latestStateSnapshotHash as Hash
             ) ??
@@ -1241,11 +1261,12 @@ export default class DisputeValidationService {
                 : this.storage.stateSnapshots.getGenesisSnapshotByForkId(
                       forkId
                   ));
+        // an open tail block this peer executed is replayed from its final
+        // point: only the final point and head states are held
         const latestStateMachineState =
-            latestStateSnapshot &&
-            this.storage.getStateIncludingAudited(
-                latestStateSnapshot.stateMachineStateHash
-            );
+            replayedLatest?.state ??
+            (latestStateSnapshot &&
+                (await this.stateProofModule.readState(latestStateSnapshot)));
 
         if (this.tryCreateDisputeNotLatestStateProof(dispute, latestHeight))
             return false;
@@ -1262,7 +1283,7 @@ export default class DisputeValidationService {
         }
         if (!latestStateSnapshot || latestStateMachineState === undefined)
             throw new Error(
-                `Dispute audit: the latest state ${dispute.input.latestStateSnapshotHash} is not held after replay`
+                `Dispute audit: the latest state ${dispute.input.latestStateSnapshotHash} is not known after replay`
             );
 
         if (
@@ -1364,7 +1385,7 @@ export default class DisputeValidationService {
         const { timeout, forkId } = dispute.input;
         if (timeout.participant == ethers.ZeroAddress) return true;
         const coordinates = { forkId, height: Number(timeout.blockHeight) };
-        const block = this.stateProofModule.heldBlock(
+        const block = this.stateProofModule.executedBlock(
             coordinates.forkId,
             coordinates.height
         );

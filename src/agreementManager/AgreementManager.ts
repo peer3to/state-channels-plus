@@ -174,8 +174,10 @@ class AgreementManager {
             | ProofTier.LocalDiamond = ProofTier.LocalFinalized
     ): AsyncGenerator<ProofTierWalk> {
         const input = toWalkInput(this.channelId, forkId, stateProof, evidence);
-        const localFinalized =
-            await this.stateProofModule.getLocalFinalizedSnapshot(forkId);
+        // the final point and its state are read in one step and carried on
+        // every walk: an advance during the walks prunes neither
+        const heldHistory = await this.stateProofModule.getHeldHistory(forkId);
+        const localFinalized = heldHistory?.localFinalized;
         if (localFinalized && fromTier === ProofTier.LocalFinalized)
             yield {
                 ...this.toTierWalk(
@@ -185,17 +187,20 @@ class AgreementManager {
                         localFinalized.toStruct()
                     )
                 ),
-                localFinalized
+                localFinalized,
+                heldHistory
             };
         const local = this.localDiamondContract;
         const result = await local.verifyMilestones.staticCall(input);
         yield {
             ...this.toTierWalk(ProofTier.LocalDiamond, result),
-            localFinalized
+            localFinalized,
+            heldHistory
         };
         yield {
             ...(await this.walkFromChainAnchor(forkId, stateProof, evidence)),
-            localFinalized
+            localFinalized,
+            heldHistory
         };
     }
 
@@ -294,7 +299,7 @@ class AgreementManager {
             const block = Block.fromBlockConfirmation(
                 milestone.blockConfirmations[0]
             );
-            const stored = this.stateProofModule.heldBlock(
+            const stored = this.stateProofModule.executedBlock(
                 forkId,
                 block.height
             );
@@ -438,12 +443,13 @@ class AgreementManager {
                 this.storage.getSnapshotIncludingAudited(
                     reducedOutput.latestBlock.stateSnapshotHash
                 );
-            // Get the corresponding stateMachineState
+            // Get the corresponding stateMachineState (an open tail block's
+            // state is replayed: only the final point and head states are held)
             reducedLatestEncodedStateMachineState =
                 reducedLatestStateSnapshot &&
-                this.storage.getStateIncludingAudited(
-                    reducedLatestStateSnapshot.stateMachineStateHash
-                );
+                (await this.stateProofModule.readState(
+                    reducedLatestStateSnapshot
+                ));
             // a node behind a non-genesis reduced head never received its
             // snapshot or state -> no reduce data yet, and the caller retries
             // or follows the chain

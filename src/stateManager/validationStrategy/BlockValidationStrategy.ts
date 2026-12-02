@@ -233,7 +233,7 @@ export default class BlockValidationStrategy extends AValidationStrategy {
         });
         this.fraudProofService.createInvalidStateTransitionProof(
             block,
-            this.p2pManager.stateManager.stateProofModule.getPredecessorOf(
+            await this.p2pManager.stateManager.stateProofModule.unsafeGetPredecessorOf(
                 block
             )
         );
@@ -297,7 +297,7 @@ export default class BlockValidationStrategy extends AValidationStrategy {
         const block = entry.block;
         // another author's block 0 against the stored one -> cut, nothing to prove
         if (
-            this.p2pManager.stateManager.stateProofModule.heldBlock(
+            this.p2pManager.stateManager.stateProofModule.executedBlock(
                 block.forkId,
                 0
             )

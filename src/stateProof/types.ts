@@ -27,6 +27,27 @@ export type UnsafeReplay = (
     blocks: Block[]
 ) => Promise<ReplayedPoint[] | undefined>;
 
+/** Runs `run` while the state mutex is held: no block executes meanwhile. */
+export type WithStateMutex = <T>(
+    run: () => Promise<T>,
+    taskName: string
+) => Promise<T>;
+
+/**
+ * The history of a fork as its stored proof held it in one step: later
+ * writes and prunes leave it as it is. The stored proof keeps the states at
+ * its final point and head only; a state after an open tail block is
+ * replayed from the final point.
+ */
+export type HeldHistory = {
+    /** the final point when a hop proves it (`getLocalFinalizedSnapshot`) */
+    localFinalized?: StateSnapshot;
+    finalPoint: StatePoint;
+    /** the executed blocks above the final point, in order */
+    openTail: Block[];
+    head: StatePoint;
+};
+
 /** Where a proof of a fork starts: its same-fork non-genesis anchor, else its genesis. */
 export type ProofStart = {
     canUseOnChainSnapshot: boolean;
@@ -81,6 +102,12 @@ export type ProofTierWalk = {
     failedMilestoneIndex: number;
     /** when not valid and that step failed on a per-block rule: the block of that milestone */
     failedBlockIndex?: number;
+    /**
+     * this node's history of the fork when the tier walks began: an audit
+     * reads the state at the walk's final point from it, so a prune
+     * meanwhile cannot take that state
+     */
+    heldHistory?: HeldHistory;
 };
 
 /**

@@ -1,6 +1,5 @@
 import { BlacklistStorage } from "./BlacklistStorage";
 import { BlockCalldataStorage } from "./BlockCalldataStorage";
-import { BlockStorage } from "./BlockStorage";
 import { DisputeFraudProofStorage } from "./DisputeFraudProofStorage";
 import { DisputeStorage } from "./DisputeStorage";
 import { EventSyncStorage } from "./EventSyncStorage";
@@ -29,7 +28,6 @@ export type PrunedPoints = {
 };
 
 export class Storage {
-    public readonly blocks: BlockStorage;
     public readonly inboundMessages: MessageBlockStorage;
     public readonly outboundMessages: MessageBlockStorage;
     public readonly stateSnapshots: StateSnapshotStorage;
@@ -50,7 +48,6 @@ export class Storage {
     // `maxChannelParticipants` comes from the deployed contract, so the queue's
     // retention bound follows the chain instead of restating it.
     constructor(maxChannelParticipants?: number) {
-        this.blocks = deepCopyProxy(new BlockStorage());
         this.inboundMessages = deepCopyProxy(new MessageBlockStorage());
         this.outboundMessages = deepCopyProxy(new MessageBlockStorage());
         this.stateSnapshots = deepCopyProxy(new StateSnapshotStorage());
@@ -75,8 +72,7 @@ export class Storage {
      * Deletes the snapshots of `forkId` in neither set and the states no
      * held snapshot needs: those of `statefulHashes` keep their state, the
      * others of `pointHashes` do not. The fork genesis is kept, with its
-     * state only when it is in `statefulHashes`. The points of the blocks
-     * dispute audits replayed are kept with their states.
+     * state only when it is in `statefulHashes`.
      */
     prunePoints(
         forkId: ForkId,
@@ -84,13 +80,9 @@ export class Storage {
         pointHashes: ReadonlySet<StateSnapshotHash>
     ): PrunedPoints {
         const genesis = this.stateSnapshots.getGenesisSnapshotByForkId(forkId);
-        const stateful = new Set([
-            ...statefulHashes,
-            ...this.blocks.getStateSnapshotHashes(forkId)
-        ]);
         const stateless = new Set(
             [...pointHashes, ...(genesis ? [genesis.hash] : [])].filter(
-                (snapshotHash) => !stateful.has(snapshotHash)
+                (snapshotHash) => !statefulHashes.has(snapshotHash)
             )
         );
         const statelessStateHashes = [...stateless].flatMap(
@@ -100,7 +92,7 @@ export class Storage {
         );
         const deletedStateHashes = this.stateSnapshots.deleteSnapshotsExcept(
             forkId,
-            new Set([...stateful, ...stateless])
+            new Set([...statefulHashes, ...stateless])
         );
         return {
             snapshotCount: deletedStateHashes.length,
@@ -112,12 +104,10 @@ export class Storage {
     }
 
     /**
-     * Deletes everything of `forkId`, a fork the chain anchor left: the
-     * blocks dispute audits replayed, its snapshots (its genesis too) and
-     * their states.
+     * Deletes everything of `forkId`, a fork the chain anchor left: its
+     * snapshots (its genesis too) and their states.
      */
     pruneFork(forkId: ForkId): PrunedPoints {
-        this.blocks.deleteFork(forkId);
         const deletedStateHashes = this.stateSnapshots.deleteFork(forkId);
         return {
             snapshotCount: deletedStateHashes.length,

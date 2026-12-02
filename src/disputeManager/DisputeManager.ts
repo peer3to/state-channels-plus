@@ -729,7 +729,7 @@ class DisputeManager {
 
     /**
      * This peer's dispute of `forkId` from its active view: the proof
-     * through its latest block (persistence-only replay never moves it).
+     * through its latest block (a dispute replay never moves it).
      * undefined when the latest block is below the anchor (this view is
      * behind the chain) or the replay of a synced run is not finished.
      */

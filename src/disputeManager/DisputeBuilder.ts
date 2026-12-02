@@ -11,7 +11,7 @@ import {
 } from "../types/types";
 import type EventSyncService from "@/stateManager/eventSync/EventSyncService";
 import type StateProofModule from "@/stateProof/StateProofModule";
-import type { BuiltStateProof } from "@/stateProof/types";
+import type { BuiltStateProof, StatePoint } from "@/stateProof/types";
 import Storage from "@/storage";
 import { FraudProofType, toSolidityFraudProofType } from "@/types/sol-enums";
 import {
@@ -207,7 +207,7 @@ export default class DisputeBuilder {
 
     /**
      * This peer's dispute of `forkId` from its active view: the proof
-     * through its latest block (persistence-only replay never moves it).
+     * through its latest block (a dispute replay never moves it).
      * `latestStateProof` is used when it still reaches the latest block.
      * undefined when the latest block is below the anchor (this view is
      * behind the chain) or the replay of a synced run is not finished, or
@@ -299,16 +299,21 @@ export default class DisputeBuilder {
                 this.signerAddress
             );
         const lowestHeight = ownLatestSigned?.block.height ?? 0;
+        // only the states at the final point and the head are held: the
+        // open tail is replayed once for the lower heights
+        const held = await this.stateProofModule.getHeldHistory(forkId);
+        const openTail =
+            (held && (await this.stateProofModule.replayOpenTail(held))) ?? [];
         for (
             let height = inputs.latestBlockHeight - 1;
             height >= lowestHeight;
             height--
         ) {
             // below the final point: neither this state nor a lower one is held
-            if (!this.readStateAt(forkId, height)) break;
+            if (!this.readStateAt(forkId, height, openTail)) break;
             // read before the proof is built: a final point that moves
             // meanwhile prunes this height
-            const cutInputs = await this.readInputs(forkId, height);
+            const cutInputs = await this.readInputs(forkId, height, openTail);
             const builtStateProof =
                 await this.stateProofModule.tryBuildStateProof(forkId, height, {
                     heldTailOnly: true
@@ -404,15 +409,21 @@ export default class DisputeBuilder {
         return isEvidenceAdded;
     }
 
-    /** The inputs at `height`, by default this peer's latest block. */
+    /**
+     * The inputs at `height`, by default this peer's latest block; the state
+     * there is held, or one of the `replayed` points.
+     */
     private async readInputs(
         forkId: ForkId,
-        latestBlockHeight: number = this.stateProofModule.nextHeight(forkId) - 1
+        latestBlockHeight: number = this.stateProofModule.nextHeight(forkId) -
+            1,
+        replayed: StatePoint[] = []
     ): Promise<DisputeInputs> {
         // read with the snapshot: a later head prunes it
         const latestStateMachineState = this.readStateAt(
             forkId,
-            latestBlockHeight
+            latestBlockHeight,
+            replayed
         );
         const [latestStateSnapshot, _onChainSlashes, _participants] =
             await Promise.all([
@@ -565,17 +576,20 @@ export default class DisputeBuilder {
         };
     }
 
-    /** The state after the block at `height` (-1: at the fork genesis), when held. */
+    /** The state after the block at `height` (-1: at the fork genesis), when held or one of the `replayed` points. */
     private readStateAt(
         forkId: ForkId,
-        height: BlockHeight
+        height: BlockHeight,
+        replayed: StatePoint[] = []
     ): Bytes | undefined {
         const snapshot = this.stateProofModule.snapshotAt({ forkId, height });
         return (
             snapshot &&
-            this.storage.stateMachineStates.getStateMachineState(
+            (this.storage.stateMachineStates.getStateMachineState(
                 snapshot.stateMachineStateHash
-            )
+            ) ??
+                replayed.find((point) => point.snapshot.hash === snapshot.hash)
+                    ?.encodedState)
         );
     }
 

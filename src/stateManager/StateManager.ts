@@ -207,6 +207,7 @@ class StateManager<
             this.stateChannelManagerContract,
             (base, blocks) =>
                 this.snapshotAssemblyService.unsafeReplay(base, blocks),
+            (run, taskName) => this.withMutex(run, { taskName }),
             {
                 verifyStateProof: (forkId, stateProof, evidence, fromTier) =>
                     this.agreementManager.verifyStateProof(

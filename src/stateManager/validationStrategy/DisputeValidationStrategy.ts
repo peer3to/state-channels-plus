@@ -40,6 +40,11 @@ export default class DisputeValidationStrategy extends AValidationStrategy {
     public isIneligible = false;
     /** The replay stored a counter against the failing block. */
     public isAccused = false;
+    /**
+     * The replayed block with the snapshot and state after it, once it
+     * executed: the next block's predecessor. A replay stores none of them.
+     */
+    public replayed?: BlockPredecessor;
 
     constructor(
         private readonly storage: Storage,
@@ -203,10 +208,9 @@ export default class DisputeValidationStrategy extends AValidationStrategy {
         return BlockValidationResult.DUPLICATE;
     }
     public async goodNewSignaturesOnExistingBlock(
-        block: Block
+        _block: Block
     ): Promise<BlockValidationResult> {
-        // Store new signatures and success
-        this.storage.blocks.storeBlock(block);
+        // a replay stores nothing: its new signatures are not merged
         return BlockValidationResult.DUPLICATE;
     }
     public async blockAuthorIsNotParticipant(

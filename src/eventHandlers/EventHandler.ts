@@ -613,9 +613,11 @@ export class EventHandler {
                         forkId
                     );
                 // read with the snapshot: the final point may pass it meanwhile
+                // (an open tail block's state is replayed: only the final
+                // point and head states are held)
                 const latestStateMachineState =
-                    this.storage.getStateIncludingAudited(
-                        latestSnapshot.stateMachineStateHash as Hash
+                    await this.stateManager.stateProofModule.readState(
+                        latestSnapshot
                     );
                 const inboundMessageBlocks =
                     disputeAuditingData?.inboundMessageBlocks ??
