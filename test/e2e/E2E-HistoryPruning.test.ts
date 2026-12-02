@@ -2,7 +2,12 @@ import { Block } from "@/models";
 import { BlockOrigin } from "@/storage/QueueStorage";
 import { DisputeFraudProofType } from "@/types/sol-enums";
 import { Codec, Type } from "@/utils";
-import { blockConfirmationAt } from "@test/fixtures/DisputeAuditStaging";
+import {
+    blockConfirmationAt,
+    craftInvalidBlockAfter,
+    postEarlyTimeoutOnPrunedBlockLive,
+    postFaultAfterFinalPointLive
+} from "@test/fixtures/DisputeAuditStaging";
 import {
     commitmentOf,
     committedDisputeLogs,
@@ -526,6 +531,40 @@ describe("E2E: history pruning", function () {
         });
         expect(outcome.rejections).to.deep.equal([]);
         expect(outcome.blacklisted).to.equal(false);
+    });
+
+    it("a dispute whose one milestone starts at a block below the auditors' final point, whose snapshot they pruned, and ends with an invalid block after it → an auditor counters with DisputeInvalidBlockInStateProofApplyFraudProof on the chain event, the kill lands and exactly the disputer is slashed", async function () {
+        const h = TestSession.getHarness();
+        const { disputer } = await postFaultAfterFinalPointLive(
+            h,
+            craftInvalidBlockAfter
+        );
+
+        await h.event.waitForPeers("onDisputeKilled", [1, 2], 1, {
+            mode: "atLeast"
+        });
+
+        expect(
+            (await readDisputeKill(h, disputer.address)).appliedProofTypes
+        ).to.deep.equal([
+            DisputeFraudProofType.DisputeInvalidBlockInStateProofApplyFraudProof
+        ]);
+        await h.assert.dispute.slashedOnChainExactly([disputer.address]);
+    });
+
+    it("a pending disputer times out the next writer at once, and the auditor pruned the block before the timeout height → the auditor judges the timeout by the dispute's own latest block: TimeoutTooEarly on the chain event, the kill lands and exactly the disputer is slashed", async function () {
+        const h = TestSession.getHarness();
+        const { disputer, auditorIndex } =
+            await postEarlyTimeoutOnPrunedBlockLive(h);
+
+        await h.event.waitForPeers("onDisputeKilled", [auditorIndex], 1, {
+            mode: "atLeast"
+        });
+
+        expect(
+            (await readDisputeKill(h, disputer.address)).appliedProofTypes
+        ).to.deep.equal([DisputeFraudProofType.TimeoutTooEarly]);
+        await h.assert.dispute.slashedOnChainExactly([disputer.address]);
     });
 
     it("the next writer of a channel pruned past a chain anchor stays silent → the others time it out with no counter stored, and the reduced fork leaves it out and goes on", async function () {

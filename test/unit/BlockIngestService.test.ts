@@ -22,10 +22,11 @@ import {
 import {
     holdUnobservedInboundTopUp,
     stageDepartureHopNotFinal,
-    stageHopRunLost,
+    ingestFreshBlockAwaitingLostRun,
     stageJoinAndExitInOneHop,
     stageUnobservedInboundTopUp,
-    waitForConfirmationsProcessed
+    waitForConfirmationsProcessed,
+    waitUntilBlockLeftQueue
 } from "@test/fixtures/SignerAdmissionStaging";
 import { queueHeldReRoot } from "@test/fixtures/StoredProofStaging";
 import { MathTestSession as TestSession } from "@test/harness";
@@ -634,41 +635,21 @@ describe("Unit: BlockIngestService", function () {
 
         it("a joiner's signature on a fresh block needs an inbound run this peer lost → the block is held off the queue with no retry and not stored, then judged once the run arrives: stored with the signature", async function () {
             const h = TestSession.getHarness();
-            const { forkId, joinerIndex, arrive } = await stageHopRunLost(h);
-            const { leader, observer, authored, startHeight } =
-                await h.transition.authorNextBlockOffWireWait({
-                    observerIndex: 0
-                });
-            const confirmation = decodeConfirmation(
-                authored.encodedBlockConfirmation
-            );
-            const joinerSignature = await h
-                .getPeer(joinerIndex)
-                .signer.signMessage(ethers.getBytes(authored.hash));
+            const {
+                forkId,
+                observer,
+                blockHash,
+                startHeight,
+                joinerSignature,
+                arrive
+            } = await ingestFreshBlockAwaitingLostRun(h);
             const query = h.control(observer).query;
-            h.event.resetEventSpies(observer.index);
-
-            await h.transition.ingestBlockConfirmationWait({
-                peerIndex: observer.index,
-                blockConfirmation: {
-                    signedBlock: confirmation.signedBlock,
-                    signatures: [
-                        ...confirmation.signatures,
-                        joinerSignature as Bytes
-                    ]
-                },
-                ingestOptions: {
-                    origin: BlockOrigin.NETWORK,
-                    senderAddress: leader.address
-                },
-                keepConnection: true
-            });
 
             // held for the run: not queued again, not judged again
             expect(
                 await query.getBlocksAwaitingInboundRun().request()
-            ).to.deep.equal([authored.hash]);
-            expect(await query.isBlockQueued(authored.hash).request()).to.equal(
+            ).to.deep.equal([blockHash]);
+            expect(await query.isBlockQueued(blockHash).request()).to.equal(
                 false
             );
             expect(
@@ -679,18 +660,35 @@ describe("Unit: BlockIngestService", function () {
             await waitForConfirmationsProcessed(
                 h,
                 observer.index,
-                authored.hash,
+                blockHash,
                 2
             );
 
             const stored = await query
                 .getBlockByHeight(forkId, startHeight)
                 .request();
-            expect(stored!.hash).to.equal(authored.hash);
+            expect(stored!.hash).to.equal(blockHash);
             expect(stored!.confirmationSignatures).to.include(joinerSignature);
             expect(
                 await query.getBlocksAwaitingInboundRun().request()
             ).to.deep.equal([]);
+        });
+
+        it("a fresh block held for an inbound run this peer lost, and the run never arrives → at the end of its agreement window it leaves the hold and expires: not held, not queued, not stored", async function () {
+            const h = TestSession.getHarness();
+            const { forkId, observer, blockHash, startHeight } =
+                await ingestFreshBlockAwaitingLostRun(h);
+            const query = h.control(observer).query;
+            expect(
+                await query.getBlocksAwaitingInboundRun().request(),
+                "premise: the block waits for the run"
+            ).to.deep.equal([blockHash]);
+
+            await waitUntilBlockLeftQueue(h, observer.index, blockHash);
+
+            expect(
+                await query.getBlockByHeight(forkId, startHeight).request()
+            ).to.equal(null);
         });
 
         it("a leaver signs a fresh block above its exit at a peer whose departure hop is not final, while a queued stored-proof write is held → judged without waiting for the write: the block is stored with that signature while the write is still held", async function () {

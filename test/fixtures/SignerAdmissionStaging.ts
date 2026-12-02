@@ -1,12 +1,14 @@
 // @spec-test-coverage-ignore: signer-admission staging shared by mapped ingest, merge and e2e tests
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
-import type { BlockHeight, ForkId } from "@/types/types";
+import { BlockOrigin } from "@/storage/QueueStorage";
+import type { BlockHeight, Bytes, ForkId } from "@/types/types";
 import { suppressTimeoutChecks } from "@test/fixtures/OlderDisputeStaging";
 import {
     decodeConfirmation,
     localFinalizedView,
     stageJoinThenLeave
 } from "@test/fixtures/ProofOwnerStaging";
+import { waitFor } from "@test/utils/waitFor";
 import type { BlockConfirmationStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 import { expect } from "chai";
 import { ethers } from "ethers";
@@ -276,5 +278,63 @@ export async function signerAdmissionView(
             };
         },
         options
+    );
+}
+
+/**
+ * `stageHopRunLost`; the next writer authors its block off-wire and peer 0
+ * ingests it from the network with the joiner's signature added. That
+ * signature needs the inbound run peer 0 lost, so the block waits for it.
+ */
+export async function ingestFreshBlockAwaitingLostRun(h: MathPeerTestHarness) {
+    const { forkId, joinerIndex, arrive } = await stageHopRunLost(h);
+    const { leader, observer, authored, startHeight } =
+        await h.transition.authorNextBlockOffWireWait({
+            observerIndex: 0
+        });
+    const confirmation = decodeConfirmation(authored.encodedBlockConfirmation);
+    const joinerSignature = await h
+        .getPeer(joinerIndex)
+        .signer.signMessage(ethers.getBytes(authored.hash));
+    h.event.resetEventSpies(observer.index);
+
+    await h.transition.ingestBlockConfirmationWait({
+        peerIndex: observer.index,
+        blockConfirmation: {
+            signedBlock: confirmation.signedBlock,
+            signatures: [...confirmation.signatures, joinerSignature as Bytes]
+        },
+        ingestOptions: {
+            origin: BlockOrigin.NETWORK,
+            senderAddress: leader.address
+        },
+        keepConnection: true
+    });
+    return {
+        forkId,
+        observer,
+        blockHash: authored.hash,
+        startHeight,
+        joinerSignature,
+        arrive
+    };
+}
+
+/**
+ * Waits until peer `peerIndex` neither holds the block `blockHash` for an
+ * inbound run nor queues it.
+ */
+export async function waitUntilBlockLeftQueue(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    blockHash: string
+): Promise<void> {
+    const query = h.control(h.getPeer(peerIndex)).query;
+    await waitFor(
+        async () =>
+            !(await query.getBlocksAwaitingInboundRun().request()).includes(
+                blockHash
+            ) && !(await query.isBlockQueued(blockHash).request()),
+        h.event.protocolEventTimeoutMs()
     );
 }

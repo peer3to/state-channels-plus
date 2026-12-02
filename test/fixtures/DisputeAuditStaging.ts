@@ -431,6 +431,44 @@ export async function postFaultAfterFinalPoint(
     h: MathPeerTestHarness,
     craftFault: typeof craftInvalidBlockAfter
 ) {
+    const staged = await stageFaultAfterFinalPoint(h, craftFault);
+    const kills = await Promise.all(
+        h.peers.map((peer) => h.rpcStub.suppressDisputeKill(peer.index))
+    );
+    const { dispute, disputer } = await postStagedFault(h, staged.run);
+    return {
+        dispute,
+        disputer,
+        faultIndex: staged.run.length - 1,
+        kill: async () => {
+            await kills[1]!.restore();
+            await killSpamDispute(h, 1, disputer.address, staged.forkId);
+            return readDisputeKill(h, disputer.address);
+        }
+    };
+}
+
+/**
+ * {@link postFaultAfterFinalPoint} with every peer's kill live: the peers
+ * audit the posted dispute on its chain event and send their counters.
+ */
+export async function postFaultAfterFinalPointLive(
+    h: MathPeerTestHarness,
+    craftFault: typeof craftInvalidBlockAfter
+) {
+    const staged = await stageFaultAfterFinalPoint(h, craftFault);
+    return postStagedFault(h, staged.run);
+}
+
+/**
+ * Blocks 0..4 final at all three peers; the run of one milestone from height
+ * 1 with the block `craftFault` gives after the latest one. Peer 1 holds no
+ * snapshot of its first block.
+ */
+async function stageFaultAfterFinalPoint(
+    h: MathPeerTestHarness,
+    craftFault: typeof craftInvalidBlockAfter
+) {
     const { forkId, latestHeight } = await stageFinalBlocks(h, {
         postAnchor: false,
         finalBlocks: 3
@@ -439,9 +477,6 @@ export async function postFaultAfterFinalPoint(
         await localFinalizedHeight(h, 1),
         "the auditor's own final point is the latest block"
     ).to.equal(latestHeight);
-    const kills = await Promise.all(
-        h.peers.map((peer) => h.rpcStub.suppressDisputeKill(peer.index))
-    );
     const run: BlockConfirmationStruct[] = [];
     for (let height = 1; height <= latestHeight; height++)
         run.push(await blockConfirmationAt(h, 0, height));
@@ -454,21 +489,20 @@ export async function postFaultAfterFinalPoint(
             .request(),
         "the auditor holds no snapshot of the milestone's first block"
     ).to.equal(null);
+    return { forkId, run };
+}
+
+/** Peer 0 posts an omitted-data dispute whose one milestone is `run`. */
+async function postStagedFault(
+    h: MathPeerTestHarness,
+    run: BlockConfirmationStruct[]
+) {
     const disputer = h.getPeer(0);
     const { dispute } = await h.tamper.postTamperedDispute(
         disputer.index,
         (posted) => replaceStateProof(posted, [{ blockConfirmations: run }])
     );
-    return {
-        dispute,
-        disputer,
-        faultIndex: run.length - 1,
-        kill: async () => {
-            await kills[1]!.restore();
-            await killSpamDispute(h, 1, disputer.address, forkId);
-            return readDisputeKill(h, disputer.address);
-        }
-    };
+    return { dispute, disputer };
 }
 
 /**
@@ -2325,12 +2359,43 @@ export async function postEarlyTimeoutOnCopyOfPostedBlock(
  * times out the next writer at once. Every reduction and kill is held.
  */
 export async function postEarlyTimeoutOnPrunedBlock(h: MathPeerTestHarness) {
+    const { prepared, ...posted } = await postEarlyTimeoutOnPrunedBlockAfter(
+        h,
+        (auditorIndex) => holdOutcomesForAudit(h, auditorIndex)
+    );
+    return { ...posted, kill: () => prepared.kill(posted.disputer.address) };
+}
+
+/**
+ * {@link postEarlyTimeoutOnPrunedBlock} with every reduction and kill live
+ * and every timeout check off: the participants audit the posted dispute on
+ * its chain event and send their counters.
+ */
+export async function postEarlyTimeoutOnPrunedBlockLive(
+    h: MathPeerTestHarness
+) {
+    const { dispute, disputer, auditorIndex } =
+        await postEarlyTimeoutOnPrunedBlockAfter(h, async () => {
+            for (const peer of h.peers)
+                await h.rpcStub.suppressTimeoutCheck(peer.index);
+        });
+    return { dispute, disputer, auditorIndex };
+}
+
+/**
+ * The staging of {@link postEarlyTimeoutOnPrunedBlock}: `prepareAudit` runs
+ * once the disputer is frozen, before the timeout is planted and posted.
+ */
+async function postEarlyTimeoutOnPrunedBlockAfter<T>(
+    h: MathPeerTestHarness,
+    prepareAudit: (auditorIndex: number) => Promise<T>
+) {
     const { forkId, disputer, olderHeight } = await stageFrozenPendingDisputer(
         h,
         { ...WIDE_WAIT_TIME_CONFIG, p2pTime: 15 }
     );
     const auditorIndex = 0;
-    const { kill } = await holdOutcomesForAudit(h, auditorIndex);
+    const prepared = await prepareAudit(auditorIndex);
     expect(
         await h
             .control(h.getPeer(auditorIndex))
@@ -2355,7 +2420,7 @@ export async function postEarlyTimeoutOnPrunedBlock(h: MathPeerTestHarness) {
             : undefined,
         disputer,
         auditorIndex,
-        kill: () => kill(disputer.address)
+        prepared
     };
 }
 
