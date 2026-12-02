@@ -112,9 +112,11 @@ struct TimeoutSupersededByFinalState {
 
 // A threshold-final state F of the dispute's fork (`finalProof`, walked from the chain's start; F is not the fork
 // genesis) and the dispute's block at `blockIndex` of milestone `milestoneIndex`, one the dispute's walk checks, at F's
-// height that commits another snapshot: the dispute's history conflicts with the final history. F's inbound height is
-// also at least that of the dispute's latest finalized point: `latestFinalizedSnapshot` is the snapshot the first block
-// of the dispute's last milestone commits, not read when the same-fork anchor is that point.
+// height that commits another snapshot: the dispute's history conflicts with the final history. The inbound blocks the
+// dispute's latest finalized point consumed above F's head hold no JOIN of an address outside F's participants:
+// `latestFinalizedSnapshot` is the snapshot the first block of the dispute's last milestone commits, not read when the
+// same-fork anchor is that point. It is also the snapshot of the threshold hop that decides the slash set when the
+// conflicting block is that first block.
 struct DisputeConflictsWithFinalState {
     ProofWalkInput finalProof;
     uint256 milestoneIndex;

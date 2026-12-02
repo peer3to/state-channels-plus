@@ -25,15 +25,9 @@ contract DisputeFraudProofFacet is StateChannelCommon {
             // A successful batch means every committed proof was eligible and applied.
             require(!isExpired, RaceConditionDisputeKillPeriodExpired(killPeriodEnd, block.timestamp));
             bool isConflictKill = _isFinalHistoryConflict(proofs[i].proofType);
-            address killTarget;
             // the final-history conflict kills slash these addresses instead of the disputer
-            address[] memory slashes;
-            if (isConflictKill) {
-                (killTarget, slashes) =
-                    _finalHistoryConflictVerdict(proofs[i].proofType, proofs[i].encodedProof, dispute);
-            } else {
-                killTarget = _getHandle(proofs[i].proofType)(proofs[i].encodedProof, dispute);
-            }
+            (address killTarget, address[] memory slashes) =
+                _getHandle(proofs[i].proofType)(proofs[i].encodedProof, dispute);
             // zero is the invalid verdict -> never a kill target
             if (killTarget != address(0) && killTarget == proofs[i].participant) {
                 // recorded before the kill emits DisputeKilled
@@ -60,9 +54,12 @@ contract DisputeFraudProofFacet is StateChannelCommon {
     function _getHandle(DisputeFraudProofType proofType)
         internal
         pure
-        returns (function(bytes memory encodedFraudProof, Dispute memory dispute) internal returns (address))
+        returns (function(bytes memory encodedFraudProof, Dispute memory dispute)
+                internal returns (address, address[] memory))
     {
-        if (proofType == DisputeFraudProofType.DisputeNotLatestState) return _handleDisputeNotLatestState;
+        if (proofType == DisputeFraudProofType.DisputeNotLatestState) {
+            return _handleDisputeNotLatestState;
+        }
         if (proofType == DisputeFraudProofType.DisputeInvalidOutputState) return _handleDisputeInvalidOutputState;
         if (proofType == DisputeFraudProofType.DisputeInvalidStateProof) {
             return _handleDisputeInvalidStateProof;
@@ -111,30 +108,24 @@ contract DisputeFraudProofFacet is StateChannelCommon {
             return _handleTimeoutSupersededByFinalState;
         }
         if (proofType == DisputeFraudProofType.DisputeInvalidOutboundRun) return _handleDisputeInvalidOutboundRun;
+        if (proofType == DisputeFraudProofType.DisputeConflictsWithFinalState) {
+            return _handleDisputeConflictsWithFinalState;
+        }
+        if (proofType == DisputeFraudProofType.DisputeFinalPointRegression) {
+            return _handleDisputeFinalPointRegression;
+        }
         return _handleInvalidDisputeFraudProofType;
     }
 
     /// The two kills of a dispute whose history conflicts with a final history: they slash the addresses that signed
-    /// both conflicting final points, not the disputer.
+    /// both conflicting histories (`StateProofFacet` decides the set), not the disputer as such.
     function _isFinalHistoryConflict(DisputeFraudProofType proofType) internal pure returns (bool) {
         return proofType == DisputeFraudProofType.DisputeConflictsWithFinalState
             || proofType == DisputeFraudProofType.DisputeFinalPointRegression;
     }
 
-    /// The disputer and the slash set when the final-history conflict holds, else no one.
-    function _finalHistoryConflictVerdict(
-        DisputeFraudProofType proofType,
-        bytes memory encodedFraudProof,
-        Dispute memory dispute
-    ) internal returns (address, address[] memory) {
-        if (proofType == DisputeFraudProofType.DisputeConflictsWithFinalState) {
-            return _handleDisputeConflictsWithFinalState(encodedFraudProof, dispute);
-        }
-        return _handleDisputeFinalPointRegression(encodedFraudProof, dispute);
-    }
-
     /// The disputer when the StateProofFacet `call` answers true, else no one.
-    function _delegatedVerdict(Dispute memory dispute, bytes memory call) internal returns (address) {
+    function _delegatedVerdict(Dispute memory dispute, bytes memory call) internal returns (address, address[] memory) {
         if (abi.decode(_delegatecall(stateProofFacetAddress, call), (bool))) return _valid(dispute.input.disputer);
         return _invalid();
     }
@@ -146,16 +137,18 @@ contract DisputeFraudProofFacet is StateChannelCommon {
     {
         bool isKill;
         (isKill, slashes) = abi.decode(_delegatecall(stateProofFacetAddress, call), (bool, address[]));
-        if (isKill) return (_valid(dispute.input.disputer), slashes);
-        return (_invalid(), new address[](0));
+        if (isKill) return (dispute.input.disputer, slashes);
+        return _invalid();
     }
 
-    function _valid(address adr) internal pure returns (address) {
-        return adr;
+    /// The verdict of every handler: the kill target, and the slash set of a final-history conflict kill (empty for
+    /// the other kills, which slash the disputer).
+    function _valid(address adr) internal pure returns (address, address[] memory noSlashes) {
+        return (adr, noSlashes);
     }
 
-    function _invalid() internal pure returns (address) {
-        return address(0);
+    function _invalid() internal pure returns (address, address[] memory noSlashes) {
+        return (address(0), noSlashes);
     }
 
     function _timeoutDeadline(uint256 previousTimestamp, bool hasBlock)
@@ -170,22 +163,34 @@ contract DisputeFraudProofFacet is StateChannelCommon {
             );
     }
 
-    function _handleInvalidDisputeFraudProofType(bytes memory, Dispute memory) internal pure returns (address) {
+    function _handleInvalidDisputeFraudProofType(bytes memory, Dispute memory)
+        internal
+        pure
+        returns (address, address[] memory)
+    {
         return _invalid();
     }
 
-    function _handleDisputeStateProofHeaderMismatch(bytes memory, Dispute memory dispute) internal returns (address) {
+    function _handleDisputeStateProofHeaderMismatch(bytes memory, Dispute memory dispute)
+        internal
+        returns (address, address[] memory)
+    {
         if (_hasStateProofHeaderMismatch(dispute)) return _valid(dispute.input.disputer);
         return _invalid();
     }
 
-    function _handleDisputeInboundHashNotInChain(bytes memory, Dispute memory dispute) internal view returns (address) {
-        return _isDisputeInboundHashValid(dispute) ? _invalid() : _valid(dispute.input.disputer);
+    function _handleDisputeInboundHashNotInChain(bytes memory, Dispute memory dispute)
+        internal
+        view
+        returns (address, address[] memory)
+    {
+        if (_isDisputeInboundHashValid(dispute)) return _invalid();
+        return _valid(dispute.input.disputer);
     }
 
     function _handleDisputeInvalidBlockStructure(bytes memory encodedFraudProof, Dispute memory dispute)
         internal
-        returns (address)
+        returns (address, address[] memory)
     {
         DisputeInvalidBlockStructure memory proof = abi.decode(encodedFraudProof, (DisputeInvalidBlockStructure));
         if (!_isBlockChallengeEligible(dispute, proof.blockIndex)) return _invalid();
@@ -199,7 +204,7 @@ contract DisputeFraudProofFacet is StateChannelCommon {
 
     function _handleDisputeBlockAuthorNotParticipant(bytes memory encodedFraudProof, Dispute memory dispute)
         internal
-        returns (address)
+        returns (address, address[] memory)
     {
         DisputeBlockAuthorNotParticipant memory proof =
             abi.decode(encodedFraudProof, (DisputeBlockAuthorNotParticipant));
@@ -238,7 +243,7 @@ contract DisputeFraudProofFacet is StateChannelCommon {
     function _handleDisputeNotLatestState(bytes memory encodedFraudProof, Dispute memory dispute)
         internal
         view
-        returns (address)
+        returns (address, address[] memory)
     {
         DisputeNotLatestState memory proof = abi.decode(encodedFraudProof, (DisputeNotLatestState));
         Block memory newerBlock = abi.decode(proof.encodedBlock, (Block));
@@ -272,7 +277,7 @@ contract DisputeFraudProofFacet is StateChannelCommon {
     function _handleDisputeLastMilestoneNotFinalAndNoAuditingData(
         bytes memory encodedFraudProof,
         Dispute memory dispute
-    ) internal returns (address) {
+    ) internal returns (address, address[] memory) {
         abi.decode(encodedFraudProof, (DisputeLastMilestoneNotFinalAndNoAuditingData));
 
         if (dispute.postedAuditingData) return _invalid();
@@ -284,7 +289,7 @@ contract DisputeFraudProofFacet is StateChannelCommon {
     function _handleInvalidDisputeReason(bytes memory encodedFraudProof, Dispute memory dispute)
         internal
         pure
-        returns (address)
+        returns (address, address[] memory)
     {
         InvalidDisputeReason memory proof = abi.decode(encodedFraudProof, (InvalidDisputeReason));
 
@@ -301,7 +306,7 @@ contract DisputeFraudProofFacet is StateChannelCommon {
     function _handleDisputeInboundAnchorBehindLatestState(bytes memory encodedFraudProof, Dispute memory dispute)
         internal
         pure
-        returns (address)
+        returns (address, address[] memory)
     {
         DisputeInboundAnchorBehindLatestState memory proof =
             abi.decode(encodedFraudProof, (DisputeInboundAnchorBehindLatestState));
@@ -312,14 +317,14 @@ contract DisputeFraudProofFacet is StateChannelCommon {
 
     function _handleDisputeStateProofBelowOnChainAnchor(bytes memory, Dispute memory dispute)
         internal
-        returns (address)
+        returns (address, address[] memory)
     {
         return _delegatedVerdict(dispute, abi.encodeCall(StateProofFacet.isStateProofBelowOnChainAnchor, (dispute)));
     }
 
     function _handleTimeoutSupersededByFinalState(bytes memory encodedFraudProof, Dispute memory dispute)
         internal
-        returns (address)
+        returns (address, address[] memory)
     {
         TimeoutSupersededByFinalState memory proof = abi.decode(encodedFraudProof, (TimeoutSupersededByFinalState));
         return
@@ -350,7 +355,7 @@ contract DisputeFraudProofFacet is StateChannelCommon {
 
     function _handleDisputeInvalidOutboundRun(bytes memory encodedFraudProof, Dispute memory dispute)
         internal
-        returns (address)
+        returns (address, address[] memory)
     {
         DisputeInvalidOutboundRun memory proof = abi.decode(encodedFraudProof, (DisputeInvalidOutboundRun));
         return _delegatedVerdict(dispute, abi.encodeCall(StateProofFacet.isDisputeOutboundRunInvalid, (dispute, proof)));
@@ -358,7 +363,7 @@ contract DisputeFraudProofFacet is StateChannelCommon {
 
     function _handleDisputeInvalidOutputState(bytes memory encodedFraudProof, Dispute memory dispute)
         internal
-        returns (address)
+        returns (address, address[] memory)
     {
         DisputeInvalidOutputState memory proof = abi.decode(encodedFraudProof, (DisputeInvalidOutputState));
         if (!_isDataLinkedToDisputeInput(
@@ -381,7 +386,7 @@ contract DisputeFraudProofFacet is StateChannelCommon {
     /// `StateProofFacet.isStateProofStepInvalid`.
     function _handleDisputeInvalidStateProof(bytes memory encodedFraudProof, Dispute memory dispute)
         internal
-        returns (address)
+        returns (address, address[] memory)
     {
         DisputeInvalidStateProof memory proof = abi.decode(encodedFraudProof, (DisputeInvalidStateProof));
         return _delegatedVerdict(dispute, abi.encodeCall(StateProofFacet.isStateProofStepInvalid, (dispute, proof)));
@@ -389,7 +394,7 @@ contract DisputeFraudProofFacet is StateChannelCommon {
 
     function _handleDisputeInvalidBalanceInvariant(bytes memory encodedFraudProof, Dispute memory dispute)
         internal
-        returns (address)
+        returns (address, address[] memory)
     {
         DisputeInvalidBalanceInvariant memory proof = abi.decode(encodedFraudProof, (DisputeInvalidBalanceInvariant));
         // the balance invariant is judged on the dispute's latest state
@@ -412,7 +417,7 @@ contract DisputeFraudProofFacet is StateChannelCommon {
     function _handleDisputeOnChainSlashesNotSubset(bytes memory encodedFraudProof, Dispute memory dispute)
         internal
         view
-        returns (address)
+        returns (address, address[] memory)
     {
         address[] memory onChainSlashes = _getOnChainSlashedParticipants(dispute.input.channelId);
         address[] memory disputeSlashes = dispute.input.onChainSlashes;
@@ -433,7 +438,7 @@ contract DisputeFraudProofFacet is StateChannelCommon {
     function _handleTimeoutThreshold(bytes memory encodedFraudProof, Dispute memory dispute)
         internal
         view
-        returns (address)
+        returns (address, address[] memory)
     {
         TimeoutThreshold memory proof = abi.decode(encodedFraudProof, (TimeoutThreshold));
 
@@ -477,7 +482,7 @@ contract DisputeFraudProofFacet is StateChannelCommon {
     function _handleTimeoutNotLinkedToLatestState(bytes memory encodedFraudProof, Dispute memory dispute)
         internal
         pure
-        returns (address)
+        returns (address, address[] memory)
     {
         // check is timeout set
         if (dispute.input.timeout.participant == address(0)) return _invalid();
@@ -493,7 +498,7 @@ contract DisputeFraudProofFacet is StateChannelCommon {
 
     function _handleTimeoutParticipantNotNext(bytes memory encodedFraudProof, Dispute memory dispute)
         internal
-        returns (address)
+        returns (address, address[] memory)
     {
         TimeoutParticipantNotNext memory proof = abi.decode(encodedFraudProof, (TimeoutParticipantNotNext));
 
@@ -516,7 +521,7 @@ contract DisputeFraudProofFacet is StateChannelCommon {
     function _handleTimeoutTooEarly(bytes memory encodedFraudProof, Dispute memory dispute)
         internal
         view
-        returns (address)
+        returns (address, address[] memory)
     {
         TimeoutTooEarly memory proof = abi.decode(encodedFraudProof, (TimeoutTooEarly));
 
@@ -575,7 +580,7 @@ contract DisputeFraudProofFacet is StateChannelCommon {
 
     function _handleTimeoutCalldataPosted(bytes memory encodedFraudProof, Dispute memory dispute)
         internal
-        returns (address)
+        returns (address, address[] memory)
     {
         TimeoutCalldataPosted memory timeoutCalldataPostedProof = abi.decode(encodedFraudProof, (TimeoutCalldataPosted));
         if (_validateTimeoutCalldataPostedProof(timeoutCalldataPostedProof, dispute)) {
@@ -723,7 +728,7 @@ contract DisputeFraudProofFacet is StateChannelCommon {
     function _handleDisputeInvalidBlockInStateProofApplyFraudProof(
         bytes memory encodedFraudProof,
         Dispute memory dispute
-    ) internal returns (address) {
+    ) internal returns (address, address[] memory) {
         DisputeInvalidBlockInStateProofApplyFraudProof memory proof = abi.decode(
             encodedFraudProof, (DisputeInvalidBlockInStateProofApplyFraudProof)
         );

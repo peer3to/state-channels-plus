@@ -153,27 +153,23 @@ contract StateProofFacet is StateChannelCommon {
     }
 
     /**
-     * The dispute's block at `blockIndex` of milestone `milestoneIndex`, one its walk checks, is at the height of a
+     * The dispute's block X at `blockIndex` of milestone `milestoneIndex`, one its walk checks, is at the height of a
      * threshold-final state F of the same fork (`proof.finalProof`) and commits another snapshot: the dispute's
      * history conflicts with the final history. Only F's own height is compared: the final proof proves the snapshot
      * at that height, not which blocks lie below it. When the dispute's latest finalized point
      * (`_latestFinalizedInbound`) consumed more inbound blocks than F, and those extra blocks hold a JOIN of an address
      * outside F's participants, F is no evidence against it: F's history never counted that joiner. Extra blocks that
      * only top up F's participants do not refuse the kill. When that point is the walk's start, F walked from it passes.
-     * `slashes` are the addresses that signed both conflicting final points: F's finality signer set (`_directSignersIn`)
-     * members whose own signature is on the dispute's block, when that block is a final point of the dispute (the
-     * first block of a milestone, but not an unfinalized genesis block zero). A tail block, or F as the walk's start,
-     * slashes nobody.
+     * The checks of the dispute's own data run before the walk of F. `slashes` are `_conflictSlashes`: X is a threshold
+     * hop of the dispute when it is the first block of a milestone above the anchor.
      */
     function isDisputeConflictingWithFinalState(Dispute memory dispute, DisputeConflictsWithFinalState memory proof)
         public
         view
         returns (bool, address[] memory slashes)
     {
-        (bool isFinal, StateSnapshot memory finalPoint, address[] memory finalSigners) =
-            _killFinalPointOf(dispute, proof.finalProof);
         MilestoneProof[] memory milestones = dispute.input.stateProof.milestones;
-        if (!isFinal || proof.milestoneIndex >= milestones.length) return (false, slashes);
+        if (proof.milestoneIndex >= milestones.length) return (false, slashes);
         MilestoneProof memory milestone = milestones[proof.milestoneIndex];
         if (proof.blockIndex >= milestone.blockConfirmations.length) return (false, slashes);
         WalkCursor memory cursor;
@@ -187,20 +183,34 @@ contract StateProofFacet is StateChannelCommon {
         if (
             !decoded || conflicting.transaction.header.channelId != dispute.input.channelId
                 || conflicting.transaction.header.forkId != dispute.input.forkId
-                || conflicting.transaction.header.transactionCnt != finalPoint.blockHeight
-                || conflicting.stateSnapshotHash == keccak256(abi.encode(finalPoint))
         ) return (false, slashes);
         (bool isKnown, bool isStart,, bytes32 finalizedInboundHash) =
             _latestFinalizedInbound(dispute, proof.latestFinalizedSnapshot, proof.finalProof.genesisStateSnapshotData);
         if (!isKnown) return (false, slashes);
+        (bool isFinal, StateSnapshot memory finalPoint, address[] memory finalSigners) =
+            _killFinalPointOf(dispute, proof.finalProof);
+        if (
+            !isFinal || conflicting.transaction.header.transactionCnt != finalPoint.blockHeight
+                || conflicting.stateSnapshotHash == keccak256(abi.encode(finalPoint))
+        ) return (false, slashes);
         if (!isStart && _hasJoinOutsideFinalPoint(dispute.input.channelId, finalPoint, finalizedInboundHash)) {
             return (false, slashes);
         }
-        // the start as the dispute's latest finalized point is a last milestone without a final first block
-        if (proof.blockIndex == 0 && !(isStart && proof.milestoneIndex == milestones.length - 1)) {
-            slashes = _directSignersIn(milestone.blockConfirmations[0], finalSigners);
-        }
-        return (true, slashes);
+        // a block of the run holding the anchor is no threshold hop of the dispute
+        bool isThresholdHop =
+            proof.blockIndex == 0 && !(cursor.useOnChainSnapshot && finalPoint.blockHeight <= cursor.start.blockHeight);
+        return (
+            true,
+            _conflictSlashes(
+                dispute,
+                proof.finalProof.genesisStateSnapshotData,
+                proof.milestoneIndex,
+                proof.blockIndex,
+                isThresholdHop,
+                proof.latestFinalizedSnapshot,
+                finalSigners
+            )
+        );
     }
 
     /// The dispute's latest finalized point, whose inbound head is `finalizedInboundHash`, consumed more inbound blocks
@@ -226,11 +236,12 @@ contract StateProofFacet is StateChannelCommon {
      * that only top up G's participants are no kill. Only the latest finalized point is compared, never an earlier
      * milestone. The walk's start (the anchor or the fork genesis) as that point is never above F, which is walked
      * from it. The proof names that JOIN's block (`joinInboundBlockHash`): the chain holds one inbound chain, so a
-     * stored block whose height lies above G's head and at most F's head is one F consumed and G skipped. F's head
-     * must be a stored block and G's head a stored block or the anchor's inbound head, else the check reverts with
-     * `ErrorInboundMessageBlockNotStored`; a missing inbound block inside F's walk reverts the same way, so neither
-     * kills nor slashes. `slashes` are the addresses that signed both conflicting final points: F's finality signer
-     * set members whose own signature is on G (`_directSignersIn`); F as the walk's start slashes nobody.
+     * stored block whose height lies above G's head and at most F's head is one F consumed and G skipped. Each head
+     * reads its height as a stored block or the anchor's inbound head, else the check reverts with
+     * `ErrorInboundMessageBlockNotStored`; F's head above G's must be a stored block, and a missing inbound block
+     * inside F's walk reverts the same way, so neither kills nor slashes. The checks of the dispute's own data and of
+     * the hint run before the walk of F. `slashes` are `_conflictSlashes` with X = G, the threshold hop of the
+     * dispute's last milestone.
      */
     function isDisputeFinalPointRegression(Dispute memory dispute, DisputeFinalPointRegression memory proof)
         public
@@ -241,70 +252,110 @@ contract StateProofFacet is StateChannelCommon {
             _latestFinalizedInbound(dispute, proof.latestFinalizedSnapshot, proof.finalProof.genesisStateSnapshotData);
         // the height check below also refuses the start; this skips the walk of F
         if (!isKnown || isStart) return (false, slashes);
-        (bool isFinal, StateSnapshot memory finalPoint, address[] memory finalSigners) =
-            _killFinalPointOf(dispute, proof.finalProof);
-        if (!isFinal || finalizedHeight <= finalPoint.blockHeight) return (false, slashes);
         bytes32 channelId = dispute.input.channelId;
-        // G's head may be the anchor's unstored inbound head: every block above it is stored
-        uint256 finalizedInboundHeight = _inboundHeightOf(channelId, finalizedInboundHash);
-        uint256 finalInboundHeight =
-            _storedInboundHeightOf(channelId, finalPoint.snapshotData.latestInboundMessageBlockHash);
-        if (finalizedInboundHeight >= finalInboundHeight) return (false, slashes);
         // the hint replaces a walk of the skipped run: F's own walk already read it
         if (!_hasInboundMessageBlock(channelId, proof.joinInboundBlockHash)) return (false, slashes);
         StoredInboundBlock storage joinBlock = inboundMessageBlockMap[channelId][proof.joinInboundBlockHash];
-        if (joinBlock.blockHeight <= finalizedInboundHeight || joinBlock.blockHeight > finalInboundHeight) {
-            return (false, slashes);
-        }
         if (
             UtilityFacet(utilityFacetAddress)
                 .subtractAddressArrays(joinBlock.joiners, proof.latestFinalizedSnapshot.snapshotData.participants)
                 .length == 0
         ) return (false, slashes);
+        (bool isFinal, StateSnapshot memory finalPoint, address[] memory finalSigners) =
+            _killFinalPointOf(dispute, proof.finalProof);
+        if (!isFinal || finalizedHeight <= finalPoint.blockHeight) return (false, slashes);
+        // G's head may be the anchor's unstored inbound head: every block above it is stored
+        uint256 finalizedInboundHeight = _inboundHeightOf(channelId, finalizedInboundHash);
+        bytes32 finalInboundHash = finalPoint.snapshotData.latestInboundMessageBlockHash;
+        uint256 finalInboundHeight = _inboundHeightOf(channelId, finalInboundHash);
+        if (finalizedInboundHeight >= finalInboundHeight) return (false, slashes);
+        // the run F consumed above G's head is stored up to F's head, so the anchor's unstored head is not one
+        if (!_hasInboundMessageBlock(channelId, finalInboundHash)) {
+            revert ErrorInboundMessageBlockNotStored(channelId, finalInboundHash);
+        }
+        if (joinBlock.blockHeight <= finalizedInboundHeight || joinBlock.blockHeight > finalInboundHeight) {
+            return (false, slashes);
+        }
+        return (
+            true,
+            _conflictSlashes(
+                dispute,
+                proof.finalProof.genesisStateSnapshotData,
+                dispute.input.stateProof.milestones.length - 1,
+                0,
+                true,
+                proof.latestFinalizedSnapshot,
+                finalSigners
+            )
+        );
+    }
+
+    /**
+     * The slash set S of a final-history kill whose conflicting block X of the dispute is block `blockIndex` of
+     * milestone `milestoneIndex`: the members of F's signer set `finalSigners` whose signature counts for X. For a
+     * threshold hop (`isThresholdHop`) that is the union whose signatures prove X final in the dispute's own walk
+     * (`_lastHopSigners`, X's snapshot `latestFinalizedSnapshot`), and S is empty when the walk does not prove it. Else
+     * X is a tail block: its signers and those of the blocks hash-linked after it in its run (virtual voting); a block
+     * that breaks the run's links ends what counts. The first block of an earlier milestone proves no threshold: the
+     * dispute does not carry its snapshot, so S is empty.
+     */
+    function _conflictSlashes(
+        Dispute memory dispute,
+        SnapshotData memory genesisStateSnapshotData,
+        uint256 milestoneIndex,
+        uint256 blockIndex,
+        bool isThresholdHop,
+        StateSnapshot memory latestFinalizedSnapshot,
+        address[] memory finalSigners
+    ) internal view returns (address[] memory slashes) {
         MilestoneProof[] memory milestones = dispute.input.stateProof.milestones;
-        return (true, _directSignersIn(milestones[milestones.length - 1].blockConfirmations[0], finalSigners));
+        address[] memory signers;
+        if (!isThresholdHop) {
+            ThresholdTally memory tally;
+            (, tally,,) = _walkMilestoneBlocks(
+                dispute.input.channelId, dispute.input.forkId, milestones[milestoneIndex], blockIndex, finalSigners
+            );
+            signers = tally.set;
+        } else if (milestoneIndex == milestones.length - 1) {
+            signers = _lastHopSigners(dispute, genesisStateSnapshotData, latestFinalizedSnapshot);
+        }
+        slashes = new address[](signers.length);
+        uint256 count;
+        for (uint256 i = 0; i < signers.length; i++) {
+            if (signers[i] != address(0) && _isAddressInArray(finalSigners, signers[i])) slashes[count++] = signers[i];
+        }
+        return _shrinkAddressArray(slashes, count);
     }
 
-    /// The members of `signerSet` whose own signature is on `confirmation`'s block: the author's signature or a
-    /// confirmation signature. A signature that does not recover is skipped; each member is listed once.
-    function _directSignersIn(BlockConfirmation memory confirmation, address[] memory signerSet)
-        internal
-        view
-        returns (address[] memory signers)
-    {
-        address[] memory found = new address[](signerSet.length);
-        bytes memory encodedBlock = confirmation.signedBlock.encodedBlock;
-        uint256 count = _tryInsertDirectSigner(encodedBlock, confirmation.signedBlock.signature, signerSet, found, 0);
-        for (uint256 i = 0; i < confirmation.signatures.length; i++) {
-            count = _tryInsertDirectSigner(encodedBlock, confirmation.signatures[i], signerSet, found, count);
+    /// The union whose signatures prove the threshold hop of the dispute's last milestone, whose first block commits
+    /// `resultingSnapshot`: that milestone's step of the dispute's walk, from the walk's start or from the run holding
+    /// the anchor before it. Empty when the step does not prove the hop: the threshold is not reached, the union's
+    /// inbound run is not stored, a genesis block zero stays unfinalized, or the milestone before it is a hop above the
+    /// anchor, whose snapshot the dispute does not carry.
+    function _lastHopSigners(
+        Dispute memory dispute,
+        SnapshotData memory genesisStateSnapshotData,
+        StateSnapshot memory resultingSnapshot
+    ) internal view returns (address[] memory) {
+        ProofWalkInput memory input = ProofWalkInput(
+            dispute.input.channelId,
+            dispute.input.forkId,
+            dispute.input.stateProof,
+            genesisStateSnapshotData,
+            new StateSnapshot[](0)
+        );
+        uint256 milestoneIndex = input.stateProof.milestones.length - 1;
+        WalkCursor memory cursor;
+        ProofWalkResult memory result;
+        if (!_openWalk(input, stateSnapshots[input.channelId], cursor)) return result.finalizedSignerSet;
+        result.finalizedSnapshot = cursor.start;
+        // no snapshot of the milestone before: the walk resumes only after a predecessor below or holding the anchor
+        StateSnapshot memory unknownSnapshot;
+        if (milestoneIndex != 0 && !_resumeWalk(input, milestoneIndex, unknownSnapshot, cursor, result)) {
+            return result.finalizedSignerSet;
         }
-        signers = new address[](count);
-        count = 0;
-        for (uint256 i = 0; i < found.length; i++) {
-            if (found[i] != address(0)) signers[count++] = found[i];
-        }
-    }
-
-    function _tryInsertDirectSigner(
-        bytes memory encodedBlock,
-        bytes memory signature,
-        address[] memory signerSet,
-        address[] memory found,
-        uint256 count
-    ) internal view returns (uint256) {
-        (address signer, bool isValid) =
-            UtilityFacet(utilityFacetAddress).retrieveSignerAddress(encodedBlock, signature);
-        if (!isValid) return count;
-        return _tryInsertAddressInThresholdSet(signer, found, count, signerSet);
-    }
-
-    /// The stored height of inbound block `messageBlockHash`. A hash the chain does not store, also the anchor's
-    /// unstored inbound head, reverts with `ErrorInboundMessageBlockNotStored`.
-    function _storedInboundHeightOf(bytes32 channelId, bytes32 messageBlockHash) internal view returns (uint256) {
-        if (!_hasInboundMessageBlock(channelId, messageBlockHash)) {
-            revert ErrorInboundMessageBlockNotStored(channelId, messageBlockHash);
-        }
-        return inboundMessageBlockMap[channelId][messageBlockHash].blockHeight;
+        _walkMilestone(input, milestoneIndex, resultingSnapshot, cursor, result);
+        return result.finalizedSignerSet;
     }
 
     /// The stored inbound run above `lowerInboundHash` up to `upperInboundHash` holds a JOIN of an address outside
@@ -338,6 +389,7 @@ contract StateProofFacet is StateChannelCommon {
     /// `_finalPointOf` for the two kills that read F's inbound: a hop of F whose consumed inbound run the chain does
     /// not store reverts with `ErrorInboundMessageBlockNotStored` for that hop's inbound head, so the challenger is
     /// not slashed for the chain's missing block. The dispute's own walk still reads such a hop as not linked.
+    /// `finalSigners` is F's signer set: the union of F's last hop, or the anchor's participants when F is the anchor.
     function _killFinalPointOf(Dispute memory dispute, ProofWalkInput memory finalProof)
         internal
         view
@@ -352,6 +404,8 @@ contract StateProofFacet is StateChannelCommon {
             );
         }
         finalSigners = walk.finalizedSignerSet;
+        // no hop proved F, so F is the anchor: the chain checked its participants' signatures when it adopted it
+        if (finalSigners.length == 0) finalSigners = stateSnapshots[finalProof.channelId].snapshotData.participants;
     }
 
     function _walkFinalProof(Dispute memory dispute, ProofWalkInput memory finalProof)
@@ -381,20 +435,18 @@ contract StateProofFacet is StateChannelCommon {
         if (milestones.length == 0) return false;
         BlockConfirmation[] memory lastRun = milestones[milestones.length - 1].blockConfirmations;
         if (blockIndex >= lastRun.length) return false;
-        (
-            bool firstDecoded,
-            bool isAnchor,
-            Block memory firstBlock,
-            bool canUseOnChainSnapshot,
-            StateSnapshot memory anchor
-        ) = _latestFinalizedPoint(dispute);
+        (bool firstDecoded, Block memory firstBlock) =
+            UtilityFacet(utilityFacetAddress).tryDecodeBlock(lastRun[0].signedBlock.encodedBlock);
+        (bool canUseOnChainSnapshot, StateSnapshot memory anchor) =
+            _getAnchorSnapshot(dispute.input.channelId, dispute.input.forkId);
         (bool decoded, Block memory challengedBlock) =
             UtilityFacet(utilityFacetAddress).tryDecodeBlock(lastRun[blockIndex].signedBlock.encodedBlock);
         if (!firstDecoded || !decoded) return false;
 
         uint256 firstHeight = firstBlock.transaction.header.transactionCnt;
         uint256 boundaryEnd = 1;
-        if (isAnchor) {
+        // the same-fork anchor at or above the last milestone's first block is the protected boundary
+        if (canUseOnChainSnapshot && firstHeight <= anchor.blockHeight) {
             boundaryEnd = anchor.blockHeight - firstHeight + 1;
         } else if (!canUseOnChainSnapshot && firstHeight == 0) {
             boundaryEnd = 0;
@@ -403,34 +455,25 @@ contract StateProofFacet is StateChannelCommon {
         return !canUseOnChainSnapshot || challengedBlock.transaction.header.transactionCnt > anchor.blockHeight;
     }
 
-    /// The first block of the dispute's last milestone, or the same-fork anchor when that is at or above it
-    /// (`isAnchor`): the protected boundary of `isBlockChallengeEligible`. It is also the dispute's latest finalized
-    /// point, except under a genesis start with block zero first: there `isBlockChallengeEligible` protects nothing,
-    /// and `_latestFinalizedInbound` decides whether block zero is final. False `firstDecoded` when the proof has no
+    /// The first block of the dispute's last milestone. It, or the same-fork anchor when that is at or above it, is the
+    /// protected boundary of `isBlockChallengeEligible`. It is also the dispute's latest finalized point, except under
+    /// a genesis start with block zero first: there `isBlockChallengeEligible` protects nothing, and
+    /// `_latestFinalizedInbound` decides whether block zero is final. False `firstDecoded` when the proof has no
     /// last-milestone block or that block does not decode.
-    function _latestFinalizedPoint(Dispute memory dispute)
+    function _lastMilestoneFirstBlock(Dispute memory dispute)
         internal
         view
-        returns (
-            bool firstDecoded,
-            bool isAnchor,
-            Block memory firstBlock,
-            bool canUseOnChainSnapshot,
-            StateSnapshot memory anchor
-        )
+        returns (bool firstDecoded, Block memory firstBlock)
     {
-        (canUseOnChainSnapshot, anchor) = _getAnchorSnapshot(dispute.input.channelId, dispute.input.forkId);
         MilestoneProof[] memory milestones = dispute.input.stateProof.milestones;
-        if (milestones.length == 0) return (false, false, firstBlock, canUseOnChainSnapshot, anchor);
+        if (milestones.length == 0) return (false, firstBlock);
         BlockConfirmation[] memory lastRun = milestones[milestones.length - 1].blockConfirmations;
-        if (lastRun.length == 0) return (false, false, firstBlock, canUseOnChainSnapshot, anchor);
-        (firstDecoded, firstBlock) =
-            UtilityFacet(utilityFacetAddress).tryDecodeBlock(lastRun[0].signedBlock.encodedBlock);
-        isAnchor =
-            firstDecoded && canUseOnChainSnapshot && firstBlock.transaction.header.transactionCnt <= anchor.blockHeight;
+        if (lastRun.length == 0) return (false, firstBlock);
+        return UtilityFacet(utilityFacetAddress).tryDecodeBlock(lastRun[0].signedBlock.encodedBlock);
     }
 
-    /// The height and inbound head of the dispute's latest finalized point G (`_latestFinalizedPoint`). The anchor as
+    /// The height and inbound head of the dispute's latest finalized point G: the first block of the dispute's last
+    /// milestone, or the same-fork anchor when that is at or above it (`_lastMilestoneFirstBlock`). The anchor as
     /// G is read from the chain; a block as G must be on the dispute's channel and fork and commit `finalizedSnapshot`.
     /// Under a genesis start, block zero is G only when the dispute's last milestone finalizes it (walked with
     /// `genesisStateSnapshotData`); an unfinalized block zero finalizes nothing, so G is the fork genesis. `isStart` when
@@ -441,15 +484,13 @@ contract StateProofFacet is StateChannelCommon {
         StateSnapshot memory finalizedSnapshot,
         SnapshotData memory genesisStateSnapshotData
     ) internal view returns (bool isKnown, bool isStart, uint256 height, bytes32 inboundHash) {
-        (
-            bool firstDecoded,
-            bool atAnchor,
-            Block memory firstBlock,
-            bool canUseOnChainSnapshot,
-            StateSnapshot memory anchor
-        ) = _latestFinalizedPoint(dispute);
+        (bool firstDecoded, Block memory firstBlock) = _lastMilestoneFirstBlock(dispute);
         if (!firstDecoded) return (false, false, 0, bytes32(0));
-        if (atAnchor) return (true, true, anchor.blockHeight, anchor.snapshotData.latestInboundMessageBlockHash);
+        (bool canUseOnChainSnapshot, StateSnapshot memory anchor) =
+            _getAnchorSnapshot(dispute.input.channelId, dispute.input.forkId);
+        if (canUseOnChainSnapshot && firstBlock.transaction.header.transactionCnt <= anchor.blockHeight) {
+            return (true, true, anchor.blockHeight, anchor.snapshotData.latestInboundMessageBlockHash);
+        }
         if (
             firstBlock.transaction.header.channelId != dispute.input.channelId
                 || firstBlock.transaction.header.forkId != dispute.input.forkId
@@ -536,9 +577,9 @@ contract StateProofFacet is StateChannelCommon {
         SnapshotData memory thresholdSnapshotData,
         MilestoneProof memory milestone
     ) public virtual returns (bool isFinal, bytes32 finalizedSnapshotHash) {
-        (bool isLinked, uint256 thresholdCount, bytes32 fromBlockSnapshotHash,) =
+        (bool isLinked, ThresholdTally memory tally, bytes32 fromBlockSnapshotHash,) =
             _walkMilestoneBlocks(bytes32(0), forkId, milestone, 0, thresholdSnapshotData.participants);
         if (!isLinked) return (false, bytes32(0));
-        return (thresholdCount == thresholdSnapshotData.participants.length, fromBlockSnapshotHash);
+        return (tally.count == thresholdSnapshotData.participants.length, fromBlockSnapshotHash);
     }
 }

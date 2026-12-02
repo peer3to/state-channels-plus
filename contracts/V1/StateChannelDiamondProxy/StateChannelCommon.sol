@@ -1020,12 +1020,12 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
         unionParticipants = _deriveMilestoneUnionParticipants(
             input.channelId, result.finalizedSnapshot.snapshotData, resultingSnapshot.snapshotData
         );
-        uint256 thresholdCount;
+        ThresholdTally memory tally;
         uint256 failedIndex;
-        (isLinked, thresholdCount,, failedIndex) =
+        (isLinked, tally,, failedIndex) =
             _walkMilestoneBlocks(input.channelId, input.forkId, milestone, 0, unionParticipants);
         if (!isLinked) return (_blockFault(result, failedIndex), false, unionParticipants);
-        return (true, thresholdCount == unionParticipants.length, unionParticipants);
+        return (true, tally.count == unionParticipants.length, unionParticipants);
     }
 
     function _settleThresholdHop(
@@ -1114,9 +1114,10 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
 
     /**
      * Walks `milestone` from `fromIndex`: every block decodes, stays on `forkId` and the run's channel, links to its
-     * predecessor by hash and height + 1, and carries its author's signature. Counts the distinct
-     * `expectedParticipants` among the authors and confirmation signers. `failedIndex` is the first block that
-     * breaks a rule.
+     * predecessor by hash and height + 1, and carries its author's signature. Tallies the distinct
+     * `expectedParticipants` among the authors and confirmation signers: `tally.set` holds each one found at its
+     * position in `expectedParticipants` (zero elsewhere), `tally.count` their number. `failedIndex` is the first block
+     * that breaks a rule; the tally then holds the signers of the linked blocks before it.
      */
     function _walkMilestoneBlocks(
         bytes32 channelId,
@@ -1127,14 +1128,13 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
     )
         internal
         view
-        returns (bool isLinked, uint256 thresholdCount, bytes32 fromBlockSnapshotHash, uint256 failedIndex)
+        returns (bool isLinked, ThresholdTally memory tally, bytes32 fromBlockSnapshotHash, uint256 failedIndex)
     {
         // TODO - need a gas limit on verifyMilestone and on the state-proof walk, so large proofs that can't be verified won't be spammed
+        tally = ThresholdTally(expectedParticipants, new address[](expectedParticipants.length), 0);
         if (fromIndex >= milestone.blockConfirmations.length) {
-            return (false, 0, bytes32(0), fromIndex);
+            return (false, tally, bytes32(0), fromIndex);
         }
-        ThresholdTally memory tally =
-            ThresholdTally(expectedParticipants, new address[](expectedParticipants.length), 0);
         bytes memory previousEncodedBlock;
         Block memory previousBlock;
         for (uint256 i = fromIndex; i < milestone.blockConfirmations.length; i++) {
@@ -1151,12 +1151,12 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
                     previousEncodedBlock,
                     previousBlock,
                     tally
-                )) return (false, 0, bytes32(0), i);
+                )) return (false, tally, bytes32(0), i);
             if (i == fromIndex) fromBlockSnapshotHash = currentBlock.stateSnapshotHash;
             previousEncodedBlock = currentBlockConfirmation.signedBlock.encodedBlock;
             previousBlock = currentBlock;
         }
-        return (true, tally.count, fromBlockSnapshotHash, 0);
+        return (true, tally, fromBlockSnapshotHash, 0);
     }
 
     /**

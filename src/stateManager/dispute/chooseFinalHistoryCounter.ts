@@ -2,7 +2,7 @@ import { Address } from "@/types/types";
 
 /** A final-history counter the chain accepts, with its slash set and its size as one transaction. */
 export type FinalHistoryCounter = {
-    /** the addresses the kill slashes: they signed both conflicting final points */
+    /** the addresses the kill slashes: they signed both conflicting histories */
     slashes: Address[];
     /** the calldata bytes of the kill sent alone */
     killBytes: number;
