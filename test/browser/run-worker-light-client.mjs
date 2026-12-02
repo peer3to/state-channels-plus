@@ -4,11 +4,12 @@ import {
 } from "./browserGateServer.mjs";
 import { launchChromium } from "./chromiumLaunch.js";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 
 const require = createRequire(import.meta.url);
-const { startPeer3Node } = require("../utils/nodeInfra.js");
+const { peer3NodeBin, startPeer3Node } = require("../utils/nodeInfra.js");
 
 // Budget for the in-page scenario: the page loads the SDK's module graph and
 // the light client's worker loads its own.
@@ -24,6 +25,12 @@ const LIGHT_CLIENT_SUBSCRIBE = "lightClient_subscribeStorage";
  * a node that does not list the endpoints.
  */
 async function startLightClientNode() {
+    // a node without the flag rejects it at startup: ask the binary first
+    const help = spawnSync(peer3NodeBin(), ["--help"], { encoding: "utf8" });
+    if (help.error?.code === "ENOENT")
+        return { skip: "no peer3 node binary was found" };
+    if (!`${help.stdout}${help.stderr}`.includes("--light-client"))
+        return { skip: "the peer3 node binary has no --light-client flag" };
     let node;
     try {
         node = await startPeer3Node({
