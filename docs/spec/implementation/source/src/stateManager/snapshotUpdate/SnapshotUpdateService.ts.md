@@ -10,6 +10,7 @@
 - [`REQ-MSG-5-5XB7DB` (Catch-up MUST be batchable into smaller ranges with identical results)](../../../../../specification/settlement/cross-layer-messages.md#req-msg-5-5xb7db)
 - [`REQ-MSG-7-Q40Q3R` (Same-fork advance MUST consume all pending inbound messages)](../../../../../specification/settlement/cross-layer-messages.md#req-msg-7-q40q3r)
 - [`REQ-LIF-10-QR8NQ9` (Terminal runtime departure)](../../../../../specification/settlement/lifecycle.md#req-lif-10-qr8nq9)
+- [`REQ-PROOFSTORE-11-JKK01Y` (A snapshot update when the stored proof grows)](../../../../../specification/storage/proof-store.md#req-proofstore-11-jkk01y)
 - [`REQ-SP-8-9ZCCEJ` (Construct proofs from the mirrored chain anchor, which may lag the chain but…)](../../../../../specification/disputes/state-proofs.md#req-sp-8-9zccej)
 
 ## UNIT-TEST-SNAPSHOT-UPDATE-SERVICE-1-A4B38N
@@ -42,3 +43,15 @@ Walk, gates, and submission
 - [x] `UNIT-TEST-SNAPSHOT-UPDATE-SERVICE-1-A4B38N.P22` — after that reduction installs, the next post sends one fork update and the chain snapshot moves to the reduced fork
 - [x] `UNIT-TEST-SNAPSHOT-UPDATE-SERVICE-1-A4B38N.P23` — once a zero-participant close deleted the chain snapshot, the same-fork preparation returns no calldata with `canPost` false, builds no state proof and reads no local outbound block, and the post resolves `undefined`
 - [x] `UNIT-TEST-SNAPSHOT-UPDATE-SERVICE-1-A4B38N.P24` — a same-fork preparation for the disputed fork after this node installed its reduced fork, which reset the one stored proof, returns no calldata with `canPost` false instead of throwing for the missing stored proof, and the post for that fork resolves `undefined`
+
+## UNIT-TEST-SIZE-TRIGGERED-POST-1-B9CG33
+
+`postWhenStoredProofGrown` posts the final point only when the record is due, this member is the named poster, the fork has no dispute window and no inbound block waits on chain.
+
+- Setup: A three-peer channel whose record holds one hop above half a small cap; a four-peer channel with the same small cap where a leaver's own exit post is suppressed, so the remaining members' records hold the exit hop and the last hop, with every post suppressed; then a member's top-up on chain, or a dispute without milestones on the fork
+- Oracle: The returned outcome (`NotDue`, `NotPoster`, `PendingInbound`, `DisputedFork`); the chain snapshot stays at genesis when not due
+
+- [x] `UNIT-TEST-SIZE-TRIGGERED-POST-1-B9CG33.P1` — one hop above half the cap: not due, and the chain snapshot does not move
+- [x] `UNIT-TEST-SIZE-TRIGGERED-POST-1-B9CG33.P2` — two hops above half the cap at a member the final point does not name: not poster
+- [x] `UNIT-TEST-SIZE-TRIGGERED-POST-1-B9CG33.P3` — the named member with an unconsumed inbound block on chain: pending inbound, checked before any send
+- [x] `UNIT-TEST-SIZE-TRIGGERED-POST-1-B9CG33.P4` — the named member on a fork with a dispute window: disputed fork, checked before any send

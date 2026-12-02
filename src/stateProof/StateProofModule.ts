@@ -46,6 +46,7 @@ import {
 } from "./types";
 import { Block, BlockCoordinates, StateProof, StateSnapshot } from "@/models";
 import type EventSyncService from "@/stateManager/eventSync/EventSyncService";
+import type { StoredProofSize } from "@/stateManager/snapshotUpdate/sizeTrigger";
 import { findDoubleSigners } from "@/stateManager/utils/findDoubleSigners";
 import type Storage from "@/storage";
 import type { BlockPredecessor } from "@/storage/QueueStorage";
@@ -968,6 +969,35 @@ class StateProofModule {
     ): Promise<StateSnapshot | undefined> {
         await this.storedProofWrites;
         return this.getHeldLocalFinalizedSnapshot(forkId);
+    }
+
+    /**
+     * The size of the stored proof's hops of `forkId`, as a dispute that
+     * posts its auditing data carries them, with its final point; read after
+     * the writes queued before it. Undefined without a stored proof.
+     */
+    public async getStoredProofSize(
+        forkId: ForkId
+    ): Promise<
+        (StoredProofSize & { finalizedSnapshot: StateSnapshot }) | undefined
+    > {
+        await this.storedProofWrites;
+        const view = this.getView(forkId);
+        if (!view) return undefined;
+        const { stateProof, evidence } = this.toProofInput(
+            forkId,
+            view.stored.hops
+        );
+        const encodedHopBytes = evidence.milestoneSnapshots.reduce<number>(
+            (bytes, snapshot) =>
+                bytes + dataLength(Codec.encode(snapshot, Type.StateSnapshot)),
+            dataLength(Codec.encode(stateProof, Type.StateProof))
+        );
+        return {
+            hopCount: view.stored.hops.length,
+            encodedHopBytes,
+            finalizedSnapshot: view.finalized
+        };
     }
 
     public getLastBlockFromMilestone(
@@ -2059,6 +2089,7 @@ class StateProofModule {
             finalized: LoggerUtils.getSnapshotMetadata(advancedTo),
             hopCount: advanced.hops.length
         });
+        this.ports.onStoredProofAdvanced(forkId);
     }
 
     /** The state at `finalized` when held: in storage (the head's), else the head the last append replaced, else the one replayed for it. */

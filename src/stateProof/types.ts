@@ -303,6 +303,8 @@ export type ReceivedProofPorts = {
         history: FinalHistory
     ) => Promise<Address[][]>;
     getSignerAddress: () => Address;
+    /** told after an advance of the stored proof of `forkId` is written; the size trigger reads it */
+    onStoredProofAdvanced: (forkId: ForkId) => void;
     /** installs the state as the latest; `persist` runs in its synchronous step */
     installLatestState: (
         snapshot: StateSnapshot,

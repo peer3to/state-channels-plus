@@ -1005,7 +1005,17 @@ restart survival. Affected layers: storage durability.
 
 ## OQ-SPEC-PROOFSTORE-10-66ZDB2 — Snapshot updates that bound the stored proof
 
-Open. Hops that change membership accumulate between chain anchor advances ([`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](storage/proof-store.md#req-proofstore-2-dbn7sy)), and the
+**Decided by the design owner (review of 2026-11-30, B3):** "By maintaining a single minimal
+stateProof, you can observe its growth, and after it passes a certain byte size, you can upload the
+snapshot on-chain, which moves the anchor and prunes your stateProof." That is alternative (2).
+**Proposed, for the design owner's decision:** the bound and the poster of the size-triggered
+update ([`REQ-PROOFSTORE-11-JKK01Y` (A snapshot update when the stored proof grows)](storage/proof-store.md#req-proofstore-11-jkk01y)). The record is due at two hops or more whose encoding is above half of the dispute upload cap, so a
+dispute built from it keeps room under the cap for its tail and fixed part; one hop is never due,
+since the next final point brings one hop back. The poster is the participant at the final point's
+height modulo the participant count, so one member pays the gas and a poster that does not post is
+replaced at the next final point. A refusal to post is not a fault (alternative (3) is not taken).
+
+Background. Hops that change membership accumulate between chain anchor advances ([`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](storage/proof-store.md#req-proofstore-2-dbn7sy)), and the
 node's disputes and synchronization payloads carry them. The dispute upload cap and the hop count it
 allows ([fraud-proofs.md](disputes/fraud-proofs.md#assumptions-and-constraints),
 [`OQ-32-5NDD24`](open-questions.md#oq-32-5ndd24)) bound an honest proof only while snapshot updates

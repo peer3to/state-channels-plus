@@ -22,6 +22,7 @@
 - [`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../../../../specification/storage/proof-store.md#req-proofstore-8-r38ky5)
 - [`REQ-PROOFSTORE-9-H50Z18` (The tail and the head)](../../../../specification/storage/proof-store.md#req-proofstore-9-h50z18)
 - [`REQ-PROOFSTORE-10-0TA996` (The verdict on a received proof)](../../../../specification/storage/proof-store.md#req-proofstore-10-0ta996)
+- [`REQ-PROOFSTORE-11-JKK01Y` (A snapshot update when the stored proof grows)](../../../../specification/storage/proof-store.md#req-proofstore-11-jkk01y)
 - [`INV-PROOFSTORE-3-VTD51G` (The final point never moves down and never changes at one height)](../../../../specification/storage/proof-store.md#inv-proofstore-3-vtd51g)
 - [`INV-PROOFSTORE-4-H3SWXY` (No write drops a tail block the node signed)](../../../../specification/storage/proof-store.md#inv-proofstore-4-h3swxy)
 - [`REQ-SNAPSTORE-2-Q7E6TQ` (Derived reads fail explicitly)](../../../../specification/storage/snapshots-and-states.md#req-snapstore-2-q7e6tq)

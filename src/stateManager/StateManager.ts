@@ -224,6 +224,8 @@ class StateManager<
                         history
                     ),
                 getSignerAddress: () => this.checksumSignerAddress,
+                onStoredProofAdvanced: (forkId) =>
+                    this.snapshotUpdateService.requestSizeTriggeredPost(forkId),
                 installLatestState: (snapshot, encodedState, persist) =>
                     this.stateApplicationService.unsafeSetLatestState(
                         snapshot.toStruct(),
