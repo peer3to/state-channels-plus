@@ -273,6 +273,35 @@ class AgreementManager {
         return walk!;
     }
 
+    /**
+     * The walk evidence for a proof this peer did not build: the fork
+     * genesis and each milestone's snapshot from storage (else from proof
+     * evidence) by its first block's commitment. An entry the walk never reads (a dropped or anchor-holding
+     * run) is filled with the genesis when storage lacks it; a read entry
+     * that is missing makes that walk report a snapshot mismatch.
+     */
+    public getStoredEvidence(
+        forkId: ForkId,
+        stateProof: StateProofStruct
+    ): StateProofEvidence {
+        const genesis = getGenesisSnapshot(this.storage, forkId);
+        return {
+            genesisStateSnapshotData: genesis.snapshotData,
+            milestoneSnapshots: stateProof.milestones.map(
+                ({ blockConfirmations: [first] }) => {
+                    const block =
+                        first && Block.tryFromBlockConfirmation(first);
+                    const snapshot =
+                        block &&
+                        this.storage.getSnapshotIncludingEvidence(
+                            block.stateSnapshotHash
+                        );
+                    return (snapshot ?? genesis).toStruct();
+                }
+            )
+        };
+    }
+
     /** The same-fork anchor the chain holds, else undefined. */
     public getChainAnchor(forkId: ForkId): Promise<StateSnapshot | undefined> {
         return readAnchor(
@@ -751,6 +780,7 @@ class AgreementManager {
                 ? StateSnapshot.from(result.startSnapshot)
                 : undefined,
             valid: result.valid,
+            snapshotMismatch: result.snapshotMismatch,
             finalizedSnapshot: StateSnapshot.from(result.finalizedSnapshot),
             replayBlockIndex: Number(result.replayBlockIndex),
             failedMilestoneIndex: Number(result.failedMilestoneIndex),

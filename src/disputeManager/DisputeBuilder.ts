@@ -75,6 +75,31 @@ function encodedDisputeBytesOf({
     );
 }
 
+/**
+ * `input` and `auditingData` with the state proof cut to its last milestone,
+ * and the auditing data commitment recomputed over the cut data. The chain
+ * walks that milestone as one hop from its start.
+ */
+function keepLastMilestone(
+    input: DisputeInputStruct,
+    auditingData: DisputeAuditingDataStruct
+): { input: DisputeInputStruct; auditingData: DisputeAuditingDataStruct } {
+    const cutAuditingData: DisputeAuditingDataStruct = {
+        ...auditingData,
+        milestoneSnapshots: auditingData.milestoneSnapshots.slice(-1)
+    };
+    return {
+        input: {
+            ...input,
+            stateProof: { milestones: input.stateProof.milestones.slice(-1) },
+            disputeAuditingDataHash: hash(
+                Codec.encode(cutAuditingData, Type.DisputeAuditingData)
+            )
+        },
+        auditingData: cutAuditingData
+    };
+}
+
 /** The empty timeout input of a dispute that claims no timeout. */
 export function getEmptyTimeoutStruct(): TimeoutStruct {
     return {
@@ -114,11 +139,6 @@ export default class DisputeBuilder {
     // first construction. A failed read is retried on the next construction.
     private readonly readMaxDisputeUploadBytes = memoizeRead(() =>
         this.stateChannelManagerContract.getMaxDisputeUploadBytes()
-    );
-    // The manager's getMaxMilestoneSnapshotBytes (a deploy parameter), read
-    // like the upload cap
-    private readonly readMaxMilestoneSnapshotBytes = memoizeRead(() =>
-        this.stateChannelManagerContract.getMaxMilestoneSnapshotBytes()
     );
 
     constructor(
@@ -190,9 +210,8 @@ export default class DisputeBuilder {
      * through its latest block (persistence-only replay never moves it).
      * `latestStateProof` is used when it still reaches the latest block.
      * undefined when the latest block is below the anchor (this view is
-     * behind the chain) or the replay of a synced run is not finished, when
-     * no valid dispute fits the upload cap, or when a milestone snapshot is
-     * above the chain's bound.
+     * behind the chain) or the replay of a synced run is not finished, or
+     * when no valid dispute fits the upload cap.
      */
     public async constructDispute(
         forkId: ForkId,
@@ -224,8 +243,6 @@ export default class DisputeBuilder {
             await this.build(forkId, latest, builtStateProof)
         );
         if (!result) return undefined;
-        if (!(await this.areMilestoneSnapshotsInBound(forkId, result)))
-            return undefined;
         this.built.set(forkId, { fingerprint: fingerprintOf(latest), result });
         return result;
     }
@@ -326,41 +343,6 @@ export default class DisputeBuilder {
             })
         );
         return undefined;
-    }
-
-    /**
-     * Whether the chain accepts each milestone snapshot of `built`, posted or
-     * not: the upload of a larger one always reverts.
-     */
-    private async areMilestoneSnapshotsInBound(
-        forkId: ForkId,
-        { auditingData: { milestoneSnapshots } }: ConstructDisputeResult
-    ): Promise<boolean> {
-        const maxMilestoneSnapshotBytes =
-            await this.readMaxMilestoneSnapshotBytes();
-        for (const [
-            milestoneIndex,
-            milestoneSnapshot
-        ] of milestoneSnapshots.entries()) {
-            const encodedSnapshotBytes = BigInt(
-                ethers.dataLength(
-                    Codec.encode(milestoneSnapshot, Type.StateSnapshot)
-                )
-            );
-            if (encodedSnapshotBytes <= maxMilestoneSnapshotBytes) continue;
-            this.logger.error(
-                "A milestone snapshot is above the chain's bound: no dispute is built",
-                LoggerUtils.getMilestoneSnapshotBoundMetadata({
-                    forkId,
-                    milestoneSnapshot,
-                    milestoneIndex,
-                    encodedSnapshotBytes,
-                    maxMilestoneSnapshotBytes
-                })
-            );
-            return false;
-        }
-        return true;
     }
 
     /**
@@ -695,9 +677,15 @@ export default class DisputeBuilder {
             (isAllowed) => !isAllowed
         );
         const postedAuditingData = !isOmissionAllowed;
+        // a dispute that omits its auditing data carries only its last
+        // milestone: the omission is decided by that milestone alone
+        const uploaded = postedAuditingData
+            ? { input: disputeInput, auditingData }
+            : keepLastMilestone(disputeInput, auditingData);
 
         const dispute: DisputeStruct = {
             ...draftDispute,
+            input: uploaded.input,
             postedAuditingData
         };
 
@@ -718,14 +706,12 @@ export default class DisputeBuilder {
         };
         this.logger.debug("CONSTRUCTED DISPUTE:", {
             dispute: LoggerUtils.getDisputeMetadata(dispute),
-            auditingData: auditingData
-                ? LoggerUtils.getAuditingMetadata(auditingData)
-                : undefined
+            auditingData: LoggerUtils.getAuditingMetadata(uploaded.auditingData)
         });
         return {
             dispute,
             disputeConfirmation,
-            auditingData,
+            auditingData: uploaded.auditingData,
             fraudProofsToApply,
             observedOnChainSlashes
         };

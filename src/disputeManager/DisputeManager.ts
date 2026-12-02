@@ -219,7 +219,7 @@ class DisputeManager {
             if (!constructed) {
                 this.storage.disputes.storeDisputedFork(forkId, false);
                 this.logger.info(
-                    "no dispute: this view is behind the chain's anchor, a synced run is not replayed to its end, no valid dispute fits the upload cap, or a milestone snapshot is above the chain's bound",
+                    "no dispute: this view is behind the chain's anchor, a synced run is not replayed to its end, or no valid dispute fits the upload cap",
                     { forkId, channelId: this.channelId }
                 );
                 return {};
@@ -333,8 +333,7 @@ class DisputeManager {
             } else {
                 txResponse =
                     await this.stateChannelManagerContract.uploadDispute(
-                        disputeConfirmation,
-                        auditingData.milestoneSnapshots
+                        disputeConfirmation
                     );
             }
 
@@ -592,8 +591,8 @@ class DisputeManager {
 
     /**
      * The upload of `dispute` sent alone: with its auditing data as calldata
-     * when the dispute posts it, else with its milestone snapshots only. Its
-     * calldata and its size.
+     * when the dispute posts it, else the confirmation only. Its calldata and
+     * its size.
      */
     public encodeUpload(
         dispute: DisputeStruct,
@@ -607,7 +606,7 @@ class DisputeManager {
               )
             : this.stateChannelManagerContract.interface.encodeFunctionData(
                   "uploadDispute",
-                  [disputeConfirmation, auditingData.milestoneSnapshots]
+                  [disputeConfirmation]
               );
         return {
             uploadCalldata,

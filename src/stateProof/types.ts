@@ -71,6 +71,8 @@ export type ProofTierWalk = {
     /** the trusted start the tier walked from; undefined for the fork genesis */
     start?: StateSnapshot;
     valid: boolean;
+    /** a supplied milestone snapshot is not the one its block commits to */
+    snapshotMismatch: boolean;
     /** the walk's final point: the start or the last threshold-proven snapshot */
     finalizedSnapshot: StateSnapshot;
     /** the last milestone's unfinalized tail starts here; its length means no tail */

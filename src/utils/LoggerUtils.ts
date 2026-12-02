@@ -37,8 +37,7 @@ import {
 import {
     MessageStruct,
     MessageBlockStruct,
-    SnapshotDataStruct,
-    StateSnapshotStruct
+    SnapshotDataStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
 import {
     DisputeStruct,
@@ -806,27 +805,6 @@ export class LoggerUtils {
                     ? undefined
                     : Number(fit.cutEncodedDisputeBytes),
             lowestHeight: fit.lowestHeight
-        };
-    }
-
-    /** A milestone snapshot of a built dispute measured against the chain's bound of one snapshot. */
-    static getMilestoneSnapshotBoundMetadata(measured: {
-        forkId: ForkId;
-        milestoneSnapshot: StateSnapshotStruct;
-        milestoneIndex: number;
-        encodedSnapshotBytes: bigint;
-        maxMilestoneSnapshotBytes: bigint;
-    }) {
-        return {
-            forkId: measured.forkId,
-            milestoneIndex: measured.milestoneIndex,
-            milestoneSnapshot: LoggerUtils.getSnapshotMetadata(
-                StateSnapshot.from(measured.milestoneSnapshot)
-            ),
-            encodedSnapshotBytes: Number(measured.encodedSnapshotBytes),
-            maxMilestoneSnapshotBytes: Number(
-                measured.maxMilestoneSnapshotBytes
-            )
         };
     }
 
