@@ -753,7 +753,7 @@ Specification cases tested: 17/18. Untested: T1.P6.
 Specification cases tested: 2/2.
 
 [`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](../specification/storage/proof-store.md#req-proofstore-2-dbn7sy)
-Specification cases tested: 20/20.
+Specification cases tested: 21/21.
 
 [`REQ-PROOFSTORE-3-FDNJYN` (Seeding from a verified synchronization)](../specification/storage/proof-store.md#req-proofstore-3-fdnjyn)
 Specification cases tested: 3/3.

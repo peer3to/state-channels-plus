@@ -157,7 +157,9 @@ A dispute audit whose walk accepted the proof and whose replay was valid keeps o
 for that dispute in the dispute store: the latest snapshot the audit accepted and, when held, the
 encoded latest state there ([dispute-evidence.md](../storage/dispute-evidence.md)). No block,
 snapshot, state or membership change point is written for it, and no proof is kept. When a hop's
-final block that the walk verified conflicts with the block held at its height, nothing is kept. The
+final block that the walk verified conflicts with the block held at its height, the audit result
+is kept as well, and the conflict is judged again (proposed, for the design owner's decision,
+2026-12-02: the reduction needs it, and the auditor follows the reduced fork). The
 reduce data of the dispute's window, the final-dispute genesis and the audit's further checks read
 it. It is dropped with the fork it belongs to once the node releases that fork
 ([`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../storage/proof-store.md#req-proofstore-8-r38ky5)).
@@ -1085,7 +1087,7 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-10-jmvhtb.t4.p13"></a>`REQ-SP-10-JMVHTB.T4.P13` — A former spectator now participating holds no older blocks and snapshots after anchor movement, yet rebuilds and serves a verified proof, constructs a chain-verified dispute proof and posts a newer snapshot.
 
-<a id="req-sp-10-jmvhtb.t4.p14"></a>`REQ-SP-10-JMVHTB.T4.P14` — A peer frozen by its own dispute audits and stores a higher replay chain with its snapshots and full states, adds no own confirmation or active-view advance, keeps its own constructed dispute at the frozen commitment, and resolves using the higher state.
+<a id="req-sp-10-jmvhtb.t4.p14"></a>`REQ-SP-10-JMVHTB.T4.P14` — A peer frozen by its own dispute audits a higher replay chain and keeps its latest snapshot and full state as the audit result (the replayed chain stays out of block history), adds no own confirmation or active-view advance, keeps its own constructed dispute at the frozen commitment, and resolves using the higher state.
 
 <a id="req-sp-10-jmvhtb.t4.p15"></a>`REQ-SP-10-JMVHTB.T4.P15` — Between the install of a synchronized final point whose run ends above it and the replay of that run, the observer builds no dispute and answers a synchronization request with no state, with no verdict on either side; after the replay it rebuilds a chain-verified proof and dispute.
 
@@ -1165,7 +1167,7 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-10-jmvhtb.t5.p7"></a>`REQ-SP-10-JMVHTB.T5.P7` — Applying known proof data twice then new data produces state-install counts 1/0/1, zero replay on repetition, preserves earlier block hashes, and yields the new state and a chain-valid reconstruction.
 
-<a id="req-sp-10-jmvhtb.t5.p8"></a>`REQ-SP-10-JMVHTB.T5.P8` — A synced unfinalized tail persists both replayed blocks, their snapshots and full states and advances the active head through the tail.
+<a id="req-sp-10-jmvhtb.t5.p8"></a>`REQ-SP-10-JMVHTB.T5.P8` — A synced unfinalized tail persists both replayed blocks and their snapshots, keeps the full state of the head only (not of the tail block below it), and advances the active head through the tail.
 
 <a id="req-sp-10-jmvhtb.t5.p9"></a>`REQ-SP-10-JMVHTB.T5.P9` — A wholly pre-anchor milestone with forged participant snapshot is skipped without storing its block/snapshot; retained proof syncs and reconstructs from the anchor.
 
@@ -1337,11 +1339,11 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-9-rnxp56.t6.p6"></a>`REQ-SP-9-RNXP56.T6.P6` — A blind pending auditor confirms the real final head and correct tail using required posted data before gossip restoration; all listed auditors then confirm, store no counter and do not slash the self-removing submitter.
 
-<a id="req-sp-9-rnxp56.t6.p7"></a>`REQ-SP-9-RNXP56.T6.P7` — A participant initially holding only the anchor height accepts an omitted-data dispute spanning the anchor and unfinalized tail, obtains latest snapshot and application state, and stores no counter despite a pending signer absent from the first block.
+<a id="req-sp-9-rnxp56.t6.p7"></a>`REQ-SP-9-RNXP56.T6.P7` — A participant initially holding only the anchor height accepts an omitted-data dispute spanning the anchor and unfinalized tail, keeps the latest snapshot and application state as its audit result with the replayed tail out of block history, and stores no counter despite a pending signer absent from the first block.
 
-<a id="req-sp-9-rnxp56.t6.p8"></a>`REQ-SP-9-RNXP56.T6.P8` — A pending participant initially holding only anchor height accepts an omitted-data anchored tail, persists latest snapshot and application state, stores no counter and remains pending.
+<a id="req-sp-9-rnxp56.t6.p8"></a>`REQ-SP-9-RNXP56.T6.P8` — A pending participant initially holding only anchor height accepts an omitted-data anchored tail, keeps the latest snapshot and application state as its audit result with the replayed tail out of block history, stores no counter and remains pending.
 
-<a id="req-sp-9-rnxp56.t6.p9"></a>`REQ-SP-9-RNXP56.T6.P9` — With last-run head above the chain anchor and signatures from every required peer including pending joiner, chain omission permission is true; blind participant and pending auditor accept and recover the latest tail state from their own final head.
+<a id="req-sp-9-rnxp56.t6.p9"></a>`REQ-SP-9-RNXP56.T6.P9` — With last-run head above the chain anchor and signatures from every required peer including pending joiner, chain omission permission is true; blind participant and pending auditor accept and recover the latest tail state from their own final head as their audit result, the replayed tail out of block history.
 
 <a id="req-sp-9-rnxp56.t6.p10"></a>`REQ-SP-9-RNXP56.T6.P10` — When a pending signer makes omission impermissible, auditors accept the posted-data dispute; a direct copy marked unposted instead returns the availability counter, while normal resolution slashes the original block offender.
 

@@ -39,6 +39,7 @@ block's snapshot of each milestone of the own proof with the points of the store
 - `the height is the mirrored anchor's → no proof`: UNIT-TEST-STATE-PROOF-MODULE-2-PW7PY7.P4, REQ-PROOFSTORE-6-X7FT2K.T2.P6
 - `a block appended that is final, with no advance call → the stored proof advances by itself to it`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P23, REQ-PROOFSTORE-2-DBN7SY.T1.P19
 - `a signature that makes the tail block final, with no advance call → the stored proof advances by itself to it`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P24, REQ-PROOFSTORE-2-DBN7SY.T1.P20
+- `a block that makes the head below it final is appended → a read right after the append sees the new final point: the advance needs no replay`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P26, REQ-PROOFSTORE-2-DBN7SY.T1.P21
 - `a join hop, then a final point above it → the join hop is gone`: UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P1, REQ-PROOFSTORE-2-DBN7SY.T1.P5
 - `an exit hop, then final points above it → the exit hop stays, the last hop is replaced`: UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P2, REQ-PROOFSTORE-2-DBN7SY.T1.P6
 - `a member that joins and exits inside one hop → that hop stays`: UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P3, REQ-PROOFSTORE-2-DBN7SY.T1.P7

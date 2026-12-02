@@ -128,7 +128,11 @@ peer data is an invalid-proof verdict; skipped prefixes remain unchecked.
 The final point comes from the auditor's stored proof only. A dispute audit keeps no proof: it
 keeps only its audit result, the dispute's latest snapshot and, when held, its state
 ([`REQ-SP-10-JMVHTB`](state-proofs.md#req-sp-10-jmvhtb)), so a final point another audit verified is never a conflict final
-point. An audit whose verified final block conflicts with a block the auditor holds keeps nothing.
+point. An audit whose verified final block conflicts with a block the auditor holds keeps its audit
+result as well: the reduction of the window needs that dispute's latest snapshot and state, and the
+auditor follows the reduced fork; the result is dropped with the fork it was audited on (proposed, for
+the design owner's decision, 2026-12-02: the rule that a conflicting proof keeps nothing belonged to
+the deleted evidence store).
 
 The two final-history counters (`DisputeConflictsWithFinalState`, then `DisputeFinalPointRegression`)
 are tried before the proof tiers, again after each valid tier walk, and again when the verified

@@ -180,7 +180,7 @@ The stored proof is kept minimal: covered hops are dropped, each run is cut to i
 
 The tail and the head follow executed blocks, admitted signatures and installs, and no write loses a block.
 
-- Setup: The staged histories of the minimal-proof cases, appended to a peer's stored proof in order, twice, out of order or unlinked, signed late, advanced, re-rooted, and installed above and below the head or on another fork
+- Setup: The staged histories of the minimal-proof cases, appended to a peer's stored proof in order, twice, out of order or unlinked, signed late, advanced, re-rooted, and installed above and below the head or on another fork. The staged blocks do not execute, so an advance or re-root gets their staged states in the state store in place of the open tail's replay; the supplied states not kept at the final point or the head are dropped after it
 - Oracle: The final height, the heights and signers of the tail, the head height and the state at it, against hand-written values; the encoded record unchanged where a write is refused
 
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P1` — an executed block is appended: it is the tail, and the head is the state after it
@@ -206,12 +206,13 @@ The tail and the head follow executed blocks, admitted signatures and installs, 
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P23` — a final block appended with no advance call: the stored proof advances to it by itself
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P24` — a late signature that makes a tail block final, with no advance call: the stored proof advances to it by itself
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P25` — a signature on the final block of a one-hop proof: the last hop's run is cut to the final block
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P26` — a block that makes the head below it final appended: a read right after the append sees the new final point, the advance needs no replay
 
 ## UNIT-TEST-STATE-PROOF-MODULE-6-GF1SDF
 
 After every write of the stored proof the fork holds its points alone.
 
-- Setup: Store a factory-built history through the stored proof; advance, re-root and store a block as a dispute audit does; read the held block, snapshot and state at every height.
+- Setup: Store a factory-built history through the stored proof; advance, re-root and store a block as a dispute audit does; read the held block, snapshot and state at every height. An advance or re-root gets the staged states in the state store in place of the open tail's replay (the staged blocks do not execute); the supplied states not kept at the final point or the head are dropped after it.
 - Oracle: The held points per height equal a hand-written list.
 
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-6-GF1SDF.P1` — blocks are appended above a final point that does not move: only the final point (the genesis) and the head keep a state; the blocks between keep their block and snapshot

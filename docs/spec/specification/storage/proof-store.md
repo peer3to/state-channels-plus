@@ -243,7 +243,11 @@ of the record or of the held points. A dispute on the fork does not delay it. Wh
 
 The state after a tail block below the head is not kept: a reader that needs it replays the tail
 from the final point (proposed, for the design owner's decision, 2026-12-02; Luka: "keep states only
-for the final point and the head. Drop replayed blocks when the audit ends."). Memory therefore stays
+for the final point and the head. Drop replayed blocks when the audit ends."). One exception keeps
+the common advance free of a replay: an append keeps the state of the head it replaces in memory, one
+point only, until an advance writes or the next append replaces it, so the advance that the append
+starts moves the final point to that block inside the write queue and a read right after the append
+sees it (proposed, for the design owner's decision, 2026-12-02). Memory therefore stays
 bounded on a live fork whose final point stalls. A dispute replay stores no block, snapshot or state:
 its points live in memory until the audit ends, and its latest point is that dispute's audit result
 ([`REQ-SP-10-JMVHTB`](../disputes/state-proofs.md#req-sp-10-jmvhtb)). A walk reads the final point
@@ -615,6 +619,8 @@ final point.
 
 <a id="req-proofstore-2-dbn7sy.t1.p20"></a>`REQ-PROOFSTORE-2-DBN7SY.T1.P20` — A late signature that makes a tail block final, with no other trigger: the record advances to it.
 
+<a id="req-proofstore-2-dbn7sy.t1.p21"></a>`REQ-PROOFSTORE-2-DBN7SY.T1.P21` — A block that makes the head below it final appended: a read right after the append sees the new final point; the advance needs no replay.
+
 #### <a id="req-proofstore-3-fdnjyn.t1"></a>`REQ-PROOFSTORE-3-FDNJYN.T1`
 
 **Requirements / invariants:**
@@ -661,7 +667,7 @@ point with its state are kept; every peer re-roots on the chain update.
 
 <a id="req-proofstore-4-xb8z9w.t1.p3"></a>`REQ-PROOFSTORE-4-XB8Z9W.T1.P3` — A re-root at the snapshot below the final point, where the state at the new anchor and the blocks below the final point are pruned, passes from the record's own hop: the anchor moves there, the hop and the final point with its state are kept.
 
-<a id="req-proofstore-4-xb8z9w.t1.p4"></a>`REQ-PROOFSTORE-4-XB8Z9W.T1.P4` — A re-root at a snapshot no kept hop verifies from (the stored final point) whose state is not held: the record is kept unchanged and nothing is deleted.
+<a id="req-proofstore-4-xb8z9w.t1.p4"></a>`REQ-PROOFSTORE-4-XB8Z9W.T1.P4` — A re-root at a snapshot no kept hop verifies from (the stored final point) whose state is not in the state store: the record restarts there from the final state it keeps, with no hop; the final point with its state, the tail and the head stay.
 
 <a id="req-proofstore-4-xb8z9w.t1.p5"></a>`REQ-PROOFSTORE-4-XB8Z9W.T1.P5` — A re-root at a snapshot inside a hop: the hop stays, its run cut to the signers from the new anchor.
 
@@ -842,7 +848,7 @@ final-point block whose block below is deleted and fails no operation.
 
 <a id="req-proofstore-8-r38ky5.t1.p32"></a>`REQ-PROOFSTORE-8-R38KY5.T1.P32` — The final point stalls while a participant drops every block and the others author an unfinalized tail: a live peer holds the full state only at its final point and its head, and every tail block and snapshot.
 
-<a id="req-proofstore-8-r38ky5.t1.p33"></a>`REQ-PROOFSTORE-8-R38KY5.T1.P33` — An advance moves an auditor's final point and prunes the old final point's state between its audit's walk start and replay: the replay starts from the state read with the walk start, the audit is judged valid, and its latest state is the audit result.
+<a id="req-proofstore-8-r38ky5.t1.p33"></a>`REQ-PROOFSTORE-8-R38KY5.T1.P33` — An advance moves an auditor's final point and prunes the old final point's state between its audit's walk start and replay: the replay starts from the state read with the walk start and its latest state is the audit result; the advance took the auditor past the dispute's latest block, so the audit counters with `DisputeNotLatestState`.
 
 #### <a id="req-proofstore-9-h50z18.t1"></a>`REQ-PROOFSTORE-9-H50Z18.T1`
 
