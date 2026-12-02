@@ -1334,8 +1334,11 @@ export async function stageJoinerBypassServedBySync(h: MathPeerTestHarness) {
  * {@link stageSeatedJoinerHistory}, then a fresh spectator syncs while every
  * running peer serves the colluders' bypass proof ({@link servingJoinerBypass}):
  * it installs that side chain, which never consumes seated Charlie's JOIN,
- * and stays connected to Charlie. Returns the history, the spectator, the
- * side chain's final point and Charlie's head.
+ * and stays connected to Charlie. Then Charlie's history gains one final
+ * block at the side chain's final height, which the spectator does not
+ * receive: a proof that ends below the side chain's final point is an old
+ * proof to the spectator, so Charlie's must reach that height. Returns the
+ * history, the spectator, the side chain's final point and Charlie's head.
  */
 export async function stageSpectatorOnSideChain(h: MathPeerTestHarness) {
     const history = await stageSeatedJoinerHistory(h);
@@ -1347,10 +1350,26 @@ export async function stageSpectatorOnSideChain(h: MathPeerTestHarness) {
         "the spectator installed the side chain"
     ).to.equal(String(finalSnapshot.hash));
     await waitForMutualConnection(h, spectator, charlie);
+    const restoreGossip = await h.rpcStub.dropNetworkConfirmations(
+        spectator.index
+    );
+    try {
+        await h.transition.advanceState({
+            count: 1,
+            waitForPeers: [history.aliceIndex, history.bobIndex, charlie.index],
+            waitForFinalization: true
+        });
+    } finally {
+        await restoreGossip();
+    }
     const charlieHead = (await h
         .control(charlie)
         .query.getLatestBlockHeight(history.forkId)
         .request())!;
+    expect(
+        charlieHead,
+        "Charlie's head reaches the side chain's final height"
+    ).to.be.at.least(finalSnapshot.blockHeight);
     return { history, spectator, finalSnapshot, charlieHead };
 }
 

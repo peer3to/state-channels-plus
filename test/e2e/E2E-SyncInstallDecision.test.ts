@@ -180,7 +180,7 @@ describe("E2E: Sync install decision", function () {
         ).to.equal(false);
     });
 
-    it("a spectator that synced the colluders' side chain past seated Charlie's JOIN joins the channel and then asks Charlie, whose final history kills its own → the request blames Charlie for nothing and the pending joiner disputes at once; Charlie kills that dispute with DisputeFinalPointRegression, which slashes exactly Alice and Bob and not the joiner, and the reduction continues Charlie's history with the joiner seated", async function () {
+    it("a spectator that synced the colluders' side chain past seated Charlie's JOIN joins the channel and then asks Charlie, whose final history kills its own → the request blames Charlie for nothing and the pending joiner disputes at once; Charlie kills that dispute with one final-history kill, which slashes exactly Alice and Bob and not the joiner, and the reduction continues Charlie's history with the joiner seated", async function () {
         const h = TestSession.getHarness();
         const { history, spectator, charlieHead } =
             await stageSpectatorOnSideChain(h);
@@ -216,9 +216,14 @@ describe("E2E: Sync install decision", function () {
         });
         const kill = await readDisputeKill(h, spectator.address);
         expect(kill.killer).to.equal(charlie.address);
-        expect(kill.appliedProofTypes).to.deep.equal([
+        // Charlie's final block at the side chain's final height conflicts
+        // with it, and his final history consumed the JOIN it skips: either
+        // final-history kill holds, the auditor applies the first it finds
+        expect(kill.appliedProofTypes).to.have.length(1);
+        expect([
+            DisputeFraudProofType.DisputeConflictsWithFinalState,
             DisputeFraudProofType.DisputeFinalPointRegression
-        ]);
+        ]).to.include(kill.appliedProofTypes[0]);
         const successorState = await expectReductionContinuesCharlie(
             h,
             history,

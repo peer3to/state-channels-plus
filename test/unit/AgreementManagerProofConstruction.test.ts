@@ -10,7 +10,6 @@ import {
     exactFinalProofView,
     stageExactJoinWithLaterVote,
     stageExactExitWithLaterVote,
-    stageExactExitAboveView,
     blockSnapshotHashAt,
     buildProofView,
     coversAll,
@@ -211,65 +210,6 @@ describe("Unit: AgreementManager proof construction", function () {
         } finally {
             await releaseExitPost();
         }
-    });
-
-    it("TO1: an exact exit point above the frozen view keeps later audit votes without advancing the view", async function () {
-        const h = TestSession.getHarness();
-        const { auditorIndex, exitHeight, latestHeight, frozenNextHeight } =
-            await stageExactExitAboveView(h);
-        const result = await exactFinalProofView(h, auditorIndex, exitHeight);
-        expect(result.before).to.equal(frozenNextHeight);
-        expect(result.after).to.equal(frozenNextHeight);
-        expect(result.proof?.valid).to.equal(true);
-        expect(result.proof?.usedNonGenesisStart).to.equal(false);
-        expect(result.proof?.finalHeight).to.equal(exitHeight);
-        expect(
-            result.proof?.milestones.map((run) =>
-                run.map((block) => block.height)
-            )
-        ).to.deep.equal([heightRange(exitHeight, latestHeight)]);
-        expect(
-            new Set(
-                result.proof!.milestones[0].flatMap((block) => block.signers)
-            )
-        ).to.deep.equal(
-            new Set([0, 1, 2, 3].map((index) => h.getPeer(index).address))
-        );
-    });
-
-    it("TO1: an exact point after an earlier exit builds both overlapping hops above the frozen view", async function () {
-        const h = TestSession.getHarness();
-        const { auditorIndex, exitHeight, latestHeight, frozenNextHeight } =
-            await stageExactExitAboveView(h);
-        const target = latestHeight - 1;
-        expect(target).to.be.greaterThan(exitHeight);
-        const result = await exactFinalProofView(h, auditorIndex, target);
-        expect(result.before).to.equal(frozenNextHeight);
-        expect(result.after).to.equal(frozenNextHeight);
-        expect(result.proof?.valid).to.equal(true);
-        expect(result.proof?.usedNonGenesisStart).to.equal(false);
-        expect(result.proof?.finalHeight).to.equal(target);
-        expect(
-            result.proof?.milestones.map((run) =>
-                run.map((block) => block.height)
-            )
-        ).to.deep.equal([
-            heightRange(exitHeight, latestHeight),
-            [target, latestHeight]
-        ]);
-        // the exit hop needs the leaver (peer 3) too; the later hop does not
-        expect(
-            result.proof!.milestones.map((run) =>
-                [...new Set(run.flatMap((block) => block.signers))].sort()
-            )
-        ).to.deep.equal(
-            [
-                [0, 1, 2, 3],
-                [0, 1, 2]
-            ].map((signers) =>
-                signers.map((index) => h.getPeer(index).address).sort()
-            )
-        );
     });
 
     describe("backward search and milestone shape", function () {

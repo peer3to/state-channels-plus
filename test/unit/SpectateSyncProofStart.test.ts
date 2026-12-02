@@ -672,7 +672,7 @@ describe("Unit: SpectateService sync proof verification order", function () {
             ).to.equal(true);
         });
 
-        it("an observer whose local diamond missed a consumed top-up is served the channel's history with every block from height 1 signed a second time → no kill in either direction, but a block pair at a height it holds: not installed and no blame; the observer, a spectator, stores no double-sign proof, opens no dispute and aborts", async function () {
+        it("an observer whose local diamond missed a consumed top-up is served the channel's history with every block from height 1 signed a second time → no kill in either direction, but a block pair at a height it holds: not installed, and the responder, a signer of both blocks, is rejected and blacklisted; the observer, a spectator, stores no double-sign proof, opens no dispute and aborts", async function () {
             const h = TestSession.getHarness();
             const staged = await stageRelinkedHistoryOverMissedTopUp(h);
             const { requester, forkId } = staged;
@@ -703,8 +703,10 @@ describe("Unit: SpectateService sync proof verification order", function () {
                 expect(outcome.localFinalizedHeights).to.deep.equal([
                     staged.localFinalized.height
                 ]);
-                expect(outcome.rejections).to.deep.equal([]);
-                expect(outcome.blacklisted).to.equal(false);
+                expect(outcome.rejections).to.deep.equal([
+                    "both histories signed by the responder"
+                ]);
+                expect(outcome.blacklisted).to.equal(true);
                 expect(await stub.isAbortHeld().request()).to.equal(true);
                 const participants = [0, 1, 2].map(
                     (index) => h.getPeer(index).address

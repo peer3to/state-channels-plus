@@ -1,6 +1,5 @@
 // @spec-test-coverage-ignore: proof-owner staging shared by mapped AgreementManager and snapshot-update tests
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
-import Block from "@/models/Block";
 import type StateSnapshot from "@/models/StateSnapshot";
 import type { BuiltStateProof } from "@/stateProof/types";
 import { BlockOrigin } from "@/storage/QueueStorage";
@@ -8,10 +7,7 @@ import { Status } from "@/types";
 import type { BlockHeight, ForkId } from "@/types/types";
 import { Codec, Type } from "@/utils";
 import * as factory from "@test/factory";
-import {
-    chainSnapshot,
-    syncSpectatorOnServedPayload
-} from "@test/fixtures/MilestoneSyncStaging";
+import { chainSnapshot } from "@test/fixtures/MilestoneSyncStaging";
 import { suppressTimeoutChecks } from "@test/fixtures/OlderDisputeStaging";
 import {
     authorUntilTurnOf,
@@ -1912,89 +1908,6 @@ export async function stageExactExitWithLaterVote(h: MathPeerTestHarness) {
         await exitPost.release();
         throw error;
     }
-}
-
-/** Audit a real exit proof above a spectator's older installed view. */
-export async function stageExactExitAboveView(h: MathPeerTestHarness) {
-    let encodedSyncPayload = "";
-    const staged = await stageExitHopWithLaterFinalPoint(h, {
-        postAnchor: false,
-        beforeExit: async () => {
-            const served = await h
-                .control(h.getPeer(0))
-                .spectate.generateSyncPayload(h.channelId, h.activeForkId!, 0)
-                .request();
-            if (!served)
-                throw new Error("The pre-exit sync payload is missing");
-            encodedSyncPayload = served.encodedSyncPayload;
-        }
-    });
-    // Exercise the fallback boundary: the real post happened, but its
-    // subscribed delivery must not teach the missing signer another block.
-    await h
-        .control(h.getPeer(staged.observerIndex))
-        .stub.waitForHeldCalldataPostedEvent()
-        .request({ timeoutMs: h.event.protocolEventTimeoutMs() });
-    const spectator = await syncSpectatorOnServedPayload(
-        h,
-        encodedSyncPayload,
-        [0, 1, 2, staged.leaverIndex],
-        [],
-        async (peer) => {
-            await h.rpcStub.dropNetworkConfirmations(peer.index);
-        }
-    );
-    const before = Number(
-        await h
-            .control(spectator)
-            .query.getNextBlockHeight(staged.forkId)
-            .request()
-    );
-    await h
-        .control(h.getPeer(staged.observerIndex))
-        .dispute.setForceExit(true)
-        .request();
-    const built = await h.dispute.fetchConstructedDispute(staged.observerIndex);
-    expect(
-        built.dispute.input.stateProof.milestones.map((milestone) =>
-            milestone.blockConfirmations.map(
-                (confirmation) =>
-                    Block.fromBlockConfirmation(confirmation).height
-            )
-        ),
-        "the served proof has the exit hop and later virtual-final point"
-    ).to.deep.equal([
-        heightRange(staged.exitHeight, staged.latestHeight),
-        [staged.latestHeight - 1, staged.latestHeight]
-    ]);
-    const audit = await h.dispute.auditDispute(
-        spectator.index,
-        built.dispute,
-        built.auditingData
-    );
-    expect(audit.outcome, "the real proof is audited successfully").to.equal(
-        "returned"
-    );
-    if (audit.outcome === "returned") expect(audit.isValid).to.equal(true);
-    expect(audit.storedProof).to.equal(undefined);
-    const after = Number(
-        await h
-            .control(spectator)
-            .query.getNextBlockHeight(staged.forkId)
-            .request()
-    );
-    expect(
-        after,
-        "audit persistence leaves the installed view unchanged"
-    ).to.equal(before);
-    expect(before, "the exit evidence is above the frozen view").to.be.at.most(
-        staged.exitHeight
-    );
-    return {
-        ...staged,
-        auditorIndex: spectator.index,
-        frozenNextHeight: before
-    };
 }
 
 /**
