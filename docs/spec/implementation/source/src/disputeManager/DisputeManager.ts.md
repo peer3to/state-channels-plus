@@ -87,7 +87,7 @@ Escalation guard: once per fork, rollback on failure, serialized
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P53` — the upload of a mined kill-and-dispute multicall is refused with a custom error no dispute handler takes (`ErrorDisputerNotMsgSender`): the kill landed once in the multicall, the marker rolls back, `dispute` rejects with that refusal and no kill is sent alone
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P54` — the upload of a mined kill-and-dispute multicall is refused without revert data while its all-or-nothing estimate succeeded: nothing classifies the refusal, so `dispute` rejects, the marker rolls back, the kill landed once in the multicall and none is sent alone
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P56` — a snapshot that passes a stored forged-inbound proof's height between construction and mining reverts the multicall with `RaceConditionBlockHeightTooOld`: no rejection, and the dispute is rebuilt once and sent again
-- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P57` — a kill-and-dispute multicall reverted as a whole by its kill: the upload is sent again without the kill and lands, the kill then goes alone, and the dispute's initiation is reported once
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P57` — a kill-and-dispute multicall reverted as a whole by its moot kill: the upload is sent again without the kill and lands, the kill then goes alone, and the dispute's initiation is reported once
 
 ## UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T
 

@@ -114,7 +114,8 @@ Replay follows the same tier order. Each attempt replays from that tier's verifi
 state, so a chain anchor can exclude a bad earlier transition. Absent local data is never
 evidence: when the dispute audit omits auditing data and this peer does not hold a milestone
 snapshot the chain-tier counter needs, or the chain tier's replay base state is neither held nor
-posted with its committed hash, the audit logs it and does not judge that proof. It stores no
+posted with its committed hash, or the proof's latest point is the accepted walk's final point
+and this peer does not hold its state, the audit logs it and does not judge that proof. It stores no
 counter from it and still applies the checks that need no state: the not-latest-state check, a
 timeout not linked to the proof's latest state, and a timeout at or below this peer's
 threshold-final state (the chain judges that counter before it is stored). The timeout checks
@@ -594,7 +595,7 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-10-jmvhtb.t2.p6"></a>`REQ-SP-10-JMVHTB.T2.P6` — A pending auditor replays a tail whose resulting participant set seats it; no replayed block is stored, the latest state is the audit result, and local status, active height and force-join fields stay unchanged.
 
-<a id="req-sp-10-jmvhtb.t2.p7"></a>`REQ-SP-10-JMVHTB.T2.P7` — A pending auditor replays a tail that leaves its join unconsumed; the latest full state is the audit result while pending status, active height and force-join fields stay unchanged.
+<a id="req-sp-10-jmvhtb.t2.p7"></a>`REQ-SP-10-JMVHTB.T2.P7` — A pending auditor replays a tail that leaves its join unconsumed; the latest full state is the audit result while pending status and force-join fields stay unchanged, and the merge of the accepted proof moves the active height to the proof's final point.
 
 <a id="req-sp-10-jmvhtb.t2.p8"></a>`REQ-SP-10-JMVHTB.T2.P8` — A dispute carrying a forged, validly signed block as unexecuted support above its tail is audited before the honest dispute whose tail replays the real block at that height; neither the forged nor the real block is stored, and the honest dispute is valid with no counter.
 
@@ -616,7 +617,7 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-10-jmvhtb.t2.p21"></a>`REQ-SP-10-JMVHTB.T2.P21` — Two audits in one window: the lagging participant audits the window's dispute, then a second dispute of the same head; both are valid with no counter, nothing replayed is stored, the head's state is an audit result, and the window's reduce data is found.
 
-<a id="req-sp-10-jmvhtb.t2.p22"></a>`REQ-SP-10-JMVHTB.T2.P22` — A dispute whose last milestone ends at its final point, with auditing data omitted, audited by a node that does not hold that point's state: nothing is replayed; the audit result holds the latest snapshot and no state.
+<a id="req-sp-10-jmvhtb.t2.p22"></a>`REQ-SP-10-JMVHTB.T2.P22` — A dispute whose last milestone ends at its final point, with auditing data omitted, audited by a node that does not hold that point's state: nothing is replayed and the audit returns without judging the proof; the audit result holds the latest snapshot and no state.
 
 #### <a id="req-sp-9-rnxp56.t2"></a>`REQ-SP-9-RNXP56.T2`
 

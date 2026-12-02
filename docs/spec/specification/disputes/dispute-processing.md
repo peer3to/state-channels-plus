@@ -169,8 +169,11 @@ counter punishing the submitter.
   upload is best effort: the kill lands even when the upload is refused, and the node does not send
   that kill again alone. An upload refused because the evidence period already expired lost that
   race to another auditor's evidence: it is a no-op, with or without a kill in front of it
-  ([`OQ-SPEC-EVIDENCE-RACE-1-TKNWBJ` (Interpreting a lost evidence race)](../open-questions.md#oq-spec-evidence-race-1-tknwbj)). A kill-and-dispute refused as a whole (its kill failed) sends
-  the node's own upload again without the kill, then the kill alone, and a failed kill stays fatal. A replacement queued behind the node's own
+  ([`OQ-SPEC-EVIDENCE-RACE-1-TKNWBJ` (Interpreting a lost evidence race)](../open-questions.md#oq-spec-evidence-race-1-tknwbj)). A kill-and-dispute refused as a whole because its kill
+  is moot (the chain refuses it as a race another landing settled, as a lone kill's no-op) sends
+  the node's own upload again without the kill, then the kill alone, and a failed kill stays fatal.
+  Any other failure of the whole (a kill period already over, a gas cap below the replay, a refused
+  upload) is handled as the upload's failure, with no resend. A replacement queued behind the node's own
   kill-and-dispute (a kill observed while that upload is in flight) is built and uploaded; after
   the evidence end it is refused as a lost race, a no-op. A window a kill emptied still takes its
   first replacement after the evidence end. The audit logs the time left until the kill and evidence period ends at its start
@@ -281,8 +284,9 @@ evidence after a kill follows first-wins semantics. An auditor's kill-and-disput
 replacement upload refused because the evidence period already expired lost that race: it is a
 no-op and the node stays live ([`OQ-SPEC-EVIDENCE-RACE-1-TKNWBJ` (Interpreting a lost evidence race)](../open-questions.md#oq-spec-evidence-race-1-tknwbj)). In a kill-and-dispute the upload is
 best effort: the kill in front of it lands even when the upload is refused, and is not sent again
-alone. A kill-and-dispute refused as a whole sends the node's own upload again without the kill,
-then its kill alone, and a failed late kill stays fatal. An invalid first dispute does not delay the peer's own replacement until another valid dispute appears; kill precedes replacement and its expected slash is included, even for a departed submitter. Redundant on-chain actions MUST NOT occur when
+alone. A kill-and-dispute refused as a whole because its kill is moot sends the node's own upload
+again without the kill, then its kill alone; any other failure of the whole is the upload's, and a
+failed late kill stays fatal. An invalid first dispute does not delay the peer's own replacement until another valid dispute appears; kill precedes replacement and its expected slash is included, even for a departed submitter. Redundant on-chain actions MUST NOT occur when
 the outcome is already determined.
 
 Extra signatures on the same latest block MUST NOT count as additional evidence for this comparison
