@@ -132,8 +132,10 @@ export default class DisputeValidationService {
      * counter from the proof, only the checks that need no state
      * (`concludeNotJudged`). Other missing required local data and
      * read errors throw, unless a final-history counter too large to send
-     * was found: that counter is then stored. An accepted proof then merges
-     * into the stored proof (`mergeAcceptedProof`), after the audit's hold.
+     * was found: that counter is then stored. A proof accepted by a local
+     * tier's walk then merges into the stored proof (`mergeAcceptedProof`),
+     * after the audit's hold. A proof accepted without one (by the chain's
+     * walk, or not judged) does not merge: it is not walked again.
      */
     public async validateDispute(
         dispute: DisputeStruct,
@@ -145,11 +147,15 @@ export default class DisputeValidationService {
             () => this.auditDispute(dispute, onChainDisputeAuditingData)
         );
         if (audit === false) return false;
-        await this.mergeAcceptedProof(
-            dispute,
-            audit === true ? undefined : audit,
-            onChainDisputeAuditingData
-        );
+        // only the audit's own accepted local walk merges: a proof whose
+        // local walks failed does not change the stored proof on another
+        // walk's say-so (it can still arrive by sync)
+        if (audit !== true && audit.tier !== ProofTier.Chain)
+            await this.mergeAcceptedProof(
+                dispute,
+                audit,
+                onChainDisputeAuditingData
+            );
         return true;
     }
 
@@ -289,8 +295,8 @@ export default class DisputeValidationService {
     /**
      * Merges the proof of an accepted dispute of the active fork into the
      * stored proof as a synced proof merges: its verdict against the stored
-     * proof (`StateProofModule.classify`, from the audit's accepted walk
-     * when it has one) is applied through
+     * proof (`StateProofModule.classify`, from the audit's accepted local
+     * walk, never a new one) is applied through
      * `StateProofModule.apply`. An extended or compacted proof is written,
      * with the install of its final point when this peer is below it; a
      * proof that ends below this peer's own final point gives only its
@@ -303,7 +309,7 @@ export default class DisputeValidationService {
      */
     private async mergeAcceptedProof(
         dispute: DisputeStruct,
-        acceptedWalk: ProofTierWalk | undefined,
+        acceptedWalk: ProofTierWalk,
         data?: DisputeAuditingDataStruct
     ): Promise<void> {
         const { forkId, stateProof } = dispute.input;
