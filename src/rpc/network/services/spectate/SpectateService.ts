@@ -1420,7 +1420,8 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
      * The action on a verdict that installs nothing. `invalid`: the
      * responder is rejected. An old proof (`known` below the final point)
      * and a proof with no verdict (`undecided`) cost the responder nothing;
-     * the next sync request asks again. A `conflict` is handed to the sync
+     * the next sync request asks again. An old proof with smaller agreeing
+     * hops compacts the stored proof. A `conflict` is handed to the sync
      * pipeline's strategy (`syncedProofConflictDetected`) with every pair's
      * double signers (`findDoubleSigners`) and whether the served final
      * history kills this peer's own proof (it loses alone or with the
@@ -1446,9 +1447,18 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
                 : undefined
         };
         if (verdict.kind === "known") {
+            // an agreeing proof with smaller hops below the final point
+            // brings the stored proof to that smaller form
+            const isCompacted =
+                !!verdict.compaction &&
+                (await this.p2pManager.stateManager.stateProofModule.apply({
+                    kind: "compaction",
+                    forkId: walk.finalizedSnapshot.forkID,
+                    compaction: verdict.compaction
+                }));
             this.logger.info(
                 "applySyncResponse - the proof ends below the local final point and shows no conflict: not installed, no penalty",
-                metadata
+                { ...metadata, isCompacted }
             );
             return { synced: false };
         }

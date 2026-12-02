@@ -17,6 +17,7 @@ import {
     type AnchorInput,
     type BlockPair,
     type BuiltStateProof,
+    type CompactionInput,
     ConflictBasis,
     ConflictLoser,
     type ExecutedBlockInput,
@@ -41,6 +42,7 @@ import {
     type StatePoint,
     type StagedProofWrite,
     type StateProofEvidence,
+    type StoredProofCompaction,
     type UnsafeReplay,
     type WithStateMutex
 } from "./types";
@@ -202,9 +204,15 @@ class StateProofModule {
     public apply(input: GenesisInput): void;
     public apply(input: AnchorInput): Promise<ReRootVerdict>;
     public apply(input: ReceivedProofInput): Promise<MergeResult>;
+    public apply(input: CompactionInput): Promise<boolean>;
     public apply(
         input: ProofInput
-    ): boolean | void | Promise<ReRootVerdict> | Promise<MergeResult> {
+    ):
+        | boolean
+        | void
+        | Promise<ReRootVerdict>
+        | Promise<MergeResult>
+        | Promise<boolean> {
         switch (input.kind) {
             case "block":
                 return this.commitBlock(input.block, input.after);
@@ -233,6 +241,8 @@ class StateProofModule {
                     input.verdict,
                     input.persistChainData
                 );
+            case "compaction":
+                return this.applyCompaction(input.forkId, input.compaction);
         }
     }
 
@@ -517,13 +527,14 @@ class StateProofModule {
 
     /**
      * The block of `forkId` with `blockHash` that can still take a
-     * signature: a tail block above the final point, else the final block
-     * of the last hop. Undefined for any other block.
+     * signature: a tail block above the final point, else the hop block of
+     * one of the hops (the final block for the last hop). Undefined for any
+     * other block.
      */
     public signableBlock(forkId: ForkId, blockHash: Hash): Block | undefined {
         const view = this.getView(forkId);
         if (!view) return undefined;
-        if (this.isFinalBlock(view, blockHash))
+        if (this.findHopBlockIndex(view, blockHash) !== -1)
             return this.executedBlock(forkId, blockHash);
         return this.tailBlock(forkId, blockHash);
     }
@@ -1330,8 +1341,9 @@ class StateProofModule {
     /**
      * Adds admitted `signatures` to the block of `forkId` with `blockHash`
      * (`signableBlock`) and queues the write they allow: on a tail block an
-     * advance can move the final point; on the final block, the first block
-     * of the last hop's run, the proof is brought to its minimal form again.
+     * advance can move the final point; on a hop block, the first block of
+     * a hop's run (the final block for the last hop), the proof is brought
+     * to its minimal form again.
      * False when that is no such block (it is past or unknown) or none of
      * them is new.
      */
@@ -1342,8 +1354,9 @@ class StateProofModule {
     ): boolean {
         const view = this.getView(forkId);
         if (!view) return false;
-        if (this.isFinalBlock(view, blockHash))
-            return this.addFinalBlockSignatures(view, signatures);
+        const hopIndex = this.findHopBlockIndex(view, blockHash);
+        if (hopIndex !== -1)
+            return this.addHopBlockSignatures(view, hopIndex, signatures);
         const index = this.findTailIndex(view, blockHash);
         if (index === -1) return false;
         const block = this.copyOf(this.decode(view.stored.tail[index]));
@@ -1636,9 +1649,14 @@ class StateProofModule {
                 isFromFinalPoint: false,
                 isBelowFinalPoint
             });
-        return isBelowFinalPoint
-            ? { kind: "known", isBelowFinalPoint: true, walk }
-            : { kind: "undecided", walk };
+        if (!isBelowFinalPoint) return { kind: "undecided", walk };
+        const compaction = await this.findBelowFinalPointCompaction(
+            received,
+            walk
+        );
+        return compaction
+            ? { kind: "known", isBelowFinalPoint: true, walk, compaction }
+            : { kind: "known", isBelowFinalPoint: true, walk };
     }
 
     /**
@@ -1795,7 +1813,7 @@ class StateProofModule {
         received: ReceivedProof,
         walk: ProofTierWalk,
         view: StoredProofView
-    ): Promise<{ record: StoredProof; hops: StoredProofHop[] } | undefined> {
+    ): Promise<StoredProofCompaction | undefined> {
         const record = view.stored;
         const anchor = StateSnapshot.from(record.anchorSnapshot);
         const hops = await this.getReceivedHops(
@@ -1804,19 +1822,10 @@ class StateProofModule {
             walk,
             anchor
         );
-        if (!hops || hops.length === 0 || hops.length > record.hops.length)
-            return undefined;
-        const forkId = anchor.forkID;
-        const toBytes = (proofHops: StoredProofHop[]) =>
-            dataLength(
-                Codec.encode(
-                    this.toProofInput(forkId, proofHops).stateProof,
-                    Type.StateProof
-                )
-            );
         if (
-            hops.length === record.hops.length &&
-            toBytes(hops) >= toBytes(record.hops)
+            !hops ||
+            hops.length === 0 ||
+            !this.isSmallerProof(anchor.forkID, hops, record.hops)
         )
             return undefined;
         const candidate = { ...toProvenHistory(record), hops };
@@ -1825,10 +1834,65 @@ class StateProofModule {
             : undefined;
     }
 
+    /**
+     * The compaction a verified `received` proof gives that agrees with this
+     * node's record and ends below its final point: the received hops from
+     * the record's anchor to the proof's final point, then the record's hops
+     * above that point, brought to the minimal form (`tryMinimize`).
+     * Undefined when that is not smaller than the record's hops or does not
+     * verify from its anchor.
+     */
+    private async findBelowFinalPointCompaction(
+        received: ReceivedProof,
+        walk: ProofTierWalk
+    ): Promise<StoredProofCompaction | undefined> {
+        const view = this.getView(walk.finalizedSnapshot.forkID);
+        if (!view) return undefined;
+        const record = view.stored;
+        const anchor = StateSnapshot.from(record.anchorSnapshot);
+        const receivedHops = await this.getReceivedHops(
+            received.stateProof,
+            received.evidence,
+            walk,
+            anchor
+        );
+        if (!receivedHops || receivedHops.length === 0) return undefined;
+        const receivedHeight = walk.finalizedSnapshot.blockHeight;
+        const heldAbove = record.hops.filter(
+            ({ snapshot }) =>
+                StateSnapshot.from(snapshot).blockHeight > receivedHeight
+        );
+        const minimal = await this.tryMinimize({
+            ...toProvenHistory(record),
+            hops: [...receivedHops, ...heldAbove]
+        });
+        return minimal &&
+            this.isSmallerProof(anchor.forkID, minimal.hops, record.hops)
+            ? { record, hops: minimal.hops }
+            : undefined;
+    }
+
+    /** Whether `hops` are a smaller proof than `than`: fewer hops, else as many in fewer bytes. */
+    private isSmallerProof(
+        forkId: ForkId,
+        hops: StoredProofHop[],
+        than: StoredProofHop[]
+    ): boolean {
+        if (hops.length !== than.length) return hops.length < than.length;
+        const toBytes = (proofHops: StoredProofHop[]) =>
+            dataLength(
+                Codec.encode(
+                    this.toProofInput(forkId, proofHops).stateProof,
+                    Type.StateProof
+                )
+            );
+        return toBytes(hops) < toBytes(than);
+    }
+
     /** The write of a `compacted` verdict: its hops replace the record's while the record's points are unchanged. */
     private stageCompaction(
         forkId: ForkId,
-        { record, hops }: { record: StoredProof; hops: StoredProofHop[] }
+        { record, hops }: StoredProofCompaction
     ): StagedProofWrite {
         const isStale = () =>
             !this.isSamePoints(this.storage.storedProofs.get(forkId), record);
@@ -2283,39 +2347,50 @@ class StateProofModule {
         };
     }
 
-    /** Whether `blockHash` is the final block: the first block of the last hop's run. */
-    private isFinalBlock(view: StoredProofView, blockHash: Hash): boolean {
-        const final = view.stored.hops.at(-1)?.milestone.blockConfirmations[0];
-        return !!final && this.decode(final).hash === blockHash;
+    /**
+     * The index of the hop whose hop block, the first block of its run, has
+     * `blockHash` (the last hop's is the final block), else -1.
+     */
+    private findHopBlockIndex(view: StoredProofView, blockHash: Hash): number {
+        return view.stored.hops.findIndex(
+            ({ milestone }) =>
+                this.decode(milestone.blockConfirmations[0]).hash === blockHash
+        );
     }
 
     /**
-     * Adds `signatures` to the final block, admitted against the last hop's
-     * union, and queues a write of the proof in its minimal form: a late
-     * signature can let the last hop's run cover the hop before it.
+     * Adds `signatures` to the hop block of `hops[hopIndex]`, admitted
+     * against that hop's union, and queues a write of the proof in its
+     * minimal form: a late signature can let that hop's run cover the hop
+     * before it.
      */
-    private addFinalBlockSignatures(
+    private addHopBlockSignatures(
         view: StoredProofView,
+        hopIndex: number,
         signatures: Iterable<Signature>
     ): boolean {
         const { stored } = view;
         const forkId = view.finalized.forkID;
         const proven = toProvenHistory(stored);
-        const last = proven.hops.at(-1)!;
-        const [final, ...rest] = last.milestone.blockConfirmations;
-        const block = this.copyOf(this.decode(final));
+        const hop = proven.hops[hopIndex];
+        const [hopBlock, ...rest] = hop.milestone.blockConfirmations;
+        const block = this.copyOf(this.decode(hopBlock));
         const heldCount = block.confirmationSignatures.size;
         block.expandSignatures([...signatures]);
         if (block.confirmationSignatures.size === heldCount) return false;
-        const hops = [
-            ...proven.hops.slice(0, -1),
-            {
-                milestone: {
-                    blockConfirmations: [block.blockConfirmationStruct, ...rest]
-                },
-                snapshot: last.snapshot
-            }
-        ];
+        const hops = proven.hops.map((held, index) =>
+            index === hopIndex
+                ? {
+                      milestone: {
+                          blockConfirmations: [
+                              block.blockConfirmationStruct,
+                              ...rest
+                          ]
+                      },
+                      snapshot: hop.snapshot
+                  }
+                : held
+        );
         const { tail, latestSnapshot, encodedLatestState } = stored;
         this.writeStoredProof(
             forkId,
@@ -2326,6 +2401,25 @@ class StateProofModule {
             this.tryCompactStoredProof(forkId)
         );
         return true;
+    }
+
+    /**
+     * Writes the smaller hops of `compaction` (a `known` verdict below the
+     * final point) as the stored proof's hops of `forkId`, after the writes
+     * queued before it. False when the record's points changed since the
+     * verdict: nothing is written.
+     */
+    private async applyCompaction(
+        forkId: ForkId,
+        compaction: StoredProofCompaction
+    ): Promise<boolean> {
+        const isWritten = await this.enqueueStoredProofWrite(async () => {
+            const staged = this.stageCompaction(forkId, compaction);
+            if (staged.isStale()) return false;
+            staged.write(compaction.record.encodedFinalizedState);
+            return true;
+        });
+        return isWritten ?? false;
     }
 
     /**

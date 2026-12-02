@@ -178,18 +178,26 @@ export type BlockPair = { held: Block; received: Block };
 /** A block pair with every signer of both blocks but this node (`findDoubleSigners`). */
 export type DoubleSignedPair = BlockPair & { doubleSigners: Set<Address> };
 
+/** Smaller hops for a stored proof whose points stay the same. */
+export type StoredProofCompaction = {
+    /** the record the smaller hops replace the hops of */
+    record: StoredProof;
+    hops: StoredProofHop[];
+};
+
 /** The verdict of a received proof against this node's record (`classify`). */
 export type ProofVerdict =
     | { kind: "invalid"; reason: string }
     | ({ kind: "extended" } & ReceivedInstall)
-    | ({
-          kind: "compacted";
-          /** the record the smaller hops replace the hops of */
-          record: StoredProof;
-          hops: StoredProofHop[];
-      } & ReceivedInstall)
+    | ({ kind: "compacted" } & StoredProofCompaction & ReceivedInstall)
     | ({ kind: "known"; isBelowFinalPoint: false } & ReceivedInstall)
-    | { kind: "known"; isBelowFinalPoint: true; walk: ProofTierWalk }
+    | {
+          kind: "known";
+          isBelowFinalPoint: true;
+          walk: ProofTierWalk;
+          /** the smaller hops the proof gives this node's record, merged below its final point */
+          compaction?: StoredProofCompaction;
+      }
     | { kind: "undecided"; walk: ProofTierWalk }
     | ({ kind: "lostOwnBlock"; height: BlockHeight } & ReceivedInstall)
     | {
@@ -284,6 +292,13 @@ export type ReceivedProofInput = {
     persistChainData: (replayed: ReplayedPoint[]) => void;
 };
 
+/** The compaction of a `known` verdict below the final point (`classify`). */
+export type CompactionInput = {
+    kind: "compaction";
+    forkId: ForkId;
+    compaction: StoredProofCompaction;
+};
+
 /** What `StateProofModule.apply` writes. */
 export type ProofInput =
     | ExecutedBlockInput
@@ -291,7 +306,8 @@ export type ProofInput =
     | PostedBlockInput
     | GenesisInput
     | AnchorInput
-    | ReceivedProofInput;
+    | ReceivedProofInput
+    | CompactionInput;
 
 /** What the module reads from the services built after it. */
 export type ReceivedProofPorts = {
