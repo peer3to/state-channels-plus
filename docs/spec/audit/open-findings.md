@@ -372,7 +372,7 @@ Residual: colluders who refuse snapshot updates can grow F past 4 hops, and then
 64 KiB. The auditor then sends no kill: its audit goes on, and it stores the unsendable counter only
 when no other counter applies, while its own dispute still lands
 ([`REQ-FP-7-4DD0D7.T11.P23`](../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7.t11.p23),
-[`REQ-FP-7-4DD0D7.T11.P24`](../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7.t11.p24)). An honest history that refuses snapshot updates can also grow its own dispute past the
+[`REQ-FP-7-4DD0D7.T11.P29`](../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7.t11.p29)). An honest history that refuses snapshot updates can also grow its own dispute past the
 cap.
 
 **Accepted residual (decided 2026-11-26):** with the 30,720-byte cap, an honest dispute above the
