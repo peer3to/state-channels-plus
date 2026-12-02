@@ -37,6 +37,10 @@ export type VerdictView = {
     tier: ProofTier | null;
     /** for an installable verdict: the heights of the blocks to replay */
     replayHeights: number[] | null;
+    /** for `known` below the final point: the hop count of the smaller stored proof it gives; null without one */
+    compactionHopCount: number | null;
+    /** with `applyCompaction`: whether that smaller stored proof was written; null without one */
+    isCompacted: boolean | null;
 };
 
 /** A proof as `classify` reads it, encoded for the port. */
@@ -124,12 +128,15 @@ export async function ownProof(
  * The verdict `requester`'s stored-proof module gives `proof` of its
  * active fork, with the blocks of `appendedConfirmations` (encoded block
  * confirmations) added to its last run (`classify`); nothing is written.
+ * With `applyCompaction` the compaction of a `known` verdict below the
+ * final point is applied, as a sync does.
  */
 export async function classifyProof(
     h: MathPeerTestHarness,
     requester: Peer,
     proof: EncodedProof,
-    appendedConfirmations: string[] = []
+    appendedConfirmations: string[] = [],
+    options: { applyCompaction?: boolean } = {}
 ): Promise<VerdictView> {
     return await h.execOnHost(
         requester,
@@ -165,6 +172,18 @@ export async function classifyProof(
                 genesis,
                 encodedFinalizedState: args.encodedFinalizedState
             });
+            const compaction =
+                verdict.kind === "known" && verdict.isBelowFinalPoint
+                    ? verdict.compaction
+                    : undefined;
+            const isCompacted =
+                args.applyCompaction && compaction
+                    ? await sm.stateProofModule.apply({
+                          kind: "compaction",
+                          forkId: sm.forkId,
+                          compaction
+                      })
+                    : null;
             return {
                 kind: verdict.kind,
                 basis: verdict.kind === "conflict" ? verdict.basis : null,
@@ -187,10 +206,16 @@ export async function classifyProof(
                 replayHeights:
                     "replay" in verdict
                         ? verdict.replay.map((block) => block.height)
-                        : null
+                        : null,
+                compactionHopCount: compaction ? compaction.hops.length : null,
+                isCompacted
             };
         },
-        { ...proof, appendedConfirmations },
+        {
+            ...proof,
+            appendedConfirmations,
+            applyCompaction: options.applyCompaction ?? false
+        },
         { timeoutMs: h.event.hostExecTimeoutMs() }
     );
 }

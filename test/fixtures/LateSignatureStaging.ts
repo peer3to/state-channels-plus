@@ -1,6 +1,10 @@
 // @spec-test-coverage-ignore: shared staging of a stored block missing one real participant signature; executable evidence belongs to its calling test declarations
+import { Block } from "@/models";
+import { toProvenHistory } from "@/stateProof/storedTail";
+import type { Address, BlockHeight, ForkId } from "@/types/types";
 import { Codec, Type } from "@/utils";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
+import { storedProofView } from "@test/fixtures/StoredProofStaging";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 
@@ -117,4 +121,91 @@ async function nextInTurnOrder(
     const nextAddress =
         turnOrder[(turnOrder.indexOf(writer.address) + 1) % turnOrder.length];
     return h.peers.find((peer) => peer.address === nextAddress)!;
+}
+
+/**
+ * Four peers with every snapshot post and timeout check off, so the chain
+ * anchor stays at the genesis and the stored proofs keep their exit hops.
+ * Peer 3 leaves while peer 1's broadcast is suppressed: peer 1 signs the
+ * leave block, and no other peer receives that signature. Its broadcast is
+ * restored only once it holds every other signature on the leave block, so
+ * nothing relays that block again. Then `blocksAfter` blocks finalize the
+ * leave, and peer 1's signature reaches the others on the blocks above it
+ * only. Returns the fork, the silenced peer 1, the observer peer 0 and the
+ * height of the leave block.
+ */
+export async function stageExitHopMissingSignature(
+    h: MathPeerTestHarness,
+    options: { blocksAfter: number }
+) {
+    await h.lifecycle.start(4, 2);
+    const forkId = h.activeForkId!;
+    for (const peer of h.peers) {
+        await h.rpcStub.suppressTimeoutCheck(peer.index);
+        await h.control(peer).stub.stubPostStateSnapshot().request();
+    }
+    const leaverIndex = 3;
+    const silenced = h.getPeer(1);
+    const observer = h.getPeer(0);
+    await h.byzantine.stubBroadcast(silenced.index);
+    await h.transition.participantLeaveStateTransition({
+        leaverIndex,
+        waitForFinalization: false
+    });
+    const exitHeight = (await h
+        .control(silenced)
+        .query.getLatestBlockHeight(forkId)
+        .request())!;
+    const otherSigners = [0, 2, leaverIndex].map(
+        (index) => h.getPeer(index).address as Address
+    );
+    await waitFor(async () => {
+        const signers = await blockSignersAt(
+            h,
+            silenced.index,
+            forkId,
+            exitHeight
+        );
+        return otherSigners.every((address) => signers.has(address));
+    }, h.event.protocolEventTimeoutMs());
+    await h.control(silenced).stub.restoreBroadcast().request();
+    await h.transition.advanceState({
+        count: options.blocksAfter,
+        waitForPeers: [0, 1, 2],
+        waitForFinalization: true
+    });
+    return { forkId, silenced, observer, exitHeight };
+}
+
+/** The block of hop `hopIndex` (the first block of its run) in peer `peerIndex`'s stored proof of `forkId`. */
+export async function storedHopBlock(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    forkId: ForkId,
+    hopIndex: number
+): Promise<Block> {
+    const view = (await storedProofView(h, peerIndex, forkId))!;
+    const { hops } = toProvenHistory(
+        Codec.decode(view.encoded, Type.StoredProof)
+    );
+    return Block.fromBlockConfirmation(
+        hops[hopIndex].milestone.blockConfirmations[0]
+    );
+}
+
+/** The signers of the block peer `peerIndex` holds at `height` of `forkId`. */
+async function blockSignersAt(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    forkId: ForkId,
+    height: BlockHeight
+): Promise<Set<Address>> {
+    const bundle = await h
+        .control(h.getPeer(peerIndex))
+        .query.getBlockByHeight(forkId, height)
+        .request();
+    if (!bundle) return new Set();
+    return Block.fromBlockConfirmation(
+        Codec.decode(bundle.encodedBlockConfirmation, Type.BlockConfirmation)
+    ).allSignerAddresses;
 }

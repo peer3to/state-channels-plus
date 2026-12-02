@@ -11,10 +11,16 @@ import {
     storedStateHashAt
 } from "@test/fixtures/DisputeWindowWorkflowStaging";
 import { expectNoPeerPunished } from "@test/fixtures/JoinSnapshotRetryStaging";
-import { stageMissingParticipantSignature } from "@test/fixtures/LateSignatureStaging";
+import {
+    stageExitHopMissingSignature,
+    stageMissingParticipantSignature,
+    storedHopBlock
+} from "@test/fixtures/LateSignatureStaging";
 import {
     latestHeight,
-    syncFromResponder
+    servedPayload,
+    syncFromResponder,
+    syncFromServedPayload
 } from "@test/fixtures/MilestoneSyncStaging";
 import {
     postJoinerBypassDispute,
@@ -33,6 +39,7 @@ import {
 } from "@test/fixtures/PruningStaging";
 import { disputeOnHost } from "@test/fixtures/ReplayGasLimitStaging";
 import { storedProofView } from "@test/fixtures/StoredProofStaging";
+import { lastServedBlock } from "@test/fixtures/SyncProofStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -409,6 +416,116 @@ describe("E2E: history pruning", function () {
             false
         );
         expect(await query.getStrikes(late.address).request()).to.equal(0);
+    });
+
+    it("the signature missing on an exit hop's block below the final point reaches a member late → its stored proof takes it on that hop, whose run ends at the hop block, and the sender stays connected", async function () {
+        const h = TestSession.getHarness();
+        const { forkId, silenced, observer, exitHeight } =
+            await stageExitHopMissingSignature(h, { blocksAfter: 3 });
+        const before = (await storedProofView(h, observer.index, forkId))!;
+        expect(
+            before.hopHeights,
+            "premise: the exit hop's run reaches the block above its hop block, and a last hop follows"
+        ).to.have.length(2);
+        expect(before.hopHeights[0], "premise").to.deep.equal([
+            exitHeight,
+            exitHeight + 1
+        ]);
+        const exitBlock = await storedHopBlock(h, observer.index, forkId, 0);
+        expect(
+            exitBlock.allSignerAddresses.has(silenced.address),
+            "premise: the observer lacks the silenced signature"
+        ).to.equal(false);
+
+        await h.transition.ingestBlockConfirmationWait({
+            peerIndex: observer.index,
+            blockConfirmation: {
+                signedBlock: exitBlock.signedBlock,
+                signatures: [
+                    await silenced.signer.signMessage(
+                        ethers.getBytes(exitBlock.hash)
+                    )
+                ]
+            },
+            ingestOptions: {
+                origin: BlockOrigin.NETWORK,
+                senderAddress: silenced.address
+            },
+            keepConnection: true,
+            // its processed event fired when the block was first stored
+            waitForProcessed: false
+        });
+        // the merge stores the late signature, then the queued compaction
+        // cuts the exit hop's run
+        await waitFor(
+            async () =>
+                (await storedProofView(h, observer.index, forkId))!
+                    .hopHeights[0].length === 1,
+            h.event.protocolEventTimeoutMs()
+        );
+
+        const after = (await storedProofView(h, observer.index, forkId))!;
+        expect({
+            anchor: after.anchor,
+            finalized: after.finalized,
+            hopHeights: after.hopHeights
+        }).to.deep.equal({
+            anchor: before.anchor,
+            finalized: before.finalized,
+            hopHeights: [[exitHeight], ...before.hopHeights.slice(1)]
+        });
+        expect(
+            (
+                await storedHopBlock(h, observer.index, forkId, 0)
+            ).allSignerAddresses.has(silenced.address)
+        ).to.equal(true);
+        const { query } = h.control(observer);
+        expect(await query.isBlacklisted(silenced.address).request()).to.equal(
+            false
+        );
+        expect(await query.getStrikes(silenced.address).request()).to.equal(0);
+    });
+
+    it("a member syncs from a peer whose proof ends below its final point and holds the signature its exit hop lacks → its stored proof takes the smaller exit hop and keeps its final point, and the responder is not penalized", async function () {
+        const h = TestSession.getHarness();
+        const { forkId, silenced, observer, exitHeight } =
+            await stageExitHopMissingSignature(h, { blocksAfter: 2 });
+        const payload = await servedPayload(h, silenced, forkId);
+        await h.transition.advanceState({
+            count: 2,
+            waitForPeers: [0, 1, 2],
+            waitForFinalization: true
+        });
+        const before = (await storedProofView(h, observer.index, forkId))!;
+        const servedHeight = lastServedBlock(payload).height;
+        expect(
+            before.finalized.height,
+            "premise: the served proof ends below the member's final point"
+        ).to.be.greaterThan(servedHeight);
+        expect(before.hopHeights[0], "premise").to.deep.equal([
+            exitHeight,
+            exitHeight + 1
+        ]);
+
+        const outcome = await syncFromServedPayload(
+            h,
+            observer,
+            silenced,
+            String(Codec.encode(payload, Type.SyncPayload)),
+            forkId,
+            servedHeight
+        );
+
+        const after = (await storedProofView(h, observer.index, forkId))!;
+        expect({
+            finalized: after.finalized,
+            hopHeights: after.hopHeights
+        }).to.deep.equal({
+            finalized: before.finalized,
+            hopHeights: [[exitHeight], ...before.hopHeights.slice(1)]
+        });
+        expect(outcome.rejections).to.deep.equal([]);
+        expect(outcome.blacklisted).to.equal(false);
     });
 
     it("the next writer of a channel pruned past a chain anchor stays silent → the others time it out with no counter stored, and the reduced fork leaves it out and goes on", async function () {

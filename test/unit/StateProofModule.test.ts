@@ -530,6 +530,28 @@ describe("Unit: StateProofModule", function () {
             expect(await history.hops()).to.deep.equal(["1 ABC"]);
         });
 
+        it("a signature on the hop block of an earlier hop → kept in that hop's run: the exit hop it now covers is dropped", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+            await history.appendAndAdvance([
+                { members: "ABC" },
+                { members: "AB", signers: "CAB" },
+                { members: "AB" },
+                { members: "A", signers: "BA" },
+                { members: "A" },
+                { members: "A" }
+            ]);
+            expect(await history.hops(), "premise").to.deep.equal([
+                "1 ABC",
+                "3 AB",
+                "5 A"
+            ]);
+
+            const isAdded = await history.sign(3, "C");
+
+            expect(isAdded).to.equal(true);
+            expect(await history.hops()).to.deep.equal(["3 ABC", "5 A"]);
+        });
+
         it("a signature on a block below the final block → the stored proof does not change", async function () {
             const h = TestSession.getHarness();
             const history = await StagedHistory.start(h);

@@ -1312,6 +1312,39 @@ export async function assertHonestProofPassesFromEarlierFinalPoints(
     }
 }
 
+/**
+ * Peer 0 holds the exit hops of C at 1 and of B at 3 and its final point
+ * at 5: hops "1 ABC", "3 AB" and "5 A". Returns its own proof from when a
+ * late signature of C on block 3 had let that hop cover the exit hop of C:
+ * one hop, "3 ABC", ending at 3. Peer 0's record never took that signature.
+ */
+export async function stageProofBelowFinalPointWithLateSignature(
+    history: StagedHistory,
+    h: MathPeerTestHarness
+): Promise<EncodedProof> {
+    await history.appendAndAdvance([
+        { members: "ABC" },
+        { members: "AB", signers: "CAB" },
+        { members: "AB" },
+        { members: "A", signers: "BA" }
+    ]);
+    const withoutLateSignature = await history.storedRecord();
+    await history.sign(3, "C");
+    expect(
+        await history.hops(),
+        "premise: the late signature lets the exit hop of C go"
+    ).to.deep.equal(["3 ABC"]);
+    const proof = await ownProof(h, h.getPeer(0));
+    await history.restoreRecord(withoutLateSignature);
+    await history.appendAndAdvance([{ members: "A" }, { members: "A" }]);
+    expect(await history.hops(), "premise").to.deep.equal([
+        "1 ABC",
+        "3 AB",
+        "5 A"
+    ]);
+    return proof;
+}
+
 function encodeMessageBlock(messageBlock: MessageBlockStruct): string {
     return String(Codec.encode(messageBlock, Type.MessageBlock));
 }

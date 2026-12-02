@@ -10,7 +10,8 @@ import {
 } from "@test/fixtures/MilestoneSyncStaging";
 import {
     assertHonestProofPassesFromEarlierFinalPoints,
-    StagedHistory
+    StagedHistory,
+    stageProofBelowFinalPointWithLateSignature
 } from "@test/fixtures/MinimalProofStaging";
 import { stageSourcesAtTwoFinalPoints } from "@test/fixtures/MonotonicSyncInstallStaging";
 import { localFinalizedView } from "@test/fixtures/ProofOwnerStaging";
@@ -247,6 +248,72 @@ describe("Unit: StateProofModule received proof verdicts", function () {
                 kind: "known",
                 isBelowFinalPoint: true
             });
+        });
+
+        it("a proof that ends below its final point and proves an earlier exit hop with a signature its record lacks → known below the final point, with a compaction one hop smaller; the record stays", async function () {
+            const h = TestSession.getHarness();
+            const history = await StagedHistory.start(h);
+            const proof = await stageProofBelowFinalPointWithLateSignature(
+                history,
+                h
+            );
+            const before = await history.storedRecord();
+
+            const verdict = await classifyProof(h, h.getPeer(0), proof);
+
+            expect(verdict).to.deep.include({
+                kind: "known",
+                isBelowFinalPoint: true,
+                compactionHopCount: 2
+            });
+            expect(await history.storedRecord()).to.equal(before);
+        });
+
+        it("a proof that ends below its final point with the same hops as its record there → known below the final point, no compaction", async function () {
+            const h = TestSession.getHarness();
+            const history = await StagedHistory.start(h);
+            await history.appendAndAdvance([
+                { members: "ABC" },
+                { members: "AB", signers: "CAB" },
+                { members: "AB" },
+                { members: "A", signers: "BA" }
+            ]);
+            const proof = await ownProof(h, h.getPeer(0));
+            await history.appendAndAdvance([
+                { members: "A" },
+                { members: "A" }
+            ]);
+            expect(await history.hops(), "premise").to.deep.equal([
+                "1 ABC",
+                "3 AB",
+                "5 A"
+            ]);
+
+            const verdict = await classifyProof(h, h.getPeer(0), proof);
+
+            expect(verdict).to.deep.include({
+                kind: "known",
+                isBelowFinalPoint: true,
+                compactionHopCount: null
+            });
+        });
+
+        it("a member applies the compaction of a proof below its final point → its record keeps its final point, with the received hop and its own hop above it", async function () {
+            const h = TestSession.getHarness();
+            const history = await StagedHistory.start(h);
+            const proof = await stageProofBelowFinalPointWithLateSignature(
+                history,
+                h
+            );
+            const finalHeightBefore = await history.finalizedHeight();
+
+            const verdict = await classifyProof(h, h.getPeer(0), proof, [], {
+                applyCompaction: true
+            });
+
+            expect(verdict.isCompacted).to.equal(true);
+            expect(await history.hops()).to.deep.equal(["3 ABC", "5 A"]);
+            expect(await history.finalizedHeight()).to.equal(finalHeightBefore);
         });
 
         it("a threshold-final block at its own final height that conflicts with its final block, killed in both directions → conflict below the final point, both lose", async function () {
