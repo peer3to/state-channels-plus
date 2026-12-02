@@ -22,7 +22,6 @@ import {
     stageSeatedJoinerHistory
 } from "@test/fixtures/OmittedInboundJoinerStaging";
 import {
-    forkEvidenceCount,
     heldHistory,
     holdsForkGenesis,
     peerBlockHeights,
@@ -270,7 +269,7 @@ describe("E2E: history pruning", function () {
         expect(await kills.applies()).to.deep.equal([]);
     });
 
-    it("a participant that pruned the history its final hop skips falls behind and syncs from a peer whose proof hops over those heights → the served head is installed, nothing is a conflict, the responder is neither rejected nor blacklisted, no proof evidence is kept, and the pruned heights stay deleted", async function () {
+    it("a participant that pruned the history its final hop skips falls behind and syncs from a peer whose proof hops over those heights → the served head is installed, nothing is a conflict, the responder is neither rejected nor blacklisted, and the pruned heights stay deleted", async function () {
         const h = TestSession.getHarness();
         const { forkId, requester, responder, tip } =
             await stagePrunedRequesterBehindTail(h);
@@ -297,7 +296,6 @@ describe("E2E: history pruning", function () {
             blacklisted: false,
             latestHeight: tip
         });
-        expect(await forkEvidenceCount(h, requester.index, forkId)).to.equal(0);
         const after = await heldHistory(h, requester.index, forkId);
         expect(
             after

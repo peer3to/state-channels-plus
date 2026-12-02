@@ -135,7 +135,9 @@ export async function syncWithHeldInstall(
  * The spectator already holds the served base, so its sync would keep the
  * local state. Its executed base block is replaced by a different one before
  * the sync: the conflict is found when the proof is staged, before the
- * held-base branch, and the sync aborts with the local state kept.
+ * held-base branch. The sync installs nothing and blames nobody, the local
+ * state is kept, and the spectator aborts (its abort is held until the
+ * reads are done, then released).
  */
 export async function assertConflictWhileHoldingBase(
     h: MathPeerTestHarness
@@ -159,13 +161,14 @@ export async function assertConflictWhileHoldingBase(
     ).to.equal(block.hash);
     const before = await installState(h, spectator, forkId);
     await control.stub.stubRecordUnsafeSetLatestState().request();
+    await control.stub.stubHoldNextAbort().request();
     try {
         expect(
             await syncFromResponder(h, spectator, responder, forkId, tip)
         ).to.deep.equal({
             synced: false,
-            rejections: ["payload persistence aborted"],
-            blacklisted: true,
+            rejections: [],
+            blacklisted: false,
             latestHeight: baseHeight
         });
         expect(
@@ -178,6 +181,9 @@ export async function assertConflictWhileHoldingBase(
     expect(
         await control.query.getBlockHashAt(forkId, baseHeight).request()
     ).to.equal(block.hash);
+    expect(await control.stub.isAbortHeld().request()).to.equal(true);
+    await control.stub.releaseHeldAbort().request();
+    await h.event.waitForPeers("onAbort", [spectator.index], 1);
 }
 
 /**

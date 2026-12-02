@@ -638,7 +638,7 @@ describe("E2E: Spectate Service", function () {
             }
         });
 
-        it("aborts spectating when a finalized sync block conflicts with storage", async function () {
+        it("aborts spectating when a finalized sync block conflicts with storage: the sync installs nothing, blames the source for nothing, and the spectator leaves the channel", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(4, 0, {
                 timeConfig: {
@@ -783,6 +783,10 @@ describe("E2E: Spectate Service", function () {
                 .control(h.getPeer(spectator.index))
                 .stub.recordSyncRejections()
                 .request();
+            await h
+                .control(h.getPeer(spectator.index))
+                .stub.stubHoldNextAbort()
+                .request();
 
             try {
                 const accepted = await h
@@ -806,8 +810,14 @@ describe("E2E: Spectate Service", function () {
                         .control(h.getPeer(spectator.index))
                         .stub.restoreRecordedSyncRejections()
                         .request()
-                ).to.deep.equal(["payload persistence aborted"]);
+                ).to.deep.equal([]);
                 expect(didPersistLatestState).to.equal(false);
+                expect(
+                    await h
+                        .control(h.getPeer(spectator.index))
+                        .stub.isAbortHeld()
+                        .request()
+                ).to.equal(true);
                 for (const block of heldOrNewBlocks) {
                     const storedBlockHash = await h
                         .control(h.getPeer(spectator.index))
@@ -829,6 +839,11 @@ describe("E2E: Spectate Service", function () {
                     .stub.restoreUnsafeSetLatestState()
                     .request();
             }
+            await h
+                .control(h.getPeer(spectator.index))
+                .stub.releaseHeldAbort()
+                .request();
+            await h.event.waitForPeers("onAbort", [spectator.index], 1);
         });
     });
 

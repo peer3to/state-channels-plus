@@ -3,7 +3,7 @@ import type StateSnapshot from "@/models/StateSnapshot";
 import { BlockOrigin } from "@/storage/QueueStorage";
 import type { BlockHeight, Hash } from "@/types/types";
 import { Codec, Type } from "@/utils";
-import { stageHeadKeptOnlyAsAuditEvidence } from "@test/fixtures/MilestoneProofStartStaging";
+import { stageHeadKeptOnlyAsAuditResult } from "@test/fixtures/MilestoneProofStartStaging";
 import {
     blockSnapshotHashAt,
     keepFinalPointThrough,
@@ -11,7 +11,7 @@ import {
     stageTwoExits
 } from "@test/fixtures/ProofOwnerStaging";
 import {
-    forkEvidenceCount,
+    holdsForkGenesis,
     postNextForkAnchor,
     stagePrunedChannelPastAnchor
 } from "@test/fixtures/PruningStaging";
@@ -1119,11 +1119,11 @@ describe("Unit: AgreementManager", function () {
         });
     });
 
-    describe("dropLeftForkEvidence", function () {
-        it("the chain anchor leaves the fork while the auditor still executes it → the head it kept only as audit evidence stays: its reduce data is found", async function () {
+    describe("releaseLeftForks", function () {
+        it("the chain anchor leaves the fork while the auditor still executes it → the head it kept only as its audit result stays: its reduce data is found", async function () {
             const h = TestSession.getHarness();
             const { forkId, auditorIndex, head } =
-                await stageHeadKeptOnlyAsAuditEvidence(h);
+                await stageHeadKeptOnlyAsAuditResult(h);
 
             const activeForkId = await h.execOnHost(
                 h.getPeer(auditorIndex),
@@ -1135,8 +1135,8 @@ describe("Unit: AgreementManager", function () {
                     const snapshotType =
                         genesis.constructor as typeof StateSnapshot;
                     // an anchor on the fork, then one on another fork
-                    sm.agreementManager.dropLeftForkEvidence(genesis);
-                    sm.agreementManager.dropLeftForkEvidence(
+                    sm.agreementManager.releaseLeftForks(genesis);
+                    sm.agreementManager.releaseLeftForks(
                         snapshotType.from({
                             ...genesis.toStruct(),
                             forkId: args.otherForkId
@@ -1162,7 +1162,7 @@ describe("Unit: AgreementManager", function () {
             expect(reduce.blockCount).to.not.equal(null);
         });
 
-        it("a dispute moves the chain anchor to the reduced fork while an honest peer's reduction is held → that peer keeps the left fork's proof evidence; once it follows the reduced fork, the next anchor event drops it", async function () {
+        it("a dispute moves the chain anchor to the reduced fork while an honest peer's reduction is held → that peer keeps the left fork's data; once it follows the reduced fork, the next anchor event prunes it", async function () {
             const h = TestSession.getHarness();
             const { forkId: leftForkId } = await stagePrunedChannelPastAnchor(
                 h,
@@ -1192,7 +1192,11 @@ describe("Unit: AgreementManager", function () {
                 .control(h.getPeer(heldIndex))
                 .query.getForkId()
                 .request();
-            const keptCount = await forkEvidenceCount(h, heldIndex, leftForkId);
+            const keptGenesis = await holdsForkGenesis(
+                h,
+                heldIndex,
+                leftForkId
+            );
             await heldReduction.release();
             await h.assert.dispute.reductionCompletedWait({
                 sourceForkId: leftForkId,
@@ -1205,13 +1209,11 @@ describe("Unit: AgreementManager", function () {
             ]);
 
             expect(activeForkId, "the held peer's fork").to.equal(leftForkId);
-            expect(keptCount, "kept after the anchor left").to.be.greaterThan(
-                0
-            );
+            expect(keptGenesis, "kept after the anchor left").to.equal(true);
             expect(
-                await forkEvidenceCount(h, heldIndex, leftForkId),
+                await holdsForkGenesis(h, heldIndex, leftForkId),
                 "after the next anchor event"
-            ).to.equal(0);
+            ).to.equal(false);
         });
     });
 });

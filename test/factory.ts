@@ -5,12 +5,7 @@
 // exec — blocking the worker's event loop for ~800ms.
 import { Block, StateSnapshot } from "@/models";
 import { toStoredProof } from "@/stateProof/storedTail";
-import type {
-    ProofEvidence,
-    ProvenHistory,
-    ReduceData,
-    StoredProof
-} from "@/types/disputes";
+import type { ProvenHistory, ReduceData, StoredProof } from "@/types/disputes";
 import {
     DisputeFraudProofType,
     FraudProofType,
@@ -951,42 +946,4 @@ async function signedProvenHistory(
         hop.milestone.blockConfirmations = [hopBlock.blockConfirmationStruct];
     }
     return proof;
-}
-
-/** The key the evidence store design fixes for sync evidence: `sync:<finalizedSnapshotHash>`. */
-export function syncEvidenceKey(evidence: ProofEvidence): string {
-    return `sync:${StateSnapshot.from(evidence.proof.finalizedSnapshot).hash}`;
-}
-
-/**
- * Proof evidence of `forkId`: a proven history (see `provenHistory`, signed by
- * `signers` when given) and a latest snapshot one height above its final
- * point, with the state there (hashing to the latest snapshot's state hash).
- */
-export function proofEvidence(forkId: ForkId, hopCount: number): ProofEvidence;
-export function proofEvidence(
-    forkId: ForkId,
-    hopCount: number,
-    signers: ethers.Signer[]
-): Promise<ProofEvidence>;
-export function proofEvidence(
-    forkId: ForkId,
-    hopCount: number,
-    signers?: ethers.Signer[]
-): ProofEvidence | Promise<ProofEvidence> {
-    const encodedLatestState = hexString(64);
-    const withProof = (proof: ProvenHistory): ProofEvidence => ({
-        forkId,
-        proof,
-        latestSnapshot: stateSnapshot({
-            forkId,
-            blockHeight: hopCount + 1,
-            snapshotData: {
-                stateMachineStateHash: ethers.keccak256(encodedLatestState)
-            }
-        }).toStruct(),
-        encodedLatestState
-    });
-    if (!signers) return withProof(provenHistory(forkId, hopCount));
-    return provenHistory(forkId, hopCount, 0, signers).then(withProof);
 }

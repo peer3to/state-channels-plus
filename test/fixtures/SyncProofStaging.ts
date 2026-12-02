@@ -1330,45 +1330,28 @@ export async function stageJoinerBypassServedBySync(h: MathPeerTestHarness) {
     return { history, sync, finalSnapshot, relay, headBefore };
 }
 
-/** The heights of the final points `peer`'s proof evidence adds for a conflict counter on its active fork (`getEvidenceFinalPoints`). */
-export async function evidenceFinalPointHeights(
-    h: MathPeerTestHarness,
-    peer: Peer
-): Promise<number[]> {
-    return await h.execOnHost(peer, async (sm) =>
-        (await sm.agreementManager.getEvidenceFinalPoints(sm.forkId)).map(
-            (point) => Number(point.blockHeight)
-        )
-    );
-}
-
 /**
- * `peer`'s sync evidence of the proof whose final point is `finalSnapshot`:
- * its start's hash, its hops' final heights and its final point's hash and
- * whether it holds the state there; null when none is kept.
+ * {@link stageSeatedJoinerHistory}, then a fresh spectator syncs while every
+ * running peer serves the colluders' bypass proof ({@link servingJoinerBypass}):
+ * it installs that side chain, which never consumes seated Charlie's JOIN,
+ * and stays connected to Charlie. Returns the history, the spectator, the
+ * side chain's final point and Charlie's head.
  */
-export async function syncEvidenceView(
-    h: MathPeerTestHarness,
-    peer: Peer,
-    finalSnapshot: StateSnapshot
-) {
-    const kept = await h
-        .control(peer)
-        .query.getSyncEvidence(finalSnapshot.hash)
-        .request();
-    if (!kept) return null;
-    const { proof } = Codec.decode(
-        kept.encodedProofEvidence,
-        Type.ProofEvidence
-    );
-    return {
-        startHash: String(StateSnapshot.from(proof.anchorSnapshot).hash),
-        hopHeights: proof.hops.map(({ snapshot }) =>
-            Number(snapshot.blockHeight)
-        ),
-        finalizedHash: String(StateSnapshot.from(proof.finalizedSnapshot).hash),
-        isStateHeld: proof.encodedFinalizedState !== "0x"
-    };
+export async function stageSpectatorOnSideChain(h: MathPeerTestHarness) {
+    const history = await stageSeatedJoinerHistory(h);
+    const charlie = h.getPeer(history.charlieIndex);
+    const { payload, finalSnapshot } = await servingJoinerBypass(h, history);
+    const spectator = await syncSpectatorFromAllRunningPeers(h, payload);
+    expect(
+        (await localFinalizedView(h, spectator.index))?.hash,
+        "the spectator installed the side chain"
+    ).to.equal(String(finalSnapshot.hash));
+    await waitForMutualConnection(h, spectator, charlie);
+    const charlieHead = (await h
+        .control(charlie)
+        .query.getLatestBlockHeight(history.forkId)
+        .request())!;
+    return { history, spectator, finalSnapshot, charlieHead };
 }
 
 /**
@@ -1567,19 +1550,13 @@ export async function holdCanonicalProofWalk(
  * With `belowOwnFinalPoint` the served final point is one below peer 2's
  * own: the proof ends below that final point, and with the served point
  * as F peer 2's later final point regresses its inbound (peer 2 holds the
- * JOIN). `maxDisputeUploadBytes` sets the deployed dispute upload cap.
+ * JOIN).
  */
 export async function stageOwnHistoryBehindServedInbound(
     h: MathPeerTestHarness,
-    options: {
-        belowOwnFinalPoint?: boolean;
-        maxDisputeUploadBytes?: number;
-    } = {}
+    options: { belowOwnFinalPoint?: boolean } = {}
 ) {
-    const staged = await stageAnchoredHistory(h, {
-        blocksAfter: 2,
-        maxDisputeUploadBytes: options.maxDisputeUploadBytes
-    });
+    const staged = await stageAnchoredHistory(h, { blocksAfter: 2 });
     for (const index of [0, 1, 2]) await h.rpcStub.suppressTimeoutCheck(index);
     const requester = h.getPeer(2);
     const localFinalized = (await localFinalizedView(h, requester.index))!;
@@ -1598,21 +1575,24 @@ export async function stageOwnHistoryBehindServedInbound(
 
 /**
  * {@link stageOwnHistoryBehindServedInbound}, then the requester syncs from
- * the responder serving that proof: the request fails and blames nobody,
- * nothing is installed, the proof is kept as sync evidence, no dispute is
- * opened, and on its next turn the requester authors no block on the fork.
+ * a relay serving that proof, a spectator that signed neither history: the
+ * request fails and blames nobody, nothing is installed, and the requester
+ * disputes the fork at once; its dispute is committed on chain and it signs
+ * no block on the fork while it disputes.
  */
-export async function assertOwnHistoryBehindServedInboundRefused(
+export async function assertOwnHistoryBehindServedInboundDisputed(
     h: MathPeerTestHarness,
     options: { belowOwnFinalPoint?: boolean } = {}
 ): Promise<void> {
     const staged = await stageOwnHistoryBehindServedInbound(h, options);
-    const { requester, responder, forkId, latestHeight } = staged;
+    const { requester, forkId, latestHeight } = staged;
+    const relay = h.getPeer((await h.join.addSpectatorWait()).index);
+    await waitForMutualConnection(h, requester, relay);
 
     const sync = await syncFromServedPayload(
         h,
         requester,
-        responder,
+        relay,
         encodePayload(staged.served.payload),
         forkId,
         latestHeight
@@ -1627,39 +1607,21 @@ export async function assertOwnHistoryBehindServedInboundRefused(
     expect((await localFinalizedView(h, requester.index))!.hash).to.equal(
         staged.localFinalized.hash
     );
+    await h.assert.dispute.committedWait({
+        peersIndices: [requester.index],
+        expectedCount: 1
+    });
+    expect(await readSigningOn(h, requester, forkId)).to.deep.equal({
+        signsLatestBlock: false,
+        disputing: true
+    });
     expect(
-        (await syncEvidenceView(h, requester, staged.served.finalSnapshot))
-            ?.finalizedHash
-    ).to.equal(String(staged.served.finalSnapshot.hash));
-    expect(
-        await h.control(requester).query.didIDispute(forkId).request()
-    ).to.equal(false);
-    expect(
-        await h
-            .control(requester)
-            .query.isConnectedTo(responder.address)
-            .request()
+        await h.control(requester).query.isConnectedTo(relay.address).request()
     ).to.equal(true);
-
-    // the next block is the participant's own
-    expect((await h.query.getNextPeerToWrite()).index).to.equal(
-        requester.index
-    );
-    await requester.p2pInstance.p2pContractInstance.add(1);
-    expect(
-        await Promise.all(
-            [0, 1, 2].map((index) =>
-                h
-                    .control(h.getPeer(index))
-                    .query.getLatestBlockHeight(forkId)
-                    .request()
-            )
-        )
-    ).to.deep.equal([latestHeight, latestHeight, latestHeight]);
 }
 
 /** {@link stageOwnHistoryBehindServedInbound}, then peer 2 applies the served proof. */
-export async function stageSigningStoppedBySync(h: MathPeerTestHarness) {
+export async function stageOwnHistoryKilledBySync(h: MathPeerTestHarness) {
     const staged = await stageOwnHistoryBehindServedInbound(h);
     const outcome = await applyPayloads(
         h,
@@ -1776,9 +1738,9 @@ export async function stageLowerHopConflictServedByRelay(
 }
 
 /**
- * `peer`'s signing on `forkId`: the stop (`getSigningStop`), whether its
- * commit step would sign the latest stored block there, and whether it
- * holds an own dispute marker on the fork.
+ * `peer`'s signing on `forkId`: whether its commit step would sign the
+ * latest stored block there, and whether it holds an own dispute marker on
+ * the fork.
  */
 export async function readSigningOn(
     h: MathPeerTestHarness,
@@ -1786,11 +1748,9 @@ export async function readSigningOn(
     forkId: string
 ) {
     const query = h.control(peer).query;
-    const stop = await query.getSigningStop(forkId).request();
     const signsLatestBlock = await query.wouldSignLatestBlock(forkId).request();
     expect(signsLatestBlock, "a stored block on the fork").to.not.equal(null);
     return {
-        ...stop,
         signsLatestBlock,
         disputing: await query.didIDispute(forkId).request()
     };
@@ -1801,8 +1761,7 @@ export async function readSigningOn(
  * (`getReceivedFinalHistory` after its tier walk): per conflict point its
  * height and hash and whether `proveAt` proves exactly that snapshot, the
  * regression point heights, whether `proveAt(otherHeight)` proves anything,
- * and whether the read left the stored proof and the proof evidence of the
- * fork unchanged.
+ * and whether the read left the stored proof of the fork unchanged.
  */
 export async function readReceivedFinalHistory(
     h: MathPeerTestHarness,
@@ -1822,17 +1781,10 @@ export async function readReceivedFinalHistory(
                 milestoneSnapshots: served.milestoneSnapshots
             };
             const readStores = () =>
-                JSON.stringify([
-                    Codec.encode(
-                        sm.storage.storedProofs.get(args.forkId)!,
-                        Type.StoredProof
-                    ),
-                    sm.storage.proofEvidence
-                        .getForkEvidence(args.forkId)
-                        .map((record) =>
-                            Codec.encode(record, Type.ProofEvidence)
-                        )
-                ]);
+                Codec.encode(
+                    sm.storage.storedProofs.get(args.forkId)!,
+                    Type.StoredProof
+                );
             const before = readStores();
             const walk = await am.verifyStateProof(
                 args.forkId,

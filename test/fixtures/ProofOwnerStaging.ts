@@ -1764,13 +1764,13 @@ export async function walkAcrossAnchorAdvance(
                     }
                 if (!walk)
                     throw new Error("The selected walk tier was not reached");
-                const persisted = am.persistAuditEvidence(
+                const persisted = am.persistAuditResult(
                     `0x${"11".repeat(32)}`,
                     forkId,
                     proof,
                     evidence,
                     walk,
-                    { latest: { snapshot: walk.finalizedSnapshot } }
+                    { snapshot: walk.finalizedSnapshot }
                 );
                 return {
                     valid: walk.valid,

@@ -4,7 +4,6 @@ import type { QueryService } from "./QueryService";
 import Clock from "@/Clock";
 import StateSnapshot from "@/models/StateSnapshot";
 import ANetworkRpcMethods from "@/rpc/network/ANetworkRpcMethods";
-import { syncEvidenceKey } from "@/storage/keys";
 import type NetworkTransport from "@/transport/NetworkTransport";
 import { Status } from "@/types/flags";
 import { FraudProofType, toSolidityFraudProofType } from "@/types/sol-enums";
@@ -394,16 +393,6 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
         return block ? this.service.toBlockBundle(block) : null;
     }
 
-    /** The blocks proof evidence holds at the coordinate (verified, not executed history). */
-    public getEvidenceBlocksAt(
-        forkId: ForkId,
-        height: BlockHeight
-    ): BlockBundle[] {
-        return this.service
-            .getEvidenceBlocksAt(forkId, height)
-            .map((block) => this.service.toBlockBundle(block));
-    }
-
     /** Full serializable projection of the block with `blockHash`, or null. */
     public getBlockByHash(blockHash: Hash): BlockBundle | null {
         const block = this.service.withStoredSignatures(
@@ -660,29 +649,20 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
         );
     }
 
-    /** The sync evidence record of the proof whose final point is `finalizedSnapshotHash`, encoded (`Type.ProofEvidence`), or null. */
-    public getSyncEvidence(
-        finalizedSnapshotHash: Hash
-    ): { encodedProofEvidence: string } | null {
-        const evidence = this.service.storage.proofEvidence.get(
-            syncEvidenceKey(finalizedSnapshotHash)
+    /** Encoded state for `stateHash` that an audit result holds, or null. */
+    public getAuditedState(stateHash: Hash): string | null {
+        return (
+            (this.service.storage.disputes.getAuditedState(stateHash) as
+                | string
+                | undefined) ?? null
         );
-        return evidence
-            ? {
-                  encodedProofEvidence: Codec.encode(
-                      evidence,
-                      Type.ProofEvidence
-                  ) as string
-              }
-            : null;
     }
 
-    /** Encoded state for `stateHash` kept as proof evidence, or null. */
-    public getEvidenceState(stateHash: Hash): string | null {
+    /** Whether an audit result holds the snapshot with `snapshotHash` as its dispute's latest snapshot. */
+    public hasAuditedSnapshot(snapshotHash: Hash): boolean {
         return (
-            (this.service.storage.proofEvidence.getStateMachineState(
-                stateHash
-            ) as string | undefined) ?? null
+            this.service.storage.disputes.getAuditedSnapshot(snapshotHash) !==
+            undefined
         );
     }
 
@@ -1001,18 +981,6 @@ export class QueryRpcMethods extends ANetworkRpcMethods<QueryService> {
 
     public didIDispute(forkId: ForkId): boolean {
         return this.service.storage.disputes.didIDispute(forkId);
-    }
-
-    /** Whether this peer signs nothing on `forkId` (`Storage.isSigningStopped`), and whether a synced proof stopped it there. */
-    public getSigningStop(forkId: ForkId): {
-        stopped: boolean;
-        stoppedBySync: boolean;
-    } {
-        const storage = this.service.storage;
-        return {
-            stopped: storage.isSigningStopped(forkId),
-            stoppedBySync: storage.proofEvidence.hasStoppedSigning(forkId)
-        };
     }
 
     /** Whether this peer's commit step would sign the latest stored block of `forkId`; null when none is stored. */

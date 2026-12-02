@@ -11,8 +11,8 @@ import { Codec, hash, Type } from "@/utils";
 import { BLOCK_REPLAY_FAULT_MESSAGE } from "@test/fixtures/customRpc/harnessControl/services/stub/StubService";
 import {
     activeView,
-    evidenceBlockHashesAt,
-    holdsEvidenceState,
+    holdsAuditedSnapshot,
+    holdsAuditedState,
     holdsState,
     snapshotAt,
     stageAuditedHeadAboveView,
@@ -20,13 +20,11 @@ import {
     stageFrozenViewBehindDisputeTail,
     stageLaggingParticipantBehindTail,
     stagePendingAuditorBehindJoin,
-    stagePendingJoinerMissingHopBase,
     stagePersistedSideBlockAtHonestTail,
     stageSideBlockBelowAuditorHead,
     stageSideReplayBelowHonestTail
 } from "@test/fixtures/DisputeAuditStaging";
-import { stageHeadKeptOnlyAsAuditEvidence } from "@test/fixtures/MilestoneProofStartStaging";
-import { forkEvidenceCount } from "@test/fixtures/PruningStaging";
+import { stageHeadKeptOnlyAsAuditResult } from "@test/fixtures/MilestoneProofStartStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { expect } from "chai";
 
@@ -401,7 +399,7 @@ describe("Unit: DisputeValidationService replay persistence", function () {
     // Support a proof walk checks but does not prove final is never stored as
     // executed history: a later replay never meets it there.
     describe("unexecuted support", function () {
-        it("U135: a dispute carrying a forged block above its tail is audited, then the honest dispute whose tail replays the real block there → the honest dispute is valid with no counter, history holds the real block, the forged one is neither history nor evidence", async function () {
+        it("U135: a dispute carrying a forged block above its tail is audited, then the honest dispute whose tail replays the real block there → the honest dispute is valid with no counter, history holds the real block, the forged one is not history", async function () {
             const h = TestSession.getHarness();
             const staged = await stageForgedSupportBelowHonestTail(h);
             const auditor = h.control(h.getPeer(staged.frozenIndex)).query;
@@ -416,15 +414,6 @@ describe("Unit: DisputeValidationService replay persistence", function () {
                     .request(),
                 "the forged support is not executed history"
             ).to.be.null;
-            // the run holding the auditor's start proves no hop above it
-            expect(
-                await evidenceBlockHashesAt(
-                    h,
-                    staged.frozenIndex,
-                    staged.forkId,
-                    staged.shadowed.height
-                )
-            ).to.deep.equal([]);
 
             const honest = await h.dispute.auditDispute(
                 staged.frozenIndex,
@@ -639,10 +628,10 @@ describe("Unit: DisputeValidationService replay persistence", function () {
         });
     });
 
-    // What an audit verifies but does not execute is kept as its dispute's
-    // proof evidence: every reader of that material finds it there.
-    describe("audit evidence readers", function () {
-        it("a threshold-final head an audit verified and never executed → no store of blocks holds its block, snapshot or state; the evidence holds the block and the state", async function () {
+    // What an audit verifies but does not execute is kept only as its
+    // dispute's audit result: the latest snapshot and state, for reduction.
+    describe("audit result readers", function () {
+        it("a threshold-final head an audit verified and never executed → no store of blocks holds its block, snapshot or state; the audit result holds the snapshot and the state", async function () {
             const h = TestSession.getHarness();
             const staged = await stageAuditedHeadAboveView(h);
             const auditor = h.control(h.getPeer(staged.auditorIndex)).query;
@@ -668,15 +657,14 @@ describe("Unit: DisputeValidationService replay persistence", function () {
                 await holdsState(h, staged.auditorIndex, staged.headSnapshot)
             ).to.equal(false);
             expect(
-                await evidenceBlockHashesAt(
+                await holdsAuditedSnapshot(
                     h,
                     staged.auditorIndex,
-                    staged.forkId,
-                    staged.headHeight
+                    String(staged.headSnapshot.hash)
                 )
-            ).to.have.length(1);
+            ).to.equal(true);
             expect(
-                await holdsEvidenceState(
+                await holdsAuditedState(
                     h,
                     staged.auditorIndex,
                     staged.headSnapshot
@@ -684,33 +672,7 @@ describe("Unit: DisputeValidationService replay persistence", function () {
             ).to.equal(true);
         });
 
-        it("a head an audit kept only as evidence → the walk evidence of that dispute's proof ends at the head's snapshot", async function () {
-            const h = TestSession.getHarness();
-            const staged = await stageAuditedHeadAboveView(h);
-
-            const encodedSnapshot = await h.execOnHost(
-                h.getPeer(staged.auditorIndex),
-                (sm, args, modules) =>
-                    modules.Codec.encode(
-                        sm.agreementManager
-                            .getStoredEvidence(args.forkId, args.stateProof)
-                            .milestoneSnapshots.at(-1)!,
-                        modules.Type.StateSnapshot
-                    ) as string,
-                {
-                    forkId: staged.forkId,
-                    stateProof: staged.dispute.input.stateProof
-                }
-            );
-
-            expect(
-                StateSnapshot.from(
-                    Codec.decode(encodedSnapshot, Type.StateSnapshot)
-                ).hash
-            ).to.equal(staged.headSnapshot.hash);
-        });
-
-        it("a head an audit kept only as evidence → that dispute's latest snapshot and state for a final dispute are the head's", async function () {
+        it("a head an audit kept only as its audit result → that dispute's latest snapshot and state for a final dispute are the head's", async function () {
             const h = TestSession.getHarness();
             const staged = await stageAuditedHeadAboveView(h);
 
@@ -728,7 +690,7 @@ describe("Unit: DisputeValidationService replay persistence", function () {
                             modules.Type.StateSnapshot
                         ) as string,
                         hasState:
-                            sm.storage.getStateIncludingEvidence(
+                            sm.storage.getStateIncludingAudited(
                                 snapshot.stateMachineStateHash
                             ) !== undefined
                     };
@@ -747,55 +709,10 @@ describe("Unit: DisputeValidationService replay persistence", function () {
             expect(latest.hasState).to.equal(true);
         });
 
-        it("the same proof audited again with posted data that lacks the finalized state → the replay base state comes from the first audit's evidence: valid, no counter", async function () {
-            const h = TestSession.getHarness();
-            const staged = await stagePendingJoinerMissingHopBase(h);
-            const first = await h.dispute.auditDispute(
-                staged.charlieIndex,
-                staged.dispute,
-                staged.auditingData
-            );
-            expect(first).to.include({ outcome: "returned", isValid: true });
-            // premise - the base state is evidence only
-            expect(
-                await holdsState(h, staged.charlieIndex, staged.baseSnapshot)
-            ).to.equal(false);
-            expect(
-                await forkEvidenceCount(h, staged.charlieIndex, staged.forkId),
-                "evidence records after the first audit"
-            ).to.equal(1);
-            const auditingData = Codec.decode(
-                Codec.encode(staged.auditingData, Type.DisputeAuditingData),
-                Type.DisputeAuditingData
-            );
-            auditingData.latestFinalizedStateStateMachineState = "0x";
-            const dispute = Codec.decode(
-                Codec.encode(staged.dispute, Type.Dispute),
-                Type.Dispute
-            );
-            dispute.input.disputeAuditingDataHash = hash(
-                Codec.encode(auditingData, Type.DisputeAuditingData)
-            );
-
-            const again = await h.dispute.auditDispute(
-                staged.charlieIndex,
-                dispute,
-                auditingData
-            );
-
-            expect(again).to.include({ outcome: "returned", isValid: true });
-            expect(again.disputeFraudProofCount).to.equal(0);
-            // judged valid, not returned unjudged: its proof is kept as evidence
-            expect(
-                await forkEvidenceCount(h, staged.charlieIndex, staged.forkId),
-                "evidence records after the second audit"
-            ).to.equal(2);
-        });
-
-        it("the window reduces to a head the auditor kept only as audit evidence → its reduce data is found", async function () {
+        it("the window reduces to a head the auditor kept only as its audit result → its reduce data is found", async function () {
             const h = TestSession.getHarness();
             const { forkId, auditorIndex, head } =
-                await stageHeadKeptOnlyAsAuditEvidence(h);
+                await stageHeadKeptOnlyAsAuditResult(h);
             // premise - the auditor holds no snapshot of the head
             expect(
                 await h
@@ -1016,12 +933,12 @@ describe("Unit: DisputeValidationService replay persistence", function () {
                 before
             );
             expect(
-                await holdsEvidenceState(
+                await holdsAuditedState(
                     h,
                     staged.pendingIndex,
                     await snapshotAt(h, 0, head.height)
                 ),
-                "the dispute's latest state is kept as evidence for reduction"
+                "the dispute's latest state is kept as its audit result for reduction"
             ).to.equal(true);
         });
     });

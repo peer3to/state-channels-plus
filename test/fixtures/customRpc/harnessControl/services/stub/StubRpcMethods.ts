@@ -364,6 +364,28 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
     }
 
     /**
+     * Hold this peer's next runtime abort so the runtime stays readable after
+     * the step that aborts it. Release the abort with `releaseHeldAbort`.
+     */
+    public stubHoldNextAbort(): boolean {
+        const sm = this.service.sm;
+        // One-shot by flag, as in `stubFailNextRestoreAndHoldAbort`.
+        const abort = sm.abort.bind(sm);
+        let held = false;
+        sm.abort = () => {
+            if (held) return abort();
+            held = true;
+            this.service.heldAbort = abort;
+        };
+        return true;
+    }
+
+    /** Whether an abort is held (`stubHoldNextAbort`) and not yet released. */
+    public isAbortHeld(): boolean {
+        return this.service.heldAbort !== undefined;
+    }
+
+    /**
      * Make this peer's next `leaveChannelService.onBlockCommitted` throw once,
      * as a post-commit side effect that fails after the block is stored. The
      * real method is back in place before the throw.

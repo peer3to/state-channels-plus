@@ -59,6 +59,17 @@ export class ValidationProbeRpcMethods extends ANetworkRpcMethods<ValidationProb
         return this.service.normalizeConfirmationCopies(copies, strategy);
     }
 
+    public async probeSyncedProofConflict(
+        strategyName: "live" | "spectating" | "dispute" | "calldata",
+        conflict: {
+            heldHash?: Hash;
+            encodedReceived?: string;
+            isOwnHistoryKilled: boolean;
+        }
+    ) {
+        return this.service.probeSyncedProofConflict(strategyName, conflict);
+    }
+
     public async probeDisputeReductionChallenge(
         reducedForkId: ForkId
     ): Promise<ReductionChallengeProbe> {

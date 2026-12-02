@@ -17,10 +17,7 @@ import {
     stubOmittedDataWithLaterFault,
     waitUntilAuditAccepted
 } from "@test/fixtures/AuditingDataAvailabilityStaging";
-import {
-    assertColludersKilledByConflict,
-    stageBlindPendingAuditor
-} from "@test/fixtures/DisputeAuditStaging";
+import { stageBlindPendingAuditor } from "@test/fixtures/DisputeAuditStaging";
 import { readDisputeKill } from "@test/fixtures/OmittedInboundJoinerStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { expect } from "chai";
@@ -362,10 +359,9 @@ describe("E2E: dispute validation / auditing data availability", function () {
             );
         });
 
-        it("E14: the posted latest snapshot breaks the balance invariant; a pending auditor without a final block at the forged head → DisputeInvalidBalanceInvariant kills the dispute, then DisputeConflictsWithFinalState kills the colluders' real-head disputes", async function () {
+        it("E14: the posted latest snapshot breaks the balance invariant; a pending auditor without a final block at the forged head → DisputeInvalidBalanceInvariant kills the dispute", async function () {
             const h = TestSession.getHarness();
             await h.scenario.preDisputeSetup({ peerCount: 4 });
-            const forkId = h.activeForkId!;
             const disputerIndex = 2;
             // the pending auditor never signs: no dispute may omit its data,
             // and the colluders' head is one it never finalized
@@ -449,12 +445,6 @@ describe("E2E: dispute validation / auditing data availability", function () {
                 h.getPeer(disputerIndex).address
             );
             await restoreGossip();
-            await assertColludersKilledByConflict(h, {
-                forkId,
-                auditorIndex,
-                submitterIndex: disputerIndex,
-                colluderIndices: [0, 1, 3]
-            });
         });
     });
 });

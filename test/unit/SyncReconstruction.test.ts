@@ -120,7 +120,7 @@ describe("Unit: SpectateService sync persistence and reconstruction", function (
             );
         });
 
-        it("U56/E08: an honest responder's valid proof ending below the receiver's finalized state → rejected, proof ends below the finalized state, responder blacklisted, receiver head unchanged", async function () {
+        it("U56/E08: an honest responder's valid proof ending below the receiver's finalized state → not installed and it costs the responder nothing: no rejection, no blacklist, receiver head unchanged", async function () {
             const h = TestSession.getHarness();
             // the older proof is what an honest responder that restarted
             // before the newer blocks would still serve
@@ -141,10 +141,8 @@ describe("Unit: SpectateService sync persistence and reconstruction", function (
                 { accepted: true, threw: "", head: tip },
                 { accepted: false, threw: "", head: tip }
             ]);
-            expect(outcome.rejections).to.deep.equal([
-                "proof ends below the finalized state"
-            ]);
-            expect(outcome.blacklisted).to.equal(true);
+            expect(outcome.rejections).to.deep.equal([]);
+            expect(outcome.blacklisted).to.equal(false);
         });
 
         it("U55: a receiver holding the anchor state is served an earlier genuine state with the run through the tip → its own state replays the run, accepted, not blacklisted", async function () {

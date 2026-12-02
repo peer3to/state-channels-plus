@@ -506,7 +506,7 @@ describe("E2E: Milestone sync and reconstruction", function () {
         );
     });
 
-    it("E08: a spectator blacklists a responder whose valid proof ends below its finalized point and keeps its state", async function () {
+    it("E08: a responder whose valid proof ends below the spectator's finalized point costs nothing: the spectator installs nothing, keeps its state and neither rejects nor blacklists the responder", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(3, 0);
         await h.transition.advanceState({ count: 2 });
@@ -540,8 +540,8 @@ describe("E2E: Milestone sync and reconstruction", function () {
             )
         ).to.deep.equal({
             synced: false,
-            rejections: ["proof ends below the finalized state"],
-            blacklisted: true,
+            rejections: [],
+            blacklisted: false,
             latestHeight: finalHeight
         });
         expect(
@@ -552,7 +552,7 @@ describe("E2E: Milestone sync and reconstruction", function () {
         ).to.equal(stateBefore);
     });
 
-    it("E08 (honest lagging responder): a spectator blacklists an honest isolated spectator whose own valid proof ends below the requester's finalized point", async function () {
+    it("E08 (honest lagging responder): an honest isolated spectator whose own valid proof ends below the requester's finalized point costs nothing: not installed, not rejected, not blacklisted", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(3, 0);
         await h.transition.advanceState({ count: 2 });
@@ -600,13 +600,13 @@ describe("E2E: Milestone sync and reconstruction", function () {
             )
         ).to.deep.equal({
             synced: false,
-            rejections: ["proof ends below the finalized state"],
-            blacklisted: true,
+            rejections: [],
+            blacklisted: false,
             latestHeight: finalHeight
         });
     });
 
-    it("E08 (honest restarted responder): a spectator blacklists an honest spectator that restarted, came back older than the requester's finalized point and serves its own valid proof; the requester keeps its newer state", async function () {
+    it("E08 (honest restarted responder): an honest spectator that restarted, came back older than the requester's finalized point and serves its own valid proof costs nothing: not rejected, not blacklisted, and the requester keeps its newer state", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(3, 0);
         await h.transition.advanceState({ count: 2 });
@@ -690,8 +690,8 @@ describe("E2E: Milestone sync and reconstruction", function () {
             )
         ).to.deep.equal({
             synced: false,
-            rejections: ["proof ends below the finalized state"],
-            blacklisted: true,
+            rejections: [],
+            blacklisted: false,
             latestHeight: finalHeight
         });
         expect(

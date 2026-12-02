@@ -277,7 +277,7 @@ describe("Unit: AgreementManager proof construction", function () {
         // "latest block missing a signature → one unfinalized genesis-linked
         // milestone, the chain walk accepts it" in AgreementManager.test.ts
 
-        it("a threshold-final block an audit verified above the view → it is kept as evidence, not block history; the exact final proof at its height comes from that evidence and proves it on chain; the view-bounded construction still ends at the view's final point", async function () {
+        it("a threshold-final block an audit verified above the view → it is not block history and no exact final proof at its height is built (an audit keeps no proof); the view-bounded construction still ends at the view's final point", async function () {
             const h = TestSession.getHarness();
             const { forkId, auditorIndex, headHeight, run } =
                 await stageAuditedHeadAboveView(h);
@@ -301,27 +301,18 @@ describe("Unit: AgreementManager proof construction", function () {
                     const view = await sm.stateProofModule.buildFinalProof(
                         args.forkId
                     );
-                    const chainWalk = above
-                        ? await sm.stateChannelManagerContract.verifyMilestones.staticCall(
-                              above
-                          )
-                        : undefined;
                     return {
                         viewHeight:
                             sm.stateProofModule.nextHeight(args.forkId) - 1,
                         viewFinal: view.finalizedSnapshot.blockHeight,
-                        chainValid: chainWalk?.valid ?? null,
-                        chainFinal: chainWalk
-                            ? Number(chainWalk.finalizedSnapshot.blockHeight)
-                            : null
+                        hasProofAtHead: above !== undefined
                     };
                 },
                 { forkId, headHeight }
             );
 
             expect(built.viewHeight).to.be.lessThan(headHeight);
-            expect(built.chainValid).to.equal(true);
-            expect(built.chainFinal).to.equal(headHeight);
+            expect(built.hasProofAtHead).to.equal(false);
             expect(built.viewFinal).to.be.at.most(built.viewHeight);
         });
 

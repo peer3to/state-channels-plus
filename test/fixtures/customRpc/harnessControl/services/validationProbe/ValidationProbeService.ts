@@ -8,6 +8,7 @@ import RpcNodeProvider from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
 import { Block, StateSnapshot } from "@/models";
 import type P2PManager from "@/P2PManager";
 import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
+import { findDoubleSigners } from "@/stateManager/utils/findDoubleSigners";
 import type AValidationStrategy from "@/stateManager/validationStrategy/AValidationStrategy";
 import DisputeValidationStrategy, {
     ReplayAccusation
@@ -1092,6 +1093,70 @@ export class ValidationProbeService extends ANetworkRpcService<
             })),
             authorBlacklisted: sm.p2pManager.isBlacklisted(entry.block.author)
         };
+    }
+
+    /**
+     * Run `strategyName`'s `syncedProofConflictDetected` on the active fork,
+     * as a sync that found a conflict calls it: with the pair of this peer's
+     * held block `heldHash` and the received block, when given, and the
+     * double signers `findDoubleSigners` finds in it. Returns the result's
+     * name, or the thrown message.
+     */
+    public async probeSyncedProofConflict(
+        strategyName: "live" | "spectating" | "dispute" | "calldata",
+        conflict: {
+            heldHash?: Hash;
+            encodedReceived?: string;
+            isOwnHistoryKilled: boolean;
+        }
+    ): Promise<{ result?: string; threw?: string }> {
+        const sm = this.sm;
+        const forkId = sm.forkId;
+        const held =
+            conflict.heldHash &&
+            sm.stateProofModule.heldBlock(forkId, conflict.heldHash);
+        const received =
+            conflict.encodedReceived &&
+            Block.fromBlockConfirmation(
+                Codec.decode(conflict.encodedReceived, Type.BlockConfirmation)
+            );
+        const doubleSignedPairs =
+            held && received
+                ? [
+                      {
+                          held,
+                          received,
+                          doubleSigners: findDoubleSigners(
+                              held,
+                              received,
+                              sm.checksumSignerAddress
+                          )
+                      }
+                  ]
+                : [];
+        let strategy: AValidationStrategy = sm.blockValidationStrategy;
+        if (strategyName === "spectating")
+            strategy = sm.spectatingValidationStrategy;
+        if (strategyName === "calldata")
+            strategy = sm.calldataCommittedStrategy;
+        if (strategyName === "dispute") {
+            const { dispute } =
+                (await sm.disputeManager.constructDispute(forkId))!;
+            strategy = this.createDisputeValidationStrategy(dispute);
+        }
+        try {
+            return {
+                result: BlockValidationResult[
+                    await strategy.syncedProofConflictDetected({
+                        forkId,
+                        doubleSignedPairs,
+                        isOwnHistoryKilled: conflict.isOwnHistoryKilled
+                    })
+                ]
+            };
+        } catch (error) {
+            return { threw: errorMessage(error) };
+        }
     }
 
     public async probeMissingParticipantSnapshots(): Promise<MissingParticipantSnapshotsProbe> {

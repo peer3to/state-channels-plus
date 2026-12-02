@@ -3,41 +3,30 @@ import type { MathPeerTestHarness } from "./MathPeerTestHarness";
 import Block from "@/models/Block";
 import StateSnapshot from "@/models/StateSnapshot";
 import { toProvenHistory } from "@/stateProof/storedTail";
-import type { ProofEvidence, StoredProof, SyncPayload } from "@/types";
+import type { SyncPayload } from "@/types";
 import type { ProvenHistory } from "@/types/disputes";
 import type { BlockHeight, ForkId, Hash } from "@/types/types";
 import { Codec, Type } from "@/utils";
 import {
-    evidenceBlockHashesAt,
+    holdsAuditedSnapshot,
     snapshotAt,
     stageBlindPendingAuditor
 } from "@test/fixtures/DisputeAuditStaging";
-import { stageMissingParticipantSignature } from "@test/fixtures/LateSignatureStaging";
 import {
     proofHeights,
     servedPayload,
     syncFromResponder
 } from "@test/fixtures/MilestoneSyncStaging";
-import {
-    exactFinalProofView,
-    localFinalizedView
-} from "@test/fixtures/ProofOwnerStaging";
-import { disputeOnHost } from "@test/fixtures/ReplayGasLimitStaging";
+import { localFinalizedView } from "@test/fixtures/ProofOwnerStaging";
 import {
     conflictingBlock,
     installState,
     syncWithHeldInstall
 } from "@test/fixtures/SyncInstallStaging";
-import {
-    servingSignedConflictAt,
-    stageAnchoredHistory,
-    syncEvidenceView
-} from "@test/fixtures/SyncProofStaging";
 import { stageSpectatorBehindUnfinalizedTail } from "@test/fixtures/SyncReplayBaseStaging";
 import { waitFor } from "@test/utils/waitFor";
 import type { StateProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
 import { expect } from "chai";
-import { ethers } from "ethers";
 
 type Peer = ReturnType<MathPeerTestHarness["getPeer"]>;
 
@@ -257,83 +246,6 @@ export async function assertNonChangeAdvanceKeepsOneHop(
 }
 
 /**
- * A participant's walk of a side-chain proof whose threshold-final block
- * conflicts with its own final point passes from the anchor; its real
- * `persistSyncEvidence` then runs with `maxDisputeUploadBytes` as the
- * dispute upload cap ("chain": the chain's own cap). Returns the key it
- * kept the record under (null: refused) and the record held for the
- * proof's final point.
- */
-export async function persistSideChainSyncEvidence(
-    h: MathPeerTestHarness,
-    maxDisputeUploadBytes: "chain" | bigint
-) {
-    const { forkId, anchor, payload } = await stageAnchoredHistory(h, {
-        blocksAfter: 2
-    });
-    const requester = h.getPeer(2);
-    const localFinalized = (await localFinalizedView(h, requester.index))!;
-    const conflicting = await servingSignedConflictAt(
-        h,
-        payload,
-        anchor,
-        localFinalized.height
-    );
-    const kept = await h.execOnHost(
-        requester,
-        async (sm, args, { Codec, Type }) => {
-            const am = sm.agreementManager;
-            const served = Codec.decode(args.encodedPayload, Type.SyncPayload);
-            const evidence = {
-                genesisStateSnapshotData:
-                    served.latestForkGenesisSnapshot.snapshotData,
-                milestoneSnapshots: served.milestoneSnapshots
-            };
-            const walk = await am.verifyStateProof(
-                args.forkId,
-                served.stateProof,
-                evidence
-            );
-            if (!walk.valid) throw new Error("the side chain must walk");
-            const cap =
-                args.cap === null
-                    ? await sm.disputeManager.getMaxDisputeUploadBytes()
-                    : BigInt(args.cap);
-            return (
-                am.persistSyncEvidence(
-                    args.forkId,
-                    served.stateProof,
-                    evidence,
-                    walk,
-                    served.latestFinalizedEncodedState,
-                    cap
-                ) ?? null
-            );
-        },
-        {
-            forkId,
-            encodedPayload: Codec.encode(
-                conflicting.payload,
-                Type.SyncPayload
-            ) as string,
-            cap:
-                maxDisputeUploadBytes === "chain"
-                    ? null
-                    : String(maxDisputeUploadBytes)
-        }
-    );
-    return {
-        kept,
-        finalSnapshot: conflicting.finalSnapshot,
-        evidence: await syncEvidenceView(
-            h,
-            requester,
-            conflicting.finalSnapshot
-        )
-    };
-}
-
-/**
  * The spectator already holds the served final point as its own: the sync
  * keeps the local state and the stored proof is not written.
  */
@@ -473,8 +385,8 @@ async function syncWithInstallInterrupted(
 
 /**
  * A pending auditor below the head audits a dispute: the audit verifies the
- * head, a later final point than the auditor's own, and keeps it as proof
- * evidence. The stored proof is unchanged.
+ * head, a later final point than the auditor's own, and keeps it as its
+ * audit result. The stored proof is unchanged.
  */
 export async function assertAuditKeepsStoredProof(
     h: MathPeerTestHarness
@@ -500,11 +412,15 @@ export async function assertAuditKeepsStoredProof(
     );
     const after = await storedProofView(h, auditorIndex, forkId);
 
-    // premise - the audit verified the head and kept it as evidence
+    // premise - the audit verified the head and kept it as its audit result
     expect(
-        await evidenceBlockHashesAt(h, auditorIndex, forkId, headHeight),
+        await holdsAuditedSnapshot(
+            h,
+            auditorIndex,
+            String(dispute.input.latestStateSnapshotHash)
+        ),
         "the audit kept the verified head"
-    ).to.have.length(1);
+    ).to.equal(true);
     expect(after).to.deep.equal(before);
 }
 
@@ -808,127 +724,6 @@ export async function resetToReducedFork(
         },
         { oldForkId, height }
     );
-}
-
-/**
- * Installs `storedProof` as peer `peerIndex`'s stored proof of its active
- * fork and each of `auditEvidence` as an audit record there, then reads the
- * final points a conflict counter rests on: the stored proof's own points
- * and the points audit evidence adds. `evidenceBefore` is the evidence read
- * before the install.
- */
-export async function readConflictFinalPoints(
-    h: MathPeerTestHarness,
-    peerIndex: number,
-    storedProof: StoredProof,
-    auditEvidence: ProofEvidence[]
-): Promise<{
-    evidenceBefore: SnapshotPoint[];
-    own: SnapshotPoint[];
-    evidence: SnapshotPoint[];
-}> {
-    return h.execOnHost(
-        h.getPeer(peerIndex),
-        async (sm, args, modules) => {
-            const am = sm.agreementManager;
-            const forkId = sm.forkId;
-            const points = (snapshots: StateSnapshot[]) =>
-                snapshots.map((snapshot) => ({
-                    hash: String(snapshot.hash),
-                    height: Number(snapshot.blockHeight)
-                }));
-            // its read waits for the queued stored-proof writes
-            const evidenceBefore = points(
-                await am.getEvidenceFinalPoints(forkId)
-            );
-            sm.storage.storedProofs.set(
-                forkId,
-                modules.Codec.decode(
-                    args.encodedStoredProof,
-                    modules.Type.StoredProof
-                )
-            );
-            args.encodedAuditEvidence.forEach((encoded, i) =>
-                sm.storage.proofEvidence.setAuditEvidence(
-                    modules.ethers.id(`audited dispute ${i}`),
-                    modules.Codec.decode(encoded, modules.Type.ProofEvidence)
-                )
-            );
-            return {
-                evidenceBefore,
-                own: points(
-                    await sm.stateProofModule.getProvableFinalPoints(forkId)
-                ),
-                evidence: points(await am.getEvidenceFinalPoints(forkId))
-            };
-        },
-        {
-            encodedStoredProof: ethers.hexlify(
-                Codec.encode(storedProof, Type.StoredProof)
-            ),
-            encodedAuditEvidence: auditEvidence.map((record) =>
-                ethers.hexlify(Codec.encode(record, Type.ProofEvidence))
-            )
-        }
-    );
-}
-
-/**
- * {@link stageMissingParticipantSignature}: the writer lacks one signature on
- * its block, so its final point stays below that block, while the silenced
- * peer holds every signature and that block is its final point. The silenced
- * peer then disputes (self-removal) and the writer audits it for real, which
- * keeps the dispute's proof as audit evidence. Returns the writer, the
- * block's height, and the writer's own and evidence final points, with each
- * evidence point's exact final proof as the chain walks it.
- */
-export async function stageAgreeingAuditEvidence(h: MathPeerTestHarness) {
-    const { forkId, writer, silenced, height } =
-        await stageMissingParticipantSignature(h);
-    await waitFor(
-        async () =>
-            (await storedProofView(h, silenced.index, forkId))?.finalized
-                .height === height,
-        h.event.protocolEventTimeoutMs()
-    );
-    const evidenceBefore = await readEvidenceFinalPoints(h, writer.index);
-    await h.control(silenced).dispute.setForceExit(true).request();
-    await disputeOnHost(h, silenced.index, forkId);
-    await h.event.waitForPeers("onDisputeCommitted", [writer.index], 1, {
-        mode: "atLeast"
-    });
-    await waitFor(
-        async () =>
-            (await readEvidenceFinalPoints(h, writer.index)).evidence.length >
-            0,
-        h.event.protocolEventTimeoutMs()
-    );
-    const read = await readEvidenceFinalPoints(h, writer.index);
-    const proofs = [];
-    for (const point of read.evidence)
-        proofs.push(await exactFinalProofView(h, writer.index, point.height));
-    return { writer, height, evidenceBefore, ...read, proofs };
-}
-
-/** Peer `peerIndex`'s provable own final points and the ones its audit evidence adds, after its queued stored-proof writes. */
-export async function readEvidenceFinalPoints(
-    h: MathPeerTestHarness,
-    peerIndex: number
-): Promise<{ own: SnapshotPoint[]; evidence: SnapshotPoint[] }> {
-    return h.execOnHost(h.getPeer(peerIndex), async (sm) => {
-        const am = sm.agreementManager;
-        const points = (snapshots: StateSnapshot[]) =>
-            snapshots.map((snapshot) => ({
-                hash: String(snapshot.hash),
-                height: Number(snapshot.blockHeight)
-            }));
-        return {
-            own: points(
-                await sm.stateProofModule.getProvableFinalPoints(sm.forkId)
-            ),
-            evidence: points(await am.getEvidenceFinalPoints(sm.forkId))
-        };
-    });
 }
 
 /** `peerIndex` re-roots its stored proof at its held snapshot `anchorHash`. */

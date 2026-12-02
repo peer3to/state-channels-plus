@@ -6,15 +6,12 @@ import { Codec, hash, Type } from "@/utils";
 import { hash as randomHash, randomAddress } from "@test/factory";
 import {
     blockConfirmationAt,
-    runConcurrentVirtualFinalAudits,
-    stageFrozenAuditorWithEvidence,
     craftInvalidBlockAfter,
     craftInvalidLinkedBlock,
     craftOutsiderBlockAfter,
     postFaultAfterFinalPoint,
     postForgedFinalHopDispute,
     hasLocalAnchor,
-    holdsEvidenceState,
     holdsState,
     localFinalizedHeight,
     postSnapshotPastLaggingMirrors,
@@ -94,76 +91,6 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
         expect(kill.appliedProofTypes).to.deep.equal([
             DisputeFraudProofType.DisputeNotLatestState
         ]);
-    });
-
-    it("FR1: an audit retains virtual votes above a frozen view for a later final-conflict counter", async function () {
-        const h = TestSession.getHarness();
-        const { forkId, observerIndex, auditor, before } =
-            await stageFrozenAuditorWithEvidence(h);
-        expect(
-            await h.control(auditor).query.getNextBlockHeight(forkId).request()
-        ).to.equal(before);
-        const stateProof = await craftConflictingAnchorRun(h, {
-            observerIndex,
-            anchorHeight: 1,
-            linked: true
-        });
-        const { dispute } = await h.dispute.fetchConstructedDispute(0);
-        replaceStateProof(dispute, stateProof.milestones);
-        const audit = await h.dispute.auditDispute(auditor.index, dispute);
-        expect(audit).to.include({ outcome: "returned", isValid: false });
-        expect(audit.storedProof?.disputeFraudProofType).to.equal(
-            DisputeFraudProofType.DisputeConflictsWithFinalState
-        );
-        const proof = Codec.decode(
-            audit.storedProof!.encodedProof,
-            DisputeFraudProofType.DisputeConflictsWithFinalState
-        );
-        expect(
-            (
-                await h.channelManager.isDisputeConflictingWithFinalState.staticCall(
-                    dispute,
-                    proof
-                )
-            )[0]
-        ).to.equal(true);
-        expect(
-            await h.control(auditor).query.getNextBlockHeight(forkId).request()
-        ).to.equal(before);
-    });
-
-    it("a dispute block that conflicts with audit evidence at a height that is no final point of that evidence (a later signature carrier of its hop) -> no conflict is offered", async function () {
-        const h = TestSession.getHarness();
-        const { observerIndex, auditor } =
-            await stageFrozenAuditorWithEvidence(h);
-        // block 3 carries the votes of the evidence's final point 2
-        const stateProof = await craftConflictingAnchorRun(h, {
-            observerIndex,
-            anchorHeight: 2,
-            linked: true
-        });
-        const { dispute } = await h.dispute.fetchConstructedDispute(0);
-        replaceStateProof(dispute, stateProof.milestones);
-        const conflicts = await h.mirror.observe(
-            auditor.index,
-            "isDisputeConflictingWithFinalState"
-        );
-
-        const audit = await h.dispute.auditDispute(auditor.index, dispute);
-
-        expect(audit.outcome).to.equal("returned");
-        expect(audit.storedProof?.disputeFraudProofType).to.not.equal(
-            DisputeFraudProofType.DisputeConflictsWithFinalState
-        );
-        expect((await conflicts.observation()).chain.reads).to.equal(0);
-    });
-
-    it("FR1: concurrent virtual-final audits keep the real proof first and counter the conflicting proof", async function () {
-        await runConcurrentVirtualFinalAudits(TestSession.getHarness(), false);
-    });
-
-    it("FR1: concurrent virtual-final audits keep the forged proof first and counter the conflicting proof", async function () {
-        await runConcurrentVirtualFinalAudits(TestSession.getHarness(), true);
     });
 
     describe("tier order", function () {
@@ -903,15 +830,7 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
 
             expect(run).to.include({ outcome: "returned", isValid: true });
             expect(run.disputeFraudProofCount).to.equal(0);
-            // the verified posted state is kept as evidence and the tail
-            // replayed from it
-            expect(
-                await holdsEvidenceState(
-                    h,
-                    staged.charlieIndex,
-                    staged.baseSnapshot
-                )
-            ).to.equal(true);
+            // the tail replayed from the verified posted state
             expect(
                 await holdsState(
                     h,

@@ -70,8 +70,6 @@ export async function stageStoredProofWithEarlierHop(
 }
 
 /** Hops that a staged record holds: the peer's own, or its own with every signature dropped. */
-type StagedRecord = "real" | "unproven";
-
 /** Waits until peer `peerIndex` builds its proofs from an anchor at `height`. */
 export async function waitForConstructionStart(
     h: MathPeerTestHarness,
@@ -152,9 +150,8 @@ export async function heldFinalPoint(
 
 /**
  * Peer `peerIndex` proves its final point at `height` from its stored proof
- * (kept, with unsigned hops, or with no hop) and `otherRecords`. Returns the
- * hash of the point the chain's walk of the proof ends at, and how often the
- * other records were read. The stored proof is put back.
+ * (kept, with unsigned hops, or with no hop). Returns the hash of the point
+ * the chain's walk of the proof ends at. The stored proof is put back.
  */
 export async function proveFinalPointWith(
     h: MathPeerTestHarness,
@@ -162,9 +159,8 @@ export async function proveFinalPointWith(
     options: {
         height: BlockHeight;
         ownHops: "kept" | "unproven" | "none";
-        otherRecords: StagedRecord[];
     }
-): Promise<{ otherReads: number; provedHash: string | null }> {
+): Promise<string | null> {
     return h.execOnHost(
         h.getPeer(peerIndex),
         async (sm, args) => {
@@ -193,31 +189,21 @@ export async function proveFinalPointWith(
                 hops: ownHops,
                 tail: args.ownHops === "kept" ? stored.tail : []
             });
-            let otherReads = 0;
             try {
                 const proof = await proofs.tryProveFinalPoint(
                     forkId,
-                    args.height,
-                    async () => {
-                        otherReads += 1;
-                        return args.otherRecords.map((record) =>
-                            record === "real" ? realHops : unprovenHops
-                        );
-                    }
+                    args.height
                 );
-                if (!proof) return { otherReads, provedHash: null };
+                if (!proof) return null;
                 const walk =
                     await sm.stateChannelManagerContract.verifyMilestones.staticCall(
                         proof
                     );
                 const snapshotType = (await proofs.getConstructionStart(forkId))
                     .snapshot.constructor as typeof StateSnapshot;
-                return {
-                    otherReads,
-                    provedHash: walk.valid
-                        ? String(snapshotType.from(walk.finalizedSnapshot).hash)
-                        : null
-                };
+                return walk.valid
+                    ? String(snapshotType.from(walk.finalizedSnapshot).hash)
+                    : null;
             } finally {
                 sm.storage.storedProofs.set(forkId, stored);
             }

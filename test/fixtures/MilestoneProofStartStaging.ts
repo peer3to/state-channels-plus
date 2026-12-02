@@ -774,11 +774,11 @@ function blockHeightOf(confirmation: BlockConfirmationStruct): number {
 
 /**
  * A blind pending auditor (see `stageBlindPendingAuditor`) audits peer 0's
- * honest self-removal dispute of the head and keeps that head only as audit
- * evidence. Kills and the other peers' disputes are suppressed, so the window
+ * honest self-removal dispute of the head and keeps that head only as its
+ * audit result. Kills and the other peers' disputes are suppressed, so the window
  * stays open on `forkId`, which the auditor still executes.
  */
-export async function stageHeadKeptOnlyAsAuditEvidence(h: MathPeerTestHarness) {
+export async function stageHeadKeptOnlyAsAuditResult(h: MathPeerTestHarness) {
     await h.scenario.preDisputeSetup({
         timeConfig: { evidenceTime: 15 }
     });
@@ -793,6 +793,6 @@ export async function stageHeadKeptOnlyAsAuditEvidence(h: MathPeerTestHarness) {
         .query.getLatestBlockInfo(forkId)
         .request())!;
     await postSelfRemovalDispute(h, 0, () => {}, { malicious: false });
-    await waitUntilAuditorKeptBlockAt(h, auditorIndex, forkId, head);
+    await waitUntilAuditorKeptBlockAt(h, auditorIndex, head);
     return { forkId, auditorIndex, head };
 }

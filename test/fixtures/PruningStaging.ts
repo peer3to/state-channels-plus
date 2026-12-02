@@ -5,7 +5,6 @@ import {
     hash,
     hexString,
     messageBlock,
-    proofEvidence,
     randomWallet,
     stateSnapshot,
     storedProof,
@@ -96,8 +95,8 @@ export function storeForkHistory(
 /**
  * Stores in `storage`, on `history`'s fork, one item of each kind a prune
  * never deletes: an inbound and an outbound message block, a queue entry at
- * height 1, the calldata of the stored block at height 1, a fraud proof, an
- * audit proof-evidence record and the stored proof, signed by two wallets.
+ * height 1, the calldata of the stored block at height 1, a fraud proof, a
+ * dispute audit result and the stored proof, signed by two wallets.
  * Returns a read of all of them, to compare before and after a prune.
  */
 export async function storeNeverPrunedItems(
@@ -117,10 +116,12 @@ export async function storeNeverPrunedItems(
         onChainTimestamp: 123
     });
     const fraudProofHash = storage.fraudProofs.storeFraudProof(fraudProof());
-    const evidenceKey = storage.proofEvidence.setAuditEvidence(
-        hash(),
-        proofEvidence(forkId, 1)
-    );
+    const auditedSnapshot = stateSnapshot({ forkId, blockHeight: 1 });
+    storage.disputes.storeAuditResult(hash(), {
+        forkId,
+        latestSnapshot: auditedSnapshot,
+        encodedLatestState: hexString()
+    });
     storage.storedProofs.set(
         forkId,
         await storedProof(forkId, 1, 0, [randomWallet(), randomWallet()])
@@ -131,7 +132,12 @@ export async function storeNeverPrunedItems(
         queuedHash: storage.queues.getQueuedEntry(queued.hash)?.block.hash,
         calldata: storage.blockCalldata.getMatchingBlockCalldata(calldataBlock),
         fraudProof: storage.fraudProofs.getFraudProofByHash(fraudProofHash),
-        evidence: storage.proofEvidence.get(evidenceKey),
+        auditedSnapshot: storage.disputes.getAuditedSnapshot(
+            auditedSnapshot.hash
+        ),
+        auditedState: storage.disputes.getAuditedState(
+            auditedSnapshot.stateMachineStateHash
+        ),
         storedProof: storage.storedProofs.get(forkId)
     });
 }
@@ -577,20 +583,6 @@ export async function stagePrunedFinalPointMissingSignature(
         writer: { index: staged.writer.index, address: staged.writer.address },
         finalHeight: staged.height
     };
-}
-
-/** How many proof evidence records of `forkId` peer `peerIndex` holds. */
-export async function forkEvidenceCount(
-    h: MathPeerTestHarness,
-    peerIndex: number,
-    forkId: ForkId
-): Promise<number> {
-    return h.execOnHost(
-        h.getPeer(peerIndex),
-        async (sm, args) =>
-            sm.storage.proofEvidence.getForkEvidence(args.forkId).length,
-        { forkId }
-    );
 }
 
 /**

@@ -1,3 +1,4 @@
+import { Status } from "@/types";
 import { DisputeFraudProofType } from "@/types/sol-enums";
 import {
     encodePayload,
@@ -5,39 +6,50 @@ import {
     syncFromServedPayload
 } from "@test/fixtures/MilestoneSyncStaging";
 import {
+    expectReductionContinuesCharlie,
     postJoinerBypassDispute,
+    readCharliesCommittedState,
     readDisputeKill
 } from "@test/fixtures/OmittedInboundJoinerStaging";
 import { localFinalizedView } from "@test/fixtures/ProofOwnerStaging";
 import {
-    assertOwnHistoryBehindServedInboundRefused,
+    assertOwnHistoryBehindServedInboundDisputed,
     servingConflictAt,
     stageAnchoredHistory,
     stageJoinerBypassServedBySync,
     stageOwnFinalPointBehindMissedTopUp,
-    syncEvidenceView
+    stageSpectatorOnSideChain
 } from "@test/fixtures/SyncProofStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { expect } from "chai";
 
 describe("E2E: Sync install decision", function () {
-    it("a participant asks a peer that serves a side chain conflicting with its own final point → the sync request fails, nothing is installed, the side chain is kept as sync evidence and the relaying peer stays connected and unblacklisted", async function () {
+    it("a participant asks a peer that serves a side chain conflicting with its own final point, whose block there only its author signed besides the author's own final block → the sync request fails, nothing is installed, the participant disputes the fork at once with a double-sign proof that slashes exactly the author, and the relaying peer, which signed neither block, stays connected and unblacklisted", async function () {
         const h = TestSession.getHarness();
-        const { forkId, anchor, payload, latestHeight, responder } =
+        const { forkId, anchor, payload, latestHeight } =
             await stageAnchoredHistory(h, { blocksAfter: 2 });
         const requester = h.getPeer(2);
-        const localFinalized = await localFinalizedView(h, requester.index);
+        const localFinalized = (await localFinalizedView(h, requester.index))!;
+        const stored = (await h
+            .control(requester)
+            .query.getBlockByHeight(forkId, localFinalized.height)
+            .request())!;
+        // premise: another participant authored the requester's final block
+        expect(stored.author).to.not.equal(requester.address);
+        const relay = h.getPeer(
+            [0, 1].find((index) => h.getPeer(index).address !== stored.author)!
+        );
         const conflicting = await servingConflictAt(
             h,
             payload,
             anchor,
-            localFinalized!.height
+            localFinalized.height
         );
 
         const sync = await syncFromServedPayload(
             h,
             requester,
-            responder,
+            relay,
             encodePayload(conflicting),
             forkId,
             latestHeight
@@ -50,15 +62,17 @@ describe("E2E: Sync install decision", function () {
             latestHeight
         });
         expect((await localFinalizedView(h, requester.index))!.hash).to.equal(
-            localFinalized!.hash
+            localFinalized.hash
         );
-        expect(
-            (await syncEvidenceView(h, requester, anchor))?.finalizedHash
-        ).to.equal(String(anchor.hash));
+        await h.assert.dispute.committedWait({
+            peersIndices: [requester.index],
+            expectedCount: 1
+        });
+        await h.assert.dispute.slashedOnChainExactly([stored.author]);
         expect(
             await h
                 .control(requester)
-                .query.isConnectedTo(responder.address)
+                .query.isConnectedTo(relay.address)
                 .request()
         ).to.equal(true);
     });
@@ -110,19 +124,19 @@ describe("E2E: Sync install decision", function () {
         }
     });
 
-    it("a participant asks a peer that serves the history its own final point loses to (a joiner's JOIN more consumed at that height) → the request fails and blames nobody, nothing is installed, the proof is kept as sync evidence, no dispute is opened, and on its next turn the participant authors no block on the fork", async function () {
+    it("a participant asks a relay that serves the history its own final point loses to (a joiner's JOIN more consumed at that height) → the request fails and blames the relay for nothing, nothing is installed, and the participant disputes the fork at once: its dispute is committed and it signs no block on the fork while it disputes", async function () {
         const h = TestSession.getHarness();
-        await assertOwnHistoryBehindServedInboundRefused(h);
+        await assertOwnHistoryBehindServedInboundDisputed(h);
     });
 
-    it("a participant asks a peer that serves a proof ending one below its own final point, whose final block there has consumed a joiner's JOIN its own final point lacks → the request fails and blames nobody, nothing is installed, the proof is kept as sync evidence, no dispute is opened, and on its next turn the participant authors no block on the fork", async function () {
+    it("a participant asks a relay that serves a proof ending one below its own final point, whose final block there has consumed a joiner's JOIN its own final point lacks → the request fails and blames the relay for nothing, nothing is installed, and the participant disputes the fork at once: its dispute is committed and it signs no block on the fork while it disputes", async function () {
         const h = TestSession.getHarness();
-        await assertOwnHistoryBehindServedInboundRefused(h, {
+        await assertOwnHistoryBehindServedInboundDisputed(h, {
             belowOwnFinalPoint: true
         });
     });
 
-    it("seated Charlie asks a relay that serves the colluders' side chain past his JOIN → nothing is installed and it is kept as sync evidence; when the colluders then dispute with that side chain, Charlie's DisputeFinalPointRegression from his own final point kills it on chain and exactly Alice and Bob, who signed both final points, are slashed", async function () {
+    it("seated Charlie asks a relay that serves the colluders' side chain past his JOIN → nothing is installed and nothing of it is kept; when the colluders then dispute with that side chain, Charlie's DisputeFinalPointRegression from his own final point kills it on chain and exactly Alice and Bob, who signed both final points, are slashed", async function () {
         const h = TestSession.getHarness();
         const { history, sync, finalSnapshot, relay, headBefore } =
             await stageJoinerBypassServedBySync(h);
@@ -139,9 +153,6 @@ describe("E2E: Sync install decision", function () {
             (await localFinalizedView(h, charlie.index))!.hash,
             "Charlie keeps his own final point"
         ).to.equal(String(history.charlieFinal.hash));
-        expect(
-            (await syncEvidenceView(h, charlie, finalSnapshot))?.finalizedHash
-        ).to.equal(String(finalSnapshot.hash));
 
         const posted = await postJoinerBypassDispute(h, history);
         expect(
@@ -167,5 +178,91 @@ describe("E2E: Sync install decision", function () {
                 .query.isBlacklisted(relay.address)
                 .request()
         ).to.equal(false);
+    });
+
+    it("a spectator that synced the colluders' side chain past seated Charlie's JOIN joins the channel and then asks Charlie, whose final history kills its own → the request blames Charlie for nothing and the pending joiner disputes at once; Charlie kills that dispute with DisputeFinalPointRegression, which slashes exactly Alice and Bob and not the joiner, and the reduction continues Charlie's history with the joiner seated", async function () {
+        const h = TestSession.getHarness();
+        const { history, spectator, charlieHead } =
+            await stageSpectatorOnSideChain(h);
+        const alice = h.getPeer(history.aliceIndex);
+        const bob = h.getPeer(history.bobIndex);
+        const charlie = h.getPeer(history.charlieIndex);
+        await h.join.joinChannelWait({ joiner: spectator });
+        await h.event.waitUntilPeerStatus(
+            spectator.index,
+            Status.PENDING_PARTICIPANT
+        );
+        const headBefore = await h
+            .control(spectator)
+            .query.getLatestBlockHeight(history.forkId)
+            .request();
+
+        const sync = await syncFromResponder(
+            h,
+            spectator,
+            charlie,
+            history.forkId,
+            charlieHead
+        );
+
+        expect(sync).to.deep.equal({
+            synced: false,
+            rejections: [],
+            blacklisted: false,
+            latestHeight: headBefore
+        });
+        await h.event.waitForPeers("onDisputeKilled", [charlie.index], 1, {
+            mode: "atLeast"
+        });
+        const kill = await readDisputeKill(h, spectator.address);
+        expect(kill.killer).to.equal(charlie.address);
+        expect(kill.appliedProofTypes).to.deep.equal([
+            DisputeFraudProofType.DisputeFinalPointRegression
+        ]);
+        const successorState = await expectReductionContinuesCharlie(
+            h,
+            history,
+            await readCharliesCommittedState(h, history)
+        );
+        expect(
+            successorState.participants,
+            "the joiner is seated on the reduced fork"
+        ).to.include(spectator.address);
+        expect(successorState.participants).to.not.include(alice.address);
+        expect(successorState.participants).to.not.include(bob.address);
+        await h.assert.dispute.slashedOnChainExactly([
+            alice.address,
+            bob.address
+        ]);
+    });
+
+    it("a spectator that synced the colluders' side chain past seated Charlie's JOIN asks Charlie, whose final history kills its own → the request blames Charlie for nothing, nothing is installed, and the spectator aborts: it leaves the channel", async function () {
+        const h = TestSession.getHarness();
+        const { history, spectator, finalSnapshot, charlieHead } =
+            await stageSpectatorOnSideChain(h);
+        const charlie = h.getPeer(history.charlieIndex);
+        const control = h.control(spectator);
+        await control.stub.stubHoldNextAbort().request();
+
+        const sync = await syncFromResponder(
+            h,
+            spectator,
+            charlie,
+            history.forkId,
+            charlieHead
+        );
+
+        expect(sync).to.deep.equal({
+            synced: false,
+            rejections: [],
+            blacklisted: false,
+            latestHeight: finalSnapshot.blockHeight
+        });
+        expect(await control.stub.isAbortHeld().request()).to.equal(true);
+        expect((await localFinalizedView(h, spectator.index))!.hash).to.equal(
+            String(finalSnapshot.hash)
+        );
+        await control.stub.releaseHeldAbort().request();
+        await h.event.waitForPeers("onAbort", [spectator.index], 1);
     });
 });

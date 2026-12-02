@@ -1,5 +1,3 @@
-import StateSnapshot from "@/models/StateSnapshot";
-import { proofEvidence, storedProof } from "@test/factory";
 import { localFinalizedView } from "@test/fixtures/ProofOwnerStaging";
 import {
     assertAbortedInstallPublishesNoStoredProof,
@@ -13,10 +11,7 @@ import {
     assertStaleAbortKeepsResponder,
     assertSyncAdvancesStoredProof,
     assertSyncFoldsNonChangeHop,
-    assertSyncKeepsNotNewerStoredProof,
-    persistSideChainSyncEvidence,
-    readConflictFinalPoints,
-    stageAgreeingAuditEvidence
+    assertSyncKeepsNotNewerStoredProof
 } from "@test/fixtures/StoredProofStaging";
 import {
     readReceivedFinalHistory,
@@ -37,28 +32,6 @@ describe("Unit: AgreementManager stored proof", function () {
 
     it("final points with no membership change → each replaces the last hop, the stored proof holds one hop at the latest final point", async function () {
         await assertNonChangeAdvanceKeepsOneHop(TestSession.getHarness());
-    });
-
-    it("a side chain kept as sync evidence under the chain's upload cap → the record holds its start, the hop that conflicts with the own final point and its final point with its state", async function () {
-        const outcome = await persistSideChainSyncEvidence(
-            TestSession.getHarness(),
-            "chain"
-        );
-        expect(outcome.kept).to.equal(`sync:${outcome.finalSnapshot.hash}`);
-        expect(outcome.evidence).to.deep.include({
-            hopHeights: [outcome.finalSnapshot.blockHeight],
-            finalizedHash: String(outcome.finalSnapshot.hash),
-            isStateHeld: true
-        });
-    });
-
-    it("a side chain whose hops do not fit in a dispute upload → no sync evidence is kept", async function () {
-        const outcome = await persistSideChainSyncEvidence(
-            TestSession.getHarness(),
-            0n
-        );
-        expect(outcome.kept).to.equal(null);
-        expect(outcome.evidence).to.equal(null);
     });
 
     it("S5: a sync to the final point already stored → the stored proof is unchanged", async function () {
@@ -101,86 +74,6 @@ describe("Unit: AgreementManager stored proof", function () {
 
     it("a reset at the genesis of a reduced fork → its stored proof is that genesis alone with its state, and the old fork's is gone", async function () {
         await assertGenesisResetStartsStoredProof(TestSession.getHarness());
-    });
-
-    describe("conflict final points", function () {
-        it("an evidence point is not used at a height where our stored proof has a point", async function () {
-            const h = TestSession.getHarness();
-
-            const staged = await stageAgreeingAuditEvidence(h);
-
-            expect(
-                staged.evidenceBefore.evidence,
-                "no evidence before"
-            ).to.deep.equal([]);
-            const ownHeights = staged.own.map(({ height }) => height);
-            expect(
-                ownHeights,
-                "premise: the writer's own final point is below the block"
-            ).to.not.include(staged.height);
-            const evidenceHeights = staged.evidence.map(({ height }) => height);
-            expect(
-                evidenceHeights,
-                "the audited dispute's final point"
-            ).to.include(staged.height);
-            expect(
-                evidenceHeights.filter((height) => ownHeights.includes(height)),
-                "evidence at a height of an own point"
-            ).to.deep.equal([]);
-            // each evidence point is proved exactly for a kill
-            expect(
-                staged.proofs.map((view) =>
-                    view.proof
-                        ? {
-                              valid: view.proof.valid,
-                              finalHeight: view.proof.finalHeight
-                          }
-                        : null
-                )
-            ).to.deep.equal(
-                evidenceHeights.map((height) => ({
-                    valid: true,
-                    finalHeight: height
-                }))
-            );
-        });
-
-        it("an evidence record that conflicts with one of our own points is skipped", async function () {
-            const h = TestSession.getHarness();
-            await h.lifecycle.start(2, 0);
-            const forkId = h.activeForkId!;
-            // each hop block authored by peer 0 and co-signed by peer 1
-            const signers = h.peers.map((peer) => peer.signer);
-            // own final points at heights 1 and 2
-            const own = await storedProof(forkId, 2, 0, signers);
-            // other snapshots at 1 and 2 than own's, and a hop at 3
-            const conflicting = await proofEvidence(forkId, 3, signers);
-            // own's hops at 1 and 2, then a hop at 4
-            const longer = await storedProof(forkId, 4, 0, signers);
-            const agreeing = {
-                ...(await proofEvidence(forkId, 4, signers)),
-                proof: {
-                    ...longer,
-                    anchorSnapshot: own.anchorSnapshot,
-                    hops: [...own.hops, longer.hops[3]]
-                }
-            };
-
-            const read = await readConflictFinalPoints(h, 0, own, [
-                conflicting,
-                agreeing
-            ]);
-
-            expect(read.evidenceBefore, "no evidence before").to.deep.equal([]);
-            expect(read.evidence).to.deep.equal([
-                {
-                    hash: String(
-                        StateSnapshot.from(longer.hops[3].snapshot).hash
-                    ),
-                    height: 4
-                }
-            ]);
-        });
     });
 
     it("the final history of a served proof that verified only from the anchor → its hop point above the anchor for both kills, proved exactly by its hop prefix; no other height is proved, and nothing is stored", async function () {

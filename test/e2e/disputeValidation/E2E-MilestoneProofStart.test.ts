@@ -6,10 +6,7 @@ import {
 import type { ForkId } from "@/types/types";
 import { Codec, hash, Type } from "@/utils";
 import { hash as randomHash, hexString } from "@test/factory";
-import {
-    assertColludersKilledByConflict,
-    stageBlindPendingAuditor
-} from "@test/fixtures/DisputeAuditStaging";
+import { stageBlindPendingAuditor } from "@test/fixtures/DisputeAuditStaging";
 import {
     assertEarlierStartAuditorKills,
     assertKilledOnChain,
@@ -306,7 +303,7 @@ describe("E2E: dispute validation / milestone proof start", function () {
             });
         });
 
-        it("E32: the same skipped malformed prefix with a latest state that breaks the balance invariant, audited by a pending auditor without a final block at the forged head → the balance counter still kills the dispute, then DisputeConflictsWithFinalState kills the colluders' real-head disputes", async function () {
+        it("E32: the same skipped malformed prefix with a latest state that breaks the balance invariant, audited by a pending auditor without a final block at the forged head → the balance counter still kills the dispute", async function () {
             const h = TestSession.getHarness();
             const { forkId, anchorHeight } = await stageChainAnchor(h, 2);
             const submitter = 2;
@@ -403,13 +400,6 @@ describe("E2E: dispute validation / milestone proof start", function () {
                         .request(),
                     `auditor ${index} keeps its own block below the anchor`
                 ).to.equal(below.originalBlockHash);
-
-            await assertColludersKilledByConflict(h, {
-                forkId,
-                auditorIndex,
-                submitterIndex: submitter,
-                colluderIndices: participants
-            });
         });
     });
 
@@ -851,10 +841,10 @@ describe("E2E: dispute validation / milestone proof start", function () {
     // against the chain, and the tail built on it makes correct transitions,
     // so only the balance counter on the latest state catches it.
     describe("E15: balance judged on the unfinalized latest state", function () {
-        it("E15: a forged final head breaks the balance invariant and a correct tail replays on it, posted data, audited by a pending auditor that never finalized that head → the replay succeeds, DisputeInvalidBalanceInvariant judges the latest state and kills the dispute, then DisputeConflictsWithFinalState kills the colluders' real-head disputes", async function () {
+        it("E15: a forged final head breaks the balance invariant and a correct tail replays on it, posted data, audited by a pending auditor that never finalized that head → the replay succeeds, DisputeInvalidBalanceInvariant judges the latest state and kills the dispute", async function () {
             const h = TestSession.getHarness();
             const staging = await stageOffWireTailOverBlindPendingAuditor(h);
-            const { forkId, submitter, auditors, headHeight } = staging;
+            const { submitter, auditors, headHeight } = staging;
             // the participants (the submitter's own node too) hold the real
             // head final: only the auditor's balance counter may land
             await Promise.all(
@@ -936,14 +926,6 @@ describe("E2E: dispute validation / milestone proof start", function () {
                     `auditor ${index} stores no transition counter`
                 ).to.not.include(transitionCounter);
             await staging.restoreGossip();
-            await assertColludersKilledByConflict(h, {
-                forkId,
-                auditorIndex: auditors[0]!,
-                submitterIndex: submitter,
-                colluderIndices: [0, 1, 2, 3].filter(
-                    (index) => index !== submitter
-                )
-            });
         });
 
         it("E15 control: the same blind pending auditor with the real final head and its correct tail (a good balance invariant), posted data → the tail replays on the head and every auditor accepts the dispute", async function () {

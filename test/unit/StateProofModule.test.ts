@@ -84,52 +84,43 @@ describe("Unit: StateProofModule", function () {
     });
 
     describe("proof of one final point", function () {
-        it("the stored proof has a point at the height → its own hop proves it, no other record is read", async function () {
+        it("the stored proof has a point at the height → its own hop proves it", async function () {
             const h = TestSession.getHarness();
             const own = await stageOwnFinalPoint(h);
 
             const outcome = await proveFinalPointWith(h, 0, {
                 height: own.height,
-                ownHops: "kept",
-                otherRecords: []
+                ownHops: "kept"
             });
 
-            expect(outcome).to.deep.equal({
-                otherReads: 0,
-                provedHash: own.hash
-            });
+            expect(outcome).to.equal(own.hash);
         });
 
-        it("the stored proof has a point at the height that does not prove from the anchor → no proof, no other record is read", async function () {
+        it("the stored proof has a point at the height that does not prove from the anchor → no proof", async function () {
             const h = TestSession.getHarness();
             const own = await stageOwnFinalPoint(h);
 
             const outcome = await proveFinalPointWith(h, 0, {
                 height: own.height,
-                ownHops: "unproven",
-                otherRecords: ["real"]
+                ownHops: "unproven"
             });
 
-            expect(outcome).to.deep.equal({ otherReads: 0, provedHash: null });
+            expect(outcome).to.equal(null);
         });
 
-        it("the stored proof has no point at the height and the first other record there does not prove it → the next record's hops prove it", async function () {
+        it("the stored proof has no point at the height → no proof", async function () {
             const h = TestSession.getHarness();
             const own = await stageOwnFinalPoint(h);
 
             const outcome = await proveFinalPointWith(h, 0, {
                 height: own.height,
-                ownHops: "none",
-                otherRecords: ["unproven", "real"]
+                ownHops: "none"
             });
 
-            expect(outcome).to.deep.equal({
-                otherReads: 1,
-                provedHash: own.hash
-            });
+            expect(outcome).to.equal(null);
         });
 
-        it("the height is the mirrored anchor's → no proof, no other record is read", async function () {
+        it("the height is the mirrored anchor's → no proof", async function () {
             const h = TestSession.getHarness();
             const { anchor } = await stageAnchoredHistory(h, {
                 blocksAfter: 1
@@ -138,11 +129,10 @@ describe("Unit: StateProofModule", function () {
 
             const outcome = await proveFinalPointWith(h, 0, {
                 height: anchor.blockHeight,
-                ownHops: "kept",
-                otherRecords: ["real"]
+                ownHops: "kept"
             });
 
-            expect(outcome).to.deep.equal({ otherReads: 0, provedHash: null });
+            expect(outcome).to.equal(null);
         });
     });
 
