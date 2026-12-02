@@ -81,6 +81,47 @@ function replaysStateTransition(
     );
 }
 
+/** The options of one `DisputeManager.dispute` call. */
+type DisputeOptions = {
+    kill?: DisputeStruct;
+    refusedInboundHead?: Hash;
+    latestStateProof?: Promise<BuiltStateProof | undefined>;
+};
+
+/** What one `DisputeManager.dispute` call learned, read by its steps after the upload. */
+type DisputeAttempt = {
+    txResponse?: ethers.ContractTransactionResponse;
+    // a replaying multicall's capped limit, kept by a retry of its revert
+    replayGasLimit?: bigint;
+    rethrow?: unknown;
+    refreshSlashes: boolean;
+    retryWithoutStaleProof: boolean;
+    submittedTimeout?: TimeoutStruct;
+    timeoutRetry?: { delayMs: number; reason: string };
+    postedTimeout?: TimeoutStruct;
+    uploadFailed: boolean;
+    observedOnChainSlashes: Address[];
+    // the kill went out: in our mined multicall, or alone ahead of the
+    // upload (no second kill after it)
+    killSent: boolean;
+    latestStateTimestamp: number;
+    inboundRetry?: { chainHead: Hash; anchor: Hash };
+    // the mined multicall reported the upload's refusal
+    uploadRefusedInMulticall: boolean;
+    // the refusal the multicall's all-or-nothing estimate reverted with
+    estimatedUploadRefusal?: CustomEvmError;
+    lostEvidenceRace?: CustomEvmError;
+    // the kill sent alone threw: rethrown once our upload was handled
+    killAloneFailure?: { error: unknown };
+};
+
+/** The calls of a dispute's upload transaction, as a resend without the kill changes them. */
+type DisputeDelivery = {
+    calls: string[];
+    isKillInMulticall: boolean;
+    bestEffort: boolean;
+};
+
 class DisputeManager {
     signer: ethers.Signer;
     signerAddress: Address;
@@ -161,422 +202,45 @@ class DisputeManager {
      */
     public async dispute(
         forkId: ForkId,
-        options?: {
-            kill?: DisputeStruct;
-            refusedInboundHead?: Hash;
-            latestStateProof?: Promise<BuiltStateProof | undefined>;
-        }
+        options?: DisputeOptions
     ): Promise<{ lostEvidenceRace?: CustomEvmError }> {
-        let txResponse;
-        // a replaying multicall's capped limit, kept by a retry of its revert
-        let replayGasLimit: bigint | undefined;
-        let rethrow: unknown;
-        let refreshSlashes = false;
-        let retryWithoutStaleProof = false;
-        let submittedTimeout: TimeoutStruct | undefined;
-        let timeoutRetry: { delayMs: number; reason: string } | undefined;
-        let postedTimeout: TimeoutStruct | undefined;
-        let uploadFailed = false;
-        let observedOnChainSlashes: Address[] = [];
-        // the kill went out: in our mined multicall, or alone ahead of the
-        // upload (no second kill after it)
-        let killSent = false;
-        let latestStateTimestamp = 0;
-        let inboundRetry: { chainHead: Hash; anchor: Hash } | undefined;
-        // the mined multicall reported the upload's refusal
-        let uploadRefusedInMulticall = false;
-        // the refusal the multicall's all-or-nothing estimate reverted with
-        let estimatedUploadRefusal: CustomEvmError | undefined;
-        let lostEvidenceRace: CustomEvmError | undefined;
-        // the kill sent alone threw: rethrown once our upload was handled
-        let killAloneFailure: { error: unknown } | undefined;
+        const attempt: DisputeAttempt = {
+            refreshSlashes: false,
+            retryWithoutStaleProof: false,
+            uploadFailed: false,
+            observedOnChainSlashes: [],
+            killSent: false,
+            latestStateTimestamp: 0,
+            uploadRefusedInMulticall: false
+        };
+        let isSkipped = false;
         try {
             await this.mutex.lock({ taskName: "dispute" });
-            if (this.storage.disputes.didIDispute(forkId)) {
-                this.logger.info(
-                    `Already initiated dispute for forkId ${forkId}, skipping dispute attempt.`
-                );
-                return {};
-            }
-
-            // Drain admitted block work before closing admission. Construction
-            // and submission run outside the state mutex; the marker keeps
-            // this peer from signing newer state until upload fails or settles.
-            const admitted = await this.stateManager.withMutex(
-                () => {
-                    if (!this.stateManager.isActiveFork(forkId)) return false;
-                    this.storage.disputes.storeDisputedFork(forkId, true);
-                    return true;
-                },
-                { taskName: "dispute signing barrier" }
-            );
-            if (!admitted) return {};
-
-            const killProof = options?.kill
-                ? this.getStoredDisputeFraudProof(options.kill)
-                : undefined;
-            const constructed = await this.constructDispute(forkId, {
-                latestStateProof: options?.latestStateProof
-            });
-            if (!constructed) {
-                this.storage.disputes.storeDisputedFork(forkId, false);
-                this.logger.info(
-                    "no dispute: this view is behind the chain's anchor, a synced run is not replayed to its end, or no valid dispute fits the upload cap",
-                    { forkId, channelId: this.channelId }
-                );
-                return {};
-            }
-            const {
-                dispute,
-                disputeConfirmation,
-                auditingData,
-                fraudProofsToApply
-            } = constructed;
-            observedOnChainSlashes = constructed.observedOnChainSlashes;
-            submittedTimeout = dispute.input.timeout;
-            latestStateTimestamp = Number(
-                auditingData.latestStateSnapshot.timestamp
-            );
-
-            const shouldPostAuditingData = dispute.postedAuditingData;
-
-            LoggerUtils.logDisputeInitiated(
-                this.logger,
-                dispute,
-                fraudProofsToApply
-            );
-
-            // Without fraud proofs no gas limit is passed: the chain signer
-            // sends each upload with its estimate plus headroom (see
-            // GAS_ESTIMATE_HEADROOM_PERCENT for the concurrent-dispute race
-            // this protects against). A fraud-proof replay must also be
-            // funded upfront (see fraudProofGasLimit).
-
-            const { uploadCalldata: uploadDisputeCalldata } = this.encodeUpload(
-                dispute,
-                disputeConfirmation,
-                auditingData
-            );
-            const calls: string[] = [];
-            if (fraudProofsToApply.length > 0)
-                calls.push(
-                    (
-                        await this.stateChannelManagerContract.applyFraudProofs.populateTransaction(
-                            fraudProofsToApply,
-                            { channelId: this.channelId }
-                        )
-                    ).data
-                );
-            const kill = killProof ? this.encodeKill(killProof) : undefined;
-            const killDelivery =
-                kill === undefined
-                    ? undefined
-                    : planKillDelivery(
-                          kill.killBytes,
-                          this.multicallBytes([
-                              kill.killCalldata,
-                              ...calls,
-                              uploadDisputeCalldata
-                          ]),
-                          this.maxTransactionBytes
-                      );
-            let isKillInMulticall = killDelivery === KillDelivery.InMulticall;
-            if (isKillInMulticall) calls.unshift(kill!.killCalldata);
-            if (killDelivery === KillDelivery.Alone) {
-                // the kill and our upload do not fit one transaction: the
-                // kill goes alone first, then the upload without it
-                killSent = true;
-                try {
-                    await this.killDispute(options!.kill!);
-                } catch (error) {
-                    // our upload never depends on the kill: it still goes,
-                    // and the kill's failure is rethrown after it
-                    this.logger.warn(
-                        "dispute: the kill sent alone failed, our dispute is still uploaded",
-                        {
-                            forkId,
-                            channelId: this.channelId,
-                            error: errorMessage(error)
-                        }
-                    );
-                    killAloneFailure = { error };
-                }
-            }
-            // a kill too large to send alone stays out: `killDispute` in the
-            // finally below logs it and sends nothing
-            let bestEffort = calls.length > 0;
-            // the kill and fraud proofs land before the upload (which counts
-            // the fraud proofs' slashes, not the kill's), and stay landed when
-            // the upload is refused
-            if (bestEffort) calls.push(uploadDisputeCalldata);
-            let receipt: ethers.TransactionReceipt | null;
-            // a resend without the kill is the same dispute: its initiation is reported once
-            let isInitiationReported = false;
-            for (;;) {
-                try {
-                    if (bestEffort) {
-                        const estimate =
-                            this.estimateBestEffortMulticall(calls);
-                        const replays =
-                            (isKillInMulticall &&
-                                replaysStateTransition(killProof!)) ||
-                            fraudProofsToApply.some(replaysStateTransition);
-                        const gasLimit = await this.fraudProofGasLimit(
-                            estimate.then(({ gas }) => gas),
-                            replays
-                        );
-                        if (replays) replayGasLimit = gasLimit;
-                        estimatedUploadRefusal = (await estimate).refusal;
-                        txResponse =
-                            await this.stateChannelManagerContract.multicallBestEffortLast(
-                                calls,
-                                { gasLimit }
-                            );
-                    } else if (shouldPostAuditingData) {
-                        // TODO - revisit postedAuditingData under early finalization
-                        txResponse =
-                            await this.stateChannelManagerContract.uploadDisputeWithCalldata(
-                                disputeConfirmation,
-                                auditingData
-                            );
-                    } else {
-                        txResponse =
-                            await this.stateChannelManagerContract.uploadDispute(
-                                disputeConfirmation
-                            );
-                    }
-
-                    if (!isInitiationReported)
-                        this.p2pEventHooks.onInitiatingDispute?.(
-                            hash(Codec.encode(dispute, Type.Dispute)),
-                            dispute
-                        );
-                    isInitiationReported = true;
-                    receipt = await txResponse.wait();
-                    break;
-                } catch (error) {
-                    // only an earlier call reverts the best-effort multicall:
-                    // our upload does not depend on the kill, so it is sent
-                    // again without it, and the kill goes alone in the
-                    // finally below. A failure the kill did not cause fails
-                    // the resend too and is handled there.
-                    if (!isKillInMulticall) throw error;
-                    this.logger.warn(
-                        "dispute: the multicall with the kill failed, our dispute is sent again without the kill",
-                        {
-                            forkId,
-                            channelId: this.channelId,
-                            error: errorMessage(error)
-                        }
-                    );
-                    isKillInMulticall = false;
-                    calls.shift();
-                    bestEffort = calls.length > 1;
-                    if (!bestEffort) calls.length = 0;
-                    replayGasLimit = undefined;
-                    estimatedUploadRefusal = undefined;
-                    txResponse = undefined;
-                }
-            }
-            if (isKillInMulticall) killSent = true;
-            const refusal = bestEffort
-                ? await this.lastCallRefusal(receipt!, estimatedUploadRefusal)
-                : undefined;
-            if (refusal) {
-                uploadRefusedInMulticall = true;
-                throw refusal;
-            }
+            isSkipped = !(await this.sendDispute(forkId, options, attempt));
         } catch (error) {
-            uploadFailed = true;
-            const success = await tryHandleEvmError(error, {
-                // a mined multicall is never resent: its kill already landed
-                tx: uploadRefusedInMulticall ? undefined : txResponse,
-                gasLimit: replayGasLimit,
-                logger: this.logger,
+            await this.handleUploadFailure(
+                error,
                 forkId,
-                signer: this.signer,
-                handlers: {
-                    RaceConditionDisputeWindowNotOpen: () => {
-                        refreshSlashes = true;
-                    },
-                    ErrorCantParticipateInDispute: () => {
-                        this.logger.warn(
-                            "dispute: signer cannot participate in dispute",
-                            { forkId, channelId: this.channelId }
-                        );
-                    },
-                    RaceConditionDisputeTimeoutNotMinTimestamp: (error) => {
-                        const [minimum, current] = error.errorDescription.args;
-                        timeoutRetry = {
-                            delayMs: Math.max(
-                                TIMEOUT_RECHECK_DELAY_MS,
-                                (Number(minimum) - Number(current)) * 1000
-                            ),
-                            reason: EARLY_TIMEOUT_RECHECK_REASON
-                        };
-                    },
-                    // the predecessor's posting state moved the deadline ->
-                    // drop the refused claim so later disputes on the fork do
-                    // not carry it; the recheck rebuilds it from current evidence
-                    RaceConditionDisputeTimeoutPreviousBlockProducerPostedCalldataMismatch:
-                        () => {
-                            if (submittedTimeout)
-                                this.storage.timeout.deleteTimeout(
-                                    forkId,
-                                    submittedTimeout
-                                );
-                            timeoutRetry = {
-                                delayMs: TIMEOUT_RECHECK_DELAY_MS,
-                                reason: MISMATCH_TIMEOUT_RECHECK_REASON
-                            };
-                        },
-                    // the writer posted first -> drop the refused timeout so
-                    // later disputes on the fork do not carry it
-                    RaceConditionDisputeTimeoutCalldataPosted: () => {
-                        postedTimeout = submittedTimeout;
-                        if (postedTimeout)
-                            this.storage.timeout.deleteTimeout(
-                                forkId,
-                                postedTimeout
-                            );
-                    },
-                    RaceConditionDisputeTimeoutWindowCreatedTooEarly: () => {
-                        this.logger.info(
-                            "dispute no-op: existing window predates timeout deadline",
-                            { forkId, channelId: this.channelId }
-                        );
-                    },
-                    // the snapshot passed a stored forged-inbound proof's height, or moved its fork past
-                    // the genesis a WrongGenesis proof needs -> rebuild: construction reads the chain and leaves it out
-                    RaceConditionBlockHeightTooOld: () => {
-                        this.logger.info(
-                            "dispute retry: a fraud proof the chain no longer judges",
-                            { forkId, channelId: this.channelId }
-                        );
-                        retryWithoutStaleProof = true;
-                    },
-                    // the chain inbound head moved past our anchor (a join landed
-                    // after construction, or our inbound store lags): the marker
-                    // rolls back below and we retry from the chain's head
-                    RaceConditionDisputeInboundNotLatest: (customError) => {
-                        const [chainHead, anchor] =
-                            customError.errorDescription.args;
-                        if (
-                            chainHead === anchor ||
-                            chainHead === options?.refusedInboundHead
-                        )
-                            rethrow = customError;
-                        else inboundRetry = { chainHead, anchor };
-                    },
-                    // a late kill in the multicall is fatal, as in killDispute
-                    RaceConditionDisputeKillPeriodExpired: (customError) => {
-                        this.logger.error(
-                            "dispute: kill period expired before the kill and dispute landed",
-                            { forkId, channelId: this.channelId }
-                        );
-                        rethrow = customError;
-                    },
-                    // Another participant's evidence closed the evidence
-                    // period first. The marker below rolls back and the
-                    // refusal is returned to the caller.
-                    // TODO(OQ-SPEC-EVIDENCE-RACE-1-TKNWBJ): revisit how a lost evidence race is interpreted
-                    RaceConditionDisputeEvidencePeriodExpired: (
-                        customError
-                    ) => {
-                        this.logger.info(
-                            "dispute no-op: the evidence period closed before our evidence landed",
-                            { forkId, channelId: this.channelId }
-                        );
-                        lostEvidenceRace = customError;
-                    }
-                }
-            });
-            if (!success) {
-                this.logger.error("Error uploading dispute", {
-                    forkId,
-                    channelId: this.channelId,
-                    signerAddress: this.signerAddress,
-                    error: errorMessage(error),
-                    customErrorHandles: success
-                });
-                // an unhandled failure, a contract verdict included, is fatal
-                rethrow ??= error;
-            }
-
-            this.storage.disputes.storeDisputedFork(forkId, false);
+                options?.refusedInboundHead,
+                attempt
+            );
         } finally {
             this.mutex.unlock();
             // no upload carried the kill (we already disputed, the fork moved,
             // or the upload failed): the invalid dispute is still killed alone
-            if (options?.kill && !killSent)
+            if (options?.kill && !attempt.killSent)
                 await this.killDispute(options.kill);
         }
+        if (isSkipped) return {};
         // The failed upload has released both the signing marker and dispute
         // mutex. Recheck the timeout through its owner instead of resending it.
-        if (
-            timeoutRetry &&
-            submittedTimeout &&
-            submittedTimeout.participant !== ethers.ZeroAddress
-        ) {
-            this.stateManager.participantTimeoutService.scheduleCheck(
-                forkId,
-                Number(submittedTimeout.blockHeight),
-                submittedTimeout.participant,
-                timeoutRetry.delayMs,
-                timeoutRetry.reason
-            );
-        }
+        this.scheduleTimeoutRecheck(forkId, attempt);
         // our marker dropped any posted block at ingest -> hand it back once
-        if (uploadFailed) {
-            const posted = postedTimeout
-                ? this.storage.blockCalldata.getBlockCalldata(
-                      forkId,
-                      Number(postedTimeout.blockHeight),
-                      postedTimeout.participant
-                  )
-                : await this.stateManager.withMutex(
-                      async () =>
-                          this.storage.blockCalldata.getBlockCalldata(
-                              forkId,
-                              this.stateManager.stateProofModule.nextHeight(
-                                  forkId
-                              ),
-                              await this.stateManager.diamondStateMachine.getNextToWrite()
-                          ),
-                      { taskName: "dispute posted block hand-back" }
-                  );
-            if (posted)
-                await this.stateManager.blockQueueManager.ingestPostedBlock(
-                    posted
-                );
-        }
-        if (rethrow !== undefined) throw rethrow;
-        if (killAloneFailure) throw killAloneFailure.error;
-        if (refreshSlashes && this.stateManager.forkId === forkId) {
-            const changed = await this.eventSyncService.recoverOnChainSlashes(
-                this.channelId,
-                observedOnChainSlashes
-            );
-            if (changed) return this.dispute(forkId);
-        }
-        if (inboundRetry && this.stateManager.forkId === forkId) {
-            const run = await this.eventSyncService.loadSynchronizedInboundRun(
-                inboundRetry.chainHead,
-                inboundRetry.anchor,
-                latestStateTimestamp,
-                this.channelId
-            );
-            if (!run)
-                throw new Error(
-                    "dispute - the inbound run up to the chain's head is unavailable"
-                );
-            return this.dispute(forkId, {
-                refusedInboundHead: inboundRetry.chainHead
-            });
-        }
-        if (retryWithoutStaleProof && this.stateManager.forkId === forkId)
-            return this.dispute(forkId);
-        return { lostEvidenceRace };
+        if (attempt.uploadFailed)
+            await this.handBackPostedBlock(forkId, attempt.postedTimeout);
+        if (attempt.rethrow !== undefined) throw attempt.rethrow;
+        if (attempt.killAloneFailure) throw attempt.killAloneFailure.error;
+        return this.retryDispute(forkId, attempt);
     }
 
     /** Block-pipeline callers must release the state mutex before construction. */
@@ -785,6 +449,505 @@ class DisputeManager {
 
     public setP2pEventHooks(p2pEventHooks: P2pEventHooks) {
         this.p2pEventHooks = p2pEventHooks;
+    }
+
+    /**
+     * The upload step of `dispute`: closes admission, constructs the dispute
+     * and sends it until a transaction is mined. False when nothing is sent:
+     * we already disputed, the fork moved, or no dispute is constructed. A
+     * refused upload throws.
+     */
+    private async sendDispute(
+        forkId: ForkId,
+        options: DisputeOptions | undefined,
+        attempt: DisputeAttempt
+    ): Promise<boolean> {
+        if (!(await this.closeAdmission(forkId))) return false;
+
+        const killProof = options?.kill
+            ? this.getStoredDisputeFraudProof(options.kill)
+            : undefined;
+        const constructed = await this.constructDispute(forkId, {
+            latestStateProof: options?.latestStateProof
+        });
+        if (!constructed) {
+            this.storage.disputes.storeDisputedFork(forkId, false);
+            this.logger.info(
+                "no dispute: this view is behind the chain's anchor, a synced run is not replayed to its end, or no valid dispute fits the upload cap",
+                { forkId, channelId: this.channelId }
+            );
+            return false;
+        }
+        const { dispute, auditingData, fraudProofsToApply } = constructed;
+        attempt.observedOnChainSlashes = constructed.observedOnChainSlashes;
+        attempt.submittedTimeout = dispute.input.timeout;
+        attempt.latestStateTimestamp = Number(
+            auditingData.latestStateSnapshot.timestamp
+        );
+
+        LoggerUtils.logDisputeInitiated(
+            this.logger,
+            dispute,
+            fraudProofsToApply
+        );
+
+        // Without fraud proofs no gas limit is passed: the chain signer
+        // sends each upload with its estimate plus headroom (see
+        // GAS_ESTIMATE_HEADROOM_PERCENT for the concurrent-dispute race
+        // this protects against). A fraud-proof replay must also be
+        // funded upfront (see fraudProofGasLimit).
+
+        const delivery = await this.planDelivery(
+            forkId,
+            constructed,
+            options,
+            killProof,
+            attempt
+        );
+        const receipt = await this.sendUntilMined(
+            forkId,
+            constructed,
+            killProof,
+            delivery,
+            attempt
+        );
+        if (delivery.isKillInMulticall) attempt.killSent = true;
+        const refusal = delivery.bestEffort
+            ? await this.lastCallRefusal(
+                  receipt!,
+                  attempt.estimatedUploadRefusal
+              )
+            : undefined;
+        if (refusal) {
+            attempt.uploadRefusedInMulticall = true;
+            throw refusal;
+        }
+        return true;
+    }
+
+    /**
+     * Sets this peer's dispute marker on `forkId` once the admitted block
+     * work drained. False when we already disputed it or it is no longer
+     * the active fork.
+     */
+    private async closeAdmission(forkId: ForkId): Promise<boolean> {
+        if (this.storage.disputes.didIDispute(forkId)) {
+            this.logger.info(
+                `Already initiated dispute for forkId ${forkId}, skipping dispute attempt.`
+            );
+            return false;
+        }
+
+        // Drain admitted block work before closing admission. Construction
+        // and submission run outside the state mutex; the marker keeps
+        // this peer from signing newer state until upload fails or settles.
+        return await this.stateManager.withMutex(
+            () => {
+                if (!this.stateManager.isActiveFork(forkId)) return false;
+                this.storage.disputes.storeDisputedFork(forkId, true);
+                return true;
+            },
+            { taskName: "dispute signing barrier" }
+        );
+    }
+
+    /**
+     * The calls of the upload transaction: the fraud proofs and the upload,
+     * with the kill first when it fits the calldata limit with them
+     * (`planKillDelivery`). A kill that does not fit is sent alone here,
+     * before the upload; its failure is kept in `attempt`.
+     */
+    private async planDelivery(
+        forkId: ForkId,
+        constructed: ConstructDisputeResult,
+        options: DisputeOptions | undefined,
+        killProof: DisputeFraudProofStruct | undefined,
+        attempt: DisputeAttempt
+    ): Promise<DisputeDelivery> {
+        const {
+            dispute,
+            disputeConfirmation,
+            auditingData,
+            fraudProofsToApply
+        } = constructed;
+        const { uploadCalldata: uploadDisputeCalldata } = this.encodeUpload(
+            dispute,
+            disputeConfirmation,
+            auditingData
+        );
+        const calls: string[] = [];
+        if (fraudProofsToApply.length > 0)
+            calls.push(
+                (
+                    await this.stateChannelManagerContract.applyFraudProofs.populateTransaction(
+                        fraudProofsToApply,
+                        { channelId: this.channelId }
+                    )
+                ).data
+            );
+        const kill = killProof ? this.encodeKill(killProof) : undefined;
+        const killDelivery =
+            kill === undefined
+                ? undefined
+                : planKillDelivery(
+                      kill.killBytes,
+                      this.multicallBytes([
+                          kill.killCalldata,
+                          ...calls,
+                          uploadDisputeCalldata
+                      ]),
+                      this.maxTransactionBytes
+                  );
+        const isKillInMulticall = killDelivery === KillDelivery.InMulticall;
+        if (isKillInMulticall) calls.unshift(kill!.killCalldata);
+        if (killDelivery === KillDelivery.Alone) {
+            // the kill and our upload do not fit one transaction: the
+            // kill goes alone first, then the upload without it
+            attempt.killSent = true;
+            try {
+                await this.killDispute(options!.kill!);
+            } catch (error) {
+                // our upload never depends on the kill: it still goes,
+                // and the kill's failure is rethrown after it
+                this.logger.warn(
+                    "dispute: the kill sent alone failed, our dispute is still uploaded",
+                    {
+                        forkId,
+                        channelId: this.channelId,
+                        error: errorMessage(error)
+                    }
+                );
+                attempt.killAloneFailure = { error };
+            }
+        }
+        // a kill too large to send alone stays out: `killDispute` in the
+        // finally of `dispute` logs it and sends nothing
+        const bestEffort = calls.length > 0;
+        // the kill and fraud proofs land before the upload (which counts
+        // the fraud proofs' slashes, not the kill's), and stay landed when
+        // the upload is refused
+        if (bestEffort) calls.push(uploadDisputeCalldata);
+        return { calls, isKillInMulticall, bestEffort };
+    }
+
+    /**
+     * Sends the upload as `delivery` plans it until a transaction is mined,
+     * and returns its receipt. A multicall with the kill that fails is sent
+     * again without the kill (`delivery` changes); its initiation is
+     * reported once.
+     */
+    private async sendUntilMined(
+        forkId: ForkId,
+        constructed: ConstructDisputeResult,
+        killProof: DisputeFraudProofStruct | undefined,
+        delivery: DisputeDelivery,
+        attempt: DisputeAttempt
+    ): Promise<ethers.TransactionReceipt | null> {
+        const { dispute } = constructed;
+        // a resend without the kill is the same dispute: its initiation is reported once
+        let isInitiationReported = false;
+        for (;;) {
+            try {
+                attempt.txResponse = await this.sendUpload(
+                    constructed,
+                    killProof,
+                    delivery,
+                    attempt
+                );
+
+                if (!isInitiationReported)
+                    this.p2pEventHooks.onInitiatingDispute?.(
+                        hash(Codec.encode(dispute, Type.Dispute)),
+                        dispute
+                    );
+                isInitiationReported = true;
+                return await attempt.txResponse.wait();
+            } catch (error) {
+                // only an earlier call reverts the best-effort multicall:
+                // our upload does not depend on the kill, so it is sent
+                // again without it, and the kill goes alone in the
+                // finally of `dispute`. A failure the kill did not cause fails
+                // the resend too and is handled there.
+                if (!delivery.isKillInMulticall) throw error;
+                this.logger.warn(
+                    "dispute: the multicall with the kill failed, our dispute is sent again without the kill",
+                    {
+                        forkId,
+                        channelId: this.channelId,
+                        error: errorMessage(error)
+                    }
+                );
+                delivery.isKillInMulticall = false;
+                delivery.calls.shift();
+                delivery.bestEffort = delivery.calls.length > 1;
+                if (!delivery.bestEffort) delivery.calls.length = 0;
+                attempt.replayGasLimit = undefined;
+                attempt.estimatedUploadRefusal = undefined;
+                attempt.txResponse = undefined;
+            }
+        }
+    }
+
+    /**
+     * Sends the upload once: the best-effort multicall of `delivery`, else
+     * the upload alone, with its auditing data when the dispute posts it.
+     */
+    private async sendUpload(
+        constructed: ConstructDisputeResult,
+        killProof: DisputeFraudProofStruct | undefined,
+        delivery: DisputeDelivery,
+        attempt: DisputeAttempt
+    ): Promise<ethers.ContractTransactionResponse> {
+        const {
+            dispute,
+            disputeConfirmation,
+            auditingData,
+            fraudProofsToApply
+        } = constructed;
+        if (delivery.bestEffort) {
+            const estimate = this.estimateBestEffortMulticall(delivery.calls);
+            const replays =
+                (delivery.isKillInMulticall &&
+                    replaysStateTransition(killProof!)) ||
+                fraudProofsToApply.some(replaysStateTransition);
+            const gasLimit = await this.fraudProofGasLimit(
+                estimate.then(({ gas }) => gas),
+                replays
+            );
+            if (replays) attempt.replayGasLimit = gasLimit;
+            attempt.estimatedUploadRefusal = (await estimate).refusal;
+            return await this.stateChannelManagerContract.multicallBestEffortLast(
+                delivery.calls,
+                { gasLimit }
+            );
+        }
+        if (dispute.postedAuditingData) {
+            // TODO - revisit postedAuditingData under early finalization
+            return await this.stateChannelManagerContract.uploadDisputeWithCalldata(
+                disputeConfirmation,
+                auditingData
+            );
+        }
+        return await this.stateChannelManagerContract.uploadDispute(
+            disputeConfirmation
+        );
+    }
+
+    /**
+     * The failure step of `dispute`: a failed or refused upload. Each known
+     * chain refusal sets what `dispute` does next in `attempt`; an unhandled
+     * failure is rethrown. The dispute marker rolls back.
+     */
+    private async handleUploadFailure(
+        error: unknown,
+        forkId: ForkId,
+        refusedInboundHead: Hash | undefined,
+        attempt: DisputeAttempt
+    ): Promise<void> {
+        attempt.uploadFailed = true;
+        const success = await tryHandleEvmError(error, {
+            // a mined multicall is never resent: its kill already landed
+            tx: attempt.uploadRefusedInMulticall
+                ? undefined
+                : attempt.txResponse,
+            gasLimit: attempt.replayGasLimit,
+            logger: this.logger,
+            forkId,
+            signer: this.signer,
+            handlers: {
+                RaceConditionDisputeWindowNotOpen: () => {
+                    attempt.refreshSlashes = true;
+                },
+                ErrorCantParticipateInDispute: () => {
+                    this.logger.warn(
+                        "dispute: signer cannot participate in dispute",
+                        { forkId, channelId: this.channelId }
+                    );
+                },
+                RaceConditionDisputeTimeoutNotMinTimestamp: (error) => {
+                    const [minimum, current] = error.errorDescription.args;
+                    attempt.timeoutRetry = {
+                        delayMs: Math.max(
+                            TIMEOUT_RECHECK_DELAY_MS,
+                            (Number(minimum) - Number(current)) * 1000
+                        ),
+                        reason: EARLY_TIMEOUT_RECHECK_REASON
+                    };
+                },
+                // the predecessor's posting state moved the deadline ->
+                // drop the refused claim so later disputes on the fork do
+                // not carry it; the recheck rebuilds it from current evidence
+                RaceConditionDisputeTimeoutPreviousBlockProducerPostedCalldataMismatch:
+                    () => {
+                        if (attempt.submittedTimeout)
+                            this.storage.timeout.deleteTimeout(
+                                forkId,
+                                attempt.submittedTimeout
+                            );
+                        attempt.timeoutRetry = {
+                            delayMs: TIMEOUT_RECHECK_DELAY_MS,
+                            reason: MISMATCH_TIMEOUT_RECHECK_REASON
+                        };
+                    },
+                // the writer posted first -> drop the refused timeout so
+                // later disputes on the fork do not carry it
+                RaceConditionDisputeTimeoutCalldataPosted: () => {
+                    attempt.postedTimeout = attempt.submittedTimeout;
+                    if (attempt.postedTimeout)
+                        this.storage.timeout.deleteTimeout(
+                            forkId,
+                            attempt.postedTimeout
+                        );
+                },
+                RaceConditionDisputeTimeoutWindowCreatedTooEarly: () => {
+                    this.logger.info(
+                        "dispute no-op: existing window predates timeout deadline",
+                        { forkId, channelId: this.channelId }
+                    );
+                },
+                // the snapshot passed a stored forged-inbound proof's height, or moved its fork past
+                // the genesis a WrongGenesis proof needs -> rebuild: construction reads the chain and leaves it out
+                RaceConditionBlockHeightTooOld: () => {
+                    this.logger.info(
+                        "dispute retry: a fraud proof the chain no longer judges",
+                        { forkId, channelId: this.channelId }
+                    );
+                    attempt.retryWithoutStaleProof = true;
+                },
+                // the chain inbound head moved past our anchor (a join landed
+                // after construction, or our inbound store lags): the marker
+                // rolls back below and we retry from the chain's head
+                RaceConditionDisputeInboundNotLatest: (customError) => {
+                    const [chainHead, anchor] =
+                        customError.errorDescription.args;
+                    if (
+                        chainHead === anchor ||
+                        chainHead === refusedInboundHead
+                    )
+                        attempt.rethrow = customError;
+                    else attempt.inboundRetry = { chainHead, anchor };
+                },
+                // a late kill in the multicall is fatal, as in killDispute
+                RaceConditionDisputeKillPeriodExpired: (customError) => {
+                    this.logger.error(
+                        "dispute: kill period expired before the kill and dispute landed",
+                        { forkId, channelId: this.channelId }
+                    );
+                    attempt.rethrow = customError;
+                },
+                // Another participant's evidence closed the evidence
+                // period first. The marker below rolls back and the
+                // refusal is returned to the caller.
+                // TODO(OQ-SPEC-EVIDENCE-RACE-1-TKNWBJ): revisit how a lost evidence race is interpreted
+                RaceConditionDisputeEvidencePeriodExpired: (customError) => {
+                    this.logger.info(
+                        "dispute no-op: the evidence period closed before our evidence landed",
+                        { forkId, channelId: this.channelId }
+                    );
+                    attempt.lostEvidenceRace = customError;
+                }
+            }
+        });
+        if (!success) {
+            this.logger.error("Error uploading dispute", {
+                forkId,
+                channelId: this.channelId,
+                signerAddress: this.signerAddress,
+                error: errorMessage(error),
+                customErrorHandles: success
+            });
+            // an unhandled failure, a contract verdict included, is fatal
+            attempt.rethrow ??= error;
+        }
+
+        this.storage.disputes.storeDisputedFork(forkId, false);
+    }
+
+    /** A timeout the chain refused for its timing is checked again after the delay it asked for. */
+    private scheduleTimeoutRecheck(
+        forkId: ForkId,
+        { timeoutRetry, submittedTimeout }: DisputeAttempt
+    ): void {
+        if (
+            timeoutRetry &&
+            submittedTimeout &&
+            submittedTimeout.participant !== ethers.ZeroAddress
+        ) {
+            this.stateManager.participantTimeoutService.scheduleCheck(
+                forkId,
+                Number(submittedTimeout.blockHeight),
+                submittedTimeout.participant,
+                timeoutRetry.delayMs,
+                timeoutRetry.reason
+            );
+        }
+    }
+
+    /**
+     * Ingests again the posted block the dispute marker dropped: the one the
+     * refused timeout named when it was posted, else the next block's.
+     */
+    private async handBackPostedBlock(
+        forkId: ForkId,
+        postedTimeout: TimeoutStruct | undefined
+    ): Promise<void> {
+        const posted = postedTimeout
+            ? this.storage.blockCalldata.getBlockCalldata(
+                  forkId,
+                  Number(postedTimeout.blockHeight),
+                  postedTimeout.participant
+              )
+            : await this.stateManager.withMutex(
+                  async () =>
+                      this.storage.blockCalldata.getBlockCalldata(
+                          forkId,
+                          this.stateManager.stateProofModule.nextHeight(forkId),
+                          await this.stateManager.diamondStateMachine.getNextToWrite()
+                      ),
+                  { taskName: "dispute posted block hand-back" }
+              );
+        if (posted)
+            await this.stateManager.blockQueueManager.ingestPostedBlock(posted);
+    }
+
+    /**
+     * Disputes `forkId` again when the refusal asked for it and the fork is
+     * still active: after the on-chain slashes changed, from the chain's
+     * inbound head, or without a fraud proof the chain no longer judges.
+     */
+    private async retryDispute(
+        forkId: ForkId,
+        attempt: DisputeAttempt
+    ): Promise<{ lostEvidenceRace?: CustomEvmError }> {
+        if (attempt.refreshSlashes && this.stateManager.forkId === forkId) {
+            const changed = await this.eventSyncService.recoverOnChainSlashes(
+                this.channelId,
+                attempt.observedOnChainSlashes
+            );
+            if (changed) return this.dispute(forkId);
+        }
+        const { inboundRetry } = attempt;
+        if (inboundRetry && this.stateManager.forkId === forkId) {
+            const run = await this.eventSyncService.loadSynchronizedInboundRun(
+                inboundRetry.chainHead,
+                inboundRetry.anchor,
+                attempt.latestStateTimestamp,
+                this.channelId
+            );
+            if (!run)
+                throw new Error(
+                    "dispute - the inbound run up to the chain's head is unavailable"
+                );
+            return this.dispute(forkId, {
+                refusedInboundHead: inboundRetry.chainHead
+            });
+        }
+        if (
+            attempt.retryWithoutStaleProof &&
+            this.stateManager.forkId === forkId
+        )
+            return this.dispute(forkId);
+        return { lostEvidenceRace: attempt.lostEvidenceRace };
     }
 
     /**
