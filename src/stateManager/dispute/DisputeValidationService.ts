@@ -139,13 +139,18 @@ export default class DisputeValidationService {
         dispute: DisputeStruct,
         onChainDisputeAuditingData?: DisputeAuditingDataStruct
     ): Promise<boolean> {
-        const isValid = await this.stateProofModule.holdForkDuring(
+        // the audit's accepted walk, when it accepted one
+        const audit = await this.stateProofModule.holdForkDuring(
             dispute.input.forkId,
             () => this.auditDispute(dispute, onChainDisputeAuditingData)
         );
-        if (isValid)
-            await this.mergeAcceptedProof(dispute, onChainDisputeAuditingData);
-        return isValid;
+        if (audit === false) return false;
+        await this.mergeAcceptedProof(
+            dispute,
+            audit === true ? undefined : audit,
+            onChainDisputeAuditingData
+        );
+        return true;
     }
 
     /** The chain's eligibility of the last milestone's block at `blockIndex` for a block-specific challenge. */
@@ -199,7 +204,7 @@ export default class DisputeValidationService {
     private async auditDispute(
         dispute: DisputeStruct,
         onChainDisputeAuditingData?: DisputeAuditingDataStruct
-    ): Promise<boolean> {
+    ): Promise<ProofTierWalk | boolean> {
         if (!(await this.isDisputeInboundHashValid(dispute))) {
             this.logger.warn("Dispute inbound hash not in chain", {
                 dispute: LoggerUtils.getDisputeMetadata(dispute)
@@ -284,7 +289,8 @@ export default class DisputeValidationService {
     /**
      * Merges the proof of an accepted dispute of the active fork into the
      * stored proof as a synced proof merges: its verdict against the stored
-     * proof (`StateProofModule.classify`) is applied through
+     * proof (`StateProofModule.classify`, from the audit's accepted walk
+     * when it has one) is applied through
      * `StateProofModule.apply`. An extended or compacted proof is written,
      * with the install of its final point when this peer is below it; a
      * proof that ends below this peer's own final point gives only its
@@ -297,6 +303,7 @@ export default class DisputeValidationService {
      */
     private async mergeAcceptedProof(
         dispute: DisputeStruct,
+        acceptedWalk: ProofTierWalk | undefined,
         data?: DisputeAuditingDataStruct
     ): Promise<void> {
         const { forkId, stateProof } = dispute.input;
@@ -312,7 +319,10 @@ export default class DisputeValidationService {
                     (data?.latestFinalizedStateStateMachineState ??
                         "0x") as Bytes
             };
-            const verdict = await this.stateProofModule.classify(received);
+            const verdict = await this.stateProofModule.classify(
+                received,
+                acceptedWalk
+            );
             if (verdict.kind === "extended" || verdict.kind === "compacted") {
                 const merged = await this.stateProofModule.apply({
                     kind: "proof",
@@ -453,19 +463,25 @@ export default class DisputeValidationService {
         ];
     }
 
-    /** The walk and replay of the proof, then the checks of its latest state: false when they store a counter. */
+    /**
+     * The walk and replay of the proof, then the checks of its latest state:
+     * false when they store a counter, else the accepted walk (true when
+     * the walk and replay did not judge the proof).
+     */
     private async runRemainingChecks(
         dispute: DisputeStruct,
         evidence: StateProofEvidence,
         data?: DisputeAuditingDataStruct
-    ): Promise<boolean> {
+    ): Promise<ProofTierWalk | boolean> {
         const verified = await this.verifyAndReplay(dispute, evidence, data);
         if (typeof verified === "boolean") return verified;
-        return await this.continueOtherChecks(
-            dispute,
-            verified.walk,
-            verified.latest,
-            data
+        return (
+            (await this.continueOtherChecks(
+                dispute,
+                verified.walk,
+                verified.latest,
+                data
+            )) && verified.walk
         );
     }
 
@@ -1316,7 +1332,9 @@ export default class DisputeValidationService {
      * is not replayed backward, so only a newer signature by the disputer and
      * the state-free timeout checks apply; the caller then submits its own
      * newer state. Otherwise the latest state must be known: the audit's
-     * own `latest` point (kept in memory only), else a held one.
+     * own `latest` point (kept in memory only), else a held one. A latest
+     * point at the walk's final point whose state this peer does not hold
+     * is not judged (`concludeNotJudged`).
      */
     private async continueOtherChecks(
         dispute: DisputeStruct,
@@ -1365,6 +1383,13 @@ export default class DisputeValidationService {
             );
             return await this.checkTimeout(dispute, latestBlock);
         }
+        // the latest point is the walk's final point, whose state this peer
+        // never held: absent local data is no evidence
+        if (
+            latestStateMachineState === undefined &&
+            latestStateSnapshot?.hash === walk.finalizedSnapshot.hash
+        )
+            return await this.concludeNotJudged(dispute);
         if (!latestStateSnapshot || latestStateMachineState === undefined)
             throw new Error(
                 `Dispute audit: the latest state ${dispute.input.latestStateSnapshotHash} is not known after replay`

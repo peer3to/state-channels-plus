@@ -862,18 +862,20 @@ class StateProofModule {
      * proof with this node's signature on a block it does not hold above its
      * final point is `lostOwnBlock` (installed as an extension), the same
      * final point is `known` or, with a smaller proof, `compacted`, and a
-     * later one is `extended`.
+     * later one is `extended`. `acceptedWalk`, a valid walk of this proof
+     * an audit accepted, is used instead of walking it again.
      */
-    public async classify(received: ReceivedProof): Promise<ProofVerdict> {
+    public async classify(
+        received: ReceivedProof,
+        acceptedWalk?: ProofTierWalk
+    ): Promise<ProofVerdict> {
         const { stateProof, evidence } = received;
         const forkId = received.genesis.forkID;
         // 2.9) verify stateProof from the latest trusted start: the local
         // finalized state, the local diamond's anchor, then the chain's
-        const tierWalk = await this.verifyStateProof(
-            forkId,
-            stateProof,
-            evidence
-        );
+        const tierWalk =
+            acceptedWalk ??
+            (await this.verifyStateProof(forkId, stateProof, evidence));
         // fails from every start: a broken proof
         if (!tierWalk.valid)
             return { kind: "invalid", reason: "milestones invalid" };
