@@ -75,17 +75,15 @@ block's snapshot of each milestone of the own proof with the points of the store
 - `a block appended with a snapshot it does not commit, or with a state that snapshot does not commit → refused, the stored proof does not change`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P16, REQ-PROOFSTORE-9-H50Z18.T1.P17
 - `the genesis is installed again as opened later, before any block → the proof restarts there`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P17, REQ-PROOFSTORE-9-H50Z18.T1.P18
 - `the genesis is installed again as opened later, above a block → the stored proof does not change`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P18, REQ-PROOFSTORE-9-H50Z18.T1.P19
-- `a dispute audit replayed another block at the next height → the executed block is appended there and is the one read`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P19, REQ-PROOFSTORE-9-H50Z18.T1.P20
 - `a proof through the head is requested while an advance runs, and a block is appended before it is built → it ends at that block`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P20, REQ-PROOFSTORE-9-H50Z18.T1.P21
-- `blocks are appended above the genesis → the genesis and every block are held with snapshot and state`: UNIT-TEST-STATE-PROOF-MODULE-6-GF1SDF.P1, REQ-PROOFSTORE-8-R38KY5.T1.P17
+- `blocks are appended above a final point that does not move → only the final point (the genesis) and the head keep a state; the blocks between keep their block and snapshot`: UNIT-TEST-STATE-PROOF-MODULE-6-GF1SDF.P1, REQ-PROOFSTORE-8-R38KY5.T1.P17
 - `an advance from the genesis anchor → below the final point only the genesis is held, with its state: it is the anchor`: UNIT-TEST-STATE-PROOF-MODULE-6-GF1SDF.P2, REQ-PROOFSTORE-8-R38KY5.T1.P18
 - `an exit hop stays below the final point → its block and snapshot are held, its state is not`: UNIT-TEST-STATE-PROOF-MODULE-6-GF1SDF.P3, REQ-PROOFSTORE-8-R38KY5.T1.P19
 - `a re-root at a tail block → nothing between the genesis and the anchor is held, and the genesis state is gone`: UNIT-TEST-STATE-PROOF-MODULE-6-GF1SDF.P4, REQ-PROOFSTORE-8-R38KY5.T1.P20
-- `a dispute audit replayed a block that the final point passes → that block stays held with its snapshot and state`: UNIT-TEST-STATE-PROOF-MODULE-6-GF1SDF.P5, REQ-PROOFSTORE-8-R38KY5.T1.P21
 - `the snapshot at a height → that of the genesis, the final point, a tail block or the head; none below the final point or above the head`: UNIT-TEST-STATE-PROOF-MODULE-7-HY7ZSR.P1, REQ-PROOFSTORE-9-H50Z18.T1.P24, REQ-SNAPSTORE-2-Q7E6TQ.T1.P1, REQ-SNAPSTORE-2-Q7E6TQ.T1.P2, REQ-SNAPSTORE-2-Q7E6TQ.T1.P3
 - `the block below a height → the genesis below height 0, the held block, else nothing`: UNIT-TEST-STATE-PROOF-MODULE-7-HY7ZSR.P2, REQ-PROOFSTORE-9-H50Z18.T1.P25
 - `the participants before and after a tail block → the members of both snapshots, also when the resulting one is named`: UNIT-TEST-STATE-PROOF-MODULE-7-HY7ZSR.P3, REQ-PROOFSTORE-9-H50Z18.T1.P26, REQ-SNAPSTORE-2-Q7E6TQ.T1.P4
 - `the participants before and after the final block, the block below it gone → the signers of the hop that proves it stand in`: UNIT-TEST-STATE-PROOF-MODULE-7-HY7ZSR.P4, REQ-PROOFSTORE-9-H50Z18.T1.P27
-- `the executed blocks → the tail and the hop runs from the head down, without a replayed block`: UNIT-TEST-STATE-PROOF-MODULE-7-HY7ZSR.P5, REQ-PROOFSTORE-9-H50Z18.T1.P28
+- `the executed blocks → the tail and the hop runs from the head down`: UNIT-TEST-STATE-PROOF-MODULE-7-HY7ZSR.P5, REQ-PROOFSTORE-9-H50Z18.T1.P28
 - `a point → known when held or below the final point; not above the head, at a held block that commits another, or on an unknown fork`: UNIT-TEST-STATE-PROOF-MODULE-7-HY7ZSR.P6, REQ-PROOFSTORE-9-H50Z18.T1.P29
 - `a join and two exits below the final point → the snapshot each milestone's first block commits is in the stored proof`: UNIT-TEST-STATE-PROOF-MODULE-8-VWAG8C.P1

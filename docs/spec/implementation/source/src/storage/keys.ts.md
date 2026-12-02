@@ -4,7 +4,7 @@
 
 ## Requirements
 
-- [`INV-BLKSTORE-1-MK4W8D` (Index consistency)](../../../../specification/storage/blocks.md#inv-blkstore-1-mk4w8d)
+- [`REQ-CDSTORE-1-ECWBNY` (Coordinate-keyed calldata with exact matching)](../../../../specification/storage/calldata-and-timeouts.md#req-cdstore-1-ecwbny)
 
 ## UNIT-TEST-KEYS-32-FMYDFT
 

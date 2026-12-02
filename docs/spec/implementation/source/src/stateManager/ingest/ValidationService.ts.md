@@ -58,7 +58,6 @@ Predicate chain
 - [x] `UNIT-TEST-VALIDATION-SERVICE-1-3EJ7YV.P35` — Compact sync installs above an already queued gossip block while omitting its history; release drops that block without closing the spectator or blacklisting honest sources, and the spectator then follows a new live head
 - [x] `UNIT-TEST-VALIDATION-SERVICE-1-3EJ7YV.P36` — forged-inbound detector: a carried genuine inbound block that is the snapshot's inbound head, held locally after a sync served the fork's inbound run, is not flagged
 - [x] `UNIT-TEST-VALIDATION-SERVICE-1-3EJ7YV.P37` — forged-inbound detector: a fabricated inbound block one above the snapshot's inbound head, absent locally and on chain, is flagged and returned
-- [x] `UNIT-TEST-VALIDATION-SERVICE-1-3EJ7YV.P38` — linked conflict by another author over a block stored above the executed head without moving it: no conflict, no evidence, validation continues
 - [x] `UNIT-TEST-VALIDATION-SERVICE-1-3EJ7YV.P39` — linked conflict by another author below the executed head: invalid-transition conflict class
 
 ## UNIT-TEST-SM-VALIDATION-1-1GFNNY

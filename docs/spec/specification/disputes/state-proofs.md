@@ -573,25 +573,25 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 **Required permutations:**
 
-<a id="req-sp-10-jmvhtb.t2.p1"></a>`REQ-SP-10-JMVHTB.T2.P1` — A participant audit missing a valid tail accepts after replay, stores the tail head block and full latest application state, and stores no counter.
+<a id="req-sp-10-jmvhtb.t2.p1"></a>`REQ-SP-10-JMVHTB.T2.P1` — A participant audit missing a valid tail accepts after replay with no counter; no replayed block or state is stored, and the latest full application state is the audit result.
 
-<a id="req-sp-10-jmvhtb.t2.p2"></a>`REQ-SP-10-JMVHTB.T2.P2` — A pending auditor missing a tail accepts after replay and stores its head block, committed snapshot and full latest application state with no counter.
+<a id="req-sp-10-jmvhtb.t2.p2"></a>`REQ-SP-10-JMVHTB.T2.P2` — A pending auditor missing a tail accepts after replay with no counter; no replayed block, snapshot or state is stored, and the latest snapshot and full application state are the audit result.
 
-<a id="req-sp-10-jmvhtb.t2.p3"></a>`REQ-SP-10-JMVHTB.T2.P3` — A successful dispute replay above the frozen view stores every replayed tail block without adding auditor signatures; active next height, status and force-join state stay unchanged.
+<a id="req-sp-10-jmvhtb.t2.p3"></a>`REQ-SP-10-JMVHTB.T2.P3` — A successful dispute replay above the frozen view stores no replayed block and adds no auditor signature; active next height, status and force-join state stay unchanged.
 
-<a id="req-sp-10-jmvhtb.t2.p4"></a>`REQ-SP-10-JMVHTB.T2.P4` — After persistence-only replay above the active view, the auditor constructs its own dispute ending at its frozen height and snapshot; the newer replayed head and full state remain stored without its signature.
+<a id="req-sp-10-jmvhtb.t2.p4"></a>`REQ-SP-10-JMVHTB.T2.P4` — After a replay above the active view, the auditor constructs its own dispute ending at its frozen height and snapshot; no replayed block is stored, and the newer replayed latest state is the audit result.
 
 <a id="req-sp-10-jmvhtb.t2.p5"></a>`REQ-SP-10-JMVHTB.T2.P5` — The same disconnected peer reconnects and progresses live; its own constructed dispute uses its latest active snapshot and the new head carries its author or confirmation signature.
 
-<a id="req-sp-10-jmvhtb.t2.p6"></a>`REQ-SP-10-JMVHTB.T2.P6` — A pending auditor replays a tail whose resulting participant set seats it; replayed head is stored without its confirmation, but local status, active height and force-join fields stay unchanged.
+<a id="req-sp-10-jmvhtb.t2.p6"></a>`REQ-SP-10-JMVHTB.T2.P6` — A pending auditor replays a tail whose resulting participant set seats it; no replayed block is stored, the latest state is the audit result, and local status, active height and force-join fields stay unchanged.
 
-<a id="req-sp-10-jmvhtb.t2.p7"></a>`REQ-SP-10-JMVHTB.T2.P7` — A pending auditor replays a tail that leaves its join unconsumed; latest full state becomes available while pending status, active height and force-join fields stay unchanged.
+<a id="req-sp-10-jmvhtb.t2.p7"></a>`REQ-SP-10-JMVHTB.T2.P7` — A pending auditor replays a tail that leaves its join unconsumed; the latest full state is the audit result while pending status, active height and force-join fields stay unchanged.
 
-<a id="req-sp-10-jmvhtb.t2.p8"></a>`REQ-SP-10-JMVHTB.T2.P8` — A dispute carrying a forged, validly signed block as unexecuted support above its tail is audited before the honest dispute whose tail replays the real block at that height; the forged block is not history, the real block is then held, and the honest dispute is valid with no counter.
+<a id="req-sp-10-jmvhtb.t2.p8"></a>`REQ-SP-10-JMVHTB.T2.P8` — A dispute carrying a forged, validly signed block as unexecuted support above its tail is audited before the honest dispute whose tail replays the real block at that height; neither the forged nor the real block is stored, and the honest dispute is valid with no counter.
 
-<a id="req-sp-10-jmvhtb.t2.p9"></a>`REQ-SP-10-JMVHTB.T2.P9` — The forged support is signed by the honest tail block's own author; the honest dispute is valid with no dispute counter and no double-sign proof, and the real block is held.
+<a id="req-sp-10-jmvhtb.t2.p9"></a>`REQ-SP-10-JMVHTB.T2.P9` — The forged support is signed by the honest tail block's own author; the honest dispute is valid with no dispute counter and no double-sign proof, and no replayed block is stored.
 
-<a id="req-sp-10-jmvhtb.t2.p10"></a>`REQ-SP-10-JMVHTB.T2.P10` — A side dispute's replayed tail is stored as replayed blocks: it stores the same author's re-signed copy at a height the view leaves free, then the honest dispute replays the real block there; the honest dispute is valid with no dispute counter, the copy's author gets a double-sign proof, and the honest latest state is held.
+<a id="req-sp-10-jmvhtb.t2.p10"></a>`REQ-SP-10-JMVHTB.T2.P10` — A side dispute replays the same author's re-signed copy of the honest tail block at a height the view leaves free, then the honest dispute replays the real block there; the side replay leaves no block there, the honest dispute is valid with no dispute counter and no proof against the real block's author, and the honest latest state is the audit result.
 
 <a id="req-sp-10-jmvhtb.t2.p11"></a>`REQ-SP-10-JMVHTB.T2.P11` — A threshold-final head an audit verified but never executed is kept only as the dispute's audit result: no store of executed or replayed blocks holds its block, snapshot or state, and the audit result holds the snapshot and the state.
 
@@ -599,9 +599,13 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-10-jmvhtb.t2.p15"></a>`REQ-SP-10-JMVHTB.T2.P15` — Reduce data for a window that reduces to a head kept only as an audit result is found.
 
-<a id="req-sp-10-jmvhtb.t2.p17"></a>`REQ-SP-10-JMVHTB.T2.P17` — The same forged support is audited after the honest dispute; the real block stays held, and auditing the honest dispute again stays valid with no counter.
+<a id="req-sp-10-jmvhtb.t2.p17"></a>`REQ-SP-10-JMVHTB.T2.P17` — The same forged support is audited after the honest dispute; no block is stored at that height, and auditing the honest dispute again stays valid with no counter.
 
-<a id="req-sp-10-jmvhtb.t2.p18"></a>`REQ-SP-10-JMVHTB.T2.P18` — Another author's block, linked to the honest tail, is stored at a height above the frozen view without moving it, as a side dispute's replay leaves it; the honest dispute then replays the real block there: it is valid with no dispute counter, no proof against the real block's author, and the honest latest state is held.
+<a id="req-sp-10-jmvhtb.t2.p19"></a>`REQ-SP-10-JMVHTB.T2.P19` — A participant lagging an unfinalized tail behind the live peers audits its window's dispute with omitted auditing data: valid, no replayed block, snapshot or state is stored, the head's snapshot and state are the audit result, and the window's reduce data is found from it.
+
+<a id="req-sp-10-jmvhtb.t2.p20"></a>`REQ-SP-10-JMVHTB.T2.P20` — The same with posted auditing data.
+
+<a id="req-sp-10-jmvhtb.t2.p21"></a>`REQ-SP-10-JMVHTB.T2.P21` — Two audits in one window: the lagging participant audits the window's dispute, then a second dispute of the same head; both are valid with no counter, nothing replayed is stored, the head's state is an audit result, and the window's reduce data is found.
 
 #### <a id="req-sp-9-rnxp56.t2"></a>`REQ-SP-9-RNXP56.T2`
 
@@ -623,7 +627,7 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-9-rnxp56.t2.p2"></a>`REQ-SP-9-RNXP56.T2.P2` — A failing tail block also appearing as earlier milestone support still fails actual tail replay at its last-milestone position; the wrapped counter is stored and the failed block is absent.
 
-<a id="req-sp-9-rnxp56.t2.p3"></a>`REQ-SP-9-RNXP56.T2.P3` — An injected internal failure on the second dispute-replay tail block throws without a counter; the failed block is absent while the earlier successful block and its full state remain stored.
+<a id="req-sp-9-rnxp56.t2.p3"></a>`REQ-SP-9-RNXP56.T2.P3` — An injected internal failure on the second dispute-replay tail block throws without a counter; neither the failed block nor the earlier replayed block is stored.
 
 <a id="req-sp-9-rnxp56.t2.p4"></a>`REQ-SP-9-RNXP56.T2.P4` — An injected internal failure on the second sync-replay tail block throws, preserves the first replayed full state, stores no failed block, and does not blacklist the responder.
 

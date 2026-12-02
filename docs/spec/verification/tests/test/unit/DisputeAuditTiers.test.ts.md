@@ -6,7 +6,7 @@ Test file: [test/unit/DisputeAuditTiers.test.ts](../../../../../../test/unit/Dis
 
 Exercises the three audit proof tiers with real local and chain state. Cases check missing or stale starts, fatal execution failures, protected history, exact counter targets and replay fallback.
 
-Snapshot state-hash tampering uses the shared byzantine harness action.
+Snapshot state-hash tampering uses the shared byzantine harness action. One case parks the audit after its walk reads the held history and before the replay (`holdProofWalks` with `afterWalkStart`), advances the final point so the old final state is pruned, and then releases the walk.
 
 ## Tests
 
@@ -49,3 +49,4 @@ Snapshot state-hash tampering uses the shared byzantine harness action.
 - `an invalid block after the auditor's final point, omitted data, the last milestone's first block below that final point and above the fork genesis -> false + DisputeInvalidBlockInStateProofApplyFraudProof at the block's position, which the chain accepts and which slashes the disputer`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P160, REQ-SP-9-RNXP56.T7.P20
 - `the block after the auditor's final point is authored by an outsider and commits a snapshot the auditor holds -> false + DisputeInvalidBlockInStateProofApplyFraudProof, which the chain accepts and which slashes the disputer`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P161, REQ-SP-9-RNXP56.T7.P21
 - `an invalid block between the auditor's own final point and a chain anchor its mirror misses -> the chain protects it, so the replay from the own final point does not accuse and the chain tier replays from the anchor, true`: UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P162, REQ-SP-9-RNXP56.T7.P22
+- `an advance moves the auditor's final point and prunes the old final point's state while its audit is between the walk start and the replay -> the replay starts from the state read with the walk start: true, the latest state is the audit result`: REQ-PROOFSTORE-8-R38KY5.T1.P33

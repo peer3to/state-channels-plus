@@ -11,9 +11,6 @@ Specification cases tested: 1/5. Untested: T1.P2, T1.P3, T1.P4, T1.P5.
 [`INV-AUTH-3-0QP5E9` (Objective facts only)](../specification/peer-communication/handshake.md#inv-auth-3-0qp5e9)
 Specification cases tested: 0/2.
 
-[`INV-BLKSTORE-1-MK4W8D` (Index consistency)](../specification/storage/blocks.md#inv-blkstore-1-mk4w8d)
-Specification cases tested: 4/4.
-
 [`INV-BLOCK-PIPE-1-1AB2ME` (Atomic ordered commit)](../specification/block-progression/block-processing.md#inv-block-pipe-1-1ab2me)
 Specification cases tested: 7/14. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P8.
 
@@ -129,7 +126,7 @@ Specification cases tested: 1/7. Untested: T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1
 Specification cases tested: 3/11. Untested: T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P7, T1.P8, T1.P9.
 
 [`INV-PROOFSTORE-1-0N80S6` (The proof write and the state install are one step)](../specification/storage/proof-store.md#inv-proofstore-1-0n80s6)
-Specification cases tested: 5/5.
+Specification cases tested: 4/4.
 
 [`INV-PROOFSTORE-2-4K6815` (The record may lag history but never lead it)](../specification/storage/proof-store.md#inv-proofstore-2-4k6815)
 Specification cases tested: 3/3.
@@ -221,17 +218,11 @@ Specification cases tested: 0/14.
 [`REQ-BAL-3-P7Q83F` (addBalance and aggregations reject overflow)](../specification/protocol-model/state-machines.md#req-bal-3-p7q83f)
 Specification cases tested: 0/6.
 
-[`REQ-BLKSTORE-1-KYHTWT` (Same-coordinate conflict is not resolved here)](../specification/storage/blocks.md#req-blkstore-1-kyhtwt)
-Specification cases tested: 3/3.
-
-[`REQ-BLKSTORE-2-VWXP2C` (Monotone signature merge)](../specification/storage/blocks.md#req-blkstore-2-vwxp2c)
-Specification cases tested: 1/3. Untested: T1.P2, T1.P3.
-
 [`REQ-BLOCK-PIPE-1-SS24D1` (Unified work item)](../specification/block-progression/block-processing.md#req-block-pipe-1-ss24d1)
 Specification cases tested: 9/12. Untested: T1.P1, T1.P3, T1.P4.
 
 [`REQ-BLOCK-PIPE-2-PCXNT6` (Complete pre-execution validation)](../specification/block-progression/block-processing.md#req-block-pipe-2-pcxnt6)
-Specification cases tested: 16/25. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P7, T1.P8, T1.P9.
+Specification cases tested: 14/23. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P7, T1.P8, T1.P9.
 
 [`REQ-BLOCK-PIPE-3-WW2SB7` (Strategy-complete deviations)](../specification/block-progression/block-processing.md#req-block-pipe-3-ww2sb7)
 Specification cases tested: 16/20. Untested: T1.P2, T1.P3, T1.P8, T1.P9.
@@ -777,10 +768,10 @@ Specification cases tested: 2/2.
 Specification cases tested: 7/7.
 
 [`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../specification/storage/proof-store.md#req-proofstore-8-r38ky5)
-Specification cases tested: 27/27.
+Specification cases tested: 28/28.
 
 [`REQ-PROOFSTORE-9-H50Z18` (The tail and the head)](../specification/storage/proof-store.md#req-proofstore-9-h50z18)
-Specification cases tested: 30/30.
+Specification cases tested: 28/28.
 
 [`REQ-PROOFSTORE-10-0TA996` (The verdict on a received proof)](../specification/storage/proof-store.md#req-proofstore-10-0ta996)
 Specification cases tested: 20/20.
@@ -969,7 +960,7 @@ Specification cases tested: 32/32.
 Specification cases tested: 87/87.
 
 [`REQ-SP-10-JMVHTB` (After successful synchronization, persist the verified start and retained…)](../specification/disputes/state-proofs.md#req-sp-10-jmvhtb)
-Specification cases tested: 54/54.
+Specification cases tested: 56/56.
 
 [`REQ-SPC-3-AZBKR1` (No permanent exclusion for can't-prove-yet)](../specification/peer-communication/synchronization.md#req-spc-3-azbkr1)
 Specification cases tested: 7/8. Untested: T1.P1.

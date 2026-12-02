@@ -57,7 +57,6 @@ held, strips a never-member signature without cutting the sender and stores the 
 - `current fork, zero hash and an invented fork → all not stale`: none
 - `the fork we left behind after a dispute → stale`: none
 - `a non-current fork whose genesis snapshot we hold → stale`: none
-- `a non-current fork this peer holds only a replayed block of → not known stale`: none
 - `the same confirmation ingested twice → accepted, signatures unchanged`: UNIT-TEST-BLOCK-INGEST-1-JV64AS.P4
 - `a confirmation carrying an on-chain timestamp → the stored block records it`: UNIT-TEST-BLOCK-INGEST-1-JV64AS.P2
 - `stray signatures on a stored block → stripped and supplier cut`: none

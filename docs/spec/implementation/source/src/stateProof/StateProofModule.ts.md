@@ -42,7 +42,7 @@ Proof construction
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P7` — A participant with history pruned below an observed anchor, a later exit hop and virtual voting rebuilds its latest proof and keeps its replay state; no proof at the anchor below its final point is built
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P8` — A spectator synced with the anchor as latest final stores its block, snapshot and exact full state and rebuilds a valid anchor proof
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P9` — A compact spectator with later finality and overlapping exit evidence rebuilds its latest proof and retains the latest final state without history below the exit
-- [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P10` — After persistence-only replay above the active view, the auditor constructs its own dispute ending at its frozen height and snapshot; the newer replayed head and full state remain stored without its signature
+- [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P10` — After a replay above the active view, the auditor constructs its own dispute ending at its frozen height and snapshot; the newer replayed latest state is the audit result and no replayed block is stored
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P11` — The same disconnected peer reconnects and progresses live; its own constructed dispute uses its latest active snapshot and the new head carries its author or confirmation signature
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P12` — An audit-verified final block above the active view is not block history and no exact final proof at its height is built, since an audit keeps no proof; default construction remains bounded by the active view
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P13` — Backward search finds the latest final point and retains its unfinalized tail inside one chain-valid milestone
@@ -110,7 +110,6 @@ The stored proof is written only by the own advance, the sync install, the re-ro
 
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P1` — a sync to a later final point stores the served final point with its state
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P2` — a sync to the final point already stored leaves the stored proof unchanged
-- [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P3` — a conflicting side block that a dispute audit stores after the staging: the install publishes the staged proof
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P4` — an install whose stored proof changed after the staging aborts and writes neither the state nor the staged proof
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P5` — an audit that verifies a later final point than the auditor's own leaves the stored proof unchanged
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P6` — an advance of the old fork after a fork change writes nothing and keeps the new fork's stored proof
@@ -201,7 +200,6 @@ The tail and the head follow executed blocks, admitted signatures and installs, 
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P16` — a block appended with a snapshot it does not commit, or with a state that snapshot does not commit: refused, the stored proof does not change
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P17` — the genesis is installed again as opened later, before any block: the proof restarts there
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P18` — the genesis is installed again as opened later, above a block: the stored proof does not change
-- [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P19` — a dispute audit replayed another block at the next height: the executed block is appended there and is the one read
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P20` — a proof through the head is requested while an advance runs, and a block is appended before it is built: it ends at that block
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P21` — a tail block whose snapshot is not held during an advance: the build fails, nothing is written, the stored proof stays and the failure is logged
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P22` — a signature on the final block: it joins the last hop's run, and the exit hop it now covers is dropped
@@ -216,11 +214,10 @@ After every write of the stored proof the fork holds its points alone.
 - Setup: Store a factory-built history through the stored proof; advance, re-root and store a block as a dispute audit does; read the held block, snapshot and state at every height.
 - Oracle: The held points per height equal a hand-written list.
 
-- [x] `UNIT-TEST-STATE-PROOF-MODULE-6-GF1SDF.P1` — blocks are appended above the genesis: the genesis and every block are held with snapshot and state
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-6-GF1SDF.P1` — blocks are appended above a final point that does not move: only the final point (the genesis) and the head keep a state; the blocks between keep their block and snapshot
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-6-GF1SDF.P2` — an advance from the genesis anchor: below the final point only the genesis is held, with its state, since it is the anchor
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-6-GF1SDF.P3` — an exit hop stays below the final point: its block and snapshot are held, its state is not
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-6-GF1SDF.P4` — a re-root at a tail block: nothing between the genesis and the anchor is held, and the genesis state is gone
-- [x] `UNIT-TEST-STATE-PROOF-MODULE-6-GF1SDF.P5` — a dispute audit replayed a block that the final point passes: that block stays held with its snapshot and state
 
 ## UNIT-TEST-STATE-PROOF-MODULE-7-HY7ZSR
 
@@ -233,7 +230,7 @@ The reads by height and by hash answer from the stored proof, or not at all.
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-7-HY7ZSR.P2` — the block below a height: the genesis below height 0, the held block, else nothing
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-7-HY7ZSR.P3` — the participants before and after a tail block: the members of both snapshots, also when the resulting one is named
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-7-HY7ZSR.P4` — the participants before and after the final block, the block below it gone: the signers of the hop that proves it stand in
-- [x] `UNIT-TEST-STATE-PROOF-MODULE-7-HY7ZSR.P5` — the executed blocks: the tail and the hop runs from the head down, without a replayed block
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-7-HY7ZSR.P5` — the executed blocks: the tail and the hop runs from the head down
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-7-HY7ZSR.P6` — a point: known when held or below the final point; not above the head, at a held block that commits another, or on an unknown fork
 
 ## UNIT-TEST-STATE-PROOF-MODULE-8-VWAG8C

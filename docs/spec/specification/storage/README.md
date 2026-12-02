@@ -39,7 +39,7 @@ strength, never observable semantics.
 - **Ordering and concurrency.** Module operations are atomic at the single-operation level; merge
   operations (signature sets, source attribution) are monotone and idempotent so concurrent and
   duplicate delivery converge, and a known on-chain posting timestamp is never discarded by a merge
-  ([blocks.md](./blocks.md), [queue.md](./queue.md)). Cross-module consistency at an operation
+  ([queue.md](./queue.md)). Cross-module consistency at an operation
   boundary is the *caller's* transaction, specified by [`REQ-STOR-2-TARP8S` (Commit-aligned durability)](durability.md#req-stor-2-tarp8s).
 - **Aliasing and isolation.** Stores exchange values, not references: arguments are copied on write
   and results are copied on read — every read shape included, sequential entry-at-a-time reads no
@@ -65,7 +65,6 @@ what is specific to that module: its key space, data model, merge/update rules, 
 | Document | Module(s) | Defines |
 | --- | --- | --- |
 | [durability.md](./durability.md) | shared | Durable data classes, commit-aligned durability, restart recovery without trust, obligation-bounded retention, integrity and versioning. |
-| [blocks.md](./blocks.md) | Block store | The blocks of dispute replays: dual keying (hash and fork/height), signature merge, deletion consistency. |
 | [queue.md](./queue.md) | Pre-execution queue | Queued-entry model, monotone signature/source attribution with structural caps, coordinate index, dequeue rules, fork clearing. |
 | [message-blocks.md](./message-blocks.md) | Inbound & outbound message-block stores | Hash-linked stream storage, tip pointers, backward range reads. |
 | [snapshots-and-states.md](./snapshots-and-states.md) | Snapshot store, state-machine-state store | Content-addressed snapshots and encoded states, genesis-by-fork index, the derived snapshot/state read paths. |

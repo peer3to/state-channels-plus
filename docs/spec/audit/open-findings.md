@@ -591,20 +591,18 @@ proof it does not install. A fork's audit results are dropped when the fork is r
 
 **Update (2026-12-01).** A node's own executed blocks are in its stored proof only. The block store
 holds only the blocks that a dispute replay executed, until their fork is left; nothing there is
-agreed history or says what the next block is ([`REQ-PROOFSTORE-9-H50Z18` (The tail and the head)](../specification/storage/proof-store.md#req-proofstore-9-h50z18)).
+agreed history or says what the next block is ([`REQ-PROOFSTORE-9-H50Z18` (The tail and the head)](../specification/storage/proof-store.md#req-proofstore-9-h50z18)). Since 2026-12-02 the block store is deleted: a dispute replay stores nothing.
 
-**Residual (audit path).** A side dispute's replayed tail stays in the block store until its fork is
-left. An honest later tail block at that height by the same author
-yields a correct double-sign proof. By another author, linked to this peer's stored previous block,
-the conflict check now raises no conflict while the side block is above the executed head (fixed
-2026-11-27, proposed, for the design owner's decision: [`REQ-BLOCK-PIPE-2-PCXNT6` (Complete pre-execution validation)](../specification/block-progression/block-processing.md#req-block-pipe-2-pcxnt6),
-tests [`REQ-BLOCK-PIPE-2-PCXNT6.T2.P4`](../specification/block-progression/block-processing.md#req-block-pipe-2-pcxnt6.t2.p4) live and
-[`REQ-SP-10-JMVHTB.T2.P18`](../specification/disputes/state-proofs.md#req-sp-10-jmvhtb.t2.p18) replay). Before the fix it stored a
-proof against the honest author (live: plus a dispute request; replay: a counter against the honest
-dispute), which the chain rejects as invalid and slashes the submitter. The live disputed-fork gate
-runs after the conflict check, so it never protected this case. The side block in a gap below the
-head is resolved too: [`FIND-BLOCK-PIPE-2-3PN059`](open-findings.md#find-block-pipe-2-3pn059). Evidence of a fork the chain anchor
-never reached is kept, and the anchor fork is tracked in memory only.
+**Residual (audit path).** Resolved (2026-12-02, proposed, for the design owner's decision). A
+dispute replay stores no block, snapshot or state: it keeps each replayed point in memory for the
+next block's predecessor and passes the latest one to the audit's further checks and its audit
+result. A side dispute's replay therefore leaves nothing a later replay or a live block meets at its
+height, and live validation compares an incoming block only with the stored proof's blocks. Luka on
+the exception it needed: "live validation should compare an incoming block only with canonical
+blocks (the stored proof), never with replayed blocks… Remove it". Accepted loss: a double signature
+visible only across two audits (a side copy in one, the honest block in the other) is no longer
+proven by the auditor. Evidence:
+[replayed tail of another dispute](../verification/tests/test/unit/DisputeReplayPersistence.test.ts.md).
 
 **Open; high, with a potential honest-auditor slash. Engineer disposition (2026-10-06): defer the
 implementation and regression tests to a follow-up PR.** Luka requested that PR #519's SR1
@@ -635,8 +633,8 @@ Both identities can therefore occur in a proof accepted by the current walk.
 [AgreementManager persistence](../../../src/agreementManager/AgreementManager.ts#L422) puts
 retained support into the coordinate block store. It compares candidates with existing storage,
 not with each other. Tail exclusion is by hash, so it covers identical repeated blocks only.
-[BlockStorage](../../../src/storage/BlockStorage.ts#L59) keeps the first different block at a
-coordinate and refuses the second. This can preserve 71′ while losing the real final 71.
+The block store (deleted 2026-12-02) kept the first different block at a
+coordinate and refused the second. This could preserve 71′ while losing the real final 71.
 
 **Audit path.** Auditor A's view ends at v. Dispute X carries an earlier retained run with
 v+1′, signed by participant E rather than submitter D, and a later final point at or below v.
@@ -704,9 +702,8 @@ updated specification and mappings.
 **Current defect:** _Resolved (2026-11-28)._ The conflict check now treats as agreed history only a
 stored block on the hash-linked run that ends at the executed head, found by walking down from the
 head on the conflict path only (since 2026-12-01 the executed blocks of the stored proof; proposed, for the design owner's decision (2026-11-28);
-[`REQ-BLOCK-PIPE-2-PCXNT6` (Complete pre-execution validation)](../specification/block-progression/block-processing.md#req-block-pipe-2-pcxnt6), tests
-[`REQ-BLOCK-PIPE-2-PCXNT6.T2.P14`](../specification/block-progression/block-processing.md#req-block-pipe-2-pcxnt6.t2.p14) gap and
-[`REQ-BLOCK-PIPE-2-PCXNT6.T2.P15`](../specification/block-progression/block-processing.md#req-block-pipe-2-pcxnt6.t2.p15) control). A side block a replay stored in a
+[`REQ-BLOCK-PIPE-2-PCXNT6` (Complete pre-execution validation)](../specification/block-progression/block-processing.md#req-block-pipe-2-pcxnt6), test
+[`REQ-BLOCK-PIPE-2-PCXNT6.T2.P15`](../specification/block-progression/block-processing.md#req-block-pipe-2-pcxnt6.t2.p15) control; its gap test is deleted with the side block it staged). A side block a replay stored in a
 gap below the head is off that run and gets no linked-conflict verdict. Residual, accepted: a
 conflict inside a real gap, where no block of the run is held, is not detected. The record below
 describes the defect as found.
@@ -729,10 +726,13 @@ executed and the head does not move on that fork, by design. A dispute replay's 
 harmless: replay chains by block object and snapshot hash, not by the stored coordinate.
 
 **Update (2026-12-01).** No height of the stored proof above its final point can be missing: an append
-takes the next height only, and a synchronization installs its tail without a gap. A replayed block at
-the next height does not stop the node's own block there. Both are tested
-([`REQ-PROOFSTORE-8-R38KY5.T1.P23`](../specification/storage/proof-store.md#req-proofstore-8-r38ky5.t1.p23),
-[`REQ-PROOFSTORE-9-H50Z18.T1.P20`](../specification/storage/proof-store.md#req-proofstore-9-h50z18.t1.p20)). Below the final point only the blocks of the hop runs are compared.
+takes the next height only, and a synchronization installs its tail without a gap. Tested
+([`REQ-PROOFSTORE-8-R38KY5.T1.P23`](../specification/storage/proof-store.md#req-proofstore-8-r38ky5.t1.p23)). Below the final point only the blocks of the hop runs are compared.
+
+**Update (2026-12-02, proposed, for the design owner's decision).** A dispute replay stores no block, so
+no side block can sit in a gap or above the head, and live validation compares an incoming block only
+with the stored proof's blocks ([`REQ-BLOCK-PIPE-2-PCXNT6` (Complete pre-execution validation)](../specification/block-progression/block-processing.md#req-block-pipe-2-pcxnt6)). The tests that stored a
+side block by hand are deleted with the cases they staged.
 
 **Status:** _Resolved (2026-11-28)._
 

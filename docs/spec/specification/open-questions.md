@@ -960,7 +960,12 @@ restart needs the state at the new anchor ([`REQ-PROOFSTORE-2-DBN7SY` (Advance w
 proof's final point and at the latest point it saw. **Rule changed (2026-12-02):** the proof-evidence store is deleted; an audit result keeps the latest snapshot and its state only when held ([`REQ-SP-10-JMVHTB`](disputes/state-proofs.md#req-sp-10-jmvhtb)). The state at an older anchor or hop is not
 kept. Rejected: keeping the full state at every hop, which multiplies storage for no reader.
 Recorded as [`REQ-PROOFSTORE-1-V5KEYP` (One stored proof, for the active fork)](storage/proof-store.md#req-proofstore-1-v5keyp) and [`REQ-SP-10-JMVHTB`](disputes/state-proofs.md#req-sp-10-jmvhtb); tests [`REQ-PROOFSTORE-3-FDNJYN.T1.P1`](storage/proof-store.md#req-proofstore-3-fdnjyn.t1.p1), [`REQ-PROOFSTORE-4-XB8Z9W.T1.P2`](storage/proof-store.md#req-proofstore-4-xb8z9w.t1.p2), and [`REQ-PROOFSTORE-5-ZH56D4.T1.P1`](storage/proof-store.md#req-proofstore-5-zh56d4.t1.p1). **Rule extended (2026-12-01, assumed, not approved):** the stored proof also keeps
-the state at the executed head.
+the state at the executed head. **Rule changed (2026-12-02, proposed, for the design owner's decision):** full
+states are kept only at the final point and the head (and the genesis while it is the anchor); the
+state after another tail block is replayed from the final point when a reader needs it, and a dispute
+replay stores nothing. Luka: "keep states only for the final point and the head. Drop replayed
+blocks when the audit ends." Recorded in [`REQ-PROOFSTORE-8-R38KY5` (History pruning)](storage/proof-store.md#req-proofstore-8-r38ky5); tests
+[`REQ-PROOFSTORE-8-R38KY5.T1.P17`](storage/proof-store.md#req-proofstore-8-r38ky5.t1.p17), [`REQ-PROOFSTORE-8-R38KY5.T1.P32`](storage/proof-store.md#req-proofstore-8-r38ky5.t1.p32) and [`REQ-PROOFSTORE-8-R38KY5.T1.P33`](storage/proof-store.md#req-proofstore-8-r38ky5.t1.p33).
 
 <a id="oq-spec-proofstore-7-sqgb7c"></a>
 
@@ -1029,7 +1034,7 @@ audit or a throw a pruned peer could not recover from; (2) skipping every check,
 drop the state-free checks. Consequences: a conflict at a height whose block is not held is not
 detected; an auditor without the data defers to auditors that hold it. Recorded in
 [`REQ-BLOCK-PIPE-2-PCXNT6` (Complete pre-execution validation)](block-progression/block-processing.md#req-block-pipe-2-pcxnt6), [`REQ-SP-9-RNXP56`](disputes/state-proofs.md#req-sp-9-rnxp56) and
-[storage/proof-store.md](./storage/proof-store.md); tests [`REQ-BLOCK-PIPE-2-PCXNT6.T2.P14`](block-progression/block-processing.md#req-block-pipe-2-pcxnt6.t2.p14), [`REQ-BLOCK-PIPE-2-PCXNT6.T2.P15`](block-progression/block-processing.md#req-block-pipe-2-pcxnt6.t2.p15),
+[storage/proof-store.md](./storage/proof-store.md); tests [`REQ-BLOCK-PIPE-2-PCXNT6.T2.P15`](block-progression/block-processing.md#req-block-pipe-2-pcxnt6.t2.p15),
 [`REQ-SP-9-RNXP56.T4.P5`](disputes/state-proofs.md#req-sp-9-rnxp56.t4.p5), [`REQ-SP-9-RNXP56.T5.P8`](disputes/state-proofs.md#req-sp-9-rnxp56.t5.p8), [`REQ-SP-9-RNXP56.T5.P9`](disputes/state-proofs.md#req-sp-9-rnxp56.t5.p9), [`REQ-SP-9-RNXP56.T7.P7`](disputes/state-proofs.md#req-sp-9-rnxp56.t7.p7) and
 [`REQ-SP-9-RNXP56.T7.P9`](disputes/state-proofs.md#req-sp-9-rnxp56.t7.p9).
 
@@ -1044,8 +1049,7 @@ active. The synchronization write happens in the install step, and an install wh
 went stale aborts without penalty ([`INV-PROOFSTORE-1-0N80S6` (The proof write and the state install are one step)](storage/proof-store.md#inv-proofstore-1-0n80s6)). The writers after a block commit, a merge and a chain
 snapshot update are not awaited, so the record may lag executed history but never leads it
 ([`INV-PROOFSTORE-2-4K6815` (The record may lag history but never lead it)](storage/proof-store.md#inv-proofstore-2-4k6815)). Rejected: awaiting every writer at its trigger, which can wait on chain-event recovery
-while holding the state lock. Recorded as [`INV-PROOFSTORE-1-0N80S6` (The proof write and the state install are one step)](storage/proof-store.md#inv-proofstore-1-0n80s6) and [`INV-PROOFSTORE-2-4K6815` (The record may lag history but never lead it)](storage/proof-store.md#inv-proofstore-2-4k6815); tests [`INV-PROOFSTORE-1-0N80S6.T1.P1`](storage/proof-store.md#inv-proofstore-1-0n80s6.t1.p1),
-[`INV-PROOFSTORE-1-0N80S6.T1.P2`](storage/proof-store.md#inv-proofstore-1-0n80s6.t1.p2), [`INV-PROOFSTORE-1-0N80S6.T1.P3`](storage/proof-store.md#inv-proofstore-1-0n80s6.t1.p3) and [`INV-PROOFSTORE-2-4K6815.T1.P1`](storage/proof-store.md#inv-proofstore-2-4k6815.t1.p1).
+while holding the state lock. Recorded as [`INV-PROOFSTORE-1-0N80S6` (The proof write and the state install are one step)](storage/proof-store.md#inv-proofstore-1-0n80s6) and [`INV-PROOFSTORE-2-4K6815` (The record may lag history but never lead it)](storage/proof-store.md#inv-proofstore-2-4k6815); tests [`INV-PROOFSTORE-1-0N80S6.T1.P2`](storage/proof-store.md#inv-proofstore-1-0n80s6.t1.p2), [`INV-PROOFSTORE-1-0N80S6.T1.P3`](storage/proof-store.md#inv-proofstore-1-0n80s6.t1.p3) and [`INV-PROOFSTORE-2-4K6815.T1.P1`](storage/proof-store.md#inv-proofstore-2-4k6815.t1.p1).
 
 <a id="oq-spec-kill-slash-1-skt6ey"></a>
 

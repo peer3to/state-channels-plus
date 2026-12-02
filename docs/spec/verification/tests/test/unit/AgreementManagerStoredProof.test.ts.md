@@ -23,7 +23,6 @@ below, and the stored proof read back unchanged.
 - `a sync from the own final point whose last hop changes no membership → the served final point replaces that hop, the stored proof holds one hop`: UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P10, REQ-PROOFSTORE-3-FDNJYN.T1.P3
 - `final points with no membership change → each replaces the last hop, the stored proof holds one hop at the latest final point`: UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P11, REQ-PROOFSTORE-2-DBN7SY.T1.P3
 - `S5: a sync to the final point already stored → the stored proof is unchanged`: UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P2, REQ-PROOFSTORE-3-FDNJYN.T1.P2
-- `S6: a dispute audit stores a conflicting side block after the stored proof was staged → the install publishes the staged proof`: UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P3, INV-PROOFSTORE-1-0N80S6.T1.P1
 - `S6: the stored proof changes after the sync staged its own → the install aborts, the state is not published and the staged proof is not written`: UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P4, INV-PROOFSTORE-1-0N80S6.T1.P2
 - `S6: an install aborted because the stored proof changed meanwhile → no rejection, the responder is not blacklisted`: UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P133, INV-PROOFSTORE-1-0N80S6.T1.P3
 - `A4: an audit verifies a later final point than the auditor's own → the stored proof is unchanged`: UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P5, INV-PROOFSTORE-2-4K6815.T1.P2

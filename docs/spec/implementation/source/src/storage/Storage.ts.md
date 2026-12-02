@@ -40,7 +40,7 @@ Defensive copying
 
 - [x] `UNIT-TEST-STORAGE-FACADE-2-KRDP9Q.P1` — mutate returned snapshot
 - [ ] `UNIT-TEST-STORAGE-FACADE-2-KRDP9Q.P2` — write-side aliasing (stored input later mutated by producer)
-- [x] `UNIT-TEST-STORAGE-FACADE-2-KRDP9Q.P3` — mutate returned block
+- [ ] `UNIT-TEST-STORAGE-FACADE-2-KRDP9Q.P3` — mutate returned block
 - [ ] `UNIT-TEST-STORAGE-FACADE-2-KRDP9Q.P4` — mutate returned state
 
 ## UNIT-TEST-STORAGE-FACADE-3-5EA2ND
@@ -51,10 +51,9 @@ The prune operations delete exactly their set across the block, snapshot and sta
 - Oracle: The returned counts and the held blocks, snapshots and states per height match the set; a state another held snapshot references stays.
 
 - [x] `UNIT-TEST-STORAGE-FACADE-3-5EA2ND.P1` — `prunePoints` with points 1 (no state), 3 and 4 (with state) of points 0..4: snapshots 0 and 2 and states 0..2 are gone; the fork genesis stays without its state, another fork stays
-- [x] `UNIT-TEST-STORAGE-FACADE-3-5EA2ND.P2` — `prunePoints` with a block a dispute audit replayed at point 1: its snapshot and state stay, the others are gone
 - [x] `UNIT-TEST-STORAGE-FACADE-3-5EA2ND.P3` — `prunePoints` where a deleted point shares its state with a kept point: that state stays, the genesis state is gone
 - [x] `UNIT-TEST-STORAGE-FACADE-3-5EA2ND.P4` — `prunePoints` with every point and the genesis kept with their states: nothing is deleted
 - [x] `UNIT-TEST-STORAGE-FACADE-3-5EA2ND.P6` — `prunePoints` where a deleted point's state is the genesis state, the genesis kept with its state: the genesis state stays
-- [x] `UNIT-TEST-STORAGE-FACADE-3-5EA2ND.P8` — `pruneFork` of a left fork: its blocks, snapshots (the genesis too) and states are gone; a state the next fork's genesis holds stays, and the next fork is untouched
+- [x] `UNIT-TEST-STORAGE-FACADE-3-5EA2ND.P8` — `pruneFork` of a left fork: its snapshots (the genesis too) and states are gone; a state the next fork's genesis holds stays, and the next fork is untouched
 - [x] `UNIT-TEST-STORAGE-FACADE-3-5EA2ND.P10` — `prunePoints`: the inbound and outbound message blocks, a queue entry, block calldata, a fraud proof, an audit result and the stored proof all stay
 - [x] `UNIT-TEST-STORAGE-FACADE-3-5EA2ND.P11` — `pruneFork`: the same items all stay
