@@ -264,8 +264,8 @@ that the chain anchor never entered is not released. That is a known limit: its 
 points stay until the process ends.
 
 No block at a pruned height is judged, and no penalty follows from it: a late block or signature there
-changes nothing in the record. A signature that comes late for the final block itself joins the
-last hop's run ([`REQ-PROOFSTORE-9-H50Z18`](proof-store.md#req-proofstore-9-h50z18)). A block whose block below is deleted (the final-point or the anchor block) has no previous
+changes nothing in the record. A signature that comes late for a hop block, the first block of a
+hop's run, joins that hop's run; the final block is the hop block of the last hop ([`REQ-PROOFSTORE-9-H50Z18`](proof-store.md#req-proofstore-9-h50z18)). A block whose block below is deleted (the final-point or the anchor block) has no previous
 relevant timestamp to bound a calldata post by, so its author MUST NOT post that block's calldata: it
 posts nothing and fails no operation, whether every participant signed the block or not. A block every
 participant signed is never posted in any case.
@@ -292,9 +292,12 @@ Whether a block is the next one is decided by the record alone.
 A newly admitted signature of
 a tail block above the final point MUST join that block, and the next advance
 ([`REQ-PROOFSTORE-2-DBN7SY`](proof-store.md#req-proofstore-2-dbn7sy)) can then move the final point.
-A newly admitted signature of the final block MUST join the last hop's run when the signers of that
-hop admit it, and the next advance can then give the record a smaller form. A signature of any other
-block changes nothing in the record. A dispute
+A newly admitted signature of a hop block (the first block of a hop's run; the final block for the
+last hop) MUST join that hop's run when the signers of that hop admit it, and the record MUST then be
+brought to its minimal form ([`REQ-PROOFSTORE-2-DBN7SY`](proof-store.md#req-proofstore-2-dbn7sy)): a
+late signature on an earlier hop's block can let that run cover the hop before it, which is then
+dropped. Decided by the design owner (review of 2026-12-02, F11): "merge late signatures into hop and
+final blocks". A signature of any other block changes nothing in the record. A dispute
 replay writes neither a block nor a signature to the record, so a signature that only a dispute audit
 merged is not kept and enters the record with the first live copy. The time at which a tail block was
 posted on chain is held with the tail and dropped with it.
@@ -327,7 +330,15 @@ merge writes only the stored proof and the state it names. The verdict is one of
   walk from the own final point proves none of them, and a run that lacks a signature of one of its
   hop's signers proves no hop;
 - known: it ends at the own final point, and its blocks above it are replayed, or it ends below the
-  own final point, and nothing is installed;
+  own final point, and nothing is installed. A proof that ends below the own final point and agrees
+  with the record still gives the record smaller hops when its hops from the anchor to its final
+  point, followed by the record's hops above that point and brought to the minimal form, are fewer
+  hops, or as many hops in fewer bytes, than the record's and verify from the anchor; those hops then
+  replace the record's, its points stay, and the responder takes no verdict. Decided by the design
+  owner (review of 2026-12-02, F11): "merge a verified received proof into the stored proof, then bring
+  it back to minimal form". That this is built only for an agreeing proof that ends below the own
+  final point, and not for an audited proof, is proposed, for the design owner's decision
+  (2026-12-02);
 - lost own block: above the own final point it holds a block this node signed and does not hold; it
   merges as an extension does and the block is replayed;
 - undecided: it passes only from a start below the own final point and no final-history kill holds;
@@ -653,12 +664,15 @@ final point.
 **Setup and stimulus:**
 
 Synchronize a node to a later final point than its own, and to the final point it already holds;
-synchronize from the own final point with a last hop that the served final point covers.
+synchronize from the own final point with a last hop that the served final point covers; apply the
+compaction of a proof that ends below the own final point, directly and through the real sync request.
 
 **Expected result:**
 
 A later final point is written with its state; the same final point changes nothing; a last hop that
-the received final point covers is dropped.
+the received final point covers is dropped; a compaction below the own final point replaces the
+record's hops up to the received final point and keeps the record's points, with no penalty for the
+responder.
 
 **Required permutations:**
 
@@ -667,6 +681,10 @@ the received final point covers is dropped.
 <a id="req-proofstore-3-fdnjyn.t1.p2"></a>`REQ-PROOFSTORE-3-FDNJYN.T1.P2` — A synchronization to the final point already stored leaves the stored proof unchanged.
 
 <a id="req-proofstore-3-fdnjyn.t1.p3"></a>`REQ-PROOFSTORE-3-FDNJYN.T1.P3` — A synchronization from the own final point whose last hop changes no membership drops that hop, which the served final point covers: the stored proof holds one hop.
+
+<a id="req-proofstore-3-fdnjyn.t1.p4"></a>`REQ-PROOFSTORE-3-FDNJYN.T1.P4` — The compaction of a proof that ends below the own final point is applied: the record keeps its final point and holds the received hop and its own hop above it.
+
+<a id="req-proofstore-3-fdnjyn.t1.p5"></a>`REQ-PROOFSTORE-3-FDNJYN.T1.P5` — Through the real sync request, a responder whose proof ends below the member's final point and holds the signature its exit hop lacks: the stored proof takes the smaller exit hop and keeps its final point, and the responder is not penalized.
 
 #### <a id="req-proofstore-4-xb8z9w.t1"></a>`REQ-PROOFSTORE-4-XB8Z9W.T1`
 
@@ -804,7 +822,7 @@ snapshot, re-root and advance with a dispute mirrored on the fork, reduce to ano
 fork and later adopt a snapshot of it, also while the node still executes the left fork and holds a
 reduced head of it only as an audit result, then synchronize a new peer and a pruned participant that fell behind, audit an honest dispute, a
 side-chain dispute and a dispute whose final point the auditor pruned; send a pruned peer old blocks
-and a late signature; time out a silent writer; let the author decide
+and a late signature on its final block and on an exit hop's block below it; time out a silent writer; let the author decide
 whether to post its final-point block, fully signed or one signature short. Write stored proofs over
 listed histories and read every held point by hash.
 
@@ -871,6 +889,8 @@ final-point block whose block below is deleted and fails no operation.
 
 <a id="req-proofstore-8-r38ky5.t1.p33"></a>`REQ-PROOFSTORE-8-R38KY5.T1.P33` — An advance moves an auditor's final point and prunes the old final point's state between its audit's walk start and replay: the replay starts from the state read with the walk start and its latest state is the audit result; the advance took the auditor past the dispute's latest block, so the audit counters with `DisputeNotLatestState`.
 
+<a id="req-proofstore-8-r38ky5.t1.p34"></a>`REQ-PROOFSTORE-8-R38KY5.T1.P34` — The signature missing on an exit hop's block below a participant's final point reaches it late: the record takes it into that hop's run, which then ends at the hop block, and the sender stays connected.
+
 #### <a id="req-proofstore-9-h50z18.t1"></a>`REQ-PROOFSTORE-9-H50Z18.T1`
 
 **Requirements / invariants:**
@@ -880,8 +900,8 @@ final-point block whose block below is deleted and fails no operation.
 **Setup and stimulus:**
 
 Append executed blocks, in order, twice, out of order, unlinked and with a point they do not commit;
-advance, also while a block is appended; add signatures to tail blocks and to blocks at and below the
-final point; re-root below the final point and at a tail block; install states above and below the
+advance, also while a block is appended; add signatures to tail blocks, to the final block, to an
+earlier hop's block and to other blocks below the final point; re-root below the final point and at a tail block; install states above and below the
 head, the same genesis opened later and another fork's genesis; let a signature reach only a dispute
 audit; read every derived value. Make the record
 refuse a block that a commit executed.
@@ -901,7 +921,7 @@ a refused block or signature leaves the record as it was; no appended block is l
 
 <a id="req-proofstore-9-h50z18.t1.p4"></a>`REQ-PROOFSTORE-9-H50Z18.T1.P4` — A late signature on a tail block: the next advance moves the final point.
 
-<a id="req-proofstore-9-h50z18.t1.p5"></a>`REQ-PROOFSTORE-9-H50Z18.T1.P5` — A signature on a block below the final block: the record does not change.
+<a id="req-proofstore-9-h50z18.t1.p5"></a>`REQ-PROOFSTORE-9-H50Z18.T1.P5` — A signature on a block below the final block that is no hop block: the record does not change.
 
 <a id="req-proofstore-9-h50z18.t1.p6"></a>`REQ-PROOFSTORE-9-H50Z18.T1.P6` — A block above the next height that names the head as the block below it is refused.
 
@@ -949,6 +969,8 @@ a refused block or signature leaves the record as it was; no appended block is l
 
 <a id="req-proofstore-9-h50z18.t1.p31"></a>`REQ-PROOFSTORE-9-H50Z18.T1.P31` — A late signature on the final block of a one-hop proof: the last hop's run is cut to the final block when the final block alone now proves the hop.
 
+<a id="req-proofstore-9-h50z18.t1.p32"></a>`REQ-PROOFSTORE-9-H50Z18.T1.P32` — A late signature on the hop block of an earlier hop: it joins that hop's run, and the exit hop it now covers is dropped.
+
 #### <a id="req-proofstore-10-0ta996.t1"></a>`REQ-PROOFSTORE-10-0TA996.T1`
 
 **Requirements / invariants:**
@@ -957,11 +979,11 @@ a refused block or signature leaves the record as it was; no appended block is l
 
 **Setup and stimulus:**
 
-Give a member, a spectator and a pending joiner received proofs for each verdict: its own proof, one without milestone snapshots, one proving the own final point with fewer and with more hops, one with a block above the final point that the node signed or did not sign and does not hold, one with a final block that differs from an executed tail block, one that ends below the final point, one at the own final height that conflicts in both directions or kills only the own history, a later final point, an earlier one after the later is installed, a continuation that passes only from the chain's start below the own final point, a history relinked with every block signed again, and the own final block as the last run without the node's own signature. Read the verdict without writing.
+Give a member, a spectator and a pending joiner received proofs for each verdict: its own proof, one without milestone snapshots, one proving the own final point with fewer and with more hops, one that ends below the own final point with fewer hops up to that point than the record and one with the same hops, one with a block above the final point that the node signed or did not sign and does not hold, one with a final block that differs from an executed tail block, one that ends below the final point, one at the own final height that conflicts in both directions or kills only the own history, a later final point, an earlier one after the later is installed, a continuation that passes only from the chain's start below the own final point, a history relinked with every block signed again, and the own final block as the last run without the node's own signature. Read the verdict without writing.
 
 **Expected result:**
 
-Each proof gets the verdict its case names, with its basis, loser, trusted start and replay heights; classifying writes nothing.
+Each proof gets the verdict its case names, with its basis, loser, trusted start, replay heights and compaction; classifying writes nothing.
 
 **Required permutations:**
 
@@ -998,6 +1020,10 @@ Each proof gets the verdict its case names, with its basis, loser, trusted start
 <a id="req-proofstore-10-0ta996.t1.p16"></a>`REQ-PROOFSTORE-10-0TA996.T1.P16` — A pending joiner that installed the later final point is served the earlier one: known.
 
 <a id="req-proofstore-10-0ta996.t1.p17"></a>`REQ-PROOFSTORE-10-0TA996.T1.P17` — A member whose final block is served as the last run without the member's own signature (a proof built before that signature arrived): known at its final point, not compacted, and the verdict is given without an error.
+
+<a id="req-proofstore-10-0ta996.t1.p18"></a>`REQ-PROOFSTORE-10-0TA996.T1.P18` — A proof that ends below the member's final point and proves an earlier exit hop with a signature the record lacks: known below the final point, with a compaction one hop smaller; the record stays.
+
+<a id="req-proofstore-10-0ta996.t1.p19"></a>`REQ-PROOFSTORE-10-0TA996.T1.P19` — A proof that ends below the member's final point with the record's own hops up to that point: known below the final point, no compaction.
 
 #### <a id="req-proofstore-10-0ta996.t2"></a>`REQ-PROOFSTORE-10-0TA996.T2`
 

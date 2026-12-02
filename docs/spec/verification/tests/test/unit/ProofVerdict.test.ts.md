@@ -9,8 +9,9 @@ Harness-session cases on the verdict the state proof module gives a received pro
 read on the host without a write. The member cases stage a factory-built history at peer 0
 (`test/fixtures/MinimalProofStaging.ts`) or a live channel, take the peer's own proof, add a block to
 its last run or a milestone of another block at an executed tail height, or restore an earlier
-record, and compare the verdict kind, basis, loser, trusted start and replay heights with
-hand-written values. The spectator and pending-joiner cases serve the later and the earlier of two
+record, and compare the verdict kind, basis, loser, trusted start, replay heights and the hop count
+of a compaction with hand-written values; one applies that compaction and compares the stored hops
+and the final height. The spectator and pending-joiner cases serve the later and the earlier of two
 final points, a continuation the node cannot check from its final point, and a relinked history.
 The I3 and I4 cases apply served payloads over the real sync path and compare the own final point
 and the own tail block before and after. The property cases append a seeded random history,
@@ -30,6 +31,9 @@ walk), and compare the merge result and the record or the executed block.
 - `a block above its final point that it did not sign and does not hold → known at its final point, that block to replay`: REQ-PROOFSTORE-10-0TA996.T1.P6
 - `a received final block at the height of an executed tail block, with another hash → conflict from the final point: same height, its own block loses`: REQ-PROOFSTORE-10-0TA996.T1.P7
 - `a proof that ends below its final point → known below the final point`: REQ-PROOFSTORE-10-0TA996.T1.P8
+- `a proof that ends below its final point and proves an earlier exit hop with a signature its record lacks → known below the final point, with a compaction one hop smaller; the record stays`: REQ-PROOFSTORE-10-0TA996.T1.P18
+- `a proof that ends below its final point with the same hops as its record there → known below the final point, no compaction`: REQ-PROOFSTORE-10-0TA996.T1.P19
+- `a member applies the compaction of a proof below its final point → its record keeps its final point, with the received hop and its own hop above it`: REQ-PROOFSTORE-3-FDNJYN.T1.P4
 - `a threshold-final block at its own final height that conflicts with its final block, killed in both directions → conflict below the final point, both lose`: REQ-PROOFSTORE-10-0TA996.T1.P9
 - `a final point at its own final height that consumed a JOIN more, killing only its own history → conflict below the final point, its own history loses`: REQ-PROOFSTORE-10-0TA996.T1.P10
 - `Unit: StateProofModule received proof verdicts > a spectator > below both served final points → the later one is extended, walked from its own final point`: REQ-PROOFSTORE-10-0TA996.T1.P11

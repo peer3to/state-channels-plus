@@ -377,7 +377,9 @@ final point without a check, since every milestone lies below it: that pass coun
 proof is walked from the local mirror's anchor, then the chain's. A pass there is judged as above,
 so a conflict below the final point is seen. When it shows no conflict, or no anchor walk passes, or
 the anchor stands at or above the final point, it is an old valid proof (step 6): not installed, no
-verdict and no close. A proof that fails from every start remains invalid evidence. When the chain
+verdict and no close. An old valid proof with no conflict whose hops give the stored proof a smaller
+form below its final point compacts the stored proof
+([`REQ-PROOFSTORE-10-0TA996` (The verdict on a received proof)](../storage/proof-store.md#req-proofstore-10-0ta996)); that writes no state and moves no point. A proof that fails from every start remains invalid evidence. When the chain
 anchor reaches or passes the requester's final point, the stored proof re-roots there
 ([`REQ-PROOFSTORE-4-XB8Z9W` (Re-rooting on a chain anchor advance)](../storage/proof-store.md#req-proofstore-4-xb8z9w)), or keeps its old final
 point when it lacks the anchor state; either way a walk from that anchor is a walk from where the

@@ -210,6 +210,7 @@ The tail and the head follow executed blocks, admitted signatures and installs, 
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P24` — a late signature that makes a tail block final, with no advance call: the stored proof advances to it by itself
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P25` — a signature on the final block of a one-hop proof: the last hop's run is cut to the final block
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P26` — a block that makes the head below it final appended: a read right after the append sees the new final point, the advance needs no replay
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P27` — a signature on the hop block of an earlier hop: it joins that hop's run, and the exit hop it now covers is dropped
 
 ## UNIT-TEST-STATE-PROOF-MODULE-6-GF1SDF
 

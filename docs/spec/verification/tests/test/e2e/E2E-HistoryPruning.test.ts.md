@@ -21,7 +21,12 @@ Oracles are each peer's held blocks and stored proof, counters, recorded kills a
 dispute logs, slashes, the peers' local fork, and the sync outcome with the requester's rejections,
 blacklist and held heights. One case sends every old block again from a
 peer, one delivers the signature a final block misses late, and one stops the next writer past a chain
-anchor and follows the timeout to the reduced fork.
+anchor and follows the timeout to the reduced fork. Two cases run four peers with every snapshot post
+and timeout check off, and suppress one peer's broadcast while the fourth leaves, so the others
+store the exit hop without its signature: one delivers that signature late on the exit hop's block,
+and one has a member run the real sync request toward that peer with a payload served two final
+points earlier; both compare the stored proof's anchor, final point and hop heights, and the
+sender's strikes and blacklist or the sync outcome.
 
 ## Tests
 
@@ -32,4 +37,6 @@ anchor and follows the timeout to the reduced fork.
 - `a participant that pruned the history its final hop skips falls behind and syncs from a peer whose proof hops over those heights → the served head is installed, nothing is a conflict, the responder is neither rejected nor blacklisted, and the pruned heights stay deleted`: REQ-PROOFSTORE-8-R38KY5.T1.P15
 - `a peer sends again every block below and at a pruned participant's final point → nothing is stored, no counter is kept, the sender stays connected and the channel goes on`: REQ-PROOFSTORE-8-R38KY5.T1.P24
 - `the signature missing on a participant's final block reaches it late → the stored proof takes it: its last hop's run ends at the final block, and the sender stays connected`: REQ-PROOFSTORE-8-R38KY5.T1.P25
+- `the signature missing on an exit hop's block below the final point reaches a member late → its stored proof takes it on that hop, whose run ends at the hop block, and the sender stays connected`: REQ-PROOFSTORE-8-R38KY5.T1.P34
+- `a member syncs from a peer whose proof ends below its final point and holds the signature its exit hop lacks → its stored proof takes the smaller exit hop and keeps its final point, and the responder is not penalized`: REQ-PROOFSTORE-3-FDNJYN.T1.P5
 - `the next writer of a channel pruned past a chain anchor stays silent → the others time it out with no counter stored, and the reduced fork leaves it out and goes on`: REQ-PROOFSTORE-8-R38KY5.T1.P26

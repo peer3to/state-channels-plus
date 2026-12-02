@@ -756,7 +756,7 @@ Specification cases tested: 2/2.
 Specification cases tested: 21/21.
 
 [`REQ-PROOFSTORE-3-FDNJYN` (Seeding from a verified synchronization)](../specification/storage/proof-store.md#req-proofstore-3-fdnjyn)
-Specification cases tested: 3/3.
+Specification cases tested: 5/5.
 
 [`REQ-PROOFSTORE-4-XB8Z9W` (Re-rooting on a chain anchor advance)](../specification/storage/proof-store.md#req-proofstore-4-xb8z9w)
 Specification cases tested: 9/9.
@@ -768,13 +768,13 @@ Specification cases tested: 2/2.
 Specification cases tested: 7/7.
 
 [`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../specification/storage/proof-store.md#req-proofstore-8-r38ky5)
-Specification cases tested: 27/27.
-
-[`REQ-PROOFSTORE-9-H50Z18` (The tail and the head)](../specification/storage/proof-store.md#req-proofstore-9-h50z18)
 Specification cases tested: 28/28.
 
+[`REQ-PROOFSTORE-9-H50Z18` (The tail and the head)](../specification/storage/proof-store.md#req-proofstore-9-h50z18)
+Specification cases tested: 29/29.
+
 [`REQ-PROOFSTORE-10-0TA996` (The verdict on a received proof)](../specification/storage/proof-store.md#req-proofstore-10-0ta996)
-Specification cases tested: 20/20.
+Specification cases tested: 22/22.
 
 [`REQ-PROOFSTORE-11-JKK01Y` (A snapshot update when the stored proof grows)](../specification/storage/proof-store.md#req-proofstore-11-jkk01y)
 Specification cases tested: 6/6.

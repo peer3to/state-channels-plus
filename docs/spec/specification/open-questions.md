@@ -940,7 +940,14 @@ included, and only the hop of a leave can stay. The design owner called this rea
 
 **Decided by the design owner (review of 2026-12-02, F11):** alternative (2). "Fix: merge late
 signatures into hop and final blocks, and merge a verified received proof into the stored proof,
-then bring it back to minimal form." See [`REQ-PROOFSTORE-10-0TA996` (The verdict on a received proof)](storage/proof-store.md#req-proofstore-10-0ta996) for what is built.
+then bring it back to minimal form." See [`REQ-PROOFSTORE-10-0TA996` (The verdict on a received proof)](storage/proof-store.md#req-proofstore-10-0ta996) for what is built:
+an extending proof merges its hops above the own final point, a proof that proves the own final point
+with a smaller form replaces the record's hops (compacted), and an agreeing proof that ends below the
+own final point gives the record its smaller hops up to that point (known, since 2026-12-02); the
+record is then in its minimal form. Late signatures on a hop block join that hop's run
+([`REQ-PROOFSTORE-9-H50Z18` (The tail and the head)](storage/proof-store.md#req-proofstore-9-h50z18)).
+Proposed, for the design owner's decision (2026-12-02): an audited dispute proof does not merge into
+the stored proof; the review lists it under A2, and its fix names only a verified received proof.
 
 Background. Synchronization wrote a received proof only when it extends the node's own final point or
 replaces the record from an anchor with a later final point ([`REQ-PROOFSTORE-3-FDNJYN` (Seeding from a verified synchronization)](storage/proof-store.md#req-proofstore-3-fdnjyn)). A received proof can also
