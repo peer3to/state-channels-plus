@@ -270,22 +270,21 @@ async function craftLinkedBlockBy(
 }
 
 /**
- * Three peers (`stageMirrorMissingConsumedTopUp` with peer 1 lagging); every
- * peer's kill is suppressed and peer 1 misses the dispute log. Peer 0 posts
- * a dispute whose first milestone is a forged hop at the height of its
- * latest finalized point: a block committing a snapshot nobody holds,
- * authored by a peer that is neither that height's real author nor the
- * disputer. Peer 2 holds the final block at that height. With
- * `auditorTransactionBytes`, peer 2's per-transaction calldata limit is set
- * before the post.
+ * Three peers (`stageMirrorMissingConsumedTopUp` with peer 1 lagging). Peer
+ * 0's omitted-data dispute gets a first milestone that is a forged hop at the
+ * height of its latest finalized point: a block committing a snapshot nobody
+ * holds, authored by a peer that is neither that height's real author nor
+ * the disputer. Peer 2 holds the final block at that height. With
+ * `auditorTransactionBytes`, peer 2's per-transaction calldata limit is set.
+ * The dispute is not uploaded: the chain refuses an omitted-data dispute
+ * with more than one milestone. `prependForgedHop` applies the same edit to
+ * another copy of the dispute.
  */
-export async function postForgedFinalHopDispute(
+export async function constructForgedFinalHopDispute(
     h: MathPeerTestHarness,
     options: { auditorTransactionBytes?: number } = {}
 ) {
-    let forgedHopSigner: string | undefined;
     await stageMirrorMissingConsumedTopUp(h, 1);
-    // set before the post, so the live audit sees the same limit
     if (options.auditorTransactionBytes !== undefined)
         await h.rpcStub.limitTransactionBytes(
             2,
@@ -293,50 +292,41 @@ export async function postForgedFinalHopDispute(
         );
     const forkId = h.activeForkId!;
     const disputer = h.getPeer(0);
-    const kills = await Promise.all(
-        h.peers.map((peer) => h.rpcStub.suppressDisputeKill(peer.index))
+    const { dispute } = await h.dispute.fetchConstructedDispute(disputer.index);
+    // the hop sits at the height of the dispute's latest finalized point, so
+    // the auditor's final block there has consumed as many inbound blocks as
+    // that point
+    const latestFinalizedHeight = Block.fromBlockConfirmation(
+        dispute.input.stateProof.milestones.at(-1)!.blockConfirmations[0]!
+    ).height;
+    const previous = Block.fromBlockConfirmation(
+        await blockConfirmationAt(h, 0, latestFinalizedHeight - 1)
     );
-    // the lagging peer is not under test: it misses the dispute log
-    await h.rpcStub.holdDisputeCommittedEvents(1, { passFirst: false });
-    const { dispute } = await h.tamper.postTamperedDispute(
-        disputer.index,
-        async (posted) => {
-            // the hop sits at the height of the dispute's latest
-            // finalized point, so the auditor's final block there has
-            // consumed as many inbound blocks as that point
-            const latestFinalizedHeight = Block.fromBlockConfirmation(
-                posted.input.stateProof.milestones.at(-1)!
-                    .blockConfirmations[0]!
-            ).height;
-            const previous = Block.fromBlockConfirmation(
-                await blockConfirmationAt(h, 0, latestFinalizedHeight - 1)
-            );
-            const real = Block.fromBlockConfirmation(
-                await blockConfirmationAt(h, 0, latestFinalizedHeight)
-            );
-            // a hop committing a snapshot nobody holds, signed by
-            // neither the real author nor the disputer
-            const forgedHop = await craftInvalidLinkedBlock(h, {
-                height: latestFinalizedHeight,
-                previousBlockHash: previous.hash,
-                notAuthor: real.author,
-                alsoNotAuthor: disputer.address
-            });
-            forgedHopSigner =
-                Block.fromBlockConfirmation(forgedHop).author.toString();
-            posted.input.stateProof.milestones = [
-                { blockConfirmations: [forgedHop] },
-                ...posted.input.stateProof.milestones
-            ];
-        }
+    const real = Block.fromBlockConfirmation(
+        await blockConfirmationAt(h, 0, latestFinalizedHeight)
     );
-    expect(forgedHopSigner, "the forged hop was built").to.not.equal(undefined);
+    // a hop committing a snapshot nobody holds, signed by neither the real
+    // author nor the disputer
+    const forgedHop = await craftInvalidLinkedBlock(h, {
+        height: latestFinalizedHeight,
+        previousBlockHash: previous.hash,
+        notAuthor: real.author,
+        alsoNotAuthor: disputer.address
+    });
+    const prependForgedHop = (target: DisputeStruct) => {
+        target.input.stateProof.milestones = [
+            { blockConfirmations: [forgedHop] },
+            ...target.input.stateProof.milestones
+        ];
+    };
+    prependForgedHop(dispute);
     return {
         forkId,
         disputer,
-        kills,
         dispute,
-        forgedHopSigner: forgedHopSigner!
+        prependForgedHop,
+        forgedHopSigner:
+            Block.fromBlockConfirmation(forgedHop).author.toString()
     };
 }
 

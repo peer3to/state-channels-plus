@@ -18,6 +18,7 @@ import {
     expectAnchorRunProof,
     expectFinalHeadProof,
     expectHeadAndTailProof,
+    expectOmittedDataUploadRefused,
     getBlockConfirmation,
     otherPeers,
     postSelfRemovalDispute,
@@ -35,7 +36,7 @@ import { expect } from "chai";
 // Material below that start is not checked; material above it is.
 describe("E2E: dispute validation / milestone proof start", function () {
     describe("E10: auditors with different final points", function () {
-        it("E10: omitted data, an inserted hop above the chain anchor lacks the required signatures → the earlier-start auditor kills it on chain from its own snapshots; newer-start auditors accept", async function () {
+        it("E10: omitted data, an inserted hop above the chain anchor lacks the required signatures → the chain refuses the upload of the two-milestone omitted-data dispute (ErrorOmittedAuditingDataMilestoneCount): no commitment, nobody slashed", async function () {
             const h = TestSession.getHarness();
             const staging = await stageSplitStartAuditors(h);
             const hop = await getBlockConfirmation(
@@ -45,26 +46,32 @@ describe("E2E: dispute validation / milestone proof start", function () {
                 staging.hopHeight
             );
 
-            const posted = await postSelfRemovalDispute(
+            await expectOmittedDataUploadRefused(
                 h,
-                staging.submitter,
-                (dispute) => {
-                    expect(dispute.postedAuditingData).to.equal(false);
-                    expectFinalHeadProof(dispute, staging.finalHeight);
-                    // the hop to H-1 keeps only its author's signature
-                    dispute.input.stateProof.milestones.unshift({
-                        blockConfirmations: [
-                            { signedBlock: hop.signedBlock, signatures: [] }
-                        ]
-                    });
-                },
-                { malicious: true }
+                { forkId: staging.forkId, milestoneCount: 2 },
+                () =>
+                    postSelfRemovalDispute(
+                        h,
+                        staging.submitter,
+                        (dispute) => {
+                            expect(dispute.postedAuditingData).to.equal(false);
+                            expectFinalHeadProof(dispute, staging.finalHeight);
+                            // the hop to H-1 keeps only its author's signature
+                            dispute.input.stateProof.milestones.unshift({
+                                blockConfirmations: [
+                                    {
+                                        signedBlock: hop.signedBlock,
+                                        signatures: []
+                                    }
+                                ]
+                            });
+                        },
+                        { malicious: true }
+                    )
             );
-
-            await assertEarlierStartAuditorKills(h, staging, posted);
         });
 
-        it("E10 ext: omitted data, an inserted milestone above the chain anchor repeats the earlier-start auditor's final block (broken retained link) → the earlier-start auditor kills it on chain from its own snapshots; newer-start auditors accept", async function () {
+        it("E10 ext: omitted data, an inserted milestone above the chain anchor repeats the earlier-start auditor's final block (broken retained link) → the chain refuses the upload of the two-milestone omitted-data dispute (ErrorOmittedAuditingDataMilestoneCount): no commitment, nobody slashed", async function () {
             const h = TestSession.getHarness();
             const staging = await stageSplitStartAuditors(h);
             const kept = await getBlockConfirmation(
@@ -74,23 +81,27 @@ describe("E2E: dispute validation / milestone proof start", function () {
                 staging.hopHeight - 1
             );
 
-            const posted = await postSelfRemovalDispute(
+            await expectOmittedDataUploadRefused(
                 h,
-                staging.submitter,
-                (dispute) => {
-                    expect(dispute.postedAuditingData).to.equal(false);
-                    expectFinalHeadProof(dispute, staging.finalHeight);
-                    // H-2 then H-2 again: the run does not link to a next
-                    // height. H-2 is the earlier-start auditor's final point,
-                    // so it still holds that block's snapshot
-                    dispute.input.stateProof.milestones.unshift({
-                        blockConfirmations: [kept, kept]
-                    });
-                },
-                { malicious: true }
+                { forkId: staging.forkId, milestoneCount: 2 },
+                () =>
+                    postSelfRemovalDispute(
+                        h,
+                        staging.submitter,
+                        (dispute) => {
+                            expect(dispute.postedAuditingData).to.equal(false);
+                            expectFinalHeadProof(dispute, staging.finalHeight);
+                            // H-2 then H-2 again: the run does not link to a
+                            // next height. H-2 is the earlier-start auditor's
+                            // final point, so it still holds that block's
+                            // snapshot
+                            dispute.input.stateProof.milestones.unshift({
+                                blockConfirmations: [kept, kept]
+                            });
+                        },
+                        { malicious: true }
+                    )
             );
-
-            await assertEarlierStartAuditorKills(h, staging, posted);
         });
 
         it("E10: posted data, the row of an earlier milestone above the chain anchor is the head's snapshot → the earlier-start auditor kills it on chain from the posted data; newer-start auditors accept", async function () {
@@ -239,12 +250,11 @@ describe("E2E: dispute validation / milestone proof start", function () {
     });
 
     describe("E32: malformed material below the trusted anchor", function () {
-        it("E32: a malformed milestone wholly below the chain anchor → every auditor accepts from its trusted start, stores none of it, and the latest-state checks pass", async function () {
+        it("E32: omitted data, a malformed milestone wholly below the chain anchor → the chain refuses the upload of the two-milestone omitted-data dispute (ErrorOmittedAuditingDataMilestoneCount): no commitment, nobody slashed", async function () {
             const h = TestSession.getHarness();
             const { forkId, anchorHeight, latestHeight } =
                 await stageChainAnchor(h, 2);
             const leaver = 1;
-            const auditors = [0, 2, 3];
             const below = await buildBelowAnchorJunkMilestone(
                 h,
                 leaver,
@@ -252,55 +262,23 @@ describe("E2E: dispute validation / milestone proof start", function () {
                 anchorHeight
             );
 
-            const { disputeHash } = await postSelfRemovalDispute(
+            await expectOmittedDataUploadRefused(
                 h,
-                leaver,
-                (dispute) => {
-                    expect(dispute.postedAuditingData).to.equal(false);
-                    expectFinalHeadProof(dispute, latestHeight);
-                    dispute.input.stateProof.milestones.unshift(
-                        below.milestone
-                    );
-                },
-                { malicious: false }
+                { forkId, milestoneCount: 2 },
+                () =>
+                    postSelfRemovalDispute(
+                        h,
+                        leaver,
+                        (dispute) => {
+                            expect(dispute.postedAuditingData).to.equal(false);
+                            expectFinalHeadProof(dispute, latestHeight);
+                            dispute.input.stateProof.milestones.unshift(
+                                below.milestone
+                            );
+                        },
+                        { malicious: false }
+                    )
             );
-
-            // a stored confirmation is an audit that found no counter,
-            // including the balance, output and reason checks
-            await h.assert.storage.storedDisputeConfirmationsWait({
-                peerIndices: auditors,
-                disputeHashes: [disputeHash]
-            });
-            await h.assert.storage.honestPeersStoredNoDisputeFraudProofs();
-            for (const index of auditors) {
-                const query = h.control(h.getPeer(index)).query;
-                expect(
-                    await query
-                        .getBlockHashAt(forkId, anchorHeight - 1)
-                        .request(),
-                    `auditor ${index} keeps its own block below the anchor`
-                ).to.equal(below.originalBlockHash);
-                expect(
-                    await query.getBlockByHash(below.forgedBlockHash).request(),
-                    `auditor ${index} stores none of the skipped prefix`
-                ).to.equal(null);
-            }
-            const slashed =
-                await h.channelManager.getOnChainSlashedParticipants(
-                    h.channelId
-                );
-            expect(
-                slashed.some(
-                    (address) => address === h.getPeer(leaver).address
-                ),
-                "the disputer must not be slashed"
-            ).to.equal(false);
-
-            await h.dispute.resolveDisputeWait({
-                forkId,
-                assertMaliciousRemoved: false,
-                honestPeerIndices: auditors
-            });
         });
 
         it("E32: the same skipped malformed prefix with a latest state that breaks the balance invariant, audited by a pending auditor without a final block at the forged head → the balance counter still kills the dispute", async function () {
@@ -474,7 +452,7 @@ describe("E2E: dispute validation / milestone proof start", function () {
             });
         });
 
-        it("E36: omitted data, undecodable bytes in a walked middle block of an earlier milestone, the head decodes → the walk (not the latest-state check) fails there, and the chain's DisputeInvalidStateProof points at that milestone and block", async function () {
+        it("E36: omitted data, undecodable bytes in a middle block of an earlier milestone, the head decodes → the chain refuses the upload of the two-milestone omitted-data dispute (ErrorOmittedAuditingDataMilestoneCount): no commitment, nobody slashed", async function () {
             const h = TestSession.getHarness();
             const { forkId, anchorHeight } = await stageChainAnchor(h, 0);
             // the next writer keeps its block above the anchor to itself
@@ -483,43 +461,35 @@ describe("E2E: dispute validation / milestone proof start", function () {
             expect(startHeight).to.equal(anchorHeight + 1);
             const submitter = leader.index;
 
-            const { disputeHash } = await postSelfRemovalDispute(
+            await expectOmittedDataUploadRefused(
                 h,
-                submitter,
-                (dispute) => {
-                    // omission is allowed: the last milestone holds the anchor
-                    expect(dispute.postedAuditingData).to.equal(false);
-                    expectAnchorRunProof(dispute, anchorHeight, 2);
-                    const [anchorBlock, tail] =
-                        dispute.input.stateProof.milestones[0]
-                            .blockConfirmations;
-                    // [anchor, undecodable, tail] first; the honest last
-                    // milestone [anchor, tail] keeps a decodable head
-                    dispute.input.stateProof.milestones.unshift({
-                        blockConfirmations: [
-                            anchorBlock,
-                            undecodableConfirmation(anchorBlock),
-                            tail
-                        ]
-                    });
-                },
-                { malicious: true }
+                { forkId, milestoneCount: 2 },
+                () =>
+                    postSelfRemovalDispute(
+                        h,
+                        submitter,
+                        (dispute) => {
+                            // omission is allowed: the last milestone holds
+                            // the anchor
+                            expect(dispute.postedAuditingData).to.equal(false);
+                            expectAnchorRunProof(dispute, anchorHeight, 2);
+                            const [anchorBlock, tail] =
+                                dispute.input.stateProof.milestones[0]
+                                    .blockConfirmations;
+                            // [anchor, undecodable, tail] first; the honest
+                            // last milestone [anchor, tail] keeps a decodable
+                            // head
+                            dispute.input.stateProof.milestones.unshift({
+                                blockConfirmations: [
+                                    anchorBlock,
+                                    undecodableConfirmation(anchorBlock),
+                                    tail
+                                ]
+                            });
+                        },
+                        { malicious: true }
+                    )
             );
-
-            const kill = await assertCounterKills(h, {
-                counter: DisputeFraudProofType.DisputeInvalidStateProof,
-                forkId,
-                submitter,
-                disputeHash,
-                auditors: otherPeers(h, submitter)
-            });
-            const counter = Codec.decode(
-                kill.appliedEncodedProofs[0]!,
-                DisputeFraudProofType.DisputeInvalidStateProof
-            );
-            expect(Number(counter.milestoneIndex)).to.equal(0);
-            expect(counter.hasBlockIndex).to.equal(true);
-            expect(Number(counter.blockIndex)).to.equal(1);
         });
 
         it("E36: posted data, an unrecoverable confirmation signature in the last milestone → DisputeInvalidStateProof kills the dispute and slashes its submitter", async function () {
@@ -696,7 +666,7 @@ describe("E2E: dispute validation / milestone proof start", function () {
             });
         });
 
-        it("U116: omitted data, an older dispute with an undecodable block in skipped history below the anchor → the newer-signed-state check reads only decodable blocks, DisputeNotLatestState kills the dispute", async function () {
+        it("U116: omitted data, an older dispute with an undecodable block in skipped history below the anchor → the chain refuses the upload of the two-milestone omitted-data dispute (ErrorOmittedAuditingDataMilestoneCount): no commitment, nobody slashed", async function () {
             const h = TestSession.getHarness();
             const { forkId, anchorHeight, latestHeight } =
                 await stageChainAnchor(h, 2);
@@ -715,31 +685,30 @@ describe("E2E: dispute validation / milestone proof start", function () {
                 anchorHeight
             );
 
-            const { disputeHash } = await postSelfRemovalDispute(
+            await expectOmittedDataUploadRefused(
                 h,
-                submitter,
-                (dispute) => {
-                    expect(dispute.postedAuditingData).to.equal(false);
-                    // the disputer signed the head, but claims the block below it
-                    dispute.input.stateProof = older.stateProof;
-                    expectAnchorRunProof(dispute, anchorHeight, 2);
-                    dispute.input.latestStateSnapshotHash = StateSnapshot.from(
-                        older.auditingData.latestStateSnapshot
-                    ).hash;
-                    dispute.input.stateProof.milestones.unshift(
-                        below.milestone
-                    );
-                },
-                { malicious: true }
+                { forkId, milestoneCount: 2 },
+                () =>
+                    postSelfRemovalDispute(
+                        h,
+                        submitter,
+                        (dispute) => {
+                            expect(dispute.postedAuditingData).to.equal(false);
+                            // the disputer signed the head, but claims the
+                            // block below it
+                            dispute.input.stateProof = older.stateProof;
+                            expectAnchorRunProof(dispute, anchorHeight, 2);
+                            dispute.input.latestStateSnapshotHash =
+                                StateSnapshot.from(
+                                    older.auditingData.latestStateSnapshot
+                                ).hash;
+                            dispute.input.stateProof.milestones.unshift(
+                                below.milestone
+                            );
+                        },
+                        { malicious: true }
+                    )
             );
-
-            await assertCounterKills(h, {
-                counter: DisputeFraudProofType.DisputeNotLatestState,
-                forkId,
-                submitter,
-                disputeHash,
-                auditors: otherPeers(h, submitter)
-            });
         });
 
         it("U116: posted data, an older dispute with an undecodable block in skipped history below the anchor → the newer-signed-state check reads only decodable blocks, DisputeNotLatestState kills the dispute", async function () {

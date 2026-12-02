@@ -11,7 +11,7 @@ import {
     craftInvalidLinkedBlock,
     craftOutsiderBlockAfter,
     postFaultAfterFinalPoint,
-    postForgedFinalHopDispute,
+    constructForgedFinalHopDispute,
     hasLocalAnchor,
     holdsAuditedState,
     holdsState,
@@ -26,7 +26,7 @@ import {
     stagePendingJoinerMissingHopBase,
     unsignedOwnMilestonesThrough
 } from "@test/fixtures/DisputeAuditStaging";
-import { killSpamDispute } from "@test/fixtures/EvidenceComparisonStaging";
+import { expectOmittedDataUploadRefused } from "@test/fixtures/MilestoneProofStartStaging";
 import { stageMirrorMissingConsumedTopUp } from "@test/fixtures/MirrorDivergenceStaging";
 import { readDisputeKill } from "@test/fixtures/OmittedInboundJoinerStaging";
 import {
@@ -452,7 +452,7 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             expect(trusted.answers).to.deep.equal([true]);
         });
 
-        it("U32: the same unproven hop above the auditor's trusted start (chain anchor still the genesis) -> false + DisputeInvalidStateProof whose evidence the chain accepts", async function () {
+        it("U32: the same unproven hop above the auditor's trusted start (chain anchor still the genesis) -> false + DisputeInvalidStateProof whose evidence the chain accepts; the chain refuses the upload of that two-milestone omitted-data dispute (ErrorOmittedAuditingDataMilestoneCount)", async function () {
             const h = TestSession.getHarness();
             // peer 1's mirror cannot prove the top-up hop: it walks from the
             // genesis, below the unproven hop
@@ -461,22 +461,14 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             });
             const forkId = h.activeForkId!;
             const disputer = h.getPeer(0);
-            // every peer's live audit stores its counter but sends no kill
-            const kills = await Promise.all(
-                h.peers.map((peer) => h.rpcStub.suppressDisputeKill(peer.index))
-            );
             const { dispute: honest, auditingData: honestData } =
                 await h.dispute.fetchConstructedDispute(0);
             const invalidPrefix = await unsignedOwnMilestonesThrough(h, 0, 1);
-            const { dispute } = await h.tamper.postTamperedDispute(
-                disputer.index,
-                (posted) => {
-                    posted.input.stateProof.milestones = [
-                        ...invalidPrefix,
-                        ...posted.input.stateProof.milestones
-                    ];
-                }
-            );
+            const { dispute } = await h.dispute.fetchConstructedDispute(0);
+            dispute.input.stateProof.milestones = [
+                ...invalidPrefix,
+                ...dispute.input.stateProof.milestones
+            ];
 
             const run = await h.dispute.auditDispute(1, dispute);
 
@@ -516,15 +508,23 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
                     evidence.auditingData.genesisStateSnapshotData
                 )
             ).to.equal(true);
-            // the auditor's own kill transaction lands on chain
-            await kills[1]!.restore();
-            await killSpamDispute(h, 1, disputer.address, forkId);
-            const kill = await readDisputeKill(h, disputer.address);
-            expect(kill.killer).to.equal(h.getPeer(1).address);
-            expect(kill.appliedProofTypes).to.deep.equal([
-                DisputeFraudProofType.DisputeInvalidStateProof
-            ]);
-            await h.assert.dispute.slashedOnChain(disputer.address);
+            // the chain admits no such dispute: an omitted-data dispute
+            // carries one milestone
+            expect(dispute.postedAuditingData).to.equal(false);
+            await expectOmittedDataUploadRefused(
+                h,
+                {
+                    forkId,
+                    milestoneCount: dispute.input.stateProof.milestones.length
+                },
+                () =>
+                    h.tamper.postTamperedDispute(disputer.index, (posted) => {
+                        posted.input.stateProof.milestones = [
+                            ...invalidPrefix,
+                            ...posted.input.stateProof.milestones
+                        ];
+                    })
+            );
         });
 
         it("U42: a hop whose committed snapshot no tier can supply, at a height the auditor holds no block for, with omitted data -> the proof is not judged: no throw, no unsupported counter, true", async function () {
@@ -590,10 +590,15 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             expect(lagging.disputeFraudProofCount).to.equal(0);
         });
 
-        it("U42: an auditor holding a final block at the hop's height kills the dispute with DisputeConflictsWithFinalState, which the chain accepts and which slashes nobody: the forged hop is the first block of an earlier milestone, whose threshold the chain cannot check from the dispute", async function () {
+        it("U42: an auditor holding a final block at the hop's height finds DisputeConflictsWithFinalState, which the chain accepts and which slashes nobody: the forged hop is the first block of an earlier milestone, whose threshold the chain cannot check from the dispute; so the chain refuses the upload of that two-milestone omitted-data dispute (ErrorOmittedAuditingDataMilestoneCount)", async function () {
             const h = TestSession.getHarness();
-            const { forkId, disputer, kills, dispute, forgedHopSigner } =
-                await postForgedFinalHopDispute(h);
+            const {
+                forkId,
+                disputer,
+                dispute,
+                prependForgedHop,
+                forgedHopSigner
+            } = await constructForgedFinalHopDispute(h);
             // premise: the disputer is in the final point's signer set but
             // did not sign the forged hop, so slashing it would be wrong
             expect(forgedHopSigner).to.not.equal(disputer.address);
@@ -614,14 +619,6 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             // the conflict needs no walk of the dispute's proof
             const { local, chain } = await walks.observation();
             expect(local.reads + chain.reads).to.equal(0);
-            // the auditor's own kill transaction lands on chain
-            await kills[2]!.restore();
-            await killSpamDispute(h, 2, disputer.address, forkId);
-            const kill = await readDisputeKill(h, disputer.address);
-            expect(kill.killer).to.equal(h.getPeer(2).address);
-            expect(kill.appliedProofTypes).to.deep.equal([
-                DisputeFraudProofType.DisputeConflictsWithFinalState
-            ]);
             // premise: the forged hop's author signed the auditor's final
             // point, so a slash of it would show here
             const finalWalk =
@@ -632,15 +629,35 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
                 forgedHopSigner
             );
             // the dispute does not prove an earlier milestone's threshold,
-            // so the conflict at its first block slashes nobody
-            await h.assert.dispute.slashedOnChainExactly([]);
+            // so the chain accepts the conflict at its first block and it
+            // slashes nobody
+            const [isKill, slashes] =
+                await h.channelManager.isDisputeConflictingWithFinalState.staticCall(
+                    dispute,
+                    proof
+                );
+            expect(isKill).to.equal(true);
+            expect([...slashes]).to.deep.equal([]);
+            // so the chain admits no such dispute: an omitted-data dispute
+            // carries one milestone
+            expect(dispute.postedAuditingData).to.equal(false);
+            await expectOmittedDataUploadRefused(
+                h,
+                {
+                    forkId,
+                    milestoneCount: dispute.input.stateProof.milestones.length
+                },
+                () =>
+                    h.tamper.postTamperedDispute(disputer.index, (posted) =>
+                        prependForgedHop(posted)
+                    )
+            );
         });
 
         it("the same forged hop, but the conflict's kill does not fit the auditor's per-transaction calldata limit -> the audit does not stop at the conflict: it walks the proof, which cannot finish without the omitted data, so the unsendable counter is stored: false + DisputeConflictsWithFinalState", async function () {
             const h = TestSession.getHarness();
-            // no kill fits: the final-history counter is unsendable, also
-            // for the live audit of the posted dispute
-            const { dispute } = await postForgedFinalHopDispute(h, {
+            // no kill fits: the final-history counter is unsendable
+            const { dispute } = await constructForgedFinalHopDispute(h, {
                 auditorTransactionBytes: 1
             });
             const conflicts = await h.mirror.observe(

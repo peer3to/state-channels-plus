@@ -15,6 +15,7 @@ import {
 import { readLocalFinalizedHeight } from "@test/fixtures/OlderDisputeStaging";
 import { readDisputeKill } from "@test/fixtures/OmittedInboundJoinerStaging";
 import type { DisputeTamper } from "@test/harness/actions/DisputeTamperingActions";
+import { expectDecodedError } from "@test/test_utils/customErrorAssertions";
 import {
     encodeExitChannelData,
     MESSAGE_TYPE_EXIT
@@ -34,6 +35,7 @@ import type {
     StateProofStruct
 } from "@typechain-types/contracts/V1/types/ProofTypes";
 import { expect } from "chai";
+import { hexlify } from "ethers";
 
 /** Four peers, a posted chain anchor and `blocksAboveAnchor` final blocks above it. */
 export type ChainAnchorStaging = {
@@ -381,6 +383,62 @@ export async function assertKilledOnChain(
         commitments.includes(options.disputeHash),
         "the killed dispute must leave the window"
     ).to.equal(false);
+}
+
+/**
+ * `upload` posts an omitted-data dispute that carries `milestoneCount`
+ * milestones. The chain refuses it with
+ * ErrorOmittedAuditingDataMilestoneCount (an omitted-data dispute carries at
+ * most one milestone), so the fork's window gains no commitment and nobody
+ * is slashed.
+ */
+export async function expectOmittedDataUploadRefused(
+    h: MathPeerTestHarness,
+    expected: { forkId: ForkId; milestoneCount: number },
+    upload: () => Promise<unknown>
+): Promise<void> {
+    const commitmentsBefore = [
+        ...(await h.channelManager.getWindowCommitments(
+            h.channelId,
+            expected.forkId
+        ))
+    ];
+    const slashedBefore = [
+        ...(await h.channelManager.getOnChainSlashedParticipants(h.channelId))
+    ];
+
+    const uploadError = await upload().then(
+        () => undefined,
+        (error: unknown) => error
+    );
+
+    const refusal = expectDecodedError(
+        uploadError,
+        "ErrorOmittedAuditingDataMilestoneCount",
+        "the chain refuses an omitted-data dispute with more than one milestone"
+    );
+    const [forkId, milestoneCount, maxMilestoneCount] =
+        refusal.errorDescription.args;
+    expect(forkId).to.equal(hexlify(expected.forkId));
+    expect(milestoneCount).to.equal(BigInt(expected.milestoneCount));
+    expect(maxMilestoneCount).to.equal(1n);
+    expect(
+        [
+            ...(await h.channelManager.getWindowCommitments(
+                h.channelId,
+                expected.forkId
+            ))
+        ],
+        "the refused dispute is not committed"
+    ).to.deep.equal(commitmentsBefore);
+    expect(
+        [
+            ...(await h.channelManager.getOnChainSlashedParticipants(
+                h.channelId
+            ))
+        ],
+        "the refusal slashes nobody"
+    ).to.deep.equal(slashedBefore);
 }
 
 /**

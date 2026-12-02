@@ -6,7 +6,7 @@ import {
 } from "@/types/sol-enums";
 import { Codec, Type, hash } from "@/utils";
 import {
-    postForgedFinalPointConflict,
+    postColludersConflict,
     tailConflictSlashes
 } from "@test/fixtures/FinalHistoryCounterStaging";
 import { readDisputeKill } from "@test/fixtures/OmittedInboundJoinerStaging";
@@ -394,7 +394,7 @@ export async function assertRecoveredSlashTimestampAndDedup(
 
 /**
  * A final-history kill slashes the colluders that signed its tail block or a
- * block after it (see {@link postForgedFinalPointConflict}) while Charlie,
+ * block after it (see {@link postColludersConflict}) while Charlie,
  * the killer, loses its `ChainSlashed` deliveries. Authoritative recovery at
  * Charlie then reports a change, and its local diamond mirrors exactly those
  * slashes.
@@ -406,7 +406,7 @@ export async function assertFinalHistoryKillSlashRecovery(
         staged,
         dispute,
         prepared: dropped
-    } = await postForgedFinalPointConflict(h, (charlieIndex) =>
+    } = await postColludersConflict(h, (charlieIndex) =>
         h.rpcStub.dropEventLogs(charlieIndex, ["ChainSlashed"])
     );
     try {

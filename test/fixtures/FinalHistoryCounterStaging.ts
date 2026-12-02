@@ -81,18 +81,16 @@ export async function tailConflictSlashes(
 }
 
 /**
- * {@link stageColludersForkAfterAnchor}, then the colluders' omitted-data
- * dispute also carries a forged final point at pending Charlie's final
- * height, authored by colluder 1 and confirmed by colluder 2 but not signed
- * by the disputer (peer 0). It is the first block of an earlier milestone,
- * whose threshold the chain cannot check from the dispute, so its counter
- * slashes nobody; the tail block at that height in the last milestone gives
- * the counter that slashes. Only Charlie's kill may land: the colluders'
- * kills are suppressed. `beforeDispute` runs right before the upload with
- * Charlie's index. Returns the staging, Charlie's final height, the forged
- * final point, the posted dispute and what `beforeDispute` returned.
+ * {@link stageColludersForkAfterAnchor}, then the colluders post their
+ * omitted-data dispute: one milestone that keeps the chain anchor and forks
+ * right after it. Pending Charlie's conflict at a tail block slashes the
+ * colluders that signed that block or a block linked after it. Only
+ * Charlie's kill may land: the colluders' kills are suppressed.
+ * `beforeDispute` runs right before the upload with Charlie's index. Returns
+ * the staging, Charlie's final height, the posted dispute and what
+ * `beforeDispute` returned.
  */
-export async function postForgedFinalPointConflict<TPrepared = undefined>(
+export async function postColludersConflict<TPrepared = undefined>(
     h: MathPeerTestHarness,
     beforeDispute?: (charlieIndex: number) => Promise<TPrepared>
 ) {
@@ -103,24 +101,13 @@ export async function postForgedFinalPointConflict<TPrepared = undefined>(
     await Promise.all(
         [0, 1, 2].map((peerIndex) => h.rpcStub.suppressDisputeKill(peerIndex))
     );
-    const forgedFinalPoint = await forgeBlockSignedBy(h, {
-        height: finalHeight!,
-        authorIndex: 1,
-        confirmerIndices: [2]
-    });
     const prepared = await beforeDispute?.(staged.charlieIndex);
-    // the forged block is the first block of its own milestone before the
-    // last one, which keeps the anchor
     const { dispute } = await h.tamper.postTamperedDispute(0, (tampered) =>
-        replaceStateProof(tampered, [
-            { blockConfirmations: [forgedFinalPoint] },
-            ...staged.dispute.input.stateProof.milestones
-        ])
+        replaceStateProof(tampered, staged.dispute.input.stateProof.milestones)
     );
     return {
         staged,
         finalHeight: finalHeight!,
-        forgedFinalPoint,
         dispute,
         prepared
     };
