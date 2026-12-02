@@ -1130,15 +1130,20 @@ export class RpcStubActions<
     /**
      * Record, at each of a peer's inbound-run loads (they can recover the run
      * from the chain), the state-mutex task held then (null: none).
+     * `chainLoadMutexTasks` keeps only the loads whose run local storage
+     * lacked then: those read the chain.
      */
     async recordInboundRunLoads(peerIndex: number): Promise<{
         mutexTasks: () => Promise<(string | null)[]>;
+        chainLoadMutexTasks: () => Promise<(string | null)[]>;
         restore: () => Promise<void>;
     }> {
         const ctl = () => this.peerStub(peerIndex);
         await ctl().stubRecordInboundRunLoads().request();
         return {
             mutexTasks: () => ctl().getInboundRunLoadMutexTasks().request(),
+            chainLoadMutexTasks: () =>
+                ctl().getInboundRunChainLoadMutexTasks().request(),
             restore: async () => {
                 await ctl().restoreInboundRunLoads().request();
             }

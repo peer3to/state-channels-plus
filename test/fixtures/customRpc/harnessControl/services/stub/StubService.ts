@@ -860,6 +860,12 @@ export class StubService extends ANetworkRpcService<
      * saw (null: the mutex was free).
      */
     readonly inboundRunLoadMutexTasks: (string | null)[] = [];
+    /**
+     * The state-mutex task held at each inbound-run load the recording stub
+     * saw whose run local storage lacked, so the load read the chain (null:
+     * the mutex was free).
+     */
+    readonly inboundRunChainLoadMutexTasks: (string | null)[] = [];
     /** Hash of the block of each entry the recording stub saw held for an inbound run. */
     readonly inboundRunHolds: Hash[] = [];
     readonly passedDisputeCommittedEventKeys =

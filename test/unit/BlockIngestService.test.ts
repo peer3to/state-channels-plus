@@ -739,9 +739,12 @@ describe("Unit: BlockIngestService", function () {
                         .request(),
                     "the run's newest block is recovered"
                 ).to.not.equal(null);
-                expect(await loads.mutexTasks()).to.not.include(
-                    "onBlockConfirmation"
-                );
+                // the one chain read is the admission's load before the
+                // mutex; loads under it find the recovered run held
+                expect(
+                    await loads.chainLoadMutexTasks(),
+                    "the run read from the chain once, with the state mutex free"
+                ).to.deep.equal([null]);
             } finally {
                 await holds.restore();
                 await loads.restore();

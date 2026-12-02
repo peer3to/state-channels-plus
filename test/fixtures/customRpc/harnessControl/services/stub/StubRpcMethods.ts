@@ -3497,7 +3497,9 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
 
     /**
      * Record, at each inbound-run load (`loadSynchronizedInboundRun`, which
-     * can recover the run from the chain), the state-mutex task held then.
+     * can recover the run from the chain), the state-mutex task held then;
+     * apart, the same for each load whose run local storage lacks then
+     * (`getHeldInboundRun` finds none), which reads the chain.
      */
     public stubRecordInboundRunLoads(): boolean {
         const sm = this.service.sm;
@@ -3511,10 +3513,15 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
             "inboundRunLoads"
         ) as typeof eventSync.loadSynchronizedInboundRun;
         this.service.inboundRunLoadMutexTasks.length = 0;
+        this.service.inboundRunChainLoadMutexTasks.length = 0;
         eventSync.loadSynchronizedInboundRun = async (...args) => {
-            this.service.inboundRunLoadMutexTasks.push(
-                sm.mutex["isLocked"] ? (sm.mutex["taskName"] ?? "") : null
-            );
+            const task = sm.mutex["isLocked"]
+                ? (sm.mutex["taskName"] ?? "")
+                : null;
+            this.service.inboundRunLoadMutexTasks.push(task);
+            const [upperBlockHash, lowerBlockHash] = args;
+            if (!eventSync.getHeldInboundRun(upperBlockHash, lowerBlockHash))
+                this.service.inboundRunChainLoadMutexTasks.push(task);
             return original.apply(eventSync, args);
         };
         return true;
@@ -3522,6 +3529,10 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
 
     public getInboundRunLoadMutexTasks(): (string | null)[] {
         return [...this.service.inboundRunLoadMutexTasks];
+    }
+
+    public getInboundRunChainLoadMutexTasks(): (string | null)[] {
+        return [...this.service.inboundRunChainLoadMutexTasks];
     }
 
     public restoreInboundRunLoads(): boolean {
