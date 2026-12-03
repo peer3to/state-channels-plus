@@ -1130,7 +1130,8 @@ export class PeerTestHarness<
         writeFlowBench(
             file,
             peers,
-            await this.flowBenchLabels(peers).catch(() => null)
+            await this.flowBenchLabels(peers).catch(() => null),
+            this.harnessConfig
         );
     }
 

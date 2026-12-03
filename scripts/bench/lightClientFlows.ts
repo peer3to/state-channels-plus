@@ -16,6 +16,8 @@
  * `warm` and `warmCompared` are asked for by name only: `on` and `compared`
  * with the flow run on a node and manager deployment that first served a
  * warm-up test (WARM_UP).
+ * BENCH_LC_THREAD (the test config's, 1): 1 runs the light client on a thread
+ * of its own, 0 on the runtime host's thread; the result records which.
  * BENCH_FLOWS_REPEATS (1): runs of each flow in each mode; the files of
  * repeat r > 1 are named <flow>-<mode>-<r>.json.
  *
@@ -349,6 +351,9 @@ async function main(): Promise<void> {
         MODES,
         DEFAULT_MODES.split(",") as Mode[]
     );
+    const placement = process.env.BENCH_LC_THREAD;
+    if (placement !== undefined && placement !== "0" && placement !== "1")
+        throw new Error("BENCH_LC_THREAD is not 0 or 1");
     const repeats = Number(process.env.BENCH_FLOWS_REPEATS ?? "1");
     if (!Number.isInteger(repeats) || repeats < 1)
         throw new Error("BENCH_FLOWS_REPEATS is not a positive integer");
@@ -383,18 +388,24 @@ async function main(): Promise<void> {
                           )
                         : await runFlow(flow, mode, file, nodeBin);
                 let result: ReturnType<typeof sumPeers> | null = null;
+                let lightClientDedicatedThread: boolean | null = null;
                 try {
-                    result = sumPeers(
-                        (
-                            JSON.parse(readFileSync(file, "utf8")) as {
-                                peers: FlowBenchPeer[];
-                            }
-                        ).peers
-                    );
+                    const written = JSON.parse(readFileSync(file, "utf8")) as {
+                        lightClientDedicatedThread: boolean | null;
+                        peers: FlowBenchPeer[];
+                    };
+                    result = sumPeers(written.peers);
+                    lightClientDedicatedThread =
+                        written.lightClientDedicatedThread;
                 } catch {
                     result = null;
                 }
-                runs.push({ file: name, ...run, ...result });
+                runs.push({
+                    file: name,
+                    ...run,
+                    lightClientDedicatedThread,
+                    ...result
+                });
                 console.log(
                     `${flow.name} ${mode} #${repeat}: ${run.passed ? "passed" : "FAILED"}${"warmUpPassed" in run ? `, warm-up ${run.warmUpPassed ? "passed" : "FAILED"}` : ""}, ${result?.totalRequests ?? "?"} requests, node CPU ${run.nodeCpuSeconds.toFixed(2)} s (${run.nodeProcesses} processes)`
                 );
@@ -435,7 +446,8 @@ async function main(): Promise<void> {
                     date: new Date().toISOString(),
                     nodeBinary: nodeBin,
                     repeats,
-                    modes
+                    modes,
+                    lightClientThread: placement ?? null
                 },
                 flows: summary
             },
