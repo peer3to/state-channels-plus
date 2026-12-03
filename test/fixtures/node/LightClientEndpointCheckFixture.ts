@@ -91,9 +91,14 @@ export async function framesOfAnswer(
             .catch((error: Error) => error);
         if (take) {
             await waitFor(() => frames.length === 1);
+            // a taken frame is never parsed: give an answer time to settle it
+            const settled = await Promise.race([
+                call,
+                new Promise((resolve) => setTimeout(resolve, 500, "unanswered"))
+            ]);
             socket.close();
             await call;
-            return { chainId: "unanswered", frames };
+            return { chainId: settled, frames };
         }
         const chainId = await call;
         socket.close();

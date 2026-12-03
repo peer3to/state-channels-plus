@@ -49,6 +49,7 @@ import {
     contractValueCount,
     withinTime
 } from "./benchUtils";
+import LeanHeaders from "./LeanHeaders";
 import { type ScannedStorageFrame, scanStorageFrame } from "./storageFrame";
 
 export type PeerSpec = {
@@ -170,6 +171,8 @@ type Peer = {
 const OPEN_TIMEOUT_MS = 30_000;
 const { nodeUrl } = workerData as { nodeUrl: string };
 const peers: Peer[] = [];
+/** The headers this worker's lean peers read. */
+const leanHeaders = new LeanHeaders();
 let report: PeerReport = emptyReport();
 let utilization = performance.eventLoopUtilization();
 // heap readings are taken after a full collection; a worker takes no
@@ -262,9 +265,8 @@ function leanFacts(scanned: ScannedStorageFrame): {
     verifiedAt: number;
 } {
     const acceptStarted = performance.now();
-    const header = new SubstrateHeader(scanned.header);
     // as `received`: a header without its Ethereum block hash is refused
-    header.ethereumBlockHash();
+    const header = leanHeaders.get(scanned.headerJson);
     const acceptMs = performance.now() - acceptStarted;
     return {
         facts: {

@@ -1,7 +1,6 @@
 import {
     LIGHT_CLIENT_METHODS,
-    type LightClientStages,
-    type SubstrateHeaderJson
+    type LightClientStages
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/lightClientWire";
 
 /**
@@ -11,7 +10,8 @@ import {
  */
 export type ScannedStorageFrame = {
     subscription: string;
-    header: SubstrateHeaderJson;
+    /** The header's JSON text, as the frame holds it. */
+    headerJson: string;
     sync: boolean;
     /** Values of the push that are slots of the followed contract. */
     contractValues: number;
@@ -21,7 +21,8 @@ export type ScannedStorageFrame = {
 };
 
 // The node writes a push with these keys in this order; a frame that differs
-// is not scanned, and the caller parses it as a whole.
+// is not scanned, and the caller parses it as a whole. The parses of the
+// header and the stages refuse what the markers alone let through.
 const FRAME_START = `{"jsonrpc":"2.0","method":"${LIGHT_CLIENT_METHODS.notification}","params":{"subscription":"`;
 const RESULT_START = `","result":{"header":`;
 const ETHEREUM_HEADER = `,"ethereumHeader":"`;
@@ -33,7 +34,7 @@ const FRAME_END = "}}}";
 
 /**
  * The fields of a light client push `frame`, from its text and without a
- * JSON parse of the whole: only the header and the stages are parsed. The
+ * JSON parse of the whole: only the stages are parsed. The
  * values are counted by the key `contractPrefix` (see `contractStoragePrefix`
  * in benchUtils.ts) starts, the proof nodes by their separators. Undefined
  * when the frame is not a push of the shape the node writes, such as an
@@ -43,8 +44,7 @@ export function scanStorageFrame(
     frame: string,
     contractPrefix: string
 ): ScannedStorageFrame | undefined {
-    if (!frame.startsWith(FRAME_START) || !frame.endsWith(FRAME_END))
-        return undefined;
+    if (!frame.startsWith(FRAME_START)) return undefined;
     const subscriptionEnd = frame.indexOf('"', FRAME_START.length);
     if (
         subscriptionEnd === -1 ||
@@ -66,13 +66,13 @@ export function scanStorageFrame(
     const valuesAt = frame.indexOf(VALUES, syncStart);
     const proofNodesAt = frame.indexOf(PROOF_NODES, valuesAt);
     const stagesAt = frame.lastIndexOf(STAGES);
-    if (valuesAt === -1 || proofNodesAt === -1 || stagesAt < proofNodesAt)
+    if (valuesAt === -1 || proofNodesAt === -1 || stagesAt === -1)
         return undefined;
     const proofNodesStart = proofNodesAt + PROOF_NODES.length;
     try {
         return {
             subscription: frame.slice(FRAME_START.length, subscriptionEnd),
-            header: JSON.parse(frame.slice(headerStart, headerEnd)),
+            headerJson: frame.slice(headerStart, headerEnd),
             sync,
             contractValues:
                 frame

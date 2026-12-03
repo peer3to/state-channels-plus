@@ -59,7 +59,7 @@ function parsed(text: string) {
     const result = params.result as LightClientStorageBlock;
     return {
         subscription: params.subscription,
-        header: result.header,
+        headerJson: JSON.stringify(result.header),
         sync: result.sync,
         contractValues: contractValueCount(result.values, PREFIX),
         newNodes: result.proofNodes.length,
