@@ -804,8 +804,7 @@ Resolved (engineer, 2026-12-03): alternative (2), with the bound counted from th
 outcome "observed". Past the authorization deadline, with the chain listing the signer and the pinned read
 answering false, the join check synchronizes the chain membership at the chain's head block, which recovers the
 inbound blocks the node lacks from the chain's logs, and reads the pinned pending set again at once. When no
-node serves the lost block's log any more, the join stays unobserved and the check reads again with the doubling
-delay, and the join is treated as observed once chain time reaches the authorization deadline plus the
+node serves the lost block's log any more, the join stays unobserved and the check reads again after a fixed 8 s while its reads answer, and the join is treated as observed once chain time reaches the authorization deadline plus the
 force-join deadline duration: the chain lists the signer, so the join stands, and its force-join bounds start
 then; it is not dropped. The bound is a timer of its own, which ends with the join's other timers, and it applies
 as well when the pinned read gets no answer. Alternatives (1) and (3) are not taken: reading again without end

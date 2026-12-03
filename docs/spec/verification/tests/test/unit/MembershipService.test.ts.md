@@ -158,3 +158,4 @@ unobserved case the same after the join ends.
 - `a join check at the time bound whose event no node serves treats the join as observed and keeps it`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P122, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P23
 - `a join check whose pinned read gets no answer and whose sync cannot recover the event is unobserved before the time bound, with the bound and the recheck armed`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P123, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P25
 - `a join check whose pinned read gets no answer and whose sync cannot recover the event treats the join as observed at the time bound`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P124, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P26
+- `a lost-event wait before the time bound rechecks at a fixed 8 s across several unobserved checks, with no doubling and no 1 s reset`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P125, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P27
