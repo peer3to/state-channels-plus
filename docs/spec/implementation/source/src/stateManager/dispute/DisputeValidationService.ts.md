@@ -184,6 +184,8 @@ Audit order and evidence
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P170` — A posted-data earlier milestone above the chain anchor that repeats the earlier-start auditor's final block (broken retained link): the earlier-start auditor kills with exactly InvalidStateProof and is not slashed, the kill slashes exactly the submitter, newer-start auditors confirm
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P171` — A posted-data malformed milestone wholly below the chain anchor: every auditor confirms, stores no counter and none of that milestone, and the disputer is not slashed
 - [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P172` — A posted-data earlier milestone with undecodable bytes in a middle block while the head decodes: an auditor kills with exactly InvalidStateProof pointed at that milestone and block, and the kill slashes exactly the submitter
+- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P173` — An accepted dispute whose proof ends below the auditor's final point and proves the auditor's exit hop with fewer blocks: after the audit the stored proof takes the smaller hop and keeps its final point and state, and nothing is installed
+- [x] `UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09.P174` — The same audit, its compaction held before it is queued while an advance moves the stored proof to a later final point: the compaction is not written and the later stored proof stays
 
 ## UNIT-TEST-DISPUTE-VALIDATION-SERVICE-2-7H4K2D
 

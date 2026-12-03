@@ -106,9 +106,9 @@ Proof construction
 
 ## UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB
 
-The stored proof is written only by the own advance, the sync install, the re-root and the reset, and a write never replaces a later stored final point.
+The stored proof is written only by the own advance, the sync install, the re-root, the reset and the compaction by a received proof, and a write never replaces a later stored final point.
 
-- Setup: A spectator that holds its own earlier final point syncs to a later served final point, to the final point it already stores, and with its held install interrupted by a conflicting block or by a stored-proof change; a pending auditor audits a dispute above its own final point; an advance of the old fork runs after a fork change; a peer loses its stored block at its stored final point; a peer's stored proof is re-rooted directly at the held snapshot below its final point; a peer's re-root of the disputed fork's stored proof is held while it installs the reduced successor fork's genesis; a peer stores a reduced fork's genesis built from its block 1 state and resets its stored proof there
+- Setup: A spectator that holds its own earlier final point syncs to a later served final point, to the final point it already stores, and with its held install interrupted by a conflicting block or by a stored-proof change; a pending auditor audits a dispute above its own final point; an advance of the old fork runs after a fork change; a peer loses its stored block at its stored final point; a peer's stored proof is re-rooted directly at the held snapshot below its final point; a peer's re-root of the disputed fork's stored proof is held while it installs the reduced successor fork's genesis; a peer stores a reduced fork's genesis built from its block 1 state and resets its stored proof there; a participant audits a leaver's dispute that ends below its final point and proves its exit hop with fewer blocks, with and without its compaction write held while an advance moves its stored proof
 - Oracle: The stored proof read back through `getLocalFinalizedSnapshot` and the `Type.StoredProof` encoding of the record; the install state; the sync result's rejections and blacklist flag; the proof built over the stored final point
 
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P1` — a sync to a later final point stores the served final point with its state
@@ -121,6 +121,8 @@ The stored proof is written only by the own advance, the sync install, the re-ro
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P11` — own final points with no membership change keep one hop, at the latest final point
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P14` — a re-root while the state at the new anchor and the blocks below the final point are pruned passes from the own hop: the anchor moves there, the hop and the final point with its state are kept
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P15` — a re-root of the old fork held across the successor fork's genesis install writes nothing when released and keeps the successor's stored proof
+- [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P16` — an audit that accepts a proof ending below the auditor's final point, whose first block alone proves the auditor's two-block exit hop, compacts that hop: the anchor, the final point, its state and the latest height stay
+- [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P17` — the same compaction, held before it is queued while an advance moves the stored proof to a later final point, is not written when released: the exit hop keeps both blocks and the later final point stays
 
 ## UNIT-TEST-AGREEMENT-MANAGER-6-DWQN9W
 

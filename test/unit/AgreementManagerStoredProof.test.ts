@@ -1,3 +1,4 @@
+import { auditLeaverDisputeOverFullExitBlock } from "@test/fixtures/LateSignatureStaging";
 import { localFinalizedView } from "@test/fixtures/ProofOwnerStaging";
 import {
     assertAbortedInstallPublishesNoStoredProof,
@@ -49,6 +50,54 @@ describe("Unit: AgreementManager stored proof", function () {
 
     it("A4: an audit accepts a dispute whose proof ends at a later final point than the auditor's own, its state posted → the proof merges: the auditor's stored proof ends at that final point with its state", async function () {
         await assertAuditMergesLaterFinalPoint(TestSession.getHarness());
+    });
+
+    it("an audit accepts a dispute whose proof ends below the auditor's final point and proves the auditor's two-block exit hop with its first block alone → the stored exit hop shrinks to that block, the final point, its state and the latest height stay", async function () {
+        const h = TestSession.getHarness();
+
+        const outcome = await auditLeaverDisputeOverFullExitBlock(h, {
+            advanceDuringMerge: false
+        });
+
+        expect(outcome.run).to.include({ outcome: "returned", isValid: true });
+        expect({
+            anchor: outcome.after.anchor,
+            finalized: outcome.after.finalized,
+            isStateHeld: outcome.after.isStateHeld,
+            hopHeights: outcome.after.hopHeights
+        }).to.deep.equal({
+            anchor: outcome.before.anchor,
+            finalized: outcome.before.finalized,
+            isStateHeld: true,
+            hopHeights: [
+                [outcome.exitHeight],
+                ...outcome.before.hopHeights.slice(1)
+            ]
+        });
+        expect(outcome.exitHopHasSilencedSignature).to.equal(true);
+        expect(outcome.heightAfter).to.equal(outcome.heightBefore);
+    });
+
+    it("the same audit, but the auditor's stored proof moves to a later final point while the compaction of the accepted proof waits to be written → the compaction is not written: the exit hop keeps both blocks and the later final point stays", async function () {
+        const h = TestSession.getHarness();
+
+        const outcome = await auditLeaverDisputeOverFullExitBlock(h, {
+            advanceDuringMerge: true
+        });
+
+        expect(outcome.run).to.include({ outcome: "returned", isValid: true });
+        expect(outcome.after.hopHeights[0]).to.deep.equal([
+            outcome.exitHeight,
+            outcome.exitHeight + 1
+        ]);
+        expect(outcome.after.finalized.height).to.be.greaterThan(
+            outcome.before.finalized.height
+        );
+        expect(outcome.after.hopHeights.slice(1)).to.not.deep.equal(
+            outcome.before.hopHeights.slice(1)
+        );
+        expect(outcome.after.isStateHeld).to.equal(true);
+        expect(outcome.exitHopHasSilencedSignature).to.equal(false);
     });
 
     it("an advance of the old fork's stored proof after a fork change → nothing is written, the new fork's stored proof stays", async function () {

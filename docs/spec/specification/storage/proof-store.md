@@ -558,7 +558,8 @@ the merge; a record moved past the received final point is kept and the merge go
 
 Queue an advance for a fork after the active fork changed; hold a re-root of the record across a
 successor fork's genesis install; admit a late signature on a hop block while a compaction or an
-advance of the same record waits at its walk.
+advance of the same record waits at its walk; hold the compaction an accepted dispute audit gives
+before it is queued while an advance moves the record to a later final point.
 
 **Expected result:**
 
@@ -576,6 +577,8 @@ from the new record, so the signature is kept.
 <a id="inv-proofstore-2-4k6815.t1.p4"></a>`INV-PROOFSTORE-2-4K6815.T1.P4` — A late signature on the final block admitted while the compaction an earlier signature queued waits at its walk: the compaction is computed again from the record with both signatures, the signature is kept and the exit hop it covers is dropped.
 
 <a id="inv-proofstore-2-4k6815.t1.p5"></a>`INV-PROOFSTORE-2-4K6815.T1.P5` — A late signature on the hop block of an earlier hop admitted while an advance waits at its walk: the advance is computed again from the record with the signature, the signature is kept and the exit hop it covers is dropped.
+
+<a id="inv-proofstore-2-4k6815.t1.p6"></a>`INV-PROOFSTORE-2-4K6815.T1.P6` — The compaction an accepted dispute audit computed from the record is held before it is queued while an advance moves the record to a later final point: the compaction is not written, and the later final point and the record's own hops stay.
 
 #### <a id="inv-proofstore-3-vtd51g.t1"></a>`INV-PROOFSTORE-3-VTD51G.T1`
 
@@ -688,8 +691,8 @@ final point.
 
 Synchronize a node to a later final point than its own, and to the final point it already holds;
 synchronize from the own final point with a last hop that the served final point covers; apply the
-compaction of a proof that ends below the own final point, directly and through the real sync request;
-let a dispute audit accept a proof that ends at a later final point than the auditor's own, its state
+compaction of a proof that ends below the own final point, directly, through the real sync request
+and from an accepted dispute audit; let a dispute audit accept a proof that ends at a later final point than the auditor's own, its state
 posted, directly and from the chain's dispute event; let a dispute audit accept such a proof only from
 the chain's anchor.
 
@@ -719,6 +722,8 @@ its final point.
 <a id="req-proofstore-3-fdnjyn.t1.p7"></a>`REQ-PROOFSTORE-3-FDNJYN.T1.P7` — Through the chain's dispute event, a pending participant below the head audits an honest dispute whose auditing data is posted: once the audit ends, its stored proof ends at the disputer's final point with its state.
 
 <a id="req-proofstore-3-fdnjyn.t1.p8"></a>`REQ-PROOFSTORE-3-FDNJYN.T1.P8` — A dispute audit accepts an honest proof, its state posted, that ends above the auditor's final point, but no local tier proves it (the auditor holds no final point of its own and its local mirror misses the inbound run a hop consumes) and only the chain's walk accepts it: the proof does not merge, and the stored proof keeps its final point.
+
+<a id="req-proofstore-3-fdnjyn.t1.p9"></a>`REQ-PROOFSTORE-3-FDNJYN.T1.P9` — A dispute audit accepts a proof that ends below the auditor's final point and proves the auditor's two-block exit hop with its first block alone: the stored proof takes that smaller hop and keeps its anchor, its final point and its state, and nothing is installed.
 
 #### <a id="req-proofstore-4-xb8z9w.t1"></a>`REQ-PROOFSTORE-4-XB8Z9W.T1`
 

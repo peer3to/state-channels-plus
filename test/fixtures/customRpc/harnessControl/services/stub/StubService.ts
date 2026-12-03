@@ -652,6 +652,13 @@ export class StubService extends ANetworkRpcService<
         release: () => void;
         restore: () => void;
     };
+    // the held compaction write (`holdStoredProofCompaction`): calls that
+    // entered it, and the release of the parked one
+    private storedProofCompactionHold?: {
+        entered: number;
+        release: () => void;
+        restore: () => void;
+    };
     // the release of the write parked at the front of the stored-proof
     // write queue (`holdStoredProofWrites`)
     private storedProofWritesRelease?: () => void;
@@ -5433,6 +5440,46 @@ export class StubService extends ANetworkRpcService<
         this.sm.stateProofModule.apply =
             original as typeof this.sm.stateProofModule.apply;
         this.stubOriginals.delete("reRootVerdict");
+        return true;
+    }
+
+    /**
+     * Park the next compaction write (`apply` of a `compaction` input)
+     * before it is queued, until `releaseStoredProofCompaction`; every other
+     * input runs as usual.
+     */
+    public holdStoredProofCompaction(): void {
+        const module = this.sm.stateProofModule;
+        const original = module.apply;
+        // one signature over the overloads: each input keeps its own result
+        const apply = (original as (input: ProofInput) => unknown).bind(module);
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        const restore = () => {
+            module.apply = original;
+        };
+        const hold = { entered: 0, release, restore };
+        this.storedProofCompactionHold = hold;
+        module.apply = ((input: ProofInput) => {
+            if (input.kind !== "compaction") return apply(input);
+            hold.entered += 1;
+            restore();
+            return gate.then(() => apply(input));
+        }) as typeof module.apply;
+    }
+
+    /** How many compaction writes entered the `holdStoredProofCompaction` hold (0 or 1). */
+    public getStoredProofCompactionHoldEntered(): number {
+        return this.storedProofCompactionHold?.entered ?? 0;
+    }
+
+    /** Release the parked compaction write and restore the real `apply`. */
+    public releaseStoredProofCompaction(): boolean {
+        const hold = this.storedProofCompactionHold;
+        if (!hold) return false;
+        hold.restore();
+        hold.release();
+        this.storedProofCompactionHold = undefined;
         return true;
     }
 
