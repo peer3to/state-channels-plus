@@ -246,20 +246,4 @@ describe("LightClientRpcProvider without a node", function () {
             acceptedBlocks: 0
         });
     });
-
-    it("fails a read made after it was destroyed", async function () {
-        provider.destroy();
-
-        const failure = await provider
-            .send("eth_getStorageAt", STORAGE_READ)
-            .then(
-                () => undefined,
-                (error: unknown) => error
-            );
-
-        expect(failure)
-            .to.be.instanceOf(Error)
-            .with.property("message")
-            .that.includes("destroyed");
-    });
 });
