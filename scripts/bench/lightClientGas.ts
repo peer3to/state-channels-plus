@@ -479,6 +479,13 @@ function main(): void {
             0
         ),
         reverted: rows.filter((row) => row.status !== 1).length,
+        // D3: the estimate with the headroom covers the gas used, and before it is not below 0.95 of it
+        d3Failures: rows.filter(
+            (row) =>
+                row.chainOverGasUsed !== undefined &&
+                (row.chainOverGasUsed * HEADROOM < 1 ||
+                    row.chainOverGasUsed < 0.95)
+        ).length,
         chainCovers: share(rows, (row) => row.chainCoversGasUsed),
         nodeCovers: share(rows, (row) => row.nodeCoversGasUsed),
         deploys: rows.filter((row) => row.isDeploy).length,
@@ -537,6 +544,12 @@ function main(): void {
         perSelector,
         summary,
         perFlow: Object.fromEntries(flows.map((flow) => [flow, worst(flow)])),
+        d3Failures: rows.filter(
+            (row) =>
+                row.chainOverGasUsed !== undefined &&
+                (row.chainOverGasUsed * HEADROOM < 1 ||
+                    row.chainOverGasUsed < 0.95)
+        ),
         nodeBelowGasUsed: rows.filter((row) => row.nodeOverGasUsed < 1),
         chainBelowGasUsed: rows.filter(
             (row) =>
