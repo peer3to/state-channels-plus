@@ -1151,6 +1151,22 @@ export class RpcStubActions<
     }
 
     /**
+     * Park a peer's stored-proof write queue: every write and advance its
+     * blocks or signatures queue from now on waits until `release`.
+     */
+    async holdStoredProofWrites(
+        peerIndex: number
+    ): Promise<{ release: () => Promise<void> }> {
+        const ctl = () => this.peerStub(peerIndex);
+        await ctl().holdStoredProofWrites().request();
+        return {
+            release: async () => {
+                await ctl().releaseStoredProofWrites().request();
+            }
+        };
+    }
+
+    /**
      * Record the block hash of each entry a peer holds for an inbound run
      * from now on; the holds themselves run.
      */

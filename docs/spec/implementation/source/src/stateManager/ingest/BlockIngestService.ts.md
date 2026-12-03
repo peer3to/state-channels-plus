@@ -33,7 +33,7 @@ Origin-aware execution
 - [x] `UNIT-TEST-BLOCK-INGEST-1-JV64AS.P11` — A failing tail block also appearing as earlier milestone support still fails actual tail replay at its last-milestone position; the wrapped counter is stored and the failed block is absent
 - [x] `UNIT-TEST-BLOCK-INGEST-1-JV64AS.P12` — An injected internal failure on the second dispute-replay tail block throws without a counter; neither the failed block nor the earlier replayed block is stored
 - [x] `UNIT-TEST-BLOCK-INGEST-1-JV64AS.P15` — a valid block parked on the state mutex when the runtime is disposed: nothing leaves the runtime once the mutex frees
-- [x] `UNIT-TEST-BLOCK-INGEST-1-JV64AS.P16` — the inbound runs a fresh block's signer admission reads are loaded before the state mutex; under the mutex the admission reads only the runs held then, and no run is loaded while the mutex is held for the block
+- [x] `UNIT-TEST-BLOCK-INGEST-1-JV64AS.P16` — the inbound runs a fresh block's signer admission reads are loaded once, before the state mutex; the judgement under the mutex reads only the runs held then and loads none. The stored-proof advance the commit queues runs beside the mutex holder, not under the mutex, so its loads are not the judgement's
 - [x] `UNIT-TEST-BLOCK-INGEST-1-JV64AS.P17` — a run the signer admission reads that this peer lost, its log still on chain, is recovered from the chain before the state mutex: the block is never held for it and is stored on its first judgement with the signature, and the run is read from the chain once, before the mutex: loads under the mutex for the block find it held
 
 ## UNIT-TEST-BLOCK-INGEST-2-8ZE5Z8

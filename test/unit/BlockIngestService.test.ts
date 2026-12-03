@@ -627,7 +627,7 @@ describe("Unit: BlockIngestService", function () {
             expect(await held.heldCount()).to.be.greaterThan(0);
         });
 
-        it("a joiner added and removed in one hop signs a fresh block above its exit → the inbound run its admission reads is loaded before the state mutex, never under it, and the signature is admitted", async function () {
+        it("a joiner added and removed in one hop signs a fresh block above its exit, with the stored-proof writes held → the inbound run its admission reads is loaded once, before the state mutex, the judgement under the mutex loads none, and the signature is admitted", async function () {
             const h = TestSession.getHarness();
             const { forkId, joinerIndex } = await stageJoinAndExitInOneHop(h, {
                 otherNextWriter: true
@@ -650,6 +650,12 @@ describe("Unit: BlockIngestService", function () {
                 .getPeer(joinerIndex)
                 .signer.signMessage(ethers.getBytes(authored.hash));
             const loads = await h.rpcStub.recordInboundRunLoads(observer.index);
+            // the advance the commit queues loads runs too, and it runs
+            // beside the mutex holder, not under the mutex: parked here, so
+            // every load recorded is the ingest's own
+            const writes = await h.rpcStub.holdStoredProofWrites(
+                observer.index
+            );
             try {
                 await h.transition.ingestBlockConfirmationWait({
                     peerIndex: observer.index,
@@ -676,13 +682,12 @@ describe("Unit: BlockIngestService", function () {
                 expect(stored!.confirmationSignatures).to.include(
                     joinerSignature
                 );
-                const mutexTasks = await loads.mutexTasks();
                 expect(
-                    mutexTasks,
-                    "premise: the admission's run is loaded"
-                ).to.not.deep.equal([]);
-                expect(mutexTasks).to.not.include("onBlockConfirmation");
+                    await loads.mutexTasks(),
+                    "one load, the admission's, with the state mutex free"
+                ).to.deep.equal([null]);
             } finally {
+                await writes.release();
                 await loads.restore();
             }
         });
