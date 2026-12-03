@@ -61,6 +61,8 @@ export type GasComparisonCounters = {
 export type GasEstimateRecord = {
     /** The transaction as asked: the fields the simulation takes. */
     params: { from?: string; to?: string; data?: string; value?: string };
+    /** Set when the transaction carries value, which the simulation ran with. */
+    value?: true;
     /** The number of the block the simulation ran at; absent when it did not run. */
     block?: number;
     /** The node's answer: the estimate as hex, or its error's message. */

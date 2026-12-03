@@ -645,7 +645,10 @@ Specification cases tested: 2/2.
 Specification cases tested: 15/15.
 
 [`REQ-LC-18-STFFP5` (With the reads compared, each gas estimate is simulated from proven state and…)](../specification/runtime/light-client.md#req-lc-18-stffp5)
-Specification cases tested: 8/8.
+Specification cases tested: 9/9.
+
+[`REQ-LC-19-40H4CC` (Each simulated gas estimate also runs with the chain's own prices and is kept…)](../specification/runtime/light-client.md#req-lc-19-40h4cc)
+Specification cases tested: 15/15.
 
 [`REQ-LIF-1-A5BN02` (The best-case complete lifecycle needs at least two base-layer transactions)](../specification/settlement/lifecycle.md#req-lif-1-a5bn02)
 Specification cases tested: 2/13. Untested: T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P8, T1.P9, T1.P10, T1.P11, T1.P12, T1.P13.

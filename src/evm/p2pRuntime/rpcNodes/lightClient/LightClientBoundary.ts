@@ -22,6 +22,11 @@ export type RemoteLocalCall = {
 /** An `eth_estimateGas` the light client can simulate: a call, not a creation. */
 export type RemoteLocalEstimate = RemoteLocalCall & {
     accessList?: { address: string; storageKeys: string[] }[];
+    fees?: {
+        gasPrice: boolean;
+        maxFeePerGas: boolean;
+        maxPriorityFeePerGas: boolean;
+    };
 };
 
 /** How a read of the root ended. */

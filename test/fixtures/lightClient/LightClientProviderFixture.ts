@@ -1,6 +1,14 @@
 // @spec-test-coverage-ignore: test-owned light client provider over a peer3 node; executable evidence belongs to its calling test declarations
+import chainGasAnswers from "./chainGasAnswers.json";
+import {
+    CHAIN_GAS_PROBES,
+    creationCodeOf,
+    type ChainGasAnswers,
+    type ChainGasProbeName
+} from "./ChainGasProbes";
 import { LightClientNodeFixture } from "./LightClientNodeFixture";
 import type { EvmCustomPrecompileManifest } from "@/evm/EvmCustomPrecompiles";
+import type { GasEstimateRecord } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientCounters";
 import {
     LIGHT_CLIENT_METHODS,
     type LightClientStorageBlock
@@ -137,6 +145,41 @@ export class LightClientProviderFixture {
         return this.node.deploy(factory.bytecode);
     }
 
+    /**
+     * Estimates the gas of the probe `name` through the provider, which
+     * compares its reads, and gives the record it kept with what the gas test
+     * node recorded for the probe.
+     */
+    async estimateProbe(name: ChainGasProbeName): Promise<{
+        record: GasEstimateRecord;
+        recorded: ChainGasAnswers["answers"][ChainGasProbeName];
+    }> {
+        const probe: (typeof CHAIN_GAS_PROBES)[ChainGasProbeName] =
+            CHAIN_GAS_PROBES[name];
+        const to =
+            "to" in probe
+                ? probe.to
+                : await this.node.deploy(
+                      creationCodeOf(probe.runtime),
+                      10_000_000n
+                  );
+        const before = this.provider.gasEstimates.length;
+        await this.provider.send("eth_estimateGas", [
+            {
+                // the node's legacy transactions name a gas price
+                from: this.node.senderAddress,
+                to,
+                data: probe.data,
+                gasPrice: "0x2540be400"
+            }
+        ]);
+        const [record] = this.provider.gasEstimates.slice(before);
+        return {
+            record,
+            recorded: (chainGasAnswers as ChainGasAnswers).answers[name]
+        };
+    }
+
     /** The error of `revertWithMessage("not today")` on the number storage at `address`, read through the provider. */
     async revertOf(address: string, abi: Interface): Promise<unknown> {
         return await this.provider
@@ -271,4 +314,13 @@ export class LightClientProviderFixture {
             "eth_getTransactionCount"
         ].reduce((count, method) => count + this.forwardedCount(method), 0);
     }
+}
+
+/** The gas the chain's prices give the estimate `record` kept; throws when it kept none. */
+export function chainGasOf(record: GasEstimateRecord): number {
+    if (record.local.kind !== "estimate" || !record.local.chain)
+        throw new Error(
+            `The simulation gave no estimate with the chain's prices: ${JSON.stringify(record.local)}`
+        );
+    return record.local.chain.gas;
 }

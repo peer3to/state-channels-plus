@@ -90,6 +90,7 @@ export class LightClientService extends AInternalRpcService<LightClientRpcMethod
             ),
             createPartition: () => chain.createPartition(),
             precompileStub: chain.precompileStub,
+            gasPricing: chain.gasPricing,
             customPrecompiles,
             hardfork: chain.hardfork,
             ethereumPrecompiles: chain.ethereumPrecompiles,

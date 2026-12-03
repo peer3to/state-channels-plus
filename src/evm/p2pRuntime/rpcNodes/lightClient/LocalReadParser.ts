@@ -163,8 +163,17 @@ export function parseEstimate(
     const parsedList =
         accessList === undefined ? undefined : parseAccessList(accessList);
     if (accessList !== undefined && !parsedList) return undefined;
+    const fields = params[0] as Record<string, unknown>;
     return {
-        estimate: { ...call, accessList: parsedList },
+        estimate: {
+            ...call,
+            accessList: parsedList,
+            fees: {
+                gasPrice: fields.gasPrice !== undefined,
+                maxFeePerGas: fields.maxFeePerGas !== undefined,
+                maxPriorityFeePerGas: fields.maxPriorityFeePerGas !== undefined
+            }
+        },
         blockNumber: blockOfTag(params[1])!.number
     };
 }

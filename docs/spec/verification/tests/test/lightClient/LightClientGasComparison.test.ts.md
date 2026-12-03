@@ -19,7 +19,8 @@ larger term, and the failed simulation has the proxy answer the block's first pr
 - `raises a call with much calldata to the EIP-7623 floor`: REQ-LC-18-STFFP5.T1.P2
 - `charges the access list in the intrinsic gas`: REQ-LC-18-STFFP5.T1.P3
 - `records the revert of a call as the simulation's outcome beside the node's error`: REQ-LC-18-STFFP5.T1.P4
-- `records an estimate that carries value as not simulated, and the node still answers it`: REQ-LC-18-STFFP5.T1.P5
+- `simulates an estimate that carries value with it, and flags the record`: REQ-LC-18-STFFP5.T1.P5
+- `records an estimate whose sender's proven balance is short of the value as its own outcome, not as a failure`: REQ-LC-18-STFFP5.T1.P9
 - `records a creation estimate as not simulated`: REQ-LC-18-STFFP5.T1.P6
 - `records an estimate as failed when a proof is refused during its simulation, and the node still answers it`: REQ-LC-18-STFFP5.T1.P8
 - `runs no simulation and keeps no record with the reads not compared`: REQ-LC-18-STFFP5.T1.P7

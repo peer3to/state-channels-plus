@@ -39,6 +39,7 @@ export function lightClientOverReader(
         createPartition: PEER3_LIGHT_CLIENT_CHAIN.createPartition,
         precompileStub: PEER3_LIGHT_CLIENT_CHAIN.precompileStub,
         customPrecompiles,
+        gasPricing: PEER3_LIGHT_CLIENT_CHAIN.gasPricing,
         hardfork: PEER3_LIGHT_CLIENT_CHAIN.hardfork,
         ethereumPrecompiles: PEER3_LIGHT_CLIENT_CHAIN.ethereumPrecompiles,
         getChainId: async () => CHAIN_ID,

@@ -479,6 +479,8 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
                 data: tx?.data ?? tx?.input,
                 value: tx?.value
             },
+            ...(tx?.value !== undefined &&
+                BigInt(tx.value) !== 0n && { value: true as const }),
             block: simulated.block,
             node,
             local: simulated.local

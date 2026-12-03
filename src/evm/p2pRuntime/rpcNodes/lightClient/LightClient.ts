@@ -1,8 +1,17 @@
 import {
+    ChainGasMeter,
+    transactionProofSize,
+    type FeeFields,
+    chainOpcodes,
+    chainPrecompiles,
+    effectiveGas
+} from "./ChainGasModel";
+import {
     calldataFloor,
     intrinsicGas,
     type AccessListEntry
 } from "./IntrinsicGas";
+import type { ChainGasPricing } from "./LightClientChain";
 import type { PushedBlockTiming } from "./LightClientCounters";
 import { LightClientState } from "./LightClientState";
 import type {
@@ -145,7 +154,11 @@ export type LocalCall = {
 };
 
 /** An `eth_estimateGas` the light client can simulate: a call with an access list, not a creation. */
-export type LocalEstimate = LocalCall & { accessList?: AccessListEntry[] };
+export type LocalEstimate = LocalCall & {
+    accessList?: AccessListEntry[];
+    /** The fee fields the request names; the runner's proof size counts the transaction's encoding. */
+    fees?: FeeFields;
+};
 
 /**
  * How a simulated transaction ended, in gas as a node's estimate counts it:
@@ -164,8 +177,24 @@ export type LocalEstimateOutcome =
           refund: number;
           /** EIP-7623: the least gas the calldata makes the transaction use. */
           floor: number;
+          /**
+           * The same transaction run with the chain's prices beyond
+           * Ethereum's; absent when that run failed.
+           */
+          chain?: {
+              /** The most of the gas used, the proof size's gas and the storage growth's gas. */
+              gas: number;
+              /** The larger of `intrinsic + execution` and `floor`, with the chain's prices. */
+              execution: number;
+              /** The runner's estimate of the transaction's proof size, in bytes. */
+              proofSize: number;
+              /** The runner's estimate of the storage the transaction grows, in bytes. */
+              storageGrowth: number;
+          };
       }
     | { kind: "revert"; data: string }
+    /** The proven balance of the sender is short of the value, which the chain keeps its existential deposit back from. */
+    | { kind: "balanceShort" }
     | { kind: "failure"; message: string };
 
 /**
@@ -208,6 +237,8 @@ export type LightClientOptions = {
     precompileStub: string;
     /** The application's precompiles, which the local EVM runs at their addresses. */
     customPrecompiles: EvmNativeCustomPrecompile[];
+    /** What the chain charges beyond Ethereum's prices. */
+    gasPricing: ChainGasPricing;
     /** The Ethereum hardfork whose rules the chain's EVM runs. */
     hardfork: string;
     /** The addresses of Ethereum's precompiles the chain serves, lowercase; the local EVM runs no other. */
@@ -283,6 +314,8 @@ export class LightClient {
         head: Promise<ProvenBlock>;
     };
     private evm?: Promise<EVM>;
+    /** The EVM with the chain's prices, and what its runner counts, once a gas estimate needs it. */
+    private chainEvm?: Promise<{ evm: EVM; meter: ChainGasMeter }>;
 
     constructor(options: LightClientOptions) {
         this.options = options;
@@ -401,10 +434,13 @@ export class LightClient {
         request: LocalEstimate,
         blockNumber?: number
     ): Promise<ProvenAnswer<LocalEstimateOutcome>> {
-        requireNoValue(request);
         const evm = await this.getEvm();
+        const { evm: chainEvm, meter } = await this.getChainEvm();
+        const { gasPricing } = this.options;
         const data = getBytes(request.data);
         const intrinsic = intrinsicGas(evm.common, data, request.accessList);
+        const floor = calldataFloor(evm.common, data);
+        const larger = (a: bigint, b: bigint) => (a > b ? a : b);
         return await this.run(
             {
                 kind: "evm",
@@ -424,17 +460,57 @@ export class LightClient {
                             kind: "revert",
                             data: hexlify(result.execResult.returnValue)
                         };
+                    if (error?.error === "insufficient balance")
+                        return { kind: "balanceShort" };
                     if (error) return { kind: "failure", message: error.error };
                     const execution = result.execResult.executionGasUsed;
-                    const floor = calldataFloor(evm.common, data);
-                    const total = intrinsic + execution;
+                    // the same call with the chain's prices, counting what its runner counts
+                    meter.reset();
+                    meter.transaction(
+                        transactionProofSize(gasPricing, request, request.fees)
+                    );
+                    meter.recipientRead(
+                        Address.fromString(request.to),
+                        BigInt(
+                            (
+                                await chainEvm.stateManager.getContractCode(
+                                    Address.fromString(request.to)
+                                )
+                            ).length
+                        )
+                    );
+                    const chainResult = await this.runCall(
+                        chainEvm,
+                        request,
+                        environment,
+                        environment.gasLimit - intrinsic,
+                        request.accessList ?? []
+                    );
+                    const chainExecution = larger(
+                        intrinsic + chainResult.execResult.executionGasUsed,
+                        floor
+                    );
                     return {
                         kind: "estimate",
-                        gas: Number(total > floor ? total : floor),
+                        gas: Number(larger(intrinsic + execution, floor)),
                         intrinsic: Number(intrinsic),
                         execution: Number(execution),
                         refund: Number(result.execResult.gasRefund ?? 0n),
-                        floor: Number(floor)
+                        floor: Number(floor),
+                        chain: chainResult.execResult.exceptionError
+                            ? undefined
+                            : {
+                                  gas: Number(
+                                      effectiveGas(
+                                          gasPricing,
+                                          chainExecution,
+                                          meter
+                                      )
+                                  ),
+                                  execution: Number(chainExecution),
+                                  proofSize: Number(meter.proofSize),
+                                  storageGrowth: Number(meter.storageGrowth)
+                              }
                     };
                 }
             },
@@ -973,12 +1049,59 @@ export class LightClient {
         return this.evm;
     }
 
-    private async createLocalEvm(): Promise<EVM> {
+    /**
+     * The EVM with the chain's prices, which runs gas estimates only: the
+     * light client's answers to reads come from the EVM without them.
+     */
+    private getChainEvm(): Promise<{ evm: EVM; meter: ChainGasMeter }> {
+        // a failed start is not kept: the next estimate starts the EVM again
+        this.chainEvm ??= this.createChainEvm().catch((error) => {
+            this.chainEvm = undefined;
+            throw error;
+        });
+        return this.chainEvm;
+    }
+
+    private async createChainEvm(): Promise<{
+        evm: EVM;
+        meter: ChainGasMeter;
+    }> {
+        const { gasPricing } = this.options;
+        const meter = new ChainGasMeter(gasPricing);
+        const ethereumEvm = await this.getEvm();
+        const evm = await this.createLocalEvm(
+            chainOpcodes(ethereumEvm, gasPricing, meter),
+            chainPrecompiles(ethereumEvm, gasPricing)
+        );
+        // the chain's price of a new slot, which the EVM reads from its Common
+        // as the EIP-2200 price of a slot that holds nothing, and the refund
+        // of a slot set back to nothing, its price less a warm read
+        const param = evm.common.param.bind(evm.common);
+        evm.common.param = (topic, name) => {
+            if (topic !== "gasPrices") return param(topic, name);
+            if (name === "sstoreInitGasEIP2200") return gasPricing.sstoreSet;
+            if (name === "sstoreInitRefundEIP2200")
+                return (
+                    gasPricing.sstoreSet - param("gasPrices", "warmstorageread")
+                );
+            return param(topic, name);
+        };
+        return { evm, meter };
+    }
+
+    private async createLocalEvm(
+        customOpcodes?: EVMOpts["customOpcodes"],
+        chainPrecompiles: EvmNativeCustomPrecompile[] = []
+    ): Promise<EVM> {
         const evm = await createEvm(
             {
                 stateManager: this.evmHeld.state,
                 blockchain: this.blockHashes(),
-                customPrecompiles: this.options.customPrecompiles
+                customPrecompiles: [
+                    ...this.options.customPrecompiles,
+                    ...chainPrecompiles
+                ],
+                customOpcodes
             },
             this.options.logger
         );

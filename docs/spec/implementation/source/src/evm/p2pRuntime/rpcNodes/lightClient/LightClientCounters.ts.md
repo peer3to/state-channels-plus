@@ -10,3 +10,4 @@
 - [`REQ-LC-10-YCP80W` (The stages of each accepted pushed block are kept)](../../../../../../../specification/runtime/light-client.md#req-lc-10-ycp80w)
 - [`REQ-LC-11-MTCBF9` (With the reads compared, each answer is checked against the endpoint's at its…)](../../../../../../../specification/runtime/light-client.md#req-lc-11-mtcbf9)
 - [`REQ-LC-18-STFFP5` (With the reads compared, each gas estimate is simulated from proven state and…)](../../../../../../../specification/runtime/light-client.md#req-lc-18-stffp5)
+- [`REQ-LC-19-40H4CC` (Each simulated gas estimate also runs with the chain's own prices and is kept…)](../../../../../../../specification/runtime/light-client.md#req-lc-19-40h4cc)

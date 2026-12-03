@@ -19,3 +19,4 @@
 - [`REQ-LC-15-X13XBD` (A root that ends is made known, reads fall back, and the next read starts a new…)](../../../../../../specification/runtime/light-client.md#req-lc-15-x13xbd)
 - [`REQ-LC-17-A7Y32V` (The application's precompiles run locally)](../../../../../../specification/runtime/light-client.md#req-lc-17-a7y32v)
 - [`REQ-LC-18-STFFP5` (With the reads compared, each gas estimate is simulated from proven state and…)](../../../../../../specification/runtime/light-client.md#req-lc-18-stffp5)
+- [`REQ-LC-19-40H4CC` (Each simulated gas estimate also runs with the chain's own prices and is kept…)](../../../../../../specification/runtime/light-client.md#req-lc-19-40h4cc)
