@@ -1245,6 +1245,49 @@ describe("Unit: DisputeValidationService", function () {
             ).to.deep.equal([]);
         });
 
+        it("the hop sits at Charlie's final height and commits another snapshot, and the chain view of the conflict check lags before Charlie's JOIN was stored -> the check reverts with ErrorInboundMessageBlockNotStored, the candidate is skipped without a conflict proof, and the audit goes on to the walk: false + DisputeInvalidStateProof", async function () {
+            const h = TestSession.getHarness();
+            const history = await stageSeatedJoinerHistory(h);
+            const charlie = h.getPeer(history.charlieIndex);
+            const { dispute, auditingData, hopSnapshot } =
+                await constructJoinerBypassDispute(h, history, {
+                    inbound: "unknown",
+                    height: history.charlieFinal.blockHeight
+                });
+            expect(hopSnapshot.hash).to.not.equal(history.charlieFinal.hash);
+            const conflicts = await h.mirror.observe(
+                charlie.index,
+                "isDisputeConflictingWithFinalState"
+            );
+            // Charlie's final point consumed his JOIN: the chain view before
+            // that block was stored cannot walk the hop that proves it
+            await h.mirror.serveChainReadsBefore(
+                charlie.index,
+                "isDisputeConflictingWithFinalState",
+                "InboundMessagesProcessed"
+            );
+
+            const run = await h.dispute.auditDispute(
+                charlie.index,
+                dispute,
+                auditingData
+            );
+
+            const { chain } = await conflicts.observation();
+            expect(chain.reads, "the conflict is offered").to.be.greaterThan(0);
+            expect(
+                chain.failureErrorNames,
+                "every offer reverts on the missing inbound block"
+            ).to.deep.equal(
+                Array(chain.reads).fill("ErrorInboundMessageBlockNotStored")
+            );
+            expect(run).to.include({ outcome: "returned", isValid: false });
+            expect(run.disputeFraudProofCount).to.equal(1);
+            expect(run.storedProof?.disputeFraudProofType).to.equal(
+                DisputeFraudProofType.DisputeInvalidStateProof
+            );
+        });
+
         it("untampered dispute over seated Charlie's history -> true, no proof, and his stored inbound blocks rule the regression out without a chain read", async function () {
             const h = TestSession.getHarness();
             const history = await stageSeatedJoinerHistory(h);
