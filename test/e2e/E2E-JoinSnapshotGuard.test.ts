@@ -1552,6 +1552,13 @@ describe("E2E: join snapshot guard", function () {
             expect(
                 await stub.getJoinRetryDecisionRefusals().request()
             ).to.deep.equal(["ErrorTooManyParticipants"]);
+            // read before the release: the abort it causes disposes the
+            // runtime, and a control read after that rejects. A retry would
+            // keep the runtime alive, so the abort check below still fails
+            // the test if the decision is retried.
+            expect(
+                await stub.getHeldMembershipReceiptCount().request()
+            ).to.equal(2);
             // before the retry is decided, the snapshot moves to one the
             // joiner stores: a snapshot race would now be retried
             await moveChainSnapshot(h);
@@ -1570,13 +1577,6 @@ describe("E2E: join snapshot guard", function () {
             h.event.protocolEventTimeoutMs()
         );
         expect(race.joiner.eventSpies.onAbort?.callCount).to.equal(1);
-        // later submissions stay held: the count read below is the total
-        expect(
-            await h
-                .control(race.joiner)
-                .stub.getHeldMembershipReceiptCount()
-                .request()
-        ).to.equal(2);
         expect(await race.countersignedByFirst()).to.equal(0);
         expect(await race.countersignedBySecond()).to.equal(0);
         expect(
