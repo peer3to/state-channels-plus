@@ -788,6 +788,7 @@ describe("Unit: MembershipService", function () {
                 Number.MAX_SAFE_INTEGER
             )
             .request();
+        await h.rpcStub.hideChainLogs(joiner.index);
         const stub = h.control(joiner).stub;
         // five pinned reads fail, growing the delay to its 8 s cap;
         // the sixth reaches the chain
@@ -797,7 +798,7 @@ describe("Unit: MembershipService", function () {
             })
             .request();
         await stub.stubRecordPendingReadRechecks().request();
-        const answered = await h.execOnHost(
+        const pin = await h.execOnHost(
             joiner,
             async (sm, args) => {
                 const membership = sm.membershipService;
@@ -824,16 +825,28 @@ describe("Unit: MembershipService", function () {
                 const checkJoin = Reflect.get(service, "checkJoin");
                 const check = () => Reflect.apply(checkJoin, service, []);
                 for (let i = 0; i < 5; i++) await check();
-                // the chain's own answer at the pin
-                await check();
-                return {
-                    pin,
-                    isCounting:
-                        forceJoin.getJoin()?.countingStartsAt !== undefined
-                };
+                return pin;
             },
             { joinBlock: joinLog.blockNumber }
         );
+        // the synchronization reads again, and finds no log to recover
+        await h.control(joiner).chainReads.restoreMembershipReads().request();
+        // the chain's own answer at the pin, with the synchronization answering
+        const answered = {
+            pin,
+            isCounting: await h.execOnHost(joiner, async (sm) => {
+                const service = sm.channelJoinService;
+                await Reflect.apply(
+                    Reflect.get(service, "checkJoin"),
+                    service,
+                    []
+                );
+                return (
+                    sm.storage.forceJoin.getJoin()?.countingStartsAt !==
+                    undefined
+                );
+            })
+        };
         expect(answered).to.deep.equal({
             pin: joinLog.blockNumber - 1,
             isCounting: false
@@ -848,10 +861,10 @@ describe("Unit: MembershipService", function () {
             const checkJoin = Reflect.get(service, "checkJoin");
             await Reflect.apply(checkJoin, service, []);
         });
-        // the answer reset the backoff: the next failure waits 1 s again, not 8 s
+        // the answered check armed the fixed 8 s wait and reset the backoff: the next failure waits 1 s again
         expect(
             await stub.getPendingReadRecheckDelays().request()
-        ).to.deep.equal([1000, 2000, 4000, 8000, 8000, 1000]);
+        ).to.deep.equal([1000, 2000, 4000, 8000, 8000, 8000, 1000]);
     });
 
     it("a fresh join submission resets the recheck delay that failed pinned reads grew", async () => {
@@ -1219,6 +1232,16 @@ describe("Unit: MembershipService", function () {
             isBoundArmed: false,
             isRecheckArmed: false
         });
+    });
+
+    it("a lost-event wait before the time bound rechecks at a fixed 8 s across several unobserved checks, with no doubling and no 1 s reset", async () => {
+        const h = TestSession.getHarness();
+        const r = await runJoinCheckWithLostEvent(h, {
+            deadlineOffsetSeconds: -10,
+            isLogServed: false,
+            checks: 3
+        });
+        expect(r.delays).to.deep.equal([8000, 8000, 8000]);
     });
 
     it("a JOIN that a later handled snapshot consumed is no longer pending at the pin", async () => {

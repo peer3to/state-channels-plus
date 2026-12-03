@@ -10,7 +10,7 @@ import Clock from "@/Clock";
  * with the authorization deadline `deadlineOffsetSeconds` from the chain's
  * time (negative: passed). With `isLogServed` false the node answers no logs,
  * so the chain membership sync cannot recover the inbound block. Returns what
- * the check left: whether the join is counting (observed), kept, and which
+ * the check left (`checks` checks run, one by default): whether the join is counting (observed), kept, and which
  * timers are armed, then the same after the join ends.
  */
 export async function runJoinCheckWithLostEvent(
@@ -19,6 +19,7 @@ export async function runJoinCheckWithLostEvent(
         deadlineOffsetSeconds: number;
         isLogServed: boolean;
         isPinUnreadable?: boolean;
+        checks?: number;
     }
 ) {
     const { joiner } = await stagePendingJoinMissedByJoinerHandler(h);
@@ -54,8 +55,10 @@ export async function runJoinCheckWithLostEvent(
             .request();
     }
     const chainTime = (await Clock.getBlockchainTime()).timestamp;
+    const stub = h.control(joiner).stub;
+    await stub.stubRecordPendingReadRechecks().request();
     try {
-        return await h.execOnHost(
+        const result = await h.execOnHost(
             joiner,
             async (sm, args) => {
                 const forceJoin = sm.storage.forceJoin;
@@ -80,11 +83,12 @@ export async function runJoinCheckWithLostEvent(
                         Reflect.get(service, "readRecheckTimer") !== undefined
                 });
                 try {
-                    await Reflect.apply(
-                        Reflect.get(service, "checkJoin"),
-                        service,
-                        []
-                    );
+                    for (let i = 0; i < args.checks; i++)
+                        await Reflect.apply(
+                            Reflect.get(service, "checkJoin"),
+                            service,
+                            []
+                        );
                     const checked = stateOf();
                     // the join ends through its status leaving PENDING_PARTICIPANT
                     sm.membershipService.dropMembership();
@@ -99,10 +103,16 @@ export async function runJoinCheckWithLostEvent(
             },
             {
                 chainTime,
+                checks: options.checks ?? 1,
                 deadlineOffsetSeconds: options.deadlineOffsetSeconds
             }
         );
+        return {
+            ...result,
+            delays: await stub.getPendingReadRecheckDelays().request()
+        };
     } finally {
+        await stub.restorePendingReadRecheckRecording().request();
         await blinded?.restore();
         if (options.isPinUnreadable)
             await h.control(joiner).stub.restoreChainReadFailures().request();

@@ -618,7 +618,7 @@ export default class ChannelJoinService {
         if (await readChain(() => sm.membershipService.isSignerOnChain())) {
             // a failed pinned read shows no later event to wait for: read again, bounded
             if (isPendingAtPin === undefined)
-                return this.observeAtBoundOrWait(join, timestamp);
+                return this.observeAtBoundOrWait(join, timestamp, true);
             // the pinned read answered false: the inbound event that moves
             // the pin may be lost, so recover it from the chain at once
             return this.checkJoinWithLostEvent(join, timestamp);
@@ -648,16 +648,20 @@ export default class ChannelJoinService {
         if (!this.isActive(join)) return;
         if (await membership.isSignerPendingAtLastPendingSetChange())
             return this.onJoinObserved(join);
-        return this.observeAtBoundOrWait(join, chainTime);
+        return this.observeAtBoundOrWait(join, chainTime, false);
     }
 
     /**
      * The join is not observed while the chain lists the signer: observed at
-     * the time bound, else the bound and the read recheck are armed.
+     * the time bound, else the bound and the read recheck are armed. A failed
+     * pinned read (`isReadFailed`) rechecks with the doubling delay; an
+     * answered check waits a fixed `CHAIN_READ_RECHECK_MAX_DELAY_MS` and
+     * counts no failed read.
      */
     private async observeAtBoundOrWait(
         join: JoinRecord,
-        chainTime: number
+        chainTime: number,
+        isReadFailed: boolean
     ): Promise<void> {
         // the bound is the force-join deadline duration after the authorization deadline
         const boundTime =
@@ -671,7 +675,10 @@ export default class ChannelJoinService {
             return this.onJoinObserved(join);
         }
         this.armJoinBound(Math.max(boundTime - chainTime, 1));
-        this.armReadRecheck(join);
+        this.armReadRecheck(
+            join,
+            isReadFailed ? undefined : CHAIN_READ_RECHECK_MAX_DELAY_MS
+        );
     }
 
     /**
@@ -756,9 +763,10 @@ export default class ChannelJoinService {
     /**
      * Checks the join again after a failed chain read, with a doubling delay.
      * A pinned read that no step answered (watermark move, chain membership
-     * synchronization at the head) is one of them.
+     * synchronization at the head) is one of them. `fixedDelayMs` is a wait
+     * after a check that read successfully: it counts no failed read.
      */
-    private armReadRecheck(join: JoinRecord): void {
+    private armReadRecheck(join: JoinRecord, fixedDelayMs?: number): void {
         if (!this.isActive(join)) return;
         this.cancelReadRecheck();
         this.readRecheckTimer = this.stateManager.timeoutManager.scheduleTask(
@@ -766,11 +774,12 @@ export default class ChannelJoinService {
                 this.readRecheckTimer = undefined;
                 this.requestCheck();
             },
-            getDoublingDelayMs(
-                TIMEOUT_RECHECK_DELAY_MS,
-                CHAIN_READ_RECHECK_MAX_DELAY_MS,
-                this.failedReads++
-            ),
+            fixedDelayMs ??
+                getDoublingDelayMs(
+                    TIMEOUT_RECHECK_DELAY_MS,
+                    CHAIN_READ_RECHECK_MAX_DELAY_MS,
+                    this.failedReads++
+                ),
             "join read recheck"
         );
     }
