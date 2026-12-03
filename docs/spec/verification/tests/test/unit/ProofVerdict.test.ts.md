@@ -5,8 +5,9 @@ Exercises: [StateProofModule.ts](../../../../implementation/source/src/stateProo
 
 ## Overview
 
-Harness-session cases on the verdict the state proof module gives a received proof (`classify`),
-read on the host without a write. The member cases stage a factory-built history at peer 0
+Harness-session cases on the verdict the state proof module gives a received proof. Its one entry
+point (`apply`) judges the proof and returns the verdict; these cases decline the install, so the
+verdict is read on the host without a write. The member cases stage a factory-built history at peer 0
 (`test/fixtures/MinimalProofStaging.ts`) or a live channel, take the peer's own proof, add a block to
 its last run or a milestone of another block at an executed tail height, or restore an earlier
 record, and compare the verdict kind, basis, loser, trusted start, replay heights and the hop count
@@ -15,10 +16,10 @@ and the final height. The spectator and pending-joiner cases serve the later and
 final points, a continuation the node cannot check from its final point, and a relinked history.
 The I3 and I4 cases apply served payloads over the real sync path and compare the own final point
 and the own tail block before and after. The property cases append a seeded random history,
-store the record after each final block, and classify the final own proof from every earlier record.
-The merge cases merge a received proof after its verdict while peer 0 executes its own block at the
-received final height, or while its record moves past the received final point (held at the stage's
-walk), and compare the merge result and the record or the executed block.
+store the record after each final block, and read the verdict of the final own proof from every earlier record.
+The merge cases apply a received proof while peer 0 executes its own block at the received final
+height between the verdict and the install, or while its record moves past the received final point
+(held at the stage's walk), and compare the merge result and the record or the executed block.
 
 ## Tests
 

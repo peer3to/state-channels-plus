@@ -837,18 +837,17 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
     }
 
     /**
-     * Persists the verified sync: dispute windows, the genesis, outbound
-     * runs, the stored proof the walk gives, then installs the walk's final
-     * point unless this peer's height on its fork is already at or above it
-     * (`StateProofModule.apply`, which writes the chain data passed here in
-     * the same synchronous step). Existing data is never overwritten.
+     * The chain data of the verified sync: dispute windows, the genesis,
+     * outbound runs. `StateProofModule.apply` writes it in the synchronous
+     * step that stores the proof the walk gives, then installs the walk's
+     * final point unless this peer's height on its fork is already at or
+     * above it. Existing data is never overwritten.
      */
     public async persistSyncPayload(
         syncPayload: SyncPayload,
         received: ReceivedProof,
-        verdict: InstallableVerdict,
         selfReducedForkIds: Set<ForkId>
-    ): Promise<MergeResult> {
+    ): Promise<(replayed: ReplayedPoint[]) => void> {
         const stateManager = this.p2pManager.stateManager;
         const storage = stateManager.storage;
         const persistChainData = (replayed: ReplayedPoint[]) => {
@@ -890,16 +889,7 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
                     storage.outboundMessages.store(outboundMessageBlock);
         };
         this.logger.debug(`Persisting sync payload`, syncPayload);
-        const merged = await stateManager.stateProofModule.apply({
-            kind: "proof",
-            received,
-            verdict,
-            persistChainData
-        });
-        this.logger.debug(`Finished persisting sync payload`, {
-            merged
-        });
-        return merged;
+        return persistChainData;
     }
 
     public static orderOutboundSnapshots(
@@ -1462,7 +1452,8 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
         const stateManager = this.p2pManager.stateManager;
         const { onChainSnapshot, genesisSnapshot, currentForkId } = verified;
         // 2.9) the verdict of the served proof against this node's
-        // record (`classify`), walked from the latest trusted start
+        // record (`StateProofModule.apply`), walked from the latest trusted
+        // start; an installable one is checked and persisted (2.10 to 4)
         const received: ReceivedProof = {
             stateProof: syncPayload.stateProof,
             evidence: {
@@ -1474,36 +1465,47 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
             encodedFinalizedState:
                 syncPayload.latestFinalizedEncodedState as Bytes
         };
-        const verdict = await stateManager.stateProofModule.classify(received);
+        // the sync's outcome when a check before the install ends it
+        const declined: { outcome?: SyncOutcome } = {};
+        const { verdict, merged } = await stateManager.stateProofModule.apply({
+            kind: "proof",
+            received,
+            prepareInstall: async (installable) => {
+                if (installable.kind === "lostOwnBlock")
+                    this.logger.warn(
+                        "applySyncResponse - the served proof holds a block this peer signed and does not hold",
+                        { peerAddress, height: installable.height }
+                    );
+                const latestForkRuns = await this.verifyLatestForkRuns(
+                    peerAddress,
+                    syncRequest.channelId,
+                    syncPayload,
+                    onChainSnapshot,
+                    genesisSnapshot,
+                    installable
+                );
+                if ("synced" in latestForkRuns) {
+                    declined.outcome = latestForkRuns;
+                    return undefined;
+                }
+                // 4) Persist the verified material; existing data is kept
+                return await this.persistSyncPayload(
+                    {
+                        ...syncPayload,
+                        disputeWindows: verified.linkedDisputeWindows,
+                        outboundMessageBlocksUpToLatestGenesis:
+                            verified.outboundMessageBlocksUpToLatestGenesis,
+                        ...latestForkRuns
+                    },
+                    received,
+                    verified.reducedByThisSync
+                );
+            }
+        });
         if (!("base" in verdict))
             return await this.actOnVerdict(peerAddress, verdict);
-        if (verdict.kind === "lostOwnBlock")
-            this.logger.warn(
-                "applySyncResponse - the served proof holds a block this peer signed and does not hold",
-                { peerAddress, height: verdict.height }
-            );
-        const latestForkRuns = await this.verifyLatestForkRuns(
-            peerAddress,
-            syncRequest.channelId,
-            syncPayload,
-            onChainSnapshot,
-            genesisSnapshot,
-            verdict
-        );
-        if ("synced" in latestForkRuns) return latestForkRuns;
-        const persistRejection = await this.persistVerifiedSync(
-            peerAddress,
-            {
-                ...syncPayload,
-                disputeWindows: verified.linkedDisputeWindows,
-                outboundMessageBlocksUpToLatestGenesis:
-                    verified.outboundMessageBlocksUpToLatestGenesis,
-                ...latestForkRuns
-            },
-            received,
-            verdict,
-            verified.reducedByThisSync
-        );
+        if (declined.outcome) return declined.outcome;
+        const persistRejection = this.judgeSyncMerge(peerAddress, merged);
         if (persistRejection) return persistRejection;
         const replayRejection = await this.replaySyncedTail(
             peerAddress,
@@ -1591,21 +1593,14 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
         };
     }
 
-    /** Step 4: persists the verified material; else the sync's outcome. */
-    private async persistVerifiedSync(
+    /** Step 4: the result of persisting the verified material; else the sync's outcome. */
+    private judgeSyncMerge(
         peerAddress: string,
-        syncPayload: SyncPayload,
-        received: ReceivedProof,
-        verdict: InstallableVerdict,
-        reducedByThisSync: Set<ForkId>
-    ): Promise<SyncOutcome | undefined> {
-        // 4) Persist the verified material; existing data is kept
-        const merged = await this.persistSyncPayload(
-            syncPayload,
-            received,
-            verdict,
-            reducedByThisSync
-        );
+        merged: MergeResult | undefined
+    ): SyncOutcome | undefined {
+        this.logger.debug(`Finished persisting sync payload`, {
+            merged
+        });
         // a stored proof written meanwhile, or one this peer cannot store
         // yet, is no fault of the responder: no verdict, the sync retry
         // asks again

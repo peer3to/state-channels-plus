@@ -34,7 +34,8 @@ import {
 import { MathTestSession as TestSession } from "@test/harness";
 import { expect } from "chai";
 
-// The verdict of a received proof against the node's record (`classify`).
+// The verdict of a received proof against the node's record (`apply`, its
+// install declined).
 // Staged histories hold peer 0 (member A) as the node; the channel cases
 // stage a member, a spectator and a pending joiner. Cells a role cannot
 // reach: a spectator or a pending joiner signs no block (no `lostOwnBlock`)

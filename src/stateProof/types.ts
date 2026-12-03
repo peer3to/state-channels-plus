@@ -282,17 +282,33 @@ export type GenesisInput = { kind: "genesis"; genesis: StatePoint };
 export type AnchorInput = { kind: "anchor"; anchor: StateSnapshot };
 
 /**
- * A received proof with its installable verdict (`classify`), and the chain
- * data of its sync, written in the install's synchronous step.
+ * A received proof. `apply` gives its verdict against this node's record
+ * (`classify`). An installable verdict is handed to `prepareInstall`: the
+ * caller's own checks of it, which return the chain data of its sync,
+ * written in the install's synchronous step, or undefined to install
+ * nothing.
  */
 export type ReceivedProofInput = {
     kind: "proof";
     received: ReceivedProof;
-    verdict: InstallableVerdict;
-    persistChainData: (replayed: ReplayedPoint[]) => void;
+    /** a valid walk of this proof an audit accepted, used instead of walking it again */
+    acceptedWalk?: ProofTierWalk;
+    prepareInstall: (
+        verdict: InstallableVerdict
+    ) => Promise<((replayed: ReplayedPoint[]) => void) | undefined>;
 };
 
-/** The compaction of a `known` verdict below the final point (`classify`). */
+/**
+ * What `apply` of a received proof gives: its verdict, and the result of
+ * its install when one ran.
+ */
+export type ReceivedProofResult = {
+    verdict: ProofVerdict;
+    /** undefined: the verdict installs nothing, or `prepareInstall` declined it */
+    merged?: MergeResult;
+};
+
+/** The compaction of a `known` verdict below the final point (`apply` of a received proof). */
 export type CompactionInput = {
     kind: "compaction";
     forkId: ForkId;

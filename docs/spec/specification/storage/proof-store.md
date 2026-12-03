@@ -1018,11 +1018,11 @@ a refused block or signature leaves the record as it was; no appended block is l
 
 **Setup and stimulus:**
 
-Give a member, a spectator and a pending joiner received proofs for each verdict: its own proof, one without milestone snapshots, one proving the own final point with fewer and with more hops, one that ends below the own final point with fewer hops up to that point than the record and one with the same hops, one with a block above the final point that the node signed or did not sign and does not hold, one with a final block that differs from an executed tail block, one that ends below the final point, one at the own final height that conflicts in both directions or kills only the own history, a later final point, an earlier one after the later is installed, a continuation that passes only from the chain's start below the own final point, a history relinked with every block signed again, and the own final block as the last run without the node's own signature. Read the verdict without writing.
+Give a member, a spectator and a pending joiner received proofs for each verdict: its own proof, one without milestone snapshots, one proving the own final point with fewer and with more hops, one that ends below the own final point with fewer hops up to that point than the record and one with the same hops, one with a block above the final point that the node signed or did not sign and does not hold, one with a final block that differs from an executed tail block, one that ends below the final point, one at the own final height that conflicts in both directions or kills only the own history, a later final point, an earlier one after the later is installed, a continuation that passes only from the chain's start below the own final point, a history relinked with every block signed again, and the own final block as the last run without the node's own signature. Read the verdict the node's one entry point for a received proof returns, with the install declined.
 
 **Expected result:**
 
-Each proof gets the verdict its case names, with its basis, loser, trusted start, replay heights and compaction; classifying writes nothing.
+Each proof gets the verdict its case names, with its basis, loser, trusted start, replay heights and compaction; with the install declined nothing is written.
 
 **Required permutations:**
 
@@ -1072,7 +1072,7 @@ Each proof gets the verdict its case names, with its basis, loser, trusted start
 
 **Setup and stimulus:**
 
-Append a random history block by block, storing the record after each final block; take the node's own proof at the end and classify it with each earlier record restored.
+Append a random history block by block, storing the record after each final block; take the node's own proof at the end and read its verdict, with the install declined, with each earlier record restored.
 
 **Expected result:**
 

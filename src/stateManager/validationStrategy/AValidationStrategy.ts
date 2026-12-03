@@ -16,7 +16,7 @@ export type ParticipantSnapshots = {
 
 /**
  * A proof served in sync that conflicts with this node's record
- * (`StateProofModule.classify`): two signed histories of one fork.
+ * (the verdict of `StateProofModule.apply`): two signed histories of one fork.
  */
 export type SyncedProofConflict = {
     forkId: ForkId;

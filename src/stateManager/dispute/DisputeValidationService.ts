@@ -296,10 +296,9 @@ export default class DisputeValidationService {
 
     /**
      * Merges the proof of an accepted dispute of the active fork into the
-     * stored proof as a synced proof merges: its verdict against the stored
-     * proof (`StateProofModule.classify`, from the audit's accepted local
-     * walk, never a new one) is applied through
-     * `StateProofModule.apply`. An extended or compacted proof is written,
+     * stored proof as a synced proof merges: `StateProofModule.apply` gives
+     * its verdict against the stored proof (from the audit's accepted local
+     * walk, never a new one) and installs it. An extended or compacted proof is written,
      * with the install of its final point when this peer is below it; a
      * proof that ends below this peer's own final point gives only its
      * smaller hops (`compaction`), never a state. Any other verdict changes
@@ -327,25 +326,25 @@ export default class DisputeValidationService {
                     (data?.latestFinalizedStateStateMachineState ??
                         "0x") as Bytes
             };
-            const verdict = await this.stateProofModule.classify(
+            const { verdict, merged } = await this.stateProofModule.apply({
+                kind: "proof",
                 received,
-                acceptedWalk
-            );
-            if (verdict.kind === "extended" || verdict.kind === "compacted") {
-                const merged = await this.stateProofModule.apply({
-                    kind: "proof",
-                    received,
-                    verdict,
+                acceptedWalk,
+                prepareInstall: async ({ kind }) => {
+                    if (kind !== "extended" && kind !== "compacted")
+                        return undefined;
                     // the audit stored the posted runs; the install's
                     // replay to the final point adds its outbound blocks
-                    persistChainData: (replayed) => {
+                    return (replayed) => {
                         for (const { outboundMessageBlock } of replayed)
                             if (outboundMessageBlock)
                                 this.storage.outboundMessages.store(
                                     outboundMessageBlock
                                 );
-                    }
-                });
+                    };
+                }
+            });
+            if (merged !== undefined) {
                 this.logger.info("Accepted dispute proof merged", {
                     ...metadata,
                     kind: verdict.kind,

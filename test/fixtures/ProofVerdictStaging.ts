@@ -18,7 +18,7 @@ import {
 
 type Peer = ReturnType<MathPeerTestHarness["getPeer"]>;
 
-/** What a `classify` verdict says, read across the port. */
+/** What a received proof's verdict says, read across the port. */
 export type VerdictView = {
     kind: ProofVerdict["kind"];
     /** of a conflict, else null */
@@ -43,7 +43,7 @@ export type VerdictView = {
     isCompacted: boolean | null;
 };
 
-/** A proof as `classify` reads it, encoded for the port. */
+/** A received proof as `apply` judges it, encoded for the port. */
 export type EncodedProof = {
     encodedStateProof: string;
     encodedMilestoneSnapshots: string[];
@@ -127,7 +127,8 @@ export async function ownProof(
 /**
  * The verdict `requester`'s stored-proof module gives `proof` of its
  * active fork, with the blocks of `appendedConfirmations` (encoded block
- * confirmations) added to its last run (`classify`); nothing is written.
+ * confirmations) added to its last run (`apply` of the proof, whose
+ * install this caller declines); nothing is written.
  * With `applyCompaction` the compaction of a `known` verdict below the
  * final point is applied, as a sync does.
  */
@@ -161,16 +162,22 @@ export async function classifyProof(
                 sm.storage.stateSnapshots.getGenesisSnapshotByForkId(
                     sm.forkId
                 )!;
-            const verdict = await sm.stateProofModule.classify({
-                stateProof: { milestones },
-                evidence: {
-                    genesisStateSnapshotData: genesis.snapshotData,
-                    milestoneSnapshots: args.encodedMilestoneSnapshots.map(
-                        (encoded) => codec.decode(encoded, type.StateSnapshot)
-                    )
+            const { verdict } = await sm.stateProofModule.apply({
+                kind: "proof",
+                received: {
+                    stateProof: { milestones },
+                    evidence: {
+                        genesisStateSnapshotData: genesis.snapshotData,
+                        milestoneSnapshots: args.encodedMilestoneSnapshots.map(
+                            (encoded) =>
+                                codec.decode(encoded, type.StateSnapshot)
+                        )
+                    },
+                    genesis,
+                    encodedFinalizedState: args.encodedFinalizedState
                 },
-                genesis,
-                encodedFinalizedState: args.encodedFinalizedState
+                // the verdict only: no install
+                prepareInstall: async () => undefined
             });
             const compaction =
                 verdict.kind === "known" && verdict.isBelowFinalPoint

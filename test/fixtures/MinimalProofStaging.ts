@@ -146,9 +146,9 @@ export class StagedHistory {
     }
 
     /**
-     * Peer 0 classifies `proof`, then stores the next block of the history
-     * (its own block, executed while the merge waits for the mutex), then
-     * merges `proof` with that verdict. Returns the verdict kind and the
+     * Peer 0 applies `proof`: between its verdict and its install, it
+     * stores the next block of the history (its own block, executed while
+     * the merge waits for the mutex). Returns the verdict kind and the
      * merge result; the result is null when the verdict installs nothing.
      */
     async appendBetweenVerdictAndMerge(
@@ -948,10 +948,10 @@ export class StagedHistory {
     }
 
     /**
-     * Peer 0 classifies `received`, stores `staged`, then merges `received`
-     * with that verdict; each step only when what it takes is given. Returns
-     * the verdict kind and the merge result (null when the verdict installs
-     * nothing); null without `received`.
+     * Peer 0 applies `received`: between its verdict and its install,
+     * `staged` is stored; each step only when what it takes is given.
+     * Returns the verdict kind and the merge result (null when the verdict
+     * installs nothing); null without `received`.
      */
     private async mergeAround({
         staged,
@@ -990,9 +990,12 @@ export class StagedHistory {
                     genesis,
                     encodedFinalizedState: args.received.encodedFinalizedState
                 };
-                const verdict =
-                    proof && (await sm.stateProofModule.classify(proof));
-                if (args.staged) {
+                // the final point's height read right after the append
+                const read: { finalHeight: number | null } = {
+                    finalHeight: null
+                };
+                const appendStaged = () => {
+                    if (!args.staged) return;
                     const snapshotType =
                         genesis.constructor as typeof StateSnapshot;
                     const snapshot = snapshotType.from(
@@ -1019,30 +1022,34 @@ export class StagedHistory {
                             encodedState: args.staged.encodedState
                         }
                     });
+                };
+                const appendAndRead = async () => {
+                    appendStaged();
+                    // the read waits for the queued stored-proof writes only
+                    if (args.readFinalHeight)
+                        read.finalHeight = Number(
+                            (await sm.stateProofModule.getLocalFinalizedSnapshot(
+                                sm.forkId
+                            ))!.blockHeight
+                        );
+                };
+                if (!proof) {
+                    await appendAndRead();
+                    return { merged: null, finalHeight: read.finalHeight };
                 }
-                // the read waits for the queued stored-proof writes only
-                const finalHeight = args.readFinalHeight
-                    ? Number(
-                          (await sm.stateProofModule.getLocalFinalizedSnapshot(
-                              sm.forkId
-                          ))!.blockHeight
-                      )
-                    : null;
-                if (!proof || !verdict) return { merged: null, finalHeight };
+                const { verdict, merged } = await sm.stateProofModule.apply({
+                    kind: "proof",
+                    received: proof,
+                    prepareInstall: async () => {
+                        await appendAndRead();
+                        return () => {};
+                    }
+                });
+                // a verdict that installs nothing asks for no preparation
+                if (!("base" in verdict)) await appendAndRead();
                 return {
-                    merged: {
-                        kind: verdict.kind,
-                        result:
-                            "base" in verdict
-                                ? await sm.stateProofModule.apply({
-                                      kind: "proof",
-                                      received: proof,
-                                      verdict,
-                                      persistChainData: () => {}
-                                  })
-                                : null
-                    },
-                    finalHeight
+                    merged: { kind: verdict.kind, result: merged ?? null },
+                    finalHeight: read.finalHeight
                 };
             },
             {

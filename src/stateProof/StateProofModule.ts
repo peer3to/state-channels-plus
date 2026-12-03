@@ -35,6 +35,7 @@ import {
     type ReceivedProof,
     type ReceivedProofInput,
     type ReceivedProofPorts,
+    type ReceivedProofResult,
     type ReplayBase,
     type ReplayedPoint,
     ReRootVerdict,
@@ -197,16 +198,18 @@ class StateProofModule {
      * that can still take one (false: past, unknown or none new). A posted
      * block's on-chain timestamp is kept for a tail block (false: not one).
      * A fork genesis restarts its fork's proof. A chain anchor re-roots it
-     * (`ReRootVerdict`). A received proof's installable verdict is staged,
-     * then written under the state mutex with its sync's chain data
-     * (`MergeResult`). Each write advances, compacts and prunes inside.
+     * (`ReRootVerdict`). A received proof is judged against this node's
+     * record and its verdict returned; an installable one the caller
+     * prepares is staged, then written under the state mutex with its
+     * sync's chain data (`ReceivedProofResult`). Each write advances,
+     * compacts and prunes inside.
      */
     public apply(input: ExecutedBlockInput): boolean;
     public apply(input: SignaturesInput): boolean;
     public apply(input: PostedBlockInput): boolean;
     public apply(input: GenesisInput): void;
     public apply(input: AnchorInput): Promise<ReRootVerdict>;
-    public apply(input: ReceivedProofInput): Promise<MergeResult>;
+    public apply(input: ReceivedProofInput): Promise<ReceivedProofResult>;
     public apply(input: CompactionInput): Promise<boolean>;
     public apply(
         input: ProofInput
@@ -214,7 +217,7 @@ class StateProofModule {
         | boolean
         | void
         | Promise<ReRootVerdict>
-        | Promise<MergeResult>
+        | Promise<ReceivedProofResult>
         | Promise<boolean> {
         switch (input.kind) {
             case "block":
@@ -239,11 +242,7 @@ class StateProofModule {
             case "anchor":
                 return this.reRootStoredProof(input.anchor);
             case "proof":
-                return this.mergeReceived(
-                    input.received,
-                    input.verdict,
-                    input.persistChainData
-                );
+                return this.applyReceived(input);
             case "compaction":
                 return this.applyCompaction(input.forkId, input.compaction);
         }
@@ -855,107 +854,6 @@ class StateProofModule {
     }
 
     /**
-     * The verdict of a received proof against this node's record; nothing
-     * is written. The proof is walked from the trusted starts
-     * (`verifyStateProof`); one that fails from every start is `invalid`.
-     * A pass from a start below this node's own final point is judged
-     * against its final history (`classifyBelowFinalPoint`). A pass from it
-     * that ends below it is an old proof (`known`). Otherwise a checked block
-     * that differs from an executed one is a `conflict` this node loses, a
-     * proof with this node's signature on a block it does not hold above its
-     * final point is `lostOwnBlock` (installed as an extension), the same
-     * final point is `known` or, with a smaller proof, `compacted`, and a
-     * later one is `extended`. `acceptedWalk`, a valid walk of this proof
-     * an audit accepted, is used instead of walking it again.
-     */
-    public async classify(
-        received: ReceivedProof,
-        acceptedWalk?: ProofTierWalk
-    ): Promise<ProofVerdict> {
-        const { stateProof, evidence } = received;
-        const forkId = received.genesis.forkID;
-        // 2.9) verify stateProof from the latest trusted start: the local
-        // finalized state, the local diamond's anchor, then the chain's
-        const tierWalk =
-            acceptedWalk ??
-            (await this.verifyStateProof(forkId, stateProof, evidence));
-        // fails from every start: a broken proof
-        if (!tierWalk.valid)
-            return { kind: "invalid", reason: "milestones invalid" };
-        const milestones = stateProof.milestones;
-        // blocks below the anchor are unchecked and may not decode
-        const lastRun = (milestones.at(-1)?.blockConfirmations ?? []).map(
-            (bc) => Block.tryFromBlockConfirmation(bc) ?? undefined
-        );
-        // the walk decoded the last block
-        const provenHeight = lastRun.at(-1)?.height ?? -1;
-        // a pass from the local final point that checked nothing is
-        // walked from the anchor tiers: a pass there is judged against
-        // the final history below, so a kill below that point is seen
-        const anchorWalk = checkedNothingBelowOwnFinalPoint(
-            tierWalk,
-            provenHeight
-        )
-            ? await this.verifyStateProof(
-                  forkId,
-                  stateProof,
-                  evidence,
-                  ProofTier.LocalDiamond
-              )
-            : undefined;
-        const walk = anchorWalk?.valid ? anchorWalk : tierWalk;
-        // a valid proof ending below this peer's finalized state is too old
-        const localFinalized = walk.localFinalized;
-        const knownFinalHeight = Math.max(
-            localFinalized?.blockHeight ?? -1,
-            walk.start?.blockHeight ?? -1
-        );
-        const isBelowFinalPoint = provenHeight < knownFinalHeight;
-        // a pass from a start below this peer's own final point alone
-        // never installs: it keeps its stored proof and state
-        if (passedBelowOwnFinalPoint(walk))
-            return await this.classifyBelowFinalPoint(
-                received,
-                walk,
-                isBelowFinalPoint
-            );
-        if (isBelowFinalPoint)
-            return { kind: "known", isBelowFinalPoint: true, walk };
-        // verified history conflicting with what this peer executed
-        const executedPairs = this.findExecutedConflicts(stateProof, walk);
-        if (executedPairs.length > 0)
-            return this.toConflict(walk, executedPairs, {
-                loser: ConflictLoser.Own,
-                doubleSigners: [],
-                isFromFinalPoint: true,
-                isBelowFinalPoint
-            });
-        const base = this.getReplayBase(received, walk, lastRun);
-        if (!base)
-            return {
-                kind: "invalid",
-                reason: "served state does not reach the final point"
-            };
-        const install = {
-            walk,
-            base,
-            // from the final point on, every block is decoded and linked
-            replay: lastRun.slice(walk.replayBlockIndex) as Block[],
-            provenHeight
-        };
-        const lostHeight = this.findLostOwnBlock(forkId, stateProof, walk);
-        if (lostHeight !== undefined)
-            return { kind: "lostOwnBlock", height: lostHeight, ...install };
-        const view = this.getView(forkId);
-        if (view?.finalizedHash !== walk.finalizedSnapshot.hash)
-            return { kind: "extended", ...install };
-        const compaction = await this.findCompaction(received, walk, view);
-        return compaction
-            ? { kind: "compacted", ...compaction, ...install }
-            : { kind: "known", isBelowFinalPoint: false, ...install };
-    }
-
-    /**
      * This peer's proof of its latest final state on `forkId` through
      * `blockHeight` (default: its head) as a walk input, with
      * that final point: the stored proof's hops that fit below `blockHeight`,
@@ -1188,6 +1086,132 @@ class StateProofModule {
         // left meanwhile has no stored proof
         if (block.forkId !== this.getActiveForkId()) return true;
         return this.appendBlock(block, after);
+    }
+
+    /**
+     * The verdict of a received proof (`classify`), from `acceptedWalk` when
+     * an audit gives one. An installable verdict is installed
+     * (`mergeReceived`) with the chain data `prepareInstall` returns; it
+     * installs nothing when that is undefined.
+     */
+    private async applyReceived({
+        received,
+        acceptedWalk,
+        prepareInstall
+    }: ReceivedProofInput): Promise<ReceivedProofResult> {
+        const verdict = await this.classify(received, acceptedWalk);
+        if (!("base" in verdict)) return { verdict };
+        const persistChainData = await prepareInstall(verdict);
+        if (!persistChainData) return { verdict };
+        return {
+            verdict,
+            merged: await this.mergeReceived(
+                received,
+                verdict,
+                persistChainData
+            )
+        };
+    }
+
+    /**
+     * The verdict of a received proof against this node's record; nothing
+     * is written. The proof is walked from the trusted starts
+     * (`verifyStateProof`); one that fails from every start is `invalid`.
+     * A pass from a start below this node's own final point is judged
+     * against its final history (`classifyBelowFinalPoint`). A pass from it
+     * that ends below it is an old proof (`known`). Otherwise a checked block
+     * that differs from an executed one is a `conflict` this node loses, a
+     * proof with this node's signature on a block it does not hold above its
+     * final point is `lostOwnBlock` (installed as an extension), the same
+     * final point is `known` or, with a smaller proof, `compacted`, and a
+     * later one is `extended`. `acceptedWalk`, a valid walk of this proof
+     * an audit accepted, is used instead of walking it again.
+     */
+    private async classify(
+        received: ReceivedProof,
+        acceptedWalk?: ProofTierWalk
+    ): Promise<ProofVerdict> {
+        const { stateProof, evidence } = received;
+        const forkId = received.genesis.forkID;
+        // 2.9) verify stateProof from the latest trusted start: the local
+        // finalized state, the local diamond's anchor, then the chain's
+        const tierWalk =
+            acceptedWalk ??
+            (await this.verifyStateProof(forkId, stateProof, evidence));
+        // fails from every start: a broken proof
+        if (!tierWalk.valid)
+            return { kind: "invalid", reason: "milestones invalid" };
+        const milestones = stateProof.milestones;
+        // blocks below the anchor are unchecked and may not decode
+        const lastRun = (milestones.at(-1)?.blockConfirmations ?? []).map(
+            (bc) => Block.tryFromBlockConfirmation(bc) ?? undefined
+        );
+        // the walk decoded the last block
+        const provenHeight = lastRun.at(-1)?.height ?? -1;
+        // a pass from the local final point that checked nothing is
+        // walked from the anchor tiers: a pass there is judged against
+        // the final history below, so a kill below that point is seen
+        const anchorWalk = checkedNothingBelowOwnFinalPoint(
+            tierWalk,
+            provenHeight
+        )
+            ? await this.verifyStateProof(
+                  forkId,
+                  stateProof,
+                  evidence,
+                  ProofTier.LocalDiamond
+              )
+            : undefined;
+        const walk = anchorWalk?.valid ? anchorWalk : tierWalk;
+        // a valid proof ending below this peer's finalized state is too old
+        const localFinalized = walk.localFinalized;
+        const knownFinalHeight = Math.max(
+            localFinalized?.blockHeight ?? -1,
+            walk.start?.blockHeight ?? -1
+        );
+        const isBelowFinalPoint = provenHeight < knownFinalHeight;
+        // a pass from a start below this peer's own final point alone
+        // never installs: it keeps its stored proof and state
+        if (passedBelowOwnFinalPoint(walk))
+            return await this.classifyBelowFinalPoint(
+                received,
+                walk,
+                isBelowFinalPoint
+            );
+        if (isBelowFinalPoint)
+            return { kind: "known", isBelowFinalPoint: true, walk };
+        // verified history conflicting with what this peer executed
+        const executedPairs = this.findExecutedConflicts(stateProof, walk);
+        if (executedPairs.length > 0)
+            return this.toConflict(walk, executedPairs, {
+                loser: ConflictLoser.Own,
+                doubleSigners: [],
+                isFromFinalPoint: true,
+                isBelowFinalPoint
+            });
+        const base = this.getReplayBase(received, walk, lastRun);
+        if (!base)
+            return {
+                kind: "invalid",
+                reason: "served state does not reach the final point"
+            };
+        const install = {
+            walk,
+            base,
+            // from the final point on, every block is decoded and linked
+            replay: lastRun.slice(walk.replayBlockIndex) as Block[],
+            provenHeight
+        };
+        const lostHeight = this.findLostOwnBlock(forkId, stateProof, walk);
+        if (lostHeight !== undefined)
+            return { kind: "lostOwnBlock", height: lostHeight, ...install };
+        const view = this.getView(forkId);
+        if (view?.finalizedHash !== walk.finalizedSnapshot.hash)
+            return { kind: "extended", ...install };
+        const compaction = await this.findCompaction(received, walk, view);
+        return compaction
+            ? { kind: "compacted", ...compaction, ...install }
+            : { kind: "known", isBelowFinalPoint: false, ...install };
     }
 
     /**
