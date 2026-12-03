@@ -2,6 +2,8 @@
 import { LightClientControlRpcMethods } from "./LightClientControlRpcMethods";
 import type { HarnessControlRpcShape } from "../../HarnessControlRpc";
 import type {
+    GasComparisonCounters,
+    GasEstimateRecord,
     LightClientCounters,
     PushedStateCounters,
     ReadComparisonCounters
@@ -16,6 +18,9 @@ export type LightClientCounts = {
     lightClient: LightClientCounters;
     pushedState: PushedStateCounters;
     readComparisons: ReadComparisonCounters;
+    gasComparisons: GasComparisonCounters;
+    /** The compared `eth_estimateGas` requests, oldest first. */
+    gasEstimates: GasEstimateRecord[];
 };
 
 /**
@@ -44,7 +49,9 @@ export class LightClientControlService extends ANetworkRpcService<
         return {
             lightClient: { ...provider.lightClientCounters },
             pushedState: { ...provider.pushedStateCounters },
-            readComparisons: { ...provider.readComparisons }
+            readComparisons: { ...provider.readComparisons },
+            gasComparisons: { ...provider.gasComparisons },
+            gasEstimates: provider.gasEstimates.map((record) => ({ ...record }))
         };
     }
 

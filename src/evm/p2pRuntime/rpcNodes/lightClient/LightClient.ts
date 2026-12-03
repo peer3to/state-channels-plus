@@ -1,3 +1,8 @@
+import {
+    calldataFloor,
+    intrinsicGas,
+    type AccessListEntry
+} from "./IntrinsicGas";
 import type { PushedBlockTiming } from "./LightClientCounters";
 import { LightClientState } from "./LightClientState";
 import type {
@@ -34,6 +39,12 @@ const MAX_DISCOVERY_PASSES = 256;
 /** Whether a call's outcome answers it: a call that failed locally goes to the node. */
 function isCallAnswer(outcome: LocalCallOutcome): boolean {
     return outcome.kind !== "failure";
+}
+
+/** A call that carries value runs on the node: the chain keeps its existential deposit back from the balance it reports for an account the value makes; the local EVM does not. */
+function requireNoValue(request: LocalCall): void {
+    if (request.value)
+        throw new NotLocalError("A call that carries value runs on the node");
 }
 
 /** The name the provider gives a node; the light client knows nodes by it only. */
@@ -132,6 +143,30 @@ export type LocalCall = {
     data: string;
     value?: bigint;
 };
+
+/** An `eth_estimateGas` the light client can simulate: a call with an access list, not a creation. */
+export type LocalEstimate = LocalCall & { accessList?: AccessListEntry[] };
+
+/**
+ * How a simulated transaction ended, in gas as a node's estimate counts it:
+ * the gas the transaction needs before any refund.
+ */
+export type LocalEstimateOutcome =
+    | {
+          kind: "estimate";
+          /** The larger of `intrinsic + execution` and `floor`. */
+          gas: number;
+          /** The base cost, calldata and access list. */
+          intrinsic: number;
+          /** What the EVM used running the call, before the refund. */
+          execution: number;
+          /** The refund the call earned; a node's receipt takes it off. */
+          refund: number;
+          /** EIP-7623: the least gas the calldata makes the transaction use. */
+          floor: number;
+      }
+    | { kind: "revert"; data: string }
+    | { kind: "failure"; message: string };
 
 /**
  * Where a read's answer came from: state the subscriptions pushed alone, or
@@ -332,40 +367,75 @@ export class LightClient {
         request: LocalCall,
         blockNumber?: number
     ): Promise<ProvenAnswer<LocalCallOutcome>> {
-        // the chain keeps its existential deposit back from the balance it
-        // reports for an account the value makes; the local EVM does not
-        if (request.value)
-            throw new NotLocalError(
-                "A call that carries value runs on the node"
-            );
+        requireNoValue(request);
         const evm = await this.getEvm();
         return await this.run(
             {
                 kind: "evm",
                 isAnswer: isCallAnswer,
                 read: async (environment) => {
-                    try {
-                        const result = await evm.runCall({
-                            caller: request.from
-                                ? Address.fromString(request.from)
-                                : undefined,
-                            to: Address.fromString(request.to),
-                            data: getBytes(request.data),
-                            value: request.value,
-                            gasLimit: environment.gasLimit,
-                            block: this.blockOf(environment)
-                        });
-                        const data = hexlify(result.execResult.returnValue);
-                        const error = result.execResult.exceptionError;
-                        if (!error) return { kind: "return", data };
-                        if (error.error === "revert")
-                            return { kind: "revert", data };
-                        return { kind: "failure", message: error.error };
-                    } finally {
-                        this.evmHeld.state.resetCallWrites();
-                        evm.journal.cleanJournal();
-                        evm.transientStorage.clear();
-                    }
+                    const result = await this.runCall(
+                        evm,
+                        request,
+                        environment,
+                        environment.gasLimit
+                    );
+                    const data = hexlify(result.execResult.returnValue);
+                    const error = result.execResult.exceptionError;
+                    if (!error) return { kind: "return", data };
+                    if (error.error === "revert")
+                        return { kind: "revert", data };
+                    return { kind: "failure", message: error.error };
+                }
+            },
+            blockNumber
+        );
+    }
+
+    /**
+     * The gas the transaction `request` needs at the block it is read at: its
+     * intrinsic gas and what the local EVM uses running it with the block's
+     * gas limit, or the EIP-7623 floor if that is more.
+     */
+    async estimateGas(
+        request: LocalEstimate,
+        blockNumber?: number
+    ): Promise<ProvenAnswer<LocalEstimateOutcome>> {
+        requireNoValue(request);
+        const evm = await this.getEvm();
+        const data = getBytes(request.data);
+        const intrinsic = intrinsicGas(evm.common, data, request.accessList);
+        return await this.run(
+            {
+                kind: "evm",
+                // every simulation is an estimate, a revert or failure included
+                isAnswer: () => true,
+                read: async (environment) => {
+                    const result = await this.runCall(
+                        evm,
+                        request,
+                        environment,
+                        environment.gasLimit - intrinsic,
+                        request.accessList ?? []
+                    );
+                    const error = result.execResult.exceptionError;
+                    if (error?.error === "revert")
+                        return {
+                            kind: "revert",
+                            data: hexlify(result.execResult.returnValue)
+                        };
+                    if (error) return { kind: "failure", message: error.error };
+                    const execution = result.execResult.executionGasUsed;
+                    const floor = calldataFloor(evm.common, data);
+                    const total = intrinsic + execution;
+                    return {
+                        kind: "estimate",
+                        gas: Number(total > floor ? total : floor),
+                        intrinsic: Number(intrinsic),
+                        execution: Number(execution),
+                        refund: Number(result.execResult.gasRefund ?? 0n),
+                        floor: Number(floor)
+                    };
                 }
             },
             blockNumber
@@ -838,6 +908,60 @@ export class LightClient {
         return [...this.subscriptions.values()]
             .filter(({ node }) => node === serving)
             .map(({ partition }) => partition);
+    }
+
+    /**
+     * Runs `request` in `evm` as a call of the block `environment` with
+     * `gasLimit`, and clears what the run left in the EVM. With `accessList`,
+     * it runs as a transaction does: the caller, the recipient, the coinbase,
+     * the precompiles and the list start warm.
+     */
+    private async runCall(
+        evm: EVM,
+        request: LocalCall,
+        environment: BlockEnvironment,
+        gasLimit: bigint,
+        accessList?: readonly AccessListEntry[]
+    ) {
+        try {
+            if (accessList) {
+                const warm = [
+                    request.from
+                        ? Address.fromString(request.from)
+                        : Address.zero(),
+                    Address.fromString(request.to),
+                    Address.fromString(environment.coinbase),
+                    ...[...evm.precompiles.keys()].map((address) =>
+                        Address.fromString(`0x${address}`)
+                    )
+                ];
+                for (const address of warm)
+                    evm.journal.addWarmedAddress(address.bytes);
+                for (const entry of accessList) {
+                    const address = Address.fromString(entry.address);
+                    evm.journal.addWarmedAddress(address.bytes);
+                    for (const key of entry.storageKeys)
+                        evm.journal.addWarmedStorage(
+                            address.bytes,
+                            getBytes(key)
+                        );
+                }
+            }
+            return await evm.runCall({
+                caller: request.from
+                    ? Address.fromString(request.from)
+                    : undefined,
+                to: Address.fromString(request.to),
+                data: getBytes(request.data),
+                value: request.value,
+                gasLimit,
+                block: this.blockOf(environment)
+            });
+        } finally {
+            this.evmHeld.state.resetCallWrites();
+            evm.journal.cleanJournal();
+            evm.transientStorage.clear();
+        }
     }
 
     private getEvm(): Promise<EVM> {

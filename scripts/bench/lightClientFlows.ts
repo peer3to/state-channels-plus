@@ -302,7 +302,8 @@ function sumPeers(peers: FlowBenchPeer[]) {
         bytes: peers.reduce((n, p) => n + p.requestBytes + p.replyBytes, 0),
         lightClient: sum((peer) => peer.counts?.lightClient),
         pushedState: sum((peer) => peer.counts?.pushedState),
-        readComparisons: sum((peer) => peer.counts?.readComparisons)
+        readComparisons: sum((peer) => peer.counts?.readComparisons),
+        gasComparisons: sum((peer) => peer.counts?.gasComparisons)
     };
 }
 

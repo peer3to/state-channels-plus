@@ -5,6 +5,8 @@ import {
 } from "./lightClient/LightClientBoundary";
 import type { LightClientChain } from "./lightClient/LightClientChain";
 import type {
+    GasComparisonCounters,
+    GasEstimateRecord,
     LightClientCounters,
     PushedBlockTiming,
     PushedStateCounters,
@@ -19,6 +21,7 @@ import { NotLocalError } from "./lightClient/LightClientUnavailableError";
 import { LIGHT_CLIENT_METHODS } from "./lightClient/lightClientWire";
 import {
     paramsAtBlock,
+    parseEstimate,
     parseLocalRead,
     type LightClientReads,
     type LocalAnswer,
@@ -27,7 +30,11 @@ import {
 import type { ProvenBlock } from "./lightClient/proof/AProvenStateReader";
 import { RemoteLightClient } from "./lightClient/RemoteLightClient";
 import MultiRpcProvider from "./MultiRpcProvider";
-import { isMethodNotServed, NodeSocketSubscriptions } from "./RpcNodeProvider";
+import {
+    isMethodNotServed,
+    NodeSocketSubscriptions,
+    paramsOf
+} from "./RpcNodeProvider";
 import type RpcNodeProvider from "./RpcNodeProvider";
 import type { EvmCustomPrecompileManifest } from "@/evm/EvmCustomPrecompiles";
 import type { AInternalRpcRoot } from "@/rpc/internal/AInternalRpcRoot";
@@ -47,6 +54,8 @@ import {
 } from "ethers";
 
 export type {
+    GasComparisonCounters,
+    GasEstimateRecord,
     LightClientCounters,
     PushedBlockTiming,
     PushedStateCounters,
@@ -55,6 +64,9 @@ export type {
 
 /** Most accepted pushed blocks whose timings are kept; past it the oldest goes. */
 const MAX_PUSHED_BLOCK_TIMINGS = 1024;
+
+/** Most compared gas estimates whose records are kept; past it the oldest goes. */
+const MAX_GAS_ESTIMATE_RECORDS = 4096;
 
 /** Which light client endpoints a node lists. */
 type ListedEndpoints = {
@@ -75,6 +87,13 @@ type ComparedAnswer =
     | { result: unknown }
     | { revert: string }
     | { failure: string };
+
+/** A simulated gas estimate: how it ended, the block it ran at and the counter it counts in. */
+type SimulatedEstimate = {
+    local: GasEstimateRecord["local"];
+    block?: number;
+    counted: keyof GasComparisonCounters;
+};
 
 /** The node's answer to a compared read, or undefined when it gave none at that block. */
 function comparedAnswerOf(error: unknown): ComparedAnswer | undefined {
@@ -152,6 +171,14 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         differed: 0,
         notCompared: 0
     };
+    /** How the `eth_estimateGas` requests were simulated; counted only with `comparesReads`. */
+    readonly gasComparisons: GasComparisonCounters = {
+        compared: 0,
+        notLocal: 0,
+        failed: 0
+    };
+    /** The compared estimates, oldest first, at most 4096; recorded only with `comparesReads`. */
+    readonly gasEstimates: GasEstimateRecord[] = [];
     /** Whether each read answered locally is also asked of the node, for tests. */
     private readonly comparesReads: boolean;
     /** The root the runtime disposes, and under which the light client root runs; none without one. */
@@ -311,7 +338,8 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
                 ...this.lightClientCounters,
                 ...this.pushedStateCounters,
                 ...(this.comparesReads && {
-                    comparedReads: this.readComparisons
+                    comparedReads: this.readComparisons,
+                    comparedGas: this.gasComparisons
                 })
             });
         clearTimeout(this.subscriptionsStartRetry);
@@ -346,9 +374,117 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         const read = parseLocalRead(request);
         const answer = read && (await this.answerLocally(request, read));
         if (answer) return answer;
-        const { answer: forwarded, answeredBy } = await this.forward(request);
+        // the estimate is simulated while the node answers it
+        const simulation =
+            this.comparesReads && request.method === "eth_estimateGas"
+                ? this.simulateEstimate(request)
+                : undefined;
+        let forwarded: JsonRpcResult;
+        let answeredBy: RpcNodeProvider;
+        try {
+            ({ answer: forwarded, answeredBy } = await this.forward(request));
+        } catch (error) {
+            // a node's rejection of the estimate is its answer, which the caller gets as before
+            if (simulation)
+                this.recordEstimate(
+                    request,
+                    {
+                        error:
+                            error instanceof Error
+                                ? error.message
+                                : String(error)
+                    },
+                    await simulation
+                );
+            throw error;
+        }
         this.noteSeenBlock(answeredBy, request, forwarded.result);
+        if (simulation)
+            this.recordEstimate(
+                request,
+                { result: String(forwarded.result) },
+                await simulation
+            );
         return forwarded;
+    }
+
+    /**
+     * The light client's simulation of the `eth_estimateGas` `request`: how
+     * it ended and the number of the block it ran at. Never rejects; undefined
+     * when the light client is off or closed, which leaves nothing to compare.
+     */
+    private async simulateEstimate(
+        request: JsonRpcPayload
+    ): Promise<SimulatedEstimate | undefined> {
+        try {
+            const node = this.servingNode();
+            if (!node || !(await this.hasEndpoints(node))) return undefined;
+            const parsed = parseEstimate(paramsOf(request));
+            if (!parsed)
+                return {
+                    local: {
+                        kind: "notLocal",
+                        message:
+                            "The request is not a call the light client simulates"
+                    },
+                    counted: "notLocal"
+                };
+            this.startSubscriptions();
+            const { reads } = await this.getLightClient();
+            this.tellServing();
+            const { value, block } = await reads.estimateGas(
+                parsed.estimate,
+                parsed.blockNumber
+            );
+            return { local: value, block: block.number, counted: "compared" };
+        } catch (error) {
+            if (this.isClosed) return undefined;
+            if (error instanceof NotLocalError)
+                return {
+                    local: { kind: "notLocal", message: error.message },
+                    counted: "notLocal"
+                };
+            const failure =
+                error instanceof LightClientReadFailure ? error.failure : error;
+            this.logger.error("Light client failed a gas simulation", {
+                ...LoggerUtils.getChainReadMetadata(request),
+                error: failure
+            });
+            return {
+                local: {
+                    kind: "failed",
+                    message:
+                        failure instanceof Error
+                            ? failure.message
+                            : String(failure)
+                },
+                counted: "failed"
+            };
+        }
+    }
+
+    /** Counts and keeps the node's answer, `node`, to the estimate `request` next to the light client's `simulated` one. */
+    private recordEstimate(
+        request: JsonRpcPayload,
+        node: GasEstimateRecord["node"],
+        simulated: SimulatedEstimate | undefined
+    ): void {
+        if (!simulated) return;
+        this.gasComparisons[simulated.counted]++;
+        const [tx] = paramsOf(request) as [Record<string, string> | undefined];
+        this.gasEstimates.push({
+            params: {
+                from: tx?.from,
+                to: tx?.to,
+                data: tx?.data ?? tx?.input,
+                value: tx?.value
+            },
+            block: simulated.block,
+            node,
+            local: simulated.local
+        });
+        if (this.gasEstimates.length > MAX_GAS_ESTIMATE_RECORDS)
+            this.gasEstimates.shift();
     }
 
     /** Raises the block `node` was seen at by a receipt, block, logs or block number it answered. */

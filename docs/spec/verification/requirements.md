@@ -644,6 +644,9 @@ Specification cases tested: 2/2.
 [`REQ-LC-17-A7Y32V` (The application's precompiles run locally)](../specification/runtime/light-client.md#req-lc-17-a7y32v)
 Specification cases tested: 15/15.
 
+[`REQ-LC-18-STFFP5` (With the reads compared, each gas estimate is simulated from proven state and…)](../specification/runtime/light-client.md#req-lc-18-stffp5)
+Specification cases tested: 8/8.
+
 [`REQ-LIF-1-A5BN02` (The best-case complete lifecycle needs at least two base-layer transactions)](../specification/settlement/lifecycle.md#req-lif-1-a5bn02)
 Specification cases tested: 2/13. Untested: T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P8, T1.P9, T1.P10, T1.P11, T1.P12, T1.P13.
 

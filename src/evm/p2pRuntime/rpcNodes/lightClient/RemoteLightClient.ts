@@ -1,4 +1,10 @@
-import type { LocalCall, LocalCallOutcome, ProvenAnswer } from "./LightClient";
+import type {
+    LocalCall,
+    LocalCallOutcome,
+    LocalEstimate,
+    LocalEstimateOutcome,
+    ProvenAnswer
+} from "./LightClient";
 import { LightClientReadFailure, type ReadReply } from "./LightClientBoundary";
 import { NotLocalError } from "./LightClientUnavailableError";
 import type { LightClientReads } from "./LocalReadParser";
@@ -20,6 +26,24 @@ export class RemoteLightClient implements LightClientReads {
         return answered(
             await this.root.rpc.lightClient
                 .call(
+                    {
+                        ...request,
+                        value: request.value?.toString()
+                    },
+                    blockNumber
+                )
+                .request(),
+            (outcome) => outcome
+        );
+    }
+
+    async estimateGas(
+        request: LocalEstimate,
+        blockNumber?: number
+    ): Promise<ProvenAnswer<LocalEstimateOutcome>> {
+        return answered(
+            await this.root.rpc.lightClient
+                .estimateGas(
                     {
                         ...request,
                         value: request.value?.toString()

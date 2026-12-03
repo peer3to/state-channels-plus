@@ -8,12 +8,14 @@ import type {
     LightClient,
     NodeId,
     LocalCallOutcome,
+    LocalEstimateOutcome,
     ProvenAnswer
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClient";
 import type {
     PushedReply,
     ReadReply,
-    RemoteLocalCall
+    RemoteLocalCall,
+    RemoteLocalEstimate
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientBoundary";
 import { LIGHT_CLIENT_CHAINS } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientChain";
 import type {
@@ -105,6 +107,26 @@ export class LightClientService extends AInternalRpcService<LightClientRpcMethod
         return this.read(
             (lightClient) =>
                 lightClient.call(
+                    {
+                        ...request,
+                        value:
+                            request.value === undefined
+                                ? undefined
+                                : BigInt(request.value)
+                    },
+                    blockNumber
+                ),
+            (outcome) => outcome
+        );
+    }
+
+    public estimateGas(
+        request: RemoteLocalEstimate,
+        blockNumber?: number
+    ): Promise<ReadReply<LocalEstimateOutcome>> {
+        return this.read(
+            (lightClient) =>
+                lightClient.estimateGas(
                     {
                         ...request,
                         value:

@@ -1,12 +1,14 @@
 import type { LightClientService } from "./LightClientService";
 import type {
     LocalCallOutcome,
+    LocalEstimateOutcome,
     NodeId
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClient";
 import type {
     PushedReply,
     ReadReply,
-    RemoteLocalCall
+    RemoteLocalCall,
+    RemoteLocalEstimate
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientBoundary";
 import type {
     ContractAddress,
@@ -20,6 +22,12 @@ export class LightClientRpcMethods extends AInternalRpcMethods<LightClientServic
         blockNumber?: number
     ): Promise<ReadReply<LocalCallOutcome>> {
         return this.service.call(request, blockNumber);
+    }
+    public estimateGas(
+        request: RemoteLocalEstimate,
+        blockNumber?: number
+    ): Promise<ReadReply<LocalEstimateOutcome>> {
+        return this.service.estimateGas(request, blockNumber);
     }
     public getStorageAt(
         address: string,

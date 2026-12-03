@@ -1,7 +1,9 @@
+import type { AccessListEntry } from "./IntrinsicGas";
 import type {
     LightClient,
     LocalCall,
     LocalCallOutcome,
+    LocalEstimate,
     ProvenAnswer
 } from "./LightClient";
 import { NotLocalError } from "./LightClientUnavailableError";
@@ -21,7 +23,12 @@ export type LocalAnswer =
 /** What a read of the light client asks of it: {@link LightClient}'s reads, here or across a root boundary. */
 export type LightClientReads = Pick<
     LightClient,
-    "call" | "getStorageAt" | "getBalance" | "getTransactionCount" | "getCode"
+    | "call"
+    | "estimateGas"
+    | "getStorageAt"
+    | "getBalance"
+    | "getTransactionCount"
+    | "getCode"
 >;
 
 /** A request the light client can answer, ready to run; it answers with the block that proved it. */
@@ -75,13 +82,37 @@ function isQuantity(value: unknown): value is string {
     );
 }
 
-/** The call `eth_call`'s `params` ask for, or undefined when the nodes must run it. */
-export function parseCall(params: unknown[]): LocalCall | undefined {
+/**
+ * The fields an `eth_estimateGas` may carry besides the call's own. The
+ * estimate runs the call with the block's gas limit and no fee, so `gas` and
+ * the fee fields change nothing in it.
+ */
+const ESTIMATE_FIELDS: ReadonlySet<string> = new Set([
+    "gas",
+    "gasPrice",
+    "maxFeePerGas",
+    "maxPriorityFeePerGas",
+    "accessList"
+]);
+
+/**
+ * The call `eth_call`'s `params` ask for, or undefined when the nodes must
+ * run it. `extraFields` names the fields besides the supported ones that the
+ * caller takes care of.
+ */
+export function parseCall(
+    params: unknown[],
+    extraFields: ReadonlySet<string> = new Set()
+): LocalCall | undefined {
     const [tx, tag] = params;
     if (params.length > 2 || !blockOfTag(tag)) return undefined;
     if (typeof tx !== "object" || tx === null) return undefined;
     const fields = tx as Record<string, unknown>;
-    if (!Object.keys(fields).every((name) => SUPPORTED_CALL_FIELDS.has(name)))
+    if (
+        !Object.keys(fields).every(
+            (name) => SUPPORTED_CALL_FIELDS.has(name) || extraFields.has(name)
+        )
+    )
         return undefined;
     const data = fields.data ?? fields.input ?? "0x";
     const { from, to, value } = fields;
@@ -97,6 +128,44 @@ export function parseCall(params: unknown[]): LocalCall | undefined {
         to,
         data,
         value: value === undefined ? undefined : BigInt(value)
+    };
+}
+
+/** The access list `value` names, or undefined when it is not one. */
+function parseAccessList(value: unknown): AccessListEntry[] | undefined {
+    if (!Array.isArray(value)) return undefined;
+    const list: AccessListEntry[] = [];
+    for (const entry of value) {
+        if (typeof entry !== "object" || entry === null) return undefined;
+        const { address, storageKeys } = entry as Record<string, unknown>;
+        if (
+            !isAddress(address) ||
+            !Array.isArray(storageKeys) ||
+            !storageKeys.every((key) => isHexString(key, 32))
+        )
+            return undefined;
+        list.push({ address, storageKeys });
+    }
+    return list;
+}
+
+/**
+ * The simulation `eth_estimateGas`'s `params` ask for and the block it names,
+ * or undefined when it is not a call the light client simulates: a creation,
+ * or a field it does not know.
+ */
+export function parseEstimate(
+    params: unknown[]
+): { estimate: LocalEstimate; blockNumber?: number } | undefined {
+    const call = parseCall(params, ESTIMATE_FIELDS);
+    if (!call) return undefined;
+    const { accessList } = params[0] as Record<string, unknown>;
+    const parsedList =
+        accessList === undefined ? undefined : parseAccessList(accessList);
+    if (accessList !== undefined && !parsedList) return undefined;
+    return {
+        estimate: { ...call, accessList: parsedList },
+        blockNumber: blockOfTag(params[1])!.number
     };
 }
 

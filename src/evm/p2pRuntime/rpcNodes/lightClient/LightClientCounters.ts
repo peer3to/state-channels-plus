@@ -1,3 +1,4 @@
+import type { LocalEstimateOutcome } from "./LightClient";
 import type { LightClientStages } from "./lightClientWire";
 
 /**
@@ -40,6 +41,35 @@ export type ReadComparisonCounters = {
     differed: number;
     /** Not compared: the node gave no answer to the read at that block. */
     notCompared: number;
+};
+
+/**
+ * With the reads compared (`LIGHT_CLIENT_COMPARE_READS`, for tests): how the
+ * `eth_estimateGas` requests were simulated locally. Each request counts in
+ * exactly one of them.
+ */
+export type GasComparisonCounters = {
+    /** Simulated locally; the record holds the outcome next to the node's answer. */
+    compared: number;
+    /** Not simulated: the request is not a call the light client runs, or the call runs on the node. */
+    notLocal: number;
+    /** Not simulated because the light client failed; each is logged as an error. */
+    failed: number;
+};
+
+/** One `eth_estimateGas` the node answered and the light client simulated, for the gas measurement. */
+export type GasEstimateRecord = {
+    /** The transaction as asked: the fields the simulation takes. */
+    params: { from?: string; to?: string; data?: string; value?: string };
+    /** The number of the block the simulation ran at; absent when it did not run. */
+    block?: number;
+    /** The node's answer: the estimate as hex, or its error's message. */
+    node: { result: string } | { error: string };
+    /** The simulation's outcome, or why there is none. */
+    local:
+        | LocalEstimateOutcome
+        | { kind: "notLocal"; message: string }
+        | { kind: "failed"; message: string };
 };
 
 /** Unix milliseconds of the stages one accepted pushed block passed, node and peer. */
