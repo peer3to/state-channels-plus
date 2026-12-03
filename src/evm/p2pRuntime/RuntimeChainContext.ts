@@ -1,11 +1,15 @@
 import type { EvmCustomPrecompileManifest } from "@/evm/EvmCustomPrecompiles";
-import { PEER3_LIGHT_CLIENT_CHAIN } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientChain";
+import {
+    PEER3_EXECUTION_FAILURE_MESSAGES,
+    PEER3_LIGHT_CLIENT_CHAIN
+} from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientChain";
 import LightClientRpcProvider from "@/evm/p2pRuntime/rpcNodes/LightClientRpcProvider";
 import MultiRpcProvider from "@/evm/p2pRuntime/rpcNodes/MultiRpcProvider";
 import RpcNodeProvider, {
     type ExpectedChain
 } from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
 import type { AInternalRpcRoot } from "@/rpc/internal/AInternalRpcRoot";
+import { CHAIN_BLOCK_TIME_MS } from "@/utils/chainRead";
 import { assertLogQueryMaxBlocks, type Config } from "@/utils/config";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import type { Logger } from "@/utils/logging/Logger";
@@ -95,7 +99,13 @@ export async function createRpcNodesProvider(
 ): Promise<MultiRpcProvider> {
     const expectedChain: ExpectedChain = {};
     const nodes = resolveProviderUrls(config).map(
-        (url) => new RpcNodeProvider(url, logger, expectedChain)
+        (url) =>
+            new RpcNodeProvider(
+                url,
+                logger,
+                expectedChain,
+                PEER3_EXECUTION_FAILURE_MESSAGES
+            )
     );
     if (!(await anyNodeConnected(nodes))) {
         const failures = await Promise.all(
@@ -112,6 +122,7 @@ export async function createRpcNodesProvider(
         );
     }
     return new LightClientRpcProvider(nodes, logger, PEER3_LIGHT_CLIENT_CHAIN, {
+        passDelayMs: CHAIN_BLOCK_TIME_MS,
         comparesReads: config.LIGHT_CLIENT_COMPARE_READS,
         dedicatedThread: config.LIGHT_CLIENT_DEDICATED_THREAD,
         owner,

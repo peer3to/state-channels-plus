@@ -144,6 +144,21 @@ export const PEER3_LIGHT_CLIENT_CHAIN: LightClientChain = {
     blockTimeMs: 2_000
 };
 
+/**
+ * What the peer3 node (`zero-fee-runtime`, Frontier's `eth_call` and
+ * `eth_estimateGas`) answers when a call's execution fails without
+ * reverting: `-32603` with one of these messages and no revert data, the
+ * shape of a read it cannot serve. Recorded from the node on 3 Dec 2026
+ * (`zero-fee-node-lc-gas`, peer3-parachain PR #9 at ddf1bf7): out of gas
+ * answers "out of gas" for a call and for a gas limit below the intrinsic
+ * cost; an estimate that no gas limit satisfies answers "gas required
+ * exceeds allowance <limit>". A message listed here is a message prefix.
+ */
+export const PEER3_EXECUTION_FAILURE_MESSAGES: readonly string[] = [
+    "out of gas",
+    "gas required exceeds allowance"
+];
+
 /** The chains a light client root can serve, by {@link LightClientChain.name}. */
 export const LIGHT_CLIENT_CHAINS: ReadonlyMap<string, LightClientChain> =
     new Map([[PEER3_LIGHT_CLIENT_CHAIN.name, PEER3_LIGHT_CLIENT_CHAIN]]);

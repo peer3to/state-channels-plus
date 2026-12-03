@@ -39,14 +39,20 @@ import {
     assertHeldRequestAnsweredAfterRestore,
     assertNeverConnectedNodeFailsAtOnce,
     assertInternalErrorWithRevertDataIsFinal,
+    assertNodeInternalErrorAnsweredOnSecondPass,
     assertNodeInternalErrorFailsCallOver,
-    assertNodeInternalErrorFinalWithoutConnectedNextNode,
-    assertNodeInternalErrorOfEveryNodeIsFinal,
+    assertNumberedBlockMissingBelowHeadFailsOver,
+    assertOutOfGasIsFinal,
+    assertOutOfGasUnlistedIsNoAnswer,
+    assertPrunedStateOfEveryNodeEndsAfterThreePasses,
+    assertUnknownBlockFailsReadOver,
+    assertNodeInternalErrorWithoutConnectedNextNodeEndsAfterThreePasses,
+    assertNodeInternalErrorOfEveryNodeEndsAfterThreePasses,
     assertMissingLatestBlockFailsOver,
-    assertMissingLatestBlockOfEveryNodeIsFinal,
-    assertMissingLatestBlockOfEveryNodeRetriedOnce,
+    assertMissingLatestBlockOfEveryNodeEndsAfterThreePasses,
+    assertMissingLatestBlockOfEveryNodeAnsweredOnSecondPass,
     assertMissingNumberedBlockIsAnswer,
-    assertInternalErrorBeatsMissingLatestBlock,
+    assertInternalErrorIsTheCauseOverMissingLatestBlock,
     assertReadFailsOverWhenNodeDropsMidRequest,
     assertReadsFailOverToNextNode,
     assertRefusedNodeKeepsReconnecting,
@@ -187,8 +193,32 @@ describe("MultiRpcProvider", () => {
         await assertNodeInternalErrorFailsCallOver();
     });
 
-    it("rejects a call with the internal error when every node answers with it", async () => {
-        await assertNodeInternalErrorOfEveryNodeIsFinal();
+    it("rejects a call with a ChainReadFailedError after three passes when every node answers with its internal error", async () => {
+        await assertNodeInternalErrorOfEveryNodeEndsAfterThreePasses();
+    });
+
+    it("answers a call on the second pass when every node first answers with its internal error", async () => {
+        await assertNodeInternalErrorAnsweredOnSecondPass();
+    });
+
+    it("rejects a read at a block whose state every node discarded with a ChainReadFailedError after three passes", async () => {
+        await assertPrunedStateOfEveryNodeEndsAfterThreePasses();
+    });
+
+    it("passes out of gas, which the chain lists, to the caller as the chain's answer without a second pass or node", async () => {
+        await assertOutOfGasIsFinal();
+    });
+
+    it("fails a call that runs out of gas over to the next node while no node lists that message", async () => {
+        await assertOutOfGasUnlistedIsNoAnswer();
+    });
+
+    it("fails a read over to the next node when the first answers with an unknown block", async () => {
+        await assertUnknownBlockFailsReadOver();
+    });
+
+    it("fails a block read by number over to the next node when the first answers null at or below its pushed head", async () => {
+        await assertNumberedBlockMissingBelowHeadFailsOver();
     });
 
     it("passes a transaction's internal error to the caller without sending it to the next node", async () => {
@@ -199,8 +229,8 @@ describe("MultiRpcProvider", () => {
         await assertInternalErrorWithRevertDataIsFinal();
     });
 
-    it("rejects a call with the internal error at once when no other node is connected", async () => {
-        await assertNodeInternalErrorFinalWithoutConnectedNextNode();
+    it("rejects a call with a ChainReadFailedError after three passes over the one connected node", async () => {
+        await assertNodeInternalErrorWithoutConnectedNextNodeEndsAfterThreePasses();
     });
 
     it("fails a latest block read over to the next node when the first answers with no block", async () => {
@@ -208,15 +238,15 @@ describe("MultiRpcProvider", () => {
     });
 
     it("answers a latest block read on a second pass when every node first answers with no block", async () => {
-        await assertMissingLatestBlockOfEveryNodeRetriedOnce();
+        await assertMissingLatestBlockOfEveryNodeAnsweredOnSecondPass();
     });
 
-    it("rejects a latest block read when every node answers with no block twice", async () => {
-        await assertMissingLatestBlockOfEveryNodeIsFinal();
+    it("rejects a latest block read with a ChainReadFailedError when every node answers with no block in three passes", async () => {
+        await assertMissingLatestBlockOfEveryNodeEndsAfterThreePasses();
     });
 
-    it("rejects a latest block read with the internal error, without a second pass, when the other node answers with no block", async () => {
-        await assertInternalErrorBeatsMissingLatestBlock();
+    it("rejects a latest block read with the internal error as the cause when the other node answers with no block", async () => {
+        await assertInternalErrorIsTheCauseOverMissingLatestBlock();
     });
 
     it("answers a block read by an unmined number with no block without failing over", async () => {

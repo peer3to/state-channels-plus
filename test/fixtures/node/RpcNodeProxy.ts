@@ -219,6 +219,11 @@ export class RpcNodeProxy {
         JsonRpcMethod,
         JsonRpcErrorObject
     >();
+    /** Method -> the block tag and the error this proxy answers every request of it at that tag with, unforwarded. */
+    private readonly rejectedAtBlockTags = new Map<
+        JsonRpcMethod,
+        { blockTag: unknown; error: JsonRpcErrorObject }
+    >();
     /** Requests this proxy answered with an error, in order. */
     private readonly failedRequests: ForwardedRequest[] = [];
     /** Method -> the result this proxy answers its requests with, unforwarded. */
@@ -345,6 +350,18 @@ export class RpcNodeProxy {
     /** Answer every `method` request with `error`, unforwarded, as a node that does not serve it. */
     rejectRequests(method: JsonRpcMethod, error: JsonRpcErrorObject): void {
         this.rejectedMethods.set(method, error);
+    }
+
+    /**
+     * Answer every `method` request whose last param is `blockTag` with
+     * `error`, unforwarded; the same method at another block is forwarded.
+     */
+    rejectRequestsAtBlockTag(
+        method: JsonRpcMethod,
+        blockTag: unknown,
+        error: JsonRpcErrorObject
+    ): void {
+        this.rejectedAtBlockTags.set(method, { blockTag, error });
     }
 
     /** Answer every `method` request with an error until {@link stopFailingRequests}. */
@@ -621,6 +638,20 @@ export class RpcNodeProxy {
             if (method && id !== undefined && rejection) {
                 this.failedRequests.push({ method, params });
                 reply({ error: rejection });
+                return;
+            }
+            const rejectedAtTag = method
+                ? this.rejectedAtBlockTags.get(method)
+                : undefined;
+            if (
+                method &&
+                id !== undefined &&
+                rejectedAtTag &&
+                Array.isArray(params) &&
+                params.at(-1) === rejectedAtTag.blockTag
+            ) {
+                this.failedRequests.push({ method, params });
+                reply({ error: rejectedAtTag.error });
                 return;
             }
             const failures = method

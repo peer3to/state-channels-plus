@@ -5,7 +5,7 @@ import type {
 } from "@/agreementManager/AgreementManager";
 import { DisconnectPolicy } from "@/DisconnectPolicy";
 import { END_OF_BLOCK_LOG_INDEX } from "@/eventHandlers/EventHandler";
-import { isNodeInternalError } from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
+import { isCannotAnswerNow } from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
 import { Block, StateSnapshot } from "@/models";
 import type P2PManager from "@/P2PManager";
 import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
@@ -629,7 +629,7 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
                         // reduction (REQ-MIRROR-6): the sync ends without one
                         if (
                             !ethers.isError(e, "CALL_EXCEPTION") ||
-                            isNodeInternalError(e)
+                            isCannotAnswerNow(e)
                         )
                             throw e;
                         this.logger.debug(

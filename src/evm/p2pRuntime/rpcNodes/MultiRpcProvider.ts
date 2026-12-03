@@ -1,5 +1,5 @@
 import {
-    isNodeInternalError,
+    isCannotAnswerNow,
     type NodeSocket,
     NodeSocketSubscriptions,
     paramsOf
@@ -7,6 +7,7 @@ import {
 import type RpcNodeProvider from "./RpcNodeProvider";
 import type { ChannelId } from "@/types/types";
 import { sleep } from "@/utils";
+import { ChainReadFailedError } from "@/utils/chainRead";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import type { Logger } from "@/utils/logging/Logger";
 import {
@@ -19,6 +20,7 @@ import {
     type Listener,
     Log,
     isError,
+    isHexString,
     makeError,
     type Network,
     type PerformActionRequest,
@@ -36,27 +38,30 @@ type LogId = string;
 /** Block heights below the highest delivered log whose log ids are kept. */
 const REMEMBERED_LOG_BLOCKS = 128;
 
-/**
- * Pause before a second pass over the nodes when each answered the latest
- * block read with no block: they import a new head at about the same time.
- */
-const MISSING_LATEST_BLOCK_RETRY_MS = 100;
+/** Passes over the nodes a read makes while no node can answer it, the first one included. */
+const CHAIN_READ_PASSES = 3;
 
 /**
- * Whether a node answered the latest block read with no block. The latest
- * block always exists, so it is a node fault: Besu answers null for an
- * instant around importing a new head. A block read by number may be null:
- * that block is not mined yet.
+ * Whether a node answered a block read with no block that it must have. The
+ * latest block always exists, so null is a node fault: Besu answers null for
+ * an instant around importing a new head. A block read by number is null
+ * for a block not mined yet, so it is a fault only at or below the head the
+ * node's own socket pushed.
  */
-function isMissingLatestBlock(
+function isMissingBlock(
     method: string,
     params: unknown[],
-    result: unknown
+    result: unknown,
+    nodeHead: BlockNumber | undefined
 ): boolean {
+    if (result != null || method !== "eth_getBlockByNumber") return false;
+    const [tag] = params;
+    if (tag === "latest") return true;
     return (
-        result == null &&
-        method === "eth_getBlockByNumber" &&
-        params[0] === "latest"
+        nodeHead !== undefined &&
+        typeof tag === "string" &&
+        isHexString(tag) &&
+        Number(tag) <= nodeHead
     );
 }
 
@@ -218,6 +223,8 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
      * socket pushed one and again once the socket ended.
      */
     private readonly nodeHeads = new Map<RpcNodeProvider, BlockNumber>();
+    /** The pause between two passes over the nodes of a read no node can answer. */
+    private readonly passDelayMs: number;
 
     get requestCount(): number {
         return this.sentRequestCount;
@@ -234,7 +241,16 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
         );
     }
 
-    constructor(nodes: readonly RpcNodeProvider[], logger: Logger) {
+    constructor(
+        nodes: readonly RpcNodeProvider[],
+        logger: Logger,
+        {
+            passDelayMs
+        }: {
+            /** How long a read waits before another pass over the nodes: the chain's block time. */
+            passDelayMs: number;
+        }
+    ) {
         // cacheTimeout -1: ethers keeps a failed answer for 250 ms and would
         // hand it to a retry of the same request without asking a node
         super(undefined, {
@@ -243,6 +259,7 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
             cacheTimeout: -1
         });
         this.nodes = nodes;
+        this.passDelayMs = passDelayMs;
         this.logger = logger.child({ component: "RpcNodes" });
         for (const node of nodes) {
             node.watchConnectionLoss(() => {
@@ -305,8 +322,9 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
 
     // Implements JsonRpcApiProvider._send: each request goes to the first
     // connected node and fails over to the next one when that node drops,
-    // answers a read with its internal error and no revert data, or answers
-    // the latest block read with no block.
+    // cannot answer a read now (see isCannotAnswerNow) or answers a block
+    // read with a block it must have as null. When no node answers, the nodes
+    // are tried again after a block time, CHAIN_READ_PASSES passes in all.
     async _send(
         payload: JsonRpcPayload | Array<JsonRpcPayload>
     ): Promise<Array<JsonRpcResult | JsonRpcError>> {
@@ -335,12 +353,16 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
         try {
             return await super.estimateGas(tx);
         } catch (error) {
-            if (!isError(error, "CALL_EXCEPTION") || tx.blockTag != null)
+            const hasNoVerdict = error instanceof ChainReadFailedError;
+            if (
+                !(isError(error, "CALL_EXCEPTION") || hasNoVerdict) ||
+                tx.blockTag != null
+            )
                 throw error;
             try {
                 return await super.estimateGas({ ...tx, blockTag: "latest" });
             } catch (latestError) {
-                throw isNodeInternalError(error) ? latestError : error;
+                throw hasNoVerdict ? latestError : error;
             }
         }
     }
@@ -420,15 +442,19 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
         return this.nodes.find((node) => node.isConnected);
     }
 
-    /** The answer to `request` from the first node that gives one, and that node. */
+    /**
+     * The answer to `request` from the first node that gives one, and that
+     * node. A pass over the nodes in which none could answer is repeated
+     * after the pass delay; after {@link CHAIN_READ_PASSES} passes the read
+     * fails with a `ChainReadFailedError`.
+     */
     protected async forward(
         request: JsonRpcPayload
     ): Promise<{ answer: JsonRpcResult; answeredBy: RpcNodeProvider }> {
         const params = paramsOf(request);
-        let hasRetriedMissingBlock = false;
-        for (;;) {
+        for (let pass = 1; ; ) {
             this.assertServing(request.method);
-            let internalError: unknown;
+            let unanswered: unknown;
             let missingBlock: Error | undefined;
             for (const node of this.nodes) {
                 let fault: unknown;
@@ -439,10 +465,11 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
                     );
                     if (!sent) continue;
                     if (
-                        !isMissingLatestBlock(
+                        !isMissingBlock(
                             request.method,
                             params,
-                            sent.result
+                            sent.result,
+                            this.nodeHeads.get(node)
                         )
                     )
                         return {
@@ -450,13 +477,13 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
                             answeredBy: node
                         };
                     fault = missingBlock = makeError(
-                        "RPC node answered the latest block read with no block",
+                        "RPC node answered a block read with no block",
                         "UNKNOWN_ERROR",
                         { request }
                     );
                 } catch (error) {
-                    if (!isNodeInternalError(error)) throw error;
-                    fault = internalError = error;
+                    if (!isCannotAnswerNow(error)) throw error;
+                    fault = unanswered = error;
                 }
                 this.logger.warn("RPC node failed a request", {
                     method: request.method,
@@ -464,11 +491,11 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
                     ...LoggerUtils.getRpcNodeMetadata(node.url)
                 });
             }
-            if (internalError) throw internalError;
-            if (missingBlock) {
-                if (hasRetriedMissingBlock) throw missingBlock;
-                hasRetriedMissingBlock = true;
-                await sleep(MISSING_LATEST_BLOCK_RETRY_MS);
+            const failure = unanswered ?? missingBlock;
+            if (failure) {
+                if (pass++ >= CHAIN_READ_PASSES)
+                    throw new ChainReadFailedError(failure);
+                await sleep(this.passDelayMs);
                 continue;
             }
             // destroyed while the request was on a node

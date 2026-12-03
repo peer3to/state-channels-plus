@@ -241,20 +241,23 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         logger: Logger,
         chain: LightClientChain,
         {
+            passDelayMs,
             comparesReads = false,
             dedicatedThread = true,
             owner,
             customPrecompiles = []
         }: {
+            /** How long a read waits before another pass over the nodes: the chain's block time. */
+            passDelayMs: number;
             comparesReads?: boolean;
             /** Whether the light client root runs in a worker of its own. */
             dedicatedThread?: boolean;
             owner?: AInternalRpcRoot;
             /** The application's precompiles, which the light client's EVM runs. */
             customPrecompiles?: EvmCustomPrecompileManifest[];
-        } = {}
+        }
     ) {
-        super(nodes, logger);
+        super(nodes, logger, { passDelayMs });
         this.chain = chain;
         this.comparesReads = comparesReads;
         this.owner = owner;
