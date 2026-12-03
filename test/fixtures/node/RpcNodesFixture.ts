@@ -2176,10 +2176,10 @@ export async function assertConnectingNodeWakesAWaitingRead(): Promise<void> {
             // the second node connects, with no head known yet: it is asked
             proxies[1].restore();
 
-            expect(
-                (await Promise.race([read, sleep(5_000)])) as bigint
-            ).to.be.a("bigint");
+            // bounded wait: the cap is 40 s, a wake answers within a reconnect
+            await Promise.race([read, sleep(5_000)]);
             expect(isAnswered).to.equal(true);
+            expect(await read).to.be.greaterThan(0n);
             expect(
                 proxies.map((proxy) => proxy.forwardedCount("eth_getBalance"))
             ).to.deep.equal([0, 1]);
@@ -2589,10 +2589,7 @@ export async function assertLogPageOverPrunedStateIsNotHandedOverWithItsLogs(): 
                 node,
                 await emitter.emitLog()
             );
-            const readPages = async (): Promise<{
-                handedOver: Log[];
-                failure: Awaited<ReturnType<typeof readLogPages>>;
-            }> => {
+            const readPages = async () => {
                 const handedOver: Log[] = [];
                 const failure = await readLogPages(
                     rpcNode,
