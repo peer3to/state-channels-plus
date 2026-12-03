@@ -5,7 +5,7 @@ import RpcNodeProvider, {
 import { assertLogQueryMaxBlocks, type Config } from "@/utils/config";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import type { Logger } from "@/utils/logging/Logger";
-import { Signer, Wallet } from "ethers";
+import { FeeData, Signer, Wallet } from "ethers";
 
 export interface RuntimeChainContext {
     provider: MultiRpcProvider;
@@ -118,5 +118,9 @@ export async function createRuntimeChainContext(
         ? new Wallet(secret)
         : Wallet.fromPhrase(secret);
     const provider = await createRpcNodesProvider(config, logger);
+    if (config.GAS_PRICE) {
+        const feeData = new FeeData(BigInt(config.GAS_PRICE), null, null);
+        provider.getFeeData = async () => feeData;
+    }
     return { provider, signer: wallet.connect(provider) };
 }

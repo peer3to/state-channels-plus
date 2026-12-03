@@ -58,6 +58,10 @@ export type Config = {
     // sent at no more than this, and a runtime whose replay requirement is
     // above it does not start.
     MAX_TRANSACTION_GAS: number;
+    // Gas price in wei that every real-chain transaction quotes, for a chain
+    // whose own quote it rejects (the peer3 parachain quotes 0 and rejects an
+    // unpaid transaction outside its free lane). 0 uses the chain's quote.
+    GAS_PRICE: number;
     // Crash log collection
     CRASH_LOG_UPLOAD_ENDPOINT: string;
     CRASH_LOG_API_TOKEN: string;
@@ -106,6 +110,7 @@ const DEFAULT_CONFIG: Config = {
     // the peer3 parachain runtime's MAX_TX_GAS (TransactionGasLimit). startup
     // refuses a replay requirement above it; the work around a replay must fit too
     MAX_TRANSACTION_GAS: 17_916_000,
+    GAS_PRICE: 0,
     // Crash log collection is enabled when upload endpoint is configured.
     CRASH_LOG_UPLOAD_ENDPOINT: "",
     CRASH_LOG_API_TOKEN: "",
