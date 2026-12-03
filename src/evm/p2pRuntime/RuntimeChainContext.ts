@@ -5,7 +5,7 @@ import RpcNodeProvider, {
 import { assertLogQueryMaxBlocks, type Config } from "@/utils/config";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import type { Logger } from "@/utils/logging/Logger";
-import { FeeData, Signer, Wallet } from "ethers";
+import { Signer, Transaction, Wallet } from "ethers";
 
 export interface RuntimeChainContext {
     provider: MultiRpcProvider;
@@ -119,8 +119,33 @@ export async function createRuntimeChainContext(
         : Wallet.fromPhrase(secret);
     const provider = await createRpcNodesProvider(config, logger);
     if (config.GAS_PRICE) {
-        const feeData = new FeeData(BigInt(config.GAS_PRICE), null, null);
-        provider.getFeeData = async () => feeData;
+        // A chain with a free lane quotes 0, so a transaction goes out free
+        // first; one the lane refuses goes again, same nonce, at GAS_PRICE.
+        const broadcast = provider.broadcastTransaction.bind(provider);
+        provider.broadcastTransaction = async (signed) => {
+            try {
+                return await broadcast(signed);
+            } catch (error) {
+                const tx = Transaction.from(signed);
+                if (
+                    tx.from !== wallet.address ||
+                    (tx.maxFeePerGas ?? tx.gasPrice) !== 0n
+                )
+                    throw error;
+                const paid = Transaction.from({
+                    type: 0,
+                    chainId: tx.chainId,
+                    nonce: tx.nonce,
+                    gasLimit: tx.gasLimit,
+                    gasPrice: BigInt(config.GAS_PRICE),
+                    to: tx.to,
+                    value: tx.value,
+                    data: tx.data
+                });
+                paid.signature = wallet.signingKey.sign(paid.unsignedHash);
+                return broadcast(paid.serialized);
+            }
+        };
     }
     return { provider, signer: wallet.connect(provider) };
 }

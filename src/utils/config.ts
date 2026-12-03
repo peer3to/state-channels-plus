@@ -58,9 +58,9 @@ export type Config = {
     // sent at no more than this, and a runtime whose replay requirement is
     // above it does not start.
     MAX_TRANSACTION_GAS: number;
-    // Gas price in wei that every real-chain transaction quotes, for a chain
-    // whose own quote it rejects (the peer3 parachain quotes 0 and rejects an
-    // unpaid transaction outside its free lane). 0 uses the chain's quote.
+    // Gas price in wei paid when a chain's free lane refuses a transaction
+    // sent at its quote of 0 (the peer3 parachain carries channel members'
+    // calls free and refuses the rest unpaid). 0: no retry.
     GAS_PRICE: number;
     // Crash log collection
     CRASH_LOG_UPLOAD_ENDPOINT: string;
