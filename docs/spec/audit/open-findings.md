@@ -275,12 +275,12 @@ Before, the refused attempt's deadline could end the join and emit `onLeftChanne
 funded submission. See
 [the owner report](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md)
 and
-[`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v).
+[`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp).
 
 **Disposition:** Luka resolved XO1 on 2026-10-11 (one logical join). The mapped cases
 [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P74`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md#unit-test-channel-join-service-1-bjkheb)–`.P77`
 and
-[`REQ-JOINSIG-1-8X1A4V.T1.P8`](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v.t1.p8)–`.P11`
+[`REQ-JOINSIG-1-D5P6WP.T1.P8`](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp.t1.p8)–`.P11`
 passed in the recorded full SDK gate. The RO1 retirement of already-running checks is implemented;
 its interleaving case is added in this pass, and its verification is pending the next gate. Review
 six FR1 is implemented separately (`checkJoinDropped`).
@@ -446,7 +446,7 @@ that holds for the worst case it can reach, and a test chain that enforces the l
 ### FIND-MEMBERSHIP-READ-OWNER-1-8826AS
 
 **Current gap:** _Resolved for implementation (2026-10-11)._ The accepted consolidation under
-[`REQ-SDK-ARCH-1-7H14H6` (Explicit ownership)](../specification/runtime/sdk.md#req-sdk-arch-1-7h14h6)
+[`REQ-SDK-ARCH-1-RB8R22` (Explicit ownership)](../specification/runtime/sdk.md#req-sdk-arch-1-rb8r22)
 is implemented:
 [MembershipService](../implementation/source/src/stateManager/membership/MembershipService.ts.md)
 owns `isSignerPendingAtLastPendingSetChange` (the pending observation for the force-join counters, pinned at the last handled pending-set event; formerly the mirror-only `isSignerPendingInMirror`),
@@ -508,7 +508,7 @@ and reach ethers as a `CALL_EXCEPTION`; this cannot be settled from the source.
 A local failure on a window the chain has not reduced is no verdict since
 [`REQ-SYNC-4-AWHFPA` (No verdict for a dispute window the chain has not reduced)](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa); the verdict on a reduced window
 and the gas bound stay open.
-The local-mirror failure rule ([`REQ-MIRROR-4-H9C4YS` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-h9c4ys)) forbids turning local resource failures into verdicts.
+The local-mirror failure rule ([`REQ-MIRROR-4-YFM94G` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-yfm94g)) forbids turning local resource failures into verdicts.
 The sync failure rule ([`INV-SYNC-3-A7A2ED` (Fail-closed with caller-owned consequence)](../specification/peer-communication/synchronization.md#inv-sync-3-a7a2ed)) separates invalid evidence from internal failures.
 
 **Update (2026-12-03).** The peer3 node reports a call that runs out of gas as the internal error (-32603) with the
@@ -1066,7 +1066,7 @@ caller at once with the disposal rejection; each operation's later outcome is dr
 
 ### FIND-JOIN-2-EK5DWW
 
-**Defect:** _Open (2026-10-15, engineer: deferred)._ Concurrent first joins (and top-ups) to one channel are not coordinated: each joiner collects and submits on its own, so every join that lands first refuses the others' in-flight submissions (`ErrorJoinChannelConfirmationNotThresholdSigned`), and each refused joiner collects again and pays gas for another submission. [`ChannelJoinService.runJoin`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md) and `runTopUp` mitigate it with the recursive retry, capped at the channel's maximum participant count ([`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v)), so the joins still land within the retry cap (snapshot-move refusals share it), but with N concurrent joiners the last one can need up to N collections and N funded submissions, most of them refused.
+**Defect:** _Open (2026-10-15, engineer: deferred)._ Concurrent first joins (and top-ups) to one channel are not coordinated: each joiner collects and submits on its own, so every join that lands first refuses the others' in-flight submissions (`ErrorJoinChannelConfirmationNotThresholdSigned`), and each refused joiner collects again and pays gas for another submission. [`ChannelJoinService.runJoin`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md) and `runTopUp` mitigate it with the recursive retry, capped at the channel's maximum participant count ([`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp)), so the joins still land within the retry cap (snapshot-move refusals share it), but with N concurrent joiners the last one can need up to N collections and N funded submissions, most of them refused.
 
 **Proposed direction:** Coordinate concurrent join attempts in `JoinChannelService` (for example, joiners learn of each other's in-flight joins through the countersignature requests and sequence or combine their collections), so fewer joins race on chain and fewer refused submissions burn gas. Deferred by Luka on 2026-10-15; the recursive retry stays the current mitigation.
 
@@ -1367,7 +1367,7 @@ block before sending it, so an honest one can prove it; a replayer cannot, and t
 [`REQ-BLOCK-PIPE-4-CF52J6.T1.P10`](../specification/block-progression/block-processing.md#req-block-pipe-4-cf52j6.t1.p10)).
 Engineer decision (Luke, 2026-10-27). Revised 2026-11-27: since the disputed-fork check reads the chain, a replayed block
 of a fork the chain still shows as disputed is dropped at ingest without a probe
-([`REQ-BLOCK-PIPE-4-CF52J6.T1.P11`](../specification/block-progression/block-processing.md#req-block-pipe-4-cf52j6.t1.p11));
+([`REQ-BLOCK-PIPE-4-CF52J6.T1.P12`](../specification/block-progression/block-processing.md#req-block-pipe-4-cf52j6.t1.p12));
 the probe above still runs once a later snapshot cleared the fork's dispute record.
 
 **Proposed direction:** None.
@@ -2305,7 +2305,7 @@ was rejected before ([`FIND-STORAGE-2-NK2XBF`](open-findings.md#find-storage-2-n
 
 **Fix:** a local recomputation that reverts on a window the chain has not reduced is no verdict; the
 sync waits for the chain's reduction, after which the recomputation returns the chain's result and
-nothing depends on the local inbound head ([`REQ-SYNC-4-AWHFPA` (No verdict for a dispute window the chain has not reduced)](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa)). Since the mirror removal ([`REQ-MIRROR-6-0WSB4V` (Replicated channel state is read from the chain, proven when the light client…)](../specification/enforcement/local-mirror.md#req-mirror-6-0wsb4v)) the recomputation is an `eth_call` of the chain's `reduceAndFinalize`, which reads the chain's inbound head, so a joiner past the kill period no longer waits; P9 now checks that it syncs at once. Regressions: [`REQ-SYNC-4-AWHFPA.T1.P9`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p9), [`REQ-SYNC-4-AWHFPA.T1.P15`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p15), [`REQ-SYNC-4-AWHFPA.T1.P16`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p16).
+nothing depends on the local inbound head ([`REQ-SYNC-4-AWHFPA` (No verdict for a dispute window the chain has not reduced)](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa)). Since the mirror removal ([`REQ-MIRROR-6-0WSB4V` (Replicated channel state is read from the chain, proven when the light client…)](../specification/enforcement/local-mirror.md#req-mirror-6-0wsb4v)) the recomputation is an `eth_call` of the chain's `reduceAndFinalize`, which reads the chain's inbound head, so a joiner past the kill period no longer waits; P9 now checks that it syncs at once. Regressions: [`REQ-SYNC-4-AWHFPA.T1.P23`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p23), [`REQ-SYNC-4-AWHFPA.T1.P15`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p15), [`REQ-SYNC-4-AWHFPA.T1.P16`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p16).
 
 <a id="find-sync-4-kgp4kf"></a>
 
@@ -2868,7 +2868,7 @@ executor errors and chain RPC failures now propagate; only completed false resul
 Malformed checked peer bytes remain invalid evidence.
 
 **Proposed direction:** Current evidence is mapped under
-[`REQ-SP-9-RNXP56.T1`](../specification/disputes/state-proofs.md#req-sp-9-rnxp56.t1), including
+[`REQ-SP-9-V7XH7J.T1`](../specification/disputes/state-proofs.md#req-sp-9-v7xh7j.t1), including
 executor failure and local revert with no chain walk or stored counter. The removed
 tryVerifyStateProof/CALL_EXCEPTION policy is not the current rule.
 

@@ -6,9 +6,9 @@
 
 - [`REQ-LC-23-SBA62Q` (What the chain access answers from proven state and what goes to the endpoint…)](../../../../specification/runtime/light-client.md#req-lc-23-sba62q)
 - [`REQ-DISPUTE-PIPE-6-6FZB9M` (Minimal intervention and convergence)](../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-6-6fzb9m)
-- [`REQ-MIRROR-4-H9C4YS` (Local evaluation is funded and fails loudly)](../../../../specification/enforcement/local-mirror.md#req-mirror-4-h9c4ys)
+- [`REQ-MIRROR-4-YFM94G` (Local evaluation is funded and fails loudly)](../../../../specification/enforcement/local-mirror.md#req-mirror-4-yfm94g)
 - [`REQ-ENFSM-1-DKJCY2` (Injected context, bounded gas)](../../../../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2)
-- [`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](../../../../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v)
+- [`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../../../../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp)
 
 ## UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF
 

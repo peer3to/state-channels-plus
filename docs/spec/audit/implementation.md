@@ -6,7 +6,7 @@
 ## LocalDiamond is deleted — 2026-12-01
 
 For [`INV-MIRROR-1-VAF778` (Single implementation)](../specification/enforcement/local-mirror.md#inv-mirror-1-vaf778)
-and [`REQ-MIRROR-4-H9C4YS` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-h9c4ys).
+and [`REQ-MIRROR-4-YFM94G` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-yfm94g).
 `LocalDiamond` and its merged binding offered every chain getter against a local storage the mirror
 removal left empty. The three pure checks (`hasDisputeReason`, `isDisputeInboundAnchorBehindLatestState`,
 `isBlockAuthorParticipant`) are now `public pure` entries on
@@ -611,7 +611,7 @@ Luka decided these changes in the shared poker client manager plan (poker-contra
    work: the deadline against `Clock.getTimeInSeconds()`, and threshold membership through the new
    [MembershipService](../implementation/source/src/stateManager/membership/MembershipService.ts.md) `isSignerInThresholdSet`, which reads the local
    diamond mirror first and the chain only when the mirror does not list the signer. Requirement:
-   [`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v).
+   [`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp).
 4. [NetworkRpcRouter](../implementation/source/src/rpc/router/NetworkRpcRouter.ts.md) `onRpc` drops a frame whose transport is closed, and
    [WebRTCTransport](../implementation/source/src/transport/WebRTCTransport.ts.md) `onMessage` returns early on a closed transport. The old
    receive-after-close case of the network router family is deleted with its test. Requirement:
@@ -743,7 +743,7 @@ with [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P104`](../implementation/source/s
 [`REQ-JOINSIG-4-3NBKHK.T1.P7`](../specification/peer-communication/join-authorization.md#req-joinsig-4-3nbkhk.t1.p7)
 with [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P105`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md#unit-test-channel-join-service-1-bjkheb)
 (a full-channel refusal is not retried after the snapshot moves), and
-[`REQ-JOINSIG-1-8X1A4V.T1.P24`](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v.t1.p24)
+[`REQ-JOINSIG-1-D5P6WP.T1.P24`](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp.t1.p24)
 with [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P106`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md#unit-test-channel-join-service-1-bjkheb)
 (the top-up retry cap). Each of the five tests fails with its guard removed. They passed in the full SDK gate on
 2026-10-15 (`yarn test:parallel:distributed --test-parallel-script --test-browser`, 3847/3847).
@@ -773,24 +773,24 @@ refused attempt is marked retrying before the decision, a join that ended or a r
 collection submits nothing more, a collection that fails ends the join `SYNCED` without abort (a top-up returns
 `false` and keeps its participation), and a runtime disposed while a submission is pending handles no refusal.
 The specification states the rule in
-[`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v)
+[`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp)
 and [`REQ-TJOIN-5-Q795M7` (Phase-specific failure)](../specification/peer-communication/targeted-channel-join.md#req-tjoin-5-q795m7).
-Evidence: [`REQ-JOINSIG-1-8X1A4V.T1.P19`](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v.t1.p19)
+Evidence: [`REQ-JOINSIG-1-D5P6WP.T1.P19`](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp.t1.p19)
 with [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P93`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md#unit-test-channel-join-service-1-bjkheb)
 (two joins land one after another while the joiner's submissions are held; it lands on its third submission),
 [`REQ-TJOIN-5-Q795M7.T1.P25`](../specification/peer-communication/targeted-channel-join.md#req-tjoin-5-q795m7.t1.p25)
 with [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P97`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md#unit-test-channel-join-service-1-bjkheb)
-and [`REQ-JOINSIG-1-8X1A4V.T1.P22`](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v.t1.p22)
+and [`REQ-JOINSIG-1-D5P6WP.T1.P22`](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp.t1.p22)
 with [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P96`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md#unit-test-channel-join-service-1-bjkheb)
 (a join and a top-up whose snapshot moves twice); all three fail on the code with one retry. The cap:
-[`REQ-JOINSIG-1-8X1A4V.T1.P20`](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v.t1.p20)
+[`REQ-JOINSIG-1-D5P6WP.T1.P20`](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp.t1.p20)
 with [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P94`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md#unit-test-channel-join-service-1-bjkheb)
 (a channel of four, a snapshot move before each of five submissions) and
-[`REQ-JOINSIG-1-8X1A4V.T1.P21`](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v.t1.p21)
+[`REQ-JOINSIG-1-D5P6WP.T1.P21`](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp.t1.p21)
 with [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P95`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md#unit-test-channel-join-service-1-bjkheb)
 (the second landed join fills the channel; the retry's `ErrorTooManyParticipants` is final). The disposal guard
 keeps its evidence:
-[`REQ-JOINSIG-1-8X1A4V.T1.P18`](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v.t1.p18)
+[`REQ-JOINSIG-1-D5P6WP.T1.P18`](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp.t1.p18)
 with [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P92`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md#unit-test-channel-join-service-1-bjkheb).
 Concurrent joiners still race on chain and pay gas for refused submissions; coordinating them is deferred in
 [`FIND-JOIN-2-EK5DWW`](open-findings.md#find-join-2-ek5dww). These passed in the full SDK gate on 2026-10-15
@@ -816,7 +816,7 @@ with [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P100`](../implementation/source/s
 [`REQ-JOINSIG-4-3NBKHK.T1.P4`](../specification/peer-communication/join-authorization.md#req-joinsig-4-3nbkhk.t1.p4)
 with [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P101`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md#unit-test-channel-join-service-1-bjkheb)
 (a pending participant fills the channel; a seated-only read would collect),
-and the updated [`REQ-JOINSIG-1-8X1A4V.T1.P21`](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v.t1.p21) (now an abort). These passed in the full SDK gate on 2026-10-15
+and the updated [`REQ-JOINSIG-1-D5P6WP.T1.P21`](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp.t1.p21) (now an abort). These passed in the full SDK gate on 2026-10-15
 (`yarn test:parallel:distributed --test-parallel-script --test-browser`, 3847/3847).
 
 ## Lone leaver's self-removal reduction is never posted — 2026-10-14
@@ -959,7 +959,7 @@ No SDK or contract behavior changes are made for these failures; the sync-reduct
 ## PR #520 second-review corrections (2026-10-07)
 
 The local-first revert behavior is unchanged: local errors propagate without a chain fallback.
-The [local-mirror test plan](../specification/enforcement/local-mirror.md#req-mirror-4-h9c4ys.t1)
+The [local-mirror test plan](../specification/enforcement/local-mirror.md#req-mirror-4-yfm94g.t1)
 now names separate fatal-revert permutations for the four audit predicates and dispute construction.
 Their existing declarations are mapped in the
 [audit-read report](../verification/tests/test/unit/DisputeValidationServiceChainReads.test.ts.md)
@@ -1011,7 +1011,7 @@ failure keeps participation. A second submission failure is final under its exis
 Uncertain submissions are not retried. No code or test was changed by this decision. The
 intermediate-state and lifetime cases ([`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P74`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md#unit-test-channel-join-service-1-bjkheb)–`.P77`) are mapped to
 tests that passed in the recorded full SDK gate.
-Owning requirement: [`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v).
+Owning requirement: [`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp).
 
 ## Live blocks wait for the initial sync — 2026-10-11
 
@@ -1636,7 +1636,7 @@ rethrows it (`isInvalidStateTransitionError` in
 [evmErrorHandler.ts](../implementation/source/src/utils/evmErrorHandler.ts.md)) and
 [BlockIngestService.ts](../implementation/source/src/stateManager/ingest/BlockIngestService.ts.md)
 restores the state with no fraud proof and no dispute. The accepted residual (the 16.7M
-floor) is recorded under [`REQ-MIRROR-4-H9C4YS` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-h9c4ys)
+floor) is recorded under [`REQ-MIRROR-4-YFM94G` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-yfm94g)
 and in [security-assessment.md](security-assessment.md#local-evm-call-gas--2026-09-26).
 
 **Evidence memo.** [DisputeManager.ts](../implementation/source/src/disputeManager/DisputeManager.ts.md) owns it
@@ -1764,7 +1764,7 @@ state; the existing forge reduction and fraud-proof suites passed on the new cod
 the gas it was forwarded and returned no data, and re-throws every other failure unchanged
 ([LocalDisputeExecutor.sol.md](../implementation/source/contracts/V1/StateChannelDiamondProxy/LocalDisputeExecutor.sol.md)).
 The error stays an error, never an answer
-([`REQ-MIRROR-4-H9C4YS` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-h9c4ys)). The
+([`REQ-MIRROR-4-YFM94G` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-yfm94g)). The
 detection counts the 1/64 that the facet keeps when a nested call runs out of gas
 ([LocalDisputeExecutor.sol](../../../contracts/V1/StateChannelDiamondProxy/LocalDisputeExecutor.sol):
 `returnData.length == 0 && gasUsed + forwarded / 64 + 5_000 >= forwarded`), so an exhausted budget

@@ -516,7 +516,7 @@ Splitting replays across transactions is open as
 
 ## Local EVM call gas — 2026-09-26
 
-Local evaluation ([`REQ-MIRROR-4-H9C4YS` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-h9c4ys)) ran dispute predicates on the auditor's own contract
+Local evaluation ([`REQ-MIRROR-4-YFM94G` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-yfm94g)) ran dispute predicates on the auditor's own contract
 executor before the chain was asked (until 2026-11-27, below), and a Byzantine disputer controls the proof those predicates
 verify. The earlier 1e9-gas mirror budget let such a proof spin the executor thread about 60 times
 longer than the chain would run it. The engineer replaced it: each local EVM call is funded with the
@@ -528,7 +528,7 @@ cost at most about one more budget, so twice the requirement keeps a local trans
 refused where a funded chain replay runs it, within the chain's block gas limit. The rest of a
 dispute call (proof checks, restoring the machine's state) is funded on chain through the sender's
 estimate, and the local call gets no such addition. A local predicate whose work does not fit the
-granted gas fails locally; the error propagates without a chain fallback ([`REQ-MIRROR-4-H9C4YS` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-h9c4ys)), so the consequence is failed local audit work, not a false verdict. A local state transition has no chain answer to fall back to. Until
+granted gas fails locally; the error propagates without a chain fallback ([`REQ-MIRROR-4-YFM94G` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-yfm94g)), so the consequence is failed local audit work, not a false verdict. A local state transition has no chain answer to fall back to. Until
 2026-09-27 every failed local `stateTransition` was read as an invalid transition, so a node whose
 local call was under-funded, whose call frame ran out of gas outside the transition, or whose
 executor failed would build a fraud proof against an honest author, and could start a dispute on
@@ -791,7 +791,7 @@ a read at the latest block has no monotonic guard across endpoints ([`FIND-RPC-1
 and a calldata post that fails is not sent again ([`FIND-RPC-9-07ZG44`](open-findings.md#find-rpc-9-07zg44)).
 
 A join-signature responder now answers from local reads
-([`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v)): the deadline against its own protocol
+([`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp)): the deadline against its own protocol
 time, and its threshold membership from its local view, with a chain read only when that view does not
 list it. A probe no longer costs the responder chain reads while its view lists it. A responder whose
 protocol time is behind chain time can sign a join whose deadline chain time already passed;

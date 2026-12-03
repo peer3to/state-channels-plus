@@ -766,7 +766,7 @@ recovery is implied. This blocks a recovery guarantee for a lost race, not the s
 Raised 2026-10-11. A top-up uses the same confirmation as a first join: the threshold set countersigns it,
 and it is pinned to the channel's on-chain snapshot, so a snapshot move before the submission lands refuses
 it and needs a fresh collection ([join authorization](peer-communication/join-authorization.md),
-[`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](peer-communication/join-authorization.md#req-joinsig-1-8x1a4v)).
+[`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](peer-communication/join-authorization.md#req-joinsig-1-d5p6wp)).
 A top-up comes from a signer that is already a participant: no state can reach the chain without that
 signer, so the pin protects nothing that the signer's own signatures do not already protect.
 
@@ -788,7 +788,7 @@ Until the adoption of the reduced fork lands on chain, that snapshot is the disp
 collection and its submission race the adoption, which changes the snapshot and can change the
 threshold set.
 
-Owner: [`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](peer-communication/join-authorization.md#req-joinsig-1-8x1a4v).
+Owner: [`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](peer-communication/join-authorization.md#req-joinsig-1-d5p6wp).
 Alternatives: (1) keep collecting against the current on-chain snapshot and rely on the snapshot-move
 retry (current); (2) a collector waits until the chain shows an undisputed snapshot before it collects.
 Blocking effect: none for the current behavior; a lost race costs one more collection round and
