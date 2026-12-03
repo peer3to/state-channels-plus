@@ -9,10 +9,17 @@
  *
  * The out dir defaults to GAS_OUT. It gets gas.json and gas.md.
  */
+import type { GasEstimateRecord } from "../../src/evm/p2pRuntime/rpcNodes/lightClient/LightClientCounters";
 import type { FlowBenchPeer } from "../../test/fixtures/lightClient/node/flowBench";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+    mkdirSync,
+    readdirSync,
+    readFileSync,
+    statSync,
+    writeFileSync
+} from "node:fs";
 import path from "node:path";
-import { Transaction } from "ethers";
+import { FunctionFragment, Interface, Transaction } from "ethers";
 
 /** The headroom the user may choose for a local estimate (D4). */
 const HEADROOM = 1.3;
@@ -41,6 +48,8 @@ type Sent = {
 type Row = {
     flow: string;
     peer: number;
+    /** The first four bytes of the calldata, or 0x for none. */
+    selector: string;
     hash: string;
     isDeploy: boolean;
     nodeEstimate: number;
@@ -137,8 +146,30 @@ function analysePeer(flow: string, peer: FlowBenchPeer) {
             blockNumber: Number(receipt.blockNumber)
         });
     }
+    return matchPeer(
+        flow,
+        peer.peer,
+        estimates,
+        peer.counts?.gasEstimates ?? [],
+        sent,
+        receipts
+    );
+}
+
+/** The estimates one runtime asked, its light client's records of them, the transactions it sent and their receipts. */
+function matchPeer(
+    flow: string,
+    peer: number,
+    estimates: Estimate[],
+    allRecords: GasEstimateRecord[],
+    sent: Sent[],
+    receipts: Map<
+        string,
+        { gasUsed: number; status: number; blockNumber: number }
+    >
+) {
     // the light client's records, in the order the node's answers came, matched to the forwarded estimates
-    const records = [...(peer.counts?.gasEstimates ?? [])];
+    const records = [...allRecords];
     const recordOf = (estimate: Estimate) => {
         const key = fieldsKey(
             estimate.from,
@@ -196,7 +227,8 @@ function analysePeer(flow: string, peer: FlowBenchPeer) {
         const nodeEstimate = estimate.nodeEstimate ?? 0;
         rows.push({
             flow,
-            peer: peer.peer,
+            peer,
+            selector: tx.data.slice(0, 10),
             hash: tx.hash,
             isDeploy: tx.to === null,
             nodeEstimate,
@@ -248,39 +280,173 @@ function analysePeer(flow: string, peer: FlowBenchPeer) {
     };
 }
 
+/** What a poker fleet run (`bench/pokerFleet.ts`) wrote: its bots' counts, and every block and receipt of the chain. */
+type PokerFleetFile = {
+    bots: {
+        address: string;
+        reads: { counts: { gasEstimates?: GasEstimateRecord[] } | string }[];
+    }[];
+    chain: {
+        blocks: {
+            number: number;
+            transactions: {
+                hash: string;
+                from: string;
+                to: string | null;
+                input: string;
+                value: string;
+            }[];
+        }[];
+        receipts: Record<
+            string,
+            { gasUsed: string; status: string; blockNumber: string } | null
+        >;
+    };
+};
+
+/**
+ * One bot of a poker fleet is one peer: its runtimes' records are its
+ * estimates, and the transactions it sent are the chain's from its address.
+ * The fleet has no proxy, so the estimates carry no order of their own.
+ */
+function analysePokerBot(
+    flow: string,
+    index: number,
+    bot: PokerFleetFile["bots"][number],
+    chain: PokerFleetFile["chain"]
+) {
+    const records = bot.reads.flatMap(({ counts }) =>
+        typeof counts === "object" ? (counts.gasEstimates ?? []) : []
+    );
+    const estimates: Estimate[] = records.map((record, sequence) => ({
+        sequence: -1 - sequence,
+        from: record.params.from,
+        to: record.params.to,
+        data: record.params.data ?? "0x",
+        value: record.params.value ?? "0x0",
+        nodeEstimate:
+            "result" in record.node ? Number(record.node.result) : undefined,
+        nodeError: "error" in record.node
+    }));
+    const sent: Sent[] = [];
+    const receipts = new Map<
+        string,
+        { gasUsed: number; status: number; blockNumber: number }
+    >();
+    let sequence = 0;
+    for (const block of chain.blocks)
+        for (const tx of block.transactions) {
+            if (lower(tx.from) !== lower(bot.address)) continue;
+            sent.push({
+                sequence: sequence++,
+                hash: lower(tx.hash),
+                from: lower(tx.from),
+                to: tx.to ? lower(tx.to) : null,
+                data: lower(tx.input),
+                value: BigInt(tx.value).toString()
+            });
+            const receipt = chain.receipts[tx.hash];
+            if (receipt)
+                receipts.set(lower(tx.hash), {
+                    gasUsed: Number(receipt.gasUsed),
+                    status: Number(receipt.status),
+                    blockNumber: Number(receipt.blockNumber)
+                });
+        }
+    return matchPeer(flow, index, estimates, records, sent, receipts);
+}
+
+/** The function names of the contracts' ABIs under `dirs`, by selector. */
+function selectorNames(dirs: string[]): Map<string, string> {
+    const names = new Map<string, string>();
+    const walk = (dir: string) => {
+        for (const entry of readdirSync(dir)) {
+            const file = path.join(dir, entry);
+            if (statSync(file).isDirectory()) walk(file);
+            else if (entry.endsWith(".json") && !entry.endsWith(".dbg.json")) {
+                try {
+                    const { abi, contractName } = JSON.parse(
+                        readFileSync(file, "utf8")
+                    ) as { abi?: unknown[]; contractName?: string };
+                    if (!Array.isArray(abi)) continue;
+                    for (const fragment of new Interface(abi as never)
+                        .fragments)
+                        if (
+                            fragment instanceof FunctionFragment &&
+                            !names.has(fragment.selector)
+                        )
+                            names.set(
+                                fragment.selector,
+                                `${contractName ?? ""}.${fragment.name}`
+                            );
+                } catch {
+                    // not an ABI file
+                }
+            }
+        }
+    };
+    for (const dir of dirs) walk(dir);
+    return names;
+}
+
 function main(): void {
     const [dir, out = process.env.GAS_OUT] = process.argv.slice(2);
     if (!dir || !out)
         throw new Error("usage: lightClientGas.ts <flows dir> <out dir>");
-    const files = readdirSync(dir)
-        .filter((name) => name.endsWith(".json") && name !== "results.json")
-        .filter((name) => !name.includes(".warm-up."));
+    const isFile = statSync(dir).isFile();
+    const files = isFile
+        ? []
+        : readdirSync(dir)
+              .filter(
+                  (name) => name.endsWith(".json") && name !== "results.json"
+              )
+              .filter((name) => !name.includes(".warm-up."));
     const rows: Row[] = [];
     const unmatched: Record<string, unknown> = {};
     let estimates = 0;
+    const record = (
+        flow: string,
+        peer: number,
+        analysed: ReturnType<typeof matchPeer>
+    ) => {
+        rows.push(...analysed.rows);
+        estimates += analysed.estimates;
+        unmatched[`${flow}#${peer}`] = {
+            estimates: analysed.unmatchedEstimates.map(
+                ({ sequence, to, data, nodeEstimate, nodeError }) => ({
+                    sequence,
+                    to,
+                    selector: data.slice(0, 10),
+                    nodeEstimate,
+                    nodeError
+                })
+            ),
+            transactions: analysed.unmatchedTransactions.map(
+                ({ hash, to, data }) => ({
+                    hash,
+                    to,
+                    selector: data.slice(0, 10)
+                })
+            )
+        };
+    };
+    if (isFile) {
+        const fleet = JSON.parse(readFileSync(dir, "utf8")) as PokerFleetFile;
+        fleet.bots.forEach((bot, index) =>
+            record(
+                "poker",
+                index,
+                analysePokerBot("poker", index, bot, fleet.chain)
+            )
+        );
+    }
     for (const file of files) {
         const flow = file.replace(/(-compared|-on|-off)?(-\d+)?\.json$/, "");
         const { peers } = JSON.parse(
             readFileSync(path.join(dir, file), "utf8")
         ) as FlowFile;
-        for (const peer of peers) {
-            const analysed = analysePeer(flow, peer);
-            rows.push(...analysed.rows);
-            estimates += analysed.estimates;
-            unmatched[`${flow}#${peer.peer}`] = {
-                estimates: analysed.unmatchedEstimates.map(
-                    ({ sequence, to, nodeEstimate, nodeError }) => ({
-                        sequence,
-                        to,
-                        nodeEstimate,
-                        nodeError
-                    })
-                ),
-                transactions: analysed.unmatchedTransactions.map(
-                    ({ hash, to }) => ({ hash, to })
-                )
-            };
-        }
+        for (const peer of peers)
+            record(flow, peer.peer, analysePeer(flow, peer));
     }
     const flows = [...new Set(rows.map((row) => row.flow))];
     const worst = (flow: string) => {
@@ -334,8 +500,41 @@ function main(): void {
         withoutLocal: rows.filter((row) => row.localChain === undefined).length,
         withValue: rows.filter((row) => row.carriesValue).length
     };
+    // the transaction kinds, named by the selectors of the contracts' ABIs
+    const names = selectorNames(
+        (process.env.ABI_DIRS ?? "").split(",").filter((dir) => dir !== "")
+    );
+    const perSelector = Object.fromEntries(
+        [...new Set(rows.map((row) => row.selector))].map((selector) => {
+            const own = rows.filter((row) => row.selector === selector);
+            const ratios = (pick: (row: Row) => number | undefined) =>
+                own.map(pick).filter((value) => value !== undefined);
+            return [
+                selector,
+                {
+                    name: names.get(selector) ?? "unknown",
+                    transactions: own.length,
+                    withLocal: ratios((row) => row.chainOverGasUsed).length,
+                    minNodeOverGasUsed: Math.min(
+                        ...ratios((row) => row.nodeOverGasUsed)
+                    ),
+                    minChainOverGasUsed: Math.min(
+                        ...ratios((row) => row.chainOverGasUsed)
+                    ),
+                    maxChainOverGasUsed: Math.max(
+                        ...ratios((row) => row.chainOverGasUsed)
+                    ),
+                    minEthereumOverGasUsed: Math.min(
+                        ...ratios((row) => row.ethereumOverGasUsed)
+                    ),
+                    maxGasUsed: Math.max(...own.map((row) => row.gasUsed))
+                }
+            ];
+        })
+    );
     const result = {
         headroom: HEADROOM,
+        perSelector,
         summary,
         perFlow: Object.fromEntries(flows.map((flow) => [flow, worst(flow)])),
         nodeBelowGasUsed: rows.filter((row) => row.nodeOverGasUsed < 1),
@@ -363,6 +562,13 @@ function main(): void {
             const w = worst(flow);
             return `| ${flow} | ${w.transactions} | ${fmt(w.minNodeOverGasUsed)} | ${fmt(w.minEthereumOverGasUsed)} | ${fmt(w.minChainOverGasUsed)} | ${fmt(w.maxChainOverGasUsed)} |`;
         }),
+        "",
+        "| Selector | Name | Txs | With local | node est min | local (a) min | local (b) min | local (b) max | max gasUsed |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
+        ...Object.entries(perSelector).map(
+            ([selector, w]) =>
+                `| ${selector} | ${w.name} | ${w.transactions} | ${w.withLocal} | ${fmt(w.minNodeOverGasUsed)} | ${fmt(w.minEthereumOverGasUsed)} | ${fmt(w.minChainOverGasUsed)} | ${fmt(w.maxChainOverGasUsed)} | ${w.maxGasUsed} |`
+        ),
         "",
         "```json",
         JSON.stringify(summary, null, 2),
