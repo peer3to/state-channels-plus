@@ -78,6 +78,13 @@ export type LightClientChain = {
      * at is a plain account on the chain.
      */
     ethereumPrecompiles: readonly string[];
+    /**
+     * How many blocks back from the one a call runs in the chain still holds a
+     * block hash for, the genesis one apart: its `BlockHashCount` of 4,096, and
+     * one more block than the pruning leaves. A number further back is the
+     * zero hash; a number this near is proven.
+     */
+    blockHashWindow: number;
     /** How long the chain takes to make a block: the longest a read waits for a push. */
     blockTimeMs: number;
 };
@@ -133,6 +140,7 @@ export const PEER3_LIGHT_CLIENT_CHAIN: LightClientChain = {
     ethereumPrecompiles: [1, 2, 3, 4, 5, 6, 7, 8, 9].map(
         (index) => `0x${index.toString(16).padStart(40, "0")}`
     ),
+    blockHashWindow: 4_098,
     blockTimeMs: 2_000
 };
 

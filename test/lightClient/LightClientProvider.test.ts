@@ -7,7 +7,6 @@ import {
     CALLER_AND_ORIGIN_CONTRACT,
     INVALID_OPCODE_CONTRACT,
     OUT_OF_GAS_CONTRACT,
-    PREVIOUS_BLOCK_HASH_CONTRACT,
     STATIC_FORWARDER_CONTRACT
 } from "@test/fixtures/lightClient/LightClientNodeFixture";
 import { LightClientProviderFixture } from "@test/fixtures/lightClient/LightClientProviderFixture";
@@ -581,11 +580,10 @@ describe("Light client provider", function () {
         });
     });
 
-    it("leaves to the node a call that reaches the chain's own precompile or reads an earlier block's hash", async function () {
+    it("leaves to the node a call that reaches the chain's own precompile", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider } = fixture;
         const forwarder = await node.deploy(STATIC_FORWARDER_CONTRACT);
-        const blockHashReader = await node.deploy(PREVIOUS_BLOCK_HASH_CONTRACT);
         const toPrecompile = {
             to: forwarder,
             data: concat([zeroPadValue(XCM_PRECOMPILE, 32), "0x12345678"])
@@ -601,19 +599,8 @@ describe("Light client provider", function () {
             failed: 0,
             unsupported: 0
         });
-
-        const blockHash = await provider.call({ to: blockHashReader });
-        expect(blockHash).to.match(/^0x[0-9a-f]{64}$/);
-        expect(blockHash).to.not.equal(toBeHex(0n, 32));
-        expect(provider.lightClientCounters).to.deep.equal({
-            fromPushedState: 0,
-            withFallbackRead: 0,
-            leftToNodes: 2,
-            failed: 0,
-            unsupported: 0
-        });
-        expect(fixture.forwardedReadCount()).to.equal(2);
-        // nothing failed: the node runs these calls by design
+        expect(fixture.forwardedReadCount()).to.equal(1);
+        // nothing failed: the node runs this call by design
         expect(fixture.loggedErrors()).to.deep.equal([]);
     });
 

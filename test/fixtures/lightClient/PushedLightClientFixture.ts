@@ -32,7 +32,8 @@ function lightClientOver(logger: Logger, requestNode: NodeRequest) {
 export function lightClientOverReader(
     logger: Logger,
     reader: AProvenStateReader,
-    customPrecompiles: EvmNativeCustomPrecompile[] = []
+    customPrecompiles: EvmNativeCustomPrecompile[] = [],
+    blockHashWindow = PEER3_LIGHT_CLIENT_CHAIN.blockHashWindow
 ) {
     const lightClient = new LightClient({
         reader,
@@ -40,6 +41,7 @@ export function lightClientOverReader(
         precompileStub: PEER3_LIGHT_CLIENT_CHAIN.precompileStub,
         customPrecompiles,
         gasPricing: PEER3_LIGHT_CLIENT_CHAIN.gasPricing,
+        blockHashWindow,
         hardfork: PEER3_LIGHT_CLIENT_CHAIN.hardfork,
         ethereumPrecompiles: PEER3_LIGHT_CLIENT_CHAIN.ethereumPrecompiles,
         getChainId: async () => CHAIN_ID,

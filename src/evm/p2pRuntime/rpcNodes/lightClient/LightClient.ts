@@ -45,6 +45,11 @@ import { getBytes, hexlify, toBeHex, zeroPadValue } from "ethers";
  */
 const MAX_DISCOVERY_PASSES = 256;
 
+const BLOCKHASH = 0x40;
+const BLOCKHASH_GAS = 20;
+/** Most block hashes one read proves for the block it runs at, so that a call that asks for many does not ask a node for each. */
+const MAX_PROVEN_BLOCK_HASHES = 256;
+
 /** The name the provider gives a node; the light client knows nodes by it only. */
 export type NodeId = string;
 
@@ -99,6 +104,8 @@ type BlockProofs = {
     codes: Map<AccountAddress, Promise<string>>;
     /** Each slot's 32-byte word as hex. */
     slots: Map<SlotId, Promise<string>>;
+    /** Each block's Ethereum hash, by number. */
+    blockHashes: Map<number, Promise<string>>;
 };
 
 function slotId(
@@ -249,6 +256,8 @@ export type LightClientOptions = {
     customPrecompiles: EvmNativeCustomPrecompile[];
     /** What the chain charges beyond Ethereum's prices. */
     gasPricing: ChainGasPricing;
+    /** How many blocks back the chain holds block hashes ({@link LightClientChain.blockHashWindow}). */
+    blockHashWindow: number;
     /** The Ethereum hardfork whose rules the chain's EVM runs. */
     hardfork: string;
     /** The addresses of Ethereum's precompiles the chain serves, lowercase; the local EVM runs no other. */
@@ -324,6 +333,8 @@ export class LightClient {
         head: Promise<ProvenBlock>;
     };
     private evm?: Promise<EVM>;
+    /** The block and proofs the EVM pass running now reads at, for BLOCKHASH; the passes run one at a time. */
+    private hashPass?: { block: ProvenBlock; proofs: BlockProofs };
     /** The EVM with the chain's prices, and what its runner counts, once a gas estimate needs it. */
     private chainEvm?: Promise<{ evm: EVM; meter: ChainGasMeter }>;
 
@@ -720,6 +731,7 @@ export class LightClient {
                 try {
                     result = await this.evmPass(
                         block,
+                        proofs,
                         fetched,
                         pass,
                         environment!,
@@ -748,6 +760,7 @@ export class LightClient {
     /** One pass of the EVM over the EVM state; the caller holds the lock. */
     private async evmPass<T>(
         block: ProvenBlock,
+        proofs: BlockProofs,
         fetched: Fetched[],
         pass: Extract<Pass<T>, { kind: "evm" }>,
         environment: BlockEnvironment,
@@ -758,10 +771,13 @@ export class LightClient {
         // a pass counts only the state it reads itself
         held.state.takeUsedNodeProof();
         let outcome: { value: T } | { error: unknown };
+        this.hashPass = { block, proofs };
         try {
             outcome = { value: await pass.read(environment) };
         } catch (error) {
             outcome = { error };
+        } finally {
+            this.hashPass = undefined;
         }
         return this.concludePass(
             held,
@@ -829,7 +845,8 @@ export class LightClient {
                 readers: 0,
                 accounts: new Map(),
                 codes: new Map(),
-                slots: new Map()
+                slots: new Map(),
+                blockHashes: new Map()
             };
             this.blockProofs.set(block.hash, proofs);
         }
@@ -1177,7 +1194,10 @@ export class LightClient {
                     ...this.options.customPrecompiles,
                     ...chainPrecompiles
                 ],
-                customOpcodes
+                customOpcodes: [
+                    ...(customOpcodes ?? []),
+                    this.blockHashOpcode()
+                ]
             },
             this.options.logger
         );
@@ -1200,8 +1220,63 @@ export class LightClient {
     }
 
     /**
-     * BLOCKHASH is not answered here: an earlier block's hash is not in the
-     * state a read proves, so the call goes to the node.
+     * BLOCKHASH as the chain answers it, in place of Ethereum's: the hash of
+     * any block in the chain's window up to the one whose state the call runs
+     * on, from pallet-ethereum's map, which that state proves (a transaction
+     * of the next block sees the same); zero for any later block and for any
+     * earlier than the window.
+     */
+    private blockHashOpcode(): NonNullable<EVMOpts["customOpcodes"]>[number] {
+        return {
+            opcode: BLOCKHASH,
+            opcodeName: "BLOCKHASH",
+            baseFee: BLOCKHASH_GAS,
+            logicFunction: async (runState) => {
+                const number = runState.stack.pop();
+                runState.stack.push(
+                    await this.blockHashOf(
+                        number,
+                        runState.env.block.header.number
+                    )
+                );
+            }
+        };
+    }
+
+    /** The hash BLOCKHASH of `number` pushes in a call that runs on the state after block `current`. */
+    private async blockHashOf(
+        number: bigint,
+        current: bigint
+    ): Promise<bigint> {
+        const pass = this.hashPass;
+        if (!pass) throw new Error("BLOCKHASH ran outside a pass");
+        const { blockHashWindow } = this.options;
+        // the state read is the one after block `current`, which holds that block's hash: a later block holds none yet; the map prunes the rest, the genesis hash apart
+        if (
+            number > current ||
+            (number !== 0n && number + BigInt(blockHashWindow) < current)
+        )
+            return 0n;
+        const asked = Number(number);
+        const { blockHashes } = pass.proofs;
+        let proof = blockHashes.get(asked);
+        if (!proof) {
+            if (blockHashes.size >= MAX_PROVEN_BLOCK_HASHES)
+                throw new NotLocalError(
+                    "The call reads more block hashes than are proven for one read"
+                );
+            proof = this.options.reader.blockHash(pass.block, asked);
+            share(blockHashes, asked, proof);
+        }
+        const hash = await proof;
+        // a hash the node proved on request, not a pushed one
+        this.evmHeld.state.markUsedNodeProof();
+        return BigInt(hash);
+    }
+
+    /**
+     * The blockchain the EVM asks for block hashes is no source of them: the
+     * BLOCKHASH opcode above is, and a hash asked for otherwise goes to the node.
      */
     // the package does not export its Blockchain type, only the option that takes one
     private blockHashes(): NonNullable<EVMOpts["blockchain"]> {

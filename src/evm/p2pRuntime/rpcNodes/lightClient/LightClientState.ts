@@ -283,6 +283,11 @@ export class LightClientState extends RPCStateManager {
         });
     }
 
+    /** Notes that the call used state a node proved on request, which no account read shows. */
+    markUsedNodeProof(): void {
+        this.hasUsedNodeProof = true;
+    }
+
     /** Whether a read since the last call used state a node proved on request. */
     takeUsedNodeProof(): boolean {
         const hasUsed = this.hasUsedNodeProof;

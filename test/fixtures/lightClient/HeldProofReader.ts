@@ -56,6 +56,11 @@ export class HeldProofReader extends AProvenStateReader {
         return ENVIRONMENT;
     }
 
+    // an offline chain keeps no block hashes
+    async blockHash(): Promise<string> {
+        return `0x${"00".repeat(32)}`;
+    }
+
     read(
         _block: ProvenBlock,
         reads: AccountStateRead[]

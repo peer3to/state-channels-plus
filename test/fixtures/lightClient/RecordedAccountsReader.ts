@@ -7,11 +7,22 @@ import type {
     ProvenBlock
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/AProvenStateReader";
 import AProvenStateReader from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/AProvenStateReader";
+import StorageProofError from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/StorageProofError";
 import { Address } from "@ethereumjs/util";
 import { BLOCK, ENVIRONMENT } from "@test/fixtures/lightClient/HeldProofReader";
 import { lightClientOverReader } from "@test/fixtures/lightClient/PushedLightClientFixture";
 import { recordingLogger } from "@test/fixtures/node/RpcNodesFixture";
 import { getBytes } from "ethers";
+
+/** What the recorded chain says of its blocks. */
+export type RecordedChainOptions = {
+    /** The number of the block the call runs on, in place of the recorded one's. */
+    currentNumber?: bigint;
+    /** The hash the chain holds for a block number. */
+    blockHashes?: Record<number, string>;
+    /** Whether its proofs of block hashes fail. */
+    refusesBlockHashes?: boolean;
+};
 
 /** What the chain holds of one account at the recorded block. */
 export type RecordedAccount = {
@@ -26,11 +37,18 @@ export type RecordedAccount = {
  * node's proofs, at one block, as {@link HeldProofReader} is.
  */
 export class RecordedAccountsReader extends AProvenStateReader {
+    /** The numbers of the block hashes asked of the chain, in order. */
+    readonly requestedBlockHashes: number[] = [];
     /** By lowercase address. */
     private readonly accounts = new Map<string, RecordedAccount>();
+    private readonly options: RecordedChainOptions;
 
-    constructor(accounts: Record<string, RecordedAccount>) {
+    constructor(
+        accounts: Record<string, RecordedAccount>,
+        options: RecordedChainOptions = {}
+    ) {
         super();
+        this.options = options;
         for (const [address, account] of Object.entries(accounts))
             this.accounts.set(address.toLowerCase(), account);
     }
@@ -40,7 +58,18 @@ export class RecordedAccountsReader extends AProvenStateReader {
     }
 
     async environment(): Promise<BlockEnvironment> {
-        return ENVIRONMENT;
+        return {
+            ...ENVIRONMENT,
+            number: this.options.currentNumber ?? ENVIRONMENT.number
+        };
+    }
+
+    async blockHash(_block: ProvenBlock, number: number): Promise<string> {
+        this.requestedBlockHashes.push(number);
+        if (this.options.refusesBlockHashes)
+            throw new StorageProofError("The proof decides no block hash");
+        // the hash a test records for the number, else the zero hash the chain answers for a number it holds none for
+        return this.options.blockHashes?.[number] ?? `0x${"00".repeat(32)}`;
     }
 
     async read(
@@ -67,13 +96,16 @@ export class RecordedAccountsReader extends AProvenStateReader {
 /** A light client over the accounts `accounts` records, whose EVM runs `customPrecompiles`. */
 export function lightClientOverAccounts(
     accounts: Record<string, RecordedAccount>,
-    customPrecompiles: EvmNativeCustomPrecompile[] = []
+    customPrecompiles: EvmNativeCustomPrecompile[] = [],
+    reader = new RecordedAccountsReader(accounts),
+    blockHashWindow?: number
 ) {
     const { logger } = recordingLogger("error");
     return lightClientOverReader(
         logger,
-        new RecordedAccountsReader(accounts),
-        customPrecompiles
+        reader,
+        customPrecompiles,
+        blockHashWindow
     );
 }
 

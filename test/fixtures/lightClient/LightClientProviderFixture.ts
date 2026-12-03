@@ -190,6 +190,14 @@ export class LightClientProviderFixture {
         };
     }
 
+    /** Deploys a contract that returns BLOCKHASH of the word it is called with; its lowercase address. */
+    async deployBlockHashProbe(): Promise<string> {
+        return await this.node.deploy(
+            creationCodeOf("0x6000354060005260206000f3"),
+            10_000_000n
+        );
+    }
+
     /** The error of `revertWithMessage("not today")` on the number storage at `address`, read through the provider. */
     async revertOf(address: string, abi: Interface): Promise<unknown> {
         return await this.provider

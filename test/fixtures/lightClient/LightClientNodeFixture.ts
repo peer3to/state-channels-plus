@@ -82,10 +82,6 @@ export const STATIC_FORWARDER_CONTRACT =
     "60006000366020900380602060003760006000355a" +
     "fa3d600060003e3d600082602457fd5bf3";
 
-/** Creation code of a contract that returns the hash of the block before the call's. */
-export const PREVIOUS_BLOCK_HASH_CONTRACT =
-    "0x600d80600b6000396000f3" + "60014303406000526020" + "6000f3";
-
 /**
  * Creation code of a contract that, called with 128 bytes `[topic, r, w, v]`,
  * stores `sload(r) + v` at slot `w` and logs with `topic` as its second topic
@@ -345,6 +341,12 @@ export class LightClientNodeFixture {
      */
     async firstBlockSealed(): Promise<void> {
         await waitFor(async () => (await this.provider.getBlockNumber()) > 0);
+    }
+
+    /** Seals `count` more blocks at once, as the node does when asked (`engine_createBlock`). */
+    async createBlocks(count: number): Promise<void> {
+        for (let created = 0; created < count; created++)
+            await this.provider.send("engine_createBlock", [true, false, null]);
     }
 
     /** The node's process id, for reading its CPU and memory use. */
