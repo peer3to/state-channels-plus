@@ -168,6 +168,7 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         if (
             ![
                 "queueDequeue",
+                "queue",
                 "authoring",
                 "authoringStart",
                 "commit",
@@ -1849,6 +1850,20 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
 
     public releaseSyncPersist(): boolean {
         this.service.releaseSyncPersist();
+        return true;
+    }
+
+    public holdReceivedProofMerge(): boolean {
+        this.service.holdReceivedProofMerge();
+        return true;
+    }
+
+    public getReceivedProofMergeEntered(): number {
+        return this.service.getReceivedProofMergeEntered();
+    }
+
+    public releaseReceivedProofMerge(): boolean {
+        this.service.releaseReceivedProofMerge();
         return true;
     }
 

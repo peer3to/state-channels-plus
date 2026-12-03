@@ -126,7 +126,7 @@ Specification cases tested: 1/7. Untested: T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1
 Specification cases tested: 3/11. Untested: T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P7, T1.P8, T1.P9.
 
 [`INV-PROOFSTORE-1-0N80S6` (The proof write and the state install are one step)](../specification/storage/proof-store.md#inv-proofstore-1-0n80s6)
-Specification cases tested: 4/4.
+Specification cases tested: 5/5.
 
 [`INV-PROOFSTORE-2-4K6815` (The record may lag history but never lead it)](../specification/storage/proof-store.md#inv-proofstore-2-4k6815)
 Specification cases tested: 5/5.

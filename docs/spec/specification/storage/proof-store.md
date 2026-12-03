@@ -528,14 +528,15 @@ One record exists; another fork reads nothing.
 **Setup and stimulus:**
 
 Synchronize a node and interrupt the install between preparing the stored proof and making the
-install visible: with a write to the stored proof.
+install visible: with a write to the stored proof, or with an own block whose advance moves the
+stored proof's final point below the received one; then synchronize again.
 Merge a received proof after its verdict while the node executes its own block at the received final
 height, or while its stored proof moves past the received final point.
 
 **Expected result:**
 
 An aborted install publishes neither the state nor the stored proof; a stale abort does not reject
-the responder. An own block executed after the verdict that conflicts with a checked block aborts
+the responder, and the next synchronization installs. An own block executed after the verdict that conflicts with a checked block aborts
 the merge; a record moved past the received final point is kept and the merge goes on.
 
 **Required permutations:**
@@ -547,6 +548,8 @@ the merge; a record moved past the received final point is kept and the merge go
 <a id="inv-proofstore-1-0n80s6.t1.p4"></a>`INV-PROOFSTORE-1-0N80S6.T1.P4` — An own block executed after the verdict at the height of the received final block: the merge aborts and the own block stays.
 
 <a id="inv-proofstore-1-0n80s6.t1.p5"></a>`INV-PROOFSTORE-1-0N80S6.T1.P5` — The stored proof moves past the received final point while the merge stages its own: the merge goes on and the later record stays.
+
+<a id="inv-proofstore-1-0n80s6.t1.p6"></a>`INV-PROOFSTORE-1-0N80S6.T1.P6` — An own block executed after the synchronization prepared its stored proof, whose advance moves the final point below the received one: the install aborts as stale with no verdict, the responder is not blacklisted, and the next synchronization installs the received final point.
 
 #### <a id="inv-proofstore-2-4k6815.t1"></a>`INV-PROOFSTORE-2-4K6815.T1`
 

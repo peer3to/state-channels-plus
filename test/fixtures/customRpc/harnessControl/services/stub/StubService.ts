@@ -29,7 +29,11 @@ import type MembershipService from "@/stateManager/membership/MembershipService"
 import type StateManager from "@/stateManager/StateManager";
 import type AValidationStrategy from "@/stateManager/validationStrategy/AValidationStrategy";
 import { toProvenHistory, toStoredProof } from "@/stateProof/storedTail";
-import { type ProofInput, ReRootVerdict } from "@/stateProof/types";
+import {
+    type ProofInput,
+    ReRootVerdict,
+    type WithStateMutex
+} from "@/stateProof/types";
 import type { JoinRecord } from "@/storage/ForceJoinStorage";
 import { BlockOrigin, type QueuedBlockEntry } from "@/storage/QueueStorage";
 import type NetworkTransport from "@/transport/NetworkTransport";
@@ -90,6 +94,7 @@ import WebSocket, { WebSocketServer } from "ws";
 
 export type BlockWorkHoldPoint =
     | "queueDequeue"
+    | "queue"
     | "authoring"
     | "authoringStart"
     | "commit"
@@ -645,6 +650,9 @@ export class StubService extends ANetworkRpcService<
     private syncInstallHold?: HeldRpcReply;
     // the sync persistence parked at its entry (`holdSyncPersist`)
     private syncPersistHold?: HeldRpcReply;
+    // the received proof's merge parked after its staging, before the state
+    // mutex (`holdReceivedProofMerge`)
+    private receivedProofMergeHold?: HeldRpcReply;
     // the held stored-proof walk (`holdStoredProofWalkFrom`): calls that
     // entered it, and the release of the parked one
     private storedProofWalkHold?: {
@@ -671,6 +679,7 @@ export class StubService extends ANetworkRpcService<
     private discoveryAnnouncements?: { ports: number[]; restore: () => void };
     private restoreSyncInstall?: () => void;
     private restoreSyncPersist?: () => void;
+    private restoreReceivedProofMerge?: () => void;
     private restoreSyncReductionRecorder?: () => void;
     private syncReductionWindows: {
         responder: string;
@@ -2854,6 +2863,40 @@ export class StubService extends ANetworkRpcService<
         this.syncPersistHold?.release();
     }
 
+    /**
+     * Hold the next received proof's merge after it staged its stored proof
+     * from the record it read, before it takes the state mutex; later
+     * merges run unheld.
+     */
+    public holdReceivedProofMerge(): void {
+        const module = this.sm.stateProofModule;
+        const original = module["withStateMutex"];
+        const hold = this.createRpcHold("spectate");
+        this.receivedProofMergeHold = hold;
+        this.restoreReceivedProofMerge = () => {
+            Reflect.set(module, "withStateMutex", original);
+        };
+        const held: WithStateMutex = async (run, taskName) => {
+            if (taskName === "persistSyncPayload") {
+                this.restoreReceivedProofMerge?.();
+                hold.entered += 1;
+                await hold.gate;
+            }
+            return await original(run, taskName);
+        };
+        Reflect.set(module, "withStateMutex", held);
+    }
+
+    public getReceivedProofMergeEntered(): number {
+        return this.receivedProofMergeHold?.entered ?? 0;
+    }
+
+    public releaseReceivedProofMerge(): void {
+        this.restoreReceivedProofMerge?.();
+        this.restoreReceivedProofMerge = undefined;
+        this.receivedProofMergeHold?.release();
+    }
+
     // records each sync's supplied windows and those the chain had not finalized, which the sync must reduce
     public recordSyncReductionWindows(): void {
         const service = this.p2pManager.localRpc.spectateService;
@@ -3806,6 +3849,26 @@ export class StubService extends ANetworkRpcService<
                 this.blockWorkEntered += 1;
                 await gate;
                 return original.apply(owner, args);
+            };
+        } else if (point === "queue") {
+            // parks the queue's drain and its timeouts: a queued block stays
+            // queued and nothing executes from the queue until release
+            const owner = this.sm.blockQueueManager;
+            const drain = owner.tryExecuteFromQueue;
+            const timeout = owner["queueTimeout"];
+            this.blockWorkRestore = () => {
+                owner.tryExecuteFromQueue = drain;
+                owner["queueTimeout"] = timeout;
+            };
+            owner.tryExecuteFromQueue = async (...args) => {
+                this.blockWorkEntered += 1;
+                await gate;
+                return drain.apply(owner, args);
+            };
+            owner["queueTimeout"] = async (...args) => {
+                this.blockWorkEntered += 1;
+                await gate;
+                return timeout.apply(owner, args);
             };
         } else if (point === "stateApplicationInspection") {
             const owner = this.sm.diamondStateMachine;

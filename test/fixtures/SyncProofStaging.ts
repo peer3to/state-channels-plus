@@ -1375,9 +1375,41 @@ export async function stageSpectatorOnSideChain(h: MathPeerTestHarness) {
 }
 
 /**
+ * The early `requester` of {@link withEarlyHeldRequester} with its queue
+ * drain held (`holdQueue`) catches up: the drain is released until it has
+ * executed every block below `nextHeight` and its stored proof ends at the
+ * block below it, signed by every participant. Then its whole queue is
+ * held, the timeouts included: a block gossiped from here on stays queued
+ * and unexecuted, so no own write moves its stored proof until release
+ * (`releaseBlockWorkHold`). No block may be authored meanwhile.
+ */
+async function holdQueueAtOwnFinalPoint(
+    h: MathPeerTestHarness,
+    requester: Peer,
+    forkId: string,
+    nextHeight: BlockHeight
+): Promise<void> {
+    const control = h.control(requester);
+    await control.stub.releaseBlockWorkHold().request();
+    await waitFor(
+        async () =>
+            (await control.query
+                .didEveryoneSignBlockAt(forkId, nextHeight - 1)
+                .request()) === true &&
+            (await storedProofView(h, requester.index, forkId))?.finalized
+                .height ===
+                nextHeight - 1,
+        h.event.protocolEventTimeoutMs()
+    );
+    await control.stub.holdBlockWork("queue").request();
+}
+
+/**
  * An early requester (see {@link withEarlyHeldRequester}) whose block queue
- * is held: after three blocks peers 0..2 author two more final blocks, and
- * the gossiped first one waits in its queue. The requester then
+ * is held: after three blocks it catches up to its own final point and its
+ * whole queue is held ({@link holdQueueAtOwnFinalPoint}), so no own block
+ * executes while it syncs. Peers 0..2 then author two more final blocks,
+ * and the gossiped first one waits in its queue. The requester then
  * applies peer 0's served compact proof, which installs the head above that
  * block without storing it. The queue is released only after the install;
  * then one more live block follows. Returns the apply outcome, the queued
@@ -1394,6 +1426,7 @@ export async function syncAboveHeldQueuedBlock(h: MathPeerTestHarness) {
             const queuedHeight = await participantQuery
                 .getNextBlockHeight(forkId)
                 .request();
+            await holdQueueAtOwnFinalPoint(h, requester, forkId, queuedHeight);
             await h.transition.advanceState({
                 count: 2,
                 waitForPeers: [0, 1, 2],
@@ -1464,6 +1497,86 @@ export async function syncAboveHeldQueuedBlock(h: MathPeerTestHarness) {
                     closed: runtimeIsClosed(requester.p2pInstance)
                 }
             };
+        }
+    );
+}
+
+/**
+ * An early requester (see {@link withEarlyHeldRequester}) at its own final
+ * point with its whole queue held ({@link holdQueueAtOwnFinalPoint}) after
+ * three blocks. Peers 0..2 author a final block, which the requester queues
+ * with every participant's signature, and one more that its dropped gossip
+ * never brings. The requester applies peer 0's served proof, which ends at
+ * that second block; its merge is held after it staged its stored proof
+ * from the record it read. The queue is released: the requester executes
+ * the queued block, and its advance moves the stored proof's final point to
+ * it. Then the merge is released. A second served proof is applied after
+ * it, as the sync retry asks again. Returns both apply outcomes and the
+ * queued block's height.
+ */
+export async function syncWhileOwnBlockAdvancesStoredProof(
+    h: MathPeerTestHarness
+) {
+    return await withEarlyHeldRequester(
+        h,
+        { blockCount: 3, gossip: "holdQueue" },
+        async (requester, forkId) => {
+            const participantQuery = h.control(h.getPeer(0)).query;
+            const control = h.control(requester);
+            const queuedHeight = await participantQuery
+                .getNextBlockHeight(forkId)
+                .request();
+            await holdQueueAtOwnFinalPoint(h, requester, forkId, queuedHeight);
+            await h.transition.advanceState({
+                count: 1,
+                waitForPeers: [0, 1, 2],
+                waitForFinalization: true
+            });
+            const queuedHash = (await participantQuery
+                .getBlockHashAt(forkId, queuedHeight)
+                .request())!;
+            // both co-signers' signatures beside the author's own
+            await waitFor(
+                async () =>
+                    (
+                        await control.query
+                            .getQueuedRetention(queuedHash)
+                            .request()
+                    )?.confirmationSignatures === 2,
+                h.event.protocolEventTimeoutMs()
+            );
+            await control.stub.stubDropNetworkConfirmations().request();
+            try {
+                await h.transition.advanceState({
+                    count: 1,
+                    waitForPeers: [0, 1, 2],
+                    waitForFinalization: true
+                });
+                await control.stub.holdReceivedProofMerge().request();
+                const applying = applyPayloads(h, requester, forkId, [
+                    "served",
+                    "served"
+                ]);
+                await waitFor(
+                    async () =>
+                        (await control.stub
+                            .getReceivedProofMergeEntered()
+                            .request()) === 1,
+                    h.event.protocolEventTimeoutMs()
+                );
+                await control.stub.releaseBlockWorkHold().request();
+                await waitFor(
+                    async () =>
+                        (await storedProofView(h, requester.index, forkId))
+                            ?.finalized.height === queuedHeight,
+                    h.event.protocolEventTimeoutMs()
+                );
+                await control.stub.releaseReceivedProofMerge().request();
+                return { applied: await applying, queuedHeight };
+            } finally {
+                await control.stub.releaseReceivedProofMerge().request();
+                await control.stub.restoreDropNetworkConfirmations().request();
+            }
         }
     );
 }

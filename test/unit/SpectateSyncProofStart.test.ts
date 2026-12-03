@@ -40,7 +40,8 @@ import {
     stageOwnHistoryKilledBySync,
     stageRelinkedHistoryOverMissedTopUp,
     syncAboveHeldQueuedBlock,
-    syncOnAnchorAboveOwnFinalPoint
+    syncOnAnchorAboveOwnFinalPoint,
+    syncWhileOwnBlockAdvancesStoredProof
 } from "@test/fixtures/SyncProofStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
@@ -1174,6 +1175,18 @@ describe("Unit: SpectateService sync proof verification order", function () {
             blacklisted: [false, false, false],
             closed: false
         });
+    });
+
+    it("a spectator whose own queued block executes and moves its stored proof's final point below the served one while its compact sync's merge waits → that install aborts as stale: no verdict, the honest responder is not blacklisted, and the next sync installs", async function () {
+        const h = TestSession.getHarness();
+        const { applied, queuedHeight } =
+            await syncWhileOwnBlockAdvancesStoredProof(h);
+        expect(applied.outcomes).to.deep.equal([
+            { accepted: false, threw: "", head: queuedHeight },
+            { accepted: true, threw: "", head: queuedHeight + 1 }
+        ]);
+        expect(applied.rejections).to.deep.equal([]);
+        expect(applied.blacklisted).to.equal(false);
     });
 
     describe("milestone snapshot envelope", function () {
