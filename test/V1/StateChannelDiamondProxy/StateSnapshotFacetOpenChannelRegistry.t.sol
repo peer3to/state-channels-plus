@@ -4,6 +4,7 @@ import {Vm} from "forge-std/Vm.sol";
 import {DiamondHarness} from "../harness/DiamondHarness.sol";
 import {StateChannelManagerInterface} from "../../../contracts/V1/StateChannelManagerInterface.sol";
 import {StateChannelManagerEvents} from "../../../contracts/V1/StateChannelManagerEvents.sol";
+import {AConsumerFacet} from "../../../contracts/V1/StateChannelDiamondProxy/AConsumerFacet.sol";
 import "../../../contracts/V1/types/DataTypes.sol";
 import "../../../contracts/V1/types/ProofTypes.sol";
 
@@ -92,6 +93,48 @@ contract StateSnapshotFacetOpenChannelRegistryTest is DiamondHarness {
         assertFalse(diamond.hasInboundMessageBlock(CHANNEL_A, openInboundHash), "below the head pruned");
     }
 
+    function test_updateStateSnapshotSameFork_finalClosePaysTheResidualToAddressZero() public {
+        _openChannel(CHANNEL_A, _privateKeys());
+        _deposit(CHANNEL_A, ALICE_PK, 5);
+        ExitChannel memory residual = ExitChannel({participant: address(0), balance: Balance({amount: 5, data: ""})});
+
+        vm.expectCall(address(consumerFacet), abi.encodeCall(AConsumerFacet.withdraw, (residual)), 1);
+        vm.recordLogs();
+        _closeChannel(CHANNEL_A);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+
+        assertEq(diamond.getChannelBalance(CHANNEL_A).totalWithdrawals.amount, 5, "the residual is withdrawn");
+        Balance[] memory updates = _withdrawalUpdates(logs, CHANNEL_A);
+        assertEq(updates.length, 2, "the outbound update, then the residual");
+        assertEq(updates[1].amount, 5, "the last update carries the residual");
+    }
+
+    function test_updateStateSnapshotSameFork_finalCloseWithNoResidualPaysNothing() public {
+        _openChannel(CHANNEL_A, _privateKeys());
+
+        vm.expectCall(address(consumerFacet), abi.encodeWithSelector(AConsumerFacet.withdraw.selector), 0);
+        vm.recordLogs();
+        _closeChannel(CHANNEL_A);
+
+        assertEq(diamond.getChannelBalance(CHANNEL_A).totalWithdrawals.amount, 0);
+        assertEq(_withdrawalUpdates(vm.getRecordedLogs(), CHANNEL_A).length, 1, "only the outbound update");
+    }
+
+    function test_updateStateSnapshotSameFork_openChannelKeepsItsCustody() public {
+        _openChannel(CHANNEL_A, _privateKeys());
+        _deposit(CHANNEL_A, ALICE_PK, 5);
+        address[] memory participants = new address[](2);
+        participants[0] = vm.addr(ALICE_PK);
+        participants[1] = vm.addr(BOB_PK);
+        (MilestoneProof[] memory proofs, StateSnapshot[] memory snapshots) =
+            _makeSameForkSnapshot(CHANNEL_A, participants, _privateKeys());
+
+        vm.expectCall(address(consumerFacet), abi.encodeWithSelector(AConsumerFacet.withdraw.selector), 0);
+        diamond.updateStateSnapshotSameFork(CHANNEL_A, proofs, snapshots, new MessageBlock[](0));
+
+        assertEq(diamond.getChannelBalance(CHANNEL_A).totalWithdrawals.amount, 0);
+    }
+
     function test_lifecycleEvents_reconstructPagedOpenChannelRegistry() public {
         vm.recordLogs();
         _openThreeChannels();
@@ -156,6 +199,23 @@ contract StateSnapshotFacetOpenChannelRegistryTest is DiamondHarness {
         });
         vm.prank(address(diamond));
         (messageBlock,,) = diamond.depositAssetsComposable(joins, true);
+    }
+
+    function _withdrawalUpdates(Vm.Log[] memory logs, bytes32 channelId)
+        internal
+        pure
+        returns (Balance[] memory updates)
+    {
+        updates = new Balance[](logs.length);
+        uint256 count;
+        for (uint256 i = 0; i < logs.length; i++) {
+            if (logs[i].topics.length < 2 || logs[i].topics[1] != channelId) continue;
+            if (logs[i].topics[0] != StateChannelManagerEvents.WithdrawalsUpdated.selector) continue;
+            updates[count++] = abi.decode(logs[i].data, (Balance));
+        }
+        assembly {
+            mstore(updates, count)
+        }
     }
 
     function _assertRegistry(bytes32[] memory expected) internal view {

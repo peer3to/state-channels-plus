@@ -58,7 +58,7 @@ stateDiagram-v2
     Disputing --> Executing: reduction produces the canonical successor fork — valid state carried forward
     Executing --> Settling: finalized snapshot submitted on-chain (tx 2)
     Disputing --> Settling: successor-fork snapshot adopted after the reduce challenge period
-    Settling --> [*]: outbound stream processed incrementally — withdrawals released, storage cleared at 0 participants
+    Settling --> [*]: outbound stream processed incrementally — withdrawals released; at 0 participants the residual leaves as one exit and storage is cleared
 ```
 
 Fraud proofs run on a separate, immediate path beside this lifecycle: an objective violation seen
@@ -361,6 +361,5 @@ _Non-normative._
 - Alternative data-availability designs to cut the calldata fallback's fees and recovery latency;
   every candidate must state its new trust assumptions
   ([security/data-availability.md](../security/data-availability.md)).
-- Define the destination of funds stranded in a channel that closes with zero participants.
 - Batch settlement UX: `multicall` on the proxy already allows combining snapshot updates with
   other calls; document recommended patterns for integrators.
