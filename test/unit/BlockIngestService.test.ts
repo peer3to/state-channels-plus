@@ -629,11 +629,20 @@ describe("Unit: BlockIngestService", function () {
 
         it("a joiner added and removed in one hop signs a fresh block above its exit → the inbound run its admission reads is loaded before the state mutex, never under it, and the signature is admitted", async function () {
             const h = TestSession.getHarness();
-            const { forkId, joinerIndex } = await stageJoinAndExitInOneHop(h);
+            const { forkId, joinerIndex } = await stageJoinAndExitInOneHop(h, {
+                otherNextWriter: true
+            });
             const { leader, observer, authored, startHeight } =
                 await h.transition.authorNextBlockOffWireWait({
                     observerIndex: 0
                 });
+            expect(
+                await h
+                    .control(observer)
+                    .query.getBlockByHeight(forkId, startHeight)
+                    .request(),
+                "premise: the block is fresh at peer 0"
+            ).to.equal(null);
             const confirmation = decodeConfirmation(
                 authored.encodedBlockConfirmation
             );
