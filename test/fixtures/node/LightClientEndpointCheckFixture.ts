@@ -70,3 +70,33 @@ export async function requestAfterClose(): Promise<unknown> {
         return await socket.request("eth_chainId").catch((error) => error);
     });
 }
+
+/**
+ * The frames a frame listener of a socket saw for one `eth_chainId` call, and
+ * what the call settled with: its result, or "unanswered" when the listener
+ * took the frame (`take`) and the call did not settle before the socket closed.
+ */
+export async function framesOfAnswer(
+    take: boolean
+): Promise<{ chainId: unknown; frames: { frame: string; bytes: number }[] }> {
+    return await withIsolatedHardhatNode(async (provider) => {
+        const socket = await JsonRpcSocket.open(provider._getConnection().url);
+        const frames: { frame: string; bytes: number }[] = [];
+        socket.onFrame((frame, bytes) => {
+            frames.push({ frame, bytes });
+            return take;
+        });
+        const call = socket
+            .request("eth_chainId")
+            .catch((error: Error) => error);
+        if (take) {
+            await waitFor(() => frames.length === 1);
+            socket.close();
+            await call;
+            return { chainId: "unanswered", frames };
+        }
+        const chainId = await call;
+        socket.close();
+        return { chainId, frames };
+    });
+}

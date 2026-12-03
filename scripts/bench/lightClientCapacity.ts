@@ -31,7 +31,10 @@
  * others only receive them (capacityPeers.ts), so the peer hosts hold more
  * peers for the same node work. Verify, accept and end-to-end times come from
  * the verifying peers; arrival (execution to receipt) and the other stages
- * from all;
+ * from all; BENCH_LEAN_PEERS (0): with 1, the receive-only peers also skip the
+ * JSON parse of each push and read the fields the report uses from its text
+ * (storageFrame.ts), to hold more peers per host; 0 keeps the parse, to
+ * compare the two;
  * BENCH_WORKERS (half the CPUs): peer threads, per host with BENCH_PEER_HOSTS.
  *
  * A workload calibrated from the channel flows (scripts/bench/lightClientFlows.ts):
@@ -103,6 +106,7 @@ const CHANNELS = Number(process.env.BENCH_CHANNELS ?? 20);
 const BUSY_FRACTION = Number(process.env.BENCH_BUSY_FRACTION ?? 0.5);
 const FALLBACK_FRACTION = Number(process.env.BENCH_FALLBACK_FRACTION ?? 0.1);
 const VERIFY_FRACTION = Number(process.env.BENCH_VERIFY_FRACTION ?? 1);
+const LEAN_PEERS = process.env.BENCH_LEAN_PEERS === "1";
 const WORKERS = Number(
     process.env.BENCH_WORKERS ?? Math.max(1, Math.floor(os.cpus().length / 2))
 );
@@ -625,7 +629,8 @@ async function main(): Promise<void> {
                     ...(fallbackEvery > 0 &&
                         opened % fallbackEvery === 0 && { fallbackKey }),
                     ...((verifyEvery === 0 || opened % verifyEvery !== 0) && {
-                        receiveOnly: true
+                        receiveOnly: true,
+                        ...(LEAN_PEERS && { lean: true })
                     }),
                     ...(WATCHED_KEYS > 0 && {
                         watch: {
@@ -774,6 +779,7 @@ async function main(): Promise<void> {
                             BUSY_FRACTION,
                             FALLBACK_FRACTION,
                             VERIFY_FRACTION,
+                            LEAN_PEERS,
                             PARTITION_KEYS,
                             WRITES_PER_BLOCK,
                             PEERS_PER_CHANNEL,
