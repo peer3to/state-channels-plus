@@ -60,9 +60,18 @@ export type RecordedMessage = ForwardedRequest & {
      * notifications.
      */
     reply?: "result" | { error: unknown };
+    /** The node's result for a method in {@link KEPT_RESULT_METHODS}, when it answered with one. */
+    replyValue?: unknown;
     /** For a notification: the length in bytes of the frame sent to the client. */
     frameBytes?: number;
 };
+
+/** The requests whose result the proxy keeps with the record: gas estimates, sent transactions and their receipts. */
+const KEPT_RESULT_METHODS: ReadonlySet<string> = new Set([
+    "eth_estimateGas",
+    "eth_sendRawTransaction",
+    "eth_getTransactionReceipt"
+]);
 
 /** The sequence number of the next record, shared by every proxy in this process. */
 let nextRecordSequence = 0;
@@ -93,6 +102,7 @@ function readJsonRpcFrame(data: RawData): {
     method?: JsonRpcMethod;
     id?: JsonRpcId;
     params?: unknown;
+    result?: unknown;
     error?: unknown;
 } {
     try {
@@ -108,8 +118,9 @@ function readJsonRpcFrame(data: RawData): {
                 ? message.id
                 : undefined;
         const params = "params" in message ? message.params : undefined;
+        const result = "result" in message ? message.result : undefined;
         const error = "error" in message ? message.error : undefined;
-        return { method, id, params, error };
+        return { method, id, params, result, error };
     } catch {
         // not JSON: forwarded unread
         return {};
@@ -697,7 +708,8 @@ export class RpcNodeProxy {
         });
         upstream.on("message", (data, isBinary) => {
             if (this.isBlackholed) return;
-            const { method, id, params, error } = readJsonRpcFrame(data);
+            const { method, id, params, result, error } =
+                readJsonRpcFrame(data);
             if (!method && id !== undefined) {
                 for (const [watchId, limited] of limitedWatches) {
                     if (id !== watchId && id !== limited.proofId) continue;
@@ -713,6 +725,11 @@ export class RpcNodeProxy {
             if (answered && id !== undefined) {
                 awaitingReply.delete(id);
                 answered.reply = error === undefined ? "result" : { error };
+                if (
+                    error === undefined &&
+                    KEPT_RESULT_METHODS.has(answered.method)
+                )
+                    answered.replyValue = result;
             }
             if (!method && id !== undefined && this.swallowedReplyIds.has(id))
                 return;

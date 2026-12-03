@@ -645,7 +645,7 @@ Specification cases tested: 2/2.
 Specification cases tested: 15/15.
 
 [`REQ-LC-18-STFFP5` (With the reads compared, each gas estimate is simulated from proven state and…)](../specification/runtime/light-client.md#req-lc-18-stffp5)
-Specification cases tested: 9/9.
+Specification cases tested: 10/10.
 
 [`REQ-LC-19-40H4CC` (Each simulated gas estimate also runs with the chain's own prices and is kept…)](../specification/runtime/light-client.md#req-lc-19-40h4cc)
 Specification cases tested: 15/15.

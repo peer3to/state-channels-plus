@@ -66,6 +66,8 @@ type OtherRequest = PlacedRequest & {
     method: string;
     params: unknown;
     reply: RecordedMessage["reply"];
+    /** The node's result, kept for gas estimates, sent transactions and receipts. */
+    replyValue?: unknown;
 };
 
 /** The methods the trace keeps in lists of their own. */
@@ -258,11 +260,19 @@ export function flowBenchPeer(
             params,
             sequence,
             at,
-            reply
+            reply,
+            replyValue
         } of proxy.forwardedRequests) {
             requests[method] = (requests[method] ?? 0) + 1;
             if (!TRACED_METHODS.has(method))
-                trace.others.push({ sequence, at, method, params, reply });
+                trace.others.push({
+                    sequence,
+                    at,
+                    method,
+                    params,
+                    reply,
+                    ...(replyValue !== undefined && { replyValue })
+                });
             if (method !== "state_getReadProof") collectWords(params, words);
             if (method === "state_getReadProof") {
                 const [keys, block] = params as [string[], string | undefined];

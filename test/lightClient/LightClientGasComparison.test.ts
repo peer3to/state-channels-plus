@@ -205,6 +205,36 @@ describe("Light client gas comparison", function () {
         expect(fixture.loggedErrors()).to.deep.equal([]);
     });
 
+    it("simulates an estimate asked at the pending block at the proven block", async function () {
+        fixture = await LightClientProviderFixture.start({
+            comparesReads: true
+        });
+        const { node, provider } = fixture;
+        const abi = await numberStorageInterface();
+        const address = await fixture.deployNumberStorage();
+        const tx = {
+            from: node.senderAddress,
+            to: address,
+            data: abi.encodeFunctionData("getValue"),
+            // ethers names the nonce, which changes no gas
+            nonce: toBeHex(
+                await node.provider.getTransactionCount(
+                    node.senderAddress,
+                    "pending"
+                )
+            )
+        };
+
+        await provider.send("eth_estimateGas", [tx, "pending"]);
+
+        expect(provider.gasComparisons).to.deep.equal({
+            compared: 1,
+            notLocal: 0,
+            failed: 0
+        });
+        expect(provider.gasEstimates[0].local.kind).to.equal("estimate");
+    });
+
     it("records a creation estimate as not simulated", async function () {
         fixture = await LightClientProviderFixture.start({
             comparesReads: true

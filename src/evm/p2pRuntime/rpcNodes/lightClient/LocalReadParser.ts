@@ -84,15 +84,16 @@ function isQuantity(value: unknown): value is string {
 
 /**
  * The fields an `eth_estimateGas` may carry besides the call's own. The
- * estimate runs the call with the block's gas limit and no fee, so `gas` and
- * the fee fields change nothing in it.
+ * estimate runs the call with the block's gas limit and no fee, so `gas`,
+ * the fee fields and `nonce` change nothing in it.
  */
 const ESTIMATE_FIELDS: ReadonlySet<string> = new Set([
     "gas",
     "gasPrice",
     "maxFeePerGas",
     "maxPriorityFeePerGas",
-    "accessList"
+    "accessList",
+    "nonce"
 ]);
 
 /**
@@ -157,6 +158,8 @@ function parseAccessList(value: unknown): AccessListEntry[] | undefined {
 export function parseEstimate(
     params: unknown[]
 ): { estimate: LocalEstimate; blockNumber?: number } | undefined {
+    // a pending estimate, which ethers asks for by default, is simulated at the proven block: the pool is not part of the measurement
+    if (params[1] === "pending") params = params.slice(0, 1);
     const call = parseCall(params, ESTIMATE_FIELDS);
     if (!call) return undefined;
     const { accessList } = params[0] as Record<string, unknown>;
