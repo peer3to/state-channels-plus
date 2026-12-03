@@ -3,7 +3,10 @@ import type { RemoteRoot } from "../../RemoteRoot";
 import type { LightClientHostRoot } from "../../roots/LightClientHostRoot";
 import { ShutdownAdmission } from "../../ShutdownAdmission";
 import type { ContractExecutorInitialization } from "../contractExecutor/ContractExecutorService";
-import { resolveCustomPrecompiles } from "@/evm/EvmCustomPrecompiles";
+import {
+    resolveCustomPrecompiles,
+    type EvmNativeCustomPrecompile
+} from "@/evm/EvmCustomPrecompiles";
 import type {
     LightClient,
     NodeId,
@@ -28,6 +31,8 @@ import { serializeError } from "@/rpc/internal/errorWire";
 import type { InternalRpcRouter } from "@/rpc/router/InternalRpcRouter";
 import type InternalTransport from "@/transport/InternalTransport";
 import type { Logger } from "@/utils";
+import { toEthereumJsEvmAddress } from "@/utils";
+import type { ExecResult, PrecompileInput } from "@ethereumjs/evm";
 
 /** What the root starts with. */
 export type LightClientInitialization = {
@@ -70,11 +75,8 @@ export class LightClientService extends AInternalRpcService<LightClientRpcMethod
         const { LightClient } = await import(
             "@/evm/p2pRuntime/rpcNodes/lightClient/LightClient"
         );
-        const customPrecompiles = await resolveCustomPrecompiles(
-            request.customPrecompiles,
-            this.logger,
-            // Local-only: custom precompiles parent their child roots here.
-            this.router.rpcRoot
+        const customPrecompiles = request.customPrecompiles.map((manifest) =>
+            this.createLazyPrecompile(manifest)
         );
         const host = () => this.host().rpc.host;
         this.lightClient = new LightClient({
@@ -262,6 +264,44 @@ export class LightClientService extends AInternalRpcService<LightClientRpcMethod
                           }
             )
         );
+    }
+
+    /**
+     * The precompile of `manifest` as the EVMs run it: its factory runs at the
+     * first call, once for calls that come together, and a failed run is tried
+     * again by the next call. One precompile serves both EVMs of the light
+     * client, so a precompile that starts child roots starts none until then.
+     */
+    private createLazyPrecompile(
+        manifest: LightClientInitialization["customPrecompiles"][number]
+    ): EvmNativeCustomPrecompile {
+        let resolved:
+            | Promise<
+                  (input: PrecompileInput) => ExecResult | Promise<ExecResult>
+              >
+            | undefined;
+        const resolve = () =>
+            (resolved ??= resolveCustomPrecompiles(
+                [manifest],
+                this.logger,
+                // Local-only: custom precompiles parent their child roots here.
+                this.router.rpcRoot
+            ).then(
+                ([precompile]) => {
+                    // a manifest resolves to a function, never to a deletion
+                    if (!("function" in precompile))
+                        throw new Error("Precompile manifest has no function");
+                    return precompile.function;
+                },
+                (error: unknown) => {
+                    resolved = undefined;
+                    throw error;
+                }
+            ));
+        return {
+            address: toEthereumJsEvmAddress(manifest.address),
+            function: async (input) => (await resolve())(input)
+        };
     }
 
     private getLightClient(): LightClient {

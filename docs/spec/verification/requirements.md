@@ -639,7 +639,7 @@ Specification cases tested: 3/3.
 Specification cases tested: 2/2.
 
 [`REQ-LC-17-A7Y32V` (The application's precompiles run locally)](../specification/runtime/light-client.md#req-lc-17-a7y32v)
-Specification cases tested: 15/15.
+Specification cases tested: 21/21.
 
 [`REQ-LC-18-STFFP5` (With the reads compared, each gas estimate is simulated from proven state and…)](../specification/runtime/light-client.md#req-lc-18-stffp5)
 Specification cases tested: 10/10.

@@ -1,7 +1,23 @@
 // @distributed-requires: lightClient
+import { getThreadResources } from "@/utils/threadResources";
+import {
+    failFlakyStarts,
+    flakyStartAttempts
+} from "@test/fixtures/lightClient/FlakyStartPrecompile";
+import {
+    answerPrecompileManifest,
+    CHILD_ECHO_BYTES,
+    childRootPrecompileManifest,
+    decodeAnswer,
+    decodeChildAnswer,
+    PRECOMPILE_ADDRESS,
+    PRECOMPILE_VALUE
+} from "@test/fixtures/lightClient/LightClientPrecompileManifests";
 import { LightClientProviderFixture } from "@test/fixtures/lightClient/LightClientProviderFixture";
+import { peer3CallProof } from "@test/fixtures/lightClient/peer3CallProof";
 import { RECORDED_VERIFIER_CALLS } from "@test/fixtures/lightClient/recordedVerifierCalls";
 import { expect } from "chai";
+import { hexlify } from "ethers";
 import path from "node:path";
 
 /** The addresses the test node stores the chain's revert stub at. */
@@ -97,5 +113,89 @@ describe("Light client precompiles over a node that stores the chain's stub", fu
             differed: 0,
             notCompared: 0
         });
+    });
+});
+
+describe("Light client application precompiles start at their first call", function () {
+    let fixture: LightClientProviderFixture | undefined;
+
+    afterEach(async function () {
+        await fixture?.stop();
+        fixture = undefined;
+    });
+
+    it("starts the child root of a registered precompile at the first call that runs it, not when the light client starts, and ends it with the provider", async function () {
+        const workersBefore = getThreadResources().workers;
+        fixture = await LightClientProviderFixture.start({
+            dedicatedThread: false,
+            customPrecompiles: [childRootPrecompileManifest()]
+        });
+        const { provider } = fixture;
+        const storage = await fixture.deployNumberStorage();
+
+        // a read the light client answers starts its root, and no precompile
+        await provider.getStorage(storage, 0);
+
+        expect(provider.lightClientCounters.leftToNodes).to.equal(0);
+        expect(getThreadResources().workers).to.equal(workersBefore);
+
+        const answer = await provider.call({
+            to: PRECOMPILE_ADDRESS,
+            data: peer3CallProof.data
+        });
+
+        expect(decodeChildAnswer(answer)).to.deep.equal({
+            value: PRECOMPILE_VALUE,
+            flag: false,
+            bytes: hexlify(CHILD_ECHO_BYTES)
+        });
+        expect(getThreadResources().workers).to.equal(workersBefore + 1);
+
+        await fixture.stop();
+        fixture = undefined;
+
+        expect(getThreadResources().workers).to.equal(workersBefore);
+    });
+
+    it("leaves the call to the nodes when the precompile did not start, counts it failed, and runs the next call locally", async function () {
+        const key = "provider flaky start";
+        fixture = await LightClientProviderFixture.start({
+            dedicatedThread: false,
+            customPrecompiles: [
+                answerPrecompileManifest(
+                    { key },
+                    path.resolve(
+                        __dirname,
+                        "../fixtures/lightClient/FlakyStartPrecompile.ts"
+                    )
+                )
+            ]
+        });
+        const { node, provider } = fixture;
+        const call = { to: PRECOMPILE_ADDRESS, data: peer3CallProof.data };
+
+        failFlakyStarts(key, true);
+        // the node has no code there
+        expect(await provider.call(call)).to.equal(
+            await node.provider.call(call)
+        );
+
+        expect(provider.lightClientCounters).to.deep.include({
+            leftToNodes: 0,
+            failed: 1
+        });
+        expect(fixture.loggedErrorMessages()).to.include(
+            "Light client failed a read; asking the nodes"
+        );
+        const attemptsAfterFailure = flakyStartAttempts(key);
+        expect(attemptsAfterFailure).to.be.greaterThan(0);
+
+        failFlakyStarts(key, false);
+        expect(decodeAnswer(await provider.call(call)).value).to.equal(
+            PRECOMPILE_VALUE
+        );
+
+        expect(provider.lightClientCounters.failed).to.equal(1);
+        expect(flakyStartAttempts(key)).to.equal(attemptsAfterFailure + 1);
     });
 });

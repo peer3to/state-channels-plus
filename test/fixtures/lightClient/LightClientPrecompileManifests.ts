@@ -19,13 +19,19 @@ export const PRECOMPILE_ADDRESS = peer3CallProof.callerContract;
  * A precompile that answers {@link PRECOMPILE_VALUE} and whether it ran in the
  * main thread, for a call that carries `peer3CallProof.data`.
  */
-export function answerPrecompileManifest(): LightClientInitialization["customPrecompiles"][number] {
+export function answerPrecompileManifest(
+    /** More options for the module: how it starts, which a test shapes. */
+    more: Record<string, unknown> = {},
+    /** The module in place of the answer precompile, one that starts it. */
+    module = path.resolve(__dirname, "../workerAnswerPrecompile.ts")
+): LightClientInitialization["customPrecompiles"][number] {
     return {
         address: PRECOMPILE_ADDRESS,
-        module: path.resolve(__dirname, "../workerAnswerPrecompile.ts"),
+        module,
         options: {
             expectedData: peer3CallProof.data,
-            value: PRECOMPILE_VALUE.toString()
+            value: PRECOMPILE_VALUE.toString(),
+            ...more
         }
     };
 }
