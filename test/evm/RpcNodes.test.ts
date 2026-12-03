@@ -62,6 +62,10 @@ import {
     assertReadSkipsNodeBehindItsBlock,
     assertReadWaitsForANodeToReachItsBlock,
     assertDestroyRejectsReadWaitingForABlock,
+    assertEveryLogWindowChecksItsFirstBlockState,
+    assertLogPageOverPrunedStateIsNotNoLogs,
+    assertLogReadFailsOverToNodeHoldingTheState,
+    assertLogReadOverStateNoNodeHoldsNamesArchiveState,
     assertLogsPastEveryNodesHeadAreNotNoLogs,
     assertReadsFailOverToNextNode,
     assertRefusedNodeKeepsReconnecting,
@@ -262,6 +266,14 @@ describe("MultiRpcProvider", () => {
         await assertLogsPastEveryNodesHeadAreNotNoLogs();
     });
 
+    it("reads logs from the next node when the first holds no state for the window's first block", async () => {
+        await assertLogReadFailsOverToNodeHoldingTheState();
+    });
+
+    it("ends a log read over state no node holds in the typed error that names archive state", async () => {
+        await assertLogReadOverStateNoNodeHoldsNamesArchiveState();
+    });
+
     it("sends a read at the latest block to a node without waiting for a head", async () => {
         await assertReadAtLatestIsNotWaitedFor();
     });
@@ -390,6 +402,14 @@ describe("MultiRpcProvider", () => {
 describe("readLogPages", () => {
     it("reads logs in ascending windows and hands each window over before reading the next", async () => {
         await assertLogPagesReadInAscendingWindows();
+    });
+
+    it("answers a window as failed, not as empty, when the node holds no state for its first block", async () => {
+        await assertLogPageOverPrunedStateIsNotNoLogs();
+    });
+
+    it("checks the state of every window's first block, not only the first window's", async () => {
+        await assertEveryLogWindowChecksItsFirstBlockState();
     });
 
     it("answers the failed window so a retry reads only from there", async () => {

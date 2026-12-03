@@ -1,3 +1,4 @@
+import { errorMessage } from "@/utils/errorMessage";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import type { Logger } from "@/utils/logging/Logger";
 import { getDoublingDelayMs } from "@/utils/retry";
@@ -11,7 +12,8 @@ import {
     type JsonRpcResult,
     makeError,
     type Network,
-    WebSocketProvider
+    WebSocketProvider,
+    ZeroAddress
 } from "ethers";
 
 /** First reconnect delay after a dropped or refused socket. */
@@ -53,6 +55,9 @@ const METHOD_NOT_SERVED_CODES: ReadonlySet<number> = new Set([-32601, -32004]);
  * may have pooled the transaction, and a second send can fail it twice.
  */
 const SEND_TRANSACTION_METHOD = "eth_sendRawTransaction";
+
+/** The method of a log read; the state check of its first block goes with it. */
+const GET_LOGS_METHOD = "eth_getLogs";
 
 /** The errors of reads a node could not answer now: no answer about the request. */
 const unansweredErrors = new WeakSet<Error>();
@@ -102,6 +107,22 @@ function hasRevertData({ error }: JsonRpcError): boolean {
         "data" in data &&
         isHexString(data.data)
     );
+}
+
+/**
+ * The first block a log read covers, as the hex quantity the read names, or
+ * undefined when the filter names no number there (a `blockHash` filter, a
+ * tag such as `latest`).
+ */
+function logWindowStartOf(params: unknown[]): string | undefined {
+    const [filter] = params;
+    if (typeof filter !== "object" || filter === null) return undefined;
+    const fromBlock = "fromBlock" in filter ? filter.fromBlock : undefined;
+    return typeof fromBlock === "string" &&
+        isHexString(fromBlock) &&
+        fromBlock.length > 2
+        ? fromBlock
+        : undefined;
 }
 
 /**
@@ -550,6 +571,16 @@ export default class RpcNodeProvider extends JsonRpcApiProvider {
         params: unknown[]
     ): Promise<unknown> {
         try {
+            const windowStart =
+                method === GET_LOGS_METHOD
+                    ? logWindowStartOf(params)
+                    : undefined;
+            if (
+                windowStart !== undefined &&
+                (await this.readStateAt(connection, windowStart)) ===
+                    SOCKET_ENDED
+            )
+                return SOCKET_ENDED;
             return await Promise.race([
                 connection.socket.send(method, params),
                 connection.ended
@@ -558,6 +589,41 @@ export default class RpcNodeProvider extends JsonRpcApiProvider {
             // a destroyed socket rejects what it still held
             if (connection.hasEnded) return SOCKET_ENDED;
             throw error;
+        }
+    }
+
+    /**
+     * A node that has pruned a block's state answers a log read over it with
+     * no logs and no error, so a read of one state value at the window's
+     * first block (the zero address's balance) comes first: a node that
+     * cannot serve it cannot answer the log read now.
+     */
+    private async readStateAt(
+        connection: NodeConnection,
+        blockTag: string
+    ): Promise<undefined | typeof SOCKET_ENDED> {
+        try {
+            const outcome = await Promise.race([
+                connection.socket.send("eth_getBalance", [
+                    ZeroAddress,
+                    blockTag
+                ]),
+                connection.ended
+            ]);
+            return outcome === SOCKET_ENDED ? SOCKET_ENDED : undefined;
+        } catch (error) {
+            if (connection.hasEnded) return SOCKET_ENDED;
+            const block = Number(blockTag);
+            const unanswered = new Error(
+                `RPC node holds no state for block ${block}; the SDK's RPC nodes must keep archive state (${errorMessage(error)})`
+            );
+            unansweredErrors.add(unanswered);
+            this.logger.warn("RPC node holds no state for a log read's block", {
+                ...LoggerUtils.getRpcNodeMetadata(this.url),
+                block,
+                error: unanswered
+            });
+            throw unanswered;
         }
     }
 

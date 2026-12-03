@@ -7,7 +7,9 @@ import {
 } from "./IsolatedHardhatNode";
 import { RpcNodeProxy } from "./RpcNodeProxy";
 import MultiRpcProvider from "@/evm/p2pRuntime/rpcNodes/MultiRpcProvider";
-import RpcNodeProvider from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
+import RpcNodeProvider, {
+    isCannotAnswerNow
+} from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
 import { createRuntimeChainContext } from "@/evm/p2pRuntime/RuntimeChainContext";
 import HostNonceManager from "@/evm/signer/HostNonceManager";
 import { createRpcNodesProvider } from "@/index";
@@ -33,7 +35,8 @@ import {
     toQuantity,
     type TransactionReceipt,
     Wallet,
-    type WebSocketProvider
+    type WebSocketProvider,
+    ZeroAddress
 } from "ethers";
 
 /**
@@ -2331,6 +2334,129 @@ export async function assertFailedLogPageAnsweredForRetry(): Promise<void> {
                     .map(([from]) => from)
             )
         ).to.equal(TEST_LOG_SPAN);
+    });
+}
+
+export async function assertLogPageOverPrunedStateIsNotNoLogs(): Promise<void> {
+    await withSpanLimitedNode(async ({ proxy, rpcNode, head }) => {
+        proxy.rejectRequests("eth_getBalance", PRUNED_STATE_ERROR);
+        let pages = 0;
+
+        const failure = await readLogPages(
+            rpcNode,
+            {},
+            0,
+            head,
+            () => {
+                pages += 1;
+            },
+            TEST_LOG_SPAN
+        );
+
+        // the node would answer the log read with no logs: it is not asked
+        expect(failure?.failedFrom).to.equal(0);
+        expect(pages).to.equal(0);
+        expect(proxy.forwardedCount("eth_getLogs")).to.equal(0);
+        expect(isCannotAnswerNow(failure?.error)).to.equal(true);
+        expect(String(failure?.error)).to.include("holds no state for block 0");
+        expect(String(failure?.error)).to.include("keep archive state");
+    });
+}
+
+export async function assertEveryLogWindowChecksItsFirstBlockState(): Promise<void> {
+    await withSpanLimitedNode(async ({ proxy, rpcNode, head }) => {
+        // the state of the second window's first block is gone
+        proxy.rejectRequestsAtBlockTag(
+            "eth_getBalance",
+            toQuantity(TEST_LOG_SPAN),
+            PRUNED_STATE_ERROR
+        );
+        let pages = 0;
+
+        const failure = await readLogPages(
+            rpcNode,
+            {},
+            0,
+            head,
+            () => {
+                pages += 1;
+            },
+            TEST_LOG_SPAN
+        );
+
+        expect(failure?.failedFrom).to.equal(TEST_LOG_SPAN);
+        expect(pages).to.equal(1);
+        expect(proxy.forwardedLogWindows()).to.deep.equal([
+            [0, TEST_LOG_SPAN - 1]
+        ]);
+        // the check names the window's first block, at the zero address
+        const [first, second] = proxy.forwardedRequests.filter(
+            ({ method }) => method === "eth_getBalance"
+        );
+        expect(first.params).to.deep.equal([ZeroAddress, "0x0"]);
+        expect(second.params).to.deep.equal([
+            ZeroAddress,
+            toQuantity(TEST_LOG_SPAN)
+        ]);
+    });
+}
+
+export async function assertLogReadFailsOverToNodeHoldingTheState(): Promise<void> {
+    await withProxiedNodes(2, async ({ proxies, nodes, logger }) => {
+        const provider = newProvider(nodes, logger);
+        proxies[0].rejectRequests("eth_getBalance", PRUNED_STATE_ERROR);
+
+        const logs = await provider.getLogs({ fromBlock: 0, toBlock: 0 });
+
+        expect(logs).to.be.an("array");
+        expect(proxies[0].forwardedCount("eth_getLogs")).to.equal(0);
+        expect(proxies[1].forwardedCount("eth_getLogs")).to.equal(1);
+    });
+}
+
+export async function assertLogReadOverStateNoNodeHoldsNamesArchiveState(): Promise<void> {
+    await withIsolatedHardhatNode(async (node) => {
+        const nodeUrl = node._getConnection().url;
+        const proxies = await Promise.all([
+            RpcNodeProxy.start(nodeUrl),
+            RpcNodeProxy.start(nodeUrl)
+        ]);
+        const { logger, entries } = recordingLogger("warn");
+        const nodes = proxies.map(
+            (proxy) => new RpcNodeProvider(proxy.url, logger)
+        );
+        const provider = newProvider(nodes, logger);
+        try {
+            await Promise.all(nodes.map((rpcNode) => rpcNode.firstAttempt));
+            for (const proxy of proxies)
+                proxy.rejectRequests("eth_getBalance", PRUNED_STATE_ERROR);
+
+            const error = await provider
+                .getLogs({ fromBlock: 0, toBlock: 0 })
+                .then(
+                    () => undefined,
+                    (failure: unknown) => failure
+                );
+
+            expect(error).to.be.instanceOf(ChainReadFailedError);
+            expect(String(error)).to.include("holds no state for block 0");
+            expect(String(error)).to.include("keep archive state");
+            expect(
+                proxies.map((proxy) => proxy.forwardedCount("eth_getLogs"))
+            ).to.deep.equal([0, 0]);
+            expect(
+                proxies.map((proxy) => proxy.forwardedCount("eth_getBalance"))
+            ).to.deep.equal([3, 3]);
+            // each failed check warns, for each node and pass
+            const stateWarnings = entries().filter(({ message }) =>
+                message.startsWith("RPC node holds no state")
+            );
+            expect(stateWarnings).to.have.length(6);
+        } finally {
+            provider.destroy();
+            await Promise.all(proxies.map((proxy) => proxy.close()));
+            logger.dispose();
+        }
     });
 }
 
