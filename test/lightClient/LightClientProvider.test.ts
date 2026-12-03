@@ -435,7 +435,7 @@ describe("Light client provider", function () {
         expect(fixture.loggedErrorMessages()).to.deep.equal([FAILED_READ]);
     });
 
-    it("sends the node a read at an earlier block, a pending nonce and a call with a gas limit", async function () {
+    it("sends the node a read at an earlier block and a pending nonce", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider } = fixture;
         const abi = await numberStorageInterface();
@@ -460,15 +460,8 @@ describe("Light client provider", function () {
         expect(
             await provider.getTransactionCount(node.senderAddress, "pending")
         ).to.equal(3);
-        expect(
-            await provider.call({
-                to: address,
-                data: getValue,
-                gasLimit: 100_000n
-            })
-        ).to.equal(toBeHex(2n, 32));
 
-        expect(fixture.forwardedReadCount()).to.equal(4);
+        expect(fixture.forwardedReadCount()).to.equal(3);
         expect(provider.lightClientCounters).to.deep.equal({
             fromPushedState: 0,
             withFallbackRead: 0,
@@ -749,7 +742,7 @@ describe("Light client provider", function () {
         expect(provider.lightClientCounters.withFallbackRead).to.equal(2);
     });
 
-    it("leaves to the node a call that runs out of gas or hits an invalid opcode locally", async function () {
+    it("answers a call that runs out of gas or hits an invalid opcode with the node's error", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider } = fixture;
         const outOfGas = { to: await node.deploy(OUT_OF_GAS_CONTRACT) };
@@ -764,12 +757,12 @@ describe("Light client provider", function () {
 
         expect(provider.lightClientCounters).to.deep.equal({
             fromPushedState: 0,
-            withFallbackRead: 0,
-            leftToNodes: 2,
+            withFallbackRead: 2,
+            leftToNodes: 0,
             failed: 0,
             unsupported: 0
         });
-        expect(fixture.forwardedCount("eth_call")).to.equal(2);
+        expect(fixture.forwardedCount("eth_call")).to.equal(0);
         expect(fixture.loggedErrors()).to.deep.equal([]);
     });
 

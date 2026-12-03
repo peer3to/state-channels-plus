@@ -1,5 +1,5 @@
 // @spec-test-coverage-ignore: test-owned light client provider over a peer3 node; executable evidence belongs to its calling test declarations
-import chainGasAnswers from "./chainGasAnswers.json";
+import { CHAIN_GAS_ANSWERS } from "./chainGasAnswers";
 import {
     CHAIN_GAS_PROBES,
     creationCodeOf,
@@ -186,7 +186,7 @@ export class LightClientProviderFixture {
                 data: probe.data,
                 gasPrice: "0x2540be400"
             },
-            recorded: (chainGasAnswers as ChainGasAnswers).answers[name]
+            recorded: CHAIN_GAS_ANSWERS.answers[name]
         };
     }
 

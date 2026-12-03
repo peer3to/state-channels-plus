@@ -109,10 +109,36 @@ describe("LocalReadParser", function () {
         });
     });
 
-    it("leaves a call that failed locally without reverting to the node", function () {
-        expect(() =>
+    it("answers a call that failed locally without reverting with the node's error for it, and leaves one the node has no name for here to the node", function () {
+        const error = (name: string) => ({
+            error: {
+                code: -32603,
+                message: `evm error: ${name}`,
+                data: "0x"
+            }
+        });
+
+        expect(
             callAnswer({ kind: "failure", message: "out of gas" })
-        ).to.throw(NotLocalError, /out of gas/);
+        ).to.deep.equal({
+            error: { code: -32603, message: "out of gas" }
+        });
+        expect(
+            callAnswer({
+                kind: "failure",
+                message: "invalid opcode",
+                opcode: 254
+            })
+        ).to.deep.equal(error("InvalidCode(Opcode(254))"));
+        expect(
+            callAnswer({ kind: "failure", message: "stack underflow" })
+        ).to.deep.equal(error("StackUnderflow"));
+        expect(
+            callAnswer({ kind: "failure", message: "insufficient balance" })
+        ).to.deep.equal(error("OutOfFund"));
+        expect(() =>
+            callAnswer({ kind: "failure", message: "static state change" })
+        ).to.throw(NotLocalError, /static state change/);
     });
 
     it("answers storage, balance, code and transaction count at the latest block locally", async function () {
@@ -302,40 +328,42 @@ describe("LocalReadParser", function () {
             ).to.equal(undefined);
     });
 
-    it("leaves a call with a gas limit to the node", function () {
-        expect(
+    it("answers a call with a gas limit locally, and leaves one whose limit is no quantity to the node", function () {
+        const call = (gas: unknown) =>
             parseLocalRead({
                 jsonrpc: "2.0",
                 id: 1,
                 method: "eth_call",
-                params: [
-                    { to: CONTRACT, data: CALL_DATA, gas: "0x5208" },
-                    "latest"
-                ]
-            })
-        ).to.equal(undefined);
+                params: [{ to: CONTRACT, data: CALL_DATA, gas }, "latest"]
+            });
+
+        expect(call("0x5208")).to.be.a("function");
+        expect(call("5208")).to.equal(undefined);
+        expect(call(21_000)).to.equal(undefined);
     });
 
-    it("leaves a call with a fee field to the node", function () {
-        const fees = [
-            { gasPrice: "0x1" },
+    it("answers a call with fee fields at zero locally, and leaves one with a fee above zero to the node", function () {
+        const answered = [
             { gasPrice: "0x0" },
+            { maxFeePerGas: "0x0", maxPriorityFeePerGas: "0x0" }
+        ];
+        const refused = [
+            { gasPrice: "0x1" },
             { maxFeePerGas: "0x1" },
             { maxPriorityFeePerGas: "0x1" }
         ];
-        for (const fee of fees)
-            expect(
-                parseLocalRead({
-                    jsonrpc: "2.0",
-                    id: 1,
-                    method: "eth_call",
-                    params: [
-                        { to: CONTRACT, data: CALL_DATA, ...fee },
-                        "latest"
-                    ]
-                }),
-                JSON.stringify(fee)
-            ).to.equal(undefined);
+        const call = (fee: object) =>
+            parseLocalRead({
+                jsonrpc: "2.0",
+                id: 1,
+                method: "eth_call",
+                params: [{ to: CONTRACT, data: CALL_DATA, ...fee }, "latest"]
+            });
+
+        for (const fee of answered)
+            expect(call(fee), JSON.stringify(fee)).to.be.a("function");
+        for (const fee of refused)
+            expect(call(fee), JSON.stringify(fee)).to.equal(undefined);
     });
 
     it("leaves a call with a field the local run does not honour to the node", function () {

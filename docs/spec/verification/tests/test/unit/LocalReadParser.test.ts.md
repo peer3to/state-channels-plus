@@ -21,13 +21,13 @@ client: the live provider suite does.
 - `answers a call that carries its data as input locally`: UNIT-TEST-LC-1-CNNW3S.P2
 - `runs a call as the sender it names`: UNIT-TEST-LC-1-CNNW3S.P1
 - `answers a returned call with its data, and a reverted one with the node's revert error and data`: UNIT-TEST-LC-1-CNNW3S.P15
-- `leaves a call that failed locally without reverting to the node`: UNIT-TEST-LC-1-CNNW3S.P16
+- `answers a call that failed locally without reverting with the node's error for it, and leaves one the node has no name for here to the node`: UNIT-TEST-LC-1-CNNW3S.P16
 - `answers storage, balance, code and transaction count at the latest block locally`: UNIT-TEST-LC-1-CNNW3S.P3
 - `leaves every pending read to the node`: UNIT-TEST-LC-1-CNNW3S.P4
 - `leaves a read at any block other than the latest to the node`: UNIT-TEST-LC-1-CNNW3S.P5
 - `answers a read at a block named by a hex quantity locally, and leaves a malformed or unsafe number to the node`: UNIT-TEST-LC-1-CNNW3S.P17
-- `leaves a call with a gas limit to the node`: UNIT-TEST-LC-1-CNNW3S.P6
-- `leaves a call with a fee field to the node`: UNIT-TEST-LC-1-CNNW3S.P7
+- `answers a call with a gas limit locally, and leaves one whose limit is no quantity to the node`: UNIT-TEST-LC-1-CNNW3S.P6
+- `answers a call with fee fields at zero locally, and leaves one with a fee above zero to the node`: UNIT-TEST-LC-1-CNNW3S.P7
 - `leaves a call with a field the local run does not honour to the node`: UNIT-TEST-LC-1-CNNW3S.P8
 - `leaves a call with state overrides to the node`: UNIT-TEST-LC-1-CNNW3S.P9
 - `leaves a creation, a call without a target, to the node`: UNIT-TEST-LC-1-CNNW3S.P10

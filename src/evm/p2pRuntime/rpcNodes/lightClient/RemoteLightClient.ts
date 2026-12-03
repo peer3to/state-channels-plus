@@ -28,7 +28,8 @@ export class RemoteLightClient implements LightClientReads {
                 .call(
                     {
                         ...request,
-                        value: request.value?.toString()
+                        value: request.value?.toString(),
+                        gas: request.gas?.toString()
                     },
                     blockNumber
                 )
@@ -46,7 +47,8 @@ export class RemoteLightClient implements LightClientReads {
                 .estimateGas(
                     {
                         ...request,
-                        value: request.value?.toString()
+                        value: request.value?.toString(),
+                        gas: request.gas?.toString()
                     },
                     blockNumber
                 )

@@ -10,6 +10,7 @@
 - [`REQ-LC-18-STFFP5` (With the reads compared, each gas estimate is simulated from proven state and…)](../../../../../../../specification/runtime/light-client.md#req-lc-18-stffp5)
 - [`REQ-LC-19-40H4CC` (Each simulated gas estimate also runs with the chain's own prices and is kept…)](../../../../../../../specification/runtime/light-client.md#req-lc-19-40h4cc)
 - [`REQ-LC-20-D5P9W5` (A gas estimate is answered from the simulation at the chain's prices)](../../../../../../../specification/runtime/light-client.md#req-lc-20-d5p9w5)
+- [`REQ-LC-21-6C48MG` (A call with a gas limit, with value, or that fails without reverting is…)](../../../../../../../specification/runtime/light-client.md#req-lc-21-6c48mg)
 
 ## UNIT-TEST-LC-1-CNNW3S
 
@@ -23,8 +24,8 @@ Deciding which JSON-RPC reads the light client answers itself
 - [x] `UNIT-TEST-LC-1-CNNW3S.P3` — storage (shortest and longest slot), balance, code and transaction count at the latest block
 - [x] `UNIT-TEST-LC-1-CNNW3S.P4` — a call, storage, balance, code and transaction count tagged `pending`
 - [x] `UNIT-TEST-LC-1-CNNW3S.P5` — a call, storage and balance at `earliest`, `safe`, `finalized`, and an EIP-1898 block number or hash
-- [x] `UNIT-TEST-LC-1-CNNW3S.P6` — a call with `gas`
-- [x] `UNIT-TEST-LC-1-CNNW3S.P7` — a call with `gasPrice` (also zero), `maxFeePerGas` or `maxPriorityFeePerGas`
+- [x] `UNIT-TEST-LC-1-CNNW3S.P6` — a call with `gas`: run locally with that limit; a limit that is no quantity is left to the node
+- [x] `UNIT-TEST-LC-1-CNNW3S.P7` — a call with `gasPrice`, `maxFeePerGas` or `maxPriorityFeePerGas`: run locally at zero, left to the node above zero
 - [x] `UNIT-TEST-LC-1-CNNW3S.P8` — a call with `nonce`, `accessList`, `blobVersionedHashes` or `authorizationList`
 - [x] `UNIT-TEST-LC-1-CNNW3S.P9` — a call with a third parameter, state overrides
 - [x] `UNIT-TEST-LC-1-CNNW3S.P10` — a call without `to`
@@ -33,5 +34,5 @@ Deciding which JSON-RPC reads the light client answers itself
 - [x] `UNIT-TEST-LC-1-CNNW3S.P13` — storage, balance, code and transaction count reads with one parameter too many
 - [x] `UNIT-TEST-LC-1-CNNW3S.P14` — `eth_blockNumber`, `eth_getLogs`, `eth_estimateGas`, `eth_getProof` and `chain_getHeader`
 - [x] `UNIT-TEST-LC-1-CNNW3S.P15` — a returned call answers its data; a reverted call answers the node's revert error, code 3 with the revert data
-- [x] `UNIT-TEST-LC-1-CNNW3S.P16` — a call that failed locally without reverting throws `NotLocalError`, so that the node runs it
+- [x] `UNIT-TEST-LC-1-CNNW3S.P16` — a call that failed locally without reverting is answered with the node's error for it, or throws `NotLocalError` when the node's name for the error is not known here
 - [x] `UNIT-TEST-LC-1-CNNW3S.P17` — a call, storage, balance, code and transaction count read at a block named by a hex quantity, and a balance read at a quantity that is empty, has a leading zero, is no hex, is no string or exceeds the safe integers

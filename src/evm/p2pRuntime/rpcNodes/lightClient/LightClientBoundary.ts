@@ -15,18 +15,20 @@ export type RemoteLocalCall = {
     from?: string;
     to: string;
     data: string;
-    /** Decimal; a call that carries value runs on the node. */
+    /** Decimal. */
     value?: string;
-};
-
-/** An `eth_estimateGas` the light client can simulate: a call, not a creation. */
-export type RemoteLocalEstimate = RemoteLocalCall & {
-    accessList?: { address: string; storageKeys: string[] }[];
+    /** The caller's gas limit, decimal. */
+    gas?: string;
     fees?: {
         gasPrice: boolean;
         maxFeePerGas: boolean;
         maxPriorityFeePerGas: boolean;
     };
+};
+
+/** An `eth_estimateGas` the light client can simulate: a call, not a creation. */
+export type RemoteLocalEstimate = RemoteLocalCall & {
+    accessList?: { address: string; storageKeys: string[] }[];
 };
 
 /** How a read of the root ended. */

@@ -113,7 +113,11 @@ export class LightClientService extends AInternalRpcService<LightClientRpcMethod
                         value:
                             request.value === undefined
                                 ? undefined
-                                : BigInt(request.value)
+                                : BigInt(request.value),
+                        gas:
+                            request.gas === undefined
+                                ? undefined
+                                : BigInt(request.gas)
                     },
                     blockNumber
                 ),
@@ -133,7 +137,11 @@ export class LightClientService extends AInternalRpcService<LightClientRpcMethod
                         value:
                             request.value === undefined
                                 ? undefined
-                                : BigInt(request.value)
+                                : BigInt(request.value),
+                        gas:
+                            request.gas === undefined
+                                ? undefined
+                                : BigInt(request.gas)
                     },
                     blockNumber
                 ),

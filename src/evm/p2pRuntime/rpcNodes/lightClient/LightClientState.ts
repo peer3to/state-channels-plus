@@ -75,6 +75,8 @@ export class LightClientState extends RPCStateManager {
     private readonly precompileStub: Uint8Array;
     /** The proven chain state; the inherited caches are only the call's writes. */
     private readonly accounts = new Map<AccountAddress, HeldAccount>();
+    /** Whether the call credited an account that holds nothing. */
+    private hasUnprovenCredit = false;
     /** What the running pass found missing, by address. */
     private readonly misses = new Map<AccountAddress, AccountStateRead>();
     /**
@@ -153,6 +155,32 @@ export class LightClientState extends RPCStateManager {
             codeHash:
                 code.length === 0 ? EMPTY_CODE_HASH : getBytes(keccak256(code))
         });
+    }
+
+    // Overrides RPCStateManager.putAccount: an account that holds nothing is
+    // not proven to exist, and the chain keeps its existential deposit back
+    // from the balance it reports for the account a transfer makes, which this
+    // state does not. The write is noted, not refused: the EVM keeps an error
+    // of a write as that of its frame, so the caller asks
+    // {@link takeUnprovenCredit} when the run ended and leaves the call to the node.
+    override async putAccount(
+        address: Address,
+        account?: Account
+    ): Promise<void> {
+        if (
+            account !== undefined &&
+            account.balance > 0n &&
+            (await this.getAccount(address)) === undefined
+        )
+            this.hasUnprovenCredit = true;
+        await super.putAccount(address, account);
+    }
+
+    /** Whether the call credited an account that holds nothing, since the last call; clears it. */
+    takeUnprovenCredit(): boolean {
+        const taken = this.hasUnprovenCredit;
+        this.hasUnprovenCredit = false;
+        return taken;
     }
 
     // Overrides RPCStateManager.accountExists: the base would ask eth_getProof.
@@ -273,6 +301,7 @@ export class LightClientState extends RPCStateManager {
      * a call that stopped halfway leaves checkpoints a revert would miss.
      */
     resetCallWrites(): void {
+        this.hasUnprovenCredit = false;
         this._storageCache = new StorageCache({
             size: CALL_CACHE_SIZE,
             type: CacheType.ORDERED_MAP

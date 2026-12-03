@@ -45,17 +45,6 @@ import { getBytes, hexlify, toBeHex, zeroPadValue } from "ethers";
  */
 const MAX_DISCOVERY_PASSES = 256;
 
-/** Whether a call's outcome answers it: a call that failed locally goes to the node. */
-function isCallAnswer(outcome: LocalCallOutcome): boolean {
-    return outcome.kind !== "failure";
-}
-
-/** A call that carries value runs on the node: the chain keeps its existential deposit back from the balance it reports for an account the value makes; the local EVM does not. */
-function requireNoValue(request: LocalCall): void {
-    if (request.value)
-        throw new NotLocalError("A call that carries value runs on the node");
-}
-
 /** The name the provider gives a node; the light client knows nodes by it only. */
 export type NodeId = string;
 
@@ -151,13 +140,15 @@ export type LocalCall = {
     to: string;
     data: string;
     value?: bigint;
+    /** The caller's gas limit; the call then runs at the chain's prices. */
+    gas?: bigint;
+    /** The fee fields the request names, all at zero; the runner's proof size counts the transaction's encoding. */
+    fees?: FeeFields;
 };
 
 /** An `eth_estimateGas` the light client can simulate: a call with an access list, not a creation. */
 export type LocalEstimate = LocalCall & {
     accessList?: AccessListEntry[];
-    /** The fee fields the request names; the runner's proof size counts the transaction's encoding. */
-    fees?: FeeFields;
 };
 
 /**
@@ -228,7 +219,24 @@ export type PushedResult =
 export type LocalCallOutcome =
     | { kind: "return"; data: string }
     | { kind: "revert"; data: string }
-    | { kind: "failure"; message: string };
+    | { kind: "failure"; message: string; opcode?: number };
+
+/** How a call ended, as an RPC node would report it. */
+function outcomeOf(result: {
+    returnValue: Uint8Array;
+    exceptionError?: { error: string };
+    runState?: { opCode: number };
+}): LocalCallOutcome {
+    const data = hexlify(result.returnValue);
+    const error = result.exceptionError;
+    if (!error) return { kind: "return", data };
+    if (error.error === "revert") return { kind: "revert", data };
+    return {
+        kind: "failure",
+        message: error.error,
+        opcode: result.runState?.opCode
+    };
+}
 
 export type LightClientOptions = {
     /** Proves the state this light client reads. */
@@ -402,12 +410,14 @@ export class LightClient {
         request: LocalCall,
         blockNumber?: number
     ): Promise<ProvenAnswer<LocalCallOutcome>> {
-        requireNoValue(request);
+        if (request.gas !== undefined)
+            return await this.callWithLimit(request, request.gas, blockNumber);
         const evm = await this.getEvm();
         return await this.run(
             {
                 kind: "evm",
-                isAnswer: isCallAnswer,
+                // a call that failed is an answer too: the provider gives the node's error for it
+                isAnswer: () => true,
                 read: async (environment) => {
                     const result = await this.runCall(
                         evm,
@@ -415,15 +425,86 @@ export class LightClient {
                         environment,
                         environment.gasLimit
                     );
-                    const data = hexlify(result.execResult.returnValue);
-                    const error = result.execResult.exceptionError;
-                    if (!error) return { kind: "return", data };
-                    if (error.error === "revert")
-                        return { kind: "revert", data };
-                    return { kind: "failure", message: error.error };
+                    return outcomeOf(result.execResult);
                 }
             },
             blockNumber
+        );
+    }
+
+    /**
+     * A call with the caller's gas limit `limit`, run at the chain's prices:
+     * out of gas where the run uses more than `limit` (the gas of its proof
+     * size included, which the chain refuses as it does the gas of its
+     * execution), and left to the node where it reaches a precompile priced
+     * below the chain's, or where the gas it needs is within 5% of `limit`,
+     * which the model may undercount.
+     */
+    private async callWithLimit(
+        request: LocalCall,
+        limit: bigint,
+        blockNumber?: number
+    ): Promise<ProvenAnswer<LocalCallOutcome>> {
+        const evm = await this.getEvm();
+        const { evm: chainEvm, meter } = await this.getChainEvm();
+        const { gasPricing } = this.options;
+        const intrinsic = intrinsicGas(evm.common, getBytes(request.data));
+        return await this.run(
+            {
+                kind: "evm",
+                isAnswer: () => true,
+                read: async (environment) => {
+                    if (limit > environment.gasLimit || limit < intrinsic)
+                        throw new NotLocalError(
+                            "The call's gas limit is above the block's or below its intrinsic gas"
+                        );
+                    await this.startMeter(chainEvm, meter, request);
+                    const result = await this.runCall(
+                        chainEvm,
+                        request,
+                        environment,
+                        limit - intrinsic
+                    );
+                    if (meter.hasPriceGap)
+                        throw new NotLocalError(
+                            "The call reaches a precompile that the local hardfork prices below the chain's"
+                        );
+                    const needed = effectiveGas(
+                        gasPricing,
+                        intrinsic + result.execResult.executionGasUsed,
+                        meter
+                    );
+                    if (
+                        result.execResult.exceptionError?.error ===
+                            "out of gas" ||
+                        needed > limit
+                    )
+                        return { kind: "failure", message: "out of gas" };
+                    if (needed * 100n >= limit * 95n)
+                        throw new NotLocalError(
+                            "The call needs gas within 5% of its limit"
+                        );
+                    return outcomeOf(result.execResult);
+                }
+            },
+            blockNumber
+        );
+    }
+
+    /** Starts counting what the chain's runner estimates for the transaction `request`. */
+    private async startMeter(
+        chainEvm: EVM,
+        meter: ChainGasMeter,
+        request: LocalCall
+    ): Promise<void> {
+        const to = Address.fromString(request.to);
+        meter.reset();
+        meter.transaction(
+            transactionProofSize(this.options.gasPricing, request, request.fees)
+        );
+        meter.recipientRead(
+            to,
+            BigInt((await chainEvm.stateManager.getContractCode(to)).length)
         );
     }
 
@@ -467,20 +548,7 @@ export class LightClient {
                     if (error) return { kind: "failure", message: error.error };
                     const execution = result.execResult.executionGasUsed;
                     // the same call with the chain's prices, counting what its runner counts
-                    meter.reset();
-                    meter.transaction(
-                        transactionProofSize(gasPricing, request, request.fees)
-                    );
-                    meter.recipientRead(
-                        Address.fromString(request.to),
-                        BigInt(
-                            (
-                                await chainEvm.stateManager.getContractCode(
-                                    Address.fromString(request.to)
-                                )
-                            ).length
-                        )
-                    );
+                    await this.startMeter(chainEvm, meter, request);
                     const chainResult = await this.runCall(
                         chainEvm,
                         request,
@@ -1026,7 +1094,7 @@ export class LightClient {
                         );
                 }
             }
-            return await evm.runCall({
+            const result = await evm.runCall({
                 caller: request.from
                     ? Address.fromString(request.from)
                     : undefined,
@@ -1036,6 +1104,11 @@ export class LightClient {
                 gasLimit,
                 block: this.blockOf(environment)
             });
+            if (this.evmHeld.state.takeUnprovenCredit())
+                throw new NotLocalError(
+                    "A transfer to an account that may not exist: the chain keeps its existential deposit back"
+                );
+            return result;
         } finally {
             this.evmHeld.state.resetCallWrites();
             evm.journal.cleanJournal();

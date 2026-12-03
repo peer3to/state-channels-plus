@@ -41,13 +41,8 @@ export type LocalRead = (
 export const REVERT_ERROR_CODE = 3;
 
 /**
- * The `eth_call` fields the local EVM honours. `gas` is deliberately absent:
- * a call that carries a gas limit runs whole on the node as well: the local
- * EVM charges no transaction gas (21,000 and calldata), and the chain's gas
- * accounting is the chain's own, so only the node can tell the least limit at
- * which a call succeeds. The fee fields, `gasPrice` and the EIP-1559 ones, are
- * absent too: a node checks the sender's balance against the fee they ask
- * for, against its own gas cap and base fee.
+ * The `eth_call` fields the local EVM honours besides those of
+ * {@link CALL_LIMIT_FIELDS}.
  */
 const SUPPORTED_CALL_FIELDS: ReadonlySet<string> = new Set([
     "from",
@@ -81,6 +76,48 @@ function isQuantity(value: unknown): value is string {
         typeof value === "string" &&
         /^0x(0|[1-9a-fA-F][0-9a-fA-F]*)$/.test(value)
     );
+}
+
+/**
+ * The fields of a call's gas limit and fees: a call that carries `gas` runs
+ * with that limit and the chain's prices; the fee fields are honoured only at
+ * zero, the chain's base fee.
+ */
+const CALL_LIMIT_FIELDS: ReadonlySet<string> = new Set([
+    "gas",
+    "gasPrice",
+    "maxFeePerGas",
+    "maxPriorityFeePerGas"
+]);
+
+/**
+ * The gas limit and fee fields of the call `tx` names, or undefined when a
+ * node must run it: a fee above zero, which a node checks against its own gas
+ * cap and base fee, or a limit that is no quantity.
+ */
+function parseCallLimit(
+    tx: Record<string, unknown>
+): Pick<LocalCall, "gas" | "fees"> | undefined {
+    const fees = {
+        gasPrice: tx.gasPrice !== undefined,
+        maxFeePerGas: tx.maxFeePerGas !== undefined,
+        maxPriorityFeePerGas: tx.maxPriorityFeePerGas !== undefined
+    };
+    for (const name of [
+        "gasPrice",
+        "maxFeePerGas",
+        "maxPriorityFeePerGas"
+    ] as const)
+        if (
+            tx[name] !== undefined &&
+            (!isQuantity(tx[name]) || BigInt(tx[name] as string) !== 0n)
+        )
+            return undefined;
+    if (tx.gas !== undefined && !isQuantity(tx.gas)) return undefined;
+    return {
+        gas: tx.gas === undefined ? undefined : BigInt(tx.gas as string),
+        fees
+    };
 }
 
 /**
@@ -182,9 +219,18 @@ export function parseEstimate(
     };
 }
 
+/** The names the chain's EVM gives the errors a call can fail with, by the local EVM's message for them. */
+const EVM_ERROR_NAMES: Record<string, string | undefined> = {
+    "stack underflow": "StackUnderflow",
+    "stack overflow": "StackOverflow",
+    "invalid JUMP": "InvalidJump",
+    "insufficient balance": "OutOfFund"
+};
+
 /**
  * The answer a node gives for a call that ended as `outcome`. Throws
- * {@link NotLocalError} for a call that failed without reverting.
+ * {@link NotLocalError} for a call that failed without reverting with an error
+ * the node's name for is not known here.
  */
 export function callAnswer(outcome: LocalCallOutcome): LocalAnswer {
     if (outcome.kind === "return") return { result: outcome.data };
@@ -196,15 +242,32 @@ export function callAnswer(outcome: LocalCallOutcome): LocalAnswer {
                 data: outcome.data
             }
         };
-    // out of gas, an invalid opcode: the local EVM keeps no gas accounting
-    // of the chain's, so only the node can say
-    throw new NotLocalError(
-        `The local call failed without reverting: ${outcome.message}`
-    );
+    // the node names this one by its message alone, and gives no data
+    if (outcome.message === "out of gas")
+        return {
+            error: { code: EVM_ERROR_CODE, message: "out of gas" }
+        };
+    const name =
+        EVM_ERROR_NAMES[outcome.message] ??
+        (outcome.message === "invalid opcode" && outcome.opcode !== undefined
+            ? `InvalidCode(Opcode(${outcome.opcode}))`
+            : undefined);
+    // an error the node has no name for here: only the node can say
+    if (!name)
+        throw new NotLocalError(
+            `The local call failed without reverting: ${outcome.message}`
+        );
+    return {
+        error: {
+            code: EVM_ERROR_CODE,
+            message: `evm error: ${name}`,
+            data: "0x"
+        }
+    };
 }
 
 /** JSON-RPC error code the nodes give an estimate that reverts. */
-export const ESTIMATE_REVERT_ERROR_CODE = -32603;
+export const EVM_ERROR_CODE = -32603;
 
 /** The `Error(string)` selector. */
 const ERROR_STRING_SELECTOR = "0x08c379a0";
@@ -227,7 +290,7 @@ export function estimateRevertAnswer(data: string): LocalAnswer {
         }
     return {
         error: {
-            code: ESTIMATE_REVERT_ERROR_CODE,
+            code: EVM_ERROR_CODE,
             message: `VM Exception while processing transaction: revert${reason === "" ? "" : ` ${reason}`}`,
             data
         }
@@ -302,8 +365,11 @@ export function parseLocalRead(request: JsonRpcPayload): LocalRead | undefined {
     const params = paramsOf(request);
     switch (request.method) {
         case "eth_call": {
-            const call = parseCall(params);
-            if (!call) return undefined;
+            const parsed = parseCall(params, CALL_LIMIT_FIELDS);
+            const limit =
+                parsed && parseCallLimit(params[0] as Record<string, unknown>);
+            if (!parsed || !limit) return undefined;
+            const call = { ...parsed, ...limit };
             const { number } = blockOfTag(params[1])!;
             return async (lightClient) => {
                 const { value, ...proven } = await lightClient.call(

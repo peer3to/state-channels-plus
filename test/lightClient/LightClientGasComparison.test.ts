@@ -158,7 +158,7 @@ describe("Light client gas comparison", function () {
         const { node, provider } = fixture;
         const tx = {
             from: node.senderAddress,
-            to: toBeHex(0xaa, 20),
+            to: node.senderAddress,
             data: "0x",
             value: toBeHex(10n ** 16n)
         };
@@ -185,15 +185,14 @@ describe("Light client gas comparison", function () {
         fixture = await LightClientProviderFixture.start({
             comparesReads: true
         });
-        const { provider } = fixture;
+        const { node, provider } = fixture;
         const tx = {
             from: toBeHex(0xbb, 20),
-            to: toBeHex(0xaa, 20),
+            to: node.senderAddress,
             data: "0x",
             value: toBeHex(10n ** 16n)
         };
 
-        // the node refuses the transfer too
         await provider.send("eth_estimateGas", [tx]).then(
             () => undefined,
             () => undefined

@@ -48,9 +48,16 @@ async function main(): Promise<void> {
         };
         const path = join(
             __dirname,
-            "../../test/fixtures/lightClient/chainGasAnswers.json"
+            "../../test/fixtures/lightClient/chainGasAnswers.ts"
         );
-        writeFileSync(path, JSON.stringify(file, undefined, 4) + "\n");
+        writeFileSync(
+            path,
+            `// @spec-test-coverage-ignore: answers a gas test node recorded for the probes of ChainGasProbes.ts, written by scripts/bench/chainGasAnswers.ts; executable evidence belongs to the tests that read them
+import type { ChainGasAnswers } from "./ChainGasProbes";
+
+export const CHAIN_GAS_ANSWERS: ChainGasAnswers = ${JSON.stringify(file, undefined, 4)};
+`
+        );
         console.log(JSON.stringify(file, undefined, 2));
     } finally {
         await node.stop();

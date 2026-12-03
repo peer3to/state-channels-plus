@@ -11,7 +11,7 @@ transaction through `eth_estimateGas`: a contract of hand-written code that exer
 charges beyond Ethereum's, a contract with 24,000 bytes of code, or a transaction to a precompile. The
 oracle is the gas of the simulation with the chain's prices, which must equal the gas used that the
 gas test node (peer3-parachain with its PR #9) recorded for the same probe, in
-`test/fixtures/lightClient/chainGasAnswers.json` with the node's commit. The modexp probe differs by
+`test/fixtures/lightClient/chainGasAnswers.ts` with the node's commit. The modexp probe differs by
 exactly the difference between Osaka's minimum price, which the node runs, and Prague's, which the local
 hardfork has.
 

@@ -8,7 +8,7 @@ Exercises: [LightClientRpcProvider.ts](../../../../implementation/source/src/evm
 Every declaration starts a peer3 dev node of its own, with the light client endpoints, and builds the
 SDK's chain access over a proxy to it. A probe transaction or a call of a number storage contract is sent
 through `eth_estimateGas`, mostly with the reads not compared. The oracles are the answer, the gas used
-that the gas test node recorded for the probe (`test/fixtures/lightClient/chainGasAnswers.json`), the
+that the gas test node recorded for the probe (`test/fixtures/lightClient/chainGasAnswers.ts`), the
 error the node gives the same request directly, the number of `eth_estimateGas` requests the proxy saw, and
 the provider's counts.
 
