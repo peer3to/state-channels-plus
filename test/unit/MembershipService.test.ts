@@ -17,6 +17,7 @@ import {
     runJoinCheckWithFailingRead,
     runUnlistedJoinCheckWithFailingRead
 } from "@test/fixtures/JoinCheckReadFailureStaging";
+import { runJoinCheckWithLostEvent } from "@test/fixtures/JoinLostEventStaging";
 import {
     readSignerMembershipLookups,
     recordPendingJoinerChainCalls,
@@ -1108,6 +1109,54 @@ describe("Unit: MembershipService", function () {
         expect(r.failed.isJoinKept).to.equal(true);
         expect(r.failed.endings).to.equal(0);
         expect(r.answered.endings).to.equal(1);
+    });
+
+    it("a join check past the authorization deadline, with the chain listing the signer and the pinned read answering false, runs the chain membership sync and observes the join at once, arming no recheck", async () => {
+        const h = TestSession.getHarness();
+        const r = await runJoinCheckWithLostEvent(h, {
+            deadlineOffsetSeconds: -10,
+            isLogServed: true
+        });
+        expect(r.checked).to.deep.equal({
+            isJoinKept: true,
+            isCounting: true,
+            isPinSet: true,
+            isBoundArmed: false,
+            isRecheckArmed: false
+        });
+    });
+
+    it("a join check before the time bound whose event no node serves leaves the join unobserved and arms the bound and the read recheck, which end with the join", async () => {
+        const h = TestSession.getHarness();
+        const r = await runJoinCheckWithLostEvent(h, {
+            deadlineOffsetSeconds: -10,
+            isLogServed: false
+        });
+        expect(r.checked).to.deep.equal({
+            isJoinKept: true,
+            isCounting: false,
+            isPinSet: false,
+            isBoundArmed: true,
+            isRecheckArmed: true
+        });
+        expect(r.ended.isBoundArmed).to.equal(false);
+        expect(r.ended.isRecheckArmed).to.equal(false);
+    });
+
+    it("a join check at the time bound whose event no node serves treats the join as observed and keeps it", async () => {
+        const h = TestSession.getHarness();
+        // the bound is the force-join deadline duration after the deadline: long passed
+        const r = await runJoinCheckWithLostEvent(h, {
+            deadlineOffsetSeconds: -1_000_000,
+            isLogServed: false
+        });
+        expect(r.checked).to.deep.equal({
+            isJoinKept: true,
+            isCounting: true,
+            isPinSet: false,
+            isBoundArmed: false,
+            isRecheckArmed: false
+        });
     });
 
     it("a JOIN that a later handled snapshot consumed is no longer pending at the pin", async () => {
