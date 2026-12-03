@@ -1,9 +1,7 @@
 import { isExecutionFailure } from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
+import { CHAIN_BLOCK_TIME_MS } from "@/utils/chainBlockTime";
 import { errorMessage } from "@/utils/errorMessage";
 import { isError } from "ethers";
-
-/** How long the peer3 chain takes to make a block. */
-export const CHAIN_BLOCK_TIME_MS = 2_000;
 
 /** Base of the doubling recheck delay after a failed chain read, and the delay of a fixed recheck. */
 export const TIMEOUT_RECHECK_DELAY_MS = 1000;

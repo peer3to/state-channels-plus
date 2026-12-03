@@ -66,6 +66,18 @@ function isMissingBlock(
 }
 
 /**
+ * Whether `params` read at the pending block: a block no node has pinned, so
+ * it is not waited for. The block tag is the last param, the first for a
+ * block read.
+ */
+function isPendingRead(method: string, params: unknown[]): boolean {
+    return (
+        (method === "eth_getBlockByNumber" ? params[0] : params.at(-1)) ===
+        "pending"
+    );
+}
+
+/**
  * Relays one subscription from every node's socket to the provider. Sockets
  * come and go with reconnects; events missed while a node is down are not
  * read again.
@@ -445,13 +457,18 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
     /**
      * The answer to `request` from the first node that gives one, and that
      * node. A pass over the nodes in which none could answer is repeated
-     * after the pass delay; after {@link CHAIN_READ_PASSES} passes the read
-     * fails with a `ChainReadFailedError`.
+     * after the pass delay; after {@link CHAIN_READ_PASSES} passes (one for a
+     * read at the pending block) the read fails with a `ChainReadFailedError`.
      */
     protected async forward(
         request: JsonRpcPayload
     ): Promise<{ answer: JsonRpcResult; answeredBy: RpcNodeProvider }> {
         const params = paramsOf(request);
+        // a read at the pending block makes one pass: it is no pinned read,
+        // and its caller (a gas estimate) falls back to the latest block
+        const passes = isPendingRead(request.method, params)
+            ? 1
+            : CHAIN_READ_PASSES;
         for (let pass = 1; ; ) {
             this.assertServing(request.method);
             let unanswered: unknown;
@@ -493,8 +510,7 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
             }
             const failure = unanswered ?? missingBlock;
             if (failure) {
-                if (pass++ >= CHAIN_READ_PASSES)
-                    throw new ChainReadFailedError(failure);
+                if (pass++ >= passes) throw new ChainReadFailedError(failure);
                 await sleep(this.passDelayMs);
                 continue;
             }

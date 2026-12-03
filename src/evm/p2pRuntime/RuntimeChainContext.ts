@@ -9,7 +9,7 @@ import RpcNodeProvider, {
     type ExpectedChain
 } from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
 import type { AInternalRpcRoot } from "@/rpc/internal/AInternalRpcRoot";
-import { CHAIN_BLOCK_TIME_MS } from "@/utils/chainRead";
+import { CHAIN_BLOCK_TIME_MS } from "@/utils/chainBlockTime";
 import { assertLogQueryMaxBlocks, type Config } from "@/utils/config";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import type { Logger } from "@/utils/logging/Logger";

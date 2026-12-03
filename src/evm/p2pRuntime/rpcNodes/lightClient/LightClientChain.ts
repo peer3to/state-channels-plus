@@ -4,6 +4,7 @@ import type APushedPartition from "./proof/APushedPartition";
 import { PEER3_CHAIN_CONSTANTS } from "./proof/substrate/FrontierChainConstants";
 import FrontierProvenStateReader from "./proof/substrate/FrontierProvenStateReader";
 import FrontierPushedPartition from "./proof/substrate/FrontierPushedPartition";
+import { CHAIN_BLOCK_TIME_MS } from "@/utils/chainBlockTime";
 
 /**
  * What a chain charges beyond Ethereum's prices, and what its runner
@@ -141,7 +142,7 @@ export const PEER3_LIGHT_CLIENT_CHAIN: LightClientChain = {
         (index) => `0x${index.toString(16).padStart(40, "0")}`
     ),
     blockHashWindow: 4_098,
-    blockTimeMs: 2_000
+    blockTimeMs: CHAIN_BLOCK_TIME_MS
 };
 
 /**

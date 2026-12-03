@@ -568,11 +568,9 @@ export async function assertPendingNodeFaultReportsLatestRevert(): Promise<void>
             expect(
                 isError(rejection, "CALL_EXCEPTION") && BigInt(rejection.data!)
             ).to.equal(0n);
-            // three passes at the pending block, then the latest block
-            expect(proxies[0].failedCount("eth_estimateGas")).to.equal(3);
+            // one pass at the pending block, then the latest block
+            expect(proxies[0].failedCount("eth_estimateGas")).to.equal(1);
             expect(estimateBlocks(proxies[0])).to.deep.equal([
-                "pending",
-                "pending",
                 "pending",
                 "latest"
             ]);
