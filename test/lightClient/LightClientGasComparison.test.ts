@@ -15,7 +15,7 @@ describe("Light client gas comparison", function () {
         fixture = undefined;
     });
 
-    it("simulates an estimate at the proven block with its intrinsic gas, and returns the node's answer unchanged", async function () {
+    it("keeps the node's answer next to the simulation at the proven block, with its intrinsic gas, and answers with the simulation", async function () {
         fixture = await LightClientProviderFixture.start({
             comparesReads: true
         });
@@ -31,7 +31,12 @@ describe("Light client gas comparison", function () {
 
         const answer = await provider.send("eth_estimateGas", [tx]);
 
-        expect(answer).to.equal(direct);
+        expect(answer).to.equal(
+            toBeHex(
+                (provider.gasEstimates[0].local as { chain: { gas: number } })
+                    .chain.gas
+            )
+        );
         expect(provider.gasComparisons).to.deep.equal({
             compared: 1,
             notLocal: 0,
@@ -283,7 +288,7 @@ describe("Light client gas comparison", function () {
         ]);
     });
 
-    it("runs no simulation and keeps no record with the reads not compared", async function () {
+    it("keeps no record and asks the node nothing with the reads not compared", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider } = fixture;
         const abi = await numberStorageInterface();
@@ -303,12 +308,6 @@ describe("Light client gas comparison", function () {
             failed: 0
         });
         expect(provider.gasEstimates).to.deep.equal([]);
-        expect(provider.lightClientCounters).to.deep.equal({
-            fromPushedState: 0,
-            withFallbackRead: 0,
-            leftToNodes: 0,
-            failed: 0,
-            unsupported: 0
-        });
+        expect(fixture.forwardedCount("eth_estimateGas")).to.equal(0);
     });
 });

@@ -25,6 +25,12 @@ export type ChainGasPricing = {
     create2Word: bigint;
     /** The multiple of Ethereum's price each precompile pays, by its address (0 to 9). */
     precompileMultipliers: readonly bigint[];
+    /**
+     * The precompiles whose price the local hardfork gives below the chain's
+     * before the multiple (modexp: the chain runs Osaka's EIP-7883, the local
+     * Common stops at Prague): a run that calls one is not gas-exact.
+     */
+    precompilesBelowChain: readonly number[];
     /** The runner's estimate of the proof size an access reads or writes, in bytes. */
     proofSize: {
         account: bigint;
@@ -109,6 +115,7 @@ export const PEER3_LIGHT_CLIENT_CHAIN: LightClientChain = {
         create2Word: 12n,
         // `PRECOMPILE_PRICE`, indexed by address; the README's list agrees
         precompileMultipliers: [1n, 2n, 1n, 1n, 2n, 26n, 5n, 11n, 12n, 2n],
+        precompilesBelowChain: [5],
         proofSize: {
             account: 108n,
             codeMetadata: 76n,

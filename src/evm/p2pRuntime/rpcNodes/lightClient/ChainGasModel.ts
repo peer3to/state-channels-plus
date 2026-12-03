@@ -59,6 +59,8 @@ function wordsOf(bytes: bigint): bigint {
 export class ChainGasMeter {
     proofSize = 0n;
     storageGrowth = 0n;
+    /** Whether the run called a precompile that {@link ChainGasPricing.precompilesBelowChain} lists. */
+    hasPriceGap = false;
     /** The accounts whose code a read recorded. */
     private readonly codes = new Set<AccountAddress>();
     /** The slots a read or write recorded. */
@@ -72,6 +74,7 @@ export class ChainGasMeter {
     reset(): void {
         this.proofSize = 0n;
         this.storageGrowth = 0n;
+        this.hasPriceGap = false;
         this.codes.clear();
         this.slots.clear();
         this.grown.clear();
@@ -332,7 +335,8 @@ function bigIntSlot(word: bigint): Uint8Array {
  */
 export function chainPrecompiles(
     evm: EVM,
-    pricing: ChainGasPricing
+    pricing: ChainGasPricing,
+    meter: ChainGasMeter
 ): CustomPrecompile[] {
     const ethereum = getActivePrecompiles(evm.common);
     return pricing.precompileMultipliers.flatMap((multiplier, index) => {
@@ -346,6 +350,8 @@ export function chainPrecompiles(
                 function: async (
                     input: PrecompileInput
                 ): Promise<ExecResult> => {
+                    if (pricing.precompilesBelowChain.includes(index))
+                        meter.hasPriceGap = true;
                     // the precompile gets the gas limit's share, so that it runs out where the chain's does
                     const result = await original({
                         ...input,

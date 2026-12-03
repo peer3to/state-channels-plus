@@ -154,6 +154,21 @@ export class LightClientProviderFixture {
         record: GasEstimateRecord;
         recorded: ChainGasAnswers["answers"][ChainGasProbeName];
     }> {
+        const { tx, recorded } = await this.probe(name);
+        const before = this.provider.gasEstimates.length;
+        await this.provider.send("eth_estimateGas", [tx]);
+        const [record] = this.provider.gasEstimates.slice(before);
+        return { record, recorded };
+    }
+
+    /**
+     * The estimate request of the probe `name`, with a contract deployed for
+     * it when it has code, and what the gas test node recorded for it.
+     */
+    async probe(name: ChainGasProbeName): Promise<{
+        tx: { from: string; to: string; data: string; gasPrice: string };
+        recorded: ChainGasAnswers["answers"][ChainGasProbeName];
+    }> {
         const probe: (typeof CHAIN_GAS_PROBES)[ChainGasProbeName] =
             CHAIN_GAS_PROBES[name];
         const to =
@@ -163,19 +178,14 @@ export class LightClientProviderFixture {
                       creationCodeOf(probe.runtime),
                       10_000_000n
                   );
-        const before = this.provider.gasEstimates.length;
-        await this.provider.send("eth_estimateGas", [
-            {
+        return {
+            tx: {
                 // the node's legacy transactions name a gas price
                 from: this.node.senderAddress,
                 to,
                 data: probe.data,
                 gasPrice: "0x2540be400"
-            }
-        ]);
-        const [record] = this.provider.gasEstimates.slice(before);
-        return {
-            record,
+            },
             recorded: (chainGasAnswers as ChainGasAnswers).answers[name]
         };
     }

@@ -15,7 +15,7 @@ larger term, and the failed simulation has the proxy answer the block's first pr
 
 ## Tests
 
-- `simulates an estimate at the proven block with its intrinsic gas, and returns the node's answer unchanged`: REQ-LC-18-STFFP5.T1.P1
+- `keeps the node's answer next to the simulation at the proven block, with its intrinsic gas, and answers with the simulation`: REQ-LC-18-STFFP5.T1.P1
 - `raises a call with much calldata to the EIP-7623 floor`: REQ-LC-18-STFFP5.T1.P2
 - `charges the access list in the intrinsic gas`: REQ-LC-18-STFFP5.T1.P3
 - `records the revert of a call as the simulation's outcome beside the node's error`: REQ-LC-18-STFFP5.T1.P4
@@ -24,4 +24,4 @@ larger term, and the failed simulation has the proxy answer the block's first pr
 - `simulates an estimate asked at the pending block at the proven block`: REQ-LC-18-STFFP5.T1.P10
 - `records a creation estimate as not simulated`: REQ-LC-18-STFFP5.T1.P6
 - `records an estimate as failed when a proof is refused during its simulation, and the node still answers it`: REQ-LC-18-STFFP5.T1.P8
-- `runs no simulation and keeps no record with the reads not compared`: REQ-LC-18-STFFP5.T1.P7
+- `keeps no record and asks the node nothing with the reads not compared`: REQ-LC-18-STFFP5.T1.P7

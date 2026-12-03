@@ -13,8 +13,11 @@
  * the honest dispute was refused (RaceConditionDisputeEvidencePeriodExpired).
  *
  * No fixed limit is used: consumer state machines make costs vary.
+ *
+ * Changed from 50 to 30 on 3 Dec 2026 with the light client's local estimates;
+ * to re-check once a dispute race runs with local estimates.
  */
-export const GAS_ESTIMATE_HEADROOM_PERCENT = 50n;
+export const GAS_ESTIMATE_HEADROOM_PERCENT = 30n;
 
 /** A gas limit with GAS_ESTIMATE_HEADROOM_PERCENT headroom over `estimate`. */
 export function withGasHeadroom(estimate: bigint): bigint {

@@ -190,6 +190,8 @@ export type LocalEstimateOutcome =
               proofSize: number;
               /** The runner's estimate of the storage the transaction grows, in bytes. */
               storageGrowth: number;
+              /** The run called a precompile the local hardfork prices below the chain's: the gas is short of the chain's. */
+              hasPriceGap: boolean;
           };
       }
     | { kind: "revert"; data: string }
@@ -509,7 +511,8 @@ export class LightClient {
                                   ),
                                   execution: Number(chainExecution),
                                   proofSize: Number(meter.proofSize),
-                                  storageGrowth: Number(meter.storageGrowth)
+                                  storageGrowth: Number(meter.storageGrowth),
+                                  hasPriceGap: meter.hasPriceGap
                               }
                     };
                 }
@@ -1071,7 +1074,7 @@ export class LightClient {
         const ethereumEvm = await this.getEvm();
         const evm = await this.createLocalEvm(
             chainOpcodes(ethereumEvm, gasPricing, meter),
-            chainPrecompiles(ethereumEvm, gasPricing)
+            chainPrecompiles(ethereumEvm, gasPricing, meter)
         );
         // the chain's price of a new slot, which the EVM reads from its Common
         // as the EIP-2200 price of a slot that holds nothing, and the refund

@@ -1,4 +1,4 @@
-import type { NodeId } from "./lightClient/LightClient";
+import type { NodeId, ReadSource } from "./lightClient/LightClient";
 import {
     LightClientReadFailure,
     type LightClientNodeAccess
@@ -20,6 +20,7 @@ import {
 import { NotLocalError } from "./lightClient/LightClientUnavailableError";
 import { LIGHT_CLIENT_METHODS } from "./lightClient/lightClientWire";
 import {
+    estimateRevertAnswer,
     paramsAtBlock,
     parseEstimate,
     parseLocalRead,
@@ -48,6 +49,7 @@ import type { Logger } from "@/utils/logging/Logger";
 import {
     isError,
     isHexString,
+    toQuantity,
     type JsonRpcError,
     type JsonRpcPayload,
     type JsonRpcResult
@@ -88,11 +90,13 @@ type ComparedAnswer =
     | { revert: string }
     | { failure: string };
 
-/** A simulated gas estimate: how it ended, the block it ran at and the counter it counts in. */
+/** A simulated gas estimate: how it ended, the block it ran at, where its state came from and how it counts. */
 type SimulatedEstimate = {
-    local: GasEstimateRecord["local"];
+    /** Absent when the nodes do not serve the light client's endpoints. */
+    local?: GasEstimateRecord["local"];
     block?: number;
-    counted: keyof GasComparisonCounters;
+    source?: ReadSource;
+    counted: keyof GasComparisonCounters | "unsupported";
 };
 
 /** The node's answer to a compared read, or undefined when it gave none at that block. */
@@ -366,59 +370,126 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         this.raiseSeenBlock(node, blockNumber);
     }
 
-    // Overrides MultiRpcProvider.answer: reads the light client can answer
-    // are answered from proven state, everything else goes to the nodes.
+    // Overrides MultiRpcProvider.answer: reads and gas estimates the light
+    // client can answer are answered from proven state, everything else goes to
+    // the nodes.
     protected override async answer(
         request: JsonRpcPayload
     ): Promise<JsonRpcResult | JsonRpcError> {
+        if (request.method === "eth_estimateGas")
+            return await this.answerEstimate(request);
         const read = parseLocalRead(request);
         const answer = read && (await this.answerLocally(request, read));
         if (answer) return answer;
-        // the estimate is simulated while the node answers it
-        const simulation =
-            this.comparesReads && request.method === "eth_estimateGas"
-                ? this.simulateEstimate(request)
-                : undefined;
-        let forwarded: JsonRpcResult;
-        let answeredBy: RpcNodeProvider;
-        try {
-            ({ answer: forwarded, answeredBy } = await this.forward(request));
-        } catch (error) {
-            // a node's rejection of the estimate is its answer, which the caller gets as before
-            if (simulation)
-                this.recordEstimate(
-                    request,
-                    {
-                        error:
-                            error instanceof Error
-                                ? error.message
-                                : String(error)
-                    },
-                    await simulation
-                );
-            throw error;
-        }
+        const { answer: forwarded, answeredBy } = await this.forward(request);
         this.noteSeenBlock(answeredBy, request, forwarded.result);
-        if (simulation)
-            this.recordEstimate(
-                request,
-                { result: String(forwarded.result) },
-                await simulation
-            );
         return forwarded;
     }
 
     /**
+     * Answers the `eth_estimateGas` `request` with the light client's
+     * simulation at the chain's prices when it ran to its end or reverted; the
+     * nodes answer one it cannot run. With the reads compared the nodes are
+     * asked meanwhile, and their answer is kept next to the simulation's.
+     */
+    private async answerEstimate(
+        request: JsonRpcPayload
+    ): Promise<JsonRpcResult | JsonRpcError> {
+        const forwarding = this.comparesReads
+            ? this.forward(request).then(
+                  (forwarded) => ({ forwarded }),
+                  (error: unknown) => ({ error })
+              )
+            : undefined;
+        const simulated = await this.simulateEstimate(request);
+        const local = simulated && this.localEstimateAnswer(simulated);
+        if (!local) {
+            if (simulated?.counted === "failed")
+                this.lightClientCounters.failed++;
+            else if (simulated?.counted === "unsupported")
+                this.lightClientCounters.unsupported++;
+            else if (simulated) this.lightClientCounters.leftToNodes++;
+        } else if (simulated.source === "pushedState")
+            this.lightClientCounters.fromPushedState++;
+        else if (simulated.source === "nodeProof")
+            this.lightClientCounters.withFallbackRead++;
+        let outcome: Awaited<NonNullable<typeof forwarding>> | undefined;
+        if (forwarding) {
+            outcome = await forwarding;
+            if ("forwarded" in outcome)
+                this.noteSeenBlock(
+                    outcome.forwarded.answeredBy,
+                    request,
+                    outcome.forwarded.answer.result
+                );
+            if (simulated) this.recordEstimate(request, outcome, simulated);
+            if (local && "error" in local)
+                this.compareEstimateRevert(request, local, outcome, simulated);
+        }
+        if (local) return { id: request.id, ...local };
+        if (outcome) {
+            if ("error" in outcome) throw outcome.error;
+            return outcome.forwarded.answer;
+        }
+        const { answer: forwarded, answeredBy } = await this.forward(request);
+        this.noteSeenBlock(answeredBy, request, forwarded.result);
+        return forwarded;
+    }
+
+    /** What the light client answers for an estimate it simulated, or undefined when the nodes must. */
+    private localEstimateAnswer({
+        local
+    }: SimulatedEstimate): LocalAnswer | undefined {
+        if (local?.kind === "revert") return estimateRevertAnswer(local.data);
+        if (local?.kind !== "estimate" || !local.chain) return undefined;
+        // a run with a price below the chain's would answer less than the chain uses
+        if (local.chain.hasPriceGap) return undefined;
+        return { result: toQuantity(local.chain.gas) };
+    }
+
+    /**
+     * Counts whether the nodes' answer to an estimate that reverted locally
+     * is the same revert; a different answer is logged as an error.
+     */
+    private compareEstimateRevert(
+        request: JsonRpcPayload,
+        local: Extract<LocalAnswer, { error: unknown }>,
+        outcome: { forwarded: unknown } | { error: unknown },
+        simulated: SimulatedEstimate
+    ): void {
+        const nodeAnswer =
+            "error" in outcome ? comparedAnswerOf(outcome.error) : undefined;
+        const localAnswer: ComparedAnswer = {
+            revert: String(local.error.data)
+        };
+        if (nodeAnswer && isSameAnswer(localAnswer, nodeAnswer)) {
+            this.readComparisons.matched++;
+            return;
+        }
+        this.readComparisons.differed++;
+        this.logger.error(
+            "Light client answered a read otherwise than the RPC node at the same block",
+            {
+                ...LoggerUtils.getChainReadMetadata(request),
+                block: simulated.block,
+                local: localAnswer,
+                node: nodeAnswer ?? "no revert"
+            }
+        );
+    }
+
+    /**
      * The light client's simulation of the `eth_estimateGas` `request`: how
-     * it ended and the number of the block it ran at. Never rejects; undefined
-     * when the light client is off or closed, which leaves nothing to compare.
+     * it ended, the number of the block it ran at, and where its state came
+     * from. Never rejects; undefined when the provider is closed.
      */
     private async simulateEstimate(
         request: JsonRpcPayload
     ): Promise<SimulatedEstimate | undefined> {
         try {
             const node = this.servingNode();
-            if (!node || !(await this.hasEndpoints(node))) return undefined;
+            if (!node || !(await this.hasEndpoints(node)))
+                return { counted: "unsupported" };
             const parsed = parseEstimate(paramsOf(request));
             if (!parsed)
                 return {
@@ -432,11 +503,16 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
             this.startSubscriptions();
             const { reads } = await this.getLightClient();
             this.tellServing();
-            const { value, block } = await reads.estimateGas(
+            const { value, block, source } = await reads.estimateGas(
                 parsed.estimate,
                 parsed.blockNumber
             );
-            return { local: value, block: block.number, counted: "compared" };
+            return {
+                local: value,
+                block: block.number,
+                source,
+                counted: "compared"
+            };
         } catch (error) {
             if (this.isClosed) return undefined;
             if (error instanceof NotLocalError)
@@ -463,13 +539,22 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         }
     }
 
-    /** Counts and keeps the node's answer, `node`, to the estimate `request` next to the light client's `simulated` one. */
+    /** Counts and keeps what the nodes answered to the estimate `request` next to the light client's `simulated` one. */
     private recordEstimate(
         request: JsonRpcPayload,
-        node: GasEstimateRecord["node"],
-        simulated: SimulatedEstimate | undefined
+        outcome: { forwarded: { answer: JsonRpcResult } } | { error: unknown },
+        simulated: SimulatedEstimate
     ): void {
-        if (!simulated) return;
+        if (!simulated.local || simulated.counted === "unsupported") return;
+        const node: GasEstimateRecord["node"] =
+            "forwarded" in outcome
+                ? { result: String(outcome.forwarded.answer.result) }
+                : {
+                      error:
+                          outcome.error instanceof Error
+                              ? outcome.error.message
+                              : String(outcome.error)
+                  };
         this.gasComparisons[simulated.counted]++;
         const [tx] = paramsOf(request) as [Record<string, string> | undefined];
         this.gasEstimates.push({
