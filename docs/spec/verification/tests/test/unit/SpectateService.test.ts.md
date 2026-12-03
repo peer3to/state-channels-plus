@@ -65,6 +65,16 @@ blacklist.
 An anchored payload whose hops consume a top-up is applied while the same recording stub notes the
 state-mutex task at every inbound-run load: runs are loaded, none while the mutex is held for the
 payload, and the payload is accepted with no rejection.
+Three cases fail one later step of a verified payload. A blind spectator is served the responder's
+payload cut at its final block, whose snapshot claims one more unit of total deposits than the
+chain holds and which every participant re-signed: rejected as `balance invariant failed`, the
+responder blacklisted, the spectator's height kept and the forged snapshot not stored. A blind
+spectator is served a tail of the next real block followed by a block signed by a random
+non-participant wallet: rejected as `block confirmation rejected`, the responder blacklisted, and
+the first tail block stays its latest block. A relay's payload whose final block carries other
+body data, re-signed by every participant, is held at its persistence while the honest responder's
+sync installs the real final block: on release it is rejected as `payload persistence aborted`, the
+relay is blacklisted and the responder is not, and the real final block stays.
 
 ## Tests
 
@@ -110,6 +120,9 @@ payload, and the payload is accepted with no rejection.
 - `the fork's inbound run with a block below its first that the fork genesis does not name → unlinked at the lower end, rejected, latest-fork inbound blocks invalid`: INV-SYNC-1-XCQZ28.T1.P25
 - `the fork's inbound run with its last block changed → unlinked at the upper end, rejected, latest-fork inbound blocks invalid`: INV-SYNC-1-XCQZ28.T1.P26
 - `the fork's inbound run left out over a consumed top-up → missing, rejected, latest-fork inbound blocks invalid`: INV-SYNC-1-XCQZ28.T1.P27
+- `a blind spectator served a final snapshot every participant signed whose total deposits are one above the chain's → rejected, balance invariant failed, responder blacklisted, its height kept and the snapshot not stored`: UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P141, INV-SYNC-3-A7A2ED.T1.P21, REQ-SYNC-2-TNT4F4.T1.P2
+- `a blind spectator served a tail whose second block's author is not a participant → the first tail block executes and stays, the second does not: rejected, block confirmation rejected, responder blacklisted`: UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P142, INV-SYNC-3-A7A2ED.T1.P25
+- `a payload whose final block differs from the one an honest sync installed while its persistence was held → rejected, payload persistence aborted, its responder blacklisted and the honest one not, the installed block kept`: UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P143
 - `served window still in its kill period → not accepted, no verdict naming the window, responder not blacklisted`: REQ-SYNC-4-AWHFPA.T1.P1
 - `served window in its kill period the requester has not applied → not accepted, no verdict naming the window, responder not blacklisted`: REQ-SYNC-4-AWHFPA.T1.P6
 - `served window the chain does not hold → rejected, dispute window not on chain`: REQ-SYNC-4-AWHFPA.T1.P2

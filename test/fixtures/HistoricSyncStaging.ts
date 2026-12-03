@@ -1,9 +1,9 @@
 // @spec-test-coverage-ignore: anchored sync staging exercised by explicit SpectateService declarations
-import { StateSnapshot } from "@/models";
+import { Block, StateSnapshot } from "@/models";
 import type { P2pRuntimeHostRoot } from "@/rpc/internal/roots/P2pRuntimeHostRoot";
 import type { SyncPayload } from "@/types";
 import type { ForkId } from "@/types/types";
-import { Codec, Type } from "@/utils";
+import { addressesEqual, Codec, Type } from "@/utils";
 import type { HarnessControlRpc } from "@test/fixtures/customRpc/harnessControl/HarnessControlRpc";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import { chainSnapshot } from "@test/fixtures/MilestoneSyncStaging";
@@ -13,7 +13,7 @@ import { waitFor } from "@test/utils/waitFor";
 import type { MathStateMachine } from "@typechain-types";
 import type { MessageBlockStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 import { expect } from "chai";
-import { id } from "ethers";
+import { concat, id, Wallet } from "ethers";
 
 /**
  * Chain snapshot strictly between the fork genesis and the proven target on
@@ -165,6 +165,266 @@ export async function applyAnchoredSyncPayloadOverTopUpRecordingRunLoads(
     } finally {
         await loads.restore();
     }
+}
+
+/**
+ * A blind spectator (`stageHopOverTopUpForBlindSpectator`) applies peer 0's
+ * payload cut at its final block, which every participant signed again over
+ * a final snapshot whose total deposits are one above the chain's. Returns
+ * the verdict, the rejections, whether peer 0 is blacklisted, the
+ * spectator's latest height before and after, and whether it holds the
+ * forged snapshot.
+ */
+export async function applyOverDepositedFinalPointToBlindSpectator(
+    h: MathPeerTestHarness
+) {
+    const { forkId, spectator, responder, payload } =
+        await stageHopOverTopUpForBlindSpectator(h);
+    const { snapshotIndex, block } = cutAtFinalBlock(payload);
+    const original = payload.milestoneSnapshots[snapshotIndex];
+    const forgedSnapshot = StateSnapshot.from({
+        ...original,
+        snapshotData: {
+            ...original.snapshotData,
+            totalDeposits: {
+                ...original.snapshotData.totalDeposits,
+                amount: BigInt(original.snapshotData.totalDeposits.amount) + 1n
+            }
+        }
+    });
+    payload.milestoneSnapshots[snapshotIndex] = forgedSnapshot.toStruct();
+    payload.stateProof.milestones.at(-1)!.blockConfirmations.splice(
+        -1,
+        1,
+        await signedByParticipants(h, {
+            ...block.blockStruct,
+            stateSnapshotHash: forgedSnapshot.hash
+        })
+    );
+    const query = h.control(spectator).query;
+    const heightBefore = await query.getLatestBlockHeight(forkId).request();
+    expect(
+        heightBefore,
+        "premise: the spectator is below the final block"
+    ).to.be.lessThan(block.height);
+    const applied = await applyPinnedSyncPayload(
+        h,
+        spectator,
+        responder,
+        forkId,
+        block.height,
+        payload
+    );
+    return {
+        ...applied,
+        responderBlacklisted: await query
+            .isBlacklisted(responder.address)
+            .request(),
+        heightBefore,
+        heightAfter: await query.getLatestBlockHeight(forkId).request(),
+        holdsForgedSnapshot:
+            (await query
+                .getStateSnapshotStructByHash(forgedSnapshot.hash)
+                .request()) !== null
+    };
+}
+
+/**
+ * A blind spectator (`stageHopOverTopUpForBlindSpectator`) applies peer 0's
+ * payload to which two tail blocks are added: the participants' real next
+ * block with only its author's signature, then a block linked to it whose
+ * author is not a participant. Returns the verdict, the rejections, whether
+ * peer 0 is blacklisted, the next block and the spectator's latest block
+ * after the sync.
+ */
+export async function applyTailWithNonParticipantBlockToBlindSpectator(
+    h: MathPeerTestHarness
+) {
+    const { forkId, spectator, responder, latestHeight, payload } =
+        await stageHopOverTopUpForBlindSpectator(h);
+    await h.transition.advanceState({
+        count: 1,
+        waitForPeers: [0, 1, 2],
+        waitForFinalization: true
+    });
+    const latest = (await h
+        .control(responder)
+        .query.getLatestBlockInfo(forkId)
+        .request())!;
+    const nextStruct = Codec.decode(latest.encodedBlock, Type.Block);
+    const author = h.peers.find((peer) =>
+        addressesEqual(peer.address, nextStruct.transaction.header.participant)
+    )!;
+    const next = await Block.fromBlockStruct(nextStruct, author.signer);
+    const lastRun = payload.stateProof.milestones.at(-1)!.blockConfirmations;
+    const served = Block.fromBlockConfirmation(lastRun.at(-1)!);
+    expect(
+        { height: next.height, previousBlockHash: next.previousBlockHash },
+        "premise: the next block follows the served head"
+    ).to.deep.equal({
+        height: latestHeight + 1,
+        previousBlockHash: served.hash
+    });
+    const stranger = Wallet.createRandom();
+    const strayStruct = Codec.decode(latest.encodedBlock, Type.Block);
+    strayStruct.transaction.header.participant = stranger.address;
+    strayStruct.transaction.header.transactionCnt = BigInt(next.height + 1);
+    strayStruct.previousBlockHash = next.hash;
+    const stray = await Block.fromBlockStruct(strayStruct, stranger);
+    lastRun.push(next.blockConfirmationStruct, stray.blockConfirmationStruct);
+    const applied = await applyPinnedSyncPayload(
+        h,
+        spectator,
+        responder,
+        forkId,
+        latestHeight,
+        payload
+    );
+    const query = h.control(spectator).query;
+    return {
+        ...applied,
+        responderBlacklisted: await query
+            .isBlacklisted(responder.address)
+            .request(),
+        nextHash: next.hash,
+        latestAfter: await query.getLatestBlockInfo(forkId).request()
+    };
+}
+
+/**
+ * A blind spectator (`stageHopOverTopUpForBlindSpectator`) applies a
+ * payload attributed to peer 1 whose final block differs from peer 0's in
+ * its transaction data, signed by every participant. Its persistence is held
+ * while peer 0's payload syncs the spectator, then released. Returns both
+ * verdicts, the rejections, whether peers 1 and 0 are blacklisted, the real
+ * final block and the spectator's block at its height.
+ */
+export async function applyConflictingFinalBlockAfterHonestSync(
+    h: MathPeerTestHarness
+) {
+    const { forkId, spectator, responder, latestHeight, payload } =
+        await stageHopOverTopUpForBlindSpectator(h);
+    const relay = h.getPeer(1);
+    const encodedHonest = Codec.encode(payload, Type.SyncPayload) as string;
+    const conflicting = Codec.decode(encodedHonest, Type.SyncPayload);
+    const { block } = cutAtFinalBlock(conflicting);
+    const variant = Codec.decode(block.encode(), Type.Block);
+    variant.transaction.body.data = concat([
+        variant.transaction.body.data,
+        "0x00"
+    ]);
+    conflicting.stateProof.milestones
+        .at(-1)!
+        .blockConfirmations.splice(
+            -1,
+            1,
+            await signedByParticipants(h, variant)
+        );
+    const control = h.control(spectator);
+    const timeoutMs = h.event.protocolEventTimeoutMs();
+    await control.stub.recordSyncRejections().request();
+    await control.stub.holdSyncPersist().request();
+    try {
+        const conflictingSync = control.spectate
+            .applySyncResponse(
+                relay.address,
+                forkId,
+                block.height,
+                Codec.encode(conflicting, Type.SyncPayload) as string
+            )
+            .request({ timeoutMs: timeoutMs * 3 });
+        // settled below; a failure before that is not left unhandled
+        conflictingSync.catch(() => undefined);
+        await waitFor(
+            async () =>
+                (await control.stub.getSyncPersistEntered().request()) === 1,
+            timeoutMs
+        );
+        const honestAccepted = await control.spectate
+            .applySyncResponse(
+                responder.address,
+                forkId,
+                latestHeight,
+                encodedHonest
+            )
+            .request({ timeoutMs });
+        await control.stub.releaseSyncPersist().request();
+        const conflictingAccepted = await conflictingSync;
+        return {
+            honestAccepted,
+            conflictingAccepted,
+            rejections: await control.stub
+                .restoreRecordedSyncRejections()
+                .request(),
+            relayBlacklisted: await control.query
+                .isBlacklisted(relay.address)
+                .request(),
+            responderBlacklisted: await control.query
+                .isBlacklisted(responder.address)
+                .request(),
+            finalHash: block.hash,
+            heldAtFinalHeight: await control.query
+                .getBlockByHeight(forkId, block.height)
+                .request()
+        };
+    } finally {
+        await control.stub.releaseSyncPersist().request();
+        await control.stub.restoreRecordedSyncRejections().request();
+    }
+}
+
+/**
+ * Cuts `payload`'s last milestone after its final block, the block whose
+ * snapshot commits to the served final state; returns that block and the
+ * index of its snapshot in the payload.
+ */
+function cutAtFinalBlock(payload: SyncPayload) {
+    const commits = payload.milestoneSnapshots.map((struct) =>
+        StateSnapshot.from(struct).commitsToState(
+            payload.latestFinalizedEncodedState
+        )
+    );
+    const snapshotIndex = commits.lastIndexOf(true);
+    const snapshotHash = StateSnapshot.from(
+        payload.milestoneSnapshots[snapshotIndex]
+    ).hash;
+    const milestone = payload.stateProof.milestones.at(-1)!;
+    const blockIndex = milestone.blockConfirmations.findIndex(
+        (confirmation) =>
+            Block.fromBlockConfirmation(confirmation).stateSnapshotHash ===
+            snapshotHash
+    );
+    expect(
+        blockIndex,
+        "premise: the final block is in the last milestone"
+    ).to.be.greaterThan(-1);
+    milestone.blockConfirmations.splice(blockIndex + 1);
+    return {
+        snapshotIndex,
+        block: Block.fromBlockConfirmation(
+            milestone.blockConfirmations[blockIndex]
+        )
+    };
+}
+
+/** `struct` signed by its author and confirmed by the other participants, peers 0 to 2. */
+async function signedByParticipants(
+    h: MathPeerTestHarness,
+    struct: Block["blockStruct"]
+) {
+    const participants = [0, 1, 2].map((index) => h.getPeer(index));
+    const author = participants.find((peer) =>
+        addressesEqual(peer.address, struct.transaction.header.participant)
+    )!;
+    const block = await Block.fromBlockStruct(struct, author.signer);
+    block.expandSignatures(
+        await Promise.all(
+            participants
+                .filter((peer) => peer !== author)
+                .map((peer) => block.sign(peer.signer))
+        )
+    );
+    return block.blockConfirmationStruct;
 }
 
 /**

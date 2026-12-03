@@ -165,6 +165,9 @@ Requester verification chain
 - [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P138` — a chain-final window the chain has not adopted, served with a reduced fork other than the chain's result: rejected as reduced fork mismatch, the responder blacklisted, the requester stays on the source fork
 - [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P139` — an honest payload applied to a pinned request for a fork it neither ends on nor passes through: rejected as requested fork is not the latest, the responder blacklisted
 - [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P140` — a genesis-only payload applied to a pinned request for height 0 of its fork: rejected as state proof has no block, the responder blacklisted
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P141` — a blind spectator served a final snapshot every participant signed whose total deposits are above the chain's: rejected as balance invariant failed, the responder blacklisted, the height kept and the snapshot not stored
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P142` — a blind spectator served a tail whose second block's author is not a participant: rejected as block confirmation rejected, the responder blacklisted, the first tail block executed and kept
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P143` — a payload whose final block conflicts with the one another sync installed while this payload's persistence was held: rejected as payload persistence aborted, its responder blacklisted, the other responder not, the installed block kept
 
 ## UNIT-TEST-SPECTATE-SERVICE-2-CHK2PD
 

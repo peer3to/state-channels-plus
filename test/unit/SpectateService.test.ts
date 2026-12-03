@@ -32,6 +32,9 @@ import {
     applyAnchoredSyncPayload,
     applyAnchoredSyncPayloadOverTopUp,
     applyAnchoredSyncPayloadOverTopUpRecordingRunLoads,
+    applyConflictingFinalBlockAfterHonestSync,
+    applyOverDepositedFinalPointToBlindSpectator,
+    applyTailWithNonParticipantBlockToBlindSpectator,
     forgedOutboundBlock,
     stageAnchoredSyncPayload
 } from "@test/fixtures/HistoricSyncStaging";
@@ -974,6 +977,56 @@ describe("Unit: SpectateService", function () {
             expect(rejections).to.deep.equal([
                 "latest-fork inbound blocks invalid"
             ]);
+        });
+
+        it("a blind spectator served a final snapshot every participant signed whose total deposits are one above the chain's → rejected, balance invariant failed, responder blacklisted, its height kept and the snapshot not stored", async function () {
+            const outcome = await applyOverDepositedFinalPointToBlindSpectator(
+                TestSession.getHarness()
+            );
+            expect(outcome.accepted).to.equal(false);
+            expect(outcome.rejections).to.deep.equal([
+                "balance invariant failed"
+            ]);
+            expect(outcome.responderBlacklisted).to.equal(true);
+            expect({
+                height: outcome.heightAfter,
+                holdsForgedSnapshot: outcome.holdsForgedSnapshot
+            }).to.deep.equal({
+                height: outcome.heightBefore,
+                holdsForgedSnapshot: false
+            });
+        });
+
+        it("a blind spectator served a tail whose second block's author is not a participant → the first tail block executes and stays, the second does not: rejected, block confirmation rejected, responder blacklisted", async function () {
+            const outcome =
+                await applyTailWithNonParticipantBlockToBlindSpectator(
+                    TestSession.getHarness()
+                );
+            expect(outcome.accepted).to.equal(false);
+            expect(outcome.rejections).to.deep.equal([
+                "block confirmation rejected"
+            ]);
+            expect(outcome.responderBlacklisted).to.equal(true);
+            expect(outcome.latestAfter?.hash).to.equal(outcome.nextHash);
+        });
+
+        it("a payload whose final block differs from the one an honest sync installed while its persistence was held → rejected, payload persistence aborted, its responder blacklisted and the honest one not, the installed block kept", async function () {
+            const outcome = await applyConflictingFinalBlockAfterHonestSync(
+                TestSession.getHarness()
+            );
+            expect(outcome.honestAccepted, "premise").to.equal(true);
+            expect(outcome.conflictingAccepted).to.equal(false);
+            expect(outcome.rejections).to.deep.equal([
+                "payload persistence aborted"
+            ]);
+            expect({
+                relayBlacklisted: outcome.relayBlacklisted,
+                responderBlacklisted: outcome.responderBlacklisted
+            }).to.deep.equal({
+                relayBlacklisted: true,
+                responderBlacklisted: false
+            });
+            expect(outcome.heldAtFinalHeight?.hash).to.equal(outcome.finalHash);
         });
     });
 

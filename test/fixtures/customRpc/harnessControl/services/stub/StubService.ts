@@ -643,6 +643,8 @@ export class StubService extends ANetworkRpcService<
     private syncWindowHold?: HeldRpcReply;
     private restoreSyncWindow?: () => void;
     private syncInstallHold?: HeldRpcReply;
+    // the sync persistence parked at its entry (`holdSyncPersist`)
+    private syncPersistHold?: HeldRpcReply;
     // the held stored-proof walk (`holdStoredProofWalkFrom`): calls that
     // entered it, and the release of the parked one
     private storedProofWalkHold?: {
@@ -661,6 +663,7 @@ export class StubService extends ANetworkRpcService<
     // listener ports one peer's registry announcements carried while observed
     private discoveryAnnouncements?: { ports: number[]; restore: () => void };
     private restoreSyncInstall?: () => void;
+    private restoreSyncPersist?: () => void;
     private restoreSyncReductionRecorder?: () => void;
     private syncReductionWindows: {
         responder: string;
@@ -2811,6 +2814,37 @@ export class StubService extends ANetworkRpcService<
         this.restoreSyncInstall?.();
         this.restoreSyncInstall = undefined;
         this.syncInstallHold?.release();
+    }
+
+    /**
+     * Hold the next sync persistence (`persistSyncPayload`) at its entry,
+     * after its payload was verified and before its proof is staged or
+     * merged; later calls run unheld.
+     */
+    public holdSyncPersist(): void {
+        const service = this.p2pManager.localRpc.spectateService;
+        const original = service.persistSyncPayload;
+        const hold = this.createRpcHold("spectate");
+        this.syncPersistHold = hold;
+        this.restoreSyncPersist = () => {
+            service.persistSyncPayload = original;
+        };
+        service.persistSyncPayload = async (...args) => {
+            this.restoreSyncPersist?.();
+            hold.entered += 1;
+            await hold.gate;
+            return original.apply(service, args);
+        };
+    }
+
+    public getSyncPersistEntered(): number {
+        return this.syncPersistHold?.entered ?? 0;
+    }
+
+    public releaseSyncPersist(): void {
+        this.restoreSyncPersist?.();
+        this.restoreSyncPersist = undefined;
+        this.syncPersistHold?.release();
     }
 
     // records each sync's supplied windows and those the chain had not finalized, which the sync must reduce

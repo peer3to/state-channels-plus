@@ -1838,6 +1838,20 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return true;
     }
 
+    public holdSyncPersist(): boolean {
+        this.service.holdSyncPersist();
+        return true;
+    }
+
+    public getSyncPersistEntered(): number {
+        return this.service.getSyncPersistEntered();
+    }
+
+    public releaseSyncPersist(): boolean {
+        this.service.releaseSyncPersist();
+        return true;
+    }
+
     public recordSyncReductionWindows(): boolean {
         this.service.recordSyncReductionWindows();
         return true;
