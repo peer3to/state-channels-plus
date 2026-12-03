@@ -7,6 +7,11 @@ import { type WebSocket, WebSocketServer } from "ws";
 /** A JSON-RPC request id of the connected socket. */
 type RequestId = number | string;
 
+/** How the node answers a request: with a result or a JSON-RPC error. */
+export type ScriptedAnswer =
+    | { result: unknown }
+    | { error: { code: number; message: string } };
+
 /** A light client subscribe the node holds: the test answers it. */
 export type HeldSubscribe = {
     address: string;
@@ -21,12 +26,18 @@ export type HeldSubscribe = {
  * A test-owned WebSocket JSON-RPC endpoint that serves the light client
  * methods by script: it holds each subscribe until the test answers it, and
  * pushes `lightClient_storage` notifications when the test says so, before the
- * subscribe's answer or instead of it. Every other request is answered at once.
+ * subscribe's answer or instead of it. Every other request is answered at once,
+ * with the answer the test scripted for its method, or `"0x1"`.
  */
 export class ScriptedLightClientNode {
     readonly url: string;
     /** Every subscribe the node received, in order. */
     readonly subscribes: HeldSubscribe[] = [];
+    /** Every request the node received, in order. */
+    readonly requests: { method: string; params: unknown[] }[] = [];
+    /** The answers each method gets from now on, and the ones that go before them. */
+    private readonly answers = new Map<string, ScriptedAnswer>();
+    private readonly nextAnswers = new Map<string, ScriptedAnswer[]>();
     private readonly server: WebSocketServer;
     private socket?: WebSocket;
 
@@ -56,6 +67,25 @@ export class ScriptedLightClientNode {
         );
     }
 
+    /** Answers every later request of `method` with `answer`. */
+    answerRequests(method: string, answer: ScriptedAnswer): void {
+        this.answers.set(method, answer);
+    }
+
+    /** Answers the next request of `method` with `answer`, and the ones after it as before. */
+    answerNextRequest(method: string, answer: ScriptedAnswer): void {
+        this.nextAnswers.set(method, [
+            ...(this.nextAnswers.get(method) ?? []),
+            answer
+        ]);
+    }
+
+    /** How many requests of `method` the node received. */
+    requestCount(method: string): number {
+        return this.requests.filter((request) => request.method === method)
+            .length;
+    }
+
     async close(): Promise<void> {
         for (const socket of this.server.clients) socket.terminate();
         this.server.close();
@@ -70,7 +100,11 @@ export class ScriptedLightClientNode {
         };
         const answer = (body: object) =>
             socket.send(JSON.stringify({ jsonrpc: "2.0", id, ...body }));
-        if (method === "eth_chainId") answer({ result: "0x1" });
+        this.requests.push({ method, params });
+        const scripted =
+            this.nextAnswers.get(method)?.shift() ?? this.answers.get(method);
+        if (scripted) answer(scripted);
+        else if (method === "eth_chainId") answer({ result: "0x1" });
         else if (method === LIGHT_CLIENT_METHODS.subscribe) {
             const [{ address, topics }] = params as [
                 { address: string; topics: string[] }
