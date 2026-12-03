@@ -511,6 +511,13 @@ export class RpcNodeProxy {
         this.notificationChanges.set(method, change);
     }
 
+    /** Send every open client a `method` notification with `params`, as if the node had pushed it. */
+    pushNotification(method: JsonRpcMethod, params: unknown): void {
+        const frame = JSON.stringify({ jsonrpc: "2.0", method, params });
+        for (const client of this.links.keys())
+            if (client.readyState === WebSocket.OPEN) client.send(frame);
+    }
+
     /**
      * Keep the node's `method` notifications at the proxy until `release`
      * sends them on in order; later ones pass again.

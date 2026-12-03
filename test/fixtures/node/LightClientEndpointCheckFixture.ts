@@ -76,10 +76,13 @@ export async function requestAfterClose(): Promise<unknown> {
  * what the call settled with: its result, or "unanswered" when the listener
  * took the frame (`take`) and the call did not settle before the socket closed.
  */
-export async function framesOfAnswer(
-    take: boolean
-): Promise<{ chainId: unknown; frames: { frame: string; bytes: number }[] }> {
+export async function framesOfAnswer(take: boolean): Promise<{
+    chainId: unknown;
+    nodeChainId: string;
+    frames: { frame: string; bytes: number }[];
+}> {
     return await withIsolatedHardhatNode(async (provider) => {
+        const nodeChainId: string = await provider.send("eth_chainId", []);
         const socket = await JsonRpcSocket.open(provider._getConnection().url);
         const frames: { frame: string; bytes: number }[] = [];
         socket.onFrame((frame, bytes) => {
@@ -98,10 +101,10 @@ export async function framesOfAnswer(
             ]);
             socket.close();
             await call;
-            return { chainId: settled, frames };
+            return { chainId: settled, nodeChainId, frames };
         }
         const chainId = await call;
         socket.close();
-        return { chainId, frames };
+        return { chainId, nodeChainId, frames };
     });
 }

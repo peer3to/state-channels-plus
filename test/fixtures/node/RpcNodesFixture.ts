@@ -1972,25 +1972,63 @@ export async function assertWaitingReadWokenByLowerHeadWaitsAgainWithOneWarning(
     await withProxiedNodes(2, async ({ node, proxies, nodes }) => {
         const provider = newProvider(nodes, logger, 1_000);
         const funded = (await testAccount(node, 0)).address;
-        await mineBlockEveryNodePushed(node, proxies, provider);
-        const lower = await mineBlockBehindHeldHeads(node, proxies);
-        // the block the read is pinned to is mined after the lower head is pushed
-        const read = provider.getBalance(funded, lower.block + 1);
+        const heads = await showHeadsUpTo(node, proxies, provider);
+        // two blocks no head shows; the read is pinned to the second
+        await mineTransferBlock(node);
+        const pinned = await mineTransferBlock(node);
+        const read = provider.getBalance(funded, pinned);
         await waitFor(() => waitWarnings(entries()) === 1);
 
         // a head below the block wakes the read, which waits again
-        lower.release();
+        await heads.show(pinned - 1);
         await sleep(ABSENCE_WINDOW_MS / 4);
         expect(
             proxies.map((proxy) => proxy.forwardedCount("eth_getBalance"))
         ).to.deep.equal([0, 0]);
-        const pinned = await mineTransferBlock(node);
-        expect(pinned).to.equal(lower.block + 1);
+        await heads.show(pinned);
 
         expect((await read) > 0n).to.equal(true);
         expect(waitWarnings(entries())).to.equal(1);
     });
     logger.dispose();
+}
+
+/**
+ * Takes over the heads the provider's nodes see: the node's own pushes are
+ * dropped at the proxies (it may seal blocks on its own), and `show` pushes
+ * a head of the given number instead. Waits until the nodes show the head of
+ * the chain now, and returns once `show` has reached every node.
+ */
+async function showHeadsUpTo(
+    node: JsonRpcProvider,
+    proxies: RpcNodeProxy[],
+    provider: MultiRpcProvider
+): Promise<{ show: (block: number) => Promise<void> }> {
+    await untilHeadSubscribed(proxies);
+    // a head the node pushed, to copy the subscription and block fields from
+    const pushed: { result: Record<string, unknown> }[] = [];
+    for (const [index, proxy] of proxies.entries())
+        proxy.changeNotifications("eth_subscription", (params) => {
+            pushed[index] = params as { result: Record<string, unknown> };
+            return undefined;
+        });
+    const base = await node.getBlockNumber();
+    await mineTransferBlock(node);
+    await waitFor(() => proxies.every((_, index) => pushed[index]));
+    const show = async (block: number): Promise<void> => {
+        proxies.forEach((proxy, index) =>
+            proxy.pushNotification("eth_subscription", {
+                ...pushed[index],
+                result: {
+                    ...pushed[index].result,
+                    number: `0x${block.toString(16)}`
+                }
+            })
+        );
+        await waitFor(() => (provider.servingNodeHead() ?? -1) >= block);
+    };
+    await show(base);
+    return { show };
 }
 
 /** The warnings of reads waiting for a node to reach their block. */
@@ -2005,15 +2043,17 @@ export async function assertWaitCapCountsFromTheFirstWait(): Promise<void> {
         // a cap of 2 s: a head below the block pushed half way must not restart it
         const provider = newProvider(nodes, logger, 500);
         const funded = (await testAccount(node, 0)).address;
-        await mineBlockEveryNodePushed(node, proxies, provider);
-        const lower = await mineBlockBehindHeldHeads(node, proxies);
+        const heads = await showHeadsUpTo(node, proxies, provider);
+        // two blocks no head shows; the read is pinned to the second
+        await mineTransferBlock(node);
+        const pinned = await mineTransferBlock(node);
         const startedAt = Date.now();
-        const read = provider.getBalance(funded, lower.block + 1).then(
+        const read = provider.getBalance(funded, pinned).then(
             () => undefined,
             (failure: unknown) => failure
         );
         await sleep(1_000);
-        lower.release();
+        await heads.show(pinned - 1);
 
         const error = await read;
 

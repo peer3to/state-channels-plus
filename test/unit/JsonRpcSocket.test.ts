@@ -25,10 +25,10 @@ describe("JsonRpcSocket", function () {
     });
 
     it("offers a frame to a frame listener as text with its length, and still answers the request when the listener leaves it", async function () {
-        const { chainId, frames } = await framesOfAnswer(false);
-        expect(chainId).to.equal("0x7a69");
+        const { chainId, nodeChainId, frames } = await framesOfAnswer(false);
+        expect(chainId).to.equal(nodeChainId);
         expect(frames).to.have.length(1);
-        expect(JSON.parse(frames[0].frame).result).to.equal("0x7a69");
+        expect(JSON.parse(frames[0].frame).result).to.equal(nodeChainId);
         expect(frames[0].bytes).to.equal(Buffer.byteLength(frames[0].frame));
     });
 
