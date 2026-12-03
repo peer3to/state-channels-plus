@@ -557,18 +557,25 @@ the merge; a record moved past the received final point is kept and the merge go
 **Setup and stimulus:**
 
 Queue an advance for a fork after the active fork changed; hold a re-root of the record across a
-successor fork's genesis install.
+successor fork's genesis install; admit a late signature on a hop block while a compaction or an
+advance of the same record waits at its walk.
 
 **Expected result:**
 
 A write for a fork that is no longer active is dropped; a write computed from a record that changed
-since its read is dropped; no writer outside the node's own history moves the final point.
+since its read is dropped; no writer outside the node's own history moves the final point. A
+compaction or advance whose record a late signature replaced at the same points is computed again
+from the new record, so the signature is kept.
 
 **Required permutations:**
 
 <a id="inv-proofstore-2-4k6815.t1.p1"></a>`INV-PROOFSTORE-2-4K6815.T1.P1` — An advance of the old fork after a fork change writes nothing, and the new fork's record stays.
 
 <a id="inv-proofstore-2-4k6815.t1.p3"></a>`INV-PROOFSTORE-2-4K6815.T1.P3` — A re-root of the old fork's record, held while the successor fork's genesis install writes the successor's record, writes nothing when released, and the successor's record stays.
+
+<a id="inv-proofstore-2-4k6815.t1.p4"></a>`INV-PROOFSTORE-2-4K6815.T1.P4` — A late signature on the final block admitted while the compaction an earlier signature queued waits at its walk: the compaction is computed again from the record with both signatures, the signature is kept and the exit hop it covers is dropped.
+
+<a id="inv-proofstore-2-4k6815.t1.p5"></a>`INV-PROOFSTORE-2-4K6815.T1.P5` — A late signature on the hop block of an earlier hop admitted while an advance waits at its walk: the advance is computed again from the record with the signature, the signature is kept and the exit hop it covers is dropped.
 
 #### <a id="inv-proofstore-3-vtd51g.t1"></a>`INV-PROOFSTORE-3-VTD51G.T1`
 

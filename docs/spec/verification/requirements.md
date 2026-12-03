@@ -129,7 +129,7 @@ Specification cases tested: 3/11. Untested: T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T
 Specification cases tested: 4/4.
 
 [`INV-PROOFSTORE-2-4K6815` (The record may lag history but never lead it)](../specification/storage/proof-store.md#inv-proofstore-2-4k6815)
-Specification cases tested: 2/2.
+Specification cases tested: 4/4.
 
 [`INV-PROOFSTORE-3-VTD51G` (The final point never moves down and never changes at one height)](../specification/storage/proof-store.md#inv-proofstore-3-vtd51g)
 Specification cases tested: 2/2.

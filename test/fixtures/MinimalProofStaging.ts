@@ -445,6 +445,57 @@ export class StagedHistory {
         await stub.releaseStoredProofWalk().request();
     }
 
+    /**
+     * Peer 0 receives `first`'s signatures of the block at `height`, then
+     * `late`'s while the compaction the first queued waits at its walk.
+     * Returns whether its stored proof took each.
+     */
+    async signDuringCompaction(
+        height: BlockHeight,
+        first: MemberLetters,
+        late: MemberLetters
+    ) {
+        const { stub } = this.h.control(this.h.getPeer(0));
+        await stub.holdStoredProofWalkFrom(this.genesis.hash).request();
+        try {
+            // the compaction the signature queues waits at its walk
+            const isFirstAdded = await this.sign(height, first);
+            await waitFor(
+                async () =>
+                    (await stub.getStoredProofWalkHoldEntered().request()) === 1
+            );
+            const isLateAdded = await this.sign(height, late);
+            return { isFirstAdded, isLateAdded };
+        } finally {
+            await stub.releaseStoredProofWalk().request();
+        }
+    }
+
+    /**
+     * Peer 0 appends `blocks`, then receives `letters`' signatures of the
+     * block at `height` while the advance the blocks queued waits at its
+     * walk. Returns whether its stored proof took one.
+     */
+    async signDuringAdvance(
+        blocks: HistoryBlock[],
+        height: BlockHeight,
+        letters: MemberLetters
+    ): Promise<boolean> {
+        const { stub } = this.h.control(this.h.getPeer(0));
+        await stub.holdStoredProofWalkFrom(this.genesis.hash).request();
+        try {
+            // the advance the blocks queue waits at its walk
+            await this.appendAll(blocks);
+            await waitFor(
+                async () =>
+                    (await stub.getStoredProofWalkHoldEntered().request()) === 1
+            );
+            return await this.sign(height, letters);
+        } finally {
+            await stub.releaseStoredProofWalk().request();
+        }
+    }
+
     /** Peer 0's final point, tail and head once its queued stored-proof writes are done. */
     async head(forkId?: ForkId): Promise<HeadView> {
         const view = (await storedProofView(this.h, 0, forkId))!;

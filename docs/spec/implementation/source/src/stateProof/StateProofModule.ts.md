@@ -183,7 +183,7 @@ The stored proof is kept minimal: covered hops are dropped, each run is cut to i
 
 The tail and the head follow executed blocks, admitted signatures and installs, and no write loses a block.
 
-- Setup: The staged histories of the minimal-proof cases, appended to a peer's stored proof in order, twice, out of order or unlinked, signed late, advanced, re-rooted, and installed above and below the head or on another fork. The staged blocks do not execute, so an advance or re-root gets their staged states in the state store in place of the open tail's replay; the supplied states not kept at the final point or the head are dropped after it
+- Setup: The staged histories of the minimal-proof cases, appended to a peer's stored proof in order, twice, out of order or unlinked, signed late (also while a compaction or an advance waits at its walk), advanced, re-rooted, and installed above and below the head or on another fork. The staged blocks do not execute, so an advance or re-root gets their staged states in the state store in place of the open tail's replay; the supplied states not kept at the final point or the head are dropped after it
 - Oracle: The final height, the heights and signers of the tail, the head height and the state at it, against hand-written values; the encoded record unchanged where a write is refused
 
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P1` — an executed block is appended: it is the tail, and the head is the state after it
@@ -211,6 +211,8 @@ The tail and the head follow executed blocks, admitted signatures and installs, 
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P25` — a signature on the final block of a one-hop proof: the last hop's run is cut to the final block
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P26` — a block that makes the head below it final appended: a read right after the append sees the new final point, the advance needs no replay
 - [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P27` — a signature on the hop block of an earlier hop: it joins that hop's run, and the exit hop it now covers is dropped
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P28` — a late signature on the final block while the compaction an earlier signature queued waits at its walk: it joins the last hop's run, and the exit hop it now covers is dropped
+- [x] `UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P29` — a signature on the hop block of an earlier hop while an advance waits at its walk: it joins that hop's run, and the exit hop it now covers is dropped
 
 ## UNIT-TEST-STATE-PROOF-MODULE-6-GF1SDF
 

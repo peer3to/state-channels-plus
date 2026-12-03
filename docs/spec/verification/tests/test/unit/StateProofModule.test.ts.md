@@ -18,7 +18,7 @@ and signers for each block, advance or re-root the stored proof, and compare eac
 and run signers with hand-written lists; three seeded random histories check that the stored hops
 walk from the anchor to the last final block. The tail and head cases use the same
 staging to append blocks to the stored proof (in order, twice, out of order, unlinked, and while an
-advance waits at its walk), sign them late, re-root and install, and compare the final height, the
+advance waits at its walk), sign them late (also while a compaction or an advance waits at its walk, `stub.holdStoredProofWalkFrom`), re-root and install, and compare the final height, the
 tail and the head with hand-written values, or the whole encoded record where a write is refused.
 One of them drops a tail block's snapshot from storage before an advance and reads the failure the
 state proof module logs through `stub.observeStoredProofUpdateFailures`, which records and forwards
@@ -64,6 +64,8 @@ block's snapshot of each milestone of the own proof with the points of the store
 - `a signature on the final block → kept in the last hop's run: the exit hop it now covers is dropped`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P22, REQ-PROOFSTORE-9-H50Z18.T1.P30
 - `a signature on the final block of a one-hop proof → the last hop's run is cut to the final block`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P25, REQ-PROOFSTORE-9-H50Z18.T1.P31
 - `a signature on the hop block of an earlier hop → kept in that hop's run: the exit hop it now covers is dropped`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P27, REQ-PROOFSTORE-9-H50Z18.T1.P32
+- `a late signature on the final block while the compaction an earlier signature queued runs → kept in the last hop's run: the exit hop it now covers is dropped`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P28, INV-PROOFSTORE-2-4K6815.T1.P4
+- `a signature on the hop block of an earlier hop while an advance runs → kept in that hop's run: the exit hop it now covers is dropped`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P29, INV-PROOFSTORE-2-4K6815.T1.P5
 - `a signature on a block below the final block → the stored proof does not change`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P5, REQ-PROOFSTORE-9-H50Z18.T1.P5
 - `a block above the next height that links to the head → refused, the stored proof does not change`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P6, REQ-PROOFSTORE-9-H50Z18.T1.P6
 - `a block at the next height that does not link to the head → refused, the stored proof does not change`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P7, REQ-PROOFSTORE-9-H50Z18.T1.P7

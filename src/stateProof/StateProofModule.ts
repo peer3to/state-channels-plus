@@ -150,6 +150,9 @@ class StateProofModule {
     private appendedOverHead?: StatePoint;
     // the stored proof last read, decoded; a write replaces the stored proof
     private view?: StoredProofView;
+    // for each record an append wrote, the record its appends started from:
+    // the last one a write other than an append stored (`isUnchangedSince`)
+    private readonly appendBases = new WeakMap<StoredProof, StoredProof>();
     // decoded blocks of the stored proof; they are handed out as copies only
     private readonly decodedBlocks = new WeakMap<
         BlockConfirmationStruct,
@@ -1215,7 +1218,8 @@ class StateProofModule {
      * over its tail. Each new final point is appended,
      * and the result is brought to its minimal form (`tryMinimize`). It is
      * written only when it verifies from its anchor and nothing else wrote
-     * its points meanwhile; a block appended meanwhile is kept. Called for
+     * its points meanwhile; a block appended meanwhile is kept, and a record
+     * another write replaced at the same points is advanced again. Called for
      * the active fork only; never by the dispute audit. The state at a new
      * final point below the head is not held, except at the head the last
      * append replaced: it is replayed from the old
@@ -1241,8 +1245,9 @@ class StateProofModule {
      * and advances over its tail. Any other `anchor` keeps the stored proof.
      * The verdict says what the caller does: `Behind` when `anchor` is above
      * this node's head, `Conflict` when it is not on this node's history,
-     * `Undecided` when the stored proof changed meanwhile or the re-root
-     * failed. Without a stored proof of its fork, `anchor` is `Known` when
+     * `Undecided` when the stored proof's points changed meanwhile or the
+     * re-root failed; a record another write replaced at the same points is
+     * re-rooted again. Without a stored proof of its fork, `anchor` is `Known` when
      * `knowsPoint` holds, else a `Conflict`.
      */
     private async reRootStoredProof(
@@ -1330,6 +1335,10 @@ class StateProofModule {
             tail: [...view.stored.tail, block.blockConfirmationStruct],
             ...this.toHeadPoint(after.snapshot, after.encodedState)
         });
+        this.appendBases.set(
+            this.storage.storedProofs.get(forkId)!,
+            this.baseOf(view.stored)
+        );
         if (block.onChainTimestamp !== undefined)
             this.setOnChainTimestamp(
                 forkId,
@@ -1570,7 +1579,7 @@ class StateProofModule {
             isStale: () => {
                 const current = this.storage.storedProofs.get(forkId);
                 if (isKept(current)) return false;
-                if (extendsStored && !this.isSamePoints(current, read))
+                if (extendsStored && !this.isUnchangedSince(current, read))
                     return true;
                 // executed past this final point, on blocks that skip it
                 return (
@@ -1891,13 +1900,16 @@ class StateProofModule {
         return toBytes(hops) < toBytes(than);
     }
 
-    /** The write of a `compacted` verdict: its hops replace the record's while the record's points are unchanged. */
+    /** The write of a `compacted` verdict: its hops replace the record's while no write but an append replaced the record. */
     private stageCompaction(
         forkId: ForkId,
         { record, hops }: StoredProofCompaction
     ): StagedProofWrite {
         const isStale = () =>
-            !this.isSamePoints(this.storage.storedProofs.get(forkId), record);
+            !this.isUnchangedSince(
+                this.storage.storedProofs.get(forkId),
+                record
+            );
         return {
             isStale,
             write: () => {
@@ -2137,6 +2149,10 @@ class StateProofModule {
         // a sync install or a reset wrote meanwhile: its proof is kept
         const current = this.storage.storedProofs.get(forkId);
         if (!this.isSamePoints(current, read)) return;
+        // another write replaced the record at the same points (a late
+        // signature): the advance is computed again from it
+        if (!this.isUnchangedSince(current, read))
+            return this.tryAdvanceStoredProof(forkId);
         // blocks appended meanwhile stay above the new final point
         const advancedTo = StateSnapshot.from(advanced.finalizedSnapshot);
         const head = this.getHeadAbove(advancedTo, forkId, advanced);
@@ -2408,8 +2424,8 @@ class StateProofModule {
     /**
      * Writes the smaller hops of `compaction` (a `known` verdict below the
      * final point) as the stored proof's hops of `forkId`, after the writes
-     * queued before it. False when the record's points changed since the
-     * verdict: nothing is written.
+     * queued before it. False when a write other than an append replaced
+     * the record since the verdict: nothing is written.
      */
     private async applyCompaction(
         forkId: ForkId,
@@ -2427,6 +2443,7 @@ class StateProofModule {
     /**
      * Writes the stored proof of `forkId` in its minimal form, when that
      * verifies from its anchor and nothing else wrote its points meanwhile.
+     * A record another write replaced at the same points is compacted again.
      */
     private async tryCompactStoredProof(forkId: ForkId): Promise<void> {
         const read = this.storage.storedProofs.get(forkId);
@@ -2435,6 +2452,10 @@ class StateProofModule {
         if (!minimal) return;
         const current = this.storage.storedProofs.get(forkId);
         if (!this.isSamePoints(current, read)) return;
+        // another write replaced the record at the same points (a late
+        // signature): the minimal form is computed again from it
+        if (!this.isUnchangedSince(current, read))
+            return this.tryCompactStoredProof(forkId);
         const { tail, latestSnapshot, encodedLatestState } = current!;
         this.writeStoredProof(forkId, minimal, {
             tail,
@@ -2476,6 +2497,10 @@ class StateProofModule {
         }
         const current = this.storage.storedProofs.get(forkId);
         if (!this.isSamePoints(current, read)) return ReRootVerdict.Undecided;
+        // another write replaced the record at the same points (a late
+        // signature): the re-root is computed again from it
+        if (!this.isUnchangedSince(current, read))
+            return this.tryReRootStoredProof(anchor, encodedAnchorState);
         const head =
             reRooted &&
             this.getHeadAbove(
@@ -2969,6 +2994,24 @@ class StateProofModule {
         if (snapshot.hash === other.hash) return false;
         if (other.isGenesis) return true;
         return !snapshot.isGenesis && snapshot.blockHeight > other.blockHeight;
+    }
+
+    /**
+     * Whether `current` is `read`, or `read` with blocks appended since: no
+     * other write replaced the record between the two reads. Records are
+     * replaced, never changed in place.
+     */
+    private isUnchangedSince(
+        current: StoredProof | undefined,
+        read: StoredProof | undefined
+    ): boolean {
+        if (!current || !read) return current === read;
+        return this.baseOf(current) === this.baseOf(read);
+    }
+
+    /** The record the appends that wrote `record` started from; `record` itself when no append wrote it. */
+    private baseOf(record: StoredProof): StoredProof {
+        return this.appendBases.get(record) ?? record;
     }
 
     /** Whether two reads of the stored proof have the same anchor, hop points and final point. */

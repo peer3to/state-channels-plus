@@ -552,6 +552,56 @@ describe("Unit: StateProofModule", function () {
             expect(await history.hops()).to.deep.equal(["3 ABC", "5 A"]);
         });
 
+        it("a late signature on the final block while the compaction an earlier signature queued runs → kept in the last hop's run: the exit hop it now covers is dropped", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+            await history.appendAndAdvance([
+                { members: "ABC" },
+                { members: "A", signers: "CBA" },
+                { members: "A" },
+                { members: "A" }
+            ]);
+            expect(await history.hops(), "premise").to.deep.equal([
+                "1 ABC",
+                "3 A"
+            ]);
+
+            const { isFirstAdded, isLateAdded } =
+                await history.signDuringCompaction(3, "B", "C");
+
+            expect(isFirstAdded).to.equal(true);
+            expect(isLateAdded).to.equal(true);
+            expect(await history.hops()).to.deep.equal(["3 ABC"]);
+        });
+
+        it("a signature on the hop block of an earlier hop while an advance runs → kept in that hop's run: the exit hop it now covers is dropped", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+            await history.appendAndAdvance([
+                { members: "ABC" },
+                { members: "AB", signers: "CAB" },
+                { members: "AB" },
+                { members: "AB" }
+            ]);
+            expect(await history.hops(), "premise").to.deep.equal([
+                "1 ABC",
+                "3 AB"
+            ]);
+
+            const isAdded = await history.signDuringAdvance(
+                [{ members: "A", signers: "BA" }, { members: "A" }],
+                3,
+                "C"
+            );
+
+            expect(isAdded).to.equal(true);
+            // B's leave block 4 is still needed: A alone is no threshold of
+            // the members A and B after block 3
+            expect(await history.hops()).to.deep.equal([
+                "3 ABC",
+                "4 AB",
+                "5 A"
+            ]);
+        });
+
         it("a signature on a block below the final block → the stored proof does not change", async function () {
             const h = TestSession.getHarness();
             const history = await StagedHistory.start(h);
