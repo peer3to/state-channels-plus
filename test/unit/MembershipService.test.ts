@@ -1159,6 +1159,38 @@ describe("Unit: MembershipService", function () {
         });
     });
 
+    it("a join check whose pinned read gets no answer and whose sync cannot recover the event is unobserved before the time bound, with the bound and the recheck armed", async () => {
+        const h = TestSession.getHarness();
+        const r = await runJoinCheckWithLostEvent(h, {
+            deadlineOffsetSeconds: -10,
+            isLogServed: false,
+            isPinUnreadable: true
+        });
+        expect(r.checked).to.deep.equal({
+            isJoinKept: true,
+            isCounting: false,
+            isPinSet: true,
+            isBoundArmed: true,
+            isRecheckArmed: true
+        });
+    });
+
+    it("a join check whose pinned read gets no answer and whose sync cannot recover the event treats the join as observed at the time bound", async () => {
+        const h = TestSession.getHarness();
+        const r = await runJoinCheckWithLostEvent(h, {
+            deadlineOffsetSeconds: -1_000_000,
+            isLogServed: false,
+            isPinUnreadable: true
+        });
+        expect(r.checked).to.deep.equal({
+            isJoinKept: true,
+            isCounting: true,
+            isPinSet: true,
+            isBoundArmed: false,
+            isRecheckArmed: false
+        });
+    });
+
     it("a JOIN that a later handled snapshot consumed is no longer pending at the pin", async () => {
         const h = TestSession.getHarness();
         const joiner = await stagePendingJoinHandledByJoiner(h);

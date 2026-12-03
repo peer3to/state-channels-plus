@@ -1,4 +1,5 @@
 // @spec-test-coverage-ignore: staging for the join check of a lost inbound event, exercised by explicit declarations
+import { fundForGas, randomAddress } from "../factory";
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
 import { stagePendingJoinMissedByJoinerHandler } from "./PendingJoinEligibilityStaging";
 import Clock from "@/Clock";
@@ -14,12 +15,44 @@ import Clock from "@/Clock";
  */
 export async function runJoinCheckWithLostEvent(
     h: MathPeerTestHarness,
-    options: { deadlineOffsetSeconds: number; isLogServed: boolean }
+    options: {
+        deadlineOffsetSeconds: number;
+        isLogServed: boolean;
+        isPinUnreadable?: boolean;
+    }
 ) {
     const { joiner } = await stagePendingJoinMissedByJoinerHandler(h);
     const blinded = options.isLogServed
         ? undefined
         : await h.rpcStub.hideChainLogs(joiner.index);
+    if (options.isPinUnreadable) {
+        // the pin is the block before the JOIN's; the node holds no state there
+        const [joinLog] = (
+            await h.channelManager.queryFilter(
+                h.channelManager.filters.InboundMessagesProcessed(h.channelId)
+            )
+        ).slice(-1);
+        await fundForGas(
+            h.getPeer(joiner.index === 0 ? 1 : 0).p2pInstance.chainSigner,
+            randomAddress()
+        );
+        await h.execOnHost(
+            joiner,
+            (sm, args) =>
+                sm.membershipService.observePendingSetChangedAt(args.pin),
+            { pin: joinLog.blockNumber - 1 }
+        );
+        await h
+            .control(joiner)
+            .stub.stubFailChainReads(
+                "getPendingParticipants",
+                Number.MAX_SAFE_INTEGER,
+                {
+                    atOrBelowBlock: joinLog.blockNumber - 1
+                }
+            )
+            .request();
+    }
     const chainTime = (await Clock.getBlockchainTime()).timestamp;
     try {
         return await h.execOnHost(
@@ -71,5 +104,7 @@ export async function runJoinCheckWithLostEvent(
         );
     } finally {
         await blinded?.restore();
+        if (options.isPinUnreadable)
+            await h.control(joiner).stub.restoreChainReadFailures().request();
     }
 }

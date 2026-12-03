@@ -616,8 +616,9 @@ export default class ChannelJoinService {
             return this.armUntilJoinExpiry(join);
         // listed on chain: the last handled inbound event shows the join next
         if (await readChain(() => sm.membershipService.isSignerOnChain())) {
-            // a failed pinned read shows no later event to wait for: read again
-            if (isPendingAtPin === undefined) return this.armReadRecheck(join);
+            // a failed pinned read shows no later event to wait for: read again, bounded
+            if (isPendingAtPin === undefined)
+                return this.observeAtBoundOrWait(join, timestamp);
             // the pinned read answered false: the inbound event that moves
             // the pin may be lost, so recover it from the chain at once
             return this.checkJoinWithLostEvent(join, timestamp);
@@ -647,6 +648,17 @@ export default class ChannelJoinService {
         if (!this.isActive(join)) return;
         if (await membership.isSignerPendingAtLastPendingSetChange())
             return this.onJoinObserved(join);
+        return this.observeAtBoundOrWait(join, chainTime);
+    }
+
+    /**
+     * The join is not observed while the chain lists the signer: observed at
+     * the time bound, else the bound and the read recheck are armed.
+     */
+    private async observeAtBoundOrWait(
+        join: JoinRecord,
+        chainTime: number
+    ): Promise<void> {
         // the bound is the force-join deadline duration after the authorization deadline
         const boundTime =
             join.authorizationDeadline +
