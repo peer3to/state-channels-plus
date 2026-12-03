@@ -1,6 +1,11 @@
 import { Block, StateSnapshot } from "@/models";
 import type { FinalHistory } from "@/stateProof/types";
 import { BlockHeight, ForkId } from "@/types/types";
+import {
+    BlockConfirmationStruct,
+    StateSnapshotStruct
+} from "@typechain-types/contracts/V1/types/DataTypes";
+import { DisputeConflictsWithFinalStateStruct } from "@typechain-types/contracts/V1/types/DisputeFraudProofTypes";
 import { StateProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
 
 /** A block of a dispute's proof that commits another snapshot than the final point at its height. */
@@ -83,4 +88,43 @@ export function selectFinalHistoryCandidates(
                   (point) => point.blockHeight < latestFinalized.height
               );
     return { conflicts, latestFinalized, regressionPoints };
+}
+
+/** The agreed block of a final-history kill: its index in the dispute's last milestone and the snapshot it commits. */
+export type AgreedBlock = Pick<
+    DisputeConflictsWithFinalStateStruct,
+    "agreedBlockIndex" | "agreedSnapshot"
+>;
+
+/**
+ * The agreed block B the final-history kills compare inbound with: the
+ * lowest block of `lastRun` (the dispute's last milestone) on `forkId`
+ * whose snapshot is known. The first block counts with `firstSnapshot`
+ * when it commits it; any block counts with `heldSnapshotOf`, the
+ * snapshot this peer holds for a block of its own history. Without one,
+ * the first block with `firstSnapshot`: the chain then reads the anchor
+ * as the latest finalized point, or refuses the kill. Undefined when
+ * there is no `firstSnapshot` either.
+ */
+export function selectAgreedBlock(
+    forkId: ForkId,
+    lastRun: BlockConfirmationStruct[],
+    firstSnapshot: StateSnapshotStruct | undefined,
+    heldSnapshotOf: (block: Block) => StateSnapshotStruct | undefined
+): AgreedBlock | undefined {
+    for (const [agreedBlockIndex, confirmation] of lastRun.entries()) {
+        const block = Block.tryFromBlockConfirmation(confirmation);
+        if (!block || block.forkId !== forkId) continue;
+        if (
+            agreedBlockIndex === 0 &&
+            firstSnapshot &&
+            StateSnapshot.from(firstSnapshot).hash === block.stateSnapshotHash
+        )
+            return { agreedBlockIndex, agreedSnapshot: firstSnapshot };
+        const agreedSnapshot = heldSnapshotOf(block);
+        if (agreedSnapshot) return { agreedBlockIndex, agreedSnapshot };
+    }
+    return (
+        firstSnapshot && { agreedBlockIndex: 0, agreedSnapshot: firstSnapshot }
+    );
 }

@@ -31,6 +31,10 @@ Applies final-state conflict counters to disputes and controls. Checks exact fin
 - `test_CN5_replacementUploadedInASecondTransactionIsCommittedInTheEmptiedWindow`: REQ-FP-7-4DD0D7.T11.P20
 - `test_CN5_replacementAfterAKillThatSlashesNobodyIsNotKillableByInvalidDisputeReason`: REQ-FP-7-4DD0D7.T11.P10
 - `test_CN5_replacementWithoutTheWindowReasonAfterAKillThatSlashesNobodyIsKilled`: REQ-FP-7-4DD0D7.T11.P18
-- `test_slashSet_disputeHopBelowItsThresholdSlashesNobody`: REQ-FP-7-4DD0D7.T11.P30
+- `test_slashSet_disputeHopBelowItsThresholdSlashesItsSignersInFinalsSet`: REQ-FP-7-4DD0D7.T11.P30
 - `test_slashSet_hopSignedOnlyByNewMembersGivesAnEmptySetAndStillKills`: REQ-FP-7-4DD0D7.T11.P5
 - `test_slashSet_firstAcceptedCounterSlashesItsSetAndALargerSecondIsANoOp`: REQ-FP-7-4DD0D7.T11.P6
+- `test_slashSet_conflictingHopOfAnEarlierMilestoneSlashesItsSignersInFinalsSet`: REQ-FP-7-4DD0D7.T11.P38
+- `test_agreed_agreedBlockAboveTheHopStandsInForTheHopsSnapshot`: REQ-FP-7-4DD0D7.T9.P24
+- `test_agreed_snapshotTheAgreedBlockDoesNotCommitDoesNotKill`: REQ-FP-7-4DD0D7.T9.P25
+- `test_agreed_agreedBlockPastTheLastMilestoneDoesNotKill`: REQ-FP-7-4DD0D7.T9.P26

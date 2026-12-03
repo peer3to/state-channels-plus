@@ -590,7 +590,7 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             expect(lagging.disputeFraudProofCount).to.equal(0);
         });
 
-        it("U42: an auditor holding a final block at the hop's height finds DisputeConflictsWithFinalState, which the chain accepts and which slashes nobody: the forged hop is the first block of an earlier milestone, whose threshold the chain cannot check from the dispute; so the chain refuses the upload of that two-milestone omitted-data dispute (ErrorOmittedAuditingDataMilestoneCount)", async function () {
+        it("U42: an auditor holding a final block at the hop's height finds DisputeConflictsWithFinalState, which the chain accepts and which slashes the forged hop's signer: the forged hop is the first block of an earlier milestone, whose threshold the chain cannot check from the dispute, so its own signers and those of the blocks linked after it count; and the chain refuses the upload of that two-milestone omitted-data dispute (ErrorOmittedAuditingDataMilestoneCount)", async function () {
             const h = TestSession.getHarness();
             const {
                 forkId,
@@ -629,15 +629,15 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
                 forgedHopSigner
             );
             // the dispute does not prove an earlier milestone's threshold,
-            // so the chain accepts the conflict at its first block and it
-            // slashes nobody
+            // so the chain accepts the conflict at its first block and
+            // slashes the final point's signers that signed it
             const [isKill, slashes] =
                 await h.channelManager.isDisputeConflictingWithFinalState.staticCall(
                     dispute,
                     proof
                 );
             expect(isKill).to.equal(true);
-            expect([...slashes]).to.deep.equal([]);
+            expect([...slashes]).to.deep.equal([forgedHopSigner]);
             // so the chain admits no such dispute: an omitted-data dispute
             // carries one milestone
             expect(dispute.postedAuditingData).to.equal(false);

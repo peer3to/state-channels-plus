@@ -1110,7 +1110,27 @@ finality. Under (1) a dispute whose last milestone starts at a block one node si
 in S alone, while the signers of later linked blocks were not slashed. The rule is now in [fraud-proofs.md §3](disputes/fraud-proofs.md): the threshold
 walk of the dispute's last milestone gives the D side, with no extra snapshot or calldata; a tail
 block's conflict takes the signers of that block and of the blocks linked after it; the chain
-anchor as F has its participants as U_F. The restart case named in the first draft is out of scope
+anchor as F has its participants as U_F.
+
+**Decided (design owner, 2026-12-02), applied 2026-12-03:** when the threshold walk cannot run or
+does not prove the threshold, S follows the tail rule from the conflicting block X (G for a
+regression), not an empty set. This covers the first block of an earlier milestone, a kill whose
+agreed block is above G, and a last milestone below its threshold. The review's rule, quoted: "Slash
+everyone with a contradiction, including signers that build on top of the contradicting reality
+(virtual voting)."
+
+**Open for the design owner (2026-12-03):** a slash set taken from the last milestone's threshold
+walk whatever block the proof names is not built, because it can slash honest nodes. (a) An honest
+run G..X-1 with one colluder's forged block X at F's height in the last milestone: the walk from G
+counts the honest signers of G and the blocks before X, so a kill at X slashes them. (b) A forged
+tail block X in an earlier milestone, under an honest last milestone G above F: the walk of G
+slashes G's honest signers. In both cases one colluder can kill its own dispute to slash honest
+nodes. The disputer is not in S by construction: it is in S only when it is in G's counted union
+(threshold walk) or signed X or a later linked block (tail rule). Alternatives: (1) the rule as
+built (walk only when X is G with G's snapshot; else the tail rule from X); (2) the walk for every X
+with a check that X links to G and that no honest signer lies between them, which the chain cannot
+tell. Affected layers: implementation
+([StateProofFacet](../implementation/source/contracts/V1/StateChannelDiamondProxy/StateProofFacet.sol.md)). The restart case named in the first draft is out of scope
 by the design owner's decision ([`FIND-DISPUTE-11-2VZK00`](../audit/open-findings.md#find-dispute-11-2vzk00)).
 Affected layers: implementation
 ([StateProofFacet](../implementation/source/contracts/V1/StateChannelDiamondProxy/StateProofFacet.sol.md)),
@@ -1141,6 +1161,24 @@ the walk starts at the chain anchor or the fork genesis and needs every member o
 check costs one chain read per build and reuses the chain's walk. Alternatives: (1) keep the cut
 always, so such a dispute fails the walk and is killed; (3) never cut in that case and post every
 milestone with the data still omitted. Affected layers: implementation (the dispute builder),
+verification.
+
+**Proposed, for the design owner's decision; not built (2026-12-03):** everyone in the historic
+threshold set must also sign the last milestone's latest block itself before the data may be
+omitted. Without it, a colluding side can start its last milestone at a block everyone signed, then
+fork a tail that only the colluders sign, and still omit its data: an auditor whose final point lies
+above that block holds none of the tail's snapshots, so it cannot judge the tail. An honest member of
+the set never signs the forked tip, so the rule makes that dispute post its data. The rule needs no
+ABI change: the chain runs its finality check a second time on a one-block milestone that holds the
+latest block. A trial build showed two effects, so it waits for the decision. (1) It narrows the
+review's §3 point 2 ("We can even rely on that finality alone"): an honest dispute must post its
+data whenever one required member did not sign its latest block, such as a silent or timed-out
+author, or a lagging or disconnected participant. (2) The data check comes first, so a dispute
+that omits its data with a forged tail is killed with `DisputeLastMilestoneNotFinalAndNoAuditingData`
+before `DisputeNotLatestState` (§3 point 4) or the invalid-block counter can apply. Alternatives:
+(1) keep the rule on the milestone as a whole, which leaves that case open; (2) post the tail's
+snapshots, which the design owner rejected on 2026-12-02. Affected layers: implementation
+([DisputeFraudProofFacet](../implementation/source/contracts/V1/StateChannelDiamondProxy/DisputeFraudProofFacet.sol.md)),
 verification.
 
 <a id="oq-spec-sync-sidechain-1-xpvq7d"></a>

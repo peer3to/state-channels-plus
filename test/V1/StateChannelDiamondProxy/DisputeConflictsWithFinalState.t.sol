@@ -9,9 +9,11 @@ import "../../../contracts/V1/types/ProofTypes.sol";
 /// The conflict counter (plan "Dispute that conflicts with a final state"): a dispute whose proof holds a block at the
 /// height of a threshold-final state F of the same fork that commits another snapshot is killed. The kill slashes S,
 /// the members of F's signer set (the union of F's last hop, or the anchor's participants when F is the anchor) whose
-/// signature counts for that block X. When X is the threshold hop of the dispute's last milestone, they are the union
-/// members the dispute's own walk counts to prove X final, and S is empty when that walk does not reach the threshold.
-/// When X is a tail block, they are the signers of X and of the blocks linked after it in its run (virtual voting).
+/// signature counts for that block X. When X is the threshold hop of the dispute's last milestone and the agreed block
+/// is that hop, they are the union members the dispute's own walk counts to prove X final. Otherwise, and when that walk
+/// does not reach the threshold, they are the signers of X and of the blocks linked after it in its run (virtual
+/// voting). The agreed block B of the dispute's last milestone, whose snapshot the proof carries, bounds the inbound
+/// check.
 /// The chain anchor is 5 {A, B}; the challenger's final proof hops to F = 7 signed by A and B. A's dispute carries the
 /// run 5..8 from the anchor. Controls that do not kill: the same snapshot at F's height, a block above F, a final proof
 /// on another fork, an invalid final proof, the fork genesis as the final point, and a block the dispute's walk does
@@ -447,7 +449,7 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
         _assertKilledBy(replacement, alice);
     }
 
-    function test_slashSet_disputeHopBelowItsThresholdSlashesNobody() public {
+    function test_slashSet_disputeHopBelowItsThresholdSlashesItsSignersInFinalsSet() public {
         _seedAnchor(5);
         // A, after a sync to the other history, signs its hop to 7 once, with C (outside the hop's union)
         MilestoneProof memory hop = _hopRun(_snapshot(7, _set(alice)), 1, _signers(ALICE_KEY, CAROL_KEY));
@@ -460,9 +462,9 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
             _conflictProof(_finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 1, 0, _snapshot(7, _set(alice)))
         );
 
-        // the hop's union is {A, B} and only A signed it: the dispute's walk does not prove the hop final, so S is
-        // empty and A is not slashed
-        _assertConflictKilled(dispute, _none());
+        // the hop's union is {A, B} and only A signed it: the dispute's walk does not prove the hop final, so the tail
+        // rule counts the hop's signers {A, C}: S = {A, C} ∩ F's {A, B} = {A}
+        _assertConflictKilled(dispute, _set(alice));
     }
 
     function test_slashSet_hopSignedOnlyByNewMembersGivesAnEmptySetAndStillKills() public {
@@ -478,8 +480,91 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
             _conflictProof(_finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 1, 0, _snapshot(7, _set(carol, dave)))
         );
 
-        // the hop's union anchor {A, B} ∪ {C, D} also needs A and B: the walk does not reach the threshold, S is empty
+        // the hop's union anchor {A, B} ∪ {C, D} also needs A and B: the walk does not reach the threshold, and the tail
+        // rule counts {C, D}, none of F's signers: S is empty
         _assertConflictKilled(dispute, _none());
+    }
+
+    function test_slashSet_conflictingHopOfAnEarlierMilestoneSlashesItsSignersInFinalsSet() public {
+        _seedAnchor(5);
+        // the anchor run [5, 6], the hop to 7 committing another snapshot than F, then the last hop to 9; A and B sign
+        // both hops
+        MilestoneProof memory hop = _hopRun(_snapshot(7, _set(alice)), 1, _signers(ALICE_KEY, BOB_KEY));
+        MilestoneProof memory lastHop = _thresholdRun(9, 1, genesisData.participants, _signers(ALICE_KEY, BOB_KEY));
+        Dispute memory dispute = _dispute(_three(_run(5, 2, keccak256("block 4"), _signers(ALICE_KEY)), hop, lastHop));
+        _commit(dispute);
+
+        _apply(
+            dispute,
+            DisputeFraudProofType.DisputeConflictsWithFinalState,
+            _conflictProof(
+                _finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 1, 0, _snapshot(9, genesisData.participants)
+            )
+        );
+
+        // the dispute carries no snapshot to walk the earlier hop, so the tail rule counts its signers {A, B}:
+        // S = {A, B} ∩ F's {A, B}
+        _assertConflictKilled(dispute, _set(alice, bob));
+    }
+
+    // ==================== the agreed block B ====================
+
+    function test_agreed_agreedBlockAboveTheHopStandsInForTheHopsSnapshot() public {
+        _seedAnchor(5);
+        // the anchor run [5, 6], then the last milestone: the hop to 7 committing another snapshot than F (signed by A
+        // and B) and block 8 (signed by A)
+        MilestoneProof memory hop = _hopRun(_snapshot(7, _set(alice)), 2, _signers(ALICE_KEY, BOB_KEY));
+        Dispute memory dispute = _dispute(_two(_run(5, 2, keccak256("block 4"), _signers(ALICE_KEY)), hop));
+        _commit(dispute);
+
+        // the challenger holds block 8's snapshot only
+        _apply(
+            dispute,
+            DisputeFraudProofType.DisputeConflictsWithFinalState,
+            _conflictProofAgreedAt(
+                _finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 1, 0, 1, _snapshot(8, genesisData.participants)
+            )
+        );
+
+        // the hop's walk needs the hop's own snapshot, so the tail rule counts the hop's {A, B} and block 8's A:
+        // S = {A, B} ∩ F's {A, B}
+        _assertConflictKilled(dispute, _set(alice, bob));
+    }
+
+    function test_agreed_snapshotTheAgreedBlockDoesNotCommitDoesNotKill() public {
+        _seedAnchor(5);
+        MilestoneProof memory hop = _hopRun(_snapshot(7, _set(alice)), 2, _signers(ALICE_KEY, BOB_KEY));
+        Dispute memory dispute = _dispute(_two(_run(5, 2, keccak256("block 4"), _signers(ALICE_KEY)), hop));
+        _commit(dispute);
+
+        // the hop's snapshot named as block 8's
+        _apply(
+            dispute,
+            DisputeFraudProofType.DisputeConflictsWithFinalState,
+            _conflictProofAgreedAt(
+                _finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 1, 0, 1, _snapshot(7, _set(alice))
+            )
+        );
+
+        _assertRejected(dispute);
+    }
+
+    function test_agreed_agreedBlockPastTheLastMilestoneDoesNotKill() public {
+        _seedAnchor(5);
+        MilestoneProof memory hop = _hopRun(_snapshot(7, _set(alice)), 2, _signers(ALICE_KEY, BOB_KEY));
+        Dispute memory dispute = _dispute(_two(_run(5, 2, keccak256("block 4"), _signers(ALICE_KEY)), hop));
+        _commit(dispute);
+
+        // the last milestone holds blocks 7 and 8 only
+        _apply(
+            dispute,
+            DisputeFraudProofType.DisputeConflictsWithFinalState,
+            _conflictProofAgreedAt(
+                _finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 1, 0, 2, _snapshot(9, genesisData.participants)
+            )
+        );
+
+        _assertRejected(dispute);
     }
 
     function test_slashSet_firstAcceptedCounterSlashesItsSetAndALargerSecondIsANoOp() public {

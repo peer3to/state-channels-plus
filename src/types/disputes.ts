@@ -317,12 +317,14 @@ export const DisputeConflictsWithFinalStateProofEthersType = `tuple(
     ${ProofWalkInputEthersType} finalProof,
     uint256 milestoneIndex,
     uint256 blockIndex,
-    ${StateSnapshotEthersType} latestFinalizedSnapshot
+    uint256 agreedBlockIndex,
+    ${StateSnapshotEthersType} agreedSnapshot
 )`;
 
 export const DisputeFinalPointRegressionProofEthersType = `tuple(
     ${ProofWalkInputEthersType} finalProof,
-    ${StateSnapshotEthersType} latestFinalizedSnapshot,
+    uint256 agreedBlockIndex,
+    ${StateSnapshotEthersType} agreedSnapshot,
     bytes32 joinInboundBlockHash
 )`;
 

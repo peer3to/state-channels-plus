@@ -322,6 +322,14 @@ with those assumptions and disclose those assumptions." `reduce` is unchanged; i
   above applies.
 - The slash set and the inbound tip are read from the chain at window expiry, not from the disputes,
   so a dispute that lists fewer slashes or an older inbound tip changes neither.
+- The final-history kills compare inbound at an agreed block B of the dispute's last milestone, at
+  or above its first block, whose snapshot the sender holds. The design owner's review of 2026-12-02
+  (§3 point 4): "So the last milestone of a dispute must contain at least one block that we did not
+  prune and that we agreed on. Otherwise the dispute either posts its auditing data, or we kill it
+  as not latest state."
+- A kill whose B lies above the first block can be refused where the same kill with the first
+  block holds ([fraud-proofs.md §3](./fraud-proofs.md)); a sender that holds the first block's
+  snapshot names it, so the kill is lost only when no sender holds it.
 
 These assumptions are disclosed, not approved by the design owner.
 

@@ -142,7 +142,9 @@ hold when the milestone starts below this peer's own final point. No dispute pos
 the design owner rejected that (review of 2026-12-02, §3: "We do not need to post the snapshots, and
 we do not want to."). That counter is not needed there. A dispute that omits its auditing data rests
 on a last milestone that is final by every on-chain participant, and a dispute whose latest state is
-below a block its disputer signed on the same fork is killed with `NotLatestState`. The exception
+below a block its disputer signed on the same fork is killed with `NotLatestState`. The
+final-history kills read inbound from an agreed block of that milestone whose snapshot the sender
+holds, not from a posted snapshot ([fraud-proofs.md §3](./fraud-proofs.md)). The exception
 above covers an invalid block after the final point. Internal errors, other
 unavailable required state and RPC failures are logged and propagated as fatal errors. A thrown
 error is not a false proof result and must not trigger fallback. A malformed retained peer block is instead

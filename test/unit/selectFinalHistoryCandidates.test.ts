@@ -1,4 +1,8 @@
-import { selectFinalHistoryCandidates } from "@/stateManager/dispute/selectFinalHistoryCandidates";
+import { Block, StateSnapshot } from "@/models";
+import {
+    selectAgreedBlock,
+    selectFinalHistoryCandidates
+} from "@/stateManager/dispute/selectFinalHistoryCandidates";
 import {
     block,
     hash,
@@ -7,6 +11,7 @@ import {
     transactionHeader
 } from "@test/factory";
 import { expect } from "chai";
+import { hexlify } from "ethers";
 
 const FORK = hash();
 const OTHER_FORK = hash();
@@ -194,5 +199,116 @@ describe("Unit: selectFinalHistoryCandidates", function () {
 
         expect(latestFinalized).to.equal(undefined);
         expect(regressionPoints).to.deep.equal([]);
+    });
+});
+
+// the last milestone G = 9, 10, 11 of the fork, each committing its own snapshot
+const S9 = stateSnapshot({ forkId: FORK, blockHeight: 9 });
+const S10 = stateSnapshot({ forkId: FORK, blockHeight: 10 });
+const S11 = stateSnapshot({ forkId: FORK, blockHeight: 11 });
+const G9 = runBlock(FORK, 9, S9);
+const B10 = runBlock(FORK, 10, S10);
+const B11 = runBlock(FORK, 11, S11);
+const LAST_RUN = [G9, B10, B11].map((b) => b.blockConfirmationStruct);
+
+function runBlock(forkId: string, height: number, committed: StateSnapshot) {
+    return block({
+        header: transactionHeader({ forkId, transactionCnt: height }),
+        stateSnapshotHash: committed.hash
+    });
+}
+
+/** the snapshot this peer holds for each block of `held`, looked up by the block's hash */
+function heldSnapshots(held: [Block, StateSnapshot][]) {
+    // block hash (hex) -> the snapshot this peer holds for that block
+    const byBlockHash = new Map<string, StateSnapshot>(
+        held.map(([b, snapshot]) => [hexlify(b.hash), snapshot])
+    );
+    return (b: Block) => byBlockHash.get(hexlify(b.hash))?.toStruct();
+}
+
+describe("Unit: selectAgreedBlock", function () {
+    it("the first block commits the evidence's snapshot -> B is G at index 0, even when a later block is held", function () {
+        const agreed = selectAgreedBlock(
+            FORK,
+            LAST_RUN,
+            S9.toStruct(),
+            heldSnapshots([[B10, S10]])
+        );
+
+        expect(agreed?.agreedBlockIndex).to.equal(0);
+        expect(StateSnapshot.from(agreed!.agreedSnapshot).hash).to.equal(
+            S9.hash
+        );
+    });
+
+    it("no snapshot of G, blocks 10 and 11 held -> B is the lowest held block, index 1 with its snapshot", function () {
+        const agreed = selectAgreedBlock(
+            FORK,
+            LAST_RUN,
+            undefined,
+            heldSnapshots([
+                [B11, S11],
+                [B10, S10]
+            ])
+        );
+
+        expect(agreed?.agreedBlockIndex).to.equal(1);
+        expect(StateSnapshot.from(agreed!.agreedSnapshot).hash).to.equal(
+            S10.hash
+        );
+    });
+
+    it("an evidence snapshot G does not commit, block 11 held -> B is block 11, not G", function () {
+        const agreed = selectAgreedBlock(
+            FORK,
+            LAST_RUN,
+            S10.toStruct(),
+            heldSnapshots([[B11, S11]])
+        );
+
+        expect(agreed?.agreedBlockIndex).to.equal(2);
+        expect(StateSnapshot.from(agreed!.agreedSnapshot).hash).to.equal(
+            S11.hash
+        );
+    });
+
+    it("a held block of another fork -> skipped, B is the next held block of the fork", function () {
+        const otherForkBlock = runBlock(OTHER_FORK, 10, S10);
+        const lastRun = [G9, otherForkBlock, B11].map(
+            (b) => b.blockConfirmationStruct
+        );
+
+        const agreed = selectAgreedBlock(
+            FORK,
+            lastRun,
+            undefined,
+            heldSnapshots([
+                [otherForkBlock, S10],
+                [B11, S11]
+            ])
+        );
+
+        expect(agreed?.agreedBlockIndex).to.equal(2);
+    });
+
+    it("no block held and the evidence's snapshot not G's -> the first block with that snapshot, which the chain refuses", function () {
+        const agreed = selectAgreedBlock(
+            FORK,
+            LAST_RUN,
+            S10.toStruct(),
+            heldSnapshots([])
+        );
+
+        expect(agreed?.agreedBlockIndex).to.equal(0);
+        expect(StateSnapshot.from(agreed!.agreedSnapshot).hash).to.equal(
+            S10.hash
+        );
+    });
+
+    it("no block held and no snapshot of G -> no agreed block", function () {
+        expect(
+            selectAgreedBlock(FORK, LAST_RUN, undefined, heldSnapshots([]))
+        ).to.equal(undefined);
     });
 });

@@ -1109,7 +1109,7 @@ describe("Unit: DisputeValidationService", function () {
                 DisputeFraudProofType.DisputeFinalPointRegression
             );
             expect(
-                StateSnapshot.from(proof.latestFinalizedSnapshot).hash,
+                StateSnapshot.from(proof.agreedSnapshot).hash,
                 "G is the hop's snapshot"
             ).to.equal(hopSnapshot.hash);
             const final = await h.channelManager.verifyMilestones.staticCall(
@@ -1150,8 +1150,7 @@ describe("Unit: DisputeValidationService", function () {
             );
             // premise: G's inbound head is the anchor's, below the JOIN
             expect(
-                proof.latestFinalizedSnapshot.snapshotData
-                    .latestInboundMessageBlockHash
+                proof.agreedSnapshot.snapshotData.latestInboundMessageBlockHash
             ).to.equal(history.anchor.latestInboundMessageBlockHash);
             // Charlie's final point consumed his JOIN last
             expect(proof.joinInboundBlockHash).to.equal(
@@ -1212,7 +1211,7 @@ describe("Unit: DisputeValidationService", function () {
             expect(chain.reads, "no regression is offered").to.equal(0);
         });
 
-        it("the hop sits at Charlie's final height, commits another snapshot and names an inbound head the chain never held -> the chain's conflict check has no inbound height for it, the audit goes on to the walk: false + DisputeInvalidStateProof, no conflict proof", async function () {
+        it("the hop sits at Charlie's final height, commits another snapshot and names an inbound head the chain never held -> that head counts as no extra inbound, so the chain's conflict check accepts: false + DisputeConflictsWithFinalState", async function () {
             const h = TestSession.getHarness();
             const history = await stageSeatedJoinerHistory(h);
             const charlie = h.getPeer(history.charlieIndex);
@@ -1236,16 +1235,14 @@ describe("Unit: DisputeValidationService", function () {
             expect(run).to.include({ outcome: "returned", isValid: false });
             expect(run.disputeFraudProofCount).to.equal(1);
             expect(run.storedProof?.disputeFraudProofType).to.equal(
-                DisputeFraudProofType.DisputeInvalidStateProof
+                DisputeFraudProofType.DisputeConflictsWithFinalState
             );
             const { chain } = await conflicts.observation();
             expect(chain.reads, "the conflict is offered").to.be.greaterThan(0);
             expect(
                 chain.failureErrorNames,
-                "every offer reverts on the unknown inbound head"
-            ).to.deep.equal(
-                new Array(chain.reads).fill("ErrorInboundMessageBlockNotStored")
-            );
+                "no offer reverts on the unknown inbound head"
+            ).to.deep.equal([]);
         });
 
         it("untampered dispute over seated Charlie's history -> true, no proof, and his stored inbound blocks rule the regression out without a chain read", async function () {
@@ -1351,9 +1348,9 @@ describe("Unit: DisputeValidationService", function () {
                 run.storedProof!.encodedProof,
                 DisputeFraudProofType.DisputeFinalPointRegression
             );
-            expect(
-                StateSnapshot.from(proof.latestFinalizedSnapshot).hash
-            ).to.equal(hopSnapshot.hash);
+            expect(StateSnapshot.from(proof.agreedSnapshot).hash).to.equal(
+                hopSnapshot.hash
+            );
             expect(
                 (
                     await h.channelManager.isDisputeFinalPointRegression.staticCall(
@@ -1936,7 +1933,7 @@ describe("Unit: DisputeValidationService", function () {
                 DisputeFraudProofType.DisputeFinalPointRegression
             );
             expect(
-                StateSnapshot.from(proof.latestFinalizedSnapshot).hash,
+                StateSnapshot.from(proof.agreedSnapshot).hash,
                 "G is the hop's snapshot"
             ).to.equal(hopSnapshot.hash);
             expect(proof.joinInboundBlockHash).to.equal(

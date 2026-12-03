@@ -113,25 +113,29 @@ struct TimeoutSupersededByFinalState {
 // A threshold-final state F of the dispute's fork (`finalProof`, walked from the chain's start; F is not the fork
 // genesis) and the dispute's block at `blockIndex` of milestone `milestoneIndex`, one the dispute's walk checks, at F's
 // height that commits another snapshot: the dispute's history conflicts with the final history. The inbound blocks the
-// dispute's latest finalized point consumed above F's head hold no JOIN of an address outside F's participants:
-// `latestFinalizedSnapshot` is the snapshot the first block of the dispute's last milestone commits, not read when the
-// same-fork anchor is that point. It is also the snapshot of the threshold hop that decides the slash set when the
-// conflicting block is that first block.
+// dispute's agreed block B consumed above F's head hold no JOIN of an address outside F's participants. B is the block
+// at `agreedBlockIndex` of the dispute's last milestone and `agreedSnapshot` the snapshot it commits; neither is read
+// when the same-fork anchor is the dispute's latest finalized point. With `agreedBlockIndex` zero, B is that
+// milestone's first block, and `agreedSnapshot` is also the snapshot of the threshold hop whose walk decides the slash
+// set when the conflicting block is that first block.
 struct DisputeConflictsWithFinalState {
     ProofWalkInput finalProof;
     uint256 milestoneIndex;
     uint256 blockIndex;
-    StateSnapshot latestFinalizedSnapshot;
+    uint256 agreedBlockIndex;
+    StateSnapshot agreedSnapshot;
 }
 
 // A threshold-final state F of the dispute's fork (`finalProof`, walked from the chain's start) and the dispute's
-// latest finalized point G, the first block of its last milestone, whose snapshot is `latestFinalizedSnapshot`: G is
-// above F, but its snapshot consumed fewer inbound blocks than F's. On one history the inbound height never goes down,
-// so the dispute's history skipped inbound that the final history consumed. `joinInboundBlockHash` names the skipped
-// stored inbound block holding a JOIN of an address outside G's participants.
+// latest finalized point G, the first block of its last milestone: G is above F, but the dispute's agreed block B at
+// `agreedBlockIndex` of that milestone, whose snapshot is `agreedSnapshot`, consumed fewer inbound blocks than F's
+// snapshot. On one history the inbound height never goes down, so the dispute's history skipped inbound that the final
+// history consumed. `joinInboundBlockHash` names the skipped stored inbound block holding a JOIN of an address outside
+// B's participants; it is not read when F is the same-fork anchor.
 struct DisputeFinalPointRegression {
     ProofWalkInput finalProof;
-    StateSnapshot latestFinalizedSnapshot;
+    uint256 agreedBlockIndex;
+    StateSnapshot agreedSnapshot;
     bytes32 joinInboundBlockHash;
 }
 

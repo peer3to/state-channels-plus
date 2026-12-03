@@ -821,11 +821,18 @@ that omits its auditing data now carries only its last milestone
 holds no block of that milestone it kept and agreed on cannot judge the proof; when the disputer signed
 a later block, the auditor kills the dispute as `DisputeNotLatestState`. Proposed, for the design
 owner's decision (2026-11-30): the replay from the own final point may store the invalid-block counter
-when the chain accepts a challenge of that block, done. Open for the design owner: how the chain binds
-the snapshot of an agreed block later than the milestone's first block for the kill's inbound
-comparison.
+when the chain accepts a challenge of that block, done.
 
-**Status:** Open (2026-12-02); the binding of an agreed block's snapshot waits on the design owner.
+Decided (design owner, 2026-12-02), review §3 point 5: "That block and its snapshot are known to us,
+so we know its inbound height. G is at or below that block, so G's inbound height is ≤ that
+snapshot's inbound height. We use that snapshot for the inbound comparison of the kill." Built
+2026-12-03: both final-history kills name an agreed block B of the last milestone by its index, with
+its snapshot, which the chain checks against B; the auditor names the lowest block it can, G first
+([fraud-proofs.md §3](../specification/disputes/fraud-proofs.md)). The `uploadDispute` and
+`DisputeCommitted` ABIs are unchanged. Residual: a B above G can refuse a kill that holds with G
+(security considerations of fraud-proofs.md).
+
+**Status:** Resolved (2026-12-03).
 
 ## Forks left without an anchor
 
@@ -2998,16 +3005,19 @@ consumes the pending JOIN.
 approved (2026-11-23). F = 100 is final with inbound height 2, while Y's latest finalized point
 G = 1000' is above F with inbound height 1, so Y regresses the inbound height of a proved final
 point. Its proof carries `finalProof`, which walks F from the chain's start and proves it
-threshold-final as `DisputeConflictsWithFinalState` does, and `latestFinalizedSnapshot`, the
-preimage of G's `stateSnapshotHash`. G is the first block of D's last milestone, or the chain
-anchor when that milestone holds it; the proof names no milestone. The kill holds when F is final,
-G is strictly above F and not the anchor, the snapshot hashes to G's commitment, and the inbound
-height of F is greater than that of G, with a new participant's JOIN in between.
+threshold-final as `DisputeConflictsWithFinalState` does, and `agreedBlockIndex` with
+`agreedSnapshot`: an agreed block B of D's last milestone, at or above G, and the preimage of B's
+`stateSnapshotHash` (since 2026-12-03; before, the snapshot of G itself). G is the first block of
+D's last milestone, or the chain anchor when that milestone holds it; the proof names no milestone.
+The kill holds when F is final, G is strictly above F and not the anchor, the snapshot hashes to
+B's commitment, and the inbound height of F is greater than that of B, with a new participant's
+JOIN in between.
 
 Each height is the chain's, never a snapshot's own height field: a stored inbound block reads its
-stored height, the anchor's inbound head reads the anchor's inbound height, and any other hash
-reverts the check, so it neither kills nor slashes. `DisputeConflictsWithFinalState` gains the
-same snapshot field and now also requires the inbound height of F to be at least that of D's
+stored height, and the anchor's inbound head reads the anchor's inbound height. Any other head of B
+is below the anchor's head (since 2026-12-03); any other head of F reverts the check, so it neither
+kills nor slashes. `DisputeConflictsWithFinalState` gains the
+same agreed-block fields and now also requires the inbound height of F to be at least that of D's
 latest finalized point whenever the extra inbound blocks hold a new participant's JOIN: a
 side-chain final point below the JOIN can no longer kill the honest history through a conflict. Slashing is unchanged. An honest auditor builds the kill next to the
 conflict kill, from its own final point and the dispute's last-milestone snapshot, and stores it

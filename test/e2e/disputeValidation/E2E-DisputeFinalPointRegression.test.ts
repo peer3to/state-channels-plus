@@ -104,13 +104,8 @@ describe("E2E: dispute validation / dispute final point regression", function ()
             DisputeFraudProofType.DisputeFinalPointRegression
         );
         expect(
-            hash(
-                Codec.encode(
-                    counter.latestFinalizedSnapshot,
-                    Type.StateSnapshot
-                )
-            ),
-            "G is the hop's snapshot"
+            hash(Codec.encode(counter.agreedSnapshot, Type.StateSnapshot)),
+            "B is G, the hop's snapshot"
         ).to.equal(posted.hopSnapshot.hash);
         const final = await h.channelManager.verifyMilestones.staticCall(
             counter.finalProof
@@ -443,14 +438,16 @@ describe("E2E: dispute validation / dispute final point regression", function ()
         // the side chain consumed no JOIN G skipped: there is no block to name
         const regression = {
             finalProof: below.finalProof,
-            latestFinalizedSnapshot: latestFinalizedSnapshot.toStruct(),
+            agreedBlockIndex: 0,
+            agreedSnapshot: latestFinalizedSnapshot.toStruct(),
             joinInboundBlockHash: ethers.ZeroHash
         };
         const conflict = {
             finalProof: atG.finalProof,
             milestoneIndex: lastMilestoneIndex,
             blockIndex: 0,
-            latestFinalizedSnapshot: latestFinalizedSnapshot.toStruct()
+            agreedBlockIndex: 0,
+            agreedSnapshot: latestFinalizedSnapshot.toStruct()
         };
         expect(
             (

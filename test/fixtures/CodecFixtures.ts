@@ -208,14 +208,16 @@ export const codecValues = {
         finalProof: codecValues.proofWalkInput(),
         milestoneIndex: 1n,
         blockIndex: 2n,
-        latestFinalizedSnapshot: snapshot()
+        agreedBlockIndex: 3n,
+        agreedSnapshot: snapshot()
     }),
     disputeInvalidOutboundRunProof: () => ({
         auditingData: auditingData()
     }),
     disputeFinalPointRegressionProof: () => ({
         finalProof: codecValues.proofWalkInput(),
-        latestFinalizedSnapshot: snapshot(),
+        agreedBlockIndex: 4n,
+        agreedSnapshot: snapshot(),
         joinInboundBlockHash: factory.hash()
     })
 };

@@ -717,15 +717,28 @@ abstract contract StateProofStaging is DiamondHarness {
     }
 
     /// the conflict allegation: the challenger's final proof, the dispute's block at `blockIndex` of milestone
-    /// `milestoneIndex` and the snapshot of the dispute's latest finalized point `latestFinalizedSnapshot`
+    /// `milestoneIndex` and the snapshot of the dispute's latest finalized point `latestFinalizedSnapshot` as the
+    /// agreed block (the first block of the last milestone)
     function _conflictProof(
         ProofWalkInput memory finalProof,
         uint256 milestoneIndex,
         uint256 blockIndex,
         StateSnapshot memory latestFinalizedSnapshot
     ) internal pure returns (bytes memory) {
+        return _conflictProofAgreedAt(finalProof, milestoneIndex, blockIndex, 0, latestFinalizedSnapshot);
+    }
+
+    /// the conflict allegation with the agreed block at `agreedBlockIndex` of the last milestone, committing
+    /// `agreedSnapshot`
+    function _conflictProofAgreedAt(
+        ProofWalkInput memory finalProof,
+        uint256 milestoneIndex,
+        uint256 blockIndex,
+        uint256 agreedBlockIndex,
+        StateSnapshot memory agreedSnapshot
+    ) internal pure returns (bytes memory) {
         return abi.encode(
-            DisputeConflictsWithFinalState(finalProof, milestoneIndex, blockIndex, latestFinalizedSnapshot)
+            DisputeConflictsWithFinalState(finalProof, milestoneIndex, blockIndex, agreedBlockIndex, agreedSnapshot)
         );
     }
 
@@ -747,7 +760,20 @@ abstract contract StateProofStaging is DiamondHarness {
         StateSnapshot memory latestFinalizedSnapshot,
         bytes32 joinInboundBlockHash
     ) internal pure returns (bytes memory) {
-        return abi.encode(DisputeFinalPointRegression(finalProof, latestFinalizedSnapshot, joinInboundBlockHash));
+        return _regressionProofAgreedAt(finalProof, 0, latestFinalizedSnapshot, joinInboundBlockHash);
+    }
+
+    /// the final-point regression allegation with the agreed block at `agreedBlockIndex` of the last milestone,
+    /// committing `agreedSnapshot`, naming `joinInboundBlockHash` as the skipped JOIN
+    function _regressionProofAgreedAt(
+        ProofWalkInput memory finalProof,
+        uint256 agreedBlockIndex,
+        StateSnapshot memory agreedSnapshot,
+        bytes32 joinInboundBlockHash
+    ) internal pure returns (bytes memory) {
+        return abi.encode(
+            DisputeFinalPointRegression(finalProof, agreedBlockIndex, agreedSnapshot, joinInboundBlockHash)
+        );
     }
 
     /// the hint a challenger names: the lowest stored JOIN of an address outside the latest finalized point's

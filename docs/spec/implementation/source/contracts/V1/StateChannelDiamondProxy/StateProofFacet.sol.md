@@ -60,7 +60,7 @@ Proof predicates
 - [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P88` — `isDisputeConflictingWithFinalState` takes the fork's start state, not an unfinalized block zero, as the latest finalized point under a genesis start
 - [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P89` — `isDisputeConflictingWithFinalState` compares a final block zero's inbound under a genesis start and rejects a final point that consumed fewer inbound blocks
 - [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P90` — `isDisputeConflictingWithFinalState` rejects a supplied snapshot whose hash is not the latest finalized block's commitment, also when it consumed fewer inbound blocks than the final point
-- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P91` — `isDisputeConflictingWithFinalState` reverts with `ErrorInboundMessageBlockNotStored` when the latest finalized point names an inbound hash that is neither stored nor the anchor's head
+- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P91` — `isDisputeConflictingWithFinalState` reads an agreed-block inbound hash that is neither stored nor the anchor's head as below the anchor's head: no extra inbound blocks refuse the kill
 - [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P92` — `isDisputeFinalPointRegression` rejects a final point whose extra inbound blocks hold only a top-up of a participant of the latest finalized point
 - [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P93` — `isDisputeConflictingWithFinalState` is not refused by a latest finalized point whose extra inbound blocks hold only a top-up of a participant of the final point
 - [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P94` — `isDisputeFinalPointRegression` reverts with `ErrorInboundMessageBlockNotStored` when the upper inbound head is the anchor's unstored head
@@ -78,4 +78,4 @@ Proof predicates
 - [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P106` — `isDisputeConflictingWithFinalState` with a final proof whose hop snapshot names another height than its block returns false
 - [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P107` — `isDisputeFinalPointRegression` with a final proof whose last hop snapshot names a lower height than its block returns false
 - [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P108` — `isStateProofStepInvalid` judges a hop whose snapshot names another height than its block invalid at that step
-- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P109` — `isDisputeFinalPointRegression` reverts with `ErrorInboundMessageBlockNotStored` when the run down to the lower inbound head reaches a block pruned below the anchor
+- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P109` — `isDisputeFinalPointRegression` reads an agreed-block inbound head pruned below the anchor as below the anchor's head and kills with the named JOIN

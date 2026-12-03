@@ -21,3 +21,17 @@ The conflict and regression candidates of one dispute proof against one final hi
 - [x] `UNIT-TEST-SELECT-FINAL-HISTORY-CANDIDATES-1-AXFR5P.P6` — G above the latest final point: only that point is measured
 - [x] `UNIT-TEST-SELECT-FINAL-HISTORY-CANDIDATES-1-AXFR5P.P7` — G at or below the latest final point: every final point below G, fewest hops first
 - [x] `UNIT-TEST-SELECT-FINAL-HISTORY-CANDIDATES-1-AXFR5P.P8` — G does not decode: no G and no final point measured
+
+## UNIT-TEST-SELECT-AGREED-BLOCK-1-Q66JNG
+
+The agreed block B of the final-history kills: the lowest block of the dispute's last milestone whose snapshot this peer can name.
+
+- Setup: Call `selectAgreedBlock` with a factory last milestone of blocks 9, 10 and 11 of one fork, each committing its own factory snapshot, a first-block snapshot or none, and a chosen set of held block snapshots
+- Oracle: The returned index and the hash of the returned snapshot, or undefined
+
+- [x] `UNIT-TEST-SELECT-AGREED-BLOCK-1-Q66JNG.P1` — the first block commits the given snapshot: B is it at index 0, also when a later block is held
+- [x] `UNIT-TEST-SELECT-AGREED-BLOCK-1-Q66JNG.P2` — no snapshot of the first block, two later blocks held: B is the lowest held block
+- [x] `UNIT-TEST-SELECT-AGREED-BLOCK-1-Q66JNG.P3` — a given snapshot the first block does not commit: B is the next held block, not the first block
+- [x] `UNIT-TEST-SELECT-AGREED-BLOCK-1-Q66JNG.P4` — a held block of another fork: skipped
+- [x] `UNIT-TEST-SELECT-AGREED-BLOCK-1-Q66JNG.P5` — no block held and a given snapshot the first block does not commit: the first block with that snapshot
+- [x] `UNIT-TEST-SELECT-AGREED-BLOCK-1-Q66JNG.P6` — no block held and no snapshot of the first block: undefined
