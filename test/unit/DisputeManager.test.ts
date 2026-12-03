@@ -3101,13 +3101,23 @@ describe("Unit: DisputeManager", function () {
             const { applies, estimates, replayGas, slashed, disputer } =
                 await killTimeoutCalldataRefutationWithScaledEstimate(
                     TestSession.getHarness(),
-                    // half the chain's estimate still covers the work
-                    // before the replay; the replay requirement funds the rest
-                    { numerator: 1, denominator: 2 }
+                    // three quarters of the chain's estimate is short of what
+                    // the kill needs on either estimator; the replay
+                    // requirement funds the rest. Half is not enough on the
+                    // parachain: its searching estimate is only a few percent
+                    // above that need, which is above twice the replay
+                    // requirement.
+                    { numerator: 3, denominator: 4 }
                 );
             expect(estimates.map((e) => e.method)).to.deep.equal([
                 "applyDisputeFraudProofs"
             ]);
+            // the part left out stays below the replay requirement, so the
+            // limit is at least the chain's own estimate
+            expect(
+                BigInt(estimates[0].estimate) - BigInt(estimates[0].answer) <=
+                    replayGas
+            ).to.equal(true);
             expect(applies.length).to.equal(1);
             expect(applies[0].gasLimit).to.equal(
                 String(BigInt(estimates[0].answer) + replayGas)
