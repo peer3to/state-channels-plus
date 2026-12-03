@@ -1169,6 +1169,42 @@ export async function assertStopReconnectingRejectsWaitingRead(): Promise<void> 
     });
 }
 
+export async function assertCloseAnswersTransactionWaitHeadRead(): Promise<void> {
+    await withProxiedNodes(
+        1,
+        async ({ node, proxies: [proxy], nodes, logger }) => {
+            const provider = new MultiRpcProvider(nodes, logger);
+            const sender = await testAccount(node, 0);
+            // unsealed: the wait below ends on the block that mines it
+            const { hash } = await sender.sendTransaction({
+                to: Wallet.createRandom().address,
+                value: NEW_ACCOUNT_VALUE
+            });
+            const pending = await provider.getTransaction(hash);
+            if (!pending) throw new Error(`No pending transaction ${hash}`);
+            const waited = pending.wait();
+            await waitFor(() =>
+                proxy.forwardedMethods.includes("eth_subscribe")
+            );
+            // the head read the wait sends once the block arrives stays unanswered
+            const headReads = proxy.holdReplies("eth_blockNumber");
+            await mineBlocks(node, 1);
+            await waitFor(() => headReads.heldReplies() > 0);
+
+            const rejections = await recordUnhandledRejections(async () => {
+                const closed = provider.close();
+                headReads.release();
+                await closed;
+            });
+
+            expect(rejections).to.deep.equal([]);
+            expect((await waited)?.hash).to.equal(hash);
+            expect(provider.destroyed).to.equal(true);
+        },
+        { seal: "manual" }
+    );
+}
+
 export async function assertTransactionFailsOverAfterFirstNodeForwardedIt(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
         const provider = new MultiRpcProvider(nodes, logger);

@@ -1,4 +1,5 @@
 import {
+    HEARTBEAT_TIMEOUT_MS,
     isNodeInternalError,
     NodeSocketSubscriptions
 } from "./RpcNodeProvider";
@@ -6,6 +7,7 @@ import type RpcNodeProvider from "./RpcNodeProvider";
 import { sleep } from "@/utils";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import type { Logger } from "@/utils/logging/Logger";
+import { settleBy } from "@/utils/settleBy";
 import {
     type AbstractProvider,
     type EventFilter,
@@ -190,6 +192,8 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
     private allNodesDownWarned = false;
     /** Requests sent so far; a slow setup's step timings count them. */
     private sentRequestCount = 0;
+    /** Requests sent and not yet answered or failed. */
+    private readonly requestsInFlight = new Set<Promise<unknown>>();
 
     get requestCount(): number {
         return this.sentRequestCount;
@@ -226,6 +230,23 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
         this.releaseConnectionWaiters();
     }
 
+    /**
+     * Destroys the provider once the requests already sent are answered, at
+     * most {@link HEARTBEAT_TIMEOUT_MS} later: by then a silent node counts as
+     * dead. Its listeners go first, so none sends another request. ethers'
+     * transaction wait reads the head from its listener and leaves that read
+     * unhandled -> a destroy under it is an unhandled rejection.
+     */
+    async close(): Promise<void> {
+        this.stopReconnecting();
+        await this.removeAllListeners();
+        await settleBy(
+            Promise.allSettled([...this.requestsInFlight]),
+            Date.now() + HEARTBEAT_TIMEOUT_MS
+        );
+        this.destroy();
+    }
+
     // Implements JsonRpcApiProvider._send: each request goes to the first
     // connected node and fails over to the next one when that node drops,
     // answers a read with its internal error and no revert data, or answers
@@ -236,7 +257,13 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
         // batchMaxCount is 1, so the request queue never batches
         const requests = Array.isArray(payload) ? payload : [payload];
         this.sentRequestCount += requests.length;
-        return Promise.all(requests.map((request) => this.forward(request)));
+        const answers = Promise.all(
+            requests.map((request) => this.forward(request))
+        );
+        this.requestsInFlight.add(answers);
+        const settled = () => this.requestsInFlight.delete(answers);
+        answers.then(settled, settled);
+        return answers;
     }
 
     // Overrides AbstractProvider.estimateGas: a revert at the pending block is

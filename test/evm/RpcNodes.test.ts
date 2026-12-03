@@ -1,6 +1,7 @@
 import { getReconnectDelayMs } from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
 import {
     assertBlockEventsComeFromNodeSockets,
+    assertCloseAnswersTransactionWaitHeadRead,
     assertDestroyAfterLogSubscriptionStaysQuiet,
     assertDestroyDuringPendingAttemptStaysQuiet,
     assertFailedLogPageAnsweredForRetry,
@@ -167,6 +168,10 @@ describe("MultiRpcProvider", () => {
 
     it("rejects a read waiting for a node when reconnects stop", async () => {
         await assertStopReconnectingRejectsWaitingRead();
+    });
+
+    it("answers a transaction wait's head read in flight before closing, with no unhandled rejection", async () => {
+        await assertCloseAnswersTransactionWaitHeadRead();
     });
 
     it("passes the first node's error answer to the caller without failing over", async () => {
