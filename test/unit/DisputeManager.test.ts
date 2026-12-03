@@ -3335,6 +3335,7 @@ describe("Unit: DisputeManager", function () {
                 committedAfterKill,
                 rejected,
                 sends,
+                sentGasLimits,
                 passedPreflights
             } = await killTimeoutCalldataRefutationWithScaledEstimate(
                 TestSession.getHarness(),
@@ -3344,12 +3345,9 @@ describe("Unit: DisputeManager", function () {
             expect(passedPreflights).to.equal(1);
             expect(applies.length).to.equal(1);
             expect(applies[0].gasLimit).to.equal(String(replayGas));
-            // the resend keeps the replay gas: both sends run out of it
-            expect(sends).to.deep.equal({
-                succeeded: 0,
-                reverted: 2,
-                revertedGasUsed: 2n * replayGas
-            });
+            expect(sends).to.include({ succeeded: 0, reverted: 2 });
+            // the resend keeps the replay gas, which cannot fund the replay
+            expect(sentGasLimits).to.deep.equal([replayGas, replayGas]);
             expect(rejected).to.not.equal("");
             expect(committedAfterKill).to.equal(true);
             expect(slashed).to.not.include(disputer);

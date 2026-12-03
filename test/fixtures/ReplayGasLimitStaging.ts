@@ -16,6 +16,7 @@ import { killAndDisputeStoredDispute } from "./EvidenceComparisonStaging";
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
 import type { ForkId } from "@/types/types";
 import { Codec, Type, hash, sleep } from "@/utils";
+import { getChecksumAddress } from "@/utils/address";
 import { waitFor } from "@test/utils/waitFor";
 import type { DisputeStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import { expect } from "chai";
@@ -323,6 +324,36 @@ async function fraudProofSendOutcomes(
     };
 }
 
+/**
+ * Gas limits of the `applyDisputeFraudProofs` transactions `peerIndex`'s
+ * chain signer mined after block `afterBlock`, in mined order.
+ */
+async function minedFraudProofApplyGasLimits(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    afterBlock: number
+): Promise<bigint[]> {
+    const manager = getChecksumAddress(await h.channelManager.getAddress());
+    const sender = getChecksumAddress(h.getPeer(peerIndex).address);
+    const selector = h.channelManager.interface.getFunction(
+        "applyDisputeFraudProofs"
+    ).selector;
+    const latest = await h.provider.getBlockNumber();
+    const gasLimits: bigint[] = [];
+    for (let height = afterBlock + 1; height <= latest; height++) {
+        const block = await h.provider.getBlock(height, true);
+        for (const transaction of block?.prefetchedTransactions ?? [])
+            if (
+                transaction.to &&
+                getChecksumAddress(transaction.to) === manager &&
+                getChecksumAddress(transaction.from) === sender &&
+                transaction.data.startsWith(selector)
+            )
+                gasLimits.push(transaction.gasLimit);
+    }
+    return gasLimits;
+}
+
 /** The sends mined between two reads of a peer's send outcomes. */
 function sendDelta(before: SendOutcomes, after: SendOutcomes): SendOutcomes {
     return {
@@ -434,6 +465,8 @@ export async function stageUnkilledTimeoutCalldataDispute(
  * With `passPreflight`, the handler's preflight of the mined revert at the
  * kill's limit is answered as passed once, so it resends.
  * `rejected` is the kill's rejection message, empty when it resolved.
+ * `sentGasLimits` are the gas limits of the kill's mined sends, resends
+ * included, in mined order.
  */
 export async function killTimeoutCalldataRefutationWithScaledEstimate(
     h: MathPeerTestHarness,
@@ -454,6 +487,7 @@ export async function killTimeoutCalldataRefutationWithScaledEstimate(
     stubbedBlockReads: number;
     rejected: string;
     sends: SendOutcomes;
+    sentGasLimits: bigint[];
     passedPreflights: number;
 }> {
     const { killerIndex, disputerIndex, dispute } =
@@ -484,6 +518,7 @@ export async function killTimeoutCalldataRefutationWithScaledEstimate(
             .request();
     if (options.passPreflight) await killer.stubPassReplayPreflight().request();
     const before = await fraudProofSendOutcomes(h, killerIndex);
+    const blockBeforeKill = await h.provider.getBlockNumber();
     let rejected = "";
     try {
         await killStoredDisputeOnHost(h, killerIndex);
@@ -506,6 +541,11 @@ export async function killTimeoutCalldataRefutationWithScaledEstimate(
         sends: sendDelta(
             before.applyDisputeFraudProofs,
             after.applyDisputeFraudProofs
+        ),
+        sentGasLimits: await minedFraudProofApplyGasLimits(
+            h,
+            killerIndex,
+            blockBeforeKill
         ),
         passedPreflights: await killer.getPassedReplayPreflights().request()
     };
