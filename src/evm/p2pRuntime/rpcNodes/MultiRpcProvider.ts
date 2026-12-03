@@ -96,7 +96,7 @@ const HEAD_WAIT_BLOCK_TIMES = 4;
  * `blockHash` log filter are not routed. A number is a hex quantity or an
  * EIP-1898 `{ blockNumber }`.
  */
-function pinnedBlockOf(
+export function pinnedBlockOf(
     method: string,
     params: unknown[]
 ): BlockNumber | undefined {

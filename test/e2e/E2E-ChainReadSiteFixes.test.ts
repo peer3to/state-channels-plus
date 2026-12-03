@@ -1,3 +1,4 @@
+import { pinnedBlockOf } from "@/evm/p2pRuntime/rpcNodes/MultiRpcProvider";
 import { Status } from "@/types";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
@@ -162,7 +163,9 @@ describe("E2E: chain read sites", function () {
         const pinnedPastLag = (proxy: typeof first) =>
             proxy.forwardedRequests.filter(
                 ({ method, params }) =>
-                    (pinnedBlockOf(method, params) ?? -1) > lagHead
+                    (Array.isArray(params)
+                        ? (pinnedBlockOf(method, params) ?? -1)
+                        : -1) > lagHead
             );
         // the first node stops pushing: its head, and the logs it streams, stay at the lag
         const held = first.holdNotifications("eth_subscription");
@@ -208,25 +211,3 @@ describe("E2E: chain read sites", function () {
         }
     });
 });
-
-/** Where each routed method puts its block tag in its params. */
-const BLOCK_TAG_POSITIONS: Record<string, number> = {
-    eth_call: 1,
-    eth_getStorageAt: 2,
-    eth_getBalance: 1,
-    eth_getCode: 1,
-    eth_getTransactionCount: 1,
-    eth_getBlockByNumber: 0
-};
-
-/** The block number a request is pinned to, when its tag is a hex number. */
-function pinnedBlockOf(method: string, params: unknown): number | undefined {
-    if (!Array.isArray(params)) return undefined;
-    const tag =
-        method === "eth_getLogs"
-            ? (params[0] as { toBlock?: unknown } | undefined)?.toBlock
-            : params[BLOCK_TAG_POSITIONS[method] ?? params.length];
-    return typeof tag === "string" && /^0x[0-9a-f]+$/i.test(tag)
-        ? Number(tag)
-        : undefined;
-}
