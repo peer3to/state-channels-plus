@@ -19,6 +19,10 @@
  * BENCH_FLOWS_REPEATS (1): runs of each flow in each mode; the files of
  * repeat r > 1 are named <flow>-<mode>-<r>.json.
  *
+ * Every run's summary lists per peer the event loop of the thread its runtime
+ * host lives on (`hostLoops`: delay p50, p99, max and mean in ms, utilization
+ * 0 to 1, whether that is the main thread) over the flow, and the run's wall time.
+ *
  * Every run also samples the CPU time of the node processes (every process
  * whose command starts with PEER3_NODE_BIN) every 100 ms; the run's node CPU
  * is the last sample of each, summed. On Linux it is read from
@@ -181,7 +185,13 @@ async function runFlow(
     file: string,
     nodeBin: string,
     options: { slotFile?: string; cpuSince?: ReadonlyMap<number, number> } = {}
-): Promise<{ passed: boolean; nodeCpuSeconds: number; nodeProcesses: number }> {
+): Promise<{
+    passed: boolean;
+    wallSeconds: number;
+    nodeCpuSeconds: number;
+    nodeProcesses: number;
+}> {
+    const startedAt = Date.now();
     const stopSampling = sampleNodeCpu(nodeBin, options.cpuSince);
     const child = spawn(
         "yarn",
@@ -210,7 +220,11 @@ async function runFlow(
     const status = await new Promise<number | null>((resolve) =>
         child.on("close", resolve)
     );
-    return { passed: status === 0, ...stopSampling() };
+    return {
+        passed: status === 0,
+        wallSeconds: (Date.now() - startedAt) / 1000,
+        ...stopSampling()
+    };
 }
 
 /**
@@ -226,6 +240,7 @@ async function runWarmFlow(
 ): Promise<{
     passed: boolean;
     warmUpPassed: boolean;
+    wallSeconds: number;
     nodeCpuSeconds: number;
     nodeProcesses: number;
 }> {
@@ -295,6 +310,7 @@ function sumPeers(peers: FlowBenchPeer[]) {
     };
     return {
         peers: peers.length,
+        hostLoops: peers.map(({ peer, hostLoop }) => ({ peer, ...hostLoop })),
         requests,
         totalRequests: total(requests),
         proofRequests: total(requests, PROOF_METHODS),

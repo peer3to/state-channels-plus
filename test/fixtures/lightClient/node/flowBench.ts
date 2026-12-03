@@ -19,6 +19,7 @@ import {
 import SubstrateHeader from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/SubstrateHeader";
 import type { Config } from "@/utils/config";
 import type { LightClientCounts } from "@test/fixtures/customRpc/harnessControl/services/lightClient/LightClientControlService";
+import type { HostLoopStats } from "@test/fixtures/customRpc/harnessControl/services/lightClient/node/HostLoopProbe";
 import { writeFileSync } from "node:fs";
 
 /** Peers the harness can start: every one gets a proxy. */
@@ -102,6 +103,8 @@ export type FlowBenchPeer = {
     replyBytes: number;
     /** Null when the runtime was gone or its provider is not the light client's. */
     counts: LightClientCounts | null;
+    /** The event loop of the thread the peer's runtime host lives on, over the flow; null when the runtime was gone. */
+    hostLoop: HostLoopStats | null;
     /**
      * Keys the peer's proofs asked for, by what they hold and whose
      * (`storage:<address>`, `code:<address>`, `account:<address>`, or
@@ -241,7 +244,8 @@ export function flowBenchPeer(
     peer: number,
     address: string,
     proxies: readonly RpcNodeProxy[],
-    counts: LightClientCounts | null
+    counts: LightClientCounts | null,
+    hostLoop: HostLoopStats | null
 ): FlowBenchPeer {
     const requests: Record<string, number> = {};
     const provenKeys: Record<string, number> = {};
@@ -319,6 +323,7 @@ export function flowBenchPeer(
         requestBytes: proxies.reduce((n, proxy) => n + proxy.requestBytes, 0),
         replyBytes: proxies.reduce((n, proxy) => n + proxy.replyBytes, 0),
         counts,
+        hostLoop,
         provenKeys,
         trace,
         words: [...words].sort()

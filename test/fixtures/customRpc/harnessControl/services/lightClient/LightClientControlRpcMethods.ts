@@ -3,6 +3,7 @@ import type {
     LightClientControlService,
     LightClientCounts
 } from "./LightClientControlService";
+import type { HostLoopStats } from "./node/HostLoopProbe";
 import ANetworkRpcMethods from "@/rpc/network/ANetworkRpcMethods";
 import type NetworkTransport from "@/transport/NetworkTransport";
 
@@ -20,5 +21,9 @@ export class LightClientControlRpcMethods extends ANetworkRpcMethods<LightClient
 
     public getCounts(): LightClientCounts | null {
         return this.service.counts();
+    }
+
+    public getHostLoop(): HostLoopStats {
+        return this.service.hostLoopStats();
     }
 }

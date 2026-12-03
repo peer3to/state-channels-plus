@@ -1668,6 +1668,7 @@ function selfTest(layout: Layout): void {
         requestBytes: 0,
         replyBytes: 0,
         counts: null,
+        hostLoop: null,
         provenKeys: {},
         words: [],
         trace: {

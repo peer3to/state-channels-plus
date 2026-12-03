@@ -1,5 +1,6 @@
 // @spec-test-coverage-ignore: fixture support; executable evidence belongs to its calling test declarations.
 import { LightClientControlRpcMethods } from "./LightClientControlRpcMethods";
+import { HostLoopProbe, type HostLoopStats } from "./node/HostLoopProbe";
 import type { HarnessControlRpcShape } from "../../HarnessControlRpc";
 import type {
     GasComparisonCounters,
@@ -31,6 +32,9 @@ export class LightClientControlService extends ANetworkRpcService<
     LightClientControlRpcMethods,
     P2PManager<HarnessControlRpcShape>
 > {
+    /** Watches the thread this service, and so the runtime host, runs on. */
+    private readonly hostLoop = new HostLoopProbe();
+
     constructor(p2pManager: P2PManager<HarnessControlRpcShape>) {
         super(
             p2pManager.rpcRouter,
@@ -53,6 +57,11 @@ export class LightClientControlService extends ANetworkRpcService<
             gasComparisons: { ...provider.gasComparisons },
             gasEstimates: provider.gasEstimates.map((record) => ({ ...record }))
         };
+    }
+
+    /** The event loop of the host's thread since the service was created. */
+    hostLoopStats(): HostLoopStats {
+        return this.hostLoop.stats();
     }
 
     public createRPCMethods(transport: NetworkTransport) {

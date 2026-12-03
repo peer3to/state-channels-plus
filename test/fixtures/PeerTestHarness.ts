@@ -1119,6 +1119,10 @@ export class PeerTestHarness<
                     await this.control(peer)
                         .lightClient.getCounts()
                         .request()
+                        .catch(() => null),
+                    await this.control(peer)
+                        .lightClient.getHostLoop()
+                        .request()
                         .catch(() => null)
                 )
             )
