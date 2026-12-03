@@ -52,6 +52,7 @@ import {
     tryDecodeCustomError,
     Type
 } from "@/utils";
+import { ChainReadFailedError } from "@/utils/chainRead";
 import { type ChannelKey, channelKey } from "@/utils/channelKey";
 import { errorMessage } from "@/utils/errorMessage";
 import type { RaceConditionErrorName } from "@/utils/evmErrorHandler";
@@ -2647,6 +2648,22 @@ export class StubService extends ANetworkRpcService<
         membership.dropMembership = () => {
             this.membershipDropCount += 1;
             dropMembership();
+        };
+    }
+
+    /** The next `times` `isSignerOnChain` reads get no answer, as an RPC outage leaves them; the reads after them run. */
+    public failNextSignerOnChainReads(times: number): void {
+        const membership = this.sm.membershipService;
+        const isSignerOnChain = membership.isSignerOnChain.bind(membership);
+        let remaining = times;
+        membership.isSignerOnChain = async () => {
+            if (remaining > 0) {
+                remaining -= 1;
+                throw new ChainReadFailedError(
+                    new Error("stubbed signer on chain read failure")
+                );
+            }
+            return isSignerOnChain();
         };
     }
 
