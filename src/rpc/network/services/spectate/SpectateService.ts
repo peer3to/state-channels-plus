@@ -5,7 +5,10 @@ import type {
 } from "@/agreementManager/AgreementManager";
 import { DisconnectPolicy } from "@/DisconnectPolicy";
 import { END_OF_BLOCK_LOG_INDEX } from "@/eventHandlers/EventHandler";
-import { isCannotAnswerNow } from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
+import {
+    isCannotAnswerNow,
+    isExecutionFailure
+} from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
 import { Block, StateSnapshot } from "@/models";
 import type P2PManager from "@/P2PManager";
 import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
@@ -626,10 +629,14 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
                             reducedByThisSync.add(dw.forkId);
                     } catch (e) {
                         // a node's internal error is no verdict on the served
-                        // reduction (REQ-MIRROR-6): the sync ends without one
+                        // reduction (REQ-MIRROR-6): the sync ends without one.
+                        // An execution failure without revert data (out of gas
+                        // at the endpoint's own call gas cap) is a local
+                        // resource limit, not the responder's revert
                         if (
                             !ethers.isError(e, "CALL_EXCEPTION") ||
-                            isCannotAnswerNow(e)
+                            isCannotAnswerNow(e) ||
+                            isExecutionFailure(e)
                         )
                             throw e;
                         this.logger.debug(

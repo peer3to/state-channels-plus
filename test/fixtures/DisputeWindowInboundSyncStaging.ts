@@ -6,6 +6,7 @@ import type { SyncPayload } from "@/types";
 import type { ForkId, Hash } from "@/types/types";
 import { Codec, hash, Type } from "@/utils";
 import { errorMessage } from "@/utils/errorMessage";
+import type { ReductionNodeFailure } from "@test/fixtures/customRpc/harnessControl/services/stub/StubService";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import { servedSyncPayload } from "@test/fixtures/SpectateResponseFixture";
 import { MathTestSession } from "@test/harness";
@@ -185,8 +186,8 @@ async function stageAndApplyDisputeWindowInboundSync(
         reduction: "local" | "chainBeforeSync" | "chainAfterFinalityRead";
         requesterInboundHold: "chainEvent" | "storageWrite" | "droppedLog";
         mutate: (payload: SyncPayload) => void;
-        /** the requester's node answers its reduction call with an internal error; the sync's error is reported, not thrown */
-        nodeInternalErrorOnReduction?: boolean;
+        /** the requester's node answers its reduction call with a failure; the sync's error is reported, not thrown */
+        nodeFailureOnReduction?: ReductionNodeFailure;
     }
 ) {
     let inboundHold: {
@@ -361,15 +362,17 @@ async function stageAndApplyDisputeWindowInboundSync(
         try {
             return await pending;
         } catch (error) {
-            if (!options.nodeInternalErrorOnReduction) throw error;
+            if (!options.nodeFailureOnReduction) throw error;
             syncError = errorMessage(error);
             return undefined;
         }
     };
     let rejections: string[];
     let reductionCallsFailed = 0;
-    if (options.nodeInternalErrorOnReduction)
-        await requesterStub.stubNodeInternalErrorOnReductionCalls().request();
+    if (options.nodeFailureOnReduction)
+        await requesterStub
+            .stubNodeFailureOnReductionCalls(options.nodeFailureOnReduction)
+            .request();
     try {
         if (
             options.reduction === "local" ||
@@ -400,16 +403,14 @@ async function stageAndApplyDisputeWindowInboundSync(
         rejections = await requesterStub
             .restoreRecordedSyncRejections()
             .request();
-        if (options.nodeInternalErrorOnReduction)
+        if (options.nodeFailureOnReduction)
             reductionCallsFailed = (
                 await requesterStub.getReductionCallObservation().request()
             ).failed;
     } finally {
         await requesterStub.restoreRecordedSyncRejections().request();
-        if (options.nodeInternalErrorOnReduction)
-            await requesterStub
-                .restoreNodeInternalErrorOnReductionCalls()
-                .request();
+        if (options.nodeFailureOnReduction)
+            await requesterStub.restoreNodeFailureOnReductionCalls().request();
     }
     // premise: the chain has not adopted the reduced fork
     expect(
@@ -514,7 +515,7 @@ export async function applyDisputeWindowInboundSyncPayload(
     options: {
         reduction: "local" | "chainBeforeSync" | "chainAfterFinalityRead";
         mutate: (payload: SyncPayload) => void;
-        nodeInternalErrorOnReduction?: boolean;
+        nodeFailureOnReduction?: ReductionNodeFailure;
     }
 ) {
     const { releaseHolds, ...result } =

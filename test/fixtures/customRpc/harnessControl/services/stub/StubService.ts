@@ -259,6 +259,9 @@ export type PendingSetPinAtEvent = {
     isPending: boolean | null;
 };
 
+/** How a node answers a reduction call, without revert data: its internal error, or out of gas at its call gas cap. */
+export type ReductionNodeFailure = "internalError" | "outOfGas";
+
 export type HeldLobbyReplyKind = "pick" | "commit";
 export type HeldNegotiationReplyKind = "exchangeTerms" | "openProposal";
 export type HeldMembershipReceiptKind = "joinChannel" | "topUpBalance";
@@ -3355,10 +3358,13 @@ export class StubService extends ANetworkRpcService<
     }
 
     // every reduceAndFinalize eth_call the requester sends is answered by its
-    // node socket with JSON-RPC's internal error and no revert data (Besu at
-    // a head block it has not stored), until restore; the runtime's own
-    // provider turns that answer into its read error
-    public stubNodeInternalErrorOnReductionCalls(): void {
+    // node socket with JSON-RPC's internal error and no revert data, until
+    // restore; the runtime's own provider turns that answer into its read
+    // error. "internalError": Besu at a head block it has not stored;
+    // "outOfGas": the peer3 node's answer to a call that exhausts its gas cap
+    public stubNodeFailureOnReductionCalls(
+        failure: ReductionNodeFailure
+    ): void {
         const provider = this.chainProvider;
         if (!(provider instanceof MultiRpcProvider))
             throw new Error("Expected the runtime RPC node provider");
@@ -3390,7 +3396,13 @@ export class StubService extends ANetworkRpcService<
                 observation.failed += 1;
                 return requests.map(({ id }) => ({
                     id,
-                    error: { code: -32603, message: "Internal error" }
+                    error: {
+                        code: -32603,
+                        message:
+                            failure === "outOfGas"
+                                ? "out of gas"
+                                : "Internal error"
+                    }
                 }));
             };
             restores.push(() => Reflect.deleteProperty(socket, "_send"));
@@ -3468,7 +3480,7 @@ export class StubService extends ANetworkRpcService<
         return { ...this.reductionCallObservation };
     }
 
-    public restoreNodeInternalErrorOnReductionCalls(): void {
+    public restoreNodeFailureOnReductionCalls(): void {
         this.restoreReductionCallFailures?.();
         this.restoreReductionCallFailures = undefined;
     }

@@ -37,6 +37,7 @@ import type {
     DetachedCallOutcome,
     BlockWorkHoldPoint,
     PendingSetPinAtEvent,
+    ReductionNodeFailure,
     StubService,
     SignatureBlockMatch,
     SnapshotPostHoldPoint,
@@ -4181,8 +4182,10 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return true;
     }
 
-    public stubNodeInternalErrorOnReductionCalls(): boolean {
-        this.service.stubNodeInternalErrorOnReductionCalls();
+    public stubNodeFailureOnReductionCalls(
+        failure: ReductionNodeFailure
+    ): boolean {
+        this.service.stubNodeFailureOnReductionCalls(failure);
         return true;
     }
 
@@ -4206,8 +4209,8 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return this.service.getReductionCallObservation();
     }
 
-    public restoreNodeInternalErrorOnReductionCalls(): boolean {
-        this.service.restoreNodeInternalErrorOnReductionCalls();
+    public restoreNodeFailureOnReductionCalls(): boolean {
+        this.service.restoreNodeFailureOnReductionCalls();
         return true;
     }
 
