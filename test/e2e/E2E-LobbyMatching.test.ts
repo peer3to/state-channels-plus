@@ -5,6 +5,7 @@ import {
     MathTestSession as TestSession,
     resolveTestTimeConfig
 } from "@test/harness";
+import { slotAccountIndex } from "@test/harness/core/slotAccounts";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { ethers } from "ethers";
@@ -335,6 +336,58 @@ describe("E2E: lobby matching", function () {
             await h.network.leaveLobby([0, 1, 2], topic);
             await Promise.all(restoreDurations.map((restore) => restore()));
         }
+    });
+
+    it("matches a peer whose runtime started while its RPC node served a stale head once the node recovers", async function () {
+        const h = TestSession.getHarness();
+        const stalled = 2;
+        await h.setup(2, {
+            autoConnect: false,
+            rpcNodeProxiesByPeer: { [stalled]: 1 }
+        });
+        const { agreementTime } = resolveTestTimeConfig();
+        const [proxy] = await h.startRpcNodeProxies(stalled);
+        // the stalled peer's node stops at the current head, which then ages
+        // well past the agreement window before the peer's runtime starts
+        const resume = proxy.stallHead(await h.provider.getBlockNumber());
+        await sleep(agreementTime * 3 * 1000);
+        await h.createPeer(stalled, h.signerFor(slotAccountIndex(stalled)));
+        const clockGap = async () =>
+            (await h
+                .control(h.peers[0])
+                .query.getClockTimeInSeconds()
+                .request()) -
+            (await h
+                .control(h.peers[stalled])
+                .query.getClockTimeInSeconds()
+                .request());
+        expect(await clockGap()).to.be.greaterThan(agreementTime);
+
+        resume();
+        await waitFor(
+            async () => Math.abs(await clockGap()) <= 1,
+            h.event.protocolEventTimeoutMs(),
+            200
+        );
+        const topic = ethers.id("e2e-lobby-stalled-start");
+        await h.network.joinLobby([0, stalled], topic);
+        const channelId = await h.rpc.recoveredPairingChannelIdWait(0, stalled);
+        expect(channelId).not.to.equal(ethers.ZeroHash);
+        await waitFor(
+            () =>
+                h
+                    .control(h.peers[stalled])
+                    .query.isChannelOpen(channelId)
+                    .request(),
+            h.event.protocolEventTimeoutMs({ withFirstBlockGrace: true }),
+            50
+        );
+        expect(
+            await h
+                .control(h.peers[0])
+                .query.isSuspended(h.peers[stalled].address)
+                .request()
+        ).to.equal(false);
     });
 
     it("treats final profile loss during selection as neutral and retries immediately", async function () {

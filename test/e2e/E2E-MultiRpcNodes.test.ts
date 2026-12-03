@@ -281,8 +281,16 @@ describe("E2E: Multiple RPC nodes", function () {
         expect(
             await validation().getChannelSubscriptionCounts().request()
         ).to.deep.equal([0, 0]);
-        // a reopened socket is not subscribed to the cleared channel
-        const subscribesBefore = first.forwardedCount("eth_subscribe");
+        // a reopened socket is not subscribed to the cleared channel; the
+        // runtime clock's newHeads subscription is renewed and not counted
+        const logSubscribes = () =>
+            first.forwardedRequests.filter(
+                ({ method, params }) =>
+                    method === "eth_subscribe" &&
+                    Array.isArray(params) &&
+                    params[0] === "logs"
+            ).length;
+        const subscribesBefore = logSubscribes();
         first.cut();
         first.restore();
         await waitFor(
@@ -293,9 +301,7 @@ describe("E2E: Multiple RPC nodes", function () {
         );
         // time is the input: long enough for a renewed subscription to be sent
         await sleep(LIVE_LOG_SETTLE_MS);
-        expect(first.forwardedCount("eth_subscribe")).to.equal(
-            subscribesBefore
-        );
+        expect(logSubscribes()).to.equal(subscribesBefore);
         await validation().restoreChannelListener().request();
         expect(
             await validation().getChannelSubscriptionCounts().request()

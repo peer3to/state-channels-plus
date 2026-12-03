@@ -326,8 +326,8 @@ export class P2pRuntimeHostRoot<
                         // the Clock destroys it once a new provider replaces it.
                         else if (provider) {
                             provider.stopReconnecting();
-                            // the Clock registers no listener: every one
-                            // left is this runtime's
+                            // every listener left is this runtime's, and the
+                            // Clock's block checks end with it
                             await provider.removeAllListeners();
                             Clock.releaseProvider(provider);
                         }

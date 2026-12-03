@@ -930,23 +930,6 @@ export class PeerTestHarness<
         this.logger.debug(`Peer ${index} created successfully`);
     }
 
-    /** Start the proxies `rpcNodeProxiesByPeer` asks for in front of the test node. */
-    private async startRpcNodeProxies(index: number): Promise<RpcNodeProxy[]> {
-        const count = this.options.rpcNodeProxiesByPeer?.[index] ?? 0;
-        const nodeUrl = this.harnessConfig.PROVIDER_URL;
-        if (count === 0) return [];
-        if (!nodeUrl)
-            throw new Error("RPC node proxies need the test node URL");
-        const proxies = await Promise.all(
-            Array.from({ length: count }, () => RpcNodeProxy.start(nodeUrl))
-        );
-        for (const position of this.options.rpcNodeProxiesCutAtStart?.[index] ??
-            [])
-            proxies[position].cut();
-        this.rpcNodeProxies.set(index, proxies);
-        return proxies;
-    }
-
     /**
      * The custom RPC manifest a peer is built with. Defaults to the
      * {@link HarnessControlRpc} manifest so every peer exposes the harness
@@ -1092,6 +1075,29 @@ export class PeerTestHarness<
                 await deployer.sendTransaction({ to: address, value: 0n })
             ).wait();
         }
+    }
+
+    /**
+     * Start the proxies `rpcNodeProxiesByPeer` asks for in front of the test
+     * node, once per peer index: a test may start them before `createPeer`
+     * to stage the node that peer starts on.
+     */
+    public async startRpcNodeProxies(index: number): Promise<RpcNodeProxy[]> {
+        const started = this.rpcNodeProxies.get(index);
+        if (started) return started;
+        const count = this.options.rpcNodeProxiesByPeer?.[index] ?? 0;
+        const nodeUrl = this.harnessConfig.PROVIDER_URL;
+        if (count === 0) return [];
+        if (!nodeUrl)
+            throw new Error("RPC node proxies need the test node URL");
+        const proxies = await Promise.all(
+            Array.from({ length: count }, () => RpcNodeProxy.start(nodeUrl))
+        );
+        for (const position of this.options.rpcNodeProxiesCutAtStart?.[index] ??
+            [])
+            proxies[position].cut();
+        this.rpcNodeProxies.set(index, proxies);
+        return proxies;
     }
 
     /** The RPC node proxies of a peer set up with `rpcNodeProxiesByPeer`, in PROVIDER_URLS order. */
