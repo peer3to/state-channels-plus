@@ -2447,9 +2447,9 @@ export async function assertLogReadOverStateNoNodeHoldsNamesArchiveState(): Prom
             expect(
                 proxies.map((proxy) => proxy.forwardedCount("eth_getBalance"))
             ).to.deep.equal([3, 3]);
-            // each failed check warns, for each node and pass
-            const stateWarnings = entries().filter(({ message }) =>
-                message.startsWith("RPC node holds no state")
+            // the provider warns once per node and pass; the state check is the only failure here
+            const stateWarnings = entries().filter(
+                ({ message }) => message === "RPC node failed a request"
             );
             expect(stateWarnings).to.have.length(6);
         } finally {

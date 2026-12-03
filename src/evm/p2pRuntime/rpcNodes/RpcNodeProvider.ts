@@ -618,11 +618,6 @@ export default class RpcNodeProvider extends JsonRpcApiProvider {
                 `RPC node holds no state for block ${block}; the SDK's RPC nodes must keep archive state (${errorMessage(error)})`
             );
             unansweredErrors.add(unanswered);
-            this.logger.warn("RPC node holds no state for a log read's block", {
-                ...LoggerUtils.getRpcNodeMetadata(this.url),
-                block,
-                error: unanswered
-            });
             throw unanswered;
         }
     }
