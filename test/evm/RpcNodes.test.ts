@@ -3,6 +3,7 @@ import {
     assertBlockEventsComeFromNodeSockets,
     assertChainIdAskedOncePerConnection,
     assertChainIdAskedOnlyByNodeSockets,
+    assertConnectingNodeWakesAWaitingRead,
     assertDestroyAfterLogSubscriptionStaysQuiet,
     assertDestroyDuringPendingAttemptStaysQuiet,
     assertFailedLogPageAnsweredForRetry,
@@ -63,7 +64,9 @@ import {
     assertReadWaitsForANodeToReachItsBlock,
     assertDestroyRejectsReadWaitingForABlock,
     assertEveryLogWindowChecksItsFirstBlockState,
+    assertLogPageOverPrunedStateIsNotHandedOverWithItsLogs,
     assertLogPageOverPrunedStateIsNotNoLogs,
+    assertLogQueryByBlockHashOrTagIsSentWithoutAStateRead,
     assertLogReadFailsOverToNodeHoldingTheState,
     assertLogReadOverStateNoNodeHoldsNamesArchiveState,
     assertLogsPastEveryNodesHeadAreNotNoLogs,
@@ -262,6 +265,10 @@ describe("MultiRpcProvider", () => {
         await assertDestroyRejectsReadWaitingForABlock();
     });
 
+    it("wakes a read waiting for a node to reach its block when a node connects, and asks that node", async () => {
+        await assertConnectingNodeWakesAWaitingRead();
+    });
+
     it("never answers a log read past every node's head with no logs", async () => {
         await assertLogsPastEveryNodesHeadAreNotNoLogs();
     });
@@ -272,6 +279,10 @@ describe("MultiRpcProvider", () => {
 
     it("ends a log read over state no node holds in the typed error that names archive state", async () => {
         await assertLogReadOverStateNoNodeHoldsNamesArchiveState();
+    });
+
+    it("sends a log query by block hash or by tag to a node without a state read", async () => {
+        await assertLogQueryByBlockHashOrTagIsSentWithoutAStateRead();
     });
 
     it("sends a read at the latest block to a node without waiting for a head", async () => {
@@ -410,6 +421,10 @@ describe("readLogPages", () => {
 
     it("checks the state of every window's first block, not only the first window's", async () => {
         await assertEveryLogWindowChecksItsFirstBlockState();
+    });
+
+    it("hands over no page of logs from a node that holds no state for the window's first block", async () => {
+        await assertLogPageOverPrunedStateIsNotHandedOverWithItsLogs();
     });
 
     it("answers the failed window so a retry reads only from there", async () => {

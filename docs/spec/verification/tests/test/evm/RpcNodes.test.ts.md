@@ -162,9 +162,12 @@ socket's own detection.
 - `counts the cap of a waiting read from its first wait, not from a head below its block`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P54, REQ-CHAINOBS-5-CKK3ZN.T1.P5
 - `ends a read pinned to a block no node reaches with a ChainReadFailedError after four block times`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P55, REQ-CHAINOBS-5-CKK3ZN.T1.P6
 - `rejects a read waiting for a node to reach its block when destroyed`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P56, REQ-CHAINOBS-5-CKK3ZN.T1.P7
+- `wakes a read waiting for a node to reach its block when a node connects, and asks that node`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P61, REQ-CHAINOBS-5-CKK3ZN.T1.P12
 - `never answers a log read past every node's head with no logs`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P57, REQ-CHAINOBS-5-CKK3ZN.T1.P8
 - `reads logs from the next node when the first holds no state for the window's first block`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P59, REQ-CHAINOBS-6-ZFK0BR.T1.P3
 - `ends a log read over state no node holds in the typed error that names archive state`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P60, REQ-CHAINOBS-6-ZFK0BR.T1.P4
+- `sends a log query by block hash or by tag to a node without a state read`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P62, REQ-CHAINOBS-6-ZFK0BR.T1.P8
 - `sends a read at the latest block to a node without waiting for a head`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P58, REQ-CHAINOBS-5-CKK3ZN.T1.P9
 - `answers a window as failed, not as empty, when the node holds no state for its first block`: UNIT-TEST-LOG-PAGES-1-39HC9S.P3, REQ-CHAINOBS-6-ZFK0BR.T1.P1
 - `checks the state of every window's first block, not only the first window's`: UNIT-TEST-LOG-PAGES-1-39HC9S.P4, REQ-CHAINOBS-6-ZFK0BR.T1.P2
+- `hands over no page of logs from a node that holds no state for the window's first block`: UNIT-TEST-LOG-PAGES-1-39HC9S.P5, REQ-CHAINOBS-6-ZFK0BR.T1.P7

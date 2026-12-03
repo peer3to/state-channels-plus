@@ -129,3 +129,4 @@ Paged log reads
 - [x] `UNIT-TEST-LOG-PAGES-1-39HC9S.P2` — failed window answered; an immediate retry reaches the node again and reads only from there
 - [x] `UNIT-TEST-LOG-PAGES-1-39HC9S.P3` — a window whose first block's state the node cannot read is answered as failed, not as empty: no page, no log query, and the error names archive state
 - [x] `UNIT-TEST-LOG-PAGES-1-39HC9S.P4` — the state of every window's first block is read, not only the first window's: the second window fails after the first was handed over, and each check names the window's first block at the zero address
+- [x] `UNIT-TEST-LOG-PAGES-1-39HC9S.P5` — a window the node holds logs for, over a block whose state it cannot read, is answered as failed: no page is handed over and no log query is sent

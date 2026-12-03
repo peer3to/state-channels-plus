@@ -2149,6 +2149,47 @@ export async function assertReadPinnedByBlockNumberObjectSkipsNodeBehind(): Prom
     });
 }
 
+export async function assertConnectingNodeWakesAWaitingRead(): Promise<void> {
+    const { logger, entries } = recordingLogger("warn");
+    await withProxiedNodes(2, async ({ node, proxies, nodes }) => {
+        // a cap of 40 s: only a wake can answer the read within the case
+        const provider = newProvider(nodes, logger, 10_000);
+        const funded = (await testAccount(node, 0)).address;
+        await mineBlockEveryNodePushed(node, proxies, provider);
+        // the second node is down, the first node's head stays behind the next block
+        await cutAndWaitForDrop(proxies[1], nodes[1]);
+        const { block, release } = await mineBlockBehindHeldHeads(node, [
+            proxies[0]
+        ]);
+        try {
+            let isAnswered = false;
+            const read = provider.getBalance(funded, block).then((balance) => {
+                isAnswered = true;
+                return balance;
+            });
+            await waitFor(() => waitWarnings(entries()) === 1);
+            expect(isAnswered).to.equal(false);
+            expect(
+                proxies.map((proxy) => proxy.forwardedCount("eth_getBalance"))
+            ).to.deep.equal([0, 0]);
+
+            // the second node connects, with no head known yet: it is asked
+            proxies[1].restore();
+
+            expect(
+                (await Promise.race([read, sleep(5_000)])) as bigint
+            ).to.be.a("bigint");
+            expect(isAnswered).to.equal(true);
+            expect(
+                proxies.map((proxy) => proxy.forwardedCount("eth_getBalance"))
+            ).to.deep.equal([0, 1]);
+        } finally {
+            release();
+        }
+    });
+    logger.dispose();
+}
+
 export async function assertReadAtLatestIsNotWaitedFor(): Promise<void> {
     await withProxiedNodes(1, async ({ node, proxies, nodes, logger }) => {
         const provider = newProvider(nodes, logger);
@@ -2537,4 +2578,79 @@ export async function assertInvalidLogWindowRejectsStartup(): Promise<void> {
             logger.dispose();
         }
     });
+}
+
+export async function assertLogPageOverPrunedStateIsNotHandedOverWithItsLogs(): Promise<void> {
+    await withProxiedNodes(
+        1,
+        async ({ node, proxies: [proxy], nodes: [rpcNode] }) => {
+            const emitter = await deployLogEmitter(node);
+            const { blockNumber } = await minedReceiptOf(
+                node,
+                await emitter.emitLog()
+            );
+            const readPages = async (): Promise<{
+                handedOver: Log[];
+                failure: Awaited<ReturnType<typeof readLogPages>>;
+            }> => {
+                const handedOver: Log[] = [];
+                const failure = await readLogPages(
+                    rpcNode,
+                    emitter.filter,
+                    blockNumber,
+                    blockNumber,
+                    (logs) => {
+                        handedOver.push(...logs);
+                    },
+                    TEST_LOG_SPAN
+                );
+                return { handedOver, failure };
+            };
+            // premise - the page holds the emitter's log
+            const before = await readPages();
+            expect(before.failure).to.equal(undefined);
+            expect(before.handedOver).to.have.length(1);
+            const readsBefore = proxy.forwardedCount("eth_getLogs");
+            proxy.rejectRequests("eth_getBalance", PRUNED_STATE_ERROR);
+
+            const { handedOver, failure } = await readPages();
+
+            // the node would answer with the log: it is not asked, and nothing is handed over
+            expect(handedOver).to.have.length(0);
+            expect(failure?.failedFrom).to.equal(blockNumber);
+            expect(isCannotAnswerNow(failure?.error)).to.equal(true);
+            expect(proxy.forwardedCount("eth_getLogs")).to.equal(readsBefore);
+        }
+    );
+}
+
+export async function assertLogQueryByBlockHashOrTagIsSentWithoutAStateRead(): Promise<void> {
+    await withProxiedNodes(
+        1,
+        async ({ node, proxies: [proxy], nodes, logger }) => {
+            const provider = newProvider(nodes, logger);
+            const emitter = await deployLogEmitter(node);
+            const { blockHash } = await minedReceiptOf(
+                node,
+                await emitter.emitLog()
+            );
+            // a node that cannot serve a state read: a checked query would not be sent
+            proxy.rejectRequests("eth_getBalance", PRUNED_STATE_ERROR);
+
+            const byHash = await provider.getLogs({
+                ...emitter.filter,
+                blockHash
+            });
+            const byTag = await provider.getLogs({
+                ...emitter.filter,
+                fromBlock: "latest",
+                toBlock: "latest"
+            });
+
+            expect(byHash).to.have.length(1);
+            expect(byTag).to.have.length(1);
+            expect(proxy.forwardedCount("eth_getLogs")).to.equal(2);
+            expect(proxy.forwardedCount("eth_getBalance")).to.equal(0);
+        }
+    );
 }

@@ -3142,11 +3142,11 @@ joiner are all at the latest block, so no pinned read happens by itself. Pinned 
 pending-set pin), and no end-to-end test lags a joiner's first node through a full join. The wake of a waiting
 read by a node that connects ([`REQ-CHAINOBS-5-CKK3ZN.T1.P12`](../specification/runtime/chain-observation.md#req-chainobs-5-ckk3zn.t1.p12)), a non-empty log page
 that fails the state check ([`REQ-CHAINOBS-6-ZFK0BR.T1.P7`](../specification/runtime/chain-observation.md#req-chainobs-6-zfk0br.t1.p7)) and the unchecked log
-queries by block hash ([`REQ-CHAINOBS-6-ZFK0BR.T1.P8`](../specification/runtime/chain-observation.md#req-chainobs-6-zfk0br.t1.p8)) have no test either: the
-non-empty page needs a fabricated log, which test data rules do not allow.
+queries by block hash ([`REQ-CHAINOBS-6-ZFK0BR.T1.P8`](../specification/runtime/chain-observation.md#req-chainobs-6-zfk0br.t1.p8)) are now tested as units
+(3 Dec 2026); the non-empty page is the real log of a deployed emitter contract, not a fabricated one.
 
 **Proposed direction:** Lag a joiner's first node through the RPC proxy (never by a node-wide mutation) across a full
-join, and add units for the wake and the unchecked queries.
+join.
 
 **Disposition:** Open; evidence gap, not built.
 
