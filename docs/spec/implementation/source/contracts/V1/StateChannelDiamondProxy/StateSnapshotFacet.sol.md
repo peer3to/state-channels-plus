@@ -79,6 +79,7 @@ Advance paths
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P55` — a same-fork close of a channel holding deposits withdraws the residual once to the zero address, records it in `totalWithdrawals`, and emits a second `WithdrawalsUpdated` carrying it
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P56` — a same-fork close with no residual calls no withdrawal and emits only the outbound update
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P57` — a same-fork advance that leaves participants withdraws no residual
+- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P58` — adopting a reduced fork whose genesis has no participants closes the channel and withdraws the residual once to the zero address
 
 ## INTEGRATION-TEST-OPEN-CHANNEL-REGISTRY-1-A8M2KP
 

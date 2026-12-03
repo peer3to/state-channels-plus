@@ -483,7 +483,7 @@ Specification cases tested: 5/5.
 Specification cases tested: 9/9.
 
 [`REQ-ENFSNAP-5-WY8M4P` (Close-out of a channel's residual)](../specification/enforcement/snapshot-adoption.md#req-enfsnap-5-wy8m4p)
-Specification cases tested: 3/4. Untested: T1.P4.
+Specification cases tested: 4/4.
 
 [`REQ-FIN-1-SP669G` (Participants MUST NOT be required to wait for explicit threshold finality…)](../specification/protocol-model/finality.md#req-fin-1-sp669g)
 Specification cases tested: 0/8.
