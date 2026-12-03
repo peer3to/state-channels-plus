@@ -242,7 +242,7 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         chain: LightClientChain,
         {
             comparesReads = false,
-            dedicatedThread = false,
+            dedicatedThread = true,
             owner,
             customPrecompiles = []
         }: {

@@ -627,7 +627,7 @@ Specification cases tested: 11/11.
 Specification cases tested: 26/26.
 
 [`REQ-LC-13-A4P3HJ` (The light client runs in a root of its own, one per participant, in the thread…)](../specification/runtime/light-client.md#req-lc-13-a4p3hj)
-Specification cases tested: 11/11.
+Specification cases tested: 14/14.
 
 [`REQ-LC-14-A1TXP1` (What the chain access tells the root is taken in the order it was told)](../specification/runtime/light-client.md#req-lc-14-a1txp1)
 Specification cases tested: 5/5.

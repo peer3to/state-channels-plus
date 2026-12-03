@@ -60,6 +60,50 @@ describe("Light client root placement", function () {
         });
     });
 
+    it("starts the light client root in a worker when the configuration names no placement", async function () {
+        captured = CapturedWorkers.start();
+        fixture = await LightClientProviderFixture.start({
+            withoutPlacement: true
+        });
+        const { node, provider } = fixture;
+        const abi = await numberStorageInterface();
+        const storage = await fixture.deployNumberStorage();
+        await node.transact(storage, abi.encodeFunctionData("setValue", [42n]));
+        const workersBefore = captured.workers.length;
+
+        expect(await new Contract(storage, abi, provider).getValue()).to.equal(
+            42n
+        );
+
+        expect(captured.workers.length).to.equal(workersBefore + 1);
+        expect(provider.lightClientCounters).to.deep.include({
+            leftToNodes: 0,
+            failed: 0
+        });
+    });
+
+    it("keeps the light client root in the thread of the chain access when the placement is off", async function () {
+        captured = CapturedWorkers.start();
+        fixture = await LightClientProviderFixture.start({
+            dedicatedThread: false
+        });
+        const { node, provider } = fixture;
+        const abi = await numberStorageInterface();
+        const storage = await fixture.deployNumberStorage();
+        await node.transact(storage, abi.encodeFunctionData("setValue", [42n]));
+        const workersBefore = captured.workers.length;
+
+        expect(await new Contract(storage, abi, provider).getValue()).to.equal(
+            42n
+        );
+
+        expect(captured.workers.length).to.equal(workersBefore);
+        expect(provider.lightClientCounters).to.deep.include({
+            leftToNodes: 0,
+            failed: 0
+        });
+    });
+
     it("answers a read in flight from the nodes when the worker of the light client dies, and starts a new one for the next read", async function () {
         captured = CapturedWorkers.start();
         fixture = await LightClientProviderFixture.start({

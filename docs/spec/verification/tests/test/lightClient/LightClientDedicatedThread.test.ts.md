@@ -10,6 +10,8 @@ The suite runs the SDK's chain access over a peer3 node of its own behind a prox
 ## Tests
 
 - `answers a read from pushed state while a call waits for a node's proof`: REQ-LC-13-A4P3HJ.T1.P10
+- `starts the light client root in a worker when the configuration names no placement`: REQ-LC-13-A4P3HJ.T1.P12
+- `keeps the light client root in the thread of the chain access when the placement is off`: REQ-LC-13-A4P3HJ.T1.P13
 - `answers a read in flight from the nodes when the worker of the light client dies, and starts a new one for the next read`: REQ-LC-15-X13XBD.T1.P1
 - `has the nodes sync the followed channel into the new root after the worker of the light client died`: REQ-LC-15-X13XBD.T1.P2
 - `logs an error the worker of the light client reports and goes on with the same root`: REQ-LC-15-X13XBD.T1.P3

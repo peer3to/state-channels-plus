@@ -77,6 +77,8 @@ export class LightClientProviderFixture {
             comparesReads?: boolean;
             /** Run the light client root in a worker; the run's `LIGHT_CLIENT_DEDICATED_THREAD` (a worker if unset) when unset. */
             dedicatedThread?: boolean;
+            /** Give the provider's configuration no placement at all, so that the SDK's default decides; wins over `dedicatedThread` and the run's setting. */
+            withoutPlacement?: boolean;
             /** The root the provider's light client root runs under; none when unset. */
             owner?: AInternalRpcRoot;
             /** The application's precompiles, which the light client's EVM runs. */
@@ -110,9 +112,14 @@ export class LightClientProviderFixture {
                     PROVIDER_URLS: proxies.map(({ url }) => url),
                     LIGHT_CLIENT_COMPARE_READS: options.comparesReads ?? false,
                     // as the test config: a worker, unless the runner says otherwise
-                    LIGHT_CLIENT_DEDICATED_THREAD:
-                        options.dedicatedThread ??
-                        process.env.LIGHT_CLIENT_DEDICATED_THREAD !== "false"
+                    ...(options.withoutPlacement
+                        ? {}
+                        : {
+                              LIGHT_CLIENT_DEDICATED_THREAD:
+                                  options.dedicatedThread ??
+                                  process.env.LIGHT_CLIENT_DEDICATED_THREAD !==
+                                      "false"
+                          })
                 },
                 logger,
                 options.owner,
