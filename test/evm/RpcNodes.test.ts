@@ -54,6 +54,15 @@ import {
     assertMissingNumberedBlockIsAnswer,
     assertInternalErrorIsTheCauseOverMissingLatestBlock,
     assertReadFailsOverWhenNodeDropsMidRequest,
+    assertReadAtLatestIsNotWaitedFor,
+    assertReadEndsAfterFourBlockTimesWithoutANodeAtItsBlock,
+    assertWaitCapCountsFromTheFirstWait,
+    assertWaitingReadWokenByLowerHeadWaitsAgainWithOneWarning,
+    assertReadPinnedByBlockNumberObjectSkipsNodeBehind,
+    assertReadSkipsNodeBehindItsBlock,
+    assertReadWaitsForANodeToReachItsBlock,
+    assertDestroyRejectsReadWaitingForABlock,
+    assertLogsPastEveryNodesHeadAreNotNoLogs,
     assertReadsFailOverToNextNode,
     assertRefusedNodeKeepsReconnecting,
     assertReopenedSocketHandedToWatchers,
@@ -221,6 +230,42 @@ describe("MultiRpcProvider", () => {
         await assertNumberedBlockMissingBelowHeadFailsOver();
     });
 
+    it("skips a node whose pushed head has not reached the block a read is pinned to", async () => {
+        await assertReadSkipsNodeBehindItsBlock();
+    });
+
+    it("skips a node behind the block of a read pinned by an EIP-1898 block number", async () => {
+        await assertReadPinnedByBlockNumberObjectSkipsNodeBehind();
+    });
+
+    it("holds a read pinned to a block no node reached with one warning, and answers it once a head reaches the block", async () => {
+        await assertReadWaitsForANodeToReachItsBlock();
+    });
+
+    it("waits again with the one warning when a head below its block wakes it, and answers once a head reaches the block", async () => {
+        await assertWaitingReadWokenByLowerHeadWaitsAgainWithOneWarning();
+    });
+
+    it("counts the cap of a waiting read from its first wait, not from a head below its block", async () => {
+        await assertWaitCapCountsFromTheFirstWait();
+    });
+
+    it("ends a read pinned to a block no node reaches with a ChainReadFailedError after four block times", async () => {
+        await assertReadEndsAfterFourBlockTimesWithoutANodeAtItsBlock();
+    });
+
+    it("rejects a read waiting for a node to reach its block when destroyed", async () => {
+        await assertDestroyRejectsReadWaitingForABlock();
+    });
+
+    it("never answers a log read past every node's head with no logs", async () => {
+        await assertLogsPastEveryNodesHeadAreNotNoLogs();
+    });
+
+    it("sends a read at the latest block to a node without waiting for a head", async () => {
+        await assertReadAtLatestIsNotWaitedFor();
+    });
+
     it("passes a transaction's internal error to the caller without sending it to the next node", async () => {
         await assertTransactionInternalErrorIsFinal();
     });
@@ -249,7 +294,7 @@ describe("MultiRpcProvider", () => {
         await assertInternalErrorIsTheCauseOverMissingLatestBlock();
     });
 
-    it("answers a block read by an unmined number with no block without failing over", async () => {
+    it("answers a block read by an unmined number with no block when no node's head is known", async () => {
         await assertMissingNumberedBlockIsAnswer();
     });
 

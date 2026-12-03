@@ -30,6 +30,7 @@ import {
     Log,
     NonceManager,
     Transaction,
+    toQuantity,
     type TransactionReceipt,
     Wallet,
     type WebSocketProvider
@@ -48,11 +49,10 @@ const TEST_PASS_DELAY_MS = 50;
 /** A provider over `nodes` with the test pass delay. */
 export function newProvider(
     nodes: RpcNodeProvider[],
-    logger: Logger
+    logger: Logger,
+    passDelayMs = TEST_PASS_DELAY_MS
 ): MultiRpcProvider {
-    return new MultiRpcProvider(nodes, logger, {
-        passDelayMs: TEST_PASS_DELAY_MS
-    });
+    return new MultiRpcProvider(nodes, logger, { passDelayMs });
 }
 
 /** A node's internal error without data, as Besu sends it. */
@@ -1859,6 +1859,9 @@ export async function assertInternalErrorIsTheCauseOverMissingLatestBlock(): Pro
 
 export async function assertMissingNumberedBlockIsAnswer(): Promise<void> {
     await withProxiedNodes(2, async ({ proxies, nodes, logger }) => {
+        // no node's socket pushed a head: a node with no head known is asked
+        proxies[0].holdNotifications("eth_subscription");
+        proxies[1].holdNotifications("eth_subscription");
         const provider = newProvider(nodes, logger);
 
         const block = await provider.getBlock(1_000_000);
@@ -1867,6 +1870,254 @@ export async function assertMissingNumberedBlockIsAnswer(): Promise<void> {
         expect(
             proxies.map((proxy) => proxy.forwardedCount("eth_getBlockByNumber"))
         ).to.deep.equal([1, 0]);
+    });
+}
+
+/** Mines a block and waits until every node of `proxies` has pushed its head to `provider`; the block's number. */
+async function mineBlockEveryNodePushed(
+    node: JsonRpcProvider,
+    proxies: RpcNodeProxy[],
+    provider: MultiRpcProvider
+): Promise<number> {
+    await untilHeadSubscribed(proxies);
+    const pushedBefore = proxies.map((proxy) => proxy.sentNotifications.length);
+    const block = await mineTransferBlock(node);
+    await waitFor(() => (provider.servingNodeHead() ?? -1) >= block);
+    await waitFor(() =>
+        proxies.every(
+            (proxy, index) =>
+                proxy.sentNotifications.length > pushedBefore[index]
+        )
+    );
+    return block;
+}
+
+/** Mines a block that the heads of `heldProxies` do not show: their notifications are held until `release`. */
+async function mineBlockBehindHeldHeads(
+    node: JsonRpcProvider,
+    heldProxies: RpcNodeProxy[]
+): Promise<{ block: number; release: () => void }> {
+    const holds = heldProxies.map((proxy) =>
+        proxy.holdNotifications("eth_subscription")
+    );
+    return {
+        block: await mineTransferBlock(node),
+        release: () => holds.forEach((hold) => hold.release())
+    };
+}
+
+export async function assertReadSkipsNodeBehindItsBlock(): Promise<void> {
+    await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
+        const provider = newProvider(nodes, logger);
+        const funded = (await testAccount(node, 0)).address;
+        await mineBlockEveryNodePushed(node, proxies, provider);
+        // the first node's head stays behind the next block
+        const { block, release } = await mineBlockBehindHeldHeads(node, [
+            proxies[0]
+        ]);
+
+        const balance = await provider.getBalance(funded, block);
+
+        expect(balance > 0n).to.equal(true);
+        expect(proxies[0].forwardedMethods).not.to.include("eth_getBalance");
+        expect(proxies[1].forwardedCount("eth_getBalance")).to.equal(1);
+        release();
+    });
+}
+
+export async function assertReadWaitsForANodeToReachItsBlock(): Promise<void> {
+    const { logger, entries } = recordingLogger("warn");
+    await withProxiedNodes(2, async ({ node, proxies, nodes }) => {
+        // a wait of four block times: long enough to release the heads in it
+        const provider = newProvider(nodes, logger, 1_000);
+        const funded = (await testAccount(node, 0)).address;
+        await mineBlockEveryNodePushed(node, proxies, provider);
+        const { block, release } = await mineBlockBehindHeldHeads(
+            node,
+            proxies
+        );
+        let isAnswered = false;
+        const read = provider.getBalance(funded, block).then((balance) => {
+            isAnswered = true;
+            return balance;
+        });
+
+        await waitFor(() =>
+            entries().some(({ message }) =>
+                message.includes("waits for a node to reach its block")
+            )
+        );
+        // no node's head reached the block: nothing was sent
+        expect(isAnswered).to.equal(false);
+        expect(
+            proxies.map((proxy) => proxy.forwardedCount("eth_getBalance"))
+        ).to.deep.equal([0, 0]);
+        release();
+
+        expect((await read) > 0n).to.equal(true);
+        expect(
+            entries().filter(({ message }) =>
+                message.includes("waits for a node to reach its block")
+            )
+        ).to.have.length(1);
+    });
+    logger.dispose();
+}
+
+export async function assertWaitingReadWokenByLowerHeadWaitsAgainWithOneWarning(): Promise<void> {
+    const { logger, entries } = recordingLogger("warn");
+    await withProxiedNodes(2, async ({ node, proxies, nodes }) => {
+        const provider = newProvider(nodes, logger, 1_000);
+        const funded = (await testAccount(node, 0)).address;
+        await mineBlockEveryNodePushed(node, proxies, provider);
+        const lower = await mineBlockBehindHeldHeads(node, proxies);
+        // the block the read is pinned to is mined after the lower head is pushed
+        const read = provider.getBalance(funded, lower.block + 1);
+        await waitFor(() => waitWarnings(entries()) === 1);
+
+        // a head below the block wakes the read, which waits again
+        lower.release();
+        await sleep(ABSENCE_WINDOW_MS / 4);
+        expect(
+            proxies.map((proxy) => proxy.forwardedCount("eth_getBalance"))
+        ).to.deep.equal([0, 0]);
+        const pinned = await mineTransferBlock(node);
+        expect(pinned).to.equal(lower.block + 1);
+
+        expect((await read) > 0n).to.equal(true);
+        expect(waitWarnings(entries())).to.equal(1);
+    });
+    logger.dispose();
+}
+
+/** The warnings of reads waiting for a node to reach their block. */
+function waitWarnings(logEntries: LogEntry[]): number {
+    return logEntries.filter(({ message }) =>
+        message.includes("waits for a node to reach its block")
+    ).length;
+}
+
+export async function assertWaitCapCountsFromTheFirstWait(): Promise<void> {
+    await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
+        // a cap of 2 s: a head below the block pushed half way must not restart it
+        const provider = newProvider(nodes, logger, 500);
+        const funded = (await testAccount(node, 0)).address;
+        await mineBlockEveryNodePushed(node, proxies, provider);
+        const lower = await mineBlockBehindHeldHeads(node, proxies);
+        const startedAt = Date.now();
+        const read = provider.getBalance(funded, lower.block + 1).then(
+            () => undefined,
+            (failure: unknown) => failure
+        );
+        await sleep(1_000);
+        lower.release();
+
+        const error = await read;
+
+        expect(error).to.be.instanceOf(ChainReadFailedError);
+        // counted from the first wait: 2 s, not 3 s from the push
+        expect(Date.now() - startedAt).to.be.below(2_600);
+    });
+}
+
+export async function assertReadEndsAfterFourBlockTimesWithoutANodeAtItsBlock(): Promise<void> {
+    await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
+        const provider = newProvider(nodes, logger);
+        const funded = (await testAccount(node, 0)).address;
+        await mineBlockEveryNodePushed(node, proxies, provider);
+        const { block, release } = await mineBlockBehindHeldHeads(
+            node,
+            proxies
+        );
+
+        const error = await provider.getBalance(funded, block).then(
+            () => undefined,
+            (failure: unknown) => failure
+        );
+
+        expect(error).to.be.instanceOf(ChainReadFailedError);
+        expect(
+            proxies.map((proxy) => proxy.forwardedCount("eth_getBalance"))
+        ).to.deep.equal([0, 0]);
+        release();
+    });
+}
+
+export async function assertDestroyRejectsReadWaitingForABlock(): Promise<void> {
+    await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
+        const provider = newProvider(nodes, logger, 10_000);
+        const funded = (await testAccount(node, 0)).address;
+        await mineBlockEveryNodePushed(node, proxies, provider);
+        const { block } = await mineBlockBehindHeldHeads(node, proxies);
+        const read = provider.getBalance(funded, block).then(
+            () => undefined,
+            (failure: unknown) => failure
+        );
+        await sleep(ABSENCE_WINDOW_MS / 4);
+
+        provider.destroy();
+
+        expect(isError(await read, "UNSUPPORTED_OPERATION")).to.equal(true);
+    });
+}
+
+export async function assertLogsPastEveryNodesHeadAreNotNoLogs(): Promise<void> {
+    await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
+        const provider = newProvider(nodes, logger);
+        await mineBlockEveryNodePushed(node, proxies, provider);
+        const { block, release } = await mineBlockBehindHeldHeads(
+            node,
+            proxies
+        );
+
+        const error = await provider
+            .getLogs({ fromBlock: block, toBlock: block })
+            .then(
+                () => undefined,
+                (failure: unknown) => failure
+            );
+
+        // not an empty answer: no node was asked, and the read ended
+        expect(error).to.be.instanceOf(ChainReadFailedError);
+        expect(
+            proxies.map((proxy) => proxy.forwardedCount("eth_getLogs"))
+        ).to.deep.equal([0, 0]);
+        release();
+    });
+}
+
+export async function assertReadPinnedByBlockNumberObjectSkipsNodeBehind(): Promise<void> {
+    await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
+        const provider = newProvider(nodes, logger);
+        const funded = (await testAccount(node, 0)).address;
+        await mineBlockEveryNodePushed(node, proxies, provider);
+        const { block, release } = await mineBlockBehindHeldHeads(node, [
+            proxies[0]
+        ]);
+
+        const balance = await provider.send("eth_getBalance", [
+            funded,
+            { blockNumber: toQuantity(block) }
+        ]);
+
+        expect(BigInt(balance) > 0n).to.equal(true);
+        expect(proxies[0].forwardedMethods).not.to.include("eth_getBalance");
+        release();
+    });
+}
+
+export async function assertReadAtLatestIsNotWaitedFor(): Promise<void> {
+    await withProxiedNodes(1, async ({ node, proxies, nodes, logger }) => {
+        const provider = newProvider(nodes, logger);
+        const funded = (await testAccount(node, 0)).address;
+        await mineBlockEveryNodePushed(node, proxies, provider);
+        const { release } = await mineBlockBehindHeldHeads(node, proxies);
+
+        const balance = await provider.getBalance(funded);
+
+        expect(balance > 0n).to.equal(true);
+        expect(proxies[0].forwardedCount("eth_getBalance")).to.equal(1);
+        release();
     });
 }
 

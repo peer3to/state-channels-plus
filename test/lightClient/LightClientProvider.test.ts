@@ -1,6 +1,7 @@
 // @distributed-requires: lightClient
 import LightClientRpcProvider from "@/evm/p2pRuntime/rpcNodes/LightClientRpcProvider";
 import { sleep } from "@/utils";
+import { ChainReadFailedError } from "@/utils/chainRead";
 import {
     BLOB_BASE_FEE_CONTRACT,
     BLOCK_VALUES_CONTRACT,
@@ -536,12 +537,20 @@ describe("Light client provider", function () {
         expect(
             await provider.getStorage(address, 0, first.blockNumber)
         ).to.equal(toBeHex(1n, 32));
-        // the node has no such block and says so
-        await provider
+        await waitFor(
+            () => (provider.servingNodeHead() ?? -1) >= latest.blockNumber
+        );
+        // no node's head reaches a block 1,000 ahead: the read is not sent
+        // anywhere and ends once the wait for a head runs out
+        const aheadFailure = await provider
             .getBalance(node.senderAddress, latest.blockNumber + 1000)
-            .catch(() => undefined);
+            .then(
+                () => undefined,
+                (failure: unknown) => failure
+            );
 
-        expect(fixture.forwardedReadCount()).to.equal(3);
+        expect(aheadFailure).to.be.instanceOf(ChainReadFailedError);
+        expect(fixture.forwardedReadCount()).to.equal(2);
         expect(provider.lightClientCounters).to.deep.equal({
             fromPushedState: 0,
             withFallbackRead: 0,
