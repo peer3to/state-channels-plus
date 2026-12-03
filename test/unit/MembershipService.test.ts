@@ -601,7 +601,12 @@ describe("Unit: MembershipService", function () {
                 const tracked = sm.storage.forceJoin.getJoin();
                 if (!tracked) throw new Error("Expected a tracked join");
                 // the authorization deadline passed on chain and by the clock
-                sm.storage.forceJoin.startJoin(tracked.submissionHeight, 1);
+                sm.storage.forceJoin.startJoin(
+                    tracked.submissionHeight,
+                    (await sm.stateChannelManagerContract.runner!.provider!.getBlock(
+                        "latest"
+                    ))!.timestamp - 10
+                );
                 membership.observePendingSetChangedAt(args.joinBlock);
                 const checkJoin = Reflect.get(service, "checkJoin");
                 await Reflect.apply(checkJoin, service, []);
@@ -653,7 +658,12 @@ describe("Unit: MembershipService", function () {
                 const tracked = sm.storage.forceJoin.getJoin();
                 if (!tracked) throw new Error("Expected a tracked join");
                 // the authorization deadline passed on chain and by the clock
-                sm.storage.forceJoin.startJoin(tracked.submissionHeight, 1);
+                sm.storage.forceJoin.startJoin(
+                    tracked.submissionHeight,
+                    (await sm.stateChannelManagerContract.runner!.provider!.getBlock(
+                        "latest"
+                    ))!.timestamp - 10
+                );
                 membership.observePendingSetChangedAt(args.joinBlock);
                 // every block below the head is fully handled
                 const head = (
@@ -719,7 +729,12 @@ describe("Unit: MembershipService", function () {
                 const tracked = sm.storage.forceJoin.getJoin();
                 if (!tracked) throw new Error("Expected a tracked join");
                 // the authorization deadline passed on chain and by the clock
-                sm.storage.forceJoin.startJoin(tracked.submissionHeight, 1);
+                sm.storage.forceJoin.startJoin(
+                    tracked.submissionHeight,
+                    (await sm.stateChannelManagerContract.runner!.provider!.getBlock(
+                        "latest"
+                    ))!.timestamp - 10
+                );
                 membership.observePendingSetChangedAt(args.joinBlock);
                 const watermark = sm.storage.eventSync.getLatestProcessedBlock(
                     sm.channelId
@@ -789,7 +804,12 @@ describe("Unit: MembershipService", function () {
                 const service = sm.channelJoinService;
                 const forceJoin = sm.storage.forceJoin;
                 // the authorization deadline passed on chain and by the clock
-                forceJoin.startJoin(forceJoin.getJoin()!.submissionHeight, 1);
+                forceJoin.startJoin(
+                    forceJoin.getJoin()!.submissionHeight,
+                    (await sm.stateChannelManagerContract.runner!.provider!.getBlock(
+                        "latest"
+                    ))!.timestamp - 10
+                );
                 // the pin is the block before the JOIN, where the chain lists nobody
                 membership.observePendingSetChangedAt(args.joinBlock - 1);
                 const pin = Reflect.get(
@@ -869,13 +889,23 @@ describe("Unit: MembershipService", function () {
                 const checkJoin = Reflect.get(service, "checkJoin");
                 const check = () => Reflect.apply(checkJoin, service, []);
                 // the authorization deadline passed on chain and by the clock
-                forceJoin.startJoin(forceJoin.getJoin()!.submissionHeight, 1);
+                forceJoin.startJoin(
+                    forceJoin.getJoin()!.submissionHeight,
+                    (await sm.stateChannelManagerContract.runner!.provider!.getBlock(
+                        "latest"
+                    ))!.timestamp - 10
+                );
                 membership.observePendingSetChangedAt(args.joinBlock);
                 for (let i = 0; i < 3; i++) await check();
                 // the same peer submits its join again; the chain keeps the pending one
                 const submitJoin = Reflect.get(service, "submitJoin");
                 await Reflect.apply(submitJoin, service, [args.prepared]);
-                forceJoin.startJoin(forceJoin.getJoin()!.submissionHeight, 1);
+                forceJoin.startJoin(
+                    forceJoin.getJoin()!.submissionHeight,
+                    (await sm.stateChannelManagerContract.runner!.provider!.getBlock(
+                        "latest"
+                    ))!.timestamp - 10
+                );
                 await check();
             },
             { joinBlock: joinLog.blockNumber, prepared }

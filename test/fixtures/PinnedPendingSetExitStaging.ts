@@ -210,8 +210,13 @@ export async function lookUpWithUnrecoverableRun(h: MathPeerTestHarness) {
             const isPending =
                 await sm.membershipService.isSignerPendingAtLastPendingSetChange();
             const forceJoin = sm.storage.forceJoin;
-            // the authorization deadline passed on chain and by the clock
-            forceJoin.startJoin(forceJoin.getJoin()!.submissionHeight, 1);
+            // the authorization deadline passed on chain and by the clock, the time bound not yet
+            forceJoin.startJoin(
+                forceJoin.getJoin()!.submissionHeight,
+                (await sm.stateChannelManagerContract.runner!.provider!.getBlock(
+                    "latest"
+                ))!.timestamp - 10
+            );
             const service = sm.channelJoinService;
             await Reflect.apply(Reflect.get(service, "checkJoin"), service, []);
             return {
