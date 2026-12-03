@@ -103,7 +103,7 @@ unobserved case the same after the join ends.
 - `a join check past the authorization deadline whose pinned read failed and whose synchronization got no answer arms a recheck, and the next check observes the join`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P99, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P19
 - `a pinned read that rejects at the pin moves the pin to the newest fully handled block and observes the join there`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P86, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P15
 - `a pinned read that keeps failing with no later handled block and no synchronization answer is not observed, warns once for the pin and doubles its recheck delay up to 8 s`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P100, UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P118, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P20
-- `a pinned read that answers the join is not pending yet starts the recheck delay over`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P119, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P17
+- `a pinned read that answers the join is not pending yet starts the recheck delay over`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P119, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P28
 - `a fresh join submission resets the recheck delay that failed pinned reads grew`: none
 - `a pinned read that no step answers synchronizes the chain membership: the pin moves to the head block and the join is observed there`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P88, REQ-MIRROR-7-W4ADP7.T1.P20
 - `a pinned read that no step answers is answered false at the head block when the chain no longer lists the signer, and the pin moves there`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P89, REQ-MIRROR-7-W4ADP7.T1.P21
