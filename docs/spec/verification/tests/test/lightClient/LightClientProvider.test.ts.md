@@ -18,6 +18,9 @@ node's place. Two endpoints and pushed partitions are the subject of
 [LightClientFollowedChannel.test.ts](LightClientFollowedChannel.test.ts.md). The suite does not cover a node that lies about its
 best block.
 
+The read made 1,000 blocks ahead of the best block is not sent to the node: no node's pushed head reaches it, so the provider
+waits the four block times and rejects it with a `ChainReadFailedError`, and the counters still count it as left to the node.
+
 ## Tests
 
 - `answers a contract call from proven state with the node's own answer`: REQ-LC-1-JT5PKT.T1.P1

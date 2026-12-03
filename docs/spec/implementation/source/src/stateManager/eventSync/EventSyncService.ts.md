@@ -10,6 +10,7 @@
 - [`REQ-GOSSIP-4-J5Z4DF` (Eligible transport contribution)](../../../../../specification/peer-communication/block-gossip.md#req-gossip-4-j5z4df)
 - [`REQ-CHAINOBS-3-N137ZP` (Per-endpoint observation with reconnect and catch-up)](../../../../../specification/runtime/chain-observation.md#req-chainobs-3-n137zp)
   Partial: a trusted endpoint can hold the completed-block watermark without end by failing every catch-up `eth_getLogs` or head request while its reopened socket stays open; accepted limit ([`FIND-RPC-1-E5ZHAR`](../../../../../audit/open-findings.md#find-rpc-1-e5zhar)).
+- [`REQ-CHAINOBS-6-ZFK0BR` (A log window's answer counts only when its first block's state is readable)](../../../../../specification/runtime/chain-observation.md#req-chainobs-6-zfk0br)
 - [`INV-CHAINOBS-1-ASVKC1` (Exactly-once event processing across endpoints)](../../../../../specification/runtime/chain-observation.md#inv-chainobs-1-asvkc1)
   Partial: every listed endpoint is trusted; logs are not cross-checked, so a forged log is processed and moves the watermark past real events; accepted limit ([`FIND-RPC-1-E5ZHAR`](../../../../../audit/open-findings.md#find-rpc-1-e5zhar)).
 - [`INV-SYNC-2-AT3RXE` (Requester-anchored validation)](../../../../../specification/peer-communication/synchronization.md#inv-sync-2-at3rxe)
@@ -121,8 +122,10 @@ Reading at the chain head
 
 Paged log reads
 
-- Setup: readLogPages over a private node with more blocks than three windows, behind a proxy rejecting wider reads
-- Oracle: Windows ascend, cover the range and never exceed the span; each window is handed over before the next read; a failed window is answered and a retry starts there
+- Setup: readLogPages over a private node with more blocks than three windows, behind a proxy rejecting wider reads, or rejecting the state read of a window's first block with the node's pruned-state answer
+- Oracle: Windows ascend, cover the range and never exceed the span; each window is handed over before the next read; a failed window is answered and a retry starts there; a window whose first block's state the node cannot read is answered as failed with a cannot-answer-now error that names archive state, hands over no page and sends no log query, for the first window and for a later one, whose earlier windows stay handed over
 
 - [x] `UNIT-TEST-LOG-PAGES-1-39HC9S.P1` — ascending windows, each handed over before the next read
 - [x] `UNIT-TEST-LOG-PAGES-1-39HC9S.P2` — failed window answered; an immediate retry reaches the node again and reads only from there
+- [x] `UNIT-TEST-LOG-PAGES-1-39HC9S.P3` — a window whose first block's state the node cannot read is answered as failed, not as empty: no page, no log query, and the error names archive state
+- [x] `UNIT-TEST-LOG-PAGES-1-39HC9S.P4` — the state of every window's first block is read, not only the first window's: the second window fails after the first was handed over, and each check names the window's first block at the zero address

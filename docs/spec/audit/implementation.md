@@ -602,6 +602,11 @@ Luka decided these changes in the shared poker client manager plan (poker-contra
    destroyed, so a destroy right after a subscription leaves no unhandled rejection; an error answer on a live
    socket still does ([`FIND-RPC-5-G4WNX5`](open-findings.md#find-rpc-5-g4wnx5)). The provider still never throws after its start
    while every endpoint is down ([`FIND-RPC-3-FY8YV3`](open-findings.md#find-rpc-3-fy8yv3)).
+   Since 2026-12-03 `forward` classifies a node's answer to a read (`isCannotAnswerNow`, `isExecutionFailure` and the chain's
+   listed messages in `LightClientChain.ts`), makes `CHAIN_READ_PASSES` passes over the nodes one `CHAIN_BLOCK_TIME_MS`
+   apart, routes a read pinned to a block number by each node's own pushed head, waits at most four block times for one, and
+   ends in `ChainReadFailedError`; `RpcNodeProvider.readStateAt` vouches for every numeric log window with one state read.
+   [`FIND-RPC-8-59FKS6`](open-findings.md#find-rpc-8-59fks6) is resolved by it.
 3. [JoinChannelService](../implementation/source/src/rpc/network/services/joinChannel/JoinChannelService.ts.md) `signJoinRequest` does only local
    work: the deadline against `Clock.getTimeInSeconds()`, and threshold membership through the new
    [MembershipService](../implementation/source/src/stateManager/membership/MembershipService.ts.md) `isSignerInThresholdSet`, which reads the local

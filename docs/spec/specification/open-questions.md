@@ -49,7 +49,7 @@ Existing `OQ-*` IDs are preserved; new questions use the layer-scoped namespace 
 | [`OQ-SPEC-OPEN-2-YQTTTB`](open-questions.md#oq-spec-open-2-yqtttb)                         | Minimum time an opening proposal's deadline must leave before the higher peer signs and submits                                                             | Security review                                | [peer-communication/channel-negotiation.md](./peer-communication/channel-negotiation.md)                                                                                                                                   | Resolved                          |
 | [`OQ-SPEC-SPECTATOR-RELAY-1-V6F216`](open-questions.md#oq-spec-spectator-relay-1-v6f216)   | Future spectator relaying                                                                                                                                   | Plan                                           | Current queue admission and optional promotion                                                                                                                                                                             | Future; non-blocking              |
 | [`OQ-SPEC-JOIN-REJOIN-1-D506RT`](open-questions.md#oq-spec-join-rejoin-1-d506rt)           | Rejoin after eviction collects against the disputed snapshot                                                                                                | Shared poker client manager plan (2026-10-26)  | [peer-communication/join-authorization.md](./peer-communication/join-authorization.md)                                                                                                                                     | Open (later)                      |
-| [`OQ-SPEC-JOIN-PIN-1-E12PV3`](open-questions.md#oq-spec-join-pin-1-e12pv3)                 | A join whose inbound block no node serves any more stays unobserved                                                                                         | Pinned pending-set read exit rule (2026-12-01) | [peer-communication/join-authorization.md](./peer-communication/join-authorization.md)                                                                                                                                     | Open (later)                      |
+| [`OQ-SPEC-JOIN-PIN-1-E12PV3`](open-questions.md#oq-spec-join-pin-1-e12pv3)                 | A join whose inbound block no node serves any more stays unobserved                                                                                         | Pinned pending-set read exit rule (2026-12-01) | [peer-communication/join-authorization.md](./peer-communication/join-authorization.md)                                                                                                                                     | Resolved                          |
 | [`OQ-SPEC-REDUCE-SPECTATOR-1-1YWDC5`](open-questions.md#oq-spec-reduce-spectator-1-1ywdc5) | Spectator reduction without the reduced latest state snapshot                                                                                               | Shared poker client manager plan (2026-10-26)  | [disputes/dispute-processing.md](./disputes/dispute-processing.md), [peer-communication/synchronization.md](./peer-communication/synchronization.md)                                                                       | Resolved                          |
 | [`OQ-SPEC-RELAY-1-SW2BKP`](open-questions.md#oq-spec-relay-1-sw2bkp)                       | Confirmation re-broadcast volume delays counter-signatures past the agreement window                                                                        | Six-player browser game (2026-10-27)           | [peer-communication/block-gossip.md](./peer-communication/block-gossip.md)                                                                                                                                                 | Open (later)                      |
 | [`OQ-SPEC-LC-1-VKHDPN`](open-questions.md#oq-spec-lc-1-vkhdpn)                             | Light client choices the engineer has not confirmed                                                                                                         | Light client card 399 (2026-11-20)             | [runtime/light-client.md](./runtime/light-client.md)                                                                                                                                                                       | Open                              |
@@ -800,21 +800,29 @@ wait for an undisputed snapshot. Affected layers: implementation
 
 ## OQ-SPEC-JOIN-PIN-1-E12PV3 — A join whose inbound block no node serves any more stays unobserved
 
-Open (2026-12-01). A joiner observes its own join from the chain's pending set read at the block of the
-last pending-set event it handled. When the node holds no state at that block, it synchronizes its chain
-membership at the chain's head block, which recovers the inbound blocks it lacks from the chain's logs. A
-node that prunes state can answer a log query over a pruned block with no logs and no error. When the
-joiner never received the JOIN's inbound event and no node serves that block's log any more, the run
-cannot be recovered, the pin stays, and the join is not observed. The check reads again every eight
-seconds, with no end, while the chain lists the signer.
+Resolved (engineer, 2026-12-03): alternative (2), with the bound counted from the authorization deadline and the
+outcome "observed". Past the authorization deadline, with the chain listing the signer and the pinned read
+answering false, the join check synchronizes the chain membership at the chain's head block, which recovers the
+inbound blocks the node lacks from the chain's logs, and reads the pinned pending set again at once. When no
+node serves the lost block's log any more, the join stays unobserved and the check reads again with the doubling
+delay, and the join is treated as observed once chain time reaches the authorization deadline plus the
+force-join deadline duration: the chain lists the signer, so the join stands, and its force-join bounds start
+then; it is not dropped. The bound is a timer of its own, which ends with the join's other timers, and it applies
+as well when the pinned read gets no answer. Alternatives (1) and (3) are not taken: reading again without end
+holds the force-join bounds back for ever, and requiring nodes to keep state for the authorization window is an
+operating condition that no code can enforce, although archive state is one for other reasons
+([`REQ-CHAINOBS-6-ZFK0BR`](runtime/chain-observation.md#req-chainobs-6-zfk0br)). Before: a joiner observes its
+own join from the chain's pending set read at the block of the last pending-set event it handled. When the
+joiner never received the JOIN's inbound event and no node serves that block's log any more, the run cannot be
+recovered, the pin stays, and the join was not observed; the check read again every eight seconds with no end,
+while the chain lists the signer.
 
 Owner: [`INV-MEMBERSHIP-PENDING-1-2H1T75` (Submitted joins are locally pending before acknowledgement)](peer-communication/join-authorization.md#inv-membership-pending-1-2h1t75).
-Alternatives: (1) keep reading again, which costs one synchronization attempt per check and holds the
-join unobserved (current); (2) end the join after a bounded number of failed attempts; (3) require
-nodes that join a channel to keep state for the authorization window. Blocking effect: the force-join
-bounds of such a join never start. Requested engineer decision: whether an unbounded wait is acceptable
-and which bound applies if not. Affected layers: implementation
-([MembershipService](../implementation/source/src/stateManager/membership/MembershipService.ts.md)).
+Strongest rejected alternative: (1) keep reading again, which costs one synchronization attempt per check and
+holds the join unobserved. Consequences: a join whose event is lost for good starts its force-join bounds late,
+at the bound, never early. Affected layers: implementation
+([ChannelJoinService](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md),
+[MembershipService](../implementation/source/src/stateManager/membership/MembershipService.ts.md)).
 
 <a id="oq-spec-reduce-spectator-1-1ywdc5"></a>
 

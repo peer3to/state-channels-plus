@@ -774,6 +774,22 @@ is an unhandled rejection, which a host that treats unhandled rejections as fata
 ([`FIND-RPC-5-G4WNX5`](open-findings.md#find-rpc-5-g4wnx5)); and while every endpoint is down requests wait and nothing
 throws ([`FIND-RPC-3-FY8YV3`](open-findings.md#find-rpc-3-fy8yv3)).
 
+A read that no endpoint can answer now is classified and bounded
+([`REQ-CHAINOBS-2-2NCSQ3` (One endpoint per request, with failover)](../specification/runtime/chain-observation.md#req-chainobs-2-2ncsq3)): an endpoint that lacks the state it is asked for, or answers
+"header not found" or an unknown block, is skipped, the read is made again in three passes one block time apart, and a
+read that still has no answer ends in a typed failure that no caller takes for a verdict. The chain's own answers (a
+revert with data, out of gas by the node's listed messages) are final, so a transient node fault no longer decides a
+protocol step. A read pinned to a block goes only to an endpoint whose own head reached it, and waits at most four block
+times for one ([`REQ-CHAINOBS-5-CKK3ZN` (A read pinned to a block number goes to an endpoint whose head reached it)](../specification/runtime/chain-observation.md#req-chainobs-5-ckk3zn)). A log window counts only after a state read at
+its first block succeeded on the same endpoint ([`REQ-CHAINOBS-6-ZFK0BR` (A log window's answer counts only when its first block's state is readable)](../specification/runtime/chain-observation.md#req-chainobs-6-zfk0br)), so a pruned or
+lagging endpoint can no longer answer no logs for blocks that have events and let the progress marker pass them. Residual
+risks: the SDK's RPC endpoints must keep archive state, an operating condition stated as an assumption of the
+specification; a channel older than the state they keep fails loudly instead of catching up. The listed
+failed-execution messages are a list of the peer3 node's strings: a message the node later changes is read as a node fault
+and costs three passes. A request on a live socket has no timeout ([`FIND-RPC-10-CR0QGH`](open-findings.md#find-rpc-10-cr0qgh)),
+a read at the latest block has no monotonic guard across endpoints ([`FIND-RPC-11-D0JDDD`](open-findings.md#find-rpc-11-d0jddd)),
+and a calldata post that fails is not sent again ([`FIND-RPC-9-07ZG44`](open-findings.md#find-rpc-9-07zg44)).
+
 A join-signature responder now answers from local reads
 ([`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v)): the deadline against its own protocol
 time, and its threshold membership from its local view, with a chain read only when that view does not

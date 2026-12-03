@@ -22,3 +22,23 @@
 - [`REQ-LC-19-40H4CC` (Each simulated gas estimate also runs with the chain's own prices and is kept…)](../../../../../../specification/runtime/light-client.md#req-lc-19-40h4cc)
 - [`REQ-LC-20-D5P9W5` (A gas estimate is answered from the simulation at the chain's prices)](../../../../../../specification/runtime/light-client.md#req-lc-20-d5p9w5)
 - [`REQ-LC-21-6C48MG` (A call with a gas limit, with value, or that fails without reverting is…)](../../../../../../specification/runtime/light-client.md#req-lc-21-6c48mg)
+
+## UNIT-TEST-LC-RPC-PROVIDER-1-YXC1DN
+
+The provider's own paths to the node, with no node of the chain
+
+- Setup: One `LightClientRpcProvider` over a real `RpcNodeProvider` whose node is a test-owned scripted JSON-RPC endpoint that answers `rpc_methods`, reads and subscriptions by script and records each request; no peer3 node, no proxy, no worker, no proven read; a recording logger.
+- Oracle: The answer the provider returns, its counters, the requests the scripted node recorded (`requestCount`, `subscribes`) and the logged entries.
+
+- [x] `UNIT-TEST-LC-RPC-PROVIDER-1-YXC1DN.P1` — a read the node answers while it lists one or no light client endpoint is answered with the node's answer, counted unsupported, and the missing endpoints are said once
+- [x] `UNIT-TEST-LC-RPC-PROVIDER-1-YXC1DN.P2` — a node that lists only one of the two light client endpoints is treated as without them
+- [x] `UNIT-TEST-LC-RPC-PROVIDER-1-YXC1DN.P3` — a node that answers that it does not know `rpc_methods` is asked every read, with no failure counted and no error logged
+- [x] `UNIT-TEST-LC-RPC-PROVIDER-1-YXC1DN.P4` — a node that answers, as Hardhat does, that it does not support `rpc_methods` is asked every read, with no failure counted and no error logged
+- [x] `UNIT-TEST-LC-RPC-PROVIDER-1-YXC1DN.P5` — a failed question of the node's methods is counted, logged as an error and answered by the node, and is asked again at the next read
+- [x] `UNIT-TEST-LC-RPC-PROVIDER-1-YXC1DN.P6` — a read at the pending block goes to the node without the question of its methods and is not counted
+- [x] `UNIT-TEST-LC-RPC-PROVIDER-1-YXC1DN.P7` — a call with a gas price goes to the node without the question of its methods
+- [x] `UNIT-TEST-LC-RPC-PROVIDER-1-YXC1DN.P8` — a request that is no read goes to the node as a plain provider sends it
+- [x] `UNIT-TEST-LC-RPC-PROVIDER-1-YXC1DN.P9` — following a channel opens no subscription on a node that lists no light client endpoints
+- [x] `UNIT-TEST-LC-RPC-PROVIDER-1-YXC1DN.P10` — following a channel subscribes the node to the lowercase contract and the channel's indexed topic
+- [x] `UNIT-TEST-LC-RPC-PROVIDER-1-YXC1DN.P11` — following or unfollowing a channel that is not a hex value logs an error and throws nothing
+- [x] `UNIT-TEST-LC-RPC-PROVIDER-1-YXC1DN.P12` — destroying the provider logs its counts once, also when it is destroyed again

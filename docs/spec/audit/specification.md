@@ -344,6 +344,19 @@ query inside the search has no test; under the SDK-wide RPC availability assumpt
 a failed read are deleted. The recovery search is a generator of logs; it takes no predicate callbacks or
 dispatch flag. Engineer review remains pending.
 
+[`REQ-CHAINOBS-2-2NCSQ3` (One endpoint per request, with failover)](../specification/runtime/chain-observation.md#req-chainobs-2-2ncsq3) is reworded (2026-12-03): the endpoint's answer to a read is
+classified as cannot answer now, the chain's answer, or other; a read no endpoint can answer is made again in three passes one
+block time apart and then fails with a typed chain-read failure. Its `.T1.P14`, `.P17`, `.P20` and `.P21` changed their oracle
+and are deleted; `.T1.P22` to `.P32` replace them and add the new behaviors. Its text was edited in place, not retired,
+because its subject (one endpoint per request, with failover) is unchanged; the engineer decides whether the reworded
+root needs reapproval under a new ID. [`REQ-CHAINOBS-5-CKK3ZN` (A read pinned to a block number goes to an endpoint whose head reached it)](../specification/runtime/chain-observation.md#req-chainobs-5-ckk3zn) (head-aware routing and
+the bounded wait) and [`REQ-CHAINOBS-6-ZFK0BR` (A log window's answer counts only when its first block's state is readable)](../specification/runtime/chain-observation.md#req-chainobs-6-zfk0br) (the log window state check) are new, and the
+archive-state operating condition is an assumption of the same document, not a requirement, because no component of the SDK
+can enforce what an operator runs. [`REQ-MIRROR-7-W4ADP7` (A chain read that gets no answer is no verdict)](../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7)
+gains `.T1.P51` to `.P53` (channel selection, removal check, open negotiation), and
+[`INV-MEMBERSHIP-PENDING-1-2H1T75` (Submitted joins are locally pending before acknowledgement)](../specification/peer-communication/join-authorization.md#inv-membership-pending-1-2h1t75)
+gains `.T1.P21` to `.P26` (a join whose inbound event is lost, and its time bound). Engineer review remains pending.
+
 ## 2026-10-10 — One membership-end signal: `onLeftChannel`
 
 Engineer decision (Luka): `leaveChannel` returns at once, and the `onLeftChannel` event reports the end of the

@@ -396,6 +396,18 @@ credential-safe error and that no destroyed node reconnects. Each failed with th
 subscription on a reopened socket, no bound check, no node destroy) and passed with it restored. The once case
 now checks every log once, not only the first.
 
+The 2026-12-03 declarations: [RpcNodes.test.ts](../verification/tests/test/evm/RpcNodes.test.ts.md) proves the
+classification, the passes, the routing and its bounded wait, and the log window state check through real nodes behind
+proxies that answer, hold head notifications or reject by script, with the pause between passes and the node's
+failed-execution messages as constructor inputs; [E2E-MultiRpcNodes.test.ts](../verification/tests/test/e2e/E2E-MultiRpcNodes.test.ts.md)
+two catch-ups across a window a node cannot serve; [E2E-ChainReadSiteFixes.test.ts](../verification/tests/test/e2e/E2E-ChainReadSiteFixes.test.ts.md)
+the three site fixes and one peer whose first node lags; [E2E-JoinLostEvent.test.ts](../verification/tests/test/e2e/E2E-JoinLostEvent.test.ts.md)
+a joiner whose inbound event is dropped. Each new test was mutation-checked by its author: the bug planted, the test failed,
+the source restored. Unassigned permutations stay visible gaps
+([`FIND-VERIFY-2-S3VET3`](open-findings.md#find-verify-2-s3vet3)); the light client provider's wait for a head is asserted by
+[LightClientProvider.test.ts](../verification/tests/test/lightClient/LightClientProvider.test.ts.md), which needs a node and
+runs outside the distributed gate until the farm has one.
+
 ## Initial-sync deadline hold, two-window sync default, browser worker failure cause and drain — 2026-10-26
 
 [P2PManager.test.ts](../verification/tests/test/P2PManager.test.ts.md) gains six declarations. Five hold the

@@ -65,6 +65,14 @@ dispute it constructs declares no self-removal.
 
 Ten cases check the pinned read that no earlier step answers, with the joiner's node discarding the state at the pin through the stub service's block-bounded read failure. The synchronization at a later head block moves the pin and observes the join, answers false once a snapshot consumed it, recovers a missing inbound block through the handlers, leaves the pin when the run's log is hidden (the join check past the deadline then arms its recheck, with no second read at the unmoved pin), leaves it when the head block read or the multicall gets no answer (one warning per pin over three checks), rejects when a handler fails, answers after a failed read at the block below the watermark, makes no read when the pin is readable, and is shared by two checks at once. The four recheck cases above also fail the synchronization's head block read, so that only the pinned read decides.
 
+Five cases run one join check of a pending joiner whose JOIN the chain lists but whose inbound event never reached its
+handler, so the pinned lookup answers false, with the authorization deadline set from the chain's time to a passed time
+(ten seconds before it, which is before the time bound) or to a very old one (at the time bound). The joiner's node answers
+no logs for the chain's events in the cases where the lost event cannot be recovered, and in two cases the pinned read
+itself gets no answer because the node holds no state at the pin. The oracle is the state the check left: whether the join is
+kept, counting (observed), whether the pin was set, and whether the bound timer and the read recheck are armed, and for the
+unobserved case the same after the join ends.
+
 ## Tests
 
 - `an authoritative slash survives failed slash log recovery and repeated lookups`: none
@@ -145,3 +153,8 @@ Ten cases check the pinned read that no earlier step answers, with the joiner's 
 - `an unobserved join past its authorization deadline whose read of the chain's signer lists gets no answer arms a recheck after one second and keeps the join and its expiry timer, and the check that is answered keeps them, as the chain lists the signer`: REQ-MIRROR-7-W4ADP7.T1.P37
 - `a join the chain does not list, past its authorization deadline, whose read of the chain's time gets no answer arms a recheck and keeps the join, and ends only when the check is answered`: REQ-MIRROR-7-W4ADP7.T1.P45
 - `a join the chain does not list, past its authorization deadline, whose read of the chain's signer lists gets no answer arms a recheck and keeps the join, and ends only when the check is answered`: REQ-MIRROR-7-W4ADP7.T1.P46
+- `a join check past the authorization deadline, with the chain listing the signer and the pinned read answering false, runs the chain membership sync and observes the join at once, arming no recheck`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P120, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P21
+- `a join check before the time bound whose event no node serves leaves the join unobserved and arms the bound and the read recheck, which end with the join`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P121, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P22
+- `a join check at the time bound whose event no node serves treats the join as observed and keeps it`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P122, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P23
+- `a join check whose pinned read gets no answer and whose sync cannot recover the event is unobserved before the time bound, with the bound and the recheck armed`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P123, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P25
+- `a join check whose pinned read gets no answer and whose sync cannot recover the event treats the join as observed at the time bound`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P124, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P26
