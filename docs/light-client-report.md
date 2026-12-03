@@ -137,8 +137,26 @@ channel flows a steady-state round needed 0.96 to 1.19 requests to the node with
 3.19 with the light client stack in one pull request (Channel flows), so how a miss is fetched
 changes little there. Strategy 1 is removed, with its
 configuration and its two tests. Strategy 3, the node's own simulation, stays only where the light
-client does not answer: a read that fails falls back to it (`REQ-LC-3-W7RRHM`), and calls with gas
-fields or value go to it (`REQ-LC-2-PMY1VG`). `OQ-SPEC-LC-2-XQ3PR7` item 7 records the choice.
+client does not answer: a read that fails falls back to it (`REQ-LC-3-W7RRHM`), and what the table
+in "RPC methods" below sends to the node (`REQ-LC-23-SBA62Q`). Gas estimates and calls with a gas limit were
+sent to it when this choice was made (2026-11-26) and are answered locally since 3 December 2026. `OQ-SPEC-LC-2-XQ3PR7` item 7 records the choice.
+
+## RPC methods
+
+Which methods the light client answers from proven state and which go to the node, since 3 December 2026
+(`REQ-LC-23-SBA62Q`; `docs/spec/specification/runtime/light-client.md` holds the requirement).
+
+| Method                                                                         | Answered from proven state                                                                                                                                                                                                                                     | Sent to the node when                                                                                                                                                                                     |
+| ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `eth_call`                                                                     | at the latest block and at the number of the block it reads at; with a gas limit, fee fields at zero or value; a revert, or a failure whose error name is known, with the node's error                                                                         | another block or a pending one, a fee above zero, value to an account that holds nothing, a chain precompile, the blob base fee, a gas need within 5% of the limit, modexp, an error without a known name |
+| `eth_estimateGas`                                                              | of a call, at the proven block, pending included, from the simulation at the chain's prices (intrinsic gas, the EIP-7623 floor, the chain's opcode and precompile prices, the proof size and storage growth its runner counts); a revert with the node's error | a creation, a field the simulation does not know, a failure without revert, a sender short of the value, modexp                                                                                           |
+| `eth_getStorageAt`, `eth_getBalance`, `eth_getCode`, `eth_getTransactionCount` | at the latest block and at the number of the block it reads at                                                                                                                                                                                                 | another block, a pending one                                                                                                                                                                              |
+| `BLOCKHASH` in a call                                                          | from the chain's map of block hashes, 4,096 blocks back, zero for a later block                                                                                                                                                                                | more than 256 hashes in one read                                                                                                                                                                          |
+| every other method                                                             | never                                                                                                                                                                                                                                                          | always                                                                                                                                                                                                    |
+
+Measured on the gas test node (2026-12-03, `~/Dev/lc-bench-results/2026-12-03/gas`): the chain-priced simulation
+is 0.957 to 0.98 of the receipt's gas used over 20 matched transactions of the channel flows and a poker fleet,
+the node's own estimate 1.04 and more. The signers' headroom is 30%.
 
 ## State freshness
 

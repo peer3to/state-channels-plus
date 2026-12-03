@@ -14,7 +14,7 @@ names the next. The oracle is the node's own answer to the same call. It runs on
 ## Tests
 
 - `keeps nothing a reverted sub-call wrote, as the node runs it`: REQ-LC-1-JT5PKT.T1.P11
-- `leaves a call that carries value to the node, which keeps its existential deposit back from a new account`: REQ-LC-2-PMY1VG.T1.P5
+- `leaves a call that carries value to the node, which keeps its existential deposit back from a new account`: REQ-LC-23-SBA62Q.T1.P4
 - `clears transient storage between calls`: REQ-LC-1-JT5PKT.T1.P12
 - `runs a contract the call created, also after a sub-call reverted`: REQ-LC-1-JT5PKT.T1.P13
 - `leaves no code where a frame that reverted created a contract`: REQ-LC-1-JT5PKT.T1.P14

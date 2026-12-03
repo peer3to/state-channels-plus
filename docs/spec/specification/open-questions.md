@@ -918,10 +918,13 @@ decided by the engineer on the date given.
    the reads of replicated channel state go to the chain whether or not the light client serves,
    proven while it serves, and that the mirror is removed
    ([`REQ-MIRROR-6-0WSB4V`](enforcement/local-mirror.md#req-mirror-6-0wsb4v)).
-2. **Gas stays on the endpoint.** A call with a gas limit or fee fields, and every gas estimate, goes
-   to the endpoint, because the local EVM does not charge gas as the chain does
-   ([`REQ-LC-2-PMY1VG`](runtime/light-client.md#req-lc-2-pmy1vg), 2026-11-20). Each transaction's
-   estimate stays a remote simulation.
+2. **Gas is answered locally where the model is exact; no departure remains.** A gas estimate, and a call with
+   a gas limit, are answered from the simulation at the chain's prices, as the engineer decided on 3 December
+   2026 ([`REQ-LC-20-D5P9W5`](runtime/light-client.md#req-lc-20-d5p9w5),
+   [`REQ-LC-21-6C48MG`](runtime/light-client.md#req-lc-21-6c48mg)). What the model cannot run to the end, a call that
+   reaches modexp (Osaka's minimum price is not in the local hardfork) or needs gas within 5% of its limit, goes to
+   the endpoint ([`REQ-LC-23-SBA62Q`](runtime/light-client.md#req-lc-23-sba62q)). The estimate carries no headroom of
+   its own; the signers add 30%.
 3. **Capacity has no latency target.** The card asks for the largest subscriber count that meets a
    stated block-to-verified-peer target. The report gives the whole ramp instead; a load level is
    sustained when the backlog does not grow and no update is dropped (2026-11-21).
@@ -946,7 +949,7 @@ decided by the engineer on the date given.
    2026-11-27), so how a miss is fetched changes little. Strategy 2 stays and strategy 1, which was a benchmark
    configuration, is removed (2026-11-26). Strategy 3, the endpoint's own simulation, stays as the
    fallback of a read that fails ([`REQ-LC-3-W7RRHM` (A failed read falls back to the endpoint and is made known)](runtime/light-client.md#req-lc-3-w7rrhm)) and for
-   the calls the light client leaves to the endpoint ([`REQ-LC-2-PMY1VG`](runtime/light-client.md#req-lc-2-pmy1vg)).
+   the calls the light client leaves to the endpoint ([`REQ-LC-23-SBA62Q`](runtime/light-client.md#req-lc-23-sba62q)).
 8. **Channel flows are measured; the synthetic drivers stay for capacity.** Participants run the seven
    channel flows on a peer3 node with the light client off, on and compared (2026-11-23 to 2026-11-26,
    `docs/light-client-report.md`, Channel flows). Capacity ramps use a workload calibrated from those

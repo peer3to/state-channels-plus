@@ -86,7 +86,7 @@ participant reads, what it keeps, and which node it turns to after a failed read
 
 New subject [light-client.md](../specification/runtime/light-client.md), added on 2026-11-19: chain reads at
 the latest block answered from proven state. [`REQ-LC-1-JT5PKT` (Reads at the latest block, or at the number of the block they would read, are…)](../specification/runtime/light-client.md#req-lc-1-jt5pkt) states the answer a caller gets, equal to the
-endpoint's own for the block, with a call run in a local EVM. [`REQ-LC-2-PMY1VG` (What cannot be answered from proven state goes to the endpoint)](../specification/runtime/light-client.md#req-lc-2-pmy1vg) lists what stays with the
+endpoint's own for the block, with a call run in a local EVM. [`REQ-LC-23-SBA62Q` (What the chain access answers from proven state and what goes to the endpoint…)](../specification/runtime/light-client.md#req-lc-23-sba62q) lists what stays with the
 endpoint by design. [`REQ-LC-3-W7RRHM` (A failed read falls back to the endpoint and is made known)](../specification/runtime/light-client.md#req-lc-3-w7rrhm) and [`REQ-LC-4-E29Y46` (The light client is on when the endpoint serves it)](../specification/runtime/light-client.md#req-lc-4-e29y46) follow Luka's rule of 2026-11-18: the light client is an optional
 black box, the SDK keeps working over plain RPC when the endpoint lacks the light client endpoints or the
 light client fails, and a failure must be known. The document turns "known" into an error log per failed
