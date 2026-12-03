@@ -168,6 +168,7 @@ Requester verification chain
 - [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P141` — a blind spectator served a final snapshot every participant signed whose total deposits are above the chain's: rejected as balance invariant failed, the responder blacklisted, the height kept and the snapshot not stored
 - [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P142` — a blind spectator served a tail whose second block's author is not a participant: rejected as block confirmation rejected, the responder blacklisted, the first tail block executed and kept
 - [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P143` — a payload whose final block conflicts with the one another sync installed while this payload's persistence was held: rejected as payload persistence aborted, its responder blacklisted, the other responder not, the installed block kept
+- [x] `UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P144` — an honest payload whose walk holds two linked windows the chain has neither reduced nor finalized: rejected as more than one unreduced window, the responder blacklisted, the requester's fork, next height and inbound head kept
 
 ## UNIT-TEST-SPECTATE-SERVICE-2-CHK2PD
 

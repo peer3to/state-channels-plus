@@ -10,6 +10,7 @@ import { hash, messageBlock } from "@test/factory";
 import {
     appendForgedInboundSuccessor,
     applyDisputeWindowInboundSyncPayload,
+    applySyncPayloadWithTwoUnreducedWindows,
     forgeWindowConfirmationSignatures,
     forgeWindowReducedFork,
     forgeWindowReductionInputs,
@@ -1643,6 +1644,38 @@ describe("Unit: SpectateService", function () {
             expect(r.localReducedForkId).to.equal(ethers.ZeroHash);
             expect(r.storedInboundHashes).to.deep.equal([]);
             expect(r.inboundHeadAfter).to.equal(r.inboundHeadBefore);
+        });
+
+        it("two linked windows neither reduced nor final on chain → rejected, more than one unreduced window, responder blacklisted, nothing persisted", async function () {
+            const r = await applySyncPayloadWithTwoUnreducedWindows(
+                TestSession.getHarness()
+            );
+            const [forkE, forkF, forkG] = r.forkIds;
+            // premise: the payload walks E -> F -> G, the chain stays on E
+            // and has reduced neither window
+            expect(r.servedWindows).to.deep.equal([
+                { forkId: forkE, reducedForkId: forkF },
+                { forkId: forkF, reducedForkId: forkG }
+            ]);
+            expect(r.chainForkIdAfterSync).to.equal(forkE);
+            expect(r.chainReducedForkIdsBeforeSync).to.deep.equal([
+                ethers.ZeroHash,
+                ethers.ZeroHash
+            ]);
+            expect(r.accepted).to.equal(false);
+            expect(r.rejections).to.deep.equal([
+                "more than one unreduced window"
+            ]);
+            expect(r.responderBlacklisted).to.equal(true);
+            expect({
+                forkId: r.requesterForkId,
+                nextHeight: r.nextHeightAfter,
+                inboundHead: r.inboundHeadAfter
+            }).to.deep.equal({
+                forkId: forkG,
+                nextHeight: r.nextHeightBefore,
+                inboundHead: r.inboundHeadBefore
+            });
         });
 
         it("reduction lands on chain after the finality read and before the window fetch, with a fabricated inbound successor → accepted, no window inbound block stored, inbound head unchanged", async function () {
