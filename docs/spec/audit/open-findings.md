@@ -500,8 +500,8 @@ sufficiency is not established.
 PR #520 on 2026-10-07.
 
 **Confirmed by code inspection.** [`simulateReduceAndFinalize`](../../../src/rpc/network/services/spectate/SpectateService.ts#L1280)
-is one chain `multicall.staticCall` and passes no gas limit. [Its catch in `applySyncResponse`](../../../src/rpc/network/services/spectate/SpectateService.ts#L627-L653)
-rethrows any error that is not a `CALL_EXCEPTION`, or is a read the node could not answer (after the provider's passes, the typed chain-read failure), with no verdict; on a window the chain has
+is one chain `multicall.staticCall` and passes no gas limit. [Its catch in `applySyncResponse`](../../../src/rpc/network/services/spectate/SpectateService.ts#L627-L660)
+rethrows any error that is not a `CALL_EXCEPTION`, a read the node could not answer (after the provider's passes, the typed chain-read failure) and an execution failure without revert data (`isExecutionFailure`), with no verdict; on a window the chain has
 not reduced a revert returns `unsettledForkId`; only a revert on an already reduced window calls `rejectSync`.
 The remaining question is whether a valid reduction on a reduced window can fail under the endpoint's call gas cap
 and reach ethers as a `CALL_EXCEPTION`; this cannot be settled from the source.
@@ -514,10 +514,13 @@ The sync failure rule ([`INV-SYNC-3-A7A2ED` (Fail-closed with caller-owned conse
 **Update (2026-12-03).** The peer3 node reports a call that runs out of gas as the internal error (-32603) with the
 message "out of gas" and no revert data, and the SDK recognizes the chain's listed failed-execution messages as the
 chain's answer ([`REQ-CHAINOBS-2-2NCSQ3.T1.P26`](../specification/runtime/chain-observation.md#req-chainobs-2-2ncsq3.t1.p26)).
-A reduction that exhausts the endpoint's call gas cap on that chain therefore reaches the catch above as a
-`CALL_EXCEPTION`, where before it was classed as the node's internal error and gave no verdict: on an already reduced
-window that is the revert path, which rejects the responder: the rejection of an honest responder this finding describes. The remaining question stays open and
-is sharper; no production change was made for it.
+The engineer decided that in `applySyncResponse` such an execution failure without revert data (out of gas at the
+endpoint's own call gas cap) is no verdict on the served reduction, like a read no node answered: the sync ends without one
+and the responder is not rejected ([`REQ-MIRROR-7-W4ADP7.T1.P54`](../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7.t1.p54)).
+Only a revert that carries revert data stays a verdict. Out of gas without revert data was also no verdict before this
+change, so the outcome on an unreduced window equals the earlier one. The remaining question is back in its earlier state:
+whether a valid reduction on a reduced window can exhaust the endpoint's call gas cap, and the end-to-end gas bound; no valid
+served reduction was reproduced exhausting it.
 
 **Evidence limit.** No valid served reduction was reproduced exhausting its local grant in this assessment,
 and no valid reduction was demonstrated to exceed an on-chain block gas limit. Local out-of-gas does not
