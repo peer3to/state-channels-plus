@@ -297,6 +297,11 @@ Where the build departs from the card is listed in
   block, and on the node build of 2026-12-03 an executing import traps (Node cost per block).
 - A warm run serves one warm-up flow before the measured one. A node that has served many channels
   for hours, with a manager holding their storage, was not measured.
+- The 30% gas headroom under local estimates. The one dispute race test (every honest peer disputing
+  the same invalid block) sends uploads that replay a transition, and their limit is the estimate plus
+  the manager's replay requirement, so the headroom does not apply. A race of uploads that replay
+  nothing, which rely on the headroom alone, has no test: the timed-out-writer dispute that would be
+  one is skipped for a known reduction race.
 
 ## Results
 

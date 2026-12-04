@@ -14,8 +14,12 @@
  *
  * No fixed limit is used: consumer state machines make costs vary.
  *
- * Changed from 50 to 30 on 3 Dec 2026 with the light client's local estimates;
- * to re-check once a dispute race runs with local estimates.
+ * Changed from 50 to 30 on 3 Dec 2026 with the light client's local estimates.
+ * Not checked under local estimates: the dispute race test (honest peers racing
+ * on one invalid block) sends uploads that replay a transition, and their limit
+ * is the estimate plus the replay requirement, not this headroom
+ * (DisputeManager.fraudProofGasLimit). A race of uploads that replay nothing,
+ * which rely on this headroom alone, has no test.
  */
 export const GAS_ESTIMATE_HEADROOM_PERCENT = 30n;
 
