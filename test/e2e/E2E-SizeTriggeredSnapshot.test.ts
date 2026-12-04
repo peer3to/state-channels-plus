@@ -8,7 +8,7 @@ import { MathTestSession as TestSession } from "@test/harness";
 import { expect } from "chai";
 
 describe("E2E: size-triggered snapshot post", function () {
-    it("a leaver whose own exit post never lands, then a final point above its exit -> the remaining members' stored proof passes the bound, one of them posts its final point, every remaining peer re-roots on it and the exit lands", async function () {
+    it("a leaver whose own exit post never lands, then a final point above its exit -> the remaining members' stored proof passes the bound, their size-triggered posts land its final point, every remaining peer re-roots on it and the exit lands", async function () {
         const h = TestSession.getHarness();
         const { forkId, leaverIndex, remainingPeerIndices } =
             await stageKeptExitHop(h, { suppressRemainingPosts: false });

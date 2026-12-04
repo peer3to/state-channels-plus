@@ -1,9 +1,9 @@
 import type StateManager from "../StateManager";
-import { isSnapshotPostDue, isSnapshotPoster } from "./sizeTrigger";
+import { isSnapshotPostDue } from "./sizeTrigger";
 import { StateSnapshot } from "@/models";
 
 import { isCommittedParticipantStatus } from "@/types/flags";
-import type { Address, ForkId } from "@/types/types";
+import type { ForkId } from "@/types/types";
 import { Logger } from "@/utils";
 import { errorMessage } from "@/utils/errorMessage";
 import { tryDecodeCustomError } from "@/utils/evmErrorHandler";
@@ -37,8 +37,8 @@ export type SameForkSnapshotUpdatePreparation = {
 export enum SizeTriggeredPost {
     /** the stored proof is not above the bound (`isSnapshotPostDue`) */
     NotDue = "not due",
-    /** another member posts this final point (`isSnapshotPoster`), or this node is no member */
-    NotPoster = "not poster",
+    /** `forkId` is not the active fork, or this node is no committed participant of it */
+    NotMember = "not member",
     /** a dispute window exists on the fork: the chain takes no same-fork update */
     DisputedFork = "disputed fork",
     /** the chain holds an inbound block the final point has not consumed */
@@ -105,11 +105,13 @@ export default class SnapshotUpdateService {
 
     /**
      * Posts the final point of `forkId` as the chain anchor when its stored
-     * proof has grown past the bound (`isSnapshotPostDue`) and this member
-     * is the one that posts it (`isSnapshotPoster`). Nothing is sent on a
-     * fork with a dispute window, or while the chain holds an inbound block
-     * the final point has not consumed: the chain refuses both. Every peer
-     * re-roots on the posted anchor through its anchor event.
+     * proof has grown past the bound (`isSnapshotPostDue`) and this node is a
+     * committed participant of the active fork. Every such member posts:
+     * one post lands, and the chain refuses the others, which end as
+     * `Refused`. Nothing is sent on a fork with a dispute window, or while
+     * the chain holds an inbound block the final point has not consumed: the
+     * chain refuses both. Every peer re-roots on the posted anchor through
+     * its anchor event.
      */
     public async postWhenStoredProofGrown(
         forkId: ForkId
@@ -125,16 +127,8 @@ export default class SnapshotUpdateService {
         )
             return SizeTriggeredPost.NotDue;
         const { finalizedSnapshot } = size;
-        if (
-            forkId !== sm.forkId ||
-            !isCommittedParticipantStatus(sm.status) ||
-            !isSnapshotPoster(
-                finalizedSnapshot.snapshotData.participants as Address[],
-                finalizedSnapshot.blockHeight,
-                sm.checksumSignerAddress as Address
-            )
-        )
-            return SizeTriggeredPost.NotPoster;
+        if (forkId !== sm.forkId || !isCommittedParticipantStatus(sm.status))
+            return SizeTriggeredPost.NotMember;
         const contract = sm.stateChannelManagerContract;
         if (await contract.isForkDisputed(sm.channelId, forkId))
             return SizeTriggeredPost.DisputedFork;

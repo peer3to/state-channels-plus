@@ -1053,12 +1053,17 @@ restart survival. Affected layers: storage durability.
 **Decided by the design owner (review of 2026-11-30, B3):** "By maintaining a single minimal
 stateProof, you can observe its growth, and after it passes a certain byte size, you can upload the
 snapshot on-chain, which moves the anchor and prunes your stateProof." That is alternative (2).
-**Decided (2026-12-04): implementation choice under the design owner's B3:** the bound and the
-poster of the size-triggered update ([`REQ-PROOFSTORE-11-JKK01Y` (A snapshot update when the stored proof grows)](storage/proof-store.md#req-proofstore-11-jkk01y)). The record is due at two hops or more whose encoding is above half of the dispute upload cap, so a
-dispute built from it keeps room under the cap for its tail and fixed part; one hop is never due,
-since the next final point brings one hop back. The poster is the participant at the final point's
-height modulo the participant count, so one member pays the gas and a poster that does not post is
-replaced at the next final point. A refusal to post is not a fault (alternative (3) is not taken).
+**Decided by the design owner (review of 2026-12-04):** "after appending to our one minimal state
+proof, check its byte size. If it exceeds the limit, this node automatically posts the finalized
+snapshot itself. Do not wait for a designated poster or require two hops. Other peers may race to
+post; that is fine for now." Every committed participant whose record is due posts; one post lands
+and the chain refuses the others
+([`REQ-PROOFSTORE-11-JKK01Y` (A snapshot update when the stored proof grows)](storage/proof-store.md#req-proofstore-11-jkk01y)). Coordinated posting is future work.
+**Decided (2026-12-04): implementation choice, the byte limit left to us by the design owner:** the
+record is due when its hops encode to more than half of the dispute upload cap, so a dispute built
+from it keeps room under the cap for its tail and fixed part. **Decided (2026-12-04):
+implementation choice:** the check runs after each advance of the stored proof. A refusal to post
+is not a fault (alternative (3) is not taken).
 
 Background. Hops that change membership accumulate between chain anchor advances ([`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](storage/proof-store.md#req-proofstore-2-dbn7sy)), and the
 node's disputes and synchronization payloads carry them. The dispute upload cap and the hop count it

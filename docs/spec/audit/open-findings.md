@@ -447,12 +447,12 @@ of 4 hops fits one 64 KiB kill (about 1.8 KB to spare). An honest dispute at the
 31 signers. `DisputeBuilder` reads the cap and builds no dispute above it: when the latest dispute
 does not fit, it uploads the highest lower dispute that fits, never one below this peer's own
 latest signed block (that one is killable as not latest), and none when no such height fits.
-The stored proof is bounded by a snapshot update: once its hops encode to more than half of the cap
-(two hops or more), the participant the final point names posts the final point, and every peer
-re-roots there ([`REQ-PROOFSTORE-11-JKK01Y` (A snapshot update when the stored proof grows)](../specification/storage/proof-store.md#req-proofstore-11-jkk01y); bound decided 2026-12-04 as an implementation choice under the design owner's B3). An honest
+The stored proof is bounded by a snapshot update: once its hops encode to more than half of the cap,
+each participant whose record is due posts the final point, one post lands, and every peer
+re-roots there ([`REQ-PROOFSTORE-11-JKK01Y` (A snapshot update when the stored proof grows)](../specification/storage/proof-store.md#req-proofstore-11-jkk01y); the posting rule decided by the design owner on 2026-12-04, the bound an implementation choice). An honest
 dispute is then built from a record near half of the cap, not from one that grew without limit.
 Residual: the update is not sent while the fork has a dispute window or while an inbound block
-waits on chain, and a named participant can skip its turn. Colluders who keep a window open or an
+waits on chain. Colluders who keep a window open or an
 inbound block pending can still grow F past 4 hops, and then the kill exceeds
 64 KiB. The auditor then sends no kill: its audit goes on, and it stores the unsendable counter only
 when no other counter applies, while its own dispute still lands

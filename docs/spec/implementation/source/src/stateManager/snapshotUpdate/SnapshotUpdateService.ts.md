@@ -46,12 +46,12 @@ Walk, gates, and submission
 
 ## UNIT-TEST-SIZE-TRIGGERED-POST-1-B9CG33
 
-`postWhenStoredProofGrown` posts the final point only when the record is due, this member is the named poster, the fork has no dispute window and no inbound block waits on chain.
+`postWhenStoredProofGrown` posts the final point only when the record is due, this node is a committed participant of the active fork, the fork has no dispute window and no inbound block waits on chain; members posting at once race, and the chain refuses all but one.
 
-- Setup: A three-peer channel whose record holds one hop above half a small cap; a four-peer channel with the same small cap where a leaver's own exit post is suppressed, so the remaining members' records hold the exit hop and the last hop, with every post suppressed; then a member's top-up on chain, or a dispute without milestones on the fork
-- Oracle: The returned outcome (`NotDue`, `NotPoster`, `PendingInbound`, `DisputedFork`); the chain snapshot stays at genesis when not due
+- Setup: A three-peer channel whose record holds one hop above half a small cap; a four-peer channel with a small cap where a leaver's own exit post is suppressed, so the remaining members' records hold the exit hop and the last hop, with every post and every automatic trigger suppressed; then all remaining members posting at once, a member's top-up on chain, or a dispute without milestones on the fork
+- Oracle: The returned outcome (`Posted`, `Refused`, `PendingInbound`, `DisputedFork`) and the chain snapshot's height
 
-- [x] `UNIT-TEST-SIZE-TRIGGERED-POST-1-B9CG33.P1` — one hop above half the cap: not due, and the chain snapshot does not move
-- [x] `UNIT-TEST-SIZE-TRIGGERED-POST-1-B9CG33.P2` — two hops above half the cap at a member the final point does not name: not poster
-- [x] `UNIT-TEST-SIZE-TRIGGERED-POST-1-B9CG33.P3` — the named member with an unconsumed inbound block on chain: pending inbound, checked before any send
-- [x] `UNIT-TEST-SIZE-TRIGGERED-POST-1-B9CG33.P4` — the named member on a fork with a dispute window: disputed fork, checked before any send
+- [x] `UNIT-TEST-SIZE-TRIGGERED-POST-1-B9CG33.P1` — one hop above half the cap: posted, and the chain snapshot is the final point
+- [x] `UNIT-TEST-SIZE-TRIGGERED-POST-1-B9CG33.P2` — three members due at the same final point post at once: one posted, two refused, and the chain snapshot is the final point
+- [x] `UNIT-TEST-SIZE-TRIGGERED-POST-1-B9CG33.P3` — a due member with an unconsumed inbound block on chain: pending inbound, checked before any send
+- [x] `UNIT-TEST-SIZE-TRIGGERED-POST-1-B9CG33.P4` — a due member on a fork with a dispute window: disputed fork, checked before any send

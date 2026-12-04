@@ -1,19 +1,12 @@
 // @spec-test-coverage-ignore: staging for the size-triggered snapshot post, exercised by explicit unit and E2E declarations
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
 import { StateSnapshot } from "@/models";
-import {
-    isSnapshotPoster,
-    type StoredProofSize
-} from "@/stateManager/snapshotUpdate/sizeTrigger";
+import type { StoredProofSize } from "@/stateManager/snapshotUpdate/sizeTrigger";
 import type { SizeTriggeredPost } from "@/stateManager/snapshotUpdate/SnapshotUpdateService";
-import type { Address, ForkId } from "@/types/types";
+import type { ForkId } from "@/types/types";
 import { authorUntilTurnOf } from "@test/fixtures/UnpostedExitStaging";
 
-/**
- * A dispute upload cap whose half is below the encoded size of one hop of
- * a three-peer channel, so the hop count alone decides whether the size
- * trigger is due.
- */
+/** A dispute upload cap whose half is below the encoded size of one hop of a three-peer channel. */
 export const ONE_HOP_ABOVE_HALF_CAP = 1_024;
 
 /**
@@ -28,7 +21,8 @@ export const TWO_HOPS_ABOVE_HALF_CAP = 2_048;
  * timeout. Peer 3 leaves on its next turn with its snapshot posts
  * suppressed, so no post of its own lands its exit, and the other three
  * author blocks to a final point above the exit: their stored proofs hold
- * the exit hop and the last hop. With `suppressRemainingPosts` their posts send nothing either.
+ * the exit hop and the last hop. With `suppressRemainingPosts` their posts send nothing either,
+ * and no advance schedules a size-triggered post.
  */
 export async function stageKeptExitHop(
     h: MathPeerTestHarness,
@@ -51,6 +45,7 @@ export async function stageKeptExitHop(
         : [h.getPeer(leaverIndex)];
     for (const peer of suppressed)
         await h.control(peer).stub.stubPostStateSnapshot().request();
+    if (options.suppressRemainingPosts) await suppressSizeTriggeredPosts(h);
     await authorUntilTurnOf(h, leaverIndex, [
         ...remainingPeerIndices,
         leaverIndex
@@ -67,14 +62,12 @@ export async function stageKeptExitHop(
     return { forkId, leaverIndex, remainingPeerIndices };
 }
 
-/** Peer `peerIndex`'s `getStoredProofSize` of `forkId`, with its final point's height and participants; null without a stored proof. */
+/** Peer `peerIndex`'s `getStoredProofSize` of `forkId`, with its final point's height; null without a stored proof. */
 export async function storedProofSize(
     h: MathPeerTestHarness,
     peerIndex: number,
     forkId: ForkId
-): Promise<
-    (StoredProofSize & { finalHeight: number; participants: Address[] }) | null
-> {
+): Promise<(StoredProofSize & { finalHeight: number }) | null> {
     return h.execOnHost(
         h.getPeer(peerIndex),
         async (sm, args) => {
@@ -85,38 +78,41 @@ export async function storedProofSize(
             return {
                 hopCount: size.hopCount,
                 encodedHopBytes: size.encodedHopBytes,
-                finalHeight: size.finalizedSnapshot.blockHeight,
-                participants: (
-                    size.finalizedSnapshot.snapshotData.participants as string[]
-                ).map((address) => String(address) as Address)
+                finalHeight: size.finalizedSnapshot.blockHeight
             };
         },
         { forkId }
     );
 }
 
+/** No advance of any peer's stored proof schedules a size-triggered post; a direct `postWhenStoredProofGrown` still runs. */
+export async function suppressSizeTriggeredPosts(
+    h: MathPeerTestHarness
+): Promise<void> {
+    for (const peer of h.peers)
+        await h.control(peer).stub.stubSizeTriggeredPost().request();
+}
+
 /**
- * The index of the peer among `peerIndices` that posts the final point of
- * peer `readerIndex`'s stored proof on `forkId` (`isSnapshotPoster`).
+ * Lets the peers of `peerIndices` post again, then runs their
+ * `postWhenStoredProofGrown` of `forkId` at once and returns what each did,
+ * in the order of `peerIndices`.
  */
-export async function findSizeTriggerPoster(
+export async function postAtOnce(
     h: MathPeerTestHarness,
-    readerIndex: number,
     peerIndices: number[],
     forkId: ForkId
-): Promise<number> {
-    const size = await storedProofSize(h, readerIndex, forkId);
-    if (!size) throw new Error(`peer ${readerIndex} holds no stored proof`);
-    const poster = peerIndices.find((peerIndex) =>
-        isSnapshotPoster(
-            size.participants,
-            size.finalHeight,
-            h.getPeer(peerIndex).address as Address
+): Promise<SizeTriggeredPost[]> {
+    for (const peerIndex of peerIndices)
+        await h
+            .control(h.getPeer(peerIndex))
+            .stub.restorePostStateSnapshot()
+            .request();
+    return Promise.all(
+        peerIndices.map((peerIndex) =>
+            postWhenStoredProofGrown(h, peerIndex, forkId)
         )
     );
-    if (poster === undefined)
-        throw new Error("no peer of the set posts this final point");
-    return poster;
 }
 
 /** Runs peer `peerIndex`'s `postWhenStoredProofGrown` of `forkId` and returns what it did. */

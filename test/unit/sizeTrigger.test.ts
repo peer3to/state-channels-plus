@@ -1,8 +1,4 @@
-import {
-    isSnapshotPostDue,
-    isSnapshotPoster
-} from "@/stateManager/snapshotUpdate/sizeTrigger";
-import * as factory from "@test/factory";
+import { isSnapshotPostDue } from "@/stateManager/snapshotUpdate/sizeTrigger";
 import { expect } from "chai";
 
 describe("sizeTrigger", function () {
@@ -19,12 +15,15 @@ describe("sizeTrigger", function () {
             ).to.equal(false);
         });
 
-        it("one hop far above half the upload cap -> not due: the next final point brings one hop back", function () {
+        it("one hop one byte above half the upload cap -> due: the hop count does not matter", function () {
             expect(
-                isSnapshotPostDue(
-                    { hopCount: 1, encodedHopBytes: 30_000 },
-                    1_024n
-                )
+                isSnapshotPostDue({ hopCount: 1, encodedHopBytes: 513 }, 1_024n)
+            ).to.equal(true);
+        });
+
+        it("one hop at exactly half the upload cap -> not due", function () {
+            expect(
+                isSnapshotPostDue({ hopCount: 1, encodedHopBytes: 512 }, 1_024n)
             ).to.equal(false);
         });
 
@@ -32,38 +31,6 @@ describe("sizeTrigger", function () {
             expect(
                 isSnapshotPostDue({ hopCount: 0, encodedHopBytes: 0 }, 0n)
             ).to.equal(false);
-        });
-    });
-
-    describe("isSnapshotPoster", function () {
-        it("the participant at the final height modulo the participant count -> poster", function () {
-            const participants = [
-                factory.randomAddress(),
-                factory.randomAddress(),
-                factory.randomAddress()
-            ];
-
-            expect(isSnapshotPoster(participants, 7, participants[1])).to.equal(
-                true
-            );
-        });
-
-        it("another participant -> not poster", function () {
-            const participants = [
-                factory.randomAddress(),
-                factory.randomAddress(),
-                factory.randomAddress()
-            ];
-
-            expect(isSnapshotPoster(participants, 7, participants[0])).to.equal(
-                false
-            );
-        });
-
-        it("no participant -> nobody posts", function () {
-            expect(isSnapshotPoster([], 7, factory.randomAddress())).to.equal(
-                false
-            );
         });
     });
 });

@@ -13,4 +13,4 @@ built afterwards fits the cap.
 
 ## Tests
 
-- `a leaver whose own exit post never lands, then a final point above its exit -> the remaining members' stored proof passes the bound, one of them posts its final point, every remaining peer re-roots on it and the exit lands`: REQ-PROOFSTORE-11-JKK01Y.T1.P6
+- `a leaver whose own exit post never lands, then a final point above its exit -> the remaining members' stored proof passes the bound, their size-triggered posts land its final point, every remaining peer re-roots on it and the exit lands`: REQ-PROOFSTORE-11-JKK01Y.T1.P6

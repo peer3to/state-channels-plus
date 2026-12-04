@@ -387,19 +387,22 @@ implementation choice under the design owner's F11 and F13. They keep
 **<a id="req-proofstore-11-jkk01y"></a>`REQ-PROOFSTORE-11-JKK01Y` — A snapshot update when the stored proof
 grows.** After each advance of the stored proof of the active fork
 ([`REQ-PROOFSTORE-2-DBN7SY`](proof-store.md#req-proofstore-2-dbn7sy)), a participant MUST check
-whether the record is due for a snapshot update: it holds two hops or more, and its hops encode to
-more than half of the chain's dispute upload cap. The hops are measured as a dispute carries them:
-the state proof from the anchor to the final point and the milestone snapshots its walk reads. One
-hop is never due, since the next final point above a new anchor brings one hop back. When the record
-is due, exactly one participant posts its final point as a same-fork snapshot update: the
-participant at the final point's height modulo the participant count, in the order of the final
-point's snapshot. No update is sent while the fork has a dispute window, or while the chain holds an
-inbound block that the final point has not consumed; the chain refuses both. A refused, failed or
-skipped post is asked again at the next advance, and a later final point names the next
-participant. Every peer, the poster included, moves its stored proof to the posted snapshot only
+whether the record is due for a snapshot update: its hops encode to more than half of the chain's
+dispute upload cap, whatever their count. The hops are measured as a dispute carries them: the state
+proof from the anchor to the final point and the milestone snapshots its walk reads. When the record
+is due, the participant posts its final point itself as a same-fork snapshot update; it waits for
+no designated poster. Every participant whose record is due may post the same final point: one post
+lands, and the chain refuses the others, which change nothing and are only logged. No update is
+sent while the fork has a dispute window, or while the chain holds an inbound block that the final
+point has not consumed; the chain refuses both. A refused, failed or skipped post is asked again at
+the next advance. Every peer, a poster included, moves its stored proof to the posted snapshot only
 through the chain anchor advance ([`REQ-PROOFSTORE-4-XB8Z9W`](proof-store.md#req-proofstore-4-xb8z9w)).
-The bound, the poster rule and the trigger: Decided (2026-12-04): implementation choice under the
-design owner's B3 ([`OQ-SPEC-PROOFSTORE-10-66ZDB2` (Snapshot updates that bound the stored proof)](../open-questions.md#oq-spec-proofstore-10-66zdb2)).
+Decided by the design owner (review of 2026-12-04): "this node automatically posts the finalized
+snapshot itself. Do not wait for a designated poster or require two hops. Other peers may race to
+post; that is fine for now." The byte limit and the check after each advance: Decided
+(2026-12-04): implementation choice
+([`OQ-SPEC-PROOFSTORE-10-66ZDB2` (Snapshot updates that bound the stored proof)](../open-questions.md#oq-spec-proofstore-10-66zdb2)).
+Coordinated posting is future work.
 
 ## Assumptions and constraints
 
@@ -415,8 +418,8 @@ design owner's B3 ([`OQ-SPEC-PROOFSTORE-10-66ZDB2` (Snapshot updates that bound 
   becomes the anchor.
 - Direct access is the aim. The stored proof spares the walk over history, but its size grows with
   the hops kept between anchor advances. The size-triggered snapshot update
-  ([`REQ-PROOFSTORE-11-JKK01Y`](proof-store.md#req-proofstore-11-jkk01y)) bounds it only while the
-  named participant posts and the chain takes the update: a fork with a dispute window, or an
+  ([`REQ-PROOFSTORE-11-JKK01Y`](proof-store.md#req-proofstore-11-jkk01y)) bounds it only while a
+  participant posts and the chain takes the update: a fork with a dispute window, or an
   inbound block that no final point consumes, holds the record at its size until that clears.
 - Pruning ([`REQ-PROOFSTORE-8-R38KY5`](proof-store.md#req-proofstore-8-r38ky5)) replaces the decisions on
   [`OQ-SPEC-PROOFSTORE-1-H52WPZ` (Retention rule for pruning below the on-chain snapshot)](../open-questions.md#oq-spec-proofstore-1-h52wpz) and
@@ -503,12 +506,12 @@ trust boundary is proof intake: a received proof is untrusted until it verifies.
   the leaver's signature. With the consumed inbound runs held and a minimal form that verifies, the
   record has at most one hop for each leave since the anchor, plus one; a join adds none, and a JOIN that is consumed without seating counts like a join and a leave. A
   participant that forces many leaves still grows every peer's stored proof and the disputes built
-  from it. Once the hops pass half of the dispute upload cap, the next named participant posts the
-  final point and every peer re-roots there
-  ([`REQ-PROOFSTORE-11-JKK01Y`](proof-store.md#req-proofstore-11-jkk01y)). Residual: a named
-  participant that does not post delays the update by one final point each time; a member that
-  keeps an inbound block pending (a top-up each round) or keeps a dispute window open holds the
-  record above the bound while it does.
+  from it. Once the hops pass half of the dispute upload cap, every participant whose record is
+  due posts the final point, one post lands and every peer re-roots there
+  ([`REQ-PROOFSTORE-11-JKK01Y`](proof-store.md#req-proofstore-11-jkk01y)). Residual: the racing
+  posts cost each poster the gas of a refused transaction; when one hop alone passes the bound,
+  every final point is due again and is posted; a member that keeps an inbound block pending (a
+  top-up each round) or keeps a dispute window open holds the record above the bound while it does.
 
 ## Verification and test plan
 
@@ -1117,29 +1120,33 @@ From every earlier final point the proof is extended or lost own block, walked f
 **Setup and stimulus:**
 
 A channel with a small dispute upload cap. A leaver whose own exit post never lands keeps its exit
-hop; the remaining members author a final point above it, so the record holds two hops. Ask each
-member whether it posts, with and without an unconsumed inbound block on chain and a dispute window
-on the fork; let the trigger run on its own in a live channel.
+hop; the remaining members author a final point above it, so the record holds two hops. Let every
+member post at once, and ask one with an unconsumed inbound block on chain and on a fork with a
+dispute window; in a three-peer channel ask a member whose record holds one hop above the bound;
+let the trigger run on its own in a live channel.
 
 **Expected result:**
 
-Only a due record makes a post; only the named participant sends it; nothing is sent with pending
-inbound or on a disputed fork; a live post moves the chain anchor and every peer's stored proof to
-the posted snapshot, and the exit lands.
+Only a due record makes a post, whatever its hop count; of members posting at once one post lands
+and the others are refused with no other effect; nothing is sent with pending inbound or on a
+disputed fork; a live post moves the chain anchor and every peer's stored proof to the posted
+snapshot, and the exit lands.
 
 **Required permutations:**
 
-<a id="req-proofstore-11-jkk01y.t1.p1"></a>`REQ-PROOFSTORE-11-JKK01Y.T1.P1` — One hop above half the cap: not due, nothing is posted.
+<a id="req-proofstore-11-jkk01y.t1.p1"></a>`REQ-PROOFSTORE-11-JKK01Y.T1.P1` — One hop above half the cap: due; the member posts, and the chain anchor is its final point.
 
 <a id="req-proofstore-11-jkk01y.t1.p2"></a>`REQ-PROOFSTORE-11-JKK01Y.T1.P2` — Two hops encoding to exactly half the cap: not due.
 
-<a id="req-proofstore-11-jkk01y.t1.p3"></a>`REQ-PROOFSTORE-11-JKK01Y.T1.P3` — A due record at a participant the final point does not name: it sends nothing.
+<a id="req-proofstore-11-jkk01y.t1.p3"></a>`REQ-PROOFSTORE-11-JKK01Y.T1.P3` — Every remaining member, its record due at the same final point, posts at once: one post lands, the others end refused, and the chain anchor is that final point.
 
-<a id="req-proofstore-11-jkk01y.t1.p4"></a>`REQ-PROOFSTORE-11-JKK01Y.T1.P4` — A due record at the named participant with an inbound block on chain that the final point has not consumed: nothing is sent.
+<a id="req-proofstore-11-jkk01y.t1.p4"></a>`REQ-PROOFSTORE-11-JKK01Y.T1.P4` — A due record with an inbound block on chain that the final point has not consumed: nothing is sent.
 
-<a id="req-proofstore-11-jkk01y.t1.p5"></a>`REQ-PROOFSTORE-11-JKK01Y.T1.P5` — A due record at the named participant on a fork with a dispute window: nothing is sent.
+<a id="req-proofstore-11-jkk01y.t1.p5"></a>`REQ-PROOFSTORE-11-JKK01Y.T1.P5` — A due record on a fork with a dispute window: nothing is sent.
 
-<a id="req-proofstore-11-jkk01y.t1.p6"></a>`REQ-PROOFSTORE-11-JKK01Y.T1.P6` — A live channel whose record passes the bound after a leave: one member posts the final point, every remaining peer's stored proof is anchored at the posted snapshot, and the leaver is out of the chain snapshot.
+<a id="req-proofstore-11-jkk01y.t1.p6"></a>`REQ-PROOFSTORE-11-JKK01Y.T1.P6` — A live channel whose record passes the bound after a leave: the remaining members' posts land the final point, every remaining peer's stored proof is anchored at the posted snapshot, and the leaver is out of the chain snapshot.
+
+<a id="req-proofstore-11-jkk01y.t1.p7"></a>`REQ-PROOFSTORE-11-JKK01Y.T1.P7` — One hop encoding to exactly half the cap: not due.
 
 ## Future Work
 

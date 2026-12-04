@@ -160,6 +160,7 @@ export type StubKey =
     | "joinSignatureCreateRpcMethods"
     | "disputeAckCreateRpcMethods"
     | "postStateSnapshotWait"
+    | "requestSizeTriggeredPost"
     | "unsafeSetLatestState"
     | "blockedInitHandshake"
     | "captureInitHandshake"

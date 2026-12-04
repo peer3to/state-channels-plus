@@ -777,7 +777,7 @@ Specification cases tested: 29/29.
 Specification cases tested: 22/22.
 
 [`REQ-PROOFSTORE-11-JKK01Y` (A snapshot update when the stored proof grows)](../specification/storage/proof-store.md#req-proofstore-11-jkk01y)
-Specification cases tested: 6/6.
+Specification cases tested: 7/7.
 
 [`REQ-PSCSTORE-1-7BDTEV` (Change points from the tail snapshots)](../specification/disputes/state-proofs.md#req-pscstore-1-7bdtev)
 Specification cases tested: 2/2.

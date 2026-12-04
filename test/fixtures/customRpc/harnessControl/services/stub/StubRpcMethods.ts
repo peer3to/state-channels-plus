@@ -752,6 +752,21 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
     }
 
     /**
+     * Suppress this peer's size-triggered posts: an advance of its stored
+     * proof schedules none. A direct `postWhenStoredProofGrown` still runs.
+     */
+    public stubSizeTriggeredPost(): boolean {
+        const snapshotUpdateService = this.service.sm.snapshotUpdateService;
+        if (!this.service.stubOriginals.has("requestSizeTriggeredPost"))
+            this.service.stubOriginals.set(
+                "requestSizeTriggeredPost",
+                snapshotUpdateService.requestSizeTriggeredPost
+            );
+        snapshotUpdateService.requestSizeTriggeredPost = () => undefined;
+        return true;
+    }
+
+    /**
      * Wrap `unsafeSetLatestState` so it records when it fires (queried via
      * `wasUnsafeSetLatestStateCalled`) but still runs the original.
      */
