@@ -1,0 +1,1029 @@
+{
+    "config": {
+        "lightClientDedicatedThread": true,
+        "lightClientCompareReads": false,
+        "lightClientNode": false,
+        "warmUpHands": 2,
+        "tables": 2,
+        "botsPerTable": 3,
+        "targetHands": 20,
+        "runSdkInThread": true,
+        "vmDedicatedThread": true,
+        "nodeBin": "/srv/lc-bench/zero-fee-node-9b08dff.bin",
+        "deployment": {
+            "pokerZKFacet": "0x700b6A60ce7EaaEA56F065753d8dcB9653dbAD35",
+            "pokerSeatFacet": "0xA15BB66138824a1c7167f5E85b957d04Dd34E468",
+            "pokerBettingFacet": "0xb19b36b1456E65E3A6D514D3F715f204BD59f431",
+            "pokerHandFacet": "0x8ce361602B935680E8DeC218b820ff5056BeB7af",
+            "pokerGameFlowFacet": "0xe1Aa25618fA0c7A1CFDab5d6B456af611873b629",
+            "pokerStateMachineFacet": "0xe1DA8919f262Ee86f9BE05059C9280142CF23f48",
+            "pokerUtilityFacet": "0x0C8E79F3534B00D9a3D4a856B665Bf4eBC22f2ba",
+            "pokerPrecompileFacet": "0xeD1DB453C3156Ff3155a97AD217b3087D5Dc5f6E",
+            "pokerBootstrapFacet": "0xf7Cd8fa9b94DB2Aa972023b379c7f72c65E4De9D",
+            "pokerDiamond": "0x12975173B87F7595EE45dFFb2Ab812ECE596Bf84",
+            "pokerConsumerFacet": "0x82Dc47734901ee7d4f4232f398752cB9Dd5dACcC",
+            "stateChannelManagerProxy": "0x5B3120d0dA5FDcBA7aef87A9c3c64829C1c0D76B"
+        }
+    },
+    "handsByTable": [20, 20],
+    "timedOut": false,
+    "playSeconds": 173.668,
+    "bots": [
+        {
+            "table": 0,
+            "bot": 0,
+            "address": "0x1Eeb055CEe068e502bd73E3a5012A180CBbc811E",
+            "hands": 20,
+            "status": "playing",
+            "runtimes": 1,
+            "reads": [
+                {
+                    "counts": {
+                        "lightClient": {
+                            "fromPushedState": 0,
+                            "withFallbackRead": 0,
+                            "leftToNodes": 0,
+                            "failed": 0,
+                            "unsupported": 1277
+                        },
+                        "pushedState": {
+                            "acceptedBlocks": 0,
+                            "refusedBlocks": 0,
+                            "resubscriptions": 0
+                        },
+                        "readComparisons": {
+                            "matched": 0,
+                            "differed": 0,
+                            "notCompared": 0
+                        },
+                        "gasComparisons": {
+                            "compared": 0,
+                            "notLocal": 0,
+                            "failed": 0
+                        },
+                        "gasEstimates": []
+                    },
+                    "hostLoop": {
+                        "mainThread": false,
+                        "threadId": 1,
+                        "delayMs": {
+                            "p50": 10.100735,
+                            "p99": 21.266431,
+                            "max": 52.068351,
+                            "mean": 10.65724107197929
+                        },
+                        "utilization": 0.1412506687276795,
+                        "durationMs": 189379.382793
+                    },
+                    "lightClientStarted": false,
+                    "lightClientVerifierWorkerStarted": false,
+                    "lightClientVerifierInvocations": null
+                }
+            ],
+            "errors": []
+        },
+        {
+            "table": 0,
+            "bot": 1,
+            "address": "0xca2532c6b881aD734d504C66228232314fc9c85a",
+            "hands": 20,
+            "status": "playing",
+            "runtimes": 1,
+            "reads": [
+                {
+                    "counts": {
+                        "lightClient": {
+                            "fromPushedState": 0,
+                            "withFallbackRead": 0,
+                            "leftToNodes": 0,
+                            "failed": 0,
+                            "unsupported": 1776
+                        },
+                        "pushedState": {
+                            "acceptedBlocks": 0,
+                            "refusedBlocks": 0,
+                            "resubscriptions": 0
+                        },
+                        "readComparisons": {
+                            "matched": 0,
+                            "differed": 0,
+                            "notCompared": 0
+                        },
+                        "gasComparisons": {
+                            "compared": 0,
+                            "notLocal": 0,
+                            "failed": 0
+                        },
+                        "gasEstimates": []
+                    },
+                    "hostLoop": {
+                        "mainThread": false,
+                        "threadId": 2,
+                        "delayMs": {
+                            "p50": 10.100735,
+                            "p99": 20.627455,
+                            "max": 49.479679,
+                            "mean": 10.660124191419884
+                        },
+                        "utilization": 0.1415025704009943,
+                        "durationMs": 189351.279147
+                    },
+                    "lightClientStarted": false,
+                    "lightClientVerifierWorkerStarted": false,
+                    "lightClientVerifierInvocations": null
+                }
+            ],
+            "errors": []
+        },
+        {
+            "table": 0,
+            "bot": 2,
+            "address": "0x443d090c63931EFf49D7489c49a97e8eFeAB51F0",
+            "hands": 20,
+            "status": "playing",
+            "runtimes": 1,
+            "reads": [
+                {
+                    "counts": {
+                        "lightClient": {
+                            "fromPushedState": 0,
+                            "withFallbackRead": 0,
+                            "leftToNodes": 0,
+                            "failed": 0,
+                            "unsupported": 1785
+                        },
+                        "pushedState": {
+                            "acceptedBlocks": 0,
+                            "refusedBlocks": 0,
+                            "resubscriptions": 0
+                        },
+                        "readComparisons": {
+                            "matched": 0,
+                            "differed": 0,
+                            "notCompared": 0
+                        },
+                        "gasComparisons": {
+                            "compared": 0,
+                            "notLocal": 0,
+                            "failed": 0
+                        },
+                        "gasEstimates": []
+                    },
+                    "hostLoop": {
+                        "mainThread": false,
+                        "threadId": 25,
+                        "delayMs": {
+                            "p50": 10.100735,
+                            "p99": 20.414463,
+                            "max": 51.838975,
+                            "mean": 10.64764179340349
+                        },
+                        "utilization": 0.14257755588931242,
+                        "durationMs": 181109.56728800002
+                    },
+                    "lightClientStarted": false,
+                    "lightClientVerifierWorkerStarted": false,
+                    "lightClientVerifierInvocations": null
+                }
+            ],
+            "errors": []
+        },
+        {
+            "table": 1,
+            "bot": 0,
+            "address": "0x07566e381227a690f4628c77E4a62be4d0515DdC",
+            "hands": 20,
+            "status": "playing",
+            "runtimes": 1,
+            "reads": [
+                {
+                    "counts": {
+                        "lightClient": {
+                            "fromPushedState": 0,
+                            "withFallbackRead": 0,
+                            "leftToNodes": 0,
+                            "failed": 0,
+                            "unsupported": 1303
+                        },
+                        "pushedState": {
+                            "acceptedBlocks": 0,
+                            "refusedBlocks": 0,
+                            "resubscriptions": 0
+                        },
+                        "readComparisons": {
+                            "matched": 0,
+                            "differed": 0,
+                            "notCompared": 0
+                        },
+                        "gasComparisons": {
+                            "compared": 0,
+                            "notLocal": 0,
+                            "failed": 0
+                        },
+                        "gasEstimates": []
+                    },
+                    "hostLoop": {
+                        "mainThread": false,
+                        "threadId": 13,
+                        "delayMs": {
+                            "p50": 10.100735,
+                            "p99": 20.561919,
+                            "max": 40.534015,
+                            "mean": 10.65722832215693
+                        },
+                        "utilization": 0.1407547532126824,
+                        "durationMs": 184992.91826900002
+                    },
+                    "lightClientStarted": false,
+                    "lightClientVerifierWorkerStarted": false,
+                    "lightClientVerifierInvocations": null
+                }
+            ],
+            "errors": []
+        },
+        {
+            "table": 1,
+            "bot": 1,
+            "address": "0xD7383C8a0Bd5491A350675276ffc31F742a21527",
+            "hands": 20,
+            "status": "playing",
+            "runtimes": 1,
+            "reads": [
+                {
+                    "counts": {
+                        "lightClient": {
+                            "fromPushedState": 0,
+                            "withFallbackRead": 0,
+                            "leftToNodes": 0,
+                            "failed": 0,
+                            "unsupported": 1751
+                        },
+                        "pushedState": {
+                            "acceptedBlocks": 0,
+                            "refusedBlocks": 0,
+                            "resubscriptions": 0
+                        },
+                        "readComparisons": {
+                            "matched": 0,
+                            "differed": 0,
+                            "notCompared": 0
+                        },
+                        "gasComparisons": {
+                            "compared": 0,
+                            "notLocal": 0,
+                            "failed": 0
+                        },
+                        "gasEstimates": []
+                    },
+                    "hostLoop": {
+                        "mainThread": false,
+                        "threadId": 14,
+                        "delayMs": {
+                            "p50": 10.100735,
+                            "p99": 20.987903,
+                            "max": 54.460415,
+                            "mean": 10.662284340459863
+                        },
+                        "utilization": 0.14188713847562998,
+                        "durationMs": 185031.48707700003
+                    },
+                    "lightClientStarted": false,
+                    "lightClientVerifierWorkerStarted": false,
+                    "lightClientVerifierInvocations": null
+                }
+            ],
+            "errors": []
+        },
+        {
+            "table": 1,
+            "bot": 2,
+            "address": "0x5F8F6Ce7A3D13696A99D874ef1883A0D81dd2Aa8",
+            "hands": 20,
+            "status": "playing",
+            "runtimes": 1,
+            "reads": [
+                {
+                    "counts": {
+                        "lightClient": {
+                            "fromPushedState": 0,
+                            "withFallbackRead": 0,
+                            "leftToNodes": 0,
+                            "failed": 0,
+                            "unsupported": 1787
+                        },
+                        "pushedState": {
+                            "acceptedBlocks": 0,
+                            "refusedBlocks": 0,
+                            "resubscriptions": 0
+                        },
+                        "readComparisons": {
+                            "matched": 0,
+                            "differed": 0,
+                            "notCompared": 0
+                        },
+                        "gasComparisons": {
+                            "compared": 0,
+                            "notLocal": 0,
+                            "failed": 0
+                        },
+                        "gasEstimates": []
+                    },
+                    "hostLoop": {
+                        "mainThread": false,
+                        "threadId": 31,
+                        "delayMs": {
+                            "p50": 10.100735,
+                            "p99": 20.365311,
+                            "max": 40.402943,
+                            "mean": 10.63788631599183
+                        },
+                        "utilization": 0.1411931172063923,
+                        "durationMs": 177082.793317
+                    },
+                    "lightClientStarted": false,
+                    "lightClientVerifierWorkerStarted": false,
+                    "lightClientVerifierInvocations": null
+                }
+            ],
+            "errors": []
+        }
+    ],
+    "totals": {
+        "runtimesRead": 6,
+        "fromPushedState": 0,
+        "withFallbackRead": 0,
+        "leftToNodes": 0,
+        "failed": 0,
+        "unsupported": 9679,
+        "matched": 0,
+        "differed": 0,
+        "notCompared": 0,
+        "compared": 0,
+        "differing": 0,
+        "errors": 0
+    },
+    "requests": {
+        "warmUpHands": 2,
+        "total": {
+            "total": 10094,
+            "byMethod": {
+                "eth_chainId": 12,
+                "eth_subscribe": 24,
+                "rpc_methods": 12,
+                "eth_call": 9669,
+                "eth_blockNumber": 284,
+                "eth_getBlockByNumber": 24,
+                "eth_getTransactionCount": 16,
+                "state_getStorage": 6,
+                "eth_sendRawTransaction": 6,
+                "eth_getTransactionReceipt": 25,
+                "eth_getTransactionByHash": 12,
+                "eth_estimateGas": 4
+            },
+            "byClass": {
+                "nodeBound": 87,
+                "lightClientProtocol": 0,
+                "answerable": 9681,
+                "other": 326
+            }
+        },
+        "bytes": 22218099,
+        "byMethodFromProxies": {
+            "eth_chainId": 12,
+            "eth_subscribe": 24,
+            "rpc_methods": 12,
+            "eth_call": 9669,
+            "eth_blockNumber": 284,
+            "eth_getBlockByNumber": 24,
+            "eth_getTransactionCount": 16,
+            "state_getStorage": 6,
+            "eth_sendRawTransaction": 6,
+            "eth_getTransactionReceipt": 25,
+            "eth_getTransactionByHash": 12,
+            "eth_estimateGas": 4
+        },
+        "perTable": [
+            {
+                "table": 0,
+                "handsBeforeReady": 1,
+                "handsCounted": 19,
+                "setup": {
+                    "total": 244,
+                    "byMethod": {
+                        "eth_chainId": 6,
+                        "eth_subscribe": 12,
+                        "rpc_methods": 6,
+                        "eth_call": 158,
+                        "eth_blockNumber": 28,
+                        "eth_getBlockByNumber": 11,
+                        "eth_getTransactionCount": 6,
+                        "state_getStorage": 2,
+                        "eth_sendRawTransaction": 2,
+                        "eth_getTransactionReceipt": 8,
+                        "eth_getTransactionByHash": 4,
+                        "eth_estimateGas": 1
+                    },
+                    "byClass": {
+                        "nodeBound": 35,
+                        "lightClientProtocol": 0,
+                        "answerable": 162,
+                        "other": 47
+                    }
+                },
+                "hands": [
+                    {
+                        "total": 209,
+                        "byMethod": {
+                            "eth_call": 186,
+                            "eth_blockNumber": 11,
+                            "eth_estimateGas": 1,
+                            "state_getStorage": 1,
+                            "eth_sendRawTransaction": 1,
+                            "eth_getTransactionReceipt": 4,
+                            "eth_getTransactionCount": 2,
+                            "eth_getTransactionByHash": 2,
+                            "eth_getBlockByNumber": 1
+                        },
+                        "byClass": {
+                            "nodeBound": 8,
+                            "lightClientProtocol": 0,
+                            "answerable": 188,
+                            "other": 13
+                        }
+                    },
+                    {
+                        "total": 260,
+                        "byMethod": {
+                            "eth_call": 252,
+                            "eth_blockNumber": 8
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 252,
+                            "other": 8
+                        }
+                    },
+                    {
+                        "total": 244,
+                        "byMethod": {
+                            "eth_call": 238,
+                            "eth_blockNumber": 6
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 238,
+                            "other": 6
+                        }
+                    },
+                    {
+                        "total": 246,
+                        "byMethod": {
+                            "eth_call": 240,
+                            "eth_blockNumber": 6
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 240,
+                            "other": 6
+                        }
+                    },
+                    {
+                        "total": 254,
+                        "byMethod": {
+                            "eth_call": 250,
+                            "eth_blockNumber": 4
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 250,
+                            "other": 4
+                        }
+                    },
+                    {
+                        "total": 261,
+                        "byMethod": {
+                            "eth_call": 255,
+                            "eth_blockNumber": 6
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 255,
+                            "other": 6
+                        }
+                    },
+                    {
+                        "total": 261,
+                        "byMethod": {
+                            "eth_call": 256,
+                            "eth_blockNumber": 5
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 256,
+                            "other": 5
+                        }
+                    },
+                    {
+                        "total": 247,
+                        "byMethod": {
+                            "eth_call": 241,
+                            "eth_blockNumber": 6
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 241,
+                            "other": 6
+                        }
+                    },
+                    {
+                        "total": 250,
+                        "byMethod": {
+                            "eth_call": 244,
+                            "eth_blockNumber": 6
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 244,
+                            "other": 6
+                        }
+                    },
+                    {
+                        "total": 259,
+                        "byMethod": {
+                            "eth_call": 253,
+                            "eth_blockNumber": 6
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 253,
+                            "other": 6
+                        }
+                    },
+                    {
+                        "total": 258,
+                        "byMethod": {
+                            "eth_call": 252,
+                            "eth_blockNumber": 6
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 252,
+                            "other": 6
+                        }
+                    },
+                    {
+                        "total": 255,
+                        "byMethod": {
+                            "eth_call": 249,
+                            "eth_blockNumber": 6
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 249,
+                            "other": 6
+                        }
+                    },
+                    {
+                        "total": 254,
+                        "byMethod": {
+                            "eth_call": 248,
+                            "eth_blockNumber": 6
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 248,
+                            "other": 6
+                        }
+                    },
+                    {
+                        "total": 256,
+                        "byMethod": {
+                            "eth_call": 250,
+                            "eth_blockNumber": 6
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 250,
+                            "other": 6
+                        }
+                    },
+                    {
+                        "total": 254,
+                        "byMethod": {
+                            "eth_call": 249,
+                            "eth_blockNumber": 5
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 249,
+                            "other": 5
+                        }
+                    },
+                    {
+                        "total": 234,
+                        "byMethod": {
+                            "eth_call": 228,
+                            "eth_blockNumber": 6
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 228,
+                            "other": 6
+                        }
+                    },
+                    {
+                        "total": 249,
+                        "byMethod": {
+                            "eth_call": 245,
+                            "eth_blockNumber": 4
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 245,
+                            "other": 4
+                        }
+                    },
+                    {
+                        "total": 257,
+                        "byMethod": {
+                            "eth_call": 251,
+                            "eth_blockNumber": 6
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 251,
+                            "other": 6
+                        }
+                    },
+                    {
+                        "total": 248,
+                        "byMethod": {
+                            "eth_call": 244,
+                            "eth_blockNumber": 4
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 244,
+                            "other": 4
+                        }
+                    }
+                ],
+                "tail": {
+                    "total": 48,
+                    "byMethod": {
+                        "eth_call": 44,
+                        "eth_blockNumber": 4
+                    },
+                    "byClass": {
+                        "nodeBound": 0,
+                        "lightClientProtocol": 0,
+                        "answerable": 44,
+                        "other": 4
+                    }
+                },
+                "steadyPerHand": {
+                    "total": 252.1764705882353,
+                    "byMethod": {
+                        "eth_call": 246.64705882352942,
+                        "eth_blockNumber": 5.529411764705882
+                    },
+                    "byClass": {
+                        "nodeBound": 0,
+                        "lightClientProtocol": 0,
+                        "answerable": 246.64705882352942,
+                        "other": 5.529411764705882
+                    }
+                }
+            },
+            {
+                "table": 1,
+                "handsBeforeReady": 1,
+                "handsCounted": 19,
+                "setup": {
+                    "total": 270,
+                    "byMethod": {
+                        "eth_chainId": 6,
+                        "eth_subscribe": 12,
+                        "rpc_methods": 6,
+                        "eth_call": 185,
+                        "eth_blockNumber": 26,
+                        "eth_getBlockByNumber": 11,
+                        "eth_getTransactionCount": 6,
+                        "state_getStorage": 2,
+                        "eth_sendRawTransaction": 2,
+                        "eth_getTransactionReceipt": 9,
+                        "eth_getTransactionByHash": 4,
+                        "eth_estimateGas": 1
+                    },
+                    "byClass": {
+                        "nodeBound": 36,
+                        "lightClientProtocol": 0,
+                        "answerable": 189,
+                        "other": 45
+                    }
+                },
+                "hands": [
+                    {
+                        "total": 204,
+                        "byMethod": {
+                            "eth_call": 180,
+                            "eth_blockNumber": 12,
+                            "eth_estimateGas": 1,
+                            "state_getStorage": 1,
+                            "eth_sendRawTransaction": 1,
+                            "eth_getTransactionReceipt": 4,
+                            "eth_getTransactionCount": 2,
+                            "eth_getTransactionByHash": 2,
+                            "eth_getBlockByNumber": 1
+                        },
+                        "byClass": {
+                            "nodeBound": 8,
+                            "lightClientProtocol": 0,
+                            "answerable": 182,
+                            "other": 14
+                        }
+                    },
+                    {
+                        "total": 262,
+                        "byMethod": {
+                            "eth_call": 256,
+                            "eth_blockNumber": 6
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 256,
+                            "other": 6
+                        }
+                    },
+                    {
+                        "total": 253,
+                        "byMethod": {
+                            "eth_call": 247,
+                            "eth_blockNumber": 6
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 247,
+                            "other": 6
+                        }
+                    },
+                    {
+                        "total": 247,
+                        "byMethod": {
+                            "eth_call": 241,
+                            "eth_blockNumber": 6
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 241,
+                            "other": 6
+                        }
+                    },
+                    {
+                        "total": 247,
+                        "byMethod": {
+                            "eth_call": 242,
+                            "eth_blockNumber": 5
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 242,
+                            "other": 5
+                        }
+                    },
+                    {
+                        "total": 248,
+                        "byMethod": {
+                            "eth_call": 242,
+                            "eth_blockNumber": 6
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 242,
+                            "other": 6
+                        }
+                    },
+                    {
+                        "total": 260,
+                        "byMethod": {
+                            "eth_call": 255,
+                            "eth_blockNumber": 5
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 255,
+                            "other": 5
+                        }
+                    },
+                    {
+                        "total": 256,
+                        "byMethod": {
+                            "eth_call": 250,
+                            "eth_blockNumber": 6
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 250,
+                            "other": 6
+                        }
+                    },
+                    {
+                        "total": 250,
+                        "byMethod": {
+                            "eth_call": 245,
+                            "eth_blockNumber": 5
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 245,
+                            "other": 5
+                        }
+                    },
+                    {
+                        "total": 268,
+                        "byMethod": {
+                            "eth_call": 262,
+                            "eth_blockNumber": 6
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 262,
+                            "other": 6
+                        }
+                    },
+                    {
+                        "total": 256,
+                        "byMethod": {
+                            "eth_call": 250,
+                            "eth_blockNumber": 6
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 250,
+                            "other": 6
+                        }
+                    },
+                    {
+                        "total": 269,
+                        "byMethod": {
+                            "eth_call": 263,
+                            "eth_blockNumber": 6
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 263,
+                            "other": 6
+                        }
+                    },
+                    {
+                        "total": 254,
+                        "byMethod": {
+                            "eth_call": 248,
+                            "eth_blockNumber": 6
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 248,
+                            "other": 6
+                        }
+                    },
+                    {
+                        "total": 240,
+                        "byMethod": {
+                            "eth_call": 234,
+                            "eth_blockNumber": 6
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 234,
+                            "other": 6
+                        }
+                    },
+                    {
+                        "total": 255,
+                        "byMethod": {
+                            "eth_call": 249,
+                            "eth_blockNumber": 6
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 249,
+                            "other": 6
+                        }
+                    },
+                    {
+                        "total": 242,
+                        "byMethod": {
+                            "eth_call": 239,
+                            "eth_blockNumber": 3
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 239,
+                            "other": 3
+                        }
+                    },
+                    {
+                        "total": 258,
+                        "byMethod": {
+                            "eth_call": 252,
+                            "eth_blockNumber": 6
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 252,
+                            "other": 6
+                        }
+                    },
+                    {
+                        "total": 245,
+                        "byMethod": {
+                            "eth_call": 240,
+                            "eth_blockNumber": 5
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 240,
+                            "other": 5
+                        }
+                    },
+                    {
+                        "total": 249,
+                        "byMethod": {
+                            "eth_call": 244,
+                            "eth_blockNumber": 5
+                        },
+                        "byClass": {
+                            "nodeBound": 0,
+                            "lightClientProtocol": 0,
+                            "answerable": 244,
+                            "other": 5
+                        }
+                    }
+                ],
+                "tail": {
+                    "total": 13,
+                    "byMethod": {
+                        "eth_call": 12,
+                        "eth_blockNumber": 1
+                    },
+                    "byClass": {
+                        "nodeBound": 0,
+                        "lightClientProtocol": 0,
+                        "answerable": 12,
+                        "other": 1
+                    }
+                },
+                "steadyPerHand": {
+                    "total": 252.76470588235293,
+                    "byMethod": {
+                        "eth_call": 247.23529411764707,
+                        "eth_blockNumber": 5.529411764705881
+                    },
+                    "byClass": {
+                        "nodeBound": 0,
+                        "lightClientProtocol": 0,
+                        "answerable": 247.23529411764707,
+                        "other": 5.529411764705881
+                    }
+                }
+            }
+        ]
+    },
+    "wallSeconds": 253.342
+}

@@ -14,7 +14,9 @@ On 2026-11-28 PR #3 took PR #8's node (`bebaa76`): keys are pushed as the blocks
 watched key stays watched until its subscription ends. On 2026-12-03 and 2026-12-04 three more farm
 runs measured requests per poker hand (Channel flows, Poker hands), the node's capacity with
 receive-only peers (Capacity with receive-only peers) and the node's time per block by stage (Node
-cost per block); their result files are in `docs/bench/`.
+cost per block); their result files are in `docs/bench/`. On 2026-12-04 the gate ran with the light
+client on (Farm validation, Run of 2026-12-04), the host thread's event loop was measured again (Worker
+placement) and the receive-only ramp ran with 9 peer hosts.
 
 ## What is compared
 
@@ -151,7 +153,7 @@ Which methods the light client answers from proven state and which go to the nod
 
 | Method                                                                         | Answered from proven state                                                                                                                                                                                                     | Sent to the node when                                                                                                                                                                                     |
 | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `eth_call`                                                                     | at the latest block and at the number of the block it reads at; with a gas limit, fee fields at zero or value; a revert, or a failure whose error name is known (of the invalid opcodes only `0xfe`), with the node's error                                         | another block or a pending one, a fee above zero, value to an account that holds nothing, a chain precompile, the blob base fee, a gas need within 5% of the limit, modexp, an error without a known name |
+| `eth_call`                                                                     | at the latest block and at the number of the block it reads at; with a gas limit, fee fields at zero or value; a revert, or a failure whose error name is known (of the invalid opcodes only `0xfe`), with the node's error    | another block or a pending one, a fee above zero, value to an account that holds nothing, a chain precompile, the blob base fee, a gas need within 5% of the limit, modexp, an error without a known name |
 | `eth_estimateGas`                                                              | of a call, at the proven block, pending included, from the simulation at the chain's prices (intrinsic gas, the EIP-7623 floor, the chain's opcode and precompile prices, the proof size and storage growth its runner counts) | a revert, a creation, a field the simulation does not know, a failure without revert, a sender short of the value, modexp                                                                                 |
 | `eth_getStorageAt`, `eth_getBalance`, `eth_getCode`, `eth_getTransactionCount` | at the latest block and at the number of the block it reads at                                                                                                                                                                 | another block, a pending one                                                                                                                                                                              |
 | `BLOCKHASH` in a call                                                          | from the chain's map of block hashes, 4,096 blocks back, zero for a later block                                                                                                                                                | more than 256 hashes in one read                                                                                                                                                                          |
@@ -286,9 +288,11 @@ Where the build departs from the card is listed in
   (2026-11-28)), at 10 subscribers at most.
 - The 22 Nov synthetic ramps never missed a step, so their limits (about 35,000 distinct, 43,000
   shared) are extrapolated. The ramps with the flows' workload were run to their first miss.
-- The node's own limit was not reached. With every peer verifying, the shared ramps stopped at the
-  peer hosts' limit at 1,800 subscribers (Capacity with the flows' workload); with receive-only peers
-  they stopped at 8,000, again with a peer thread saturated (Capacity with receive-only peers).
+- The node's own limit is bounded, not measured exactly. With every peer verifying, the shared ramps
+  stopped at the peer hosts' limit at 1,800 subscribers (Capacity with the flows' workload). With
+  receive-only peers on 9 peer hosts the node sustained 6,000 and missed 8,000 with the peers half
+  idle; which part of its send path saturates, and the limit between the two steps, were not measured
+  (Capacity with receive-only peers).
 - Import by execution: a dev node builds each block in its proposer and never executes an imported
   block, and on the node build of 2026-12-03 an executing import traps (Node cost per block).
 - A warm run serves one warm-up flow before the measured one. A node that has served many channels
@@ -842,6 +846,29 @@ largest of the rounds, and the other figures are the median of the rounds' figur
 - The node's memory reached 11.9 GB in the ramp. One node served all 7 runs, and its memory peaked at
   5.1 to 6.6 GB in each of the 6 earlier ones.
 
+The same lean ramp then ran with 9 peer hosts (testing2 to testing10, the same size) on a fresh chain of
+6,000 channels, everything else unchanged:
+
+| Subscribers | Delivered          | End to end median / p95 / max | Peer host CPU mean / max | Busiest peer thread | Node CPU mean / p95 | Node outbound |
+| ----------- | ------------------ | ----------------------------- | ------------------------ | ------------------- | ------------------- | ------------- |
+| 3,000       | 90,000 of 90,000   | 305 / 456 / 613 ms            | 8 / 9%                   | 19%                 | 96 / 202%           | 69 MB/s       |
+| 6,000       | 180,000 of 180,000 | 546 / 880 / 5,380 ms          | 15 / 17%                 | 36%                 | 193 / 349%          | 137 MB/s      |
+| 8,000       | 215,961 of 240,000 | 1,861 / 16,351 / 58,509 ms    | 21 / 24%                 | 48%                 | 251 / 401%          | 164 MB/s      |
+
+- It sustained 6,000 and missed 8,000 again, delivering about as much at 8,000 as with 4 peer hosts
+  (215,961 against 212,093), while the busiest peer thread was 48% busy instead of 96%. The peers are
+  no longer the limit.
+- At 8,000 the time went into transit (node send to peer receipt): its p95 rose from 249 ms at 6,000 to
+  13.9 s, while the node's dispatch p95 rose from 412 to 621 ms. The node's outbound traffic grew with
+  the subscribers to 137 MB/s at 6,000 and then reached only 164 MB/s where 183 MB/s was due. A plain
+  TCP send from testing1 to the same 9 hosts reached 345 MB/s, so the link was not the cap.
+- So the limit now points at the node's sending of the pushes, between 6,000 and 8,000 receive-only
+  subscribers (12,000 to 16,000 subscriptions) on this workload. The node used 2.5 of its 8 cores on
+  average (4 at p95): which part of the send path saturates was not measured. The node's memory peaked
+  at 9.0 GB.
+- A first 9-host ramp that opened 6,000 peers at once without the 3,000 step is left out: only 640
+  opened within the step.
+
 ### Node cost per block
 
 Where the node's time per block goes, by stage, measured on 2026-12-04 with timers added to a debug
@@ -911,8 +938,9 @@ kept outside the repository (`lc-bench-results/`, one directory per day; the `RE
 | Capacity with the flows' workload             | `2026-11-26/w5/results-w5-*`, `2026-11-27/cap`, PR #8's node in `2026-11-27/pr8`, and the current model in `2026-11-30/cap`                                                    |
 | Farm validation, Network check                | `2026-11-28/`                                                                                                                                                                  |
 | Poker hands                                   | `docs/bench/2026-12-03-poker-requests/`                                                                                                                                        |
-| Capacity with receive-only peers              | `docs/bench/2026-12-04-receive-only-capacity/`; 2026-11-30 in `2026-11-30/ceiling/`                                                                                            |
+| Capacity with receive-only peers              | `docs/bench/2026-12-04-receive-only-capacity/` (9 peer hosts: `*-9hosts*`); 2026-11-30 in `2026-11-30/ceiling/`; the left-out 9-host ramp in `2026-12-03/cap9/full/`           |
 | Node cost per block                           | `docs/bench/2026-12-04-node-cost-split/` (per-block rows in `blocks-*.csv`); the stopped 5,000 series in `2026-12-03/p65/first-oom/`                                           |
+| Event loop (Worker placement, 2026-12-04)     | `docs/bench/2026-12-04-event-loop/`; logs in `2026-12-03/p66/`                                                                                                                 |
 
 Each directory holds the driver's `results.json`; the breakdown tools write `breakdown.json` and
 `breakdown.md` beside the flow results.
@@ -963,6 +991,42 @@ fixed in `8594d659f` and `67d5c097f`:
 Logs: `logs/run-145` (run 2) of the orchestrating machine, kept outside the repository with the bench
 notes of 2026-11-28. The workers were restored to the shared pool after the runs.
 
+### Run of 2026-12-04
+
+The same setup at SDK `23eca05ff`, with the node of image digest `7c4d7834` (the poker precompile and the
+light client) in the five runner images. After 28 Nov the light client had gained its own root and worker
+(2 Dec) and answered gas estimates itself (3 Dec). With the light client on, 30 tests failed; on the
+five quiet workers 30 of 30 passed with it off and 24 failed with it on. The 24 came from 6 causes:
+
+- Gas estimates (5 tests): the light client simulated at its head's timestamp, while a node estimates
+  on its pending block, and returned a local revert as the answer. A local revert now goes to the node
+  (`REQ-LC-20-D5P9W5`).
+- The light client's host root shared the runtime thread's detached work (3 tests): its quiesce waited
+  on the runtime's own disposal for 30 s, and its disposal adopted unrelated work, so a failure never
+  reached the runtime's error handling. Only a thread's top root now drains and adopts that work, and
+  the client root drains its thread when its host runs inline (`REQ-RUNTIME-3-VQXW59`).
+- The light client's worker logged under the zero channel id (2 tests): a context update did not reach
+  it. A logger service now relays an update another logger of its family made (`REQ-LOG-4-W5XR7Q`).
+- Tests written for the light client off (14 tests) counted roots, threads and calls the light client
+  adds or answers. Their peers now run without it, through a proxy that hides the `lightClient_*`
+  methods from `rpc_methods`.
+
+Two more appeared on the fixed head. Tests that wait for a whole dispute inside the 3 s request budget
+missed it when a send missed the 2 s block (they now wait for what they assert), and a heavy estimate
+held the light client's worker for 1.2 to 1.9 s (`E2E-ParticipantLifecycle`). The estimate now runs its
+chain-price simulation once and yields between its runs; the repeated discovery runs remain.
+
+| Run | SDK         | Light client | Passing        | Failing                     |
+| --- | ----------- | ------------ | -------------- | --------------------------- |
+| 3   | `23eca05ff` | on           | 4,073 of 4,103 | 30                          |
+| 4   | `0f6e452ef` | off          | 3,926 of 3,926 | 0                           |
+| 5   | `0f6e452ef` | on           | 4,118 of 4,118 | 0                           |
+| 6   | `001c0de75` | off          | 3,950 of 3,950 | 0                           |
+| 7   | `001c0de75` | on           | 4,143 of 4,144 | 1, passed 3 of 3 when quiet |
+
+The light client test suites ran in the runs with it on. Run 7 had 4 workers, testing1 being taken
+for the event-loop runs.
+
 ## Network check (2026-11-28)
 
 The recording had been checked only on the dev node. This check ran PR #3's node (`cd6e503`) on the
@@ -992,3 +1056,30 @@ network; more than 10 subscribers.
 The root runs in a worker by default (`LIGHT_CLIENT_DEDICATED_THREAD`, `REQ-LC-13-A4P3HJ`). On the farm
 the worker cut the host thread's worst event-loop stall from 176 to 53 ms in the flows and from 491 to
 61 ms in poker, at 3 to 5 s more wall time per flow.
+
+Measured again on 2026-12-04 at SDK `0f6e452ef` (node `9b08dff`, testing1 drained): the channel flows
+and the poker fleet (2 tables of 3 bots, 20 hands, compare off), each with the light client off, on
+inline in the SDK host thread, and on in its worker, 3 interleaved runs per arm. All 18 runs passed. The
+SDK host thread of each peer or bot, mean of the per-peer values:
+
+| Workload | Light client | Samples | p99     | Max, mean / worst | Busy (ELU) |
+| -------- | ------------ | ------- | ------- | ----------------- | ---------- |
+| Flows    | off          | 75      | 19.6 ms | 31.1 / 54.5 ms    | 0.162      |
+| Flows    | inline       | 75      | 25.4 ms | 52.9 / 106.8 ms   | 0.217      |
+| Flows    | worker       | 75      | 18.9 ms | 31.6 / 48.6 ms    | 0.124      |
+| Poker    | off          | 18      | 20.5 ms | 46.2 / 54.5 ms    | 0.141      |
+| Poker    | inline       | 18      | 30.9 ms | 128.6 / 237.4 ms  | 0.227      |
+| Poker    | worker       | 18      | 20.7 ms | 46.9 / 58.4 ms    | 0.131      |
+
+- In its worker the light client leaves the host thread as it is with the light client off; inline it
+  raises the worst stall to 107 ms in the flows and 237 ms in poker.
+- The worker's own event loop, in poker: the median of its reported maximum delays was 88 ms and the
+  worst 227 ms.
+- Poker with the light client on answered about 29,000 reads from pushed state, about 2,050 with a
+  proof read and about 60 at the node, with none failed, over 3 runs. Every bot played at least 19 of
+  its 20 hands in every arm, the arm without the light client included.
+- In the worker each flow took 1.8 s (dispute) to 8.6 s (longSteadyState) more wall time than with
+  the light client off, mean of 3 runs. In each arm 3 of the 78 peers left before their loop was read.
+
+The fixes after `0f6e452ef` (the bot review round of 2026-12-04) do not touch the measured paths.
+Result files: `docs/bench/2026-12-04-event-loop/`.
