@@ -418,7 +418,7 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
         Dispute memory killed = _caseTwoDispute();
         Dispute memory replacement = _replacement(true);
         vm.prank(bob);
-        harness.applyDisputeFraudProofs(_emptyConflictKill(killed));
+        harness.applyDisputeFraudProofs(_conflictKill(killed));
         // the next block, inside the evidence period
         vm.warp(block.timestamp + 1);
 
@@ -426,27 +426,6 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
         harness.uploadDispute(_uploadConfirmation(replacement));
 
         _assertTheReplacementAloneIsCommitted(killed, replacement);
-    }
-
-    function test_CN5_replacementAfterAKillThatSlashesNobodyIsNotKillableByInvalidDisputeReason() public {
-        Dispute memory killed = _caseTwoDispute();
-        Dispute memory replacement = _replacement(true);
-        _killAndUploadInOneMulticall(killed, replacement);
-
-        _applyBy(alice, replacement, DisputeFraudProofType.InvalidDisputeReason, _reasonProof());
-
-        // the replacement lists no slash, but it needs the open window: that is its reason
-        _assertRejectedBy(replacement, alice);
-    }
-
-    function test_CN5_replacementWithoutTheWindowReasonAfterAKillThatSlashesNobodyIsKilled() public {
-        Dispute memory killed = _caseTwoDispute();
-        Dispute memory replacement = _replacement(false);
-        _killAndUploadInOneMulticall(killed, replacement);
-
-        _applyBy(alice, replacement, DisputeFraudProofType.InvalidDisputeReason, _reasonProof());
-
-        _assertKilledBy(replacement, alice);
     }
 
     function test_slashSet_disputeHopBelowItsThresholdSlashesItsSignersInFinalsSet() public {
@@ -467,22 +446,36 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
         _assertConflictKilled(dispute, _set(alice));
     }
 
-    function test_slashSet_hopSignedOnlyByNewMembersGivesAnEmptySetAndStillKills() public {
-        _seedAnchor(5);
-        // the dispute's hop to 7 {C, D} is signed only by C and D, none of F's signers A and B
-        MilestoneProof memory hop = _hopRun(_snapshot(7, _set(carol, dave)), 1, _signers(CAROL_KEY, DAVE_KEY));
-        Dispute memory dispute = _disputeBy(carol, _two(_run(5, 2, keccak256("block 4"), _signers(ALICE_KEY)), hop));
-        _commit(dispute);
+    function test_slashSet_hopSignedOnlyByNewMembersGivesAnEmptySetAndDoesNotKill() public {
+        Dispute memory dispute = _newMembersHopDispute();
 
+        _apply(dispute, DisputeFraudProofType.DisputeConflictsWithFinalState, _newMembersHopCounter());
+
+        // the hop's union anchor {A, B} ∪ {C, D} also needs A and B: the walk does not reach the threshold, and the tail
+        // rule counts {C, D}, none of F's signers: S is empty, which is no kill, so the sender B pays
+        _assertRejected(dispute);
+    }
+
+    function test_slashSet_killThatSlashesAfterARefusedEmptySetKillLands() public {
+        Dispute memory dispute = _newMembersHopDispute();
+        // A sends the empty-set counter first: it is refused and costs A its seat
+        _applyBy(alice, dispute, DisputeFraudProofType.DisputeConflictsWithFinalState, _newMembersHopCounter());
+        assertTrue(harness.isCommitted(dispute), "premise: the empty-set counter does not kill");
+
+        // B's final proof to F = 7 {B, C} is signed by A, B and C, so C, who also signed the dispute's hop, is in S
+        StateSnapshot[] memory snapshots = _entries(_snapshot(7, _set(bob, carol)));
+        ProofWalkInput memory finalProof =
+            _finalProof(forkId, _one(_hopRun(snapshots[0], 1, _signers(ALICE_KEY, BOB_KEY, CAROL_KEY))), snapshots);
         _apply(
             dispute,
             DisputeFraudProofType.DisputeConflictsWithFinalState,
-            _conflictProof(_finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 1, 0, _snapshot(7, _set(carol, dave)))
+            _conflictProof(finalProof, 1, 0, _snapshot(7, _set(carol, dave)))
         );
 
-        // the hop's union anchor {A, B} ∪ {C, D} also needs A and B: the walk does not reach the threshold, and the tail
-        // rule counts {C, D}, none of F's signers: S is empty
-        _assertConflictKilled(dispute, _none());
+        // F's hop union is {A, B} ∪ {B, C} = {A, B, C}; the dispute's hop is signed by C and D: S = {C}, and A's seat
+        // was already lost to its refused counter
+        assertFalse(harness.isCommitted(dispute), "the later kill removes the dispute");
+        _assertSlashedExactly(_set(alice, carol));
     }
 
     function test_slashSet_conflictingHopOfAnEarlierMilestoneSlashesItsSignersInFinalsSet() public {
@@ -603,26 +596,42 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
         _assertConflictKilled(dispute, _set(alice));
     }
 
+    /// C's committed dispute: the anchor run [5, 6], then the hop to 7 {C, D} authored by C and co-signed by D, none of the
+    /// signers A and B of F = 7
+    function _newMembersHopDispute() internal returns (Dispute memory dispute) {
+        _seedAnchor(5);
+        MilestoneProof memory hop = _hopRun(_snapshot(7, _set(carol, dave)), 1, _signers(CAROL_KEY, DAVE_KEY));
+        _authorAt(hop, 0, _signers(CAROL_KEY, DAVE_KEY));
+        dispute = _disputeBy(carol, _two(_run(5, 2, keccak256("block 4"), _signers(ALICE_KEY)), hop));
+        _commit(dispute);
+    }
+
+    /// the counter against `_newMembersHopDispute` at its hop to 7 with F = 7 signed by A and B: S is empty
+    function _newMembersHopCounter() internal view returns (bytes memory) {
+        return
+            _conflictProof(_finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 1, 0, _snapshot(7, _set(carol, dave)));
+    }
+
     /// the challenger's final proof to F at `height`: one hop from the anchor 5, signed by `signers`
     function _finalAt(uint256 height, uint256[] memory signers) internal view returns (ProofWalkInput memory) {
         StateSnapshot[] memory snapshots = _entries(_snapshot(height, genesisData.participants));
         return _finalProof(forkId, _one(_hopRun(snapshots[0], 1, signers)), snapshots);
     }
 
-    /// D's committed dispute: the anchor run 5..7 whose last block 7, authored and signed by D alone, commits another
+    /// D's committed dispute: the anchor run 5..7 whose last block 7, authored by D and co-signed by A, commits another
     /// snapshot than F = 7
     function _caseTwoDispute() internal returns (Dispute memory dispute) {
         _seedAnchor(5);
         MilestoneProof memory run = _run(5, 3, keccak256("block 4"), _signers(ALICE_KEY));
         _commitAt(run, 2, keccak256("a forked state at 7"), _signers(ALICE_KEY));
-        _authorAt(run, 2, _signers(DAVE_KEY));
+        _authorAt(run, 2, _signers(DAVE_KEY, ALICE_KEY));
         dispute = _disputeBy(dave, _one(run));
         _commit(dispute);
     }
 
-    /// the kill of `dispute` at its tail block 7: D, its only signer, is outside F's signer set {A, B}, and no block
-    /// follows it, so it slashes nobody
-    function _emptyConflictKill(Dispute memory dispute) internal view returns (DisputeFraudProof[] memory proofs) {
+    /// the kill of `dispute` at its tail block 7: of its signers D and A only A is in F's signer set {A, B}, and no
+    /// block follows it, so it slashes A
+    function _conflictKill(Dispute memory dispute) internal view returns (DisputeFraudProof[] memory proofs) {
         proofs = new DisputeFraudProof[](1);
         proofs[0] = DisputeFraudProof({
             proofType: DisputeFraudProofType.DisputeConflictsWithFinalState,
@@ -644,22 +653,17 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
     /// B sends case 2's kill of `killed` and the upload of `replacement` in one multicall, the kill first
     function _killAndUploadInOneMulticall(Dispute memory killed, Dispute memory replacement) internal {
         bytes[] memory calls = new bytes[](2);
-        calls[0] = abi.encodeCall(harness.applyDisputeFraudProofs, (_emptyConflictKill(killed)));
+        calls[0] = abi.encodeCall(harness.applyDisputeFraudProofs, (_conflictKill(killed)));
         calls[1] = abi.encodeCall(harness.uploadDispute, (_uploadConfirmation(replacement)));
         vm.prank(bob);
         harness.multicall(calls);
     }
 
-    /// the kill removed `killed` and slashed nobody; the window, still open, holds `replacement` as its one commitment
+    /// the kill removed `killed` and slashed A alone; the window, still open, holds `replacement` as its one commitment
     function _assertTheReplacementAloneIsCommitted(Dispute memory killed, Dispute memory replacement) internal view {
         assertEq(harness.commitmentCount(CHANNEL, forkId), 1, "the window holds one commitment");
         assertTrue(harness.isCommitted(replacement), "the replacement is committed");
         assertFalse(harness.isCommitted(killed), "the killed dispute is gone");
-        _assertSlashedExactly(_none());
-    }
-
-    /// the InvalidDisputeReason proof against a replacement whose latest block is 7
-    function _reasonProof() internal view returns (bytes memory) {
-        return abi.encode(InvalidDisputeReason({latestStateSnapshot: _snapshot(7, genesisData.participants)}));
+        _assertSlashedExactly(_set(alice));
     }
 }

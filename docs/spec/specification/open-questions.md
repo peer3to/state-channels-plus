@@ -63,7 +63,7 @@ Existing `OQ-*` IDs are preserved; new questions use the layer-scoped namespace 
 | [`OQ-SPEC-PROOFSTORE-10-66ZDB2`](open-questions.md#oq-spec-proofstore-10-66zdb2)           | Snapshot updates that bound the stored proof                                                                                                                | Specification analysis                        | [storage/proof-store.md](./storage/proof-store.md), [disputes/fraud-proofs.md](./disputes/fraud-proofs.md)                                                                                                                 | Decided (design owner, 2026-12-04); bound decided (2026-12-04)                                 |
 | [`OQ-SPEC-PROOFSTORE-11-9X8JFG`](open-questions.md#oq-spec-proofstore-11-9x8jfg)           | Missing-evidence policy with pruned storage                                                                                                                 | Specification analysis                        | [storage/proof-store.md](./storage/proof-store.md), [disputes/state-proofs.md](./disputes/state-proofs.md)                                                                                                                 | Decided (2026-12-04); reduce-data deferral accepted for now (design owner)                     |
 | [`OQ-SPEC-PROOFSTORE-12-HVMC6K`](open-questions.md#oq-spec-proofstore-12-hvmc6k)           | Ordering of stored-proof writers and readers                                                                                                                | Specification analysis                        | [storage/proof-store.md](./storage/proof-store.md), [peer-communication/synchronization.md](./peer-communication/synchronization.md)                                                                                       | Decided (2026-12-04)                                                                           |
-| [`OQ-SPEC-KILL-SLASH-1-SKT6EY`](open-questions.md#oq-spec-kill-slash-1-skt6ey)             | Slash set of the final-history kills from a threshold-final milestone                                                                                       | Specification analysis                        | [disputes/fraud-proofs.md](./disputes/fraud-proofs.md)                                                                                                                                                                     | Decided (design owner) in part; colluder's first kill open for the design owner                |
+| [`OQ-SPEC-KILL-SLASH-1-SKT6EY`](open-questions.md#oq-spec-kill-slash-1-skt6ey)             | Slash set of the final-history kills from a threshold-final milestone                                                                                       | Specification analysis                        | [disputes/fraud-proofs.md](./disputes/fraud-proofs.md)                                                                                                                                                                     | Decided by the design owner (review of 2026-12-04)                                             |
 | [`OQ-SPEC-OMIT-1-78TWZY`](open-questions.md#oq-spec-omit-1-78twzy)                         | The one-milestone omitted-data dispute                                                                                                                      | Specification analysis                        | [security/data-availability.md](./security/data-availability.md)                                                                                                                                                           | Decided (design owner); walk check decided (2026-12-04); forged tail open for the design owner |
 | [`OQ-SPEC-NOTLATEST-1-HFXNSJ`](open-questions.md#oq-spec-notlatest-1-hfxnsj)               | A disputer that signed no block above its dispute                                                                                                           | Specification analysis                        | [disputes/fraud-proofs.md](./disputes/fraud-proofs.md), [disputes/state-proofs.md](./disputes/state-proofs.md)                                                                                                             | Decided (design owner, 2026-12-04)                                                             |
 | [`OQ-SPEC-SYNC-SIDECHAIN-1-XPVQ7D`](open-questions.md#oq-spec-sync-sidechain-1-xpvq7d)     | Acting on a side chain found in synchronization                                                                                                             | Specification analysis                        | [peer-communication/synchronization.md](./peer-communication/synchronization.md), [block-progression/block-processing.md](./block-progression/block-processing.md)                                                         | Decided (design owner); lone conflicting history open for the design owner                     |
@@ -1134,46 +1134,28 @@ walk of the dispute's last milestone gives the D side, with no extra snapshot or
 block's conflict takes the signers of that block and of the blocks linked after it; the chain
 anchor as F has its participants as U_F.
 
-**Decided (2026-12-04): implementation choice under the design owner's B1** (applied
-2026-12-03): when the threshold walk cannot run or does not prove the threshold, S follows the tail
-rule from the conflicting block X (G for a regression), not an empty set: S = U_F ∩ the signers of X
-and of the blocks linked after it. This covers a block that is not a threshold hop, the first block
-of an earlier milestone, a kill whose agreed block is above G, and a last milestone below its
-threshold. The review's rule, quoted: "Slash everyone with a contradiction, including signers that
-build on top of the contradicting reality (virtual voting)." B1 does not name the tail rule: it is
-our reading of B1 for the cases the threshold walk does not cover, and the open question below may
-change this slash set. The tail rule does not close
-the colluder's first kill below.
-
-**Decided by the design owner (review of 2026-12-02, §3):** "an invalid dispute must be killed,
-whether or not a given signer gets slashed by that kill". So a kill whose dispute hop does not reach
-its threshold still kills; its S follows the tail rule above. **Decided (2026-12-04): implementation choice under the design
-owner's F2 and F3**, for the other details of both kills: a regression whose F and agreed-block inbound heads are equal gives no kill,
+**Decided by the design owner (review of 2026-12-04):** the first valid kill wins, and its slash set
+must not be empty. Quoted: "Keep the operation idempotent. The first valid conflict kill and its slash
+set are accepted. Later attempts against the killed dispute do nothing and do not add slashes. For
+simplicity, I accept that some other responsible signers may not be slashed by that first kill, but
+at least one proven responsible signer must be slashed: an empty slash set is not sufficient." and
+"Slash the signers proved to support both conflicting histories, including virtual voting from
+linked later blocks. Do not slash honest signers merely because they signed the common prefix before
+the conflict. I am not requiring the disputer itself to be in the slash set." So both final-history
+kills hold only with a non-empty S; a proof whose S is empty is refused like any invalid proof, and
+the auditor never stores or sends one. The options we asked about on 2026-12-03 were: (a) always
+slash the disputer when it is in F's signer set (our recommendation), (b) slash the largest set the
+dispute proves, whatever block the sender names, (c) accept a small set for the first kill. He took
+neither (a) nor (b): a small set is accepted, an empty one is not. When the threshold walk cannot run
+or does not prove the threshold, S follows the tail rule from the conflicting block X (G for a
+regression): S = U_F ∩ the signers of X and of the blocks linked after it. A kill whose dispute hop
+does not reach its threshold still kills when that S is not empty (review of 2026-12-02, §3: "an
+invalid dispute must be killed, whether or not a given signer gets slashed by that kill").
+**Decided (2026-12-04): implementation choice under the design owner's F2 and F3**, for the other
+details of both kills: a regression whose F and agreed-block inbound heads are equal gives no kill,
 since no regression is proven; an inbound head of F that the chain neither stores nor holds as the
 anchor's head reverts, since the kill must prove F; and among the counters that fit one transaction
-the auditor sends the one with the largest slash set.
-
-**Open for the design owner (2026-12-03):** the conflict kill's slash set and the colluder's first
-kill. A final-history kill does not slash the disputer by its submission, anyone can send it,
-and a later kill of the same dispute is a no-op. So a colluder can kill the colluders' own dispute
-first with a conflict proof whose S is empty or small (the sender picks the conflicting block), and
-the rest are never slashed: "the first valid kill is enough" holds only when every valid kill slashes
-the same set. Questions: (a) may a conflict kill land with a small S while F's signers signed the
-conflicting block; (b) should the disputer always be in S when it is in F's signer set; (c) should
-the kill slash the largest S the dispute proves, not the sender's pick. A slash set taken from the last milestone's threshold
-walk whatever block the proof names is not built, because it can slash honest nodes. (a) An honest
-run G..X-1 with one colluder's forged block X at F's height in the last milestone: the walk from G
-counts the honest signers of G and the blocks before X, so a kill at X slashes them. (b) A forged
-tail block X in an earlier milestone, under an honest last milestone G above F: the walk of G
-slashes G's honest signers. In both cases one colluder can kill its own dispute to slash honest
-nodes. The disputer is not in S by construction: it is in S only when it is in G's counted union
-(threshold walk) or signed X or a later linked block (tail rule). Alternatives: (1) the rule as
-built (walk only when X is G with G's snapshot; else the tail rule from X); (2) the walk for every X
-with a check that X links to G and that no honest signer lies between them, which the chain cannot
-tell. Affected layers: implementation
-([StateProofFacet](../implementation/source/contracts/V1/StateChannelDiamondProxy/StateProofFacet.sol.md)). The restart case named in the first draft is out of scope
-by the design owner's decision ([`FIND-DISPUTE-11-2VZK00`](../audit/open-findings.md#find-dispute-11-2vzk00)).
-Affected layers: implementation
+the auditor sends the one with the largest slash set. Affected layers: implementation
 ([StateProofFacet](../implementation/source/contracts/V1/StateChannelDiamondProxy/StateProofFacet.sol.md)),
 audit ([`FIND-DISPUTE-10-HS949A`](../audit/open-findings.md#find-dispute-10-hs949a),
 [`FIND-DISPUTE-11-2VZK00`](../audit/open-findings.md#find-dispute-11-2vzk00)).

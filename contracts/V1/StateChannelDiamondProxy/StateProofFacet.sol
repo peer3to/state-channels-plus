@@ -163,6 +163,7 @@ contract StateProofFacet is StateChannelCommon {
      * head: the prune passed it, so it is below F's. When the dispute's latest finalized point is the walk's start, F
      * walked from it passes. The checks of the dispute's own data run before the walk of F. `slashes` are
      * `_conflictSlashes`: X is a threshold hop of the dispute when it is the first block of a milestone above the anchor.
+     * An empty `slashes` is no kill.
      */
     function isDisputeConflictingWithFinalState(Dispute memory dispute, DisputeConflictsWithFinalState memory proof)
         public
@@ -203,18 +204,17 @@ contract StateProofFacet is StateChannelCommon {
         bool isWalkedHop = proof.blockIndex == 0 && proof.milestoneIndex == milestones.length - 1
             && proof.agreedBlockIndex == 0
             && !(cursor.useOnChainSnapshot && finalPoint.blockHeight <= cursor.start.blockHeight);
-        return (
-            true,
-            _conflictSlashes(
-                dispute,
-                proof.finalProof.genesisStateSnapshotData,
-                proof.milestoneIndex,
-                proof.blockIndex,
-                isWalkedHop,
-                proof.agreedSnapshot,
-                finalSigners
-            )
+        slashes = _conflictSlashes(
+            dispute,
+            proof.finalProof.genesisStateSnapshotData,
+            proof.milestoneIndex,
+            proof.blockIndex,
+            isWalkedHop,
+            proof.agreedSnapshot,
+            finalSigners
         );
+        // a kill must slash at least one proven signer of both histories
+        return (slashes.length != 0, slashes);
     }
 
     /// The dispute's agreed block, whose inbound head is `agreedInboundHash`, consumed more inbound blocks than F
@@ -246,7 +246,8 @@ contract StateProofFacet is StateChannelCommon {
      * `ErrorInboundMessageBlockNotStored`; F's head above B's must be a stored block, and a missing inbound block inside
      * F's walk reverts the same way, so neither kills nor slashes. When F is the same-fork anchor, B below its head is
      * the whole contradiction and no JOIN is named. The checks of the dispute's own data and of the hint run before the
-     * walk of F. `slashes` are `_conflictSlashes` with X = G, the threshold hop of the dispute's last milestone.
+     * walk of F. `slashes` are `_conflictSlashes` with X = G, the threshold hop of the dispute's last milestone. An
+     * empty `slashes` is no kill.
      */
     function isDisputeFinalPointRegression(Dispute memory dispute, DisputeFinalPointRegression memory proof)
         public
@@ -289,18 +290,17 @@ contract StateProofFacet is StateChannelCommon {
                 return (false, slashes);
             }
         }
-        return (
-            true,
-            _conflictSlashes(
-                dispute,
-                proof.finalProof.genesisStateSnapshotData,
-                dispute.input.stateProof.milestones.length - 1,
-                0,
-                proof.agreedBlockIndex == 0,
-                proof.agreedSnapshot,
-                finalSigners
-            )
+        slashes = _conflictSlashes(
+            dispute,
+            proof.finalProof.genesisStateSnapshotData,
+            dispute.input.stateProof.milestones.length - 1,
+            0,
+            proof.agreedBlockIndex == 0,
+            proof.agreedSnapshot,
+            finalSigners
         );
+        // a kill must slash at least one proven signer of both histories
+        return (slashes.length != 0, slashes);
     }
 
     /**

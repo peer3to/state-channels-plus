@@ -3178,26 +3178,27 @@ equivocation, and a node that persists its head never signs both.
 
 ### FIND-DISPUTE-10-HS949A
 
-**Limit:** a final-history kill always kills but slashes only S. When the dispute's walk does not
-prove the threshold of its last milestone (the threshold is not reached, its consumed inbound run is
-not stored, a genesis block zero stays unfinalized, or the milestone before it is a hop above the
-anchor), or the conflicting block is not that milestone's first block, S follows the tail rule: F's
-signers among the signers of the conflicting block and the blocks linked after it. S is empty when
-none of them signed F. The kill spares its submitter, anyone can send it, and a later kill of the
-same dispute is a no-op. A colluder can therefore send the first kill with a conflicting block of
-its choice, whose S is empty or small, and the disputer and the other colluders leave the window
-without a slash, where any other dispute counter would slash the disputer. The kill still removes
-the dispute, so it gains no reduction outcome; it only avoids the slash.
+**Limit:** a final-history kill slashes only S, and holds only when S is not empty. When the
+dispute's walk does not prove the threshold of its last milestone (the threshold is not reached, its
+consumed inbound run is not stored, a genesis block zero stays unfinalized, or the milestone before
+it is a hop above the anchor), or the conflicting block is not that milestone's first block, S
+follows the tail rule: F's signers among the signers of the conflicting block and the blocks linked
+after it. The kill spares its submitter, anyone can send it, and a later kill of the same dispute is
+a no-op. A colluder can therefore send the first kill with a conflicting block of its choice whose S
+is small, and the disputer and the other colluders leave the window without a slash, where any other
+dispute counter would slash the disputer. The kill still removes the dispute, so it gains no
+reduction outcome; it only avoids the slash. A kill whose S is empty is refused and costs its sender.
 
-**Status:** Open; medium. The tail rule and a kill below the threshold: Decided (2026-12-04):
-implementation choice under the design owner's B1 and F2. Whether the first kill must slash the
-disputer or the largest S the dispute proves is open for the design owner
+**Status:** Accepted by the design owner (review of 2026-12-04): "I accept that some other
+responsible signers may not be slashed by that first kill, but at least one proven responsible
+signer must be slashed: an empty slash set is not sufficient."
 ([`OQ-SPEC-KILL-SLASH-1-SKT6EY`](../specification/open-questions.md#oq-spec-kill-slash-1-skt6ey)).
 
 **Evidence:**
 [DisputeConflictsWithFinalState.t.sol](../verification/tests/test/V1/StateChannelDiamondProxy/DisputeConflictsWithFinalState.t.sol.md)
 (`test_slashSet_disputeHopBelowItsThresholdSlashesItsSignersInFinalsSet`,
-`test_slashSet_hopSignedOnlyByNewMembersGivesAnEmptySetAndStillKills`,
+`test_slashSet_hopSignedOnlyByNewMembersGivesAnEmptySetAndDoesNotKill`,
+`test_slashSet_killThatSlashesAfterARefusedEmptySetKillLands`,
 `test_slashSet_firstAcceptedCounterSlashesItsSetAndALargerSecondIsANoOp`).
 
 <a id="find-dispute-11-2vzk00"></a>

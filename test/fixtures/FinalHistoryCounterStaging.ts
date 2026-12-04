@@ -187,9 +187,9 @@ export async function stageExitPointAboveJoin(
  * (`stageExitPointAboveJoin`), three more final blocks, then the bypass hop
  * one block below Charlie's latest final point, whose conflict he cannot
  * prove, and a tail block at that final point
- * (`appendTailAboveBypassHop`). The dispute carries two counters: the tail
- * block's conflict, which slashes nobody (its only signer Bob left before
- * that final point, so he is outside its signer set), and the hop's
+ * (`appendTailAboveBypassHop`). The dispute carries the tail block's
+ * conflict, which slashes nobody (its only signer Bob left before that final
+ * point, so he is outside its signer set) and so is no kill, and the hop's
  * regression.
  */
 export async function stageTailConflictAboveBypassHop(h: MathPeerTestHarness) {

@@ -5,11 +5,13 @@ Exercises: [chooseFinalHistoryCounter.ts](../../../../implementation/source/src/
 
 ## Overview
 
-Calls `chooseFinalHistoryCounter` with built counters of known slash sets and encoded sizes. Checks the largest fitting slash set wins, the earliest wins a tie, a counter too large to send loses to a smaller one that fits, and the largest is returned when none fits.
+Calls `chooseFinalHistoryCounter` with built counters of known slash sets and encoded sizes. Checks the largest fitting slash set wins, the earliest wins a tie, a counter too large to send loses to a smaller one that fits, the largest is returned when none fits, and a counter with an empty slash set is never chosen.
 
 ## Tests
 
 - `no counter -> undefined`: UNIT-TEST-CHOOSE-FINAL-HISTORY-COUNTER-1-XDC8KN.P1
+- `only counters with an empty slash set -> undefined, no kill`: UNIT-TEST-CHOOSE-FINAL-HISTORY-COUNTER-1-XDC8KN.P6
+- `a fitting counter with an empty slash set and an oversized one that slashes -> the oversized one, too large to send`: UNIT-TEST-CHOOSE-FINAL-HISTORY-COUNTER-1-XDC8KN.P7
 - `two fitting counters -> the one that slashes more addresses, though it comes later`: UNIT-TEST-CHOOSE-FINAL-HISTORY-COUNTER-1-XDC8KN.P2
 - `two fitting counters with equal slash sets -> the earlier one`: UNIT-TEST-CHOOSE-FINAL-HISTORY-COUNTER-1-XDC8KN.P3
 - `the larger slash set does not fit one transaction -> the smaller one that fits`: UNIT-TEST-CHOOSE-FINAL-HISTORY-COUNTER-1-XDC8KN.P4

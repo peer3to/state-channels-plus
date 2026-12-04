@@ -1935,7 +1935,7 @@ describe("Unit: DisputeValidationService", function () {
             expect((await regressions.observation()).chain.reads).to.equal(0);
         });
 
-        it("G one block below Charlie's latest final point, where he cannot prove the conflict, and a tail block at that final point -> the conflict built first slashes nobody, the regression slashes Alice and Bob: false + the DisputeFinalPointRegression with the larger slash set is stored", async function () {
+        it("G one block below Charlie's latest final point, where he cannot prove the conflict, and a tail block at that final point -> the tail block's conflict slashes nobody, so the chain refuses it, and the regression slashes Alice and Bob: false + the DisputeFinalPointRegression is stored", async function () {
             const h = TestSession.getHarness();
             const { history, charlie, bypass } =
                 await stageTailConflictAboveBypassHop(h);
@@ -1958,11 +1958,11 @@ describe("Unit: DisputeValidationService", function () {
                 auditingData
             );
 
-            // premise: both counters apply; the conflict is offered first
+            // the tail block's conflict slashes nobody: no kill
             expect(
                 (await conflicts.observation()).chain.answers,
-                "the chain accepts the tail block's conflict"
-            ).to.deep.equal([true]);
+                "the chain refuses the tail block's conflict"
+            ).to.deep.equal([false]);
             expect(
                 (await regressions.observation()).chain.answers
             ).to.deep.equal([true]);
@@ -1998,8 +1998,8 @@ describe("Unit: DisputeValidationService", function () {
                 "F is past Charlie's JOIN"
             ).to.equal(history.charlieFinal.latestInboundMessageBlockHash);
             // the tail block's only signer, Bob, left before Charlie's latest
-            // final point, so its conflict slashes nobody; the stored
-            // regression slashes the signers counted on G's milestone that
+            // final point, so its conflict slashes nobody and is refused; the
+            // stored regression slashes the signers counted on G's milestone that
             // are in F's signer set
             const [isKill, slashes] =
                 await h.channelManager.isDisputeFinalPointRegression.staticCall(
@@ -2010,12 +2010,12 @@ describe("Unit: DisputeValidationService", function () {
             expect([...slashes]).to.have.members([alice.address, bob.address]);
         });
 
-        it("the same tail conflict and regression, and neither kill fits Charlie's per-transaction calldata limit -> the audit does not stop at the unsendable counters: the replay of the tail block fails, so false + the DisputeInvalidBlockInStateProofApplyFraudProof, not a final-history counter", async function () {
+        it("the same tail conflict and regression, and the regression's kill does not fit Charlie's per-transaction calldata limit -> the audit does not stop at the unsendable counter: the replay of the tail block fails, so false + the DisputeInvalidBlockInStateProofApplyFraudProof, not a final-history counter", async function () {
             const h = TestSession.getHarness();
             const { charlie, bypass } =
                 await stageTailConflictAboveBypassHop(h);
             const { dispute, auditingData } = bypass;
-            // no kill fits one transaction: both counters are unsendable
+            // no kill fits one transaction: the regression is unsendable
             await h.rpcStub.limitTransactionBytes(charlie.index, 1);
             const conflicts = await h.mirror.observe(
                 charlie.index,
@@ -2032,11 +2032,12 @@ describe("Unit: DisputeValidationService", function () {
                 auditingData
             );
 
-            // premise: the chain accepts both final-history counters
+            // premise: the chain refuses the tail block's conflict, which
+            // slashes nobody, and accepts the regression
             expect(
                 (await conflicts.observation()).chain.answers,
-                "the chain accepts the tail block's conflict"
-            ).to.include(true);
+                "the chain refuses the tail block's conflict"
+            ).to.not.include(true);
             expect(
                 (await regressions.observation()).chain.answers,
                 "the chain accepts the regression"

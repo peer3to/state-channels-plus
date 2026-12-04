@@ -13,6 +13,30 @@ describe("Unit: chooseFinalHistoryCounter", function () {
         expect(chooseFinalHistoryCounter([], LIMIT)).to.equal(undefined);
     });
 
+    it("only counters with an empty slash set -> undefined, no kill", function () {
+        const chosen = chooseFinalHistoryCounter(
+            [
+                { name: "conflict", slashes: [], killBytes: 9_000 },
+                { name: "regression", slashes: [], killBytes: 8_000 }
+            ],
+            LIMIT
+        );
+
+        expect(chosen).to.equal(undefined);
+    });
+
+    it("a fitting counter with an empty slash set and an oversized one that slashes -> the oversized one, too large to send", function () {
+        const chosen = chooseFinalHistoryCounter(
+            [
+                { name: "empty", slashes: [], killBytes: 9_000 },
+                { name: "oversized", slashes: [A], killBytes: LIMIT + 1 }
+            ],
+            LIMIT
+        );
+
+        expect(chosen?.name).to.equal("oversized");
+    });
+
     it("two fitting counters -> the one that slashes more addresses, though it comes later", function () {
         const chosen = chooseFinalHistoryCounter(
             [
