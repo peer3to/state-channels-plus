@@ -14,6 +14,7 @@ Covers inline execution, dedicated Node workers, supplied and runtime clocks, co
 - `should successfully set state using bytes`: none
 - `should return RPC-style logs`: none
 - `should simulate a mutating call without persisting it`: none
+- `keeps the EVM journal the same size over many calls and simulations`: none
 - `should not expand the underlying EVM DB on simulated mutating calls`: none
 - `should expand the underlying EVM DB on canonical mutating calls`: none
 - `should make simulations wait while a canonical call holds the mutex`: none
