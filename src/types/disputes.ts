@@ -316,16 +316,14 @@ export const TimeoutSupersededByFinalStateProofEthersType = `tuple(
 export const DisputeConflictsWithFinalStateProofEthersType = `tuple(
     ${ProofWalkInputEthersType} finalProof,
     uint256 milestoneIndex,
-    uint256 blockIndex,
-    uint256 agreedBlockIndex,
-    ${StateSnapshotEthersType} agreedSnapshot
+    uint256 blockIndex
 )`;
 
 export const DisputeFinalPointRegressionProofEthersType = `tuple(
     ${ProofWalkInputEthersType} finalProof,
     uint256 agreedBlockIndex,
     ${StateSnapshotEthersType} agreedSnapshot,
-    bytes32 joinInboundBlockHash
+    ${StateSnapshotEthersType} previousSnapshot
 )`;
 
 export const DisputeInvalidOutboundRunProofEthersType = `tuple(

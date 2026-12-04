@@ -424,19 +424,32 @@ export async function postFaultAfterFinalPoint(
     craftFault: typeof craftInvalidBlockAfter
 ) {
     const staged = await stageFaultAfterFinalPoint(h, craftFault);
-    const kills = await Promise.all(
-        h.peers.map((peer) => h.rpcStub.suppressDisputeKill(peer.index))
-    );
-    const { dispute, disputer } = await postStagedFault(h, staged.run);
     return {
-        dispute,
-        disputer,
-        faultIndex: staged.run.length - 1,
-        kill: async () => {
-            await kills[1]!.restore();
-            await killSpamDispute(h, 1, disputer.address, staged.forkId);
-            return readDisputeKill(h, disputer.address);
-        }
+        ...(await postStagedFaultWithHeldKills(h, staged)),
+        faultIndex: staged.run.length - 1
+    };
+}
+
+/**
+ * {@link postFaultAfterFinalPoint} with no block after peer 1's final point
+ * Y: the run's block at Y's height is replaced by a block committing a
+ * snapshot nobody holds, authored by a participant that is neither the real
+ * author at that height nor peer 1, and signed by that author alone.
+ */
+export async function postForgedBlockAtFinalPoint(h: MathPeerTestHarness) {
+    const staged = await stageRunToFinalPoint(h);
+    const real = Block.fromBlockConfirmation(staged.run.pop()!);
+    const forged = await craftInvalidLinkedBlock(h, {
+        height: real.height,
+        previousBlockHash: real.previousBlockHash,
+        notAuthor: real.author,
+        alsoNotAuthor: h.getPeer(1).address
+    });
+    staged.run.push(forged);
+    return {
+        ...(await postStagedFaultWithHeldKills(h, staged)),
+        finalHeight: real.height,
+        forgedAuthor: Block.fromBlockConfirmation(forged).author.toString()
     };
 }
 
@@ -461,6 +474,17 @@ async function stageFaultAfterFinalPoint(
     h: MathPeerTestHarness,
     craftFault: typeof craftInvalidBlockAfter
 ) {
+    const staged = await stageRunToFinalPoint(h);
+    staged.run.push(await craftFault(h, staged.run));
+    return staged;
+}
+
+/**
+ * Blocks 0..4 final at all three peers; peer 0's real run from height 1 to
+ * peer 1's own final point, the latest block. Peer 1 holds no snapshot of
+ * its first block.
+ */
+async function stageRunToFinalPoint(h: MathPeerTestHarness) {
     const { forkId, latestHeight } = await stageFinalBlocks(h, {
         postAnchor: false,
         finalBlocks: 3
@@ -472,7 +496,6 @@ async function stageFaultAfterFinalPoint(
     const run: BlockConfirmationStruct[] = [];
     for (let height = 1; height <= latestHeight; height++)
         run.push(await blockConfirmationAt(h, 0, height));
-    run.push(await craftFault(h, run));
     const firstBlock = Block.fromBlockConfirmation(run[0]);
     expect(
         await h
@@ -482,6 +505,29 @@ async function stageFaultAfterFinalPoint(
         "the auditor holds no snapshot of the milestone's first block"
     ).to.equal(null);
     return { forkId, run };
+}
+
+/**
+ * With every peer's kill suppressed, peer 0 posts an omitted-data dispute
+ * whose one milestone is `staged.run`. `kill` sends peer 1's counter.
+ */
+async function postStagedFaultWithHeldKills(
+    h: MathPeerTestHarness,
+    staged: { forkId: ForkId; run: BlockConfirmationStruct[] }
+) {
+    const kills = await Promise.all(
+        h.peers.map((peer) => h.rpcStub.suppressDisputeKill(peer.index))
+    );
+    const { dispute, disputer } = await postStagedFault(h, staged.run);
+    return {
+        dispute,
+        disputer,
+        kill: async () => {
+            await kills[1]!.restore();
+            await killSpamDispute(h, 1, disputer.address, staged.forkId);
+            return readDisputeKill(h, disputer.address);
+        }
+    };
 }
 
 /** Peer 0 posts an omitted-data dispute whose one milestone is `run`. */

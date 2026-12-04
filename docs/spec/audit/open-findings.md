@@ -830,19 +830,25 @@ invalid-block counter, since the chain checks that counter itself; done. A dispu
 later block is accepted and the auditor uploads its newer view for reduction to choose, decided by
 the design owner on 2026-12-04
 ([`OQ-SPEC-NOTLATEST-1-HFXNSJ` (A disputer that signed no block above its dispute)](../specification/open-questions.md#oq-spec-notlatest-1-hfxnsj)).
-The forged tail on a pruned first block stays open for the design owner
+A last milestone that spans the auditor's final point Y's height is compared at Y and needs no
+snapshot of its first block: a match is audited forward from Y, and a block at Y's height that
+commits another snapshot is killed by `DisputeConflictsWithFinalState` at Y. So a forged tail on a
+pruned first block is killed (design owner, review of 2026-12-04, point 2)
 ([`OQ-SPEC-OMIT-1-78TWZY` (The one-milestone omitted-data dispute)](../specification/open-questions.md#oq-spec-omit-1-78twzy)).
 
 Decided (design owner, 2026-12-02), review §3 point 5: "That block and its snapshot are known to us,
 so we know its inbound height. G is at or below that block, so G's inbound height is ≤ that
-snapshot's inbound height. We use that snapshot for the inbound comparison of the kill." Built
-2026-12-03: both final-history kills name an agreed block B of the last milestone by its index, with
-its snapshot, which the chain checks against B; the auditor names the lowest block it can, G first
+snapshot's inbound height. We use that snapshot for the inbound comparison of the kill." The
+design owner's review of 2026-12-04, point 2, supersedes that upper bound: "Prove B itself final
+using the threshold and virtual voting, then use that final point in the comparison with F. A
+matching snapshot alone is not enough." Built 2026-12-04: the regression names an agreed block B of
+the last milestone by its index, with its snapshot, and the chain proves B final by the walk of that
+milestone cut to start at B; the conflict names its block X and carries no snapshot of the dispute
 ([fraud-proofs.md §3](../specification/disputes/fraud-proofs.md)). The `uploadDispute` and
-`DisputeCommitted` ABIs are unchanged. Residual: a B above G can refuse a kill that holds with G
-(security considerations of fraud-proofs.md).
+`DisputeCommitted` ABIs are unchanged. A B the chain cannot prove final is refused; the auditor
+pairs each final point with the lowest agreed block above it.
 
-**Status:** Resolved (2026-12-03).
+**Status:** Resolved (2026-12-04).
 
 ## Forks left without an anchor
 
@@ -3023,56 +3029,53 @@ consumes the pending JOIN.
 
 **Fix:** a `DisputeFinalPointRegression` kill, first proposed in the review of
 [PR #560](https://github.com/peer3to/state-channels-plus/pull/560), in the shape the engineer
-approved (2026-11-23). F = 100 is final with inbound height 2, while Y's latest finalized point
-G = 1000' is above F with inbound height 1, so Y regresses the inbound height of a proved final
-point. Its proof carries `finalProof`, which walks F from the chain's start and proves it
-threshold-final as `DisputeConflictsWithFinalState` does, and `agreedBlockIndex` with
-`agreedSnapshot`: an agreed block B of D's last milestone, at or above G, and the preimage of B's
-`stateSnapshotHash` (since 2026-12-03; before, the snapshot of G itself). G is the first block of
-D's last milestone, or the chain anchor when that milestone holds it; the proof names no milestone.
-The kill holds when F is final, G is strictly above F and not the anchor, the snapshot hashes to
-B's commitment, and the inbound height of F is greater than that of B, with a new participant's
-JOIN in between.
+approved (2026-11-23). F = 100 is final with inbound height 2, while Y's final block 1000' is
+above F with inbound height 1, so Y regresses the inbound height of a proved final point. Its proof
+carries `finalProof`, which walks F from the chain's start and proves it threshold-final as
+`DisputeConflictsWithFinalState` does, and `agreedBlockIndex` with `agreedSnapshot`: an agreed block
+B of D's last milestone and the preimage of B's `stateSnapshotHash`. Since 2026-12-04 the chain
+proves B final itself, by the walk of D's last milestone cut to start at B (design owner, review of
+2026-12-04, point 2: "A matching snapshot alone is not enough."); when that milestone follows
+another, the proof also carries `previousSnapshot`, the snapshot the milestone before commits. The
+kill holds when F is final, B is proven final and strictly above F, the snapshot hashes to B's
+commitment, the inbound height of F is greater than that of B, and the slash set is not empty. Any
+consumed inbound block counts, a top-up as much as a JOIN.
 
 Each height is the chain's, never a snapshot's own height field: a stored inbound block reads its
 stored height, and the anchor's inbound head reads the anchor's inbound height. Any other head of B
 is below the anchor's head (since 2026-12-03); any other head of F reverts the check, so it neither
-kills nor slashes. `DisputeConflictsWithFinalState` gains the
-same agreed-block fields and now also requires the inbound height of F to be at least that of D's
-latest finalized point whenever the extra inbound blocks hold a new participant's JOIN: a
-side-chain final point below the JOIN can no longer kill the honest history through a conflict. Slashing is unchanged. An honest auditor builds the kill next to the
-conflict kill, from its own final point and the dispute's last-milestone snapshot, and stores it
-only when the chain's check agrees
+kills nor slashes. `DisputeConflictsWithFinalState` compares no inbound heights (since 2026-12-04):
+two blocks at one height that are both final are fraud by the signers of both. An honest auditor
+builds the kill next to the conflict kill, from its own final point and an agreed block of the
+dispute's last milestone whose snapshot it holds, and stores it only when the chain's check agrees
 ([`REQ-FP-7-4DD0D7.T10`](../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7.t10)).
 
-An auditor whose latest final point is not below G uses the final points of its stored proof below G
+An auditor whose latest final point is not below B uses the final points of its stored proof below B
 instead, the one with the fewest hops first; it never rebuilds a final proof from block history. The
 stored proof keeps only its minimal form
-([`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](../specification/storage/proof-store.md#req-proofstore-2-dbn7sy)), so a point that a later hop covers is no such point. Under a genesis start whose block zero is not final, G is the fork's start state, so an
-unfinalized block zero never raises the conflict's inbound check.
+([`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](../specification/storage/proof-store.md#req-proofstore-2-dbn7sy)), so a point that a later hop covers is no such point. A genesis block zero that is not final is not
+proven final, so it is no B.
 
-**Residual:** when the dispute omits its auditing data, the auditor reads G's snapshot from its
-own store, and a node that does not hold it builds no regression kill. Y's upload names the chain's
+**Residual:** when the dispute omits its auditing data, the auditor reads B's snapshot from its
+own store, and a node that holds no snapshot of a block of the last milestone builds no regression
+kill. Y's upload names the chain's
 inbound head, so L is in Y's historic threshold set. A Y whose `onChainSlashes` is a subset of the
 chain's slashes therefore gains nothing by omitting its data: its hop is not final over that set,
 and omission is killed by `DisputeLastMilestoneNotFinalAndNoAuditingData`. Y can drop L from that
 set only by listing L in `onChainSlashes` although the chain never slashed L. The auditor checks
 that list against the chain before any walk or snapshot lookup, so such a Y is killed by
-`DisputeOnChainSlashesNotSubset` whether or not the auditor holds G's snapshot
+`DisputeOnChainSlashesNotSubset` whether or not the auditor holds B's snapshot
 ([`REQ-FP-7-4DD0D7.T10`](../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7.t10)).
 
-A top-up is also a JOIN message, so both checks count only the JOIN of an address outside the
-lower point's participants (G's for the regression, F's for the conflict), in the stored inbound
-run above the lower head up to the higher one; a run the chain does not hold reverts with
-`ErrorInboundMessageBlockNotStored` (engineer's decision, 2026-11-23). A colluder can post its own
-JOIN from a fresh address and consume it in a divergent history above F: the conflict counter
-against that history is then refused. This residual is accepted and documented, not fixed
+Until 2026-12-04 both checks counted only the JOIN of an address outside the lower point's
+participants, and a colluder's own JOIN refused the conflict counter. Since then the conflict reads
+no inbound and the regression counts every consumed inbound block, so that refusal is gone
 ([`REQ-FP-7-4DD0D7.T9`](../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7.t9)).
 
-The same rule lets a colluder C whose JOIN comes before a pending joiner L's build a side final
-point F' that consumes C's JOIN but not L's. C is outside the participants of G of L's honest
-forced-inclusion dispute, so `DisputeFinalPointRegression` kills it. No fresh address is needed (a
-top-up by a participant that has left G's set also counts), and there is no minimum deposit. A
+A colluder C whose JOIN comes before a pending joiner L's can build a side final point F' that
+consumes C's JOIN but not L's. B of L's honest forced-inclusion dispute consumed less inbound than F',
+so `DisputeFinalPointRegression` kills it. No JOIN is needed (a top-up counts too), and there is no
+minimum deposit. A
 JOIN consumed in a final block still needs its joiner's signature, so a finalized joiner stays
 protected. The harm to L is the submitter's slash (`_killDispute` adds it with
 `addOnChainSlashedParticipant`), not the kill: `_generateDisputeOutputState` applies pending inbound
@@ -3082,7 +3085,7 @@ Whether the first kill must slash more is open for the design owner
 ([`OQ-SPEC-KILL-SLASH-1-SKT6EY`](../specification/open-questions.md#oq-spec-kill-slash-1-skt6ey)).
 Landed (2026-11-26): both final-history kills slash their set S
 ([fraud-proofs.md §3](../specification/disputes/fraud-proofs.md)), so L's honest dispute killed by
-C's side final point slashes only the addresses that signed both F' and G, never L by its
+C's side final point slashes only the addresses that signed both F' and B, never L by its
 submission alone. The remaining limits of S are
 [`FIND-DISPUTE-9-2T8SPQ`](open-findings.md#find-dispute-9-2t8spq),
 [`FIND-DISPUTE-10-HS949A`](open-findings.md#find-dispute-10-hs949a) and
@@ -3091,12 +3094,10 @@ submission alone. The remaining limits of S are
 
 Kill robustness (2026-11-26): a missing inbound block inside the sender's own final proof F, in
 either kill, reverts with `ErrorInboundMessageBlockNotStored` and slashes nobody; the dispute's own
-walk still answers "not linked". The regression proof names the skipped JOIN's inbound block
-(`joinInboundBlockHash`); the chain checks that it is stored, that its height lies in (G's inbound
-height, F's inbound height] and that it holds a joiner outside G's participants, without walking
-the skipped run. The remaining gas limits are
-[`FIND-DISPUTE-7-5XSA8H`](open-findings.md#find-dispute-7-5xsa8h) and
-[`FIND-DISPUTE-8-QQK4MA`](open-findings.md#find-dispute-8-qqk4ma).
+walk still answers "not linked". The regression proof names no inbound block between the two heads
+and walks no run between them; a hop of B whose consumed inbound run the chain does not store does
+not prove B final, so the regression is refused. The remaining gas limit is
+[`FIND-DISPUTE-7-5XSA8H`](open-findings.md#find-dispute-7-5xsa8h).
 
 A padding attacker cannot push the kill past one transaction's calldata: dispute uploads are capped
 at `maxDisputeUploadBytes` (a deploy parameter, default 30,720 bytes of encoded dispute), so a D at
@@ -3121,44 +3122,41 @@ commits an honest dispute at the cap.
 
 ### FIND-DISPUTE-7-5XSA8H
 
-**Limit:** the `DisputeFinalPointRegression` kill's gas stays linear in F's own walk. The JOIN hint
-removes one pass only: the walk of the run between G's and F's inbound heads (before the hint, 158,503 gas over a
-run of 32 skipped inbound blocks, about 4,953 per block, on cooled storage). Measured on the forge cost cases (2026-11-26): F's walk costs
-about 13,051 gas per inbound block it consumes; over a run of 32 top-ups the check costs 679,511 gas
-with G below the run and 673,679 gas with G at its top, a constant difference, so the hint adds no
-second pass. A long F still costs its own walk.
+**Limit:** the `DisputeFinalPointRegression` kill's gas is linear in F's own walk plus the walk of
+the dispute's last milestone cut to start at B. Since 2026-12-04 it walks no run between B's and F's
+inbound heads. Measured on the forge cost cases (2026-11-26): F's walk costs about 13,051 gas per
+inbound block it consumes. A long F still costs its own walk.
 
 **Status:** Open; low. Known limit, recorded with its measured numbers above.
 
 **Evidence:**
 [DisputeFinalPointRegression.t.sol](../verification/tests/test/V1/StateChannelDiamondProxy/DisputeFinalPointRegression.t.sol.md)
-(`test_regression_hintAddsNoSecondPassOverARunOfTopUps`).
+(`test_regression_largestKillOfOneParticipantSetWithinTheCalldataLimitFitsTheGasLimit`).
 
 <a id="find-dispute-8-qqk4ma"></a>
 
 ### FIND-DISPUTE-8-QQK4MA
 
-**Limit:** the `DisputeConflictsWithFinalState` kill keeps its walk of the inbound blocks above F's
+**Limit (until 2026-12-04):** the `DisputeConflictsWithFinalState` kill kept its walk of the inbound blocks above F's
 inbound head up to D's (the conflict direction has no hint). Measured (2026-11-26):
 about 11,751 gas per top-up block, 1,271,558 gas for a full kill over 64 top-ups in a five-party
 channel, so about 1,480 top-ups exhaust a 17,916,000-gas transaction. Colluders who consume more
 top-ups than that above an honest final point make the conflict kill unsendable.
 
-**Status:** Open; medium. Decided (2026-12-04): implementation choice; no design-owner rule covers
-kill gas. No hint, no refusal past a bound and no per-block counter: the conflict kill must prove
-that no new joiner's JOIN lies in the walked interval, and a hint can prove only that one exists, so
-the walk stays. The measured count is above.
+**Status:** _Resolved (2026-12-04)._ The conflict kill compares no inbound heights, so it walks no
+inbound block above F's inbound head (design owner, review of 2026-12-04, point 2: the same-height
+conflict proof kills the dispute when its block at Y's height differs).
 
 **Evidence:**
 [DisputeFinalPointRegression.t.sol](../verification/tests/test/V1/StateChannelDiamondProxy/DisputeFinalPointRegression.t.sol.md)
-(`test_conflict_killWalksEveryTopUpAboveTheFinalPointsInbound`).
+(`test_conflict_blockAtTheFinalHeightThatConsumedMoreInboundThanTheFinalPointKills`).
 
 <a id="find-dispute-9-2t8spq"></a>
 
 ### FIND-DISPUTE-9-2T8SPQ
 
 **Limit:** the regression kill's set S is U_F intersected with the signers that the threshold walk
-of the dispute's last milestone counts (G, its first block, and the blocks linked after it). U_F
+of the dispute counts from its agreed block B (B and the blocks linked after it in B's milestone). U_F
 counts the joiners whose JOIN F consumed. A joiner that signed F and also signed a block of that
 milestone (for example because it followed the side history before F became visible to it) is in S
 and is slashed with the colluders, although it never proposed either history. The rule is the
@@ -3254,8 +3252,8 @@ show the node side.
 
 **Limit:** a `DisputeFinalPointRegression` kill whose final hop's union U_F holds 64 participants
 can exceed one transaction's gas. Measured (2026-11-27): two disjoint sets of 32 participants swap
-at every hop of F, each hop consumes 32 single-JOIN inbound blocks, so U_F holds 64 addresses; G
-skipped every inbound block F consumed, and all 64 sign G. With the most such hops that fit the
+at every hop of F, each hop consumes 32 single-JOIN inbound blocks, so U_F holds 64 addresses; B
+skipped every inbound block F consumed, and all 64 sign B. With the most such hops that fit the
 64 KiB calldata limit next to the side dispute, the kill records 64 slashes and costs 18,315,525
 gas, above the peer3 parachain's 17,916,000. The 32-participant case of
 [`REQ-FP-7-4DD0D7.T11.P12`](../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7.t11.p12)
@@ -3727,6 +3725,14 @@ fork, and so keeps signing on it, until its inbound store holds the JOIN; the ne
 [`REQ-SYNC-5-M7W6JX.T2.P7`](../specification/peer-communication/synchronization.md#req-sync-5-m7w6jx.t2.p7)
 covers only a requester that holds the JOIN. The case without it has no test.
 
-**Status:** Open. Residual accepted (2026-11-28): a fix needs a second source of the JOIN,
-and the JOIN hint is not rebuilt from other material. The specification states the limit in its
-security considerations.
+**Status:** Open; narrowed (2026-12-04). The kill is fixed: the regression kill no longer names a
+JOIN, the chain proves the agreed block final and compares the inbound heights it stores itself.
+The requester looks both inbound heads up in its own store only to skip a chain check it can rule
+out, and a head it does not hold goes to the chain. A requester that never stored the JOIN therefore
+still sees the kill and asks to dispute; the planned test
+[`REQ-SYNC-5-M7W6JX.T2.P11`](../specification/peer-communication/synchronization.md#req-sync-5-m7w6jx.t2.p11)
+covers it. Residual, not fixed: the requester's own dispute carries the inbound run up to the
+chain's head, which holds the JOIN, and its event recovery searches logs only from its latest
+state's timestamp. A side chain built after the JOIN was posted puts the JOIN's log before that
+timestamp, so the dispute build throws until the requester holds the JOIN. The test lets the JOIN
+arrive before it releases the build.

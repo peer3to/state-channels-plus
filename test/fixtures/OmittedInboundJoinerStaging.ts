@@ -24,7 +24,11 @@ import type {
     SnapshotDataStruct,
     StateSnapshotStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
-import type { ProofWalkInputStruct } from "@typechain-types/contracts/V1/types/DisputeFraudProofTypes";
+import type {
+    DisputeConflictsWithFinalStateStruct,
+    DisputeFinalPointRegressionStruct,
+    ProofWalkInputStruct
+} from "@typechain-types/contracts/V1/types/DisputeFraudProofTypes";
 import type {
     DisputeAuditingDataStruct,
     DisputeInputStruct,
@@ -643,6 +647,101 @@ export async function forgeSideChainFinalProof(
             milestoneSnapshots: [hopSnapshot.toStruct()]
         },
         finalSnapshot: hopSnapshot
+    };
+}
+
+/**
+ * Charlie's honest dispute committed with its posted auditing data, and Alice
+ * and Bob's two side-chain final points from the chain anchor that never
+ * consumed his JOIN, as the two final-history counters against it: the
+ * regression from the point one block below B, the first block of his last
+ * milestone, and the conflict at B's height. Alice is marked malicious for
+ * sending them.
+ */
+export async function stageSideChainCountersAgainstCharlie(
+    h: MathPeerTestHarness
+): Promise<{
+    history: SeatedJoinerHistory;
+    dispute: DisputeStruct;
+    regression: DisputeFinalPointRegressionStruct;
+    conflict: DisputeConflictsWithFinalStateStruct;
+}> {
+    const history = await stageSeatedJoinerHistory(h);
+    let auditingData: DisputeAuditingDataStruct | undefined;
+    const dispute = await uploadSelfRemovalDispute(
+        h,
+        history.charlieIndex,
+        async (_dispute, constructed) => {
+            auditingData = globalThis.structuredClone(constructed);
+        },
+        { markMalicious: false }
+    );
+    await h.assert.dispute.committedWait({
+        peersIndices: [history.charlieIndex],
+        expectedCount: 1
+    });
+    expect(auditingData, "Charlie's dispute was built").to.exist;
+    const builtAuditingData = auditingData!;
+    const lastMilestoneIndex = dispute.input.stateProof.milestones.length - 1;
+    const agreedBlock = Block.fromBlockConfirmation(
+        dispute.input.stateProof.milestones[lastMilestoneIndex]!
+            .blockConfirmations[0]!
+    );
+    const agreedSnapshot = StateSnapshot.from(
+        builtAuditingData.milestoneSnapshots.at(-1)!
+    );
+    expect(
+        agreedSnapshot.hash,
+        "B is the snapshot of the last milestone's first block"
+    ).to.equal(agreedBlock.stateSnapshotHash);
+    expect(
+        agreedSnapshot.latestInboundMessageBlockHash,
+        "B is past Charlie's JOIN"
+    ).to.equal(history.charlieFinal.latestInboundMessageBlockHash);
+    expect(
+        agreedBlock.height - 1,
+        "a side-chain height lies between the anchor and B"
+    ).to.be.greaterThan(history.anchor.blockHeight);
+
+    const below = await forgeSideChainFinalProof(h, history, {
+        height: agreedBlock.height - 1,
+        genesisStateSnapshotData: builtAuditingData.genesisStateSnapshotData
+    });
+    const atAgreed = await forgeSideChainFinalProof(h, history, {
+        height: agreedBlock.height,
+        genesisStateSnapshotData: builtAuditingData.genesisStateSnapshotData
+    });
+    for (const side of [below, atAgreed]) {
+        const walk = await h.channelManager.verifyMilestones.staticCall(
+            side.finalProof
+        );
+        expect(walk.valid, "the side-chain point is final").to.equal(true);
+        expect(StateSnapshot.from(walk.finalizedSnapshot).hash).to.equal(
+            side.finalSnapshot.hash
+        );
+        expect(
+            side.finalSnapshot.latestInboundMessageBlockHash,
+            "the side chain never consumed the JOIN"
+        ).to.equal(history.anchor.latestInboundMessageBlockHash);
+    }
+    h.contextApi.markMaliciousPeer({ maliciousPeerIndex: history.aliceIndex });
+    return {
+        history,
+        dispute,
+        regression: {
+            finalProof: below.finalProof,
+            agreedBlockIndex: 0,
+            agreedSnapshot: agreedSnapshot.toStruct(),
+            // read only when the last milestone follows a hop
+            previousSnapshot:
+                builtAuditingData.milestoneSnapshots.at(-2) ??
+                agreedSnapshot.toStruct()
+        },
+        conflict: {
+            finalProof: atAgreed.finalProof,
+            milestoneIndex: lastMilestoneIndex,
+            blockIndex: 0
+        }
     };
 }
 

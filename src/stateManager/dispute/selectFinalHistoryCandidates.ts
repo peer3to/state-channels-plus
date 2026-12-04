@@ -5,7 +5,7 @@ import {
     BlockConfirmationStruct,
     StateSnapshotStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
-import { DisputeConflictsWithFinalStateStruct } from "@typechain-types/contracts/V1/types/DisputeFraudProofTypes";
+import { DisputeFinalPointRegressionStruct } from "@typechain-types/contracts/V1/types/DisputeFraudProofTypes";
 import { StateProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
 
 /** A block of a dispute's proof that commits another snapshot than the final point at its height. */
@@ -16,16 +16,28 @@ export type FinalStateConflict = {
 };
 
 /**
+ * The agreed block B of a regression: its index in the dispute's last
+ * milestone and the snapshot it commits.
+ */
+export type AgreedBlock = Pick<
+    DisputeFinalPointRegressionStruct,
+    "agreedBlockIndex" | "agreedSnapshot"
+>;
+
+/** A regression to offer: a final point F and the agreed block B above it. */
+export type RegressionCandidate = {
+    finalPoint: StateSnapshot;
+    agreed: AgreedBlock;
+};
+
+/**
  * What a dispute's proof offers against one final history, read in one
- * pass: the conflicts with its final points, and the final points a
- * regression is measured from with the latest finalized block G it is
- * measured to.
+ * pass: the conflicts with its final points, and the regressions of its
+ * final points' inbound.
  */
 export type FinalHistoryCandidates = {
     conflicts: FinalStateConflict[];
-    /** the first block of the proof's last milestone; undefined when it does not decode */
-    latestFinalized?: Block;
-    regressionPoints: StateSnapshot[];
+    regressions: RegressionCandidate[];
 };
 
 /**
@@ -36,15 +48,17 @@ export type FinalHistoryCandidates = {
  * final point of `history` at that height. A block at any other height is
  * no conflict, even when this peer holds a block there.
  *
- * A regression: G, the first block of the proof's last milestone, against
- * the final points of `history` (its regression points). When G is above
- * the latest final point, F is that point, with no fallback. Otherwise F is
- * each final point below G, fewest hops first.
+ * A regression: each final point F of `history` (its regression points, in
+ * hop order) with the lowest of `agreedBlocks` above F's height. The lowest
+ * has the most later blocks whose signatures count for its finality, and on
+ * one history the fewest consumed inbound blocks. A final point with no
+ * agreed block above it has no regression.
  */
 export function selectFinalHistoryCandidates(
     forkId: ForkId,
     stateProof: StateProofStruct,
     history: Pick<FinalHistory, "conflictPoints" | "regressionPoints">,
+    agreedBlocks: AgreedBlock[],
     anchorHeight?: BlockHeight
 ): FinalHistoryCandidates {
     const finalPoints = history.conflictPoints;
@@ -73,58 +87,40 @@ export function selectFinalHistoryCandidates(
                 : [];
         })
     );
-    const first = stateProof.milestones.at(-1)?.blockConfirmations[0];
-    const latestFinalized =
-        (first && Block.tryFromBlockConfirmation(first)) || undefined;
-    if (!latestFinalized) return { conflicts, regressionPoints: [] };
-    const provable = history.regressionPoints;
-    const latest = provable.at(-1);
-    // G above the latest final point: that point is F, with no fallback;
-    // otherwise every final point below G is a candidate
-    const regressionPoints =
-        latest && latestFinalized.height > latest.blockHeight
-            ? [latest]
-            : provable.filter(
-                  (point) => point.blockHeight < latestFinalized.height
-              );
-    return { conflicts, latestFinalized, regressionPoints };
+    const regressions = history.regressionPoints.flatMap((finalPoint) => {
+        const agreed = agreedBlocks.find(
+            ({ agreedSnapshot }) =>
+                StateSnapshot.from(agreedSnapshot).blockHeight >
+                finalPoint.blockHeight
+        );
+        return agreed ? [{ finalPoint, agreed }] : [];
+    });
+    return { conflicts, regressions };
 }
 
-/** The agreed block of a final-history kill: its index in the dispute's last milestone and the snapshot it commits. */
-export type AgreedBlock = Pick<
-    DisputeConflictsWithFinalStateStruct,
-    "agreedBlockIndex" | "agreedSnapshot"
->;
-
 /**
- * The agreed block B the final-history kills compare inbound with: the
- * lowest block of `lastRun` (the dispute's last milestone) on `forkId`
- * whose snapshot is known. The first block counts with `firstSnapshot`
- * when it commits it; any block counts with `heldSnapshotOf`, the
- * snapshot this peer holds for a block of its own history. Without one,
- * the first block with `firstSnapshot`: the chain then reads the anchor
- * as the latest finalized point, or refuses the kill. Undefined when
- * there is no `firstSnapshot` either.
+ * The agreed blocks B a regression can measure from, in run order: the
+ * blocks of `lastRun` (the dispute's last milestone) on `forkId` whose
+ * snapshot is known. The first block counts with `firstSnapshot` when it
+ * commits it; any block counts with `heldSnapshotOf`, the snapshot this
+ * peer holds for a block of its own history. The chain proves B final
+ * itself.
  */
-export function selectAgreedBlock(
+export function selectAgreedBlocks(
     forkId: ForkId,
     lastRun: BlockConfirmationStruct[],
     firstSnapshot: StateSnapshotStruct | undefined,
     heldSnapshotOf: (block: Block) => StateSnapshotStruct | undefined
-): AgreedBlock | undefined {
-    for (const [agreedBlockIndex, confirmation] of lastRun.entries()) {
+): AgreedBlock[] {
+    return lastRun.flatMap((confirmation, agreedBlockIndex) => {
         const block = Block.tryFromBlockConfirmation(confirmation);
-        if (!block || block.forkId !== forkId) continue;
-        if (
+        if (!block || block.forkId !== forkId) return [];
+        const agreedSnapshot =
             agreedBlockIndex === 0 &&
             firstSnapshot &&
             StateSnapshot.from(firstSnapshot).hash === block.stateSnapshotHash
-        )
-            return { agreedBlockIndex, agreedSnapshot: firstSnapshot };
-        const agreedSnapshot = heldSnapshotOf(block);
-        if (agreedSnapshot) return { agreedBlockIndex, agreedSnapshot };
-    }
-    return (
-        firstSnapshot && { agreedBlockIndex: 0, agreedSnapshot: firstSnapshot }
-    );
+                ? firstSnapshot
+                : heldSnapshotOf(block);
+        return agreedSnapshot ? [{ agreedBlockIndex, agreedSnapshot }] : [];
+    });
 }

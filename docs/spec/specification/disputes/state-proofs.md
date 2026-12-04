@@ -149,11 +149,12 @@ below a block its disputer signed on the same fork is killed with `NotLatestStat
 disputer signed no block above it, and that this peer cannot judge, is accepted, and this peer
 uploads its newer view as its own dispute for reduction to choose; being behind alone is no reason
 to kill it (decided by the design owner, review of 2026-12-04,
-[`OQ-SPEC-NOTLATEST-1-HFXNSJ` (A disputer that signed no block above its dispute)](../open-questions.md#oq-spec-notlatest-1-hfxnsj)). The
-forged tail on a pruned first block stays open
+[`OQ-SPEC-NOTLATEST-1-HFXNSJ` (A disputer that signed no block above its dispute)](../open-questions.md#oq-spec-notlatest-1-hfxnsj)). A
+forged tail on a pruned first block is killed at this peer's final point Y: the milestone's block at
+Y's height commits another snapshot, and the conflict needs no snapshot of the milestone
 ([`OQ-SPEC-OMIT-1-78TWZY` (The one-milestone omitted-data dispute)](../open-questions.md#oq-spec-omit-1-78twzy)). The
-final-history kills read inbound from an agreed block of that milestone whose snapshot the sender
-holds, not from a posted snapshot ([fraud-proofs.md §3](./fraud-proofs.md)). The exception
+regression kill reads inbound from a block of that milestone that the chain proves final and whose
+snapshot the sender holds, not from a posted snapshot ([fraud-proofs.md §3](./fraud-proofs.md)). The exception
 above covers an invalid block after the final point. Internal errors, other
 unavailable required state and RPC failures are logged and propagated as fatal errors. A thrown
 error is not a false proof result and must not trigger fallback. A malformed retained peer block is instead

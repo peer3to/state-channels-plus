@@ -328,20 +328,21 @@ with those assumptions and disclose those assumptions." `reduce` is unchanged; i
   above applies.
 - The slash set and the inbound tip are read from the chain at window expiry, not from the disputes,
   so a dispute that lists fewer slashes or an older inbound tip changes neither.
-- The final-history kills compare inbound at an agreed block B of the dispute's last milestone, at
-  or above its first block, whose snapshot the sender holds. The design owner's review of 2026-12-02
-  (§3 point 4): "So the last milestone of a dispute must contain at least one block that we did not
-  prune and that we agreed on. Otherwise the dispute either posts its auditing data, or we kill it
-  as not latest state."
-- A kill whose B lies above the first block can be refused where the same kill with the first
-  block holds ([fraud-proofs.md §3](./fraud-proofs.md)); a sender that holds the first block's
-  snapshot names it, so the kill is lost only when no sender holds it.
+- The regression kill compares inbound at an agreed block B of the dispute's last milestone that
+  the chain proves final by the threshold and virtual voting, and whose snapshot the sender holds.
+  The conflict kill needs no snapshot of the dispute: a last milestone that spans an auditor's final
+  point Y's height and holds another block there is killed at Y even when its first block was
+  pruned (design owner's decision, review of 2026-12-04, point 2: "If they differ, prove Y final and
+  use the same-height conflict proof to kill the dispute.").
+- A B that the chain cannot prove final is refused ([fraud-proofs.md §3](./fraud-proofs.md)); the
+  sender pairs each final point with the lowest agreed block above it, which has the most linked
+  later blocks whose signatures count.
 
 The design owner's B2 (2026-11-30): "accommodate reduce to work with those assumptions and disclose
 those assumptions". Decided (2026-12-04): implementation choice under the design owner's B2: the
-`reduce` rule is unchanged, and its assumptions are disclosed above. This does not decide the two
-cases that can break them: they are open questions for the design owner, and whether `reduce` must
-change waits on their answers. Each lets a dispute survive that these assumptions exclude: the forged tail on a pruned first block, which breaks the first one
+`reduce` rule is unchanged, and its assumptions are disclosed above. The forged tail on a pruned
+first block does not break the first one: its block at an auditor's final point's height conflicts
+with that final point and is killed
 ([`OQ-SPEC-OMIT-1-78TWZY` (The one-milestone omitted-data dispute)](../open-questions.md#oq-spec-omit-1-78twzy)). An old dispute whose disputer signed no
 block above it does not break them while an honest participant uploads its newer view in the
 evidence period ([`OQ-SPEC-NOTLATEST-1-HFXNSJ` (A disputer that signed no block above its dispute)](../open-questions.md#oq-spec-notlatest-1-hfxnsj)).
@@ -459,11 +460,11 @@ incomplete-information attacks into evidence against the attacker:
   still sound: candidates either lie on one chain, where the comparison is meaningful, or their
   conflict is slashable double-sign evidence, or the divergent one is killed in the kill period. Its
   divergence from a proved final point is that kill: a block at the final point's height that
-  commits another snapshot (`DisputeConflictsWithFinalState`), or a latest finalized point above
-  the final point whose snapshot consumed fewer inbound blocks (`DisputeFinalPointRegression`),
-  which is how a history that skips a later joiner's JOIN shows
-  ([fraud-proofs.md §3](./fraud-proofs.md)). That kill slashes only the addresses that signed both
-  final points; a kill whose set is empty slashes nobody, and the reduction still runs on the
+  commits another snapshot (`DisputeConflictsWithFinalState`), or a block of its last milestone
+  that the chain proves final above the final point and whose snapshot consumed fewer inbound
+  blocks (`DisputeFinalPointRegression`), which is how a history that skips a later joiner's JOIN
+  shows ([fraud-proofs.md §3](./fraud-proofs.md)). That kill slashes only the addresses that signed
+  both final points; a counter whose set is empty is no kill, and the reduction runs on the
   remaining disputes. A JOIN that no final point consumed gives no such kill:
   the joiner can lose unfinal outcomes, and the reduction carries its deposit
   ([`REQ-FIN-9-B09SWY`](../protocol-model/finality.md#req-fin-9-b09swy)).
@@ -581,11 +582,11 @@ replay, the latest state is backed only by the author of the proof's last block,
 head can point to a forged block whose balance cannot be added; the total sum makes that run
 invalid instead of a revert that would stop every honest audit and the on-chain counter, and an
 out-of-gas in the sum reverts so a low gas limit never becomes a verdict. The final-point counters
-protect a joiner's final history only when someone sends the kill in the kill period (§5). Both
-counters count only a JOIN of an address outside the lower point's participant set. Known residual:
-a colluder whose own JOIN is earlier than a later joiner's can still kill that joiner's honest
-forced-inclusion dispute; this harms the joiner only while a kill also slashes the dispute's
-submitter. Unresolved size bounds, timeout
+protect a joiner's final history only when someone sends the kill in the kill period (§5). The
+conflict compares no inbound heights, and the regression counts every consumed inbound block, a
+top-up as much as a JOIN. Known residual: colluders whose side final point consumed more inbound
+than a later joiner's honest forced-inclusion dispute can kill that dispute; the kill slashes only
+the signers of both histories, not the joiner. Unresolved size bounds, timeout
 edges, and reducer eligibility are security gaps tracked by the linked questions and audit findings.
 
 ## Requirements and invariants

@@ -25,12 +25,11 @@ import "../../../contracts/V1/types/ProofTypes.sol";
 /// one window.
 ///
 /// No block of Y is at F's height, so `DisputeConflictsWithFinalState` cannot remove Y, and `reduce` would pick Y by
-/// longest chain. `DisputeFinalPointRegression` kills Y: F = 100 is final with inbound height 2, and Y's latest
-/// finalized point G = 1000' is above F with inbound height 1, and F's extra inbound holds L's JOIN, L outside G's
-/// participants. The further cases pin the strict inbound boundary, the height boundary, the anchor as G, the snapshot
-/// check, the new-joiner rule (a top-up of a participant is no evidence), the inbound lookup and the stored-run guard,
-/// and the inbound guard on `DisputeConflictsWithFinalState`: a side-chain final point below a later JOIN cannot kill
-/// the honest history, either through an early milestone of the honest proof or through a block at its height.
+/// longest chain. `DisputeFinalPointRegression` kills Y: F = 100 is final with inbound height 2, and a block B of Y's
+/// last milestone, here 1000', is proven final by the walk's threshold rule (virtual voting included), lies above F
+/// and consumed fewer inbound blocks (inbound height 1). The further cases pin the strict inbound boundary, the height
+/// boundary, the proof that B is final (its snapshot, its index, the milestone before it, later signatures), the
+/// inbound lookup and the stored-run guard, and the conflict kill, which reads no inbound.
 // test naming: test_<case>_<scenario>
 contract DisputeFinalPointRegressionTest is StateProofStaging {
     uint256 internal constant ERIN_KEY = 0xE121;
@@ -44,26 +43,8 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
     /// the cost case: the staged machine's participant cap, and the final proof's hop count the calldata limit admits
     uint256 internal constant LARGE_PARTICIPANTS = 32;
     uint256 internal constant LARGE_FINAL_HOPS = 7;
-    /// the walk-cost case: top-ups of a participant between the anchor's inbound head and L's JOIN
-    uint256 internal constant TOP_UP_RUN = 32;
-    /// the bound on the extra cost of the check from below the run: before the JOIN hint, the walk of the skipped run
-    /// cost 158,503 gas over TOP_UP_RUN blocks on cooled storage (about 4,953 per block), so this bound is under two
-    /// skipped blocks
-    uint256 internal constant SKIPPED_INBOUND_WALK_GAS = 8_983;
-    /// the conflict-cost case: top-ups of a participant G consumed above F's inbound head, at two points
-    uint256 internal constant CONFLICT_RUN = 64;
-    uint256 internal constant SHORT_CONFLICT_RUN = 16;
     /// the largest final proof's hop count a kill must carry next to a dispute at the upload cap
     uint256 internal constant FINAL_HOP_BOUND = 4;
-    /// the per-block bounds on F's walk over its consumed inbound blocks, cooled: measured 13,051 gas per block
-    /// (TOP_UP_RUN top-ups and L's JOIN); the bounds keep a factor of two each way. A walk that skips the inbound
-    /// blocks costs a few hundred gas per block and falls below the lower bound
-    uint256 internal constant MIN_FINAL_WALK_GAS_PER_INBOUND_BLOCK = 6_500;
-    uint256 internal constant MAX_FINAL_WALK_GAS_PER_INBOUND_BLOCK = 26_000;
-    /// the per-top-up bounds on the conflict check's walk above F's inbound head, cooled: measured 11,751 gas per
-    /// top-up; the bounds keep a factor of two each way. A check that does not read the top-ups costs no gas per top-up
-    uint256 internal constant MIN_CONFLICT_GAS_PER_TOP_UP = 5_800;
-    uint256 internal constant MAX_CONFLICT_GAS_PER_TOP_UP = 23_500;
 
     address internal erin = vm.addr(ERIN_KEY);
     address internal joiner = vm.addr(JOINER_KEY);
@@ -109,7 +90,7 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
         for (uint256 i = 0; i < side.input.stateProof.milestones.length; i++) {
             for (uint256 j = 0; j < side.input.stateProof.milestones[i].blockConfirmations.length; j++) {
                 assertFalse(
-                    _conflicts(side, DisputeConflictsWithFinalState(honestProof, i, j, 0, sideFinal)),
+                    _conflicts(side, DisputeConflictsWithFinalState(honestProof, i, j)),
                     "premise: no block of Y conflicts with F"
                 );
             }
@@ -133,16 +114,14 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
         assertEq(next.balances[0], 100, "premise: A's loss to L on X is undone");
         assertEq(next.balances[5], 50, "premise: L holds its bare deposit, not its final 80 on X");
 
-        // the defense: L, online in the kill period, proves F = 100 final (inbound 2) and Y's latest finalized point
-        // G = 1000' above it (inbound 1)
+        // the defense: L, online in the kill period, proves F = 100 final (inbound 2) and Y's block B = 1000' final
+        // above it (inbound 1)
         _applyBy(
             joiner, side, DisputeFraudProofType.DisputeFinalPointRegression, _regressionProof(honestProof, sideFinal)
         );
 
         assertEq(harness.commitmentCount(CHANNEL, forkId), 1, "Y is killed, X stays");
-        // Y's hop to 1000' has the union anchor {A to E} ∪ 1000' {A to E} (no pending joiner below its inbound head),
-        // and A to E signed it, so Y's walk counts {A to E}. F's last hop has the union {A to E, L}:
-        // S = {A to E} ∩ {A to E, L} = {A to E}
+        // A to E signed B; F's last hop has the union {A to E, L}: S = {A to E} ∩ {A to E, L} = {A to E}
         _assertOnlyAToESlashed();
         // the property: reduce over the disputes the kill period leaves keeps the joiner's final history
         assertEq(
@@ -177,7 +156,7 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
         assertEq(
             _walk(_one(sideRun), _entries(sideFinal)).finalizedSnapshot.blockHeight,
             1000,
-            "premise: Y's tail finalizes nothing, its latest finalized point stays 1000'"
+            "premise: Y's tail finalizes nothing, its last final point stays 1000'"
         );
         Dispute[] memory both = new Dispute[](2);
         both[0] = honest;
@@ -214,12 +193,16 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
         _commit(extending);
         ProofWalkInput memory finalProof = _honestFinalProof();
         assertFalse(
-            _conflicts(extending, DisputeConflictsWithFinalState(finalProof, 1, 0, 0, later)),
+            _conflicts(extending, DisputeConflictsWithFinalState(finalProof, 1, 0)),
             "D's block at F's height commits F: no conflict"
         );
 
+        // B = 150 is final from the milestone before it and consumed as much inbound as F
         _applyBy(
-            joiner, extending, DisputeFraudProofType.DisputeFinalPointRegression, _regressionProof(finalProof, later)
+            joiner,
+            extending,
+            DisputeFraudProofType.DisputeFinalPointRegression,
+            _regressionProofAgreedAt(finalProof, 0, later, honestSnapshots[1])
         );
 
         _assertBothStayAndChallengerPays(extending, joiner);
@@ -262,7 +245,7 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
         Dispute memory attackers = _disputeBy(carol, _two(honestMilestones[0], withheld));
         _commit(attackers);
         assertFalse(
-            _conflicts(ours, DisputeConflictsWithFinalState(attackerProof, 1, 1, 0, honestSnapshots[1])),
+            _conflicts(ours, DisputeConflictsWithFinalState(attackerProof, 1, 1)),
             "our block 101 commits F': no conflict"
         );
 
@@ -270,7 +253,7 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
             carol,
             ours,
             DisputeFraudProofType.DisputeFinalPointRegression,
-            _regressionProof(attackerProof, honestSnapshots[1])
+            _regressionProofAgreedAt(attackerProof, 0, honestSnapshots[1], honestSnapshots[0])
         );
 
         _assertBothStayAndChallengerPays(ours, carol);
@@ -290,16 +273,11 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
         ProofWalkInput memory finalProof = _honestFinalProof();
         assertEq(_decode(sideRun, 20).transaction.header.transactionCnt, 100, "premise: Y's block 20 is at F's height");
         assertFalse(
-            _regresses(side, DisputeFinalPointRegression(finalProof, 0, sideEighty, _joinHint(finalProof, sideEighty))),
-            "premise: G = 80 is below F, the regression counter cannot kill"
+            _regresses(side, abi.decode(_regressionProof(finalProof, sideEighty), (DisputeFinalPointRegression))),
+            "premise: Y's final block 80 is below F, the regression counter cannot kill"
         );
 
-        _applyBy(
-            joiner,
-            side,
-            DisputeFraudProofType.DisputeConflictsWithFinalState,
-            _conflictProof(finalProof, 0, 20, sideEighty)
-        );
+        _applyBy(joiner, side, DisputeFraudProofType.DisputeConflictsWithFinalState, _conflictProof(finalProof, 0, 20));
 
         // F's last hop has the union {A to E, L}. Y's block 100 is a tail block of the hop run 80..101: it and the
         // linked block 101 are signed by A alone, so S = {A}
@@ -322,7 +300,7 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
         _assertConflictKilledBy(side, joiner, _anchorSet());
     }
 
-    function test_K9_anchorInsideTheLastMilestoneIsTheLatestFinalizedPointNotATailBlock() public {
+    function test_K9_tailBlockOfTheRunHoldingTheAnchorIsNotProvenFinal() public {
         // Y's only milestone is the run 45..65 holding the anchor 50; its tail block 62 commits a snapshot below
         // L's JOIN, above F = 60
         MilestoneProof memory run = _anchorInsideRun();
@@ -331,40 +309,27 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
         _commitAt(run, 17, keccak256(abi.encode(tailClaim)), _signers(ALICE_KEY));
         Dispute memory side = _disputeBy(alice, _one(run));
         _commit(side);
+        StateSnapshot memory noPreviousSnapshot;
 
-        // the prover names the tail block 62 as G: G is the anchor, the walk's start, never above F
+        // the prover names the tail block 62 as B: A alone signed it and the blocks after it, so under the union
+        // {A to E} B is not final
         _applyBy(
             joiner,
             side,
             DisputeFraudProofType.DisputeFinalPointRegression,
-            _regressionProof(_finalJoinProofAtSixty(joinInboundHash, 2), tailClaim)
+            _regressionProofAgreedAt(_finalJoinProofAtSixty(joinInboundHash, 2), 17, tailClaim, noPreviousSnapshot)
         );
 
         _assertRejectedBy(side, joiner);
     }
 
-    function test_K9_anchorInsideTheLastMilestoneIsTheLatestFinalizedPointOfTheConflictCheck() public {
-        // an outsider's JOIN follows L's at inbound height 3
-        address outsider = vm.addr(0x0B51DE);
-        bytes32 outsiderJoinHash = harness.seedInboundBlock(CHANNEL, _joinBlock(joinInboundHash, 3, outsider, 50));
+    function test_K9_blockOfTheRunHoldingTheAnchorConflictsWithTheFinalPoint() public {
         ProofWalkInput memory finalProof = _finalJoinProofAtSixty(joinInboundHash, 2);
         // Y's only milestone is the run 45..65 holding the anchor 50; its block 60 commits another snapshot than F
         Dispute memory side = _disputeBy(alice, _one(_anchorInsideRun()));
         _commit(side);
-        // the prover names a snapshot past the outsider's JOIN as G: the chain reads the anchor's inbound instead
-        address[] memory withOutsider = new address[](7);
-        for (uint256 i = 0; i < 6; i++) {
-            withOutsider[i] = _joinedSet()[i];
-        }
-        withOutsider[6] = outsider;
-        StateSnapshot memory claimed = _snapshotAt(45, withOutsider, outsiderJoinHash, 3);
 
-        _applyBy(
-            joiner,
-            side,
-            DisputeFraudProofType.DisputeConflictsWithFinalState,
-            _conflictProof(finalProof, 0, 15, claimed)
-        );
+        _applyBy(joiner, side, DisputeFraudProofType.DisputeConflictsWithFinalState, _conflictProof(finalProof, 0, 15));
 
         // F's hop to 60 has the union {A to E, L}. Block 60 is a tail block of the run: it and the linked blocks 61
         // to 65 are signed by A alone, so S = {A}
@@ -372,37 +337,45 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
     }
 
     function test_K11_chainAnchorAsTheFinalPointKillsASideChainWhoseHeadThePrunePassed() public {
-        // the anchor 50 {A to E, L} consumed L's JOIN (stored, inbound height 2); landing it prunes the inbound blocks
-        // below its head, the opening among them
-        (StateSnapshot memory anchor,) = _mathSnapshot(50, _joinedSet(), _balances(100, 100, 50), joinInboundHash, 2);
-        harness.seedSnapshot(CHANNEL, anchor);
-        harness.clearStorage(CHANNEL, joinInboundHash, false);
-        // L's final proof is the anchor run alone: F is the anchor
-        MilestoneProof memory anchorRun = _run(50, 2, keccak256("block 49"), _signers(ALICE_KEY));
-        _commitAt(anchorRun, 0, keccak256(abi.encode(anchor)), _signers(ALICE_KEY));
-        ProofWalkInput memory anchorProof = _finalProof(forkId, _one(anchorRun), _entries(anchor));
-        assertEq(
-            keccak256(abi.encode(_diamond().verifyMilestones(anchorProof).finalizedSnapshot)),
-            keccak256(abi.encode(anchor)),
-            "premise: F is the anchor"
-        );
-        // Y's 1000' names the opening inbound head (inbound 1), below L's JOIN: the prune removed it
+        ProofWalkInput memory anchorProof = _anchorAfterTheJoinAsTheFinalPoint();
+        // Y: a hop to 900', then the hop to 1000', both naming the opening inbound head (inbound 1), below L's JOIN:
+        // the prune removed it
+        (StateSnapshot memory sideNineHundred,) =
+            _mathSnapshot(900, _anchorSet(), _balances(100, 100, 0), openingInboundHash, 1);
         (StateSnapshot memory sideFinal,) =
             _mathSnapshot(1000, _anchorSet(), _balances(100, 100, 0), openingInboundHash, 1);
-        Dispute memory side = _sideDispute(sideFinal);
+        Dispute memory side =
+            _disputeBy(alice, _two(_hopRun(sideNineHundred, 1, _anchorKeys()), _hopRun(sideFinal, 1, _anchorKeys())));
+        _commit(side);
 
-        // G's inbound head is neither stored nor the anchor's head: the prune passed it, so it is below the anchor's
-        // head. With F as the anchor that is the whole contradiction, so the proof names no JOIN
+        // B = 1000' is final from 900' (both name the same inbound head). B's inbound head is neither stored nor the
+        // anchor's head: the prune passed it, so it is below the anchor's head. With F as the anchor that is the whole
+        // contradiction
         _applyBy(
             joiner,
             side,
             DisputeFraudProofType.DisputeFinalPointRegression,
-            _regressionProofWithHint(anchorProof, sideFinal, bytes32(0))
+            _regressionProofAgreedAt(anchorProof, 0, sideFinal, sideNineHundred)
         );
 
-        // Y's own walk cannot read its hop's pruned inbound run, so the tail rule counts G's signers A to E; F's signer
-        // set is the anchor's {A to E, L}: S = {A to E}
+        // A to E signed B; F's signer set is the anchor's {A to E, L}: S = {A to E}
         _assertConflictKilledBy(side, joiner, _anchorSet());
+    }
+
+    function test_K11_sideChainHopFromTheAnchorToAHeadThePrunePassedIsNotProvenFinal() public {
+        ProofWalkInput memory anchorProof = _anchorAfterTheJoinAsTheFinalPoint();
+        // Y's one hop from the anchor to 1000' names the opening inbound head (inbound 1), which the prune removed
+        (StateSnapshot memory sideFinal,) =
+            _mathSnapshot(1000, _anchorSet(), _balances(100, 100, 0), openingInboundHash, 1);
+        Dispute memory side = _sideDispute(sideFinal);
+
+        // B's hop from the anchor cannot read its inbound run, so B is not proven final and the regression does not
+        // kill; Y's own step is invalid for the same reason (the invalid-state-proof kill)
+        _applyBy(
+            joiner, side, DisputeFraudProofType.DisputeFinalPointRegression, _regressionProof(anchorProof, sideFinal)
+        );
+
+        _assertRejectedBy(side, joiner);
     }
 
     function test_K12_unchallengedSideChainWinsTheReductionAndTheJoinerKeepsOnlyItsDeposit() public {
@@ -450,7 +423,7 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
         // the anchor's 500 plus L's 50
         assertEq(nextFork.totalDeposits.amount, 550, "L's deposit is carried");
 
-        // B proves our final point F = 100 against the side chain's G = 1000': F holds no inbound above G's
+        // B proves our final point F = 100 against the side chain's agreed block 1000': F holds no inbound above its
         _applyBy(
             bob, side, DisputeFraudProofType.DisputeFinalPointRegression, _regressionProof(ourFinalProof, sideFinal)
         );
@@ -532,8 +505,7 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
             _regressionProof(_honestFinalProof(), sideFinal)
         );
 
-        // Y's hop to 1000' has the union {A to E}, and A to E signed it, so Y's walk counts {A to E}. F's last hop has
-        // the union {A to E, L}: S = {A to E}. M is in neither set
+        // A to E signed B = 1000'; F's last hop has the union {A to E, L}: S = {A to E}. M is in neither set
         _assertConflictKilledBy(side, joiner, _anchorSet());
         assertFalse(harness.isSlashed(CHANNEL, victim), "the victim is not slashed");
     }
@@ -553,8 +525,8 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
             _regressionProof(_honestFinalProof(), sideFinal)
         );
 
-        // Y's walk counts its hop's union {A to E}; F's last hop has the union {A to E, L}: S = {A to E}. The timeout
-        // goes with the dispute; the timed-out L keeps its seat
+        // A to E signed B = 1000'; F's last hop has the union {A to E, L}: S = {A to E}. The timeout goes with the
+        // dispute; the timed-out L keeps its seat
         _assertConflictKilledBy(side, joiner, _anchorSet());
         assertTrue(_diamond().canParticipateInDisputes(CHANNEL, joiner), "the timed-out L keeps its seat");
     }
@@ -573,7 +545,7 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
             joiner,
             side,
             DisputeFraudProofType.DisputeConflictsWithFinalState,
-            _conflictProof(_honestFinalProof(), 0, 20, sideEighty)
+            _conflictProof(_honestFinalProof(), 0, 20)
         );
 
         // Y's block 100 is a tail block: it and the linked block 101 are signed by A alone, and A is in F's union
@@ -597,18 +569,21 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
             _regressionProof(_honestFinalProof(), sideFinal)
         );
 
-        // Y's hop has the union {A to E}: A counts on block 1000', B to E on block 1001, so Y's walk counts {A to E}.
-        // F's last hop has the union {A to E, L}: S = {A to E}, though only A signed G itself
+        // B = 1000' is final under the union {A to E}: A counts on block 1000', B to E on block 1001. F's last hop
+        // has the union {A to E, L}: S = {A to E}, though only A signed B itself
         _assertConflictKilledBy(side, joiner, _anchorSet());
     }
 
     // ==================== DisputeFinalPointRegression boundaries ====================
 
-    function test_regression_latestFinalizedPointWithTheFinalPointsInboundDoesNotKill() public {
-        // Y's 1000' consumed L's JOIN too (inbound 2 = F's): no inbound went missing
+    function test_regression_agreedBlockWithTheFinalPointsInboundDoesNotKill() public {
+        // Y's B = 1000' consumed L's JOIN too and L signed it: B is final with inbound 2 = F's, no inbound went
+        // missing
         (StateSnapshot memory sideFinal,) =
             _mathSnapshot(1000, _joinedSet(), _balances(100, 100, 50), joinInboundHash, 2);
-        Dispute memory side = _sideDispute(sideFinal);
+        (Dispute memory side,) =
+            _postedDisputeBy(alice, _one(_hopRun(sideFinal, 1, _joinedKeys())), _entries(sideFinal), sideFinal);
+        _commit(side);
 
         _applyBy(
             joiner,
@@ -620,8 +595,8 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
         _assertRejectedBy(side, joiner);
     }
 
-    function test_regression_latestFinalizedPointAtTheFinalHeightDoesNotKill() public {
-        // Y's G is at F's height 100 with the lower inbound: not above F (a conflict at that height is another proof)
+    function test_regression_agreedBlockAtTheFinalHeightDoesNotKill() public {
+        // Y's B is at F's height 100 with the lower inbound: not above F (a conflict at that height is another proof)
         (StateSnapshot memory sideHundred,) =
             _mathSnapshot(100, _anchorSet(), _balances(100, 100, 0), openingInboundHash, 1);
         Dispute memory side = _sideDispute(sideHundred);
@@ -638,7 +613,7 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
 
     function test_CN3_finalProofWhoseLastHopSnapshotNamesALowerHeightDoesNotKill() public {
         (Dispute memory side, StateSnapshot memory sideFinal) = _sideAtThousand(openingInboundHash, 1);
-        // X's join hop at 60, then block 2000 (above Y's G = 1000') committing, signed by A to E and L, the snapshot
+        // X's join hop at 60, then block 2000 (above Y's B = 1000') committing, signed by A to E and L, the snapshot
         // that names height 100
         (StateSnapshot memory joinHop,) = _mathSnapshot(60, _joinedSet(), _balances(100, 100, 50), joinInboundHash, 2);
         (StateSnapshot memory misHeighted,) =
@@ -647,7 +622,7 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
         _commitAt(lastHop, 0, keccak256(abi.encode(misHeighted)), _joinedKeys());
         ProofWalkInput memory finalProof =
             _finalProof(forkId, _two(_hopRun(joinHop, 1, _joinedKeys()), lastHop), _entries(joinHop, misHeighted));
-        bytes memory proof = _regressionProofWithHint(finalProof, sideFinal, joinInboundHash);
+        bytes memory proof = _regressionProof(finalProof, sideFinal);
         assertFalse(_diamond().verifyMilestones(finalProof).valid, "F's last hop proves no state at another height");
 
         _applyBy(joiner, side, DisputeFraudProofType.DisputeFinalPointRegression, proof);
@@ -655,8 +630,8 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
         _assertRejectedBy(side, joiner);
     }
 
-    function test_regression_snapshotTheLatestFinalizedBlockDoesNotCommitDoesNotKill() public {
-        // Y's 1000' really consumed L's JOIN (inbound 2); the challenger claims a snapshot at inbound 1 instead
+    function test_regression_snapshotTheAgreedBlockDoesNotCommitDoesNotKill() public {
+        // Y's B = 1000' really consumed L's JOIN (inbound 2); the challenger claims a snapshot at inbound 1 instead
         (StateSnapshot memory sideFinal,) =
             _mathSnapshot(1000, _joinedSet(), _balances(100, 100, 50), joinInboundHash, 2);
         Dispute memory side = _sideDispute(sideFinal);
@@ -673,8 +648,8 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
         _assertRejectedBy(side, joiner);
     }
 
-    function test_regression_anchorAsTheLatestFinalizedPointDoesNotKill() public {
-        // Y's only milestone is the run holding the anchor 50: its latest finalized point is the anchor itself
+    function test_regression_anchorBlockAsTheAgreedBlockDoesNotKill() public {
+        // Y's only milestone is the run holding the anchor 50: its first block is the anchor, which no hop proves
         Dispute memory side = _disputeBy(alice, _one(_run(50, 3, keccak256("block 49"), _anchorKeys())));
         _commit(side);
         (StateSnapshot memory claimed,) =
@@ -690,14 +665,14 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
         _assertRejectedBy(side, joiner);
     }
 
-    function test_regression_finalPointWhoseExtraInboundIsOnlyATopUpDoesNotKill() public {
+    function test_regression_finalPointWhoseExtraInboundIsOnlyATopUpKills() public {
         (bytes32 topUpHash,) = _seedTopUpThenLateJoin();
-        // L's forced-inclusion dispute: its history X consumed neither E's top-up nor L's JOIN, G = 100 at inbound 1
+        // L's forced-inclusion dispute: its history X consumed neither E's top-up nor L's JOIN, B = 100 at inbound 1
         (StateSnapshot memory lagging,) = _mathSnapshot(100, _anchorSet(), _balances(70, 100, 0), openingInboundHash, 1);
         (Dispute memory forcedInclusion,) =
             _postedDisputeBy(joiner, _one(_hopRun(lagging, 1, _anchorKeys())), _entries(lagging), lagging);
         _commit(forcedInclusion);
-        // A to E's hidden final point F' = 55 consumed only E's top-up (inbound 2): E is one of G's participants
+        // A to E's hidden final point F' = 55 consumed only E's top-up (inbound 2): E is one of B's participants
         (StateSnapshot memory sideFinal,) = _mathSnapshot(55, _anchorSet(), _balances(100, 100, 0), topUpHash, 2);
         ProofWalkInput memory sideProof =
             _finalProof(forkId, _one(_hopRun(sideFinal, 1, _anchorKeys())), _entries(sideFinal));
@@ -705,64 +680,46 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
 
         _apply(forcedInclusion, DisputeFraudProofType.DisputeFinalPointRegression, _regressionProof(sideProof, lagging));
 
-        _assertRejected(forcedInclusion);
-    }
-
-    function test_regression_finalPointWhoseExtraInboundHoldsATopUpAndANewJoinerKills() public {
-        (, bytes32 lateJoinHash) = _seedTopUpThenLateJoin();
-        // F = 100 consumed E's top-up and L's JOIN (inbound 3), signed by A to E and L
-        (StateSnapshot memory finalPoint,) = _mathSnapshot(100, _joinedSet(), _balances(70, 100, 80), lateJoinHash, 3);
-        ProofWalkInput memory finalProof =
-            _finalProof(forkId, _one(_hopRun(finalPoint, 1, _joinedKeys())), _entries(finalPoint));
-        assertEq(
-            _diamond().verifyMilestones(finalProof).finalizedSnapshot.blockHeight, 100, "premise: F = 100 is final"
-        );
-        // Y's G = 1000' consumed neither (inbound 1)
-        (StateSnapshot memory sideFinal,) =
-            _mathSnapshot(1000, _anchorSet(), _balances(100, 100, 0), openingInboundHash, 1);
-        Dispute memory side = _sideDispute(sideFinal);
-
-        _applyBy(
-            joiner, side, DisputeFraudProofType.DisputeFinalPointRegression, _regressionProof(finalProof, sideFinal)
-        );
-
-        _assertConflictKilledBy(side, joiner, _anchorSet());
+        // B = 100 lies above F' = 55 and consumed less inbound: the final histories conflict, whatever the extra inbound
+        // holds. A to E signed both, the challenger B among them: S = {A to E}. L signed neither and keeps its seat;
+        // its dispute goes with the kill
+        _assertConflictKilled(forcedInclusion, _anchorSet());
     }
 
     function test_FR1_sideChainFinalPointBelowTheJoinCannotKillTheHonestDisputeThroughAnEarlyMilestone() public {
         (bytes32 topUpHash, bytes32 lateJoinHash) = _seedTopUpThenLateJoin();
-        (Dispute memory honest, StateSnapshot memory honestLatestFinalized) =
+        (Dispute memory honest, StateSnapshot memory joinHop, StateSnapshot memory honestLatestFinalized) =
             _honestDisputeOverTheLateJoin(lateJoinHash);
         // A to E's side-chain final point F' = 55 consumed E's top-up (inbound 2) but not L's JOIN
         (StateSnapshot memory sideFinal,) = _mathSnapshot(55, _anchorSet(), _balances(100, 100, 0), topUpHash, 2);
         ProofWalkInput memory sideProof =
             _finalProof(forkId, _one(_hopRun(sideFinal, 1, _anchorKeys())), _entries(sideFinal));
         assertEq(_diamond().verifyMilestones(sideProof).finalizedSnapshot.blockHeight, 55, "premise: F' = 55 is final");
-        // premise: X's early hop at 60 is above F' with inbound 1, but X's latest finalized point 100 has inbound 3
+        // premise: X's early hop at 60 is above F' with inbound 1, but B comes from X's last milestone only, whose
+        // block 100 has inbound 3
 
         _apply(
             honest,
             DisputeFraudProofType.DisputeFinalPointRegression,
-            _regressionProof(sideProof, honestLatestFinalized)
+            _regressionProofAgreedAt(sideProof, 0, honestLatestFinalized, joinHop)
         );
 
         _assertRejected(honest);
     }
 
-    function test_FR2_sideChainFinalPointBelowTheJoinCannotKillTheHonestDisputeThroughAConflict() public {
+    function test_FR2_sideChainFinalPointBelowTheJoinKillsTheHonestDisputeAtItsEarlyHopAndSlashesOnlyTheDoubleSigners()
+        public
+    {
         (bytes32 topUpHash, bytes32 lateJoinHash) = _seedTopUpThenLateJoin();
-        (Dispute memory honest, StateSnapshot memory honestLatestFinalized) =
-            _honestDisputeOverTheLateJoin(lateJoinHash);
+        (Dispute memory honest,,) = _honestDisputeOverTheLateJoin(lateJoinHash);
         // A to E's side-chain final point F' = 60 (inbound 2) commits another snapshot than X's hop at 60 (inbound 1)
         ProofWalkInput memory sideProof = _sideFinalAtSixty(topUpHash);
 
-        _apply(
-            honest,
-            DisputeFraudProofType.DisputeConflictsWithFinalState,
-            _conflictProof(sideProof, 0, 0, honestLatestFinalized)
-        );
+        _apply(honest, DisputeFraudProofType.DisputeConflictsWithFinalState, _conflictProof(sideProof, 0, 0));
 
-        _assertRejected(honest);
+        // A to E signed both blocks at 60, the challenger B among them: S = {A to E}. L signed neither and keeps its
+        // seat; its dispute goes with the first kill
+        _assertConflictKilled(honest, _anchorSet());
     }
 
     function test_FR2_conflictWithTheLatestFinalizedPointsInboundKills() public {
@@ -773,13 +730,13 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
         Dispute memory dispute = _disputeBy(alice, _one(_hopRun(forked, 1, _anchorKeys())));
         _commit(dispute);
 
-        _apply(dispute, DisputeFraudProofType.DisputeConflictsWithFinalState, _conflictProof(finalProof, 0, 0, forked));
+        _apply(dispute, DisputeFraudProofType.DisputeConflictsWithFinalState, _conflictProof(finalProof, 0, 0));
 
         // A to E signed both hops to 60, the challenger B among them
         _assertConflictKilled(dispute, _anchorSet());
     }
 
-    function test_conflict_latestFinalizedPointWhoseExtraInboundIsOnlyATopUpKills() public {
+    function test_conflict_blockAtTheFinalHeightThatConsumedMoreInboundThanTheFinalPointKills() public {
         (bytes32 topUpHash,) = _seedTopUpThenLateJoin();
         // L's final point F = 100 at inbound 1, signed by A to E
         (StateSnapshot memory finalPoint,) =
@@ -789,55 +746,28 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
         assertEq(
             _diamond().verifyMilestones(finalProof).finalizedSnapshot.blockHeight, 100, "premise: F = 100 is final"
         );
-        // Y holds block 100 at inbound 2: above F's head it consumed only E's top-up, E is one of F's participants
+        // Y holds block 100 at inbound 2, above F's head: the conflict reads no inbound
         (StateSnapshot memory sideHundred,) = _mathSnapshot(100, _anchorSet(), _balances(100, 100, 0), topUpHash, 2);
         Dispute memory side = _sideDispute(sideHundred);
 
-        _applyBy(
-            joiner,
-            side,
-            DisputeFraudProofType.DisputeConflictsWithFinalState,
-            _conflictProof(finalProof, 0, 0, sideHundred)
-        );
+        _applyBy(joiner, side, DisputeFraudProofType.DisputeConflictsWithFinalState, _conflictProof(finalProof, 0, 0));
 
         _assertConflictKilledBy(side, joiner, _anchorSet());
     }
 
-    function test_conflict_anchorAsTheLatestFinalizedPointReadsTheAnchorsInbound() public {
-        (bytes32 topUpHash, bytes32 lateJoinHash) = _seedTopUpThenLateJoin();
-        ProofWalkInput memory finalProof = _sideFinalAtSixty(topUpHash);
-        // A's dispute is the run 50..61 holding the anchor; its block 60 commits another snapshot than F
-        Dispute memory dispute = _disputeBy(alice, _one(_run(50, 12, keccak256("block 49"), _anchorKeys())));
-        _commit(dispute);
-        // a snapshot at inbound 3 the anchor block does not commit: the chain reads the anchor's inbound 1 instead
-        (StateSnapshot memory claimed,) = _mathSnapshot(50, _joinedSet(), _balances(100, 100, 50), lateJoinHash, 3);
-
-        _apply(
-            dispute, DisputeFraudProofType.DisputeConflictsWithFinalState, _conflictProof(finalProof, 0, 10, claimed)
-        );
-
-        // F' = 60 has the union {A to E}. Block 60 is a tail block of the anchor run: it and block 61 are signed by A
-        // alone, so S = {A}
-        _assertConflictKilled(dispute, _set(alice));
-    }
-
-    function test_conflict_unfinalizedGenesisBlockZeroDoesNotRaiseTheInboundCheck() public {
+    function test_conflict_unfinalizedGenesisBlockZeroKills() public {
         (ProofWalkInput memory finalProof, StateSnapshot memory carolJoined) = _genesisStartWithCarolsJoin();
-        // A's block 0 consumed C's JOIN (inbound 1) but only A signed it: it finalizes nothing, so the dispute's latest
-        // finalized point is the fork genesis, not block 0
+        // A's block 0 consumed C's JOIN (inbound 1) and only A signed it
         Dispute memory dispute = _disputeBy(alice, _one(_genesisRunTo(carolJoined, 1, _signers(ALICE_KEY))));
         _commit(dispute);
 
-        _apply(
-            dispute, DisputeFraudProofType.DisputeConflictsWithFinalState, _conflictProof(finalProof, 0, 0, carolJoined)
-        );
+        _apply(dispute, DisputeFraudProofType.DisputeConflictsWithFinalState, _conflictProof(finalProof, 0, 0));
 
-        // the unfinalized block 0 is no final point of the dispute, so its hop walk counts no union: the tail rule
-        // counts its signer A, who also signed F's block 0 {A, B}: S = {A}
+        // block 0's signer A also is in F's block 0 union {A, B}: S = {A}
         _assertConflictKilled(dispute, _set(alice));
     }
 
-    function test_conflict_finalGenesisBlockZeroAboveTheFinalPointsInboundDoesNotKill() public {
+    function test_conflict_finalGenesisBlockZeroThatConsumedMoreInboundThanTheFinalPointKills() public {
         (ProofWalkInput memory finalProof, StateSnapshot memory carolJoined) = _genesisStartWithCarolsJoin();
         // C's block 0 consumed its own JOIN (inbound 1) and A, B and C signed it: block 0 is final and consumed more
         // inbound than F
@@ -845,97 +775,139 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
             _disputeBy(carol, _one(_genesisRunTo(carolJoined, 1, _signers(ALICE_KEY, BOB_KEY, CAROL_KEY))));
         _commit(dispute);
 
-        _apply(
-            dispute, DisputeFraudProofType.DisputeConflictsWithFinalState, _conflictProof(finalProof, 0, 0, carolJoined)
-        );
+        _apply(dispute, DisputeFraudProofType.DisputeConflictsWithFinalState, _conflictProof(finalProof, 0, 0));
 
-        _assertRejected(dispute);
-    }
-
-    function test_conflict_snapshotTheLatestFinalizedBlockDoesNotCommitDoesNotKill() public {
-        (bytes32 topUpHash, bytes32 lateJoinHash) = _seedTopUpThenLateJoin();
-        (Dispute memory honest,) = _honestDisputeOverTheLateJoin(lateJoinHash);
-        // X's hop at 60 (inbound 1) conflicts with F' = 60 (inbound 2); X's real G = 100 consumed L's JOIN
-        // (inbound 3), the challenger claims a snapshot of 100 at inbound 1 instead
-        ProofWalkInput memory sideProof = _sideFinalAtSixty(topUpHash);
-        (StateSnapshot memory claimed,) = _mathSnapshot(100, _anchorSet(), _balances(70, 100, 0), openingInboundHash, 1);
-
-        _apply(honest, DisputeFraudProofType.DisputeConflictsWithFinalState, _conflictProof(sideProof, 0, 0, claimed));
-
-        _assertRejected(honest);
+        // A and B signed both blocks 0: S = {A, B} ∩ F's {A, B}. C is outside F's union and keeps its seat
+        _assertConflictKilled(dispute, _set(alice, bob));
     }
 
     // ==================== the agreed block B ====================
 
-    function test_agreed_regressionReadsTheAgreedBlockAboveGWithoutGsSnapshot() public {
+    function test_agreed_blockAfterTheFirstSignedByOneMemberIsNotFinalAndDoesNotKill() public {
         // Y: the hop to 1000' signed by A to E, then 1001' signed by A, both below L's JOIN (inbound 1)
-        (Dispute memory side, StateSnapshot memory sideNext) = _sideWithAnAgreedBlockAboveG();
+        (Dispute memory side, StateSnapshot memory sideNext) = _sideWithABlockAfterItsHop();
+        StateSnapshot memory noPreviousSnapshot;
 
-        // the challenger holds only B = 1001' (G's snapshot is pruned)
+        // B = 1001' commits the named snapshot, but A alone signed it and nothing follows: under the union {A to E}
+        // it is not final
         _applyBy(
             joiner,
             side,
             DisputeFraudProofType.DisputeFinalPointRegression,
-            _regressionProofAgreedAt(_honestFinalProof(), 1, sideNext, joinInboundHash)
+            _regressionProofAgreedAt(_honestFinalProof(), 1, sideNext, noPreviousSnapshot)
         );
 
-        // B is not G, so Y's hop walk does not run: the tail rule counts G's signers A to E and B's A; F's union is
-        // {A to E, L}: S = {A to E}
+        _assertRejectedBy(side, joiner);
+    }
+
+    function test_agreed_blockAfterTheFirstProvenFinalByTheNextBlocksSignersKillsWithoutTheFirstBlocksSnapshot()
+        public
+    {
+        // Y: the hop to 1000' and 1001' signed by A alone, then 1002' co-signed by A to E, all below L's JOIN
+        (StateSnapshot memory sideNext,) =
+            _mathSnapshot(1001, _anchorSet(), _balances(90, 100, 0), openingInboundHash, 1);
+        MilestoneProof memory sideRun = _hopRun(_sideFinalAboveTheFinalPoint(), 3, _signers(ALICE_KEY));
+        _commitAt(sideRun, 1, keccak256(abi.encode(sideNext)), _signers(ALICE_KEY));
+        _coSign(sideRun, 2, _anchorKeys());
+        Dispute memory side = _disputeBy(alice, _one(sideRun));
+        _commit(side);
+        StateSnapshot memory noPreviousSnapshot;
+
+        // the challenger holds B = 1001' only (the snapshot of 1000' is pruned)
+        _applyBy(
+            joiner,
+            side,
+            DisputeFraudProofType.DisputeFinalPointRegression,
+            _regressionProofAgreedAt(_honestFinalProof(), 1, sideNext, noPreviousSnapshot)
+        );
+
+        // the signatures on the linked block 1002' count for B (virtual voting): B is final under the union {A to E}.
+        // S = {A to E} ∩ F's {A to E, L}
         _assertConflictKilledBy(side, joiner, _anchorSet());
     }
 
     function test_agreed_regressionWithASnapshotTheAgreedBlockDoesNotCommitDoesNotKill() public {
-        (Dispute memory side,) = _sideWithAnAgreedBlockAboveG();
+        (Dispute memory side,) = _sideWithABlockAfterItsHop();
+        StateSnapshot memory noPreviousSnapshot;
 
-        // G's snapshot named as B's
+        // the first block's snapshot named as B's
         _applyBy(
             joiner,
             side,
             DisputeFraudProofType.DisputeFinalPointRegression,
-            _regressionProofAgreedAt(_honestFinalProof(), 1, _sideFinalAboveTheFinalPoint(), joinInboundHash)
+            _regressionProofAgreedAt(_honestFinalProof(), 1, _sideFinalAboveTheFinalPoint(), noPreviousSnapshot)
         );
 
         _assertRejectedBy(side, joiner);
     }
 
     function test_agreed_regressionWithAnAgreedBlockPastTheLastMilestoneDoesNotKill() public {
-        (Dispute memory side, StateSnapshot memory sideNext) = _sideWithAnAgreedBlockAboveG();
+        (Dispute memory side, StateSnapshot memory sideNext) = _sideWithABlockAfterItsHop();
+        StateSnapshot memory noPreviousSnapshot;
 
         // the last milestone holds blocks 1000' and 1001' only
         _applyBy(
             joiner,
             side,
             DisputeFraudProofType.DisputeFinalPointRegression,
-            _regressionProofAgreedAt(_honestFinalProof(), 2, sideNext, joinInboundHash)
+            _regressionProofAgreedAt(_honestFinalProof(), 2, sideNext, noPreviousSnapshot)
         );
 
         _assertRejectedBy(side, joiner);
     }
 
-    function test_agreed_conflictIsRefusedWhenTheAgreedBlockConsumedAJoinOutsideTheFinalPoint() public {
-        (bytes32 topUpHash, bytes32 lateJoinHash) = _seedTopUpThenLateJoin();
-        // A to E's side-chain final point F' = 60 consumed E's top-up (inbound 2) but not L's JOIN (inbound 3)
-        ProofWalkInput memory sideProof = _sideFinalAtSixty(topUpHash);
-        // L's dispute: the hop to 60 at inbound 1 (G, signed by A to E), then 61 that consumed L's JOIN, signed by A
-        (StateSnapshot memory early,) = _mathSnapshot(60, _anchorSet(), _balances(100, 100, 0), openingInboundHash, 1);
-        (StateSnapshot memory joined,) = _mathSnapshot(61, _joinedSet(), _balances(100, 100, 50), lateJoinHash, 3);
-        MilestoneProof memory run = _hopRun(early, 2, _anchorKeys());
-        _commitAt(run, 1, keccak256(abi.encode(joined)), _signers(ALICE_KEY));
-        Dispute memory dispute = _disputeBy(joiner, _one(run));
-        _commit(dispute);
-        assertTrue(
-            _conflicts(dispute, DisputeConflictsWithFinalState(sideProof, 0, 0, 0, early)),
-            "premise: with G's snapshot the conflict holds"
+    function test_agreed_lastMilestoneAfterAHopIsProvenFromThePreviousSnapshotAndKills() public {
+        // Y: a hop to 100 (another snapshot than F), then the hop to 1000', both signed by A to E
+        Dispute memory side = _sideDisputeConflictingAtTheFinalHeight();
+        _commit(side);
+
+        // B = 1000' is the first block of the last milestone, its hop proven from the snapshot 100' commits
+        _applyBy(
+            joiner,
+            side,
+            DisputeFraudProofType.DisputeFinalPointRegression,
+            _regressionProofAgreedAt(_honestFinalProof(), 0, _sideFinalAboveTheFinalPoint(), _sideHundred())
         );
 
-        // with B = 61, the inbound B consumed above F's head holds L's JOIN, outside F's participants
-        _apply(
-            dispute,
-            DisputeFraudProofType.DisputeConflictsWithFinalState,
-            _conflictProofAgreedAt(sideProof, 0, 0, 1, joined)
+        // A to E signed B: S = {A to E} ∩ F's {A to E, L}
+        _assertConflictKilledBy(side, joiner, _anchorSet());
+    }
+
+    function test_agreed_previousSnapshotTheMilestoneBeforeDoesNotCommitDoesNotKill() public {
+        Dispute memory side = _sideDisputeConflictingAtTheFinalHeight();
+        _commit(side);
+
+        // B's own snapshot named as the snapshot 100' commits
+        _applyBy(
+            joiner,
+            side,
+            DisputeFraudProofType.DisputeFinalPointRegression,
+            _regressionProofAgreedAt(
+                _honestFinalProof(), 0, _sideFinalAboveTheFinalPoint(), _sideFinalAboveTheFinalPoint()
+            )
         );
 
-        _assertRejected(dispute);
+        _assertRejectedBy(side, joiner);
+    }
+
+    function test_agreed_undecodableAgreedBlockDoesNotKill() public {
+        Dispute memory side = _sideDisputeConflictingAtTheFinalHeight();
+        DisputeFinalPointRegression memory proof = _regressionFromTheSideHundred();
+        assertTrue(_regresses(side, proof), "premise: the regression holds");
+
+        side.input.stateProof.milestones[1].blockConfirmations[0].signedBlock.encodedBlock = hex"deadbeef";
+
+        assertFalse(_regresses(side, proof), "an undecodable B is not proven final");
+    }
+
+    function test_agreed_agreedBlockOnAnotherForkDoesNotKill() public {
+        Dispute memory side = _sideDisputeConflictingAtTheFinalHeight();
+        DisputeFinalPointRegression memory proof = _regressionFromTheSideHundred();
+        assertTrue(_regresses(side, proof), "premise: the regression holds");
+
+        _otherForkAt(side.input.stateProof.milestones[1], 0);
+
+        assertFalse(_regresses(side, proof), "a B on another fork is not proven final");
     }
 
     // ==================== the inbound lookup ====================
@@ -947,7 +919,7 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
         harness.seedSnapshot(CHANNEL, anchor);
         bytes32 joinAboveHash = harness.seedInboundBlock(CHANNEL, _joinBlock(prunedHead, 8, joiner, 50));
         ProofWalkInput memory finalProof = _finalJoinProofAtSixty(joinAboveHash, 8);
-        // Y's G = 100 is the anchor's inbound head: the chain reads the anchor's height 7 < 8
+        // Y's B = 100 names the anchor's inbound head: the chain reads the anchor's height 7 < 8
         (StateSnapshot memory sideHundred,) = _mathSnapshot(100, _anchorSet(), _balances(100, 100, 0), prunedHead, 7);
         Dispute memory side = _sideDispute(sideHundred);
 
@@ -956,29 +928,7 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
         _assertConflictKilled(side, _anchorSet());
     }
 
-    function test_lookup_extraInboundFromTheAnchorsUnstoredInboundHeadReverts() public {
-        // the anchor's inbound head at height 7 is not stored, and F consumed exactly that head: the blocks above
-        // G's stored head cannot be read
-        bytes32 prunedHead = keccak256("an inbound head whose block is not stored");
-        (StateSnapshot memory anchor,) = _mathSnapshot(50, _anchorSet(), _balances(100, 100, 0), prunedHead, 7);
-        harness.seedSnapshot(CHANNEL, anchor);
-        (StateSnapshot memory finalPoint,) = _mathSnapshot(60, _anchorSet(), _balances(90, 100, 0), prunedHead, 7);
-        ProofWalkInput memory finalProof =
-            _finalProof(forkId, _one(_hopRun(finalPoint, 1, _anchorKeys())), _entries(finalPoint));
-        assertEq(_diamond().verifyMilestones(finalProof).finalizedSnapshot.blockHeight, 60, "premise: F = 60 is final");
-        // Y's G = 100 consumed the stored opening block only (inbound 1 < 7)
-        (StateSnapshot memory sideHundred,) =
-            _mathSnapshot(100, _anchorSet(), _balances(100, 100, 0), openingInboundHash, 1);
-        Dispute memory side = _sideDispute(sideHundred);
-        // the named JOIN block is stored inside that run, so the cheap checks pass and the read of F's head decides
-        bytes32 storedJoinHash = harness.seedInboundBlock(CHANNEL, _joinBlock(openingInboundHash, 3, joiner, 50));
-        bytes memory encodedProof = _regressionProofWithHint(finalProof, sideHundred, storedJoinHash);
-
-        vm.expectRevert(abi.encodeWithSelector(ErrorInboundMessageBlockNotStored.selector, CHANNEL, prunedHead));
-        _apply(side, DisputeFraudProofType.DisputeFinalPointRegression, encodedProof);
-    }
-
-    function test_lookup_latestFinalizedHeadPrunedBelowTheAnchorCountsAsBelowItAndKills() public {
+    function test_lookup_agreedHeadPrunedBelowTheAnchorCountsAsBelowItAndKills() public {
         // the anchor's stored inbound head Q (height 2) links to a pruned block P (height 1); L's JOIN R follows Q at
         // height 3
         bytes32 prunedHash = keccak256("a pruned inbound block below the anchor");
@@ -988,35 +938,43 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
         harness.seedSnapshot(CHANNEL, anchor);
         bytes32 joinAboveHash = harness.seedInboundBlock(CHANNEL, _joinBlock(anchorHeadHash, 3, joiner, 50));
         ProofWalkInput memory finalProof = _finalJoinProofAtSixty(joinAboveHash, 3);
-        // Y's G = 100 names the pruned P (inbound 1): the chain does not hold it, so it is below the anchor's head
+        // Y: a hop to 90, then the hop to B = 100, both naming the pruned P (inbound 1)
+        (StateSnapshot memory sideNinety,) = _mathSnapshot(90, _anchorSet(), _balances(100, 100, 0), prunedHash, 1);
         (StateSnapshot memory sideHundred,) = _mathSnapshot(100, _anchorSet(), _balances(100, 100, 0), prunedHash, 1);
-        Dispute memory side = _sideDispute(sideHundred);
+        Dispute memory side =
+            _disputeBy(alice, _two(_hopRun(sideNinety, 1, _anchorKeys()), _hopRun(sideHundred, 1, _anchorKeys())));
+        _commit(side);
 
         _apply(
             side,
             DisputeFraudProofType.DisputeFinalPointRegression,
-            _regressionProofWithHint(finalProof, sideHundred, joinAboveHash)
+            _regressionProofAgreedAt(finalProof, 0, sideHundred, sideNinety)
         );
 
-        // Y's walk cannot read its hop's inbound run, so the tail rule counts G's signers A to E; F's union is
-        // {A to E, L}: S = {A to E}
+        // the chain does not hold P, so B's head is below the anchor's. A to E signed B; F's union is {A to E, L}:
+        // S = {A to E}
         _assertConflictKilled(side, _anchorSet());
     }
 
     function test_lookup_inboundHashNeitherStoredNorTheAnchorHeadCountsAsBelowTheAnchorAndKills() public {
         bytes32 neverPosted = keccak256("an inbound block the chain never held");
+        // Y: a hop to 900', then the hop to B = 1000', both naming a head the chain never held at a false height 3
+        (StateSnapshot memory sideNineHundred,) =
+            _mathSnapshot(900, _anchorSet(), _balances(100, 100, 0), neverPosted, 3);
         (StateSnapshot memory sideFinal,) = _mathSnapshot(1000, _anchorSet(), _balances(100, 100, 0), neverPosted, 3);
-        Dispute memory side = _sideDispute(sideFinal);
+        Dispute memory side =
+            _disputeBy(alice, _two(_hopRun(sideNineHundred, 1, _anchorKeys()), _hopRun(sideFinal, 1, _anchorKeys())));
+        _commit(side);
 
         _applyBy(
             joiner,
             side,
             DisputeFraudProofType.DisputeFinalPointRegression,
-            _regressionProof(_honestFinalProof(), sideFinal)
+            _regressionProofAgreedAt(_honestFinalProof(), 0, sideFinal, sideNineHundred)
         );
 
-        // the false height 3 is never read: the head is below the anchor's, so G skipped L's JOIN. Y's walk cannot read
-        // its hop's inbound run, so the tail rule counts A to E; F's union is {A to E, L}: S = {A to E}
+        // the false height 3 is never read: the head is below the anchor's, so B skipped L's JOIN. A to E signed B;
+        // F's union is {A to E, L}: S = {A to E}
         _assertConflictKilledBy(side, joiner, _anchorSet());
     }
 
@@ -1030,87 +988,10 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
             joiner,
             side,
             DisputeFraudProofType.DisputeConflictsWithFinalState,
-            _conflictProof(_honestFinalProof(), 0, 0, sideHundred)
+            _conflictProof(_honestFinalProof(), 0, 0)
         );
 
-        // the head is below the anchor's, so Y consumed no inbound F did not: no extra JOIN refuses the kill. Y's walk
-        // cannot read its hop's inbound run, so the tail rule counts A to E; F's union is {A to E, L}: S = {A to E}
-        _assertConflictKilledBy(side, joiner, _anchorSet());
-    }
-
-    // ==================== the JOIN hint ====================
-
-    function test_hint_topUpInsideTheSkippedRunDoesNotKill() public {
-        (ProofWalkInput memory finalProof, bytes32 topUpHash,) = _lateJoinFinalProof();
-        (Dispute memory side, StateSnapshot memory sideFinal) = _sideAtThousand(openingInboundHash, 1);
-
-        // E's top-up lies above G's head and at most F's head, but E is one of G's participants
-        _applyBy(
-            joiner,
-            side,
-            DisputeFraudProofType.DisputeFinalPointRegression,
-            _regressionProofWithHint(finalProof, sideFinal, topUpHash)
-        );
-
-        _assertRejectedBy(side, joiner);
-    }
-
-    function test_hint_joinAtTheLatestFinalizedInboundHeightDoesNotKill() public {
-        (ProofWalkInput memory finalProof, bytes32 topUpHash,) = _lateJoinFinalProof();
-        (Dispute memory side, StateSnapshot memory sideFinal) = _sideAtThousand(topUpHash, 2);
-
-        // L's setup JOIN is stored at inbound height 2, G's own inbound height: G did not skip it
-        _applyBy(
-            joiner,
-            side,
-            DisputeFraudProofType.DisputeFinalPointRegression,
-            _regressionProofWithHint(finalProof, sideFinal, joinInboundHash)
-        );
-
-        _assertRejectedBy(side, joiner);
-    }
-
-    function test_hint_joinAboveTheFinalPointsInboundHeadDoesNotKill() public {
-        (ProofWalkInput memory finalProof,, bytes32 lateJoinHash) = _lateJoinFinalProof();
-        (Dispute memory side, StateSnapshot memory sideFinal) = _sideAtThousand(openingInboundHash, 1);
-        // a later JOIN at inbound height 4, above F's head: F never consumed it
-        bytes32 laterJoinHash = harness.seedInboundBlock(CHANNEL, _joinBlock(lateJoinHash, 4, joiner, 20));
-
-        _applyBy(
-            joiner,
-            side,
-            DisputeFraudProofType.DisputeFinalPointRegression,
-            _regressionProofWithHint(finalProof, sideFinal, laterJoinHash)
-        );
-
-        _assertRejectedBy(side, joiner);
-    }
-
-    function test_hint_blockTheChainDoesNotStoreDoesNotKill() public {
-        (ProofWalkInput memory finalProof,,) = _lateJoinFinalProof();
-        (Dispute memory side, StateSnapshot memory sideFinal) = _sideAtThousand(openingInboundHash, 1);
-
-        _applyBy(
-            joiner,
-            side,
-            DisputeFraudProofType.DisputeFinalPointRegression,
-            _regressionProofWithHint(finalProof, sideFinal, keccak256("an inbound block the chain never held"))
-        );
-
-        _assertRejectedBy(side, joiner);
-    }
-
-    function test_hint_lateJoinInsideTheSkippedRunKills() public {
-        (ProofWalkInput memory finalProof,, bytes32 lateJoinHash) = _lateJoinFinalProof();
-        (Dispute memory side, StateSnapshot memory sideFinal) = _sideAtThousand(openingInboundHash, 1);
-
-        _applyBy(
-            joiner,
-            side,
-            DisputeFraudProofType.DisputeFinalPointRegression,
-            _regressionProofWithHint(finalProof, sideFinal, lateJoinHash)
-        );
-
+        // the conflict reads no inbound. A to E signed block 100; F's union is {A to E, L}: S = {A to E}
         _assertConflictKilledBy(side, joiner, _anchorSet());
     }
 
@@ -1118,17 +999,14 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
 
     function test_finalWalk_missingInboundBlockInTheRegressionKillRevertsAndSlashesNobody() public {
         (bytes32 unlinkedJoinHash, ProofWalkInput memory finalProof) = _finalProofOverAnUnlinkedJoin();
-        // Y's G = 1000' consumed only the opening (inbound 1)
+        // Y's B = 1000' consumed only the opening (inbound 1)
         (StateSnapshot memory sideFinal,) =
             _mathSnapshot(1000, _anchorSet(), _balances(100, 100, 0), openingInboundHash, 1);
         Dispute memory side = _sideDispute(sideFinal);
 
         vm.expectRevert(abi.encodeWithSelector(ErrorInboundMessageBlockNotStored.selector, CHANNEL, unlinkedJoinHash));
         _applyBy(
-            joiner,
-            side,
-            DisputeFraudProofType.DisputeFinalPointRegression,
-            _regressionProofWithHint(finalProof, sideFinal, unlinkedJoinHash)
+            joiner, side, DisputeFraudProofType.DisputeFinalPointRegression, _regressionProof(finalProof, sideFinal)
         );
     }
 
@@ -1140,67 +1018,19 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
         Dispute memory side = _sideDispute(sideSixty);
 
         vm.expectRevert(abi.encodeWithSelector(ErrorInboundMessageBlockNotStored.selector, CHANNEL, unlinkedJoinHash));
-        _applyBy(
-            joiner,
-            side,
-            DisputeFraudProofType.DisputeConflictsWithFinalState,
-            _conflictProof(finalProof, 0, 0, sideSixty)
-        );
-    }
-
-    // ==================== the latest finalized point ====================
-
-    function test_latestFinalized_undecodableFirstBlockOfTheLastMilestoneGivesFalseOnBothChecks() public {
-        Dispute memory side = _sideDisputeConflictingAtTheFinalHeight();
-        ProofWalkInput memory finalProof = _honestFinalProof();
-        StateSnapshot memory sideFinal = _sideFinalAboveTheFinalPoint();
-        _assertBothChecksHold(side, finalProof, sideFinal);
-
-        side.input.stateProof.milestones[1].blockConfirmations[0].signedBlock.encodedBlock = hex"deadbeef";
-
-        _assertBothChecksFail(side, finalProof, sideFinal);
-    }
-
-    function test_latestFinalized_firstBlockOfTheLastMilestoneOnAnotherForkGivesFalseOnBothChecks() public {
-        Dispute memory side = _sideDisputeConflictingAtTheFinalHeight();
-        ProofWalkInput memory finalProof = _honestFinalProof();
-        StateSnapshot memory sideFinal = _sideFinalAboveTheFinalPoint();
-        _assertBothChecksHold(side, finalProof, sideFinal);
-
-        _otherForkAt(side.input.stateProof.milestones[1], 0);
-
-        _assertBothChecksFail(side, finalProof, sideFinal);
-    }
-
-    function test_latestFinalized_genesisBlockZeroThatDoesNotWalkFromTheGenesisGivesFalse() public {
-        (ProofWalkInput memory finalProof, StateSnapshot memory carolJoined) = _genesisStartWithCarolsJoin();
-        // A's unfinal block 0 consumed C's JOIN: G is the fork genesis, and the conflict kills
-        MilestoneProof memory run = _genesisRunTo(carolJoined, 1, _signers(ALICE_KEY));
-        Dispute memory dispute = _disputeBy(alice, _one(run));
-        assertTrue(
-            _conflicts(dispute, DisputeConflictsWithFinalState(finalProof, 0, 0, 0, carolJoined)),
-            "premise: block 0 walks from the genesis and the conflict kills"
-        );
-
-        // block 0 no longer links to the genesis: the walk that decides whether it is final fails
-        _breakLinkAt(run, 0);
-
-        assertFalse(
-            _conflicts(dispute, DisputeConflictsWithFinalState(finalProof, 0, 0, 0, carolJoined)),
-            "an unwalkable block 0 gives no latest finalized point"
-        );
+        _applyBy(joiner, side, DisputeFraudProofType.DisputeConflictsWithFinalState, _conflictProof(finalProof, 0, 0));
     }
 
     // ==================== cost ====================
 
     /// The size this guards: N = 32 participants (the staged machine's participant cap; the last one joins above the
     /// anchor), every hop signed by all of them, and the largest final proof the parachain's calldata limit admits next
-    /// to a one-hop side dispute (LARGE_FINAL_HOPS hops). All N sign the side dispute's G too, so the kill records N
+    /// to a one-hop side dispute (LARGE_FINAL_HOPS hops). All N sign the side dispute's B too, so the kill records N
     /// slashes, the largest slash set while F keeps one participant set. F's extra inbound holds A's top-up and the
-    /// joiner's JOIN, so the kill walks both. The storage is cooled before the kill, as in a fresh transaction, and
+    /// joiner's JOIN, so F's walk reads both. The storage is cooled before the kill, as in a fresh transaction, and
     /// the transaction's cost is the measured execution plus the intrinsic 21,000 and the calldata gas of the encoded
     /// call. Calldata binds first, so the gas check shows that any such regression kill that fits the calldata limit
-    /// also fits the gas limit. The swapping-set case below covers the union of two sets.
+    /// also fits the gas limit.
     function test_regression_largestKillOfOneParticipantSetWithinTheCalldataLimitFitsTheGasLimit() public {
         (address[] memory set, uint256[] memory keys, bytes32 openingHash, bytes32 joinHash) = _seedLargeChannel();
         address[] memory openers = _withoutLast(set);
@@ -1219,8 +1049,8 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
             "premise: the last hop of F is final"
         );
         // Y: one hop of the openers to 1000' below A's top-up (inbound 1), signed by all LARGE_PARTICIPANTS. Its union
-        // is the openers (no pending joiner below its inbound head), so the last participant's signature does not
-        // count: S = the openers ∩ F's union (all LARGE_PARTICIPANTS) = the openers
+        // is the openers (no pending joiner below its inbound head), so B is final; all LARGE_PARTICIPANTS signed B
+        // and are in F's union: S = all LARGE_PARTICIPANTS
         (StateSnapshot memory sideFinal,) = _mathSnapshot(1000, openers, new uint256[](openers.length), openingHash, 1);
         (Dispute memory side,) =
             _postedDisputeBy(alice, _one(_hopRun(sideFinal, 1, keys)), _entries(sideFinal), sideFinal);
@@ -1244,7 +1074,7 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
         uint256 transactionGas = TRANSACTION_BASE_GAS + calldataGas + executionGas;
 
         assertEq(harness.commitmentCount(CHANNEL, forkId), 0, "Y is killed");
-        _assertSlashedExactly(openers);
+        _assertSlashedExactly(set);
         console.log("DisputeFinalPointRegression kill execution gas", executionGas);
         console.log("DisputeFinalPointRegression kill calldata gas", calldataGas);
         console.log("DisputeFinalPointRegression kill transaction gas", transactionGas);
@@ -1255,142 +1085,6 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
         uint256 hopBytes = abi.encode(milestones[0]).length + abi.encode(snapshots[0]).length;
         assertGt(calldataBytes + hopBytes, MAX_CALLDATA_BYTES, "premise: the largest final proof that fits");
         assertLt(transactionGas, MAX_TRANSACTION_GAS, "the kill fits one parachain transaction's gas");
-    }
-
-    /// F = 100 consumed TOP_UP_RUN top-ups of E and then L's JOIN. The kill fires whether G sits below the whole run or
-    /// at its top, and costs the same: the hint names L's JOIN, so the check reads no skipped block that F's own walk
-    /// did not already read. Both checks run on cooled storage, as in a kill. Before the hint, G below the run cost
-    /// about 4,953 gas more per skipped block. F's walk itself stays linear in the inbound blocks it consumed.
-    function test_regression_hintAddsNoSecondPassOverARunOfTopUps() public {
-        bytes32 runTop = openingInboundHash;
-        for (uint256 i = 0; i < TOP_UP_RUN; i++) {
-            runTop = harness.seedInboundBlock(CHANNEL, _joinBlock(runTop, 2 + i, erin, 10));
-        }
-        bytes32 lateJoinHash = harness.seedInboundBlock(CHANNEL, _joinBlock(runTop, 2 + TOP_UP_RUN, joiner, 50));
-        (StateSnapshot memory finalPoint,) =
-            _mathSnapshot(100, _joinedSet(), _balances(70, 100, 80), lateJoinHash, 2 + TOP_UP_RUN);
-        ProofWalkInput memory finalProof =
-            _finalProof(forkId, _one(_hopRun(finalPoint, 1, _joinedKeys())), _entries(finalPoint));
-        // the same hop consuming only the opening: F's walk over no extra inbound block
-        (StateSnapshot memory openingPoint,) =
-            _mathSnapshot(100, _anchorSet(), _balances(100, 100, 0), openingInboundHash, 1);
-        ProofWalkInput memory openingProof =
-            _finalProof(forkId, _one(_hopRun(openingPoint, 1, _anchorKeys())), _entries(openingPoint));
-        // Y's G below the run (inbound 1), Y''s G at the run's top
-        (StateSnapshot memory belowRun,) =
-            _mathSnapshot(1000, _anchorSet(), _balances(100, 100, 0), openingInboundHash, 1);
-        (StateSnapshot memory atRunTop,) =
-            _mathSnapshot(1000, _anchorSet(), _balances(100, 100, 0), runTop, 1 + TOP_UP_RUN);
-        (Dispute memory side,) =
-            _postedDisputeBy(alice, _one(_hopRun(belowRun, 1, _anchorKeys())), _entries(belowRun), belowRun);
-        (Dispute memory sideAtTop,) =
-            _postedDisputeBy(alice, _one(_hopRun(atRunTop, 1, _anchorKeys())), _entries(atRunTop), atRunTop);
-        DisputeFinalPointRegression memory fromBelow =
-            DisputeFinalPointRegression(finalProof, 0, belowRun, _joinHint(finalProof, belowRun));
-        DisputeFinalPointRegression memory fromTop =
-            DisputeFinalPointRegression(finalProof, 0, atRunTop, _joinHint(finalProof, atRunTop));
-        assertEq(fromBelow.joinInboundBlockHash, lateJoinHash, "premise: the hint names L's JOIN");
-        assertEq(fromTop.joinInboundBlockHash, lateJoinHash, "premise: the hint names L's JOIN");
-
-        vm.cool(address(harness));
-        uint256 before = gasleft();
-        bool killsFromBelow = _regresses(side, fromBelow);
-        uint256 gasFromBelow = before - gasleft();
-        vm.cool(address(harness));
-        before = gasleft();
-        bool killsFromTop = _regresses(sideAtTop, fromTop);
-        uint256 gasFromTop = before - gasleft();
-        vm.cool(address(harness));
-        before = gasleft();
-        _diamond().verifyMilestones(finalProof);
-        uint256 finalWalkGas = before - gasleft();
-        vm.cool(address(harness));
-        before = gasleft();
-        _diamond().verifyMilestones(openingProof);
-        uint256 openingWalkGas = before - gasleft();
-
-        assertTrue(killsFromBelow, "G below the run: the hint names L's JOIN past the top-ups");
-        assertTrue(killsFromTop, "G at the run's top: L's JOIN is the only extra block");
-        assertLt(gasFromBelow, gasFromTop + SKIPPED_INBOUND_WALK_GAS, "no skipped block is read a second time");
-        uint256 finalWalkGasPerInboundBlock = (finalWalkGas - openingWalkGas) / (TOP_UP_RUN + 1);
-        assertGe(
-            finalWalkGasPerInboundBlock,
-            MIN_FINAL_WALK_GAS_PER_INBOUND_BLOCK,
-            "F's walk reads every inbound block it consumed"
-        );
-        assertLe(
-            finalWalkGasPerInboundBlock,
-            MAX_FINAL_WALK_GAS_PER_INBOUND_BLOCK,
-            "F's walk reads each consumed inbound block once"
-        );
-        console.log("regression check gas, G below a run of top-ups", gasFromBelow);
-        console.log("regression check gas, G at the run's top", gasFromTop);
-        console.log("F walk gas per consumed inbound block", finalWalkGasPerInboundBlock);
-    }
-
-    /// The conflict kill keeps its walk: it proves that the inbound blocks G consumed above F's head hold no JOIN of
-    /// an address outside F's participants, and a hint can only prove that one exists. F = 100 consumed the opening;
-    /// Y's block 100 consumed CONFLICT_RUN top-ups of E above it. The check is measured on cooled storage with G at two
-    /// points of the run; the full kill at the run's top is one parachain transaction. The per-block slope and the
-    /// kill's cost give the number of top-ups that exhausts the transaction gas limit.
-    function test_conflict_killWalksEveryTopUpAboveTheFinalPointsInbound() public {
-        bytes32 runTop = openingInboundHash;
-        bytes32 shortRunTop;
-        for (uint256 i = 0; i < CONFLICT_RUN; i++) {
-            runTop = harness.seedInboundBlock(CHANNEL, _joinBlock(runTop, 2 + i, erin, 10));
-            if (i + 1 == SHORT_CONFLICT_RUN) shortRunTop = runTop;
-        }
-        (StateSnapshot memory finalPoint,) =
-            _mathSnapshot(100, _anchorSet(), _balances(70, 100, 0), openingInboundHash, 1);
-        ProofWalkInput memory finalProof =
-            _finalProof(forkId, _one(_hopRun(finalPoint, 1, _anchorKeys())), _entries(finalPoint));
-        (StateSnapshot memory shortSide,) =
-            _mathSnapshot(100, _anchorSet(), _balances(100, 100, 0), shortRunTop, 1 + SHORT_CONFLICT_RUN);
-        (StateSnapshot memory longSide,) =
-            _mathSnapshot(100, _anchorSet(), _balances(100, 100, 0), runTop, 1 + CONFLICT_RUN);
-        Dispute memory shortDispute = _disputeBy(alice, _one(_hopRun(shortSide, 1, _anchorKeys())));
-        Dispute memory longDispute = _sideDispute(longSide);
-        DisputeConflictsWithFinalState memory shortProof =
-            DisputeConflictsWithFinalState(finalProof, 0, 0, 0, shortSide);
-        DisputeConflictsWithFinalState memory longProof = DisputeConflictsWithFinalState(finalProof, 0, 0, 0, longSide);
-
-        vm.cool(address(harness));
-        uint256 before = gasleft();
-        bool shortConflicts = _conflicts(shortDispute, shortProof);
-        uint256 shortGas = before - gasleft();
-        vm.cool(address(harness));
-        before = gasleft();
-        bool longConflicts = _conflicts(longDispute, longProof);
-        uint256 longGas = before - gasleft();
-        uint256 gasPerTopUp = (longGas - shortGas) / (CONFLICT_RUN - SHORT_CONFLICT_RUN);
-
-        DisputeFraudProof[] memory proofs = new DisputeFraudProof[](1);
-        proofs[0] = DisputeFraudProof({
-            proofType: DisputeFraudProofType.DisputeConflictsWithFinalState,
-            participant: longDispute.input.disputer,
-            dispute: longDispute,
-            encodedProof: abi.encode(longProof)
-        });
-        uint256 calldataGas = _calldataGas(abi.encodeCall(harness.applyDisputeFraudProofs, (proofs)));
-        vm.cool(address(harness));
-        vm.prank(joiner);
-        before = gasleft();
-        harness.applyDisputeFraudProofs(proofs);
-        uint256 transactionGas = TRANSACTION_BASE_GAS + calldataGas + before - gasleft();
-
-        assertTrue(shortConflicts && longConflicts, "top-ups of F's participants never refuse the conflict");
-        _assertConflictKilledBy(longDispute, joiner, _anchorSet());
-        assertGe(
-            gasPerTopUp, MIN_CONFLICT_GAS_PER_TOP_UP, "the conflict walk reads every top-up G consumed above F's head"
-        );
-        assertLe(gasPerTopUp, MAX_CONFLICT_GAS_PER_TOP_UP, "the conflict walk reads each top-up once");
-        assertLt(transactionGas, MAX_TRANSACTION_GAS, "the kill over CONFLICT_RUN top-ups fits one transaction");
-        console.log("conflict check gas per top-up above F's inbound head", gasPerTopUp);
-        console.log("conflict kill transaction gas over CONFLICT_RUN top-ups", transactionGas);
-        console.log(
-            "top-ups that exhaust the transaction gas limit",
-            CONFLICT_RUN + (MAX_TRANSACTION_GAS - transactionGas) / gasPerTopUp
-        );
     }
 
     /// The padded-dispute attack: a side dispute padded with tail blocks up to the deployed upload cap, at the largest
@@ -1470,8 +1164,8 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
         }
         ProofWalkInput memory finalProof = _finalProof(forkId, milestones, snapshots);
         uint256 finalHeight = 60 + 10 * (FINAL_HOP_BOUND - 1);
-        // Y: one hop of the openers to F's height below A's top-up (inbound 1), signed by the openers. Its union is the
-        // openers and all of them signed it: S = the openers ∩ F's union (all LARGE_PARTICIPANTS) = the openers
+        // Y: one hop of the openers to F's height below A's top-up (inbound 1), signed by the openers:
+        // S = the openers ∩ F's union (all LARGE_PARTICIPANTS) = the openers
         (StateSnapshot memory sideFinal,) =
             _mathSnapshot(finalHeight, openers, new uint256[](openers.length), openingHash, 1);
         Dispute memory side = _disputeBy(alice, _one(_hopRun(sideFinal, 1, openerKeys)));
@@ -1481,7 +1175,7 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
             proofType: DisputeFraudProofType.DisputeConflictsWithFinalState,
             participant: side.input.disputer,
             dispute: side,
-            encodedProof: _conflictProof(finalProof, 0, 0, sideFinal)
+            encodedProof: _conflictProof(finalProof, 0, 0)
         });
         bytes memory callData = abi.encodeCall(harness.applyDisputeFraudProofs, (proofs));
         uint256 calldataGas = _calldataGas(callData);
@@ -1531,7 +1225,7 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
             proofType: DisputeFraudProofType.DisputeConflictsWithFinalState,
             participant: side.input.disputer,
             dispute: side,
-            encodedProof: _conflictProof(finalProof, 0, 10, sideHop)
+            encodedProof: _conflictProof(finalProof, 0, 10)
         });
         bytes memory callData = abi.encodeCall(harness.applyDisputeFraudProofs, (proofs));
         uint256 calldataGas = _calldataGas(callData);
@@ -1589,21 +1283,7 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
         assertEq(_walk(_one(run), _entries(finalPoint)).finalizedSnapshot.blockHeight, 100, "premise: F = 100");
     }
 
-    /// E's top-up (inbound 2) and L's JOIN (inbound 3) stored, and L's final proof of F = 100 that consumed both,
-    /// signed by A to E and L
-    function _lateJoinFinalProof()
-        internal
-        returns (ProofWalkInput memory finalProof, bytes32 topUpHash, bytes32 lateJoinHash)
-    {
-        (topUpHash, lateJoinHash) = _seedTopUpThenLateJoin();
-        (StateSnapshot memory finalPoint,) = _mathSnapshot(100, _joinedSet(), _balances(70, 100, 80), lateJoinHash, 3);
-        finalProof = _finalProof(forkId, _one(_hopRun(finalPoint, 1, _joinedKeys())), _entries(finalPoint));
-        assertEq(
-            _diamond().verifyMilestones(finalProof).finalizedSnapshot.blockHeight, 100, "premise: F = 100 is final"
-        );
-    }
-
-    /// Y's committed side dispute whose G = 1000' {A to E} consumed up to `inboundHash` at `inboundHeight`
+    /// Y's committed side dispute whose hop to 1000' {A to E} consumed up to `inboundHash` at `inboundHeight`
     function _sideAtThousand(bytes32 inboundHash, uint256 inboundHeight)
         internal
         returns (Dispute memory side, StateSnapshot memory sideFinal)
@@ -1626,9 +1306,9 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
         finalProof = _finalProof(forkId, _one(_hopRun(finalPoint, 1, _joinedKeys())), _entries(finalPoint));
     }
 
-    /// A's committed side-chain dispute Y with omitted data: the hop to G = 1000' signed by A to E, then B = 1001'
-    /// signed by A, both below L's JOIN (inbound 1). Returns it with B's snapshot.
-    function _sideWithAnAgreedBlockAboveG() internal returns (Dispute memory side, StateSnapshot memory sideNext) {
+    /// A's committed side-chain dispute Y with omitted data: the hop to 1000' signed by A to E, then 1001' signed by
+    /// A, both below L's JOIN (inbound 1). Returns it with the snapshot of 1001'.
+    function _sideWithABlockAfterItsHop() internal returns (Dispute memory side, StateSnapshot memory sideNext) {
         (sideNext,) = _mathSnapshot(1001, _anchorSet(), _balances(90, 100, 0), openingInboundHash, 1);
         MilestoneProof memory sideRun = _hopRun(_sideFinalAboveTheFinalPoint(), 2, _anchorKeys());
         _commitAt(sideRun, 1, keccak256(abi.encode(sideNext)), _signers(ALICE_KEY));
@@ -1665,13 +1345,13 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
     }
 
     /// L's committed honest dispute over the late JOIN: an early hop at 60 (inbound 1), the join hop at 80 and its
-    /// latest finalized point 100 (both inbound 3, signed by A to E and L). Returns the snapshot of 100.
+    /// last block 100 (both inbound 3, signed by A to E and L). Returns the snapshots of 80 and 100.
     function _honestDisputeOverTheLateJoin(bytes32 lateJoinHash)
         internal
-        returns (Dispute memory dispute, StateSnapshot memory latestFinalized)
+        returns (Dispute memory dispute, StateSnapshot memory joinHop, StateSnapshot memory latestFinalized)
     {
         (StateSnapshot memory early,) = _mathSnapshot(60, _anchorSet(), _balances(100, 100, 0), openingInboundHash, 1);
-        (StateSnapshot memory joinHop,) = _mathSnapshot(80, _joinedSet(), _balances(100, 100, 50), lateJoinHash, 3);
+        (joinHop,) = _mathSnapshot(80, _joinedSet(), _balances(100, 100, 50), lateJoinHash, 3);
         (latestFinalized,) = _mathSnapshot(100, _joinedSet(), _balances(70, 100, 80), lateJoinHash, 3);
         (dispute,) = _postedDisputeBy(
             joiner,
@@ -1761,58 +1441,46 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
         _commitAt(run, 5, keccak256(abi.encode(anchor)), _signers(ALICE_KEY));
     }
 
-    /// A's uncommitted dispute Y: a hop to 100 that commits another snapshot than F, then the hop to
+    /// A's uncommitted dispute Y: the hop to `_sideHundred`, which commits another snapshot than F, then the hop to
     /// `_sideFinalAboveTheFinalPoint`, both signed by A to E
     function _sideDisputeConflictingAtTheFinalHeight() internal view returns (Dispute memory dispute) {
-        (StateSnapshot memory sideHundred,) =
-            _mathSnapshot(100, _anchorSet(), _balances(100, 100, 0), openingInboundHash, 1);
         dispute = _disputeBy(
             alice,
-            _two(_hopRun(sideHundred, 1, _anchorKeys()), _hopRun(_sideFinalAboveTheFinalPoint(), 1, _anchorKeys()))
+            _two(_hopRun(_sideHundred(), 1, _anchorKeys()), _hopRun(_sideFinalAboveTheFinalPoint(), 1, _anchorKeys()))
         );
     }
 
-    /// Y's latest finalized point 1000' below L's JOIN (inbound 1)
+    /// Y's hop at F's height 100 below L's JOIN (inbound 1)
+    function _sideHundred() internal view returns (StateSnapshot memory sideHundred) {
+        (sideHundred,) = _mathSnapshot(100, _anchorSet(), _balances(100, 100, 0), openingInboundHash, 1);
+    }
+
+    /// the regression against `_sideDisputeConflictingAtTheFinalHeight`: L's F = 100 and B = 1000', the first block of
+    /// the last milestone, proven from the snapshot of 100'
+    function _regressionFromTheSideHundred() internal view returns (DisputeFinalPointRegression memory proof) {
+        proof = DisputeFinalPointRegression(_honestFinalProof(), 0, _sideFinalAboveTheFinalPoint(), _sideHundred());
+    }
+
+    /// the anchor 50 {A to E, L} that consumed L's JOIN (stored, inbound height 2); landing it prunes the inbound
+    /// blocks below its head, the opening among them. Returns L's final proof that is the anchor run alone: F is the
+    /// anchor.
+    function _anchorAfterTheJoinAsTheFinalPoint() internal returns (ProofWalkInput memory anchorProof) {
+        (StateSnapshot memory anchor,) = _mathSnapshot(50, _joinedSet(), _balances(100, 100, 50), joinInboundHash, 2);
+        harness.seedSnapshot(CHANNEL, anchor);
+        harness.clearStorage(CHANNEL, joinInboundHash, false);
+        MilestoneProof memory anchorRun = _run(50, 2, keccak256("block 49"), _signers(ALICE_KEY));
+        _commitAt(anchorRun, 0, keccak256(abi.encode(anchor)), _signers(ALICE_KEY));
+        anchorProof = _finalProof(forkId, _one(anchorRun), _entries(anchor));
+        assertEq(
+            keccak256(abi.encode(_diamond().verifyMilestones(anchorProof).finalizedSnapshot)),
+            keccak256(abi.encode(anchor)),
+            "premise: F is the anchor"
+        );
+    }
+
+    /// Y's hop to 1000' below L's JOIN (inbound 1)
     function _sideFinalAboveTheFinalPoint() internal view returns (StateSnapshot memory sideFinal) {
         (sideFinal,) = _mathSnapshot(1000, _anchorSet(), _balances(100, 100, 0), openingInboundHash, 1);
-    }
-
-    /// both kill checks hold against `dispute`: the regression and the conflict at its block (0, 0)
-    function _assertBothChecksHold(
-        Dispute memory dispute,
-        ProofWalkInput memory finalProof,
-        StateSnapshot memory latestFinalized
-    ) internal view {
-        assertTrue(
-            _regresses(
-                dispute,
-                DisputeFinalPointRegression(finalProof, 0, latestFinalized, _joinHint(finalProof, latestFinalized))
-            ),
-            "premise: the regression check holds"
-        );
-        assertTrue(
-            _conflicts(dispute, DisputeConflictsWithFinalState(finalProof, 0, 0, 0, latestFinalized)),
-            "premise: the conflict check holds"
-        );
-    }
-
-    /// neither kill check of `_assertBothChecksHold` holds
-    function _assertBothChecksFail(
-        Dispute memory dispute,
-        ProofWalkInput memory finalProof,
-        StateSnapshot memory latestFinalized
-    ) internal view {
-        assertFalse(
-            _regresses(
-                dispute,
-                DisputeFinalPointRegression(finalProof, 0, latestFinalized, _joinHint(finalProof, latestFinalized))
-            ),
-            "no latest finalized point: no regression"
-        );
-        assertFalse(
-            _conflicts(dispute, DisputeConflictsWithFinalState(finalProof, 0, 0, 0, latestFinalized)),
-            "no latest finalized point: no conflict"
-        );
     }
 
     // ---- staging ----
@@ -1962,7 +1630,7 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
         assertTrue(harness.isSlashed(CHANNEL, challenger), "the unsupported allegation costs the challenger");
     }
 
-    /// S of a side chain Y killed against X's F: A to E signed both F's hop and Y's G; L, in F's signer set, never
+    /// S of a side chain Y killed against X's F: A to E signed both F's hop and Y's B; L, in F's signer set, never
     /// signed Y and keeps its seat
     function _assertOnlyAToESlashed() internal view {
         _assertSlashedExactly(_anchorSet());

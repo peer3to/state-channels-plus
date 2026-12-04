@@ -55,27 +55,26 @@ Proof predicates
 - [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P30` — Standalone milestone finality accepts the authentic block-zero control when its author is the entire supplied threshold set, returning the latest snapshot hash
 - [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P84` — `isDisputeOutboundRunInvalid` judges a committed run whose block keeps its predecessor and height but carries a `MaxUint256` message balance invalid without reverting, so the counter kills the dispute.
 - [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P85` — `isDisputeOutboundRunInvalid` judges a committed run invalid without reverting when the latest state (signed only by its author) has its outbound head at an overflowing block right above the anchor, so the counter kills the dispute.
-- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P86` — `isDisputeFinalPointRegression` rejects a supplied snapshot whose hash is not the latest finalized block's commitment
-- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P87` — `isDisputeConflictingWithFinalState` reads the anchor's inbound head, not the supplied snapshot, when the last milestone holds the chain anchor
-- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P88` — `isDisputeConflictingWithFinalState` takes the fork's start state, not an unfinalized block zero, as the latest finalized point under a genesis start
-- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P89` — `isDisputeConflictingWithFinalState` compares a final block zero's inbound under a genesis start and rejects a final point that consumed fewer inbound blocks
-- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P90` — `isDisputeConflictingWithFinalState` rejects a supplied snapshot whose hash is not the latest finalized block's commitment, also when it consumed fewer inbound blocks than the final point
-- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P91` — `isDisputeConflictingWithFinalState` reads an agreed-block inbound hash that is neither stored nor the anchor's head as below the anchor's head: no extra inbound blocks refuse the kill
-- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P92` — `isDisputeFinalPointRegression` rejects a final point whose extra inbound blocks hold only a top-up of a participant of the latest finalized point
-- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P93` — `isDisputeConflictingWithFinalState` is not refused by a latest finalized point whose extra inbound blocks hold only a top-up of a participant of the final point
-- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P94` — `isDisputeFinalPointRegression` reverts with `ErrorInboundMessageBlockNotStored` when the upper inbound head is the anchor's unstored head
-- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P95` — `isDisputeFinalPointRegression` finds a new participant's JOIN above a run of top-ups, from a lower head below the run and from one at its top
-- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P96` — `isDisputeFinalPointRegression` and `isDisputeConflictingWithFinalState` answer false when the first block of the dispute's last milestone does not decode
-- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P97` — `isDisputeFinalPointRegression` and `isDisputeConflictingWithFinalState` answer false when the first block of the dispute's last milestone belongs to another fork
-- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P98` — `isDisputeConflictingWithFinalState` answers false under a genesis start when block zero of the last milestone does not walk from the genesis
-- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P99` — `isDisputeFinalPointRegression` with a JOIN hint naming a top-up by a participant of G returns false
-- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P100` — `isDisputeFinalPointRegression` with a JOIN hint at G's inbound height returns false
-- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P101` — `isDisputeFinalPointRegression` with a JOIN hint above F's inbound head returns false
-- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P102` — `isDisputeFinalPointRegression` with a JOIN hint the chain does not store returns false
-- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P103` — `isDisputeFinalPointRegression` with a JOIN hint naming a new joiner inside the skipped run returns true
+- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P86` — `isDisputeFinalPointRegression` rejects a supplied snapshot whose hash is not the agreed block's commitment
+- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P88` — `isDisputeConflictingWithFinalState` kills with an unfinalized genesis block zero that commits another snapshot than the final block zero
+- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P89` — `isDisputeConflictingWithFinalState` reads no inbound: a final genesis block zero that consumed more inbound blocks than the final point still kills
+- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P91` — `isDisputeConflictingWithFinalState` kills with a conflicting block whose inbound hash is neither stored nor the anchor's head
+- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P92` — `isDisputeFinalPointRegression` kills when the final point's extra inbound blocks hold only a top-up of a participant of the agreed block
+- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P93` — `isDisputeConflictingWithFinalState` kills with a block at the final height that consumed more inbound blocks than the final point
+- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P96` — `isDisputeFinalPointRegression` answers false when the agreed block does not decode
+- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P97` — `isDisputeFinalPointRegression` answers false when the agreed block belongs to another fork
 - [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P104` — a regression kill whose final proof walks an unstored inbound block reverts with `ErrorInboundMessageBlockNotStored`
 - [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P105` — a conflict kill whose final proof walks an unstored inbound block reverts with `ErrorInboundMessageBlockNotStored`
 - [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P106` — `isDisputeConflictingWithFinalState` with a final proof whose hop snapshot names another height than its block returns false
 - [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P107` — `isDisputeFinalPointRegression` with a final proof whose last hop snapshot names a lower height than its block returns false
 - [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P108` — `isStateProofStepInvalid` judges a hop whose snapshot names another height than its block invalid at that step
-- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P109` — `isDisputeFinalPointRegression` reads an agreed-block inbound head pruned below the anchor as below the anchor's head and kills with the named JOIN
+- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P109` — `isDisputeFinalPointRegression` reads an agreed-block inbound head pruned below the anchor as below the anchor's head and kills
+- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P110` — `isDisputeFinalPointRegression` answers false for an agreed block after the first block that one member signed with no block linked after it
+- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P111` — `isDisputeFinalPointRegression` proves an agreed block after the first block final by the signatures on the next linked block, without the first block's snapshot
+- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P112` — `isDisputeFinalPointRegression` proves the agreed block's hop from `previousSnapshot` when the last milestone follows another milestone
+- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P113` — `isDisputeFinalPointRegression` answers false when `previousSnapshot` is not the one the previous milestone's first block commits
+- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P114` — `isDisputeFinalPointRegression` answers false for a tail block of the run holding the anchor that is not threshold-final
+- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P115` — `isDisputeFinalPointRegression` answers false when the agreed block's hop from the anchor consumes an inbound run the chain does not store
+- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P116` — `isDisputeConflictingWithFinalState` kills at a block of the run holding the anchor and counts S from that block
+- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P117` — `isDisputeConflictingWithFinalState` kills at a forged block of an omitted-data run whose first block lies below the final point, with no snapshot of the run
+- [x] `UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P118` — `isDisputeFinalPointRegression` answers false when the agreed block is the anchor block of the run holding the anchor

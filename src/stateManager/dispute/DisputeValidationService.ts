@@ -11,10 +11,9 @@ import { Block, StateSnapshot } from "@/models";
 import {
     type AgreedBlock,
     type FinalHistoryCandidates,
-    selectAgreedBlock,
+    selectAgreedBlocks,
     selectFinalHistoryCandidates
 } from "@/stateManager/dispute/selectFinalHistoryCandidates";
-import { getJoiners } from "@/stateProof/hopSigners";
 import type StateProofModule from "@/stateProof/StateProofModule";
 import {
     type FinalHistory,
@@ -31,7 +30,6 @@ import {
     BlockOrSnapshot,
     Bytes,
     ChannelId,
-    ChecksumAddress,
     ForkId,
     Hash,
     Signature,
@@ -52,8 +50,7 @@ import { LoggerUtils } from "@/utils/LoggerUtils";
 import { StateChannelManagerInterface } from "@typechain-types";
 import {
     MessageBlockStruct,
-    SnapshotDataStruct,
-    StateSnapshotStruct
+    SnapshotDataStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
 import {
     DisputeConflictsWithFinalStateStruct,
@@ -272,10 +269,10 @@ export default class DisputeValidationService {
 
     /**
      * A counter against this peer's final history: a block of the dispute
-     * that conflicts with a final block, or a latest finalized point that
-     * regresses this peer's final point's inbound. Every counter the chain
-     * accepts is measured; the one stored is the one whose kill fits one
-     * transaction and slashes the most addresses
+     * that conflicts with a final block, or a final block of its last
+     * milestone that regresses this peer's final point's inbound. Every
+     * counter the chain accepts is measured; the one stored is the one whose
+     * kill fits one transaction and slashes the most addresses
      * (`chooseFinalHistoryCounter`). A counter whose kill is too large to
      * send is not stored: the caller stores it with `storeUnsendable` once no
      * other check found a counter.
@@ -338,26 +335,24 @@ export default class DisputeValidationService {
         evidence: StateProofEvidence,
         history: FinalHistory
     ) {
-        const agreed = this.findAgreedBlock(dispute, evidence);
-        if (!agreed) return [];
         const { forkId, stateProof } = dispute.input;
         const anchor = await this.agreementManager.getChainAnchor(forkId);
         const candidates = selectFinalHistoryCandidates(
             forkId,
             stateProof,
             history,
+            this.findAgreedBlocks(dispute, evidence),
             anchor?.blockHeight
         );
         return [
             ...(await this.findConflictsWithFinalStateCounters(
                 dispute,
-                agreed,
                 history,
                 candidates
             )),
             ...(await this.findFinalPointRegressionCounters(
                 dispute,
-                agreed,
+                evidence,
                 history,
                 candidates
             ))
@@ -365,18 +360,18 @@ export default class DisputeValidationService {
     }
 
     /**
-     * The agreed block B of the final-history kills (`selectAgreedBlock`):
-     * the first block of the dispute's last milestone counts with
-     * `evidence`'s snapshot of it (the posted data, else this peer's stored
-     * snapshot); a block of this peer's own history counts with the
-     * snapshot this peer holds for it.
+     * The agreed blocks B a regression can measure from
+     * (`selectAgreedBlocks`): the first block of the dispute's last milestone
+     * counts with `evidence`'s snapshot of it (the posted data, else this
+     * peer's stored snapshot); a block of this peer's own history counts with
+     * the snapshot this peer holds for it.
      */
-    private findAgreedBlock(
+    private findAgreedBlocks(
         dispute: DisputeStruct,
         evidence: StateProofEvidence
-    ): AgreedBlock | undefined {
+    ): AgreedBlock[] {
         const { forkId, stateProof } = dispute.input;
-        return selectAgreedBlock(
+        return selectAgreedBlocks(
             forkId,
             stateProof.milestones.at(-1)?.blockConfirmations ?? [],
             evidence.milestoneSnapshots.at(-1),
@@ -415,14 +410,11 @@ export default class DisputeValidationService {
      * conflict, even when this peer holds a block there. Each conflict is
      * offered to the chain with the prefix that proves that point; every one
      * the chain accepts is a counter. A block the dispute's walk does not
-     * check is no conflict.
-     * The chain also compares the final point's inbound height with that of
-     * the dispute's agreed block (`agreed`, `findAgreedBlock`). The
-     * conflicts come from `candidates` (`selectFinalHistoryCandidates`).
+     * check is no conflict. The conflicts come from `candidates`
+     * (`selectFinalHistoryCandidates`).
      */
     private async findConflictsWithFinalStateCounters(
         dispute: DisputeStruct,
-        agreed: AgreedBlock,
         history: FinalHistory,
         candidates: FinalHistoryCandidates
     ) {
@@ -436,7 +428,7 @@ export default class DisputeValidationService {
             const finalizedSnapshot = StateSnapshot.from(
                 finalProof.milestoneSnapshots.at(-1)!
             );
-            const proof = { finalProof, ...conflict, ...agreed };
+            const proof = { finalProof, ...conflict };
             const slashes = await this.acceptedSlashes(
                 this.stateChannelManagerContract.isDisputeConflictingWithFinalState.staticCall(
                     dispute,
@@ -475,48 +467,42 @@ export default class DisputeValidationService {
     }
 
     /**
-     * The dispute's latest finalized point G, the first block of its last
-     * milestone, is above a final point F of this peer, the snapshot of the
-     * dispute's agreed block B (`agreed`, `findAgreedBlock`) consumed fewer
-     * inbound blocks than F's, and those extra blocks hold a JOIN of an
-     * address outside B's participants: on one history the inbound height
-     * never goes down, so the dispute's history skipped a JOIN the final
-     * history consumed. F comes from `history`'s regression points (for this
-     * peer's own history its stored proof, `getProvableFinalPoints`: its hop
-     * points and its latest final point).
-     * When G is above the latest final point, F is that point, with no
-     * fallback. Otherwise F is each final point below G, fewest hops first,
-     * so on an equal slash set the smallest kill is chosen. The proof names
-     * the skipped JOIN's block (`findSkippedJoin`), and the chain checks it
-     * against both inbound heights itself. Without one in this peer's own
-     * inbound blocks it names none and asks the chain nothing: its final
-     * points lie above its construction start, so F is never the chain
-     * anchor, the one F the chain kills from without a JOIN. The proof is a
-     * counter only when the chain agrees.
-     * G and the final points come from `candidates`
-     * (`selectFinalHistoryCandidates`).
+     * The dispute's agreed block B, a block of its last milestone, is above
+     * a final point F of this peer and consumed fewer inbound blocks than F:
+     * on one history the inbound height never goes down, so when the chain
+     * proves B final, the dispute's final history conflicts with F's. F comes
+     * from `history`'s regression points (for this peer's own history its
+     * stored proof, `getProvableFinalPoints`: its hop points and its latest
+     * final point), each with the lowest agreed block above it
+     * (`selectFinalHistoryCandidates`). When this peer's own inbound blocks
+     * put B's inbound head at or above F's, the chain is not asked. B's hop
+     * is proven from the first block of the milestone before the last, whose
+     * snapshot comes from `evidence`. The proof is a counter only when the
+     * chain agrees.
      */
     private async findFinalPointRegressionCounters(
         dispute: DisputeStruct,
-        agreed: AgreedBlock,
+        evidence: StateProofEvidence,
         history: FinalHistory,
         candidates: FinalHistoryCandidates
     ) {
-        const { latestFinalized, regressionPoints } = candidates;
-        if (!latestFinalized) return [];
         const counters = [];
-        for (const finalized of regressionPoints) {
-            const skippedJoin = this.findSkippedJoin(
-                agreed.agreedSnapshot.snapshotData,
-                finalized.latestInboundMessageBlockHash
-            );
-            if (!skippedJoin) continue;
-            const finalProof = await history.proveAt(finalized.blockHeight);
+        for (const { finalPoint, agreed } of candidates.regressions) {
+            if (
+                !this.mayConsumeFewerInbound(
+                    agreed.agreedSnapshot.snapshotData,
+                    finalPoint.latestInboundMessageBlockHash
+                )
+            )
+                continue;
+            const finalProof = await history.proveAt(finalPoint.blockHeight);
             if (!finalProof) continue;
             const proof = {
                 finalProof,
                 ...agreed,
-                joinInboundBlockHash: skippedJoin.blockHash
+                // not read when the last milestone is the only one
+                previousSnapshot:
+                    evidence.milestoneSnapshots.at(-2) ?? agreed.agreedSnapshot
             };
             const slashes = await this.acceptedSlashes(
                 this.stateChannelManagerContract.isDisputeFinalPointRegression.staticCall(
@@ -538,12 +524,10 @@ export default class DisputeValidationService {
                         {
                             dispute: LoggerUtils.getDisputeMetadata(dispute),
                             finalized:
-                                LoggerUtils.getSnapshotMetadata(finalized),
-                            latestFinalizedHeight: latestFinalized.height,
-                            joinInboundBlock:
-                                LoggerUtils.getMessageBlockMetadata(
-                                    skippedJoin.messageBlock
-                                ),
+                                LoggerUtils.getSnapshotMetadata(finalPoint),
+                            agreed: LoggerUtils.getSnapshotMetadata(
+                                StateSnapshot.from(agreed.agreedSnapshot)
+                            ),
                             ...LoggerUtils.getSlashSetMetadata(slashes)
                         }
                     );
@@ -558,59 +542,29 @@ export default class DisputeValidationService {
     }
 
     /**
-     * The JOIN hint of the regression: the first stored inbound block above
-     * B's inbound head up to F's that holds a JOIN of an address outside B's
-     * participants, with its hash. Undefined when this peer's own stored inbound
-     * blocks put B's inbound head at or above F's, or when that run holds
-     * only top-ups. Heads are looked up by hash, never by a snapshot's height
-     * field. B's head may be a block this peer does not hold (a joiner holds
-     * none below its JOIN): the run then ends on its hash. An F head or a run
-     * the store does not hold names no block, so no proof is built: the chain
-     * checks only the block the proof names.
+     * False when this peer's own stored inbound blocks put the agreed
+     * snapshot's inbound head at or above `finalInboundHash`. Heads are looked
+     * up by hash, never by a snapshot's height field; a head this peer does
+     * not hold leaves the verdict to the chain.
      */
-    private findSkippedJoin(
+    private mayConsumeFewerInbound(
         agreed: SnapshotDataStruct,
         finalInboundHash: Hash
-    ) {
-        const agreedInboundHash = agreed.latestInboundMessageBlockHash as Hash;
-        if (agreedInboundHash === finalInboundHash) return undefined;
+    ): boolean {
         const { inboundMessages } = this.storage;
-        const agreedInbound =
-            inboundMessages.getMessageBlock(agreedInboundHash);
+        const agreedInbound = inboundMessages.getMessageBlock(
+            agreed.latestInboundMessageBlockHash as Hash
+        );
         const finalInbound = inboundMessages.getMessageBlock(finalInboundHash);
-        if (!finalInbound) return undefined;
-        if (
-            agreedInbound &&
-            BigInt(agreedInbound.blockHeight) >=
-                BigInt(finalInbound.blockHeight)
-        )
-            return undefined;
-        const skipped = inboundMessages.tryGetMessageBlocksInRange({
-            upperBlockHash: finalInboundHash,
-            lowerBlockHash: agreedInboundHash
-        });
-        if (skipped.missingBlockHash) return undefined;
-        // the run must end on B's head: a walk down to the zero hash never met it
-        if (skipped.blocks[0]?.previousBlockHash !== agreedInboundHash)
-            return undefined;
-        const participants = new Set<ChecksumAddress>(
-            agreed.participants.map((participant) =>
-                getChecksumAddress(String(participant))
+        return (
+            agreed.latestInboundMessageBlockHash !== finalInboundHash &&
+            !(
+                agreedInbound &&
+                finalInbound &&
+                BigInt(agreedInbound.blockHeight) >=
+                    BigInt(finalInbound.blockHeight)
             )
         );
-        // ascending: each block's hash is the next block's previous hash, the
-        // last block's is F's inbound head
-        const index = skipped.blocks.findIndex((messageBlock) =>
-            getJoiners([messageBlock]).some(
-                (joiner) => !participants.has(getChecksumAddress(joiner))
-            )
-        );
-        if (index === -1) return undefined;
-        const blockHash =
-            index === skipped.blocks.length - 1
-                ? finalInboundHash
-                : (skipped.blocks[index + 1].previousBlockHash as Hash);
-        return { blockHash, messageBlock: skipped.blocks[index] };
     }
 
     /**

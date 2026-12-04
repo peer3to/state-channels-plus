@@ -1,31 +1,26 @@
-import Block from "@/models/Block";
-import StateSnapshot from "@/models/StateSnapshot";
 import {
     DisputeFraudProofType,
     toSolidityDisputeFraudProofType
 } from "@/types/sol-enums";
 import { Codec, hash, Type } from "@/utils";
 import { chainAcceptsDisputeProof } from "@test/fixtures/ChainProofVerdict";
-import { uploadSelfRemovalDispute } from "@test/fixtures/ChallengeBoundaryStaging";
 import {
     committedDisputeLogs,
     killedDisputeLogs
 } from "@test/fixtures/DisputeWindowWorkflowStaging";
 import {
     expectReductionContinuesCharlie,
-    forgeSideChainFinalProof,
     postBypassBelowFinalPoint,
     postJoinerBypassDispute,
     readCharliesCommittedState,
     readDisputeKill,
     readMathState,
     readOwnDisputeState,
-    stageSeatedJoinerHistory
+    stageSeatedJoinerHistory,
+    stageSideChainCountersAgainstCharlie
 } from "@test/fixtures/OmittedInboundJoinerStaging";
 import { MathTestSession as TestSession } from "@test/harness";
-import type { DisputeAuditingDataStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import { expect } from "chai";
-import { ethers } from "ethers";
 
 // Alice and Bob post the chain anchor; Charlie joins,
 // the honest history consumes his JOIN and is final past it with his
@@ -105,7 +100,7 @@ describe("E2E: dispute validation / dispute final point regression", function ()
         );
         expect(
             hash(Codec.encode(counter.agreedSnapshot, Type.StateSnapshot)),
-            "B is G, the hop's snapshot"
+            "B is the hop's block"
         ).to.equal(posted.hopSnapshot.hash);
         const final = await h.channelManager.verifyMilestones.staticCall(
             counter.finalProof
@@ -114,7 +109,7 @@ describe("E2E: dispute validation / dispute final point regression", function ()
             final.finalizedSnapshot.snapshotData.latestInboundMessageBlockHash,
             "F is a final point of Charlie's history, past his JOIN"
         ).to.equal(joinHash);
-        // the hop G and Charlie's final point F are both signed by Alice and Bob
+        // the hop B and Charlie's final point F are both signed by Alice and Bob
         await h.assert.dispute.slashedOnChainExactly([
             alice.address,
             bob.address
@@ -371,104 +366,13 @@ describe("E2E: dispute validation / dispute final point regression", function ()
         await h.assert.dispute.slashedOnChainExactly([alice.address]);
     });
 
-    it("the colluders offer side-chain final points below seated Charlie's JOIN against his honest dispute -> the chain refuses both the regression and the conflict counter, the kill attempt slashes its sender, and Charlie's dispute stays committed", async function () {
+    it("the colluders offer a side-chain final point below seated Charlie's JOIN and below his last milestone's first block B, which consumed the JOIN -> the chain refuses the regression, the attempt slashes its sender, and Charlie's dispute stays committed", async function () {
         const h = TestSession.getHarness();
-        const history = await stageSeatedJoinerHistory(h);
+        const { history, dispute, regression } =
+            await stageSideChainCountersAgainstCharlie(h);
         const alice = h.getPeer(history.aliceIndex);
         const charlie = h.getPeer(history.charlieIndex);
 
-        let auditingData: DisputeAuditingDataStruct | undefined;
-        const dispute = await uploadSelfRemovalDispute(
-            h,
-            charlie.index,
-            async (_dispute, constructed) => {
-                auditingData = globalThis.structuredClone(constructed);
-            },
-            { markMalicious: false }
-        );
-        await h.assert.dispute.committedWait({
-            peersIndices: [charlie.index],
-            expectedCount: 1
-        });
-        expect(auditingData, "Charlie's dispute was built").to.exist;
-        const builtAuditingData = auditingData!;
-        const lastMilestoneIndex =
-            dispute.input.stateProof.milestones.length - 1;
-        const latestFinalized = Block.fromBlockConfirmation(
-            dispute.input.stateProof.milestones[lastMilestoneIndex]!
-                .blockConfirmations[0]!
-        );
-        const latestFinalizedSnapshot = StateSnapshot.from(
-            builtAuditingData.milestoneSnapshots.at(-1)!
-        );
-        expect(
-            latestFinalizedSnapshot.hash,
-            "G is the snapshot of the last milestone's first block"
-        ).to.equal(latestFinalized.stateSnapshotHash);
-        expect(
-            latestFinalizedSnapshot.latestInboundMessageBlockHash,
-            "G is past Charlie's JOIN"
-        ).to.equal(history.charlieFinal.latestInboundMessageBlockHash);
-        expect(
-            latestFinalized.height - 1,
-            "a side-chain height lies between the anchor and G"
-        ).to.be.greaterThan(history.anchor.blockHeight);
-
-        const below = await forgeSideChainFinalProof(h, history, {
-            height: latestFinalized.height - 1,
-            genesisStateSnapshotData: builtAuditingData.genesisStateSnapshotData
-        });
-        const atG = await forgeSideChainFinalProof(h, history, {
-            height: latestFinalized.height,
-            genesisStateSnapshotData: builtAuditingData.genesisStateSnapshotData
-        });
-        for (const side of [below, atG]) {
-            const walk = await h.channelManager.verifyMilestones.staticCall(
-                side.finalProof
-            );
-            expect(walk.valid, "the side-chain point is final").to.equal(true);
-            expect(StateSnapshot.from(walk.finalizedSnapshot).hash).to.equal(
-                side.finalSnapshot.hash
-            );
-            expect(
-                side.finalSnapshot.latestInboundMessageBlockHash,
-                "the side chain never consumed the JOIN"
-            ).to.equal(history.anchor.latestInboundMessageBlockHash);
-        }
-        // the side chain consumed no JOIN G skipped: there is no block to name
-        const regression = {
-            finalProof: below.finalProof,
-            agreedBlockIndex: 0,
-            agreedSnapshot: latestFinalizedSnapshot.toStruct(),
-            joinInboundBlockHash: ethers.ZeroHash
-        };
-        const conflict = {
-            finalProof: atG.finalProof,
-            milestoneIndex: lastMilestoneIndex,
-            blockIndex: 0,
-            agreedBlockIndex: 0,
-            agreedSnapshot: latestFinalizedSnapshot.toStruct()
-        };
-        expect(
-            (
-                await h.channelManager.isDisputeFinalPointRegression.staticCall(
-                    dispute,
-                    regression
-                )
-            )[0],
-            "the side-chain point's inbound is not above G's"
-        ).to.equal(false);
-        expect(
-            (
-                await h.channelManager.isDisputeConflictingWithFinalState.staticCall(
-                    dispute,
-                    conflict
-                )
-            )[0],
-            "the side-chain point's inbound is below G's"
-        ).to.equal(false);
-
-        h.contextApi.markMaliciousPeer({ maliciousPeerIndex: alice.index });
         const tx =
             await alice.p2pInstance.stateChannelManagerContract.applyDisputeFraudProofs(
                 [
@@ -481,17 +385,6 @@ describe("E2E: dispute validation / dispute final point regression", function ()
                         encodedProof: Codec.encode(
                             regression,
                             DisputeFraudProofType.DisputeFinalPointRegression
-                        )
-                    },
-                    {
-                        proofType: toSolidityDisputeFraudProofType(
-                            DisputeFraudProofType.DisputeConflictsWithFinalState
-                        ),
-                        participant: charlie.address,
-                        dispute,
-                        encodedProof: Codec.encode(
-                            conflict,
-                            DisputeFraudProofType.DisputeConflictsWithFinalState
                         )
                     }
                 ]
@@ -512,5 +405,43 @@ describe("E2E: dispute validation / dispute final point regression", function ()
             )
         ).to.include(hash(Codec.encode(dispute, Type.Dispute)));
         await h.assert.dispute.slashedOnChainExactly([alice.address]);
+    });
+
+    it("the colluders prove a side-chain final point below seated Charlie's JOIN at the height of his last milestone's first block, which they also signed -> the conflict kills Charlie's honest dispute, exactly Alice and Bob are slashed, and Charlie keeps his seat", async function () {
+        const h = TestSession.getHarness();
+        const { history, dispute, conflict } =
+            await stageSideChainCountersAgainstCharlie(h);
+        const alice = h.getPeer(history.aliceIndex);
+        const bob = h.getPeer(history.bobIndex);
+        const charlie = h.getPeer(history.charlieIndex);
+
+        const tx =
+            await alice.p2pInstance.stateChannelManagerContract.applyDisputeFraudProofs(
+                [
+                    {
+                        proofType: toSolidityDisputeFraudProofType(
+                            DisputeFraudProofType.DisputeConflictsWithFinalState
+                        ),
+                        participant: charlie.address,
+                        dispute,
+                        encodedProof: Codec.encode(
+                            conflict,
+                            DisputeFraudProofType.DisputeConflictsWithFinalState
+                        )
+                    }
+                ]
+            );
+        await tx.wait();
+
+        const kill = await readDisputeKill(h, charlie.address);
+        expect(kill.killer).to.equal(alice.address);
+        expect(kill.appliedProofTypes).to.deep.equal([
+            DisputeFraudProofType.DisputeConflictsWithFinalState
+        ]);
+        // the conflict reads no inbound: Alice and Bob signed both blocks at that height
+        await h.assert.dispute.slashedOnChainExactly([
+            alice.address,
+            bob.address
+        ]);
     });
 });

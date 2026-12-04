@@ -1110,7 +1110,7 @@ describe("Unit: DisputeValidationService", function () {
             );
             expect(
                 StateSnapshot.from(proof.agreedSnapshot).hash,
-                "G is the hop's snapshot"
+                "B is the hop's block"
             ).to.equal(hopSnapshot.hash);
             const final = await h.channelManager.verifyMilestones.staticCall(
                 proof.finalProof
@@ -1127,35 +1127,6 @@ describe("Unit: DisputeValidationService", function () {
                     )
                 )[0]
             ).to.equal(true);
-        });
-
-        it("the same hop from the chain anchor above Charlie's final point -> the stored DisputeFinalPointRegression names his JOIN, the inbound block the chain reads the new joiner from", async function () {
-            const h = TestSession.getHarness();
-            const history = await stageSeatedJoinerHistory(h);
-            const { dispute, auditingData } =
-                await constructJoinerBypassDispute(h, history);
-
-            const run = await h.dispute.auditDispute(
-                history.charlieIndex,
-                dispute,
-                auditingData
-            );
-
-            expect(run.storedProof?.disputeFraudProofType).to.equal(
-                DisputeFraudProofType.DisputeFinalPointRegression
-            );
-            const proof = Codec.decode(
-                run.storedProof!.encodedProof,
-                DisputeFraudProofType.DisputeFinalPointRegression
-            );
-            // premise: G's inbound head is the anchor's, below the JOIN
-            expect(
-                proof.agreedSnapshot.snapshotData.latestInboundMessageBlockHash
-            ).to.equal(history.anchor.latestInboundMessageBlockHash);
-            // Charlie's final point consumed his JOIN last
-            expect(proof.joinInboundBlockHash).to.equal(
-                history.charlieFinal.latestInboundMessageBlockHash
-            );
         });
 
         it("the same hop committing Charlie's seated head state (inbound head = his JOIN), signed by all three -> no regression, no DisputeFinalPointRegression", async function () {
@@ -1183,7 +1154,7 @@ describe("Unit: DisputeValidationService", function () {
             expect(run.disputeFraudProofCount).to.equal(0);
         });
 
-        it("the hop names an inbound head the chain never held -> no stored inbound run links it to Charlie's head, so no regression is offered and the audit continues: the walk's DisputeInvalidStateProof is stored instead", async function () {
+        it("the hop names an inbound head the chain never held -> Charlie asks the chain once, which cannot read the hop's inbound run, so B is not proven final and no regression is offered; the audit continues: the walk's DisputeInvalidStateProof is stored instead", async function () {
             const h = TestSession.getHarness();
             const history = await stageSeatedJoinerHistory(h);
             const { dispute, auditingData } =
@@ -1207,11 +1178,13 @@ describe("Unit: DisputeValidationService", function () {
                 DisputeFraudProofType.DisputeInvalidStateProof
             );
             const { chain } = await regressions.observation();
-            // the proof names a block of the skipped run, which needs a run
-            expect(chain.reads, "no regression is offered").to.equal(0);
+            // Charlie does not hold the head, so only the chain can judge it
+            expect(chain.answers, "no regression is offered").to.deep.equal([
+                false
+            ]);
         });
 
-        it("the hop sits at Charlie's final height, commits another snapshot and names an inbound head the chain never held -> that head counts as no extra inbound, so the chain's conflict check accepts: false + DisputeConflictsWithFinalState", async function () {
+        it("the hop sits at Charlie's final height, commits another snapshot and names an inbound head the chain never held -> the conflict reads no inbound, so the chain's check accepts: false + DisputeConflictsWithFinalState", async function () {
             const h = TestSession.getHarness();
             const history = await stageSeatedJoinerHistory(h);
             const charlie = h.getPeer(history.charlieIndex);
@@ -1317,7 +1290,7 @@ describe("Unit: DisputeValidationService", function () {
             ).to.equal(0);
         });
 
-        it("auditing data omitted and onChainSlashes = [Charlie], which drops him from the threshold set that allows the omission, Charlie lacking G's snapshot -> false + DisputeOnChainSlashesNotSubset before any walk", async function () {
+        it("auditing data omitted and onChainSlashes = [Charlie], which drops him from the threshold set that allows the omission, Charlie lacking the hop's snapshot -> false + DisputeOnChainSlashesNotSubset before any walk", async function () {
             const h = TestSession.getHarness();
             const history = await stageSeatedJoinerHistory(h);
             const charlie = h.getPeer(history.charlieIndex);
@@ -1338,7 +1311,7 @@ describe("Unit: DisputeValidationService", function () {
                     .control(charlie)
                     .query.getStateSnapshotStructByHash(hopSnapshot.hash)
                     .request(),
-                "Charlie never held G's snapshot"
+                "Charlie never held the hop's snapshot"
             ).to.equal(null);
             const walks = await h.mirror.observe(
                 charlie.index,
@@ -1356,7 +1329,7 @@ describe("Unit: DisputeValidationService", function () {
             expect(local.reads + chain.reads, "no walk ran").to.equal(0);
         });
 
-        it("auditing data omitted, the hop also signed by Charlie so the omission is allowed, and Charlie holds G's snapshot -> false + DisputeFinalPointRegression over his stored G snapshot", async function () {
+        it("auditing data omitted, the hop also signed by Charlie so the omission is allowed, and Charlie holds the hop's snapshot -> false + DisputeFinalPointRegression with B the hop, over his stored snapshot of it", async function () {
             const h = TestSession.getHarness();
             const history = await stageSeatedJoinerHistory(h);
             const charlie = h.getPeer(history.charlieIndex);
@@ -1404,7 +1377,7 @@ describe("Unit: DisputeValidationService", function () {
             ).to.equal(true);
         });
 
-        it("G at Charlie's latest final height, where he cannot prove the conflict -> false + DisputeFinalPointRegression over a final point of his stored proof below G", async function () {
+        it("B at Charlie's latest final height, where he cannot prove the conflict -> false + DisputeFinalPointRegression over a final point of his stored proof below B", async function () {
             const h = TestSession.getHarness();
             const history = await stageSeatedJoinerHistory(h);
             const charlie = h.getPeer(history.charlieIndex);
@@ -1450,7 +1423,7 @@ describe("Unit: DisputeValidationService", function () {
                 proof.finalProof
             );
             const final = StateSnapshot.from(walk.finalizedSnapshot);
-            expect(final.blockHeight, "F is below G").to.be.lessThan(
+            expect(final.blockHeight, "F is below B").to.be.lessThan(
                 hopSnapshot.blockHeight
             );
             expect(
@@ -1471,7 +1444,7 @@ describe("Unit: DisputeValidationService", function () {
             ).to.equal(true);
         });
 
-        it("G at Charlie's latest final height, where he cannot prove the conflict, and two final points of his stored proof below G past his JOIN (Bob's exit and Dave's) -> both regressions kill: false + the DisputeFinalPointRegression over the point with fewer hops", async function () {
+        it("B at Charlie's latest final height, where he cannot prove the conflict, and two final points of his stored proof below B past his JOIN (Bob's exit and Dave's) -> both regressions kill: false + the DisputeFinalPointRegression over the point with fewer hops", async function () {
             const h = TestSession.getHarness();
             const history = await stageSeatedJoinerHistory(h);
             const charlie = h.getPeer(history.charlieIndex);
@@ -1524,7 +1497,7 @@ describe("Unit: DisputeValidationService", function () {
                 auditingData
             );
 
-            // premise: both final points below G qualify
+            // premise: both final points below B qualify
             expect(
                 (await regressions.observation()).chain.answers
             ).to.deep.equal([true, true]);
@@ -1624,7 +1597,7 @@ describe("Unit: DisputeValidationService", function () {
             expect(chain.failures).to.have.length(1);
         });
 
-        it("G right above the chain anchor, where Charlie cannot prove the conflict -> no final point of his lies between the anchor and G: no regression read, only the DisputeNotLatestState counter", async function () {
+        it("B right above the chain anchor, where Charlie cannot prove the conflict -> no final point of his lies between the anchor and B: no regression read, only the DisputeNotLatestState counter", async function () {
             const h = TestSession.getHarness();
             const history = await stageSeatedJoinerHistory(h);
             const charlie = h.getPeer(history.charlieIndex);
@@ -1644,7 +1617,7 @@ describe("Unit: DisputeValidationService", function () {
             );
 
             expect(run.outcome).to.equal("returned");
-            // Charlie holds states above G: only the not-latest counter
+            // Charlie holds states above B: only the not-latest counter
             expect(
                 run.storedProof?.disputeFraudProofType,
                 "the not-latest counter, not a regression"
@@ -1652,7 +1625,7 @@ describe("Unit: DisputeValidationService", function () {
             expect((await regressions.observation()).chain.reads).to.equal(0);
         });
 
-        it("G above Charlie's latest final point, which he cannot prove -> no regression read, no DisputeFinalPointRegression", async function () {
+        it("B above Charlie's latest final point, which he cannot prove -> no regression read, no DisputeFinalPointRegression", async function () {
             const h = TestSession.getHarness();
             const history = await stageSeatedJoinerHistory(h);
             const charlie = h.getPeer(history.charlieIndex);
@@ -1686,24 +1659,24 @@ describe("Unit: DisputeValidationService", function () {
             expect((await regressions.observation()).chain.reads).to.equal(0);
         });
 
-        it("the dispute's latest finalized point is block 0 of a genesis start -> no final point lies below it: no regression read, true", async function () {
+        it("the dispute's last milestone starts at block 0 of a genesis start -> no final point lies below it: no regression read, true", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 1);
             const forkId = h.activeForkId!;
             await h.control(h.getPeer(0)).dispute.setForceExit(true).request();
             const { dispute, auditingData } =
                 await h.dispute.fetchConstructedDispute(0);
-            const latestFinalized = Codec.decode(
+            const firstBlock = Codec.decode(
                 dispute.input.stateProof.milestones.at(-1)!
                     .blockConfirmations[0].signedBlock.encodedBlock,
                 Type.Block
             );
             expect(
-                Number(latestFinalized.transaction.header.transactionCnt),
-                "premise: G is block 0"
+                Number(firstBlock.transaction.header.transactionCnt),
+                "premise: the last milestone starts at block 0"
             ).to.equal(0);
             // premise: the auditor holds a final point (this throws without
-            // one), so the audit looks for a final point below G
+            // one), so the audit looks for a final point below the last milestone
             await readLocalFinalSnapshot(h, 1, forkId);
             const regressions = await h.mirror.observe(
                 1,
@@ -1808,7 +1781,7 @@ describe("Unit: DisputeValidationService", function () {
             ).to.deep.equal([true]);
         });
 
-        it("the hop commits Charlie's seated state far above his final point, and a new joiner's JOIN is consumed and final while the audit's walk is parked -> before the walk G's inbound head is his final point's, so no regression read; the read after the walk is true: false + DisputeFinalPointRegression", async function () {
+        it("the hop commits Charlie's seated state far above his final point, and a new joiner's JOIN is consumed and final while the audit's walk is parked -> before the walk B's inbound head is his final point's, so no regression read; the read after the walk is true: false + DisputeFinalPointRegression", async function () {
             const h = TestSession.getHarness();
             const history = await stageSeatedJoinerHistory(h);
             const charlie = h.getPeer(history.charlieIndex);
@@ -1837,7 +1810,7 @@ describe("Unit: DisputeValidationService", function () {
                 await walks.waitUntilHeld([String(hopBlock.hash)]);
                 expect(
                     (await regressions.observation()).chain.reads,
-                    "before the walk, Charlie's final point has G's inbound head: no chain read"
+                    "before the walk, Charlie's final point has B's inbound head: no chain read"
                 ).to.equal(0);
                 const { peer: dave } = await h.join.addSpectatorAuthoring({
                     authoringPeerIndices: seated,
@@ -1879,7 +1852,7 @@ describe("Unit: DisputeValidationService", function () {
             ).to.deep.equal([true]);
         });
 
-        it("the hop commits Charlie's seated state far above his final point, and only Alice's top-up is consumed and final while the audit's walk is parked -> the skipped inbound holds no new joiner: no regression read before or after the walk, no DisputeFinalPointRegression", async function () {
+        it("the hop commits Charlie's seated state far above his final point, and only Alice's top-up is consumed and final while the audit's walk is parked -> before the walk B's inbound head is his final point's, so no regression read; after it his final point consumed more inbound, a top-up as much as a JOIN, and the read is true: false + DisputeFinalPointRegression", async function () {
             const h = TestSession.getHarness();
             const history = await stageSeatedJoinerHistory(h);
             const charlie = h.getPeer(history.charlieIndex);
@@ -1901,6 +1874,10 @@ describe("Unit: DisputeValidationService", function () {
             audit.catch(() => undefined);
             try {
                 await walks.waitUntilHeld([String(hopBlock.hash)]);
+                expect(
+                    (await regressions.observation()).chain.reads,
+                    "before the walk, Charlie's final point has B's inbound head: no chain read"
+                ).to.equal(0);
                 await h.join.forceInboundJoinWait({
                     participant: h.getPeer(history.aliceIndex).address
                 });
@@ -1930,12 +1907,16 @@ describe("Unit: DisputeValidationService", function () {
 
             const run = await audit;
 
-            expect(run.outcome).to.equal("returned");
-            expect(run.storedProof, "no counter is stored").to.equal(undefined);
-            expect((await regressions.observation()).chain.reads).to.equal(0);
+            expect(run).to.include({ outcome: "returned", isValid: false });
+            expect(run.storedProof?.disputeFraudProofType).to.equal(
+                DisputeFraudProofType.DisputeFinalPointRegression
+            );
+            expect(
+                (await regressions.observation()).chain.answers
+            ).to.deep.equal([true]);
         });
 
-        it("G one block below Charlie's latest final point, where he cannot prove the conflict, and a tail block at that final point -> the tail block's conflict slashes nobody, so the chain refuses it, and the regression slashes Alice and Bob: false + the DisputeFinalPointRegression is stored", async function () {
+        it("B one block below Charlie's latest final point, where he cannot prove the conflict, and a tail block at that final point -> the tail block's conflict slashes nobody, so the chain refuses it, and the regression slashes Alice and Bob: false + the DisputeFinalPointRegression is stored", async function () {
             const h = TestSession.getHarness();
             const { history, charlie, bypass } =
                 await stageTailConflictAboveBypassHop(h);
@@ -1977,16 +1958,13 @@ describe("Unit: DisputeValidationService", function () {
             );
             expect(
                 StateSnapshot.from(proof.agreedSnapshot).hash,
-                "G is the hop's snapshot"
+                "B is the hop's block"
             ).to.equal(hopSnapshot.hash);
-            expect(proof.joinInboundBlockHash).to.equal(
-                history.charlieFinal.latestInboundMessageBlockHash
-            );
             const walk = await h.channelManager.verifyMilestones.staticCall(
                 proof.finalProof
             );
             const final = StateSnapshot.from(walk.finalizedSnapshot);
-            expect(final.blockHeight, "F is below G").to.be.lessThan(
+            expect(final.blockHeight, "F is below B").to.be.lessThan(
                 hopBlock.height
             );
             expect(
@@ -1999,7 +1977,8 @@ describe("Unit: DisputeValidationService", function () {
             ).to.equal(history.charlieFinal.latestInboundMessageBlockHash);
             // the tail block's only signer, Bob, left before Charlie's latest
             // final point, so its conflict slashes nobody and is refused; the
-            // stored regression slashes the signers counted on G's milestone that
+            // stored regression slashes the signers of B and the blocks linked after
+            // it that
             // are in F's signer set
             const [isKill, slashes] =
                 await h.channelManager.isDisputeFinalPointRegression.staticCall(

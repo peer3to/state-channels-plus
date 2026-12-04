@@ -1239,6 +1239,8 @@ export async function servingSignedConflictAheadInboundAt(
     payload: SyncPayload;
     finalSnapshot: StateSnapshot;
     joiner: Peer;
+    /** hash of the joiner's JOIN inbound block */
+    joinHash: string;
 }> {
     const query = h.control(h.getPeer(0)).query;
     const before = await query.getLatestInboundMessageHash().request();
@@ -1260,7 +1262,8 @@ export async function servingSignedConflictAheadInboundAt(
             height: BigInt(join.blockHeight),
             joiner
         })),
-        joiner
+        joiner,
+        joinHash
     };
 }
 

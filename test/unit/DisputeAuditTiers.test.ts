@@ -11,6 +11,7 @@ import {
     craftInvalidLinkedBlock,
     craftOutsiderBlockAfter,
     postFaultAfterFinalPoint,
+    postForgedBlockAtFinalPoint,
     constructForgedFinalHopDispute,
     hasLocalAnchor,
     holdsAuditedState,
@@ -50,7 +51,7 @@ import { ethers } from "ethers";
 // local-diamond tier reads the local diamond, the chain tier reads the chain;
 // the first tier reads neither.
 describe("Unit: DisputeValidationService trusted-start tiers", function () {
-    it("FR1: a conflict at a virtually final point, in a last milestone that starts at a block the auditor pruned → the auditor kills it on chain as not the latest state", async function () {
+    it("FR1: a conflict at a virtually final point, in a last milestone that starts at a block the auditor pruned, whose disputer also signed a later block → the auditor compares the block at its final point's height and kills the dispute on chain with DisputeConflictsWithFinalState", async function () {
         const h = TestSession.getHarness();
         const { observerIndex } = await stageFinalityFromNextBlock(h);
         const stateProof = await craftConflictingAnchorRun(h, {
@@ -65,12 +66,12 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
         await h.rpcStub.suppressDisputeKill(2);
         replaceStateProof(dispute, stateProof.milestones);
         // the auditor's final point is block 2: it holds no snapshot of
-        // block 1, so no block of the last milestone is one it kept and
-        // agreed on, while the disputer signed block 3
+        // block 1, but the milestone's block at height 2 commits another
+        // snapshot, so it needs none
         const audit = await h.dispute.auditDispute(observerIndex, dispute);
         expect(audit).to.include({ outcome: "returned", isValid: false });
         expect(audit.storedProof?.disputeFraudProofType).to.equal(
-            DisputeFraudProofType.DisputeNotLatestState
+            DisputeFraudProofType.DisputeConflictsWithFinalState
         );
         dispute.input.selfRemoval = true;
         dispute.input.requireExistingDisputeWindow = false;
@@ -92,7 +93,7 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
         const kill = await readDisputeKill(h, h.getPeer(0).address);
         expect(kill.killer).to.equal(h.getPeer(observerIndex).address);
         expect(kill.appliedProofTypes).to.deep.equal([
-            DisputeFraudProofType.DisputeNotLatestState
+            DisputeFraudProofType.DisputeConflictsWithFinalState
         ]);
     });
 
@@ -1263,6 +1264,39 @@ describe("Unit: DisputeValidationService trusted-start tiers", function () {
             await h.assert.dispute.slashedOnChainExactly([
                 staged.disputer.address
             ]);
+        });
+
+        it("an omitted-data dispute whose one milestone starts at block 1, below the auditor's final point Y, whose snapshot the auditor no longer holds, and ends in a block at Y's height that commits another snapshot -> false + DisputeConflictsWithFinalState that carries no snapshot of the milestone, which the chain accepts and which slashes exactly the forged block's author", async function () {
+            const h = TestSession.getHarness();
+            const staged = await postForgedBlockAtFinalPoint(h);
+
+            const audit = await h.dispute.auditDispute(1, staged.dispute);
+
+            expect(audit).to.include({ outcome: "returned", isValid: false });
+            expect(audit.storedProof?.disputeFraudProofType).to.equal(
+                DisputeFraudProofType.DisputeConflictsWithFinalState
+            );
+            const proof = Codec.decode(
+                audit.storedProof!.encodedProof,
+                DisputeFraudProofType.DisputeConflictsWithFinalState
+            );
+            // the run starts at height 1: the forged block is its last
+            expect(Number(proof.milestoneIndex)).to.equal(0);
+            expect(Number(proof.blockIndex)).to.equal(staged.finalHeight - 1);
+            const finalWalk =
+                await h.channelManager.verifyMilestones.staticCall(
+                    proof.finalProof
+                );
+            expect(
+                Number(finalWalk.finalizedSnapshot.blockHeight),
+                "F is the auditor's final point Y"
+            ).to.equal(staged.finalHeight);
+            const kill = await staged.kill();
+            expect(kill.appliedProofTypes).to.deep.equal([
+                DisputeFraudProofType.DisputeConflictsWithFinalState
+            ]);
+            // Y is signed by every participant; the forged block only by its author
+            await h.assert.dispute.slashedOnChainExactly([staged.forgedAuthor]);
         });
 
         it("U88: an invalid block below the chain anchor inside one genesis-linked last milestone -> the genesis-start mirror replays into it and fails, the chain tier replays from the anchor; neither mirror challenges, true", async function () {

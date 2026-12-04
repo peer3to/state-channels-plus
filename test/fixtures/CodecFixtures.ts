@@ -207,9 +207,7 @@ export const codecValues = {
     disputeConflictsWithFinalStateProof: () => ({
         finalProof: codecValues.proofWalkInput(),
         milestoneIndex: 1n,
-        blockIndex: 2n,
-        agreedBlockIndex: 3n,
-        agreedSnapshot: snapshot()
+        blockIndex: 2n
     }),
     disputeInvalidOutboundRunProof: () => ({
         auditingData: auditingData()
@@ -218,7 +216,7 @@ export const codecValues = {
         finalProof: codecValues.proofWalkInput(),
         agreedBlockIndex: 4n,
         agreedSnapshot: snapshot(),
-        joinInboundBlockHash: factory.hash()
+        previousSnapshot: snapshot()
     })
 };
 

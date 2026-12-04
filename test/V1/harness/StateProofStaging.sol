@@ -108,24 +108,6 @@ contract StateProofHarness is
         addOnChainSlashedParticipant(channelId, participant);
     }
 
-    /// the lowest stored inbound block above `lowerInboundHash` up to `upperInboundHash` holding a JOIN of an address
-    /// outside `participants`, the way a challenger picks its JOIN hint; zero when the stored run holds none
-    function lowestJoinOutside(
-        bytes32 channelId,
-        bytes32 upperInboundHash,
-        bytes32 lowerInboundHash,
-        address[] memory participants
-    ) external view returns (bytes32 joinHash) {
-        bytes32 inboundHash = upperInboundHash;
-        while (inboundHash != lowerInboundHash && _hasInboundMessageBlock(channelId, inboundHash)) {
-            address[] memory joiners = inboundMessageBlockMap[channelId][inboundHash].joiners;
-            if (UtilityFacet(utilityFacetAddress).subtractAddressArrays(joiners, participants).length != 0) {
-                joinHash = inboundHash;
-            }
-            inboundHash = inboundMessageBlockMap[channelId][inboundHash].previousBlockHash;
-        }
-    }
-
     /// the proxy's `multicall`: each call runs on this contract in order by delegatecall, and a revert of one reverts
     /// them all
     function multicall(bytes[] calldata calls) external returns (bytes[] memory results) {
@@ -716,82 +698,37 @@ abstract contract StateProofStaging is DiamondHarness {
         return abi.encode(TimeoutSupersededByFinalState(_finalProof(proofForkId, milestones, snapshots)));
     }
 
-    /// the conflict allegation: the challenger's final proof, the dispute's block at `blockIndex` of milestone
-    /// `milestoneIndex` and the snapshot of the dispute's latest finalized point `latestFinalizedSnapshot` as the
-    /// agreed block (the first block of the last milestone)
-    function _conflictProof(
-        ProofWalkInput memory finalProof,
-        uint256 milestoneIndex,
-        uint256 blockIndex,
-        StateSnapshot memory latestFinalizedSnapshot
-    ) internal pure returns (bytes memory) {
-        return _conflictProofAgreedAt(finalProof, milestoneIndex, blockIndex, 0, latestFinalizedSnapshot);
-    }
-
-    /// the conflict allegation with the agreed block at `agreedBlockIndex` of the last milestone, committing
-    /// `agreedSnapshot`
-    function _conflictProofAgreedAt(
-        ProofWalkInput memory finalProof,
-        uint256 milestoneIndex,
-        uint256 blockIndex,
-        uint256 agreedBlockIndex,
-        StateSnapshot memory agreedSnapshot
-    ) internal pure returns (bytes memory) {
-        return abi.encode(
-            DisputeConflictsWithFinalState(finalProof, milestoneIndex, blockIndex, agreedBlockIndex, agreedSnapshot)
-        );
-    }
-
-    /// the final-point regression allegation: the challenger's final proof, the snapshot of the dispute's latest
-    /// finalized point `latestFinalizedSnapshot` and the challenger's JOIN hint (`_joinHint`)
-    function _regressionProof(ProofWalkInput memory finalProof, StateSnapshot memory latestFinalizedSnapshot)
+    /// the conflict allegation: the challenger's final proof and the dispute's block at `blockIndex` of milestone
+    /// `milestoneIndex`
+    function _conflictProof(ProofWalkInput memory finalProof, uint256 milestoneIndex, uint256 blockIndex)
         internal
-        view
+        pure
         returns (bytes memory)
     {
-        return _regressionProofWithHint(
-            finalProof, latestFinalizedSnapshot, _joinHint(finalProof, latestFinalizedSnapshot)
-        );
+        return abi.encode(DisputeConflictsWithFinalState(finalProof, milestoneIndex, blockIndex));
     }
 
-    /// the final-point regression allegation naming `joinInboundBlockHash` as the skipped JOIN
-    function _regressionProofWithHint(
-        ProofWalkInput memory finalProof,
-        StateSnapshot memory latestFinalizedSnapshot,
-        bytes32 joinInboundBlockHash
-    ) internal pure returns (bytes memory) {
-        return _regressionProofAgreedAt(finalProof, 0, latestFinalizedSnapshot, joinInboundBlockHash);
+    /// the final-point regression allegation: the challenger's final proof and the first block of the dispute's last
+    /// milestone as the agreed block, committing `agreedSnapshot`; no previous snapshot, which only a hop above the
+    /// anchor before the last milestone needs
+    function _regressionProof(ProofWalkInput memory finalProof, StateSnapshot memory agreedSnapshot)
+        internal
+        pure
+        returns (bytes memory)
+    {
+        StateSnapshot memory noPreviousSnapshot;
+        return _regressionProofAgreedAt(finalProof, 0, agreedSnapshot, noPreviousSnapshot);
     }
 
     /// the final-point regression allegation with the agreed block at `agreedBlockIndex` of the last milestone,
-    /// committing `agreedSnapshot`, naming `joinInboundBlockHash` as the skipped JOIN
+    /// committing `agreedSnapshot`, its hop proven from `previousSnapshot`
     function _regressionProofAgreedAt(
         ProofWalkInput memory finalProof,
         uint256 agreedBlockIndex,
         StateSnapshot memory agreedSnapshot,
-        bytes32 joinInboundBlockHash
+        StateSnapshot memory previousSnapshot
     ) internal pure returns (bytes memory) {
-        return abi.encode(
-            DisputeFinalPointRegression(finalProof, agreedBlockIndex, agreedSnapshot, joinInboundBlockHash)
-        );
-    }
-
-    /// the hint a challenger names: the lowest stored JOIN of an address outside the latest finalized point's
-    /// participants above its inbound head up to the final point's; zero when `finalProof` does not walk or the
-    /// stored run holds none
-    function _joinHint(ProofWalkInput memory finalProof, StateSnapshot memory latestFinalizedSnapshot)
-        internal
-        view
-        returns (bytes32)
-    {
-        ProofWalkResult memory walk = _diamond().verifyMilestones(finalProof);
-        if (!walk.valid) return bytes32(0);
-        return harness.lowestJoinOutside(
-            CHANNEL,
-            walk.finalizedSnapshot.snapshotData.latestInboundMessageBlockHash,
-            latestFinalizedSnapshot.snapshotData.latestInboundMessageBlockHash,
-            latestFinalizedSnapshot.snapshotData.participants
-        );
+        return abi.encode(DisputeFinalPointRegression(finalProof, agreedBlockIndex, agreedSnapshot, previousSnapshot));
     }
 
     /// the omitted-data invalid-state-proof allegation at milestone `milestoneIndex`: the challenger's genesis data

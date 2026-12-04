@@ -810,6 +810,47 @@ describe("Unit: SpectateService sync proof verification order", function () {
             expect(outcome.disputeRequests).to.deep.equal([forkId]);
         });
 
+        it("a participant that never stored a joiner's JOIN is served a proof that ends one below its own final point, whose threshold-final block there has consumed that JOIN and its own final point lacks it → walked from the anchor, the reverse regression still holds, since the chain reads the JOIN: not installed, the responder is not rejected or blacklisted, and the participant disputes the fork at once", async function () {
+            const h = TestSession.getHarness();
+            const staged = await stageOwnHistoryBehindServedInbound(h, {
+                belowOwnFinalPoint: true
+            });
+            const { requester, forkId, localFinalized } = staged;
+            // throws when the requester does not hold the JOIN
+            const forgotten = await h.rpcStub.forgetInboundMessageBlock(
+                requester.index,
+                staged.served.joinHash
+            );
+            // its dispute's auditing data carries the inbound run up to the
+            // chain's head, so the dispute is built only once the JOIN is back
+            const construction =
+                await h.rpcStub.holdConstructDisputeAtStateProof(
+                    requester.index,
+                    forkId
+                );
+
+            const outcome = await applyPayloads(
+                h,
+                requester,
+                forkId,
+                [staged.served.payload],
+                { readLocalFinality: true }
+            );
+
+            expect(outcome.outcomes).to.deep.equal([
+                { accepted: false, threw: "", head: staged.latestHeight }
+            ]);
+            expect(outcome.stateWrites).to.deep.equal([0]);
+            expect(outcome.localFinalizedHeights).to.deep.equal([
+                localFinalized.height
+            ]);
+            expect(outcome.rejections).to.deep.equal([]);
+            expect(outcome.blacklisted).to.equal(false);
+            expect(outcome.disputeRequests).to.deep.equal([forkId]);
+            await forgotten.arrive();
+            await construction.release();
+        });
+
         it("a relay serves a proof that ends below the participant's own final point, whose threshold-final block conflicts with a lower final point of its history (the exit hop of a member that left) → walked from the anchor, the conflict kill holds: not installed, and the relay, which signed neither history, is not rejected or blacklisted", async function () {
             const h = TestSession.getHarness();
             const staged = await stageLowerHopConflictServedByRelay(h);
