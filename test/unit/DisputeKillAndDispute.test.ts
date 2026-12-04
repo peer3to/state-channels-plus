@@ -409,9 +409,13 @@ describe("Unit: kill then dispute", function () {
         );
         await h.rpcStub.waitUntilDisputeMutexIdle(0);
 
-        const recorded = await submissions.submissions();
-        expect(recorded).to.have.length(1);
-        expect(recorded[0].method).to.equal("multicallBestEffortLast");
+        // no resend: no later submission carries the multicall's dispute (the
+        // landed kill empties the window, so a new replacement may follow)
+        const [multicall, ...later] = await submissions.submissions();
+        expect(multicall.method).to.equal("multicallBestEffortLast");
+        expect(
+            later.map((submission) => submission.encodedDispute)
+        ).to.not.include(multicall.encodedDispute);
         const applies = await kills!.applies();
         expect(applies).to.have.length(1);
         expect(applies[0].error).to.equal(null);

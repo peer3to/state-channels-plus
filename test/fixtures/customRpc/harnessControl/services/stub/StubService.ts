@@ -247,11 +247,11 @@ export type HeldMembershipReceiptKind = "joinChannel" | "topUpBalance";
 export type HeldOpenedStatusRead = "first" | "second";
 
 /**
- * The anchor whose re-root verdict `holdReRootVerdict` holds: the first
- * one, the first of a fork other than the one the node follows when it
- * arrives, or the first that does not list this signer.
+ * The anchor whose re-root verdict `holdReRootVerdict` holds: the first of
+ * the fork the node follows when it arrives, the first of another fork, or
+ * the first that does not list this signer.
  */
-export type ReRootHoldTarget = "first" | "otherFork" | "withoutSigner";
+export type ReRootHoldTarget = "ownFork" | "otherFork" | "withoutSigner";
 
 /** What the node had when the held anchor arrived, and whether its re-root is held. */
 export type HeldReRootVerdict = {
@@ -5540,13 +5540,13 @@ export class StubService extends ANetworkRpcService<
         const gate = new Promise<void>(
             (resolve) => (this.releaseHeldReRootVerdict = resolve)
         );
-        const isTarget = (anchor: StateSnapshot) =>
-            target === "first" ||
-            (target === "otherFork"
-                ? anchor.forkID !== this.sm.forkId
-                : !this.sm.membershipService.includesSigner(
-                      anchor.toStruct().snapshotData.participants as Address[]
-                  ));
+        const isTarget = (anchor: StateSnapshot) => {
+            if (target === "ownFork") return anchor.forkID === this.sm.forkId;
+            if (target === "otherFork") return anchor.forkID !== this.sm.forkId;
+            return !this.sm.membershipService.includesSigner(
+                anchor.toStruct().snapshotData.participants as Address[]
+            );
+        };
         this.wrapAnchorVerdict("reRootVerdictHold", (input, apply) => {
             if (!isTarget(input.anchor)) return apply(input);
             // only this anchor is held: later inputs run as usual

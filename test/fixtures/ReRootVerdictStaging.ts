@@ -150,7 +150,7 @@ export async function stageForkChangeDuringSpectatorReRoot(
     const staged = await stageSpectatorBeforeDispute(h);
     await h
         .control(h.getPeer(staged.spectatorIndex))
-        .stub.holdReRootVerdict(ReRootVerdict.Conflict, "first")
+        .stub.holdReRootVerdict(ReRootVerdict.Conflict, "ownFork")
         .request();
     await moveChainSnapshot(h, { isChainOnly: true });
     const held = await waitForHeldReRootVerdict(h, staged.spectatorIndex);

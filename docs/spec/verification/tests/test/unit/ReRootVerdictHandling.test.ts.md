@@ -12,8 +12,8 @@ the runtime aborted and, when it did not, its status after the re-root and one m
 aborted spectator they read its last status change and wait for its runtime to close. The
 session hooks fail a case on any unhandled rejection on the host.
 
-Three cases hold one anchor's verdict instead (`holdReRootVerdict`: the first anchor, the first of
-another fork than the node follows, or the first that does not list the signer). The re-root runs,
+Three cases hold one anchor's verdict instead (`holdReRootVerdict`: the first anchor of the fork the
+node follows, the first of another fork, or the first that does not list the signer). The re-root runs,
 the stub records the node's fork and status when the anchor arrived, and the verdict waits for the
 release while the node changes: a spectator reduces to the snapshot's fork, a spectator follows a
 dispute's reduction to the next fork, or a leaving participant turns SYNCED. The release handles the
