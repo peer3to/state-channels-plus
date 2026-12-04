@@ -390,7 +390,7 @@ Specification cases tested: 6/16. Untested: T1.P1, T1.P3, T1.P4, T1.P6, T1.P7, T
 Specification cases tested: 23/33. Untested: T1.P2, T1.P3, T1.P6, T1.P7, T1.P9, T1.P17, T1.P18, T1.P19, T1.P20, T1.P21.
 
 [`REQ-DISPUTE-PIPE-6-6FZB9M` (Minimal intervention and convergence)](../specification/disputes/dispute-processing.md#req-dispute-pipe-6-6fzb9m)
-Specification cases tested: 25/30. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P9.
+Specification cases tested: 26/31. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P9.
 
 [`REQ-DISPUTE-PIPE-7-76N72X` (Combined membership intent)](../specification/disputes/dispute-processing.md#req-dispute-pipe-7-76n72x)
 Specification cases tested: 3/3.

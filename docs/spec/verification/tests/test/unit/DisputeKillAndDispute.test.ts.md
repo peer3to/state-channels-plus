@@ -35,8 +35,11 @@ recorded multicall and uploads, the window commitment, the number of lone-kill e
 initiation count across a resend of a sent multicall, the kills applied alone, the spammer's slash,
 and the first detached error: the retried upload lands before the kill's refusal surfaces; a check
 alone answered moot, or with a transport failure, resends and sends the kill alone after; a kill
-the chain takes alone leaves the refusal as the upload's; a kill period that ended fails the
-dispute without a check or a resend.
+the chain takes alone leaves the refusal as the upload's, read by its decoded custom error; a kill
+period that ended fails the dispute without a check or a resend (one estimate: the lone kill
+after). The recorder's custom errors are the CALL_EXCEPTION errors ethers builds, so their message
+does not name the error. One split case also refuses the first lone upload: the retried upload
+lands, then the lone kill's failure surfaces.
 
 ## Tests
 
@@ -56,6 +59,7 @@ dispute without a check or a resend.
 - `a kill lands while a slow auditor's kill and dispute is in flight → the replacement it queues is built and its lone upload, refused because the evidence period closed, is a no-op`: REQ-DISPUTE-PIPE-6-6FZB9M.T1.P13, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P49
 - `CN-5: the kill and the auditor's own dispute do not fit one transaction -> the kill goes alone first, then the dispute alone; it lists no slash, needs the open window, and lands`: REQ-FP-7-4DD0D7.T11.P25
 - `CN-5: the kill and the auditor's own dispute do not fit one transaction, and the lone kill's send fails -> its own dispute is still uploaded and lands without a slash; the spammer stays unslashed and the kill's failure surfaces after the upload`: REQ-FP-7-4DD0D7.T11.P26
+- `CN-5: the kill and the auditor's own dispute do not fit one transaction, the lone kill's send fails, and the upload is refused as a fraud proof the chain no longer judges -> its own dispute is retried and lands, and the kill's failure surfaces after it`: REQ-DISPUTE-PIPE-6-6FZB9M.T3.P13, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P65
 - `the kill in the auditor's kill-and-dispute multicall reverts and with it the whole multicall -> its own dispute is sent again alone and lands, then the kill goes alone and lands`: REQ-DISPUTE-PIPE-6-6FZB9M.T3.P5, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P57
 - `the chain refuses the kill in the auditor's kill-and-dispute for a reason that is not moot, alone too, and with it the whole multicall -> its own dispute is sent again alone and lands, the kill is not sent again, and its refusal surfaces after the upload`: REQ-DISPUTE-PIPE-6-6FZB9M.T3.P6, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P58
 - `the kill's refusal alone is not moot and our resent upload is refused as a fraud proof the chain no longer judges -> our own dispute is retried and lands first, and the kill's refusal surfaces after it`: REQ-DISPUTE-PIPE-6-6FZB9M.T3.P7, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P59

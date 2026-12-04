@@ -94,7 +94,8 @@ Escalation guard: once per fork, rollback on failure, serialized
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P61` — a kill-and-dispute multicall refused for a reason that is not moot, whose check of the kill alone fails without a refusal (a transport failure): the upload is sent again without the kill and lands, and the kill goes alone in the finally of `dispute()` and lands
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P62` — a mined kill-and-dispute multicall that fails with a refusal that is not moot, whose kill the check alone refuses for a reason that is not moot: the upload is sent again without the kill and lands, the initiation is reported once across the resend, no kill is sent alone, and `dispute()` then rejects with the kill's refusal
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P63` — a kill-and-dispute multicall refused for a reason that is not moot, whose kill the chain takes alone: the refusal is the upload's, with no resend; `dispute()` rejects with it after the kill went alone and landed
-- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P64` — a mined kill-and-dispute multicall that fails with `RaceConditionDisputeKillPeriodExpired`: `dispute()` rejects with it, the kill alone is not checked, and the upload is not sent again
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P64` — a mined kill-and-dispute multicall that fails with `RaceConditionDisputeKillPeriodExpired`: `dispute()` rejects with it, the kill alone is not checked (only the lone kill in the finally of `dispute()` is estimated), and the upload is not sent again
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P65` — a kill sent alone ahead of the upload whose send fails, and an upload refused with `RaceConditionBlockHeightTooOld`: the dispute is retried and its upload lands, then `dispute()` rejects with the kill's failure
 
 ## UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T
 

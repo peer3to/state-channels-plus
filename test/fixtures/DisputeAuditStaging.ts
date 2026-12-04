@@ -6,7 +6,7 @@ import type { P2pRuntimeHostRoot } from "@/rpc/internal/roots/P2pRuntimeHostRoot
 import { timeoutWaitTime, type TimeConfig } from "@/types";
 import { DisputeFraudProofType } from "@/types/sol-enums";
 import type { Address, ForkId, Hash } from "@/types/types";
-import { Codec, hash, Type } from "@/utils";
+import { Codec, type ContractErrorName, hash, Type } from "@/utils";
 import { buildAndEncodeBlock, hash as randomHash } from "@test/factory";
 import type { HarnessControlRpc } from "@test/fixtures/customRpc/harnessControl/HarnessControlRpc";
 import type {
@@ -29,6 +29,7 @@ import {
 } from "@test/fixtures/OlderDisputeStaging";
 import { readDisputeKill } from "@test/fixtures/OmittedInboundJoinerStaging";
 import { stageFinalBlocks } from "@test/fixtures/ProofOwnerStaging";
+import { MathTestSession as TestSession } from "@test/harness";
 import type { DisputeTamper } from "@test/harness/actions/DisputeTamperingActions";
 import type {
     DisputeSubmissionRecording,
@@ -36,6 +37,7 @@ import type {
 } from "@test/harness/actions/rpcStubActions";
 import { resolveTestTimeConfig } from "@test/harness/core/testTimeConfig";
 import type { TestPeer } from "@test/harness/core/types";
+import { expectDecodedError } from "@test/test_utils/customErrorAssertions";
 import { waitFor } from "@test/utils/waitFor";
 import type { MathStateMachine } from "@typechain-types";
 import type { BlockConfirmationStruct } from "@typechain-types/contracts/V1/types/DataTypes";
@@ -996,6 +998,42 @@ export async function stageReasonlessInitialDispute(
 }
 
 /**
+ * Our recorded `upload` was mined and its dispute is in the window of
+ * `forkId`. Returns that dispute.
+ */
+export async function expectOwnUploadLanded(
+    h: MathPeerTestHarness,
+    forkId: ForkId,
+    upload: RecordedDisputeSubmission
+): Promise<DisputeStruct> {
+    expect(upload.waited, "the upload was mined").to.equal(true);
+    const own = Codec.decode(upload.encodedDispute, Type.Dispute);
+    expect(
+        await h.channelManager.getWindowCommitments(h.channelId, forkId),
+        "the upload's dispute is in the window"
+    ).to.include(hash(Codec.encode(own, Type.Dispute)));
+    return own;
+}
+
+/**
+ * The first detached error is a chain refusal that decodes to `name` (read
+ * from its revert data, not its message). Later copies of it are claimed.
+ */
+export async function expectFirstDetachedRefusal(
+    h: MathPeerTestHarness,
+    name: ContractErrorName
+): Promise<void> {
+    const detached = await TestSession.consumeFirstDetachedError(
+        h.event.protocolEventTimeoutMs()
+    );
+    expectDecodedError(detached, name, "the detached error's refusal");
+    await TestSession.expectFirstDetachedError({
+        includes: detached!.message,
+        required: false
+    });
+}
+
+/**
  * A per-transaction calldata limit that holds peer `auditorIndex`'s kill of
  * peer `spammerIndex`'s reasonless dispute alone and its own upload alone,
  * but not both in one multicall: the larger of the two plus half the
@@ -1041,14 +1079,19 @@ async function splitTransactionBytes(
  * dispute, and peer 0's per-transaction calldata limit holds its kill alone
  * and its own upload alone, but not both (`splitTransactionBytes`). Peer 0's
  * lone kills and its uploads are recorded and forwarded; with `lostRace`
- * its kill is held until peer 2's kill and replacement landed, and with
- * `killFailure` its lone kill fails as that spec says. Peers 1 and 3 (and
+ * its kill is held until peer 2's kill and replacement landed, with
+ * `killFailure` its lone kill fails as that spec says, and with
+ * `uploadFailure` its uploads fail as that spec says. Peers 1 and 3 (and
  * peer 2 without `lostRace`) stay out of the kill race; timeout checks and
  * reductions are held.
  */
 export async function stageSplitKillAndDispute(
     h: MathPeerTestHarness,
-    options: { lostRace: boolean; killFailure?: DisputeSubmissionFailureSpec }
+    options: {
+        lostRace: boolean;
+        killFailure?: DisputeSubmissionFailureSpec;
+        uploadFailure?: DisputeSubmissionFailureSpec;
+    }
 ) {
     await h.scenario.preDisputeSetup({
         peerCount: 4,
@@ -1078,7 +1121,8 @@ export async function stageSplitKillAndDispute(
         { hold: options.lostRace, failWith: options.killFailure }
     );
     const uploads = await h.rpcStub.recordDisputeSubmissions(auditor.index, {
-        forward: true
+        forward: true,
+        failWith: options.uploadFailure
     });
     const rivalUploads = options.lostRace
         ? await h.rpcStub.recordDisputeSubmissions(rival.index, {

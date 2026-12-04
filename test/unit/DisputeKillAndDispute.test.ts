@@ -2,6 +2,8 @@ import { Codec, hash, Type } from "@/utils";
 import { withGasHeadroom } from "@/utils/gas";
 import {
     eventPipelineOutcome,
+    expectFirstDetachedRefusal,
+    expectOwnUploadLanded,
     expectSlowAuditorLostRaceNoOp,
     stageReasonlessInitialDispute,
     stageRefusedKillAndDispute,
@@ -259,13 +261,9 @@ describe("Unit: kill then dispute", function () {
         const [refused, retried, ...rest] = await submissions.submissions();
         expect(rest).to.deep.equal([]);
         expect(refused.waited).to.equal(false);
-        expect(retried.waited).to.equal(true);
         expect(retried.revert).to.equal(null);
-        const own = Codec.decode(retried.encodedDispute, Type.Dispute);
+        const own = await expectOwnUploadLanded(h, forkId, retried);
         expect(own.input.disputer).to.equal(h.getPeer(0).address);
-        expect(
-            await h.channelManager.getWindowCommitments(h.channelId, forkId)
-        ).to.include(hash(Codec.encode(own, Type.Dispute)));
         await TestSession.expectFirstDetachedError({
             includes: "Delegatecall failed",
             timeoutMs: h.event.protocolEventTimeoutMs()
@@ -304,11 +302,7 @@ describe("Unit: kill then dispute", function () {
         expect(["uploadDispute", "uploadDisputeWithCalldata"]).to.include(
             upload.method
         );
-        expect(upload.waited).to.equal(true);
-        const own = Codec.decode(upload.encodedDispute, Type.Dispute);
-        expect(
-            await h.channelManager.getWindowCommitments(h.channelId, forkId)
-        ).to.include(hash(Codec.encode(own, Type.Dispute)));
+        await expectOwnUploadLanded(h, forkId, upload);
         // the check of the kill alone, then the lone kill's own estimate
         expect(await killEstimates!.count()).to.equal(2);
         const applies = await kills!.applies();
@@ -344,11 +338,7 @@ describe("Unit: kill then dispute", function () {
         expect(["uploadDispute", "uploadDisputeWithCalldata"]).to.include(
             upload.method
         );
-        expect(upload.waited).to.equal(true);
-        const own = Codec.decode(upload.encodedDispute, Type.Dispute);
-        expect(
-            await h.channelManager.getWindowCommitments(h.channelId, forkId)
-        ).to.include(hash(Codec.encode(own, Type.Dispute)));
+        await expectOwnUploadLanded(h, forkId, upload);
         expect(await killEstimates!.count()).to.equal(2);
         const applies = await kills!.applies();
         expect(applies).to.have.length(1);
@@ -386,11 +376,7 @@ describe("Unit: kill then dispute", function () {
         expect(["uploadDispute", "uploadDisputeWithCalldata"]).to.include(
             upload.method
         );
-        expect(upload.waited).to.equal(true);
-        const own = Codec.decode(upload.encodedDispute, Type.Dispute);
-        expect(
-            await h.channelManager.getWindowCommitments(h.channelId, forkId)
-        ).to.include(hash(Codec.encode(own, Type.Dispute)));
+        await expectOwnUploadLanded(h, forkId, upload);
         // the multicall was sent, so its initiation was reported; the
         // resend is the same dispute
         expect(h.event.getEventCallCount(0, "onInitiatingDispute")).to.equal(1);
@@ -417,10 +403,10 @@ describe("Unit: kill then dispute", function () {
                 }
             });
 
-        await TestSession.expectFirstDetachedError({
-            includes: "ErrorDisputeCommitmentNotAvailable",
-            timeoutMs: h.event.protocolEventTimeoutMs()
-        });
+        await expectFirstDetachedRefusal(
+            h,
+            "ErrorDisputeCommitmentNotAvailable"
+        );
         await h.rpcStub.waitUntilDisputeMutexIdle(0);
 
         const recorded = await submissions.submissions();
@@ -434,20 +420,21 @@ describe("Unit: kill then dispute", function () {
 
     it("the mined kill-and-dispute multicall fails because the kill period ended -> dispute() rejects with RaceConditionDisputeKillPeriodExpired, the kill alone is not checked, and our dispute is not sent again", async function () {
         const h = TestSession.getHarness();
-        const { submissions, kills } = await stageReasonlessInitialDispute(h, {
-            hold: false,
-            uploadFailure: {
-                customError: "RaceConditionDisputeKillPeriodExpired",
-                at: "wait",
-                times: 1
-            },
-            // a check of the kill alone would take the moot path and resend;
-            // the finally's lone kill takes this refusal as a no-op
-            killEstimateFailure: {
-                customError: "RaceConditionOnChainSlashes",
-                times: 1
-            }
-        });
+        const { submissions, kills, killEstimates } =
+            await stageReasonlessInitialDispute(h, {
+                hold: false,
+                uploadFailure: {
+                    customError: "RaceConditionDisputeKillPeriodExpired",
+                    at: "wait",
+                    times: 1
+                },
+                // a check of the kill alone would take the moot path and resend;
+                // the finally's lone kill takes this refusal as a no-op
+                killEstimateFailure: {
+                    customError: "RaceConditionOnChainSlashes",
+                    times: 1
+                }
+            });
 
         await TestSession.expectFirstDetachedError({
             includes: "RaceConditionDisputeKillPeriodExpired",
@@ -459,6 +446,8 @@ describe("Unit: kill then dispute", function () {
         expect(recorded).to.have.length(1);
         expect(recorded[0].method).to.equal("multicallBestEffortLast");
         expect(recorded[0].waited).to.equal(false);
+        // only the finally's lone kill is estimated, never a check alone
+        expect(await killEstimates!.count()).to.equal(1);
         expect(await kills!.applies()).to.deep.equal([]);
     });
 
@@ -617,6 +606,39 @@ describe("Unit: kill then dispute", function () {
             failedBlocks: 1,
             isDisposed: false
         });
+        await TestSession.expectFirstDetachedError({
+            includes: "the kill send failed",
+            timeoutMs: h.event.protocolEventTimeoutMs()
+        });
+    });
+
+    it("CN-5: the kill and the auditor's own dispute do not fit one transaction, the lone kill's send fails, and the upload is refused as a fraud proof the chain no longer judges -> its own dispute is retried and lands, and the kill's failure surfaces after it", async function () {
+        const h = TestSession.getHarness();
+        const { forkId, auditor, spammer, kills, uploads } =
+            await stageSplitKillAndDispute(h, {
+                lostRace: false,
+                killFailure: { message: "the kill send failed", at: "send" },
+                uploadFailure: {
+                    customError: "RaceConditionBlockHeightTooOld",
+                    at: "send",
+                    times: 1
+                }
+            });
+
+        const applies = await kills.applies();
+        expect(applies).to.have.length(1);
+        expect(applies[0].error).to.equal("the kill send failed");
+        // the first upload is refused; the retry's upload lands
+        const [refused, retried, ...rest] = await uploads.submissions();
+        expect(rest).to.deep.equal([]);
+        expect(refused.waited).to.equal(false);
+        expect(retried.revert).to.equal(null);
+        const own = await expectOwnUploadLanded(h, forkId, retried);
+        expect(own.input.disputer).to.equal(auditor.address);
+        expect(
+            await h.channelManager.getOnChainSlashedParticipants(h.channelId)
+        ).to.not.include(spammer.address);
+        await h.rpcStub.waitUntilDisputeMutexIdle(auditor.index);
         await TestSession.expectFirstDetachedError({
             includes: "the kill send failed",
             timeoutMs: h.event.protocolEventTimeoutMs()

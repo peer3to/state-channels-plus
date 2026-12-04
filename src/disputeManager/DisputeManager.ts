@@ -115,7 +115,7 @@ type DisputeAttempt = {
     estimatedUploadRefusal?: CustomEvmError;
     lostEvidenceRace?: CustomEvmError;
     // the kill threw alone (sent alone, or checked alone after it reverted
-    // our multicall): rethrown once our upload was handled
+    // our multicall): rethrown after our upload and its retry
     killAloneFailure?: { error: unknown };
 };
 
@@ -199,30 +199,26 @@ class DisputeManager {
     }
 
     /**
-     * Uploads this peer's dispute of `forkId`. With `kill`, the dispute fraud
-     * proof against that invalid dispute runs first in the same multicall.
-     * Our dispute lists none of the kill's slashes (the chain admits a subset
-     * of its slashes), so it does not depend on the kill landing: when the
-     * kill and the upload together exceed the transaction calldata limit, the
-     * kill goes alone first and the upload follows, and a kill too large to
-     * send alone is not sent (`killDispute`). In a multicall the upload is best
-     * effort: the kill and fraud proofs land even when the upload is refused,
-     * and that refusal is handled as a refused lone upload. A kill that
-     * reverts reverts the whole multicall. When the chain refuses it as moot
-     * (`MOOT_KILL_REFUSALS`), the upload is sent again without it, and the
-     * kill goes alone after it. When the chain refuses the kill alone too
-     * for another reason, the upload is sent again without it and the
-     * kill's refusal is rethrown once the upload was handled, after our
-     * own retry of a refused upload; a kill refused alone as moot, or whose
-     * check alone gives no answer, goes alone after the upload as a moot
-     * kill does. A kill refused because its kill period ended stays the
-     * upload's failure, since our evidence period ended no later. Any other
-     * failure is handled as the upload's. A refusal because
-     * the chain's inbound head is newer than our anchor loads the missing
-     * inbound run and disputes again; `refusedInboundHead` is that head, so a
-     * retry refused at the same head made no progress and is fatal. Without
-     * an error, `lostEvidenceRace` is the refusal of an upload whose evidence
-     * period had already closed: a no-op, reported to the caller.
+     * Uploads this peer's dispute of `forkId`. With `kill`, the fraud proof
+     * against that invalid dispute runs first in the same multicall. Our
+     * dispute lists none of the kill's slashes (the chain admits a subset of
+     * its slashes), so it never depends on the kill landing:
+     * - kill and upload over the calldata limit: the kill goes alone first,
+     *   and its failure is thrown after our upload and its retry; one too
+     *   large to send alone is not sent (`killDispute`).
+     * - in a multicall the upload is best effort: the kill and fraud proofs
+     *   land even when the upload is refused, handled as a refused lone upload.
+     * - a kill that reverts the multicall: the upload is sent again without
+     *   it. Moot alone (`MOOT_KILL_REFUSALS`) or no answer alone: the kill goes
+     *   alone after. Refused alone: not sent again, its refusal is thrown
+     *   after our upload and its retry. Taken alone, or its kill period over
+     *   (our evidence period ended no later): the failure is the upload's.
+     * - any other failure is handled as the upload's.
+     * - a refusal for a newer chain inbound head loads the missing inbound run
+     *   and disputes again; `refusedInboundHead` is that head, so a retry
+     *   refused at the same head made no progress and is fatal.
+     * - `lostEvidenceRace`: the upload's evidence period had already closed;
+     *   a no-op, reported to the caller.
      */
     public async dispute(
         forkId: ForkId,
@@ -263,11 +259,10 @@ class DisputeManager {
         if (attempt.uploadFailed)
             await this.handBackPostedBlock(forkId, attempt.postedTimeout);
         if (attempt.rethrow !== undefined) throw attempt.rethrow;
-        if (!attempt.killAloneFailure)
-            return this.retryDispute(forkId, attempt);
         // our own dispute is retried first; the kill's refusal surfaces after
-        await this.retryDispute(forkId, attempt);
-        throw attempt.killAloneFailure.error;
+        const result = await this.retryDispute(forkId, attempt);
+        if (attempt.killAloneFailure) throw attempt.killAloneFailure.error;
+        return result;
     }
 
     /** Block-pipeline callers must release the state mutex before construction. */
@@ -707,8 +702,9 @@ class DisputeManager {
                     if (refusal === "RaceConditionDisputeKillPeriodExpired")
                         throw error;
                     // the kill caused the revert only when the chain also
-                    // refuses it alone; it is not sent again, and its
-                    // refusal is rethrown once our upload was handled
+                    // refuses it alone, and not as moot; then it is not sent
+                    // again, and its refusal is thrown after our upload and
+                    // its retry
                     const killAlone = await this.killAloneAnswer(killProof!);
                     if (killAlone === "taken") throw error;
                     // a kill now moot, or one the check could not judge,
@@ -717,6 +713,14 @@ class DisputeManager {
                         killAlone !== "unknown" &&
                         !MOOT_KILL_REFUSALS.has(killAlone.name)
                     ) {
+                        this.logger.warn(
+                            "dispute: the chain refuses the kill alone, it is not sent again",
+                            {
+                                forkId,
+                                channelId: this.channelId,
+                                error: errorMessage(killAlone)
+                            }
+                        );
                         attempt.killSent = true;
                         attempt.killAloneFailure = { error: killAlone };
                     }
