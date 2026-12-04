@@ -9,7 +9,8 @@ contract FraudProofTypes {
         BlockDoubleSignProof memory c,
         InvalidTimestampProof memory d,
         WrongGenesisProof memory e,
-        ForgedInboundMessageBlockProof memory f
+        ForgedInboundMessageBlockProof memory f,
+        ConflictingFinalHistoriesProof memory g
     ) {}
 }
 // ========================== Block related fraud proofs ==========================
@@ -48,4 +49,19 @@ struct WrongGenesisProof {
 struct ForgedInboundMessageBlockProof {
     SignedBlock invalidBlock;
     MessageBlock forgedInboundMessageBlock;
+}
+
+/// Two threshold-final histories of one fork conflict, with no dispute on chain. `history` is judged as the state proof
+/// of a dispute of its channel and fork: it must walk from the chain's start to a final point above the fork genesis,
+/// and the final-history kill `encodedKill` of type `killType` (`DisputeConflictsWithFinalState` or
+/// `DisputeFinalPointRegression`, holding the other history's final proof F) must hold against it. The kill's slash
+/// set is slashed.
+struct ConflictingFinalHistoriesProof {
+    ProofWalkInput history;
+    DisputeFraudProofType killType;
+    bytes encodedKill;
+    /// the hash of the chain's snapshot both histories were walked from; another snapshot is a race, not fraud
+    bytes32 anchorSnapshotHash;
+    /// the addresses the proof slashes: a proof whose addresses are all slashed on chain is a repeat and is skipped
+    address[] slashes;
 }

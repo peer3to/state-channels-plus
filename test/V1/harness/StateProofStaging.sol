@@ -27,9 +27,10 @@ import {
     DisputeConflictsWithFinalState,
     DisputeFinalPointRegression
 } from "../../../contracts/V1/types/DisputeFraudProofTypes.sol";
-import {InvalidTimestampProof} from "../../../contracts/V1/types/FraudProofTypes.sol";
+import {ConflictingFinalHistoriesProof, InvalidTimestampProof} from "../../../contracts/V1/types/FraudProofTypes.sol";
 import {MESSAGE_TYPE_JOIN} from "../../../contracts/V1/types/MessageTypeHashes.sol";
 import "../../../contracts/V1/types/DataTypes.sol";
+import "../../../contracts/V1/types/DisputeTypes.sol";
 import "../../../contracts/V1/types/ProofTypes.sol";
 
 /// The dispute fraud-proof pipeline over its own storage: the DisputeFraudProofFacet handlers with
@@ -138,6 +139,16 @@ contract StateProofHarness is
 
     function slashedParticipants(bytes32 channelId) external view returns (address[] memory) {
         return _getOnChainSlashedParticipants(channelId);
+    }
+
+    /// FraudProofFacet's `applyFraudProofs`, reached by delegatecall as the proxy routes it
+    function applyFraudProofs(FraudProof[] calldata, FraudProofVerificationContext calldata) external {
+        _delegatecall(fraudProofFacetAddress, msg.data);
+    }
+
+    /// the hash of `channelId`'s chain snapshot, which a conflicting-final-histories proof names
+    function chainSnapshotHash(bytes32 channelId) external view returns (bytes32) {
+        return keccak256(abi.encode(stateSnapshots[channelId]));
     }
 
     /// the participant `fraudProof` proves guilty on `channelId` (zero when it proves nothing), judged by the
@@ -828,6 +839,35 @@ abstract contract StateProofStaging is DiamondHarness {
             milestone.blockConfirmations[blockIndex - 1].signedBlock,
             unused
         );
+    }
+
+    /// the conflicting-final-histories fraud proof of the history `history` with the final-history kill `encodedKill`
+    /// of `killType`, built on the chain's current snapshot and listing `slashes`
+    function _historyProof(
+        ProofWalkInput memory history,
+        DisputeFraudProofType killType,
+        bytes memory encodedKill,
+        address[] memory slashes
+    ) internal view returns (FraudProof memory fraudProof) {
+        ConflictingFinalHistoriesProof memory proof;
+        proof.history = history;
+        proof.killType = killType;
+        proof.encodedKill = encodedKill;
+        proof.anchorSnapshotHash = harness.chainSnapshotHash(CHANNEL);
+        proof.slashes = slashes;
+        fraudProof.proofType = FraudProofType.ConflictingFinalHistories;
+        fraudProof.encodedProof = abi.encode(proof);
+    }
+
+    /// `sender` submits `proof` alone through `applyFraudProofs` on this channel
+    function _applyHistoryProofBy(address sender, FraudProof memory proof) internal {
+        vm.prank(sender);
+        harness.applyFraudProofs(_oneProof(proof), FraudProofVerificationContext(CHANNEL));
+    }
+
+    function _oneProof(FraudProof memory proof) internal pure returns (FraudProof[] memory proofs) {
+        proofs = new FraudProof[](1);
+        proofs[0] = proof;
     }
 
     // ---- canonical reads ----

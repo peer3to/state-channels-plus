@@ -25,6 +25,7 @@
 - [`REQ-DA-2-KYZ70M` (The specification of any timing-sensitive rule MUST state which of these…)](../../../../../specification/security/data-availability.md#req-da-2-kyz70m)
 - [`INV-TRUST-1-6TYWDH` (Every safety-relevant disagreement MUST be resolvable by the chain from…)](../../../../../specification/security/trust-model.md#inv-trust-1-6tywdh)
 - [`REQ-TRUST-1-K5PS99` (Version one uses only objective, deterministic, mathematically verifiable…)](../../../../../specification/security/trust-model.md#req-trust-1-k5ps99)
+- [`REQ-FP-10-2FZ8GT` (Two conflicting final histories)](../../../../../specification/disputes/fraud-proofs.md#req-fp-10-2fz8gt)
 
 ## UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG
 

@@ -229,6 +229,41 @@ contract StateProofFacet is StateChannelCommon {
     }
 
     /**
+     * The fraud proof of two conflicting threshold-final histories of one fork, with no dispute on chain. Its history H
+     * is judged as the state proof of a dispute of `channelId` and H's fork: H walks from the chain's start to a final
+     * point above the fork genesis, as a kill's F does (`_killFinalPointOf`), and the final-history kill it carries
+     * holds against that dispute (`isDisputeConflictingWithFinalState` or `isDisputeFinalPointRegression`, the
+     * judgement of the dispute kills). `slashes` are that kill's: the members of F's signer set that signed H's
+     * conflicting block or a block linked after it. An empty `slashes` is no fraud. A chain snapshot other than the one
+     * the proof was built on reverts with `RaceConditionAnchorSnapshotMoved`: both walks start from it.
+     */
+    function isConflictingFinalHistories(bytes32 channelId, ConflictingFinalHistoriesProof memory proof)
+        public
+        view
+        returns (bool, address[] memory slashes)
+    {
+        bytes32 anchorSnapshotHash = keccak256(abi.encode(stateSnapshots[channelId]));
+        if (anchorSnapshotHash != proof.anchorSnapshotHash) {
+            revert RaceConditionAnchorSnapshotMoved(channelId, anchorSnapshotHash, proof.anchorSnapshotHash);
+        }
+        Dispute memory dispute;
+        dispute.input.channelId = channelId;
+        dispute.input.forkId = proof.history.forkId;
+        dispute.input.stateProof = proof.history.stateProof;
+        (bool isFinal,,) = _killFinalPointOf(dispute, proof.history);
+        if (!isFinal) return (false, slashes);
+        if (proof.killType == DisputeFraudProofType.DisputeConflictsWithFinalState) {
+            return isDisputeConflictingWithFinalState(
+                dispute, abi.decode(proof.encodedKill, (DisputeConflictsWithFinalState))
+            );
+        }
+        if (proof.killType == DisputeFraudProofType.DisputeFinalPointRegression) {
+            return isDisputeFinalPointRegression(dispute, abi.decode(proof.encodedKill, (DisputeFinalPointRegression)));
+        }
+        return (false, slashes);
+    }
+
+    /**
      * The slash set S of a final-history kill whose block X of the dispute, on the history that conflicts with F, is
      * block `blockIndex` of milestone `milestoneIndex`: the members of F's signer set `finalSigners` that signed X or a
      * block hash-linked after it in its run (virtual voting); a block that breaks the run's links ends what counts.

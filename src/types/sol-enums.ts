@@ -5,7 +5,8 @@ export enum FraudProofType {
     BlockInvalidStateTransition,
     WrongGenesis,
     InvalidTimestamp,
-    ForgedInboundMessageBlock
+    ForgedInboundMessageBlock,
+    ConflictingFinalHistories
 }
 
 export enum DisputeFraudProofType {

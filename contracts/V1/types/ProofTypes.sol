@@ -71,7 +71,9 @@ enum FraudProofType {
     BlockInvalidStateTransition,
     WrongGenesis,
     InvalidTimestamp,
-    ForgedInboundMessageBlock
+    ForgedInboundMessageBlock,
+    // History fraud proofs
+    ConflictingFinalHistories
 }
 
 struct DisputeFraudProof {

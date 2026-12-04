@@ -167,9 +167,14 @@ Semantics: [../protocol/fraud-proofs.md](../disputes/fraud-proofs.md).
 | `DisputeFraudProof` | `proofType`, `participant`, `dispute`, `encodedProof` | A dispute-level fraud claim; carries the accused `Dispute` itself.                                                        |
 
 `FraudProofType` (block-level): `BlockDoubleSign`, `BlockInvalidStateTransition`, `WrongGenesis`,
-`InvalidTimestamp`, `ForgedInboundMessageBlock`. Payload structs:
+`InvalidTimestamp`, `ForgedInboundMessageBlock`, `ConflictingFinalHistories`. Payload structs:
 `BlockDoubleSignProof`, `BlockInvalidStateTransitionProof`, `WrongGenesisProof`,
-`InvalidTimestampProof`, `ForgedInboundMessageBlockProof`, plus `BlockEmptyProof` (marked in the unresolved design
+`InvalidTimestampProof`, `ForgedInboundMessageBlockProof`,
+`ConflictingFinalHistoriesProof { history, killType, encodedKill, anchorSnapshotHash, slashes }`
+(the history H as a `ProofWalkInput`, a final-history kill against it encoded by its
+`DisputeFraudProofType`, the hash of the chain snapshot both walks start from, and the kill's set S;
+its `participant` is one member of S, and the proof slashes all of S,
+[`REQ-FP-10-2FZ8GT` (Two conflicting final histories)](../disputes/fraud-proofs.md#req-fp-10-2fz8gt)), plus `BlockEmptyProof` (marked in the unresolved design
 for removal in favor of requiring transitions to actually change state).
 
 `DisputeFraudProofType` (dispute-level), each with a matching payload struct:

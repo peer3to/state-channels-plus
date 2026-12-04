@@ -1245,6 +1245,109 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
         console.log("DisputeConflictsWithFinalState tail-block kill calldata bytes", callData.length);
     }
 
+    // ==================== the proof of two conflicting final histories ====================
+
+    function test_history_regressionFormOfTwoFinalHistoriesSlashesTheSignersOfBoth() public {
+        // H: Y's one hop from the anchor to 1000' below L's JOIN (inbound 1), signed by A to E, with no dispute
+        StateSnapshot memory sideFinal = _sideFinalAboveTheFinalPoint();
+        ProofWalkInput memory history =
+            _finalProof(forkId, _one(_hopRun(sideFinal, 1, _anchorKeys())), _entries(sideFinal));
+        assertEq(_diamond().verifyMilestones(history).finalizedSnapshot.blockHeight, 1000, "premise: H is final");
+
+        // L proves F = 100 final (inbound 2) and H's 1000' final above it (inbound 1)
+        _applyHistoryProofBy(
+            joiner,
+            _historyProof(
+                history,
+                DisputeFraudProofType.DisputeFinalPointRegression,
+                _regressionProof(_honestFinalProof(), sideFinal),
+                _anchorSet()
+            )
+        );
+
+        // A to E signed 1000'; F's last hop has the union {A to E, L}: S = {A to E}
+        _assertOnlyAToESlashed();
+    }
+
+    function test_history_regressionFormWithAFinalPointAtOrAboveTheHistorysInboundIsRefused() public {
+        // H: a hop from the anchor to 1000' that consumed L's JOIN (inbound 2), as F did: no regression
+        (StateSnapshot memory sideFinal,) =
+            _mathSnapshot(1000, _joinedSet(), _balances(100, 100, 50), joinInboundHash, 2);
+        ProofWalkInput memory history =
+            _finalProof(forkId, _one(_hopRun(sideFinal, 1, _joinedKeys())), _entries(sideFinal));
+        assertEq(_diamond().verifyMilestones(history).finalizedSnapshot.blockHeight, 1000, "premise: H is final");
+
+        _applyHistoryProofBy(
+            bob,
+            _historyProof(
+                history,
+                DisputeFraudProofType.DisputeFinalPointRegression,
+                _regressionProof(_honestFinalProof(), sideFinal),
+                _anchorSet()
+            )
+        );
+
+        _assertSlashedExactly(_set(bob));
+    }
+
+    /// The conflicting-final-histories proof at the largest participant count, in the conflict form: F is
+    /// FINAL_HOP_BOUND hops signed by all LARGE_PARTICIPANTS; H is one hop of the openers to F's height below A's
+    /// top-up, signed by the openers. The proof carries both histories; its gas and calldata are logged, with the room
+    /// left for our dispute upload in the same multicall.
+    function test_history_conflictFormProofOfTheLargestParticipantSetFitsOneTransaction() public {
+        uint256 uploadCap = deployDiamond().getMaxDisputeUploadBytes();
+        (address[] memory set, uint256[] memory keys, bytes32 openingHash, bytes32 joinHash) = _seedLargeChannel();
+        address[] memory openers = _withoutLast(set);
+        uint256[] memory openerKeys = _withoutLastKey(keys);
+        ProofWalkInput memory finalProof = _largeFinalProof(set, keys, joinHash);
+        uint256 finalHeight = 60 + 10 * (FINAL_HOP_BOUND - 1);
+        (StateSnapshot memory sideFinal,) =
+            _mathSnapshot(finalHeight, openers, new uint256[](openers.length), openingHash, 1);
+        ProofWalkInput memory history =
+            _finalProof(forkId, _one(_hopRun(sideFinal, 1, openerKeys)), _entries(sideFinal));
+        FraudProof memory proof = _historyProof(
+            history, DisputeFraudProofType.DisputeConflictsWithFinalState, _conflictProof(finalProof, 0, 0), openers
+        );
+
+        (uint256 transactionGas, uint256 calldataBytes) = _measureHistoryProof(proof);
+
+        // S = the openers ∩ F's union (all LARGE_PARTICIPANTS) = the openers
+        _assertSlashedExactly(openers);
+        assertLe(calldataBytes, MAX_CALLDATA_BYTES, "the proof fits one parachain transaction's calldata");
+        assertLt(transactionGas, MAX_TRANSACTION_GAS, "the proof fits one parachain transaction's gas");
+        console.log("ConflictingFinalHistories conflict-form transaction gas", transactionGas);
+        console.log("ConflictingFinalHistories conflict-form calldata bytes", calldataBytes);
+        console.log(
+            "ConflictingFinalHistories conflict-form calldata bytes plus the upload cap", calldataBytes + uploadCap
+        );
+    }
+
+    /// The same at the largest participant count in the regression form: H is one hop of the openers to 1000' below
+    /// A's top-up (inbound 1), signed by the openers
+    function test_history_regressionFormProofOfTheLargestParticipantSetFitsOneTransaction() public {
+        uint256 uploadCap = deployDiamond().getMaxDisputeUploadBytes();
+        (address[] memory set, uint256[] memory keys, bytes32 openingHash, bytes32 joinHash) = _seedLargeChannel();
+        address[] memory openers = _withoutLast(set);
+        ProofWalkInput memory finalProof = _largeFinalProof(set, keys, joinHash);
+        (StateSnapshot memory sideFinal,) = _mathSnapshot(1000, openers, new uint256[](openers.length), openingHash, 1);
+        ProofWalkInput memory history =
+            _finalProof(forkId, _one(_hopRun(sideFinal, 1, _withoutLastKey(keys))), _entries(sideFinal));
+        FraudProof memory proof = _historyProof(
+            history, DisputeFraudProofType.DisputeFinalPointRegression, _regressionProof(finalProof, sideFinal), openers
+        );
+
+        (uint256 transactionGas, uint256 calldataBytes) = _measureHistoryProof(proof);
+
+        _assertSlashedExactly(openers);
+        assertLe(calldataBytes, MAX_CALLDATA_BYTES, "the proof fits one parachain transaction's calldata");
+        assertLt(transactionGas, MAX_TRANSACTION_GAS, "the proof fits one parachain transaction's gas");
+        console.log("ConflictingFinalHistories regression-form transaction gas", transactionGas);
+        console.log("ConflictingFinalHistories regression-form calldata bytes", calldataBytes);
+        console.log(
+            "ConflictingFinalHistories regression-form calldata bytes plus the upload cap", calldataBytes + uploadCap
+        );
+    }
+
     // ---- histories ----
 
     /// X's milestones and snapshots: the join hop at 60 consuming L's JOIN, then F = 100 where L won 30 from A
@@ -1484,6 +1587,40 @@ contract DisputeFinalPointRegressionTest is StateProofStaging {
     }
 
     // ---- staging ----
+
+    /// F: FINAL_HOP_BOUND threshold hops from the anchor signed by all of `set`, past A's top-up and the joiner's
+    /// JOIN `joinHash` (inbound 3)
+    function _largeFinalProof(address[] memory set, uint256[] memory keys, bytes32 joinHash)
+        internal
+        view
+        returns (ProofWalkInput memory)
+    {
+        uint256[] memory balances = new uint256[](set.length);
+        MilestoneProof[] memory milestones = new MilestoneProof[](FINAL_HOP_BOUND);
+        StateSnapshot[] memory snapshots = new StateSnapshot[](FINAL_HOP_BOUND);
+        for (uint256 i = 0; i < FINAL_HOP_BOUND; i++) {
+            (snapshots[i],) = _mathSnapshot(60 + 10 * i, set, balances, joinHash, 3);
+            milestones[i] = _hopRun(snapshots[i], 1, keys);
+        }
+        return _finalProof(forkId, milestones, snapshots);
+    }
+
+    /// the joiner applies `proof` alone from a cold harness: the transaction gas (intrinsic, calldata, execution) and
+    /// the calldata bytes
+    function _measureHistoryProof(FraudProof memory proof)
+        internal
+        returns (uint256 transactionGas, uint256 calldataBytes)
+    {
+        FraudProof[] memory proofs = _oneProof(proof);
+        FraudProofVerificationContext memory context = FraudProofVerificationContext(CHANNEL);
+        bytes memory callData = abi.encodeCall(harness.applyFraudProofs, (proofs, context));
+        calldataBytes = callData.length;
+        vm.cool(address(harness));
+        vm.prank(joiner);
+        uint256 before = gasleft();
+        harness.applyFraudProofs(proofs, context);
+        transactionGas = TRANSACTION_BASE_GAS + _calldataGas(callData) + before - gasleft();
+    }
 
     /// the calldata cost of `data` (EIP-2028): 16 gas per non-zero byte, 4 per zero byte
     function _calldataGas(bytes memory data) internal pure returns (uint256 gas) {

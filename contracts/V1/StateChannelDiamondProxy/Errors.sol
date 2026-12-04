@@ -154,6 +154,7 @@ error RaceConditionSnapshotUpdateDisputedFork(bytes32 channelId, bytes32 forkId)
 error RaceConditionSnapshotUpdateNotLatestFork(bytes32 targetForkId, bytes32 latestForkId);
 error RaceConditionJoinChannelForkDisputed(bytes32 channelId, bytes32 forkId);
 error RaceConditionDisputeWindowNotOpen(bytes32 channelId, bytes32 forkId);
+error RaceConditionAnchorSnapshotMoved(bytes32 channelId, bytes32 currentSnapshotHash, bytes32 submittedSnapshotHash);
 error RaceConditionDisputeInboundNotLatest(
     bytes32 latestInboundMessageBlockHash, bytes32 disputeInboundMessageBlockHash
 );

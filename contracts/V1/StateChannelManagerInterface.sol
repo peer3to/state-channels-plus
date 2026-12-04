@@ -297,6 +297,12 @@ abstract contract StateChannelManagerInterface is StateChannelManagerEvents {
         virtual
         returns (bool, address[] memory slashes);
 
+    function isConflictingFinalHistories(bytes32 channelId, ConflictingFinalHistoriesProof memory proof)
+        public
+        view
+        virtual
+        returns (bool, address[] memory slashes);
+
     function isDisputeOutboundRunInvalid(Dispute memory dispute, DisputeInvalidOutboundRun memory proof)
         public
         view

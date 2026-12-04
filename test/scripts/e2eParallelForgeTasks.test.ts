@@ -463,6 +463,7 @@ describe("parallel forge task discovery", function () {
         const { tasks } = discoverForgeTasks(REPO_TEST_DIR);
         expect(tasks.map((task) => task.fullTitle)).to.have.members([
             "AStateMachineStipendTest",
+            "ConflictingFinalHistoriesTest",
             "DepartedTimeoutCalldataPostedTest",
             "DisputeConflictsWithFinalStateTest",
             "DisputeFinalPointRegressionTest",
@@ -496,7 +497,7 @@ describe("parallel forge task discovery", function () {
             "TimeoutSupersededByFinalStateTest",
             "UtilityFacetTest"
         ]);
-        expect(tasks).to.have.lengthOf(33);
+        expect(tasks).to.have.lengthOf(34);
     });
 
     it("includes a test contract declared in a .test.sol file", function () {
