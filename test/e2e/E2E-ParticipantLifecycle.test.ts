@@ -2,7 +2,11 @@ import { Block, StateSnapshot } from "@/models";
 import { Status } from "@/types";
 import type { Address, Bytes } from "@/types/types";
 import { Codec, SignatureUtils, Type } from "@/utils";
-import { recordSnapshotPostWaitResults } from "@test/fixtures/BotConnectionFixesStaging";
+import {
+    drainNativeBalance,
+    recordSnapshotPostWaitResults,
+    refundNativeBalance
+} from "@test/fixtures/BotConnectionFixesStaging";
 import {
     stageExitPostInFlightAcrossClose,
     stageLateJoinerMissingPostedExitBlock
@@ -40,7 +44,9 @@ describe("E2E: Participant Lifecycle", function () {
         it("slash and removal are idempotent after local leave while the chain snapshot still lists the leaver", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 1);
-            const leaver = await h.query.getNextPeerToWrite();
+            const leaver = h.getPeer(
+                (await h.query.getNextPeerToWrite()).index
+            );
             const observer = h.peers.find(
                 (peer) => peer.index !== leaver.index
             )!;
@@ -422,6 +428,53 @@ describe("E2E: Participant Lifecycle", function () {
                 await TestSession.settleDetached();
             } finally {
                 await staged.restore();
+            }
+        });
+
+        it("a leaver whose exit post the node refuses at submission, for want of its fee, stays alive with no host error while the table plays on, and once it can pay a later post lands the exit and it leaves", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 0);
+            const leaver = h.getPeer(
+                (await h.query.getNextPeerToWrite()).index
+            );
+            const remaining = [0, 1, 2].filter(
+                (index) => index !== leaver.index
+            );
+            const hostErrors: string[] = [];
+            const removeHostErrorListener = leaver.p2pInstance.onHostError(
+                (error) => hostErrors.push(error.message)
+            );
+            const posts = await recordSnapshotPostWaitResults(h, leaver);
+            try {
+                const drained = await drainNativeBalance(h, leaver);
+                await h.transition.participantLeaveStateTransition({
+                    leaverIndex: leaver.index
+                });
+                expect((await posts.resultsWait(1))[0]).to.equal("failed");
+                // the remaining members play on; each finalized block's post
+                // is refused again and the leaver stays listed
+                await h.transition.advanceState({ waitForPeers: remaining });
+                expect((await posts.resultsWait(2))[1]).to.equal("failed");
+                expect(
+                    await h.channelManager.getParticipants(h.channelId)
+                ).to.include(leaver.address);
+                expect(leaver.eventSpies.onLeftChannel?.called).to.equal(false);
+
+                await refundNativeBalance(h, leaver, drained);
+                await h.transition.advanceState({ waitForPeers: remaining });
+                await h.event.waitUntilLeftChannel(leaver.index);
+                expect((await posts.results()).at(-1)).to.equal("posted");
+                expect(
+                    await h.channelManager.getParticipants(h.channelId)
+                ).to.not.include(leaver.address);
+                // the table goes on without the leaver
+                await h.transition.advanceState({ waitForPeers: remaining });
+                expect(hostErrors).to.deep.equal([]);
+                // no detached error: settleDetached throws on one
+                await TestSession.settleDetached();
+            } finally {
+                removeHostErrorListener();
+                await posts.restore();
             }
         });
 

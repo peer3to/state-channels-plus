@@ -485,6 +485,15 @@ see the
 [`REQ-LIF-10-QR8NQ9.T1.P25`](../specification/settlement/lifecycle.md#req-lif-10-qr8nq9.t1.p25) are
 mapped to the refused and fatal exit-post cases, which passed in the recorded full SDK gate.
 
+**Amended (2026-12-04, Luke):** a node's refusal of the exit post at submission (the pool does not
+admit it: `HostNonceManager` rethrows the broadcast error of a transaction the node does not hold,
+`isRefusedSubmission`) is logged and posted again like the listed chain refusals, not fatal. On the
+public testnet bots whose free allowance ran out could not pay the post's fee, and each such refusal
+killed the bot. Mapped:
+[`REQ-LIF-10-QR8NQ9.T1.P41`](../specification/settlement/lifecycle.md#req-lif-10-qr8nq9.t1.p41) and
+[`UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P59`](../implementation/source/src/stateManager/membership/LeaveChannelService.ts.md#unit-test-leave-channel-service-1-cx6qh9);
+passed in focused runs only, the full gate is pending.
+
 ## Sync reduction gas and failure attribution
 
 <a id="find-sync-reduction-gas-1-aje985"></a>

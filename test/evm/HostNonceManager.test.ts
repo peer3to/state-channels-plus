@@ -1,4 +1,6 @@
-import HostNonceManager from "@/evm/signer/HostNonceManager";
+import HostNonceManager, {
+    isRefusedSubmission
+} from "@/evm/signer/HostNonceManager";
 import { withGasHeadroom } from "@/utils/gas";
 import {
     assertIsolatedBoundedReadCountsLaterReceipt,
@@ -24,6 +26,8 @@ import sinon from "sinon";
 const UNUSED_NODE_URL = "http://127.0.0.1:1";
 /** Init code that deploys the one-byte runtime `STOP` (`0x00`). */
 const STOP_RUNTIME_INIT_CODE = "0x6001600c60003960016000f300";
+/** Init code that deploys the runtime `REVERT(0, 0)` (`0x60006000fd`). */
+const REVERT_RUNTIME_INIT_CODE = "0x6005600c60003960056000f360006000fd";
 
 describe("HostNonceManager", () => {
     it("reuses a failed middle nonce without colliding with concurrent sends", async () => {
@@ -242,6 +246,71 @@ describe("HostNonceManager", () => {
             );
 
             expect(await manager.gasUsage.settledSnapshot()).to.deep.equal([]);
+        });
+    });
+
+    it("marks a broadcast the node refused and does not hold as a refused submission", async () => {
+        await withIsolatedHardhatNode(async (provider) => {
+            const funder = await testAccount(provider, 0);
+            const recipient = await testAccount(provider, 1);
+            const sender = ethers.Wallet.createRandom().connect(provider);
+            await (
+                await funder.sendTransaction({
+                    to: sender.address,
+                    value: ethers.parseEther("1")
+                })
+            ).wait();
+            const manager = new HostNonceManager(sender);
+
+            // More than the wallet holds, and an explicit limit so nothing is
+            // estimated: the node refuses the broadcast and never holds it.
+            const refused = await manager
+                .sendTransaction({
+                    to: recipient.address,
+                    value: ethers.parseEther("2"),
+                    gasLimit: 21_000n
+                })
+                .then(
+                    () => assert.fail("the node must refuse the broadcast"),
+                    (error: unknown) => error
+                );
+            expect(String(refused)).to.match(/enough funds|insufficient funds/);
+            expect(isRefusedSubmission(refused)).to.equal(true);
+
+            // the refusal took no nonce: the next send goes through
+            const next = await manager.sendTransaction({
+                to: recipient.address,
+                value: 1n,
+                gasLimit: 21_000n
+            });
+            await next.wait();
+            expect(next.nonce).to.equal(0);
+        });
+    });
+
+    it("does not mark a send that fails before its broadcast, nor an error it never threw, as a refused submission", async () => {
+        await withIsolatedHardhatNode(async (provider) => {
+            const funder = await testAccount(provider, 0);
+            const deployment = await funder.sendTransaction({
+                data: REVERT_RUNTIME_INIT_CODE
+            });
+            const reverting = (await deployment.wait())!.contractAddress!;
+            const manager = new HostNonceManager(funder);
+
+            // no limit: the estimate of a call that always reverts fails, so
+            // nothing is broadcast
+            const failed = await manager
+                .sendTransaction({ to: reverting, data: "0x" })
+                .then(
+                    () => assert.fail("the estimate must fail"),
+                    (error: unknown) => error
+                );
+            expect(ethers.isError(failed, "CALL_EXCEPTION")).to.equal(true);
+            expect(isRefusedSubmission(failed)).to.equal(false);
+            expect(
+                isRefusedSubmission(new Error("not from a broadcast"))
+            ).to.equal(false);
+            expect(isRefusedSubmission(undefined)).to.equal(false);
         });
     });
 

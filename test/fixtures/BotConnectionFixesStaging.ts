@@ -972,3 +972,49 @@ export async function stageExitReplacedBySeatingFork(h: MathPeerTestHarness) {
     }
     return { leaver, forkId, exit };
 }
+
+/**
+ * Sends the peer's whole native balance away in one plain transfer through
+ * its own chain signer (legacy fee at the node's price, so the fee is exact
+ * and nothing is left): the node then refuses at submission every later
+ * transaction of the peer, for want of its fee. Returns the amount sent, for
+ * {@link refundNativeBalance}.
+ */
+export async function drainNativeBalance(
+    h: MathPeerTestHarness,
+    peer: HarnessPeer
+): Promise<bigint> {
+    const gasPrice = (await h.provider.getFeeData()).gasPrice!;
+    const fee = gasPrice * 21_000n;
+    const amount = (await h.provider.getBalance(peer.address)) - fee;
+    await (
+        await peer.p2pInstance.chainSigner.sendTransaction({
+            type: 0,
+            to: otherPeer(h, peer).address,
+            value: amount,
+            gasPrice,
+            gasLimit: 21_000n
+        })
+    ).wait();
+    expect(await h.provider.getBalance(peer.address)).to.equal(0n);
+    return amount;
+}
+
+/** The peer {@link drainNativeBalance} paid pays `amount` back in a plain transfer. */
+export async function refundNativeBalance(
+    h: MathPeerTestHarness,
+    peer: HarnessPeer,
+    amount: bigint
+): Promise<void> {
+    await (
+        await otherPeer(h, peer).p2pInstance.chainSigner.sendTransaction({
+            to: peer.address,
+            value: amount
+        })
+    ).wait();
+}
+
+/** The lowest-indexed peer other than `peer`: the drain's payee and the refund's payer. */
+function otherPeer(h: MathPeerTestHarness, peer: HarnessPeer): HarnessPeer {
+    return h.getPeer(peer.index === 0 ? 1 : 0);
+}

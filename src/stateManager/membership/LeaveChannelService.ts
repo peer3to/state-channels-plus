@@ -1,3 +1,4 @@
+import { isRefusedSubmission } from "@/evm/signer/HostNonceManager";
 import { StateSnapshot } from "@/models";
 import type { ParticipantChanges } from "@/stateManager/block/SnapshotAssemblyService";
 import type StateManager from "@/stateManager/StateManager";
@@ -6,6 +7,7 @@ import { isCommittedParticipantStatus } from "@/types/flags";
 import type { Address, ForkId } from "@/types/types";
 import { addressesEqual, DetachedPromises, Logger } from "@/utils";
 import { config } from "@/utils/config";
+import { errorMessage } from "@/utils/errorMessage";
 import { tryDecodeCustomError } from "@/utils/evmErrorHandler";
 import type { StateSnapshotStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 
@@ -280,8 +282,8 @@ export default class LeaveChannelService {
         }
         this.isPosting = true;
         // scheduled like a block post: the task tracks the post, so disposal
-        // bounds its wait. Its own failure is fatal: it is rethrown as an
-        // unhandled rejection. Not DetachedPromises.observe: that also
+        // bounds its wait. A failure that is no chain or node refusal is
+        // fatal: it is rethrown as an unhandled rejection. Not DetachedPromises.observe: that also
         // collects the post, and teardown would then wait on a post still
         // waiting for its receipt, past the disposal bound.
         this.stateManager.timeoutManager.scheduleTask(
@@ -299,9 +301,10 @@ export default class LeaveChannelService {
 
     /**
      * One exit post. A chain refusal (e.g. an inbound message the snapshot
-     * has not consumed) lands nothing and is logged: the next finalized
-     * block, or the one queued during this post, posts again. Any other
-     * failure rejects.
+     * has not consumed), or the node's refusal of the transaction at
+     * submission (e.g. the sender cannot pay its fee), lands nothing and is
+     * logged: the next finalized block, or the one queued during this post,
+     * posts again. Any other failure rejects.
      */
     private async postExitSnapshot(): Promise<void> {
         const sm = this.stateManager;
@@ -311,6 +314,13 @@ export default class LeaveChannelService {
                 sm.forkId
             );
         } catch (error) {
+            if (isRefusedSubmission(error)) {
+                this.logger.info(
+                    "The node refused the exit snapshot post at submission",
+                    { error: errorMessage(error) }
+                );
+                return;
+            }
             const refusal = tryDecodeCustomError(error)?.name;
             if (!EXIT_POST_REFUSALS.some((name) => name === refusal))
                 throw error;

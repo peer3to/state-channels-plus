@@ -52,7 +52,12 @@ results and starts, the leaver's mined send, the recorded dispute submissions, t
 the leaver's self-removal flag, the chain participants and the leaver's `onLeftChannel`. The probe
 forwards each post's own result: a returned snapshot is recorded as posted, an empty return as a no-op.
 A post that lands the exit while a block finalizes during it is held at its send; its oracle is one
-started post and one leaver transaction. The watchdog-after-settlement case keeps the leaver blind to block gossip and parks its chain
+started post and one leaver transaction. The node-refusal case empties the leaver's native balance with one plain
+transfer before its leave, so the node refuses its exit post at submission: its oracles are a `failed` post
+result, the leave logger's "The node refused the exit snapshot post at submission" entry naming the funds
+error, no detached error and no `onLeftChannel`; after the amount is paid back, one finalized block of the
+remaining founders gives a last `posted` result, `onLeftChannel`, a chain participant set without the leaver
+and no dispute submission. The watchdog-after-settlement case keeps the leaver blind to block gossip and parks its chain
 membership reads, so the remaining participants' exit snapshot becomes its local anchor above its latest
 block while its membership check waits; it asserts no `onLeftChannel` yet, then its held watchdog runs and the reads are released. Its oracles
 are no self-removal dispute log or submission, one `onLeftChannel` and no host error. The event-lag case
@@ -123,6 +128,7 @@ is timed out.
 - `U72: a block finalized while the exit's snapshot post runs queues no further post when that post lands the exit: the leaver sends once and posts no more`: UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P44
 - `U72: a chain refusal of the exit's snapshot post reaches the leave's logger with its custom error and is not fatal: the next finalized block posts again`: UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P42, REQ-LIF-10-QR8NQ9.T1.P24
 - `U72: an exit post that fails with an error that is no chain refusal is a fatal runtime error`: UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P43, REQ-LIF-10-QR8NQ9.T1.P25
+- `U72: an exit post the node refuses at submission, the leaver unable to pay its fee, is logged and not fatal: once the leaver can pay, a later finalized block's post lands the exit with no dispute`: UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P59
 - `U72: a leave of a pending join the chain has not shown re-arms the leave watchdog at each expiry with no dispute, and the join's expiry ends the leave and cancels the watchdog`: UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P38, REQ-TJOIN-7-NNGTAY.T1.P12
 - `U72: a reduction that replaces the fork of an exit block the application authored with no leave call by a state that still seats the leaver restarts the exit there as a requested leave: its leave turn comes, self-removal stays set and its exit settles`: UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P39
 - `U72: a lone leaver whose self-removal dispute leaves no participant posts that reduced fork once after installing it, and that post closes the channel and settles the leave`: UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P45
