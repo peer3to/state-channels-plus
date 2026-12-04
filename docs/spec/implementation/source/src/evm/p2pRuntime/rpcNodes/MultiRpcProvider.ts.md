@@ -78,3 +78,5 @@ Request routing and failover
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P60` — a log read over a block whose state no node holds makes three state reads per node, sends no log query, and rejects with a `ChainReadFailedError` that names archive state; the provider warns once per node and pass
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P61` — a node that connects while a read waits for a node to reach its block wakes the read, which is sent to that node and answered before the wait's cap
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P62` — a log query by block hash, or from the `latest` tag, is sent to a node that cannot serve a state read, with no state read
+- [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P63` — a read answered with -32000 "header not found" by the first node is asked of the second node, and the first node is asked once
+- [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P64` — a read answered with any other -32000 message by the first node rejects after one request, and the second node is not asked

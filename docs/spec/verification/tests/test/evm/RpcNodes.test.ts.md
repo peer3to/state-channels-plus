@@ -153,6 +153,8 @@ socket's own detection.
 - `rejects a read at a block whose state every node discarded with a ChainReadFailedError after three passes`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P45, REQ-CHAINOBS-2-2NCSQ3.T1.P25
 - `passes out of gas, which the chain lists, to the caller as the chain's answer without a second pass or node`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P46, UNIT-TEST-CHAIN-READ-1-62SBGC.P6, REQ-CHAINOBS-2-2NCSQ3.T1.P26
 - `fails a call that runs out of gas over to the next node while no node lists that message`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P47, REQ-CHAINOBS-2-2NCSQ3.T1.P27
+- `fails a read over to the next node when the first answers -32000 header not found`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P63, REQ-CHAINOBS-2-2NCSQ3.T1.P33
+- `passes another -32000 answer to the caller after one request without asking the next node`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P64, REQ-CHAINOBS-2-2NCSQ3.T1.P34
 - `fails a read over to the next node when the first answers with an unknown block`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P48, REQ-CHAINOBS-2-2NCSQ3.T1.P28
 - `fails a block read by number over to the next node when the first answers null at or below its pushed head`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P49, REQ-CHAINOBS-2-2NCSQ3.T1.P30
 - `skips a node whose pushed head has not reached the block a read is pinned to`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P50, REQ-CHAINOBS-5-CKK3ZN.T1.P1

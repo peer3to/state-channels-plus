@@ -67,6 +67,20 @@ export class ScriptedLightClientNode {
         );
     }
 
+    /** Sends the error notification that ends the subscription `subscriptionId`, as the node does when it fell behind. */
+    notifyError(subscriptionId: string, message: string): void {
+        this.socket?.send(
+            JSON.stringify({
+                jsonrpc: "2.0",
+                method: LIGHT_CLIENT_METHODS.notification,
+                params: {
+                    subscription: subscriptionId,
+                    error: { code: -32000, message }
+                }
+            })
+        );
+    }
+
     /** Answers every later request of `method` with `answer`. */
     answerRequests(method: string, answer: ScriptedAnswer): void {
         this.answers.set(method, answer);

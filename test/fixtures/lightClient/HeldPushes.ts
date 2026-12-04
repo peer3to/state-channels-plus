@@ -15,7 +15,10 @@ export class HeldPushes implements LightClientSubscriptionListener {
     readonly handed: unknown[] = [];
     /** How many subscriptions were opened again. */
     resubscriptions = 0;
-    private readonly answers: ((accepted: boolean) => void)[] = [];
+    private readonly answers: {
+        resolve: (accepted: boolean) => void;
+        reject: (error: Error) => void;
+    }[] = [];
 
     subscribed(_key: SubscriptionKey, _contract: ContractAddress): void {}
 
@@ -23,7 +26,9 @@ export class HeldPushes implements LightClientSubscriptionListener {
 
     pushed(_key: SubscriptionKey, message: unknown): Promise<boolean> {
         this.handed.push(message);
-        return new Promise((resolve) => this.answers.push(resolve));
+        return new Promise((resolve, reject) =>
+            this.answers.push({ resolve, reject })
+        );
     }
 
     resubscribed(): void {
@@ -36,6 +41,11 @@ export class HeldPushes implements LightClientSubscriptionListener {
 
     /** Answers the handed message number `index`. */
     answer(index: number, accepted: boolean): void {
-        this.answers[index](accepted);
+        this.answers[index].resolve(accepted);
+    }
+
+    /** Fails the handed message number `index`, as a listener that throws. */
+    fail(index: number, error: Error): void {
+        this.answers[index].reject(error);
     }
 }

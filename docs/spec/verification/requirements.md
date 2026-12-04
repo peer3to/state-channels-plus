@@ -273,7 +273,7 @@ Specification cases tested: 0/4.
 Specification cases tested: 11/11.
 
 [`REQ-CHAINOBS-2-2NCSQ3` (One endpoint per request, with failover)](../specification/runtime/chain-observation.md#req-chainobs-2-2ncsq3)
-Specification cases tested: 28/28.
+Specification cases tested: 30/30.
 
 [`REQ-CHAINOBS-3-N137ZP` (Per-endpoint observation with reconnect and catch-up)](../specification/runtime/chain-observation.md#req-chainobs-3-n137zp)
 Specification cases tested: 33/33.
@@ -636,7 +636,7 @@ Specification cases tested: 26/26.
 Specification cases tested: 14/14.
 
 [`REQ-LC-14-A1TXP1` (What the chain access tells the root is taken in the order it was told)](../specification/runtime/light-client.md#req-lc-14-a1txp1)
-Specification cases tested: 5/5.
+Specification cases tested: 8/8.
 
 [`REQ-LC-15-X13XBD` (A root that ends is made known, reads fall back, and the next read starts a new…)](../specification/runtime/light-client.md#req-lc-15-x13xbd)
 Specification cases tested: 3/3.

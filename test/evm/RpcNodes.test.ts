@@ -46,6 +46,8 @@ import {
     assertOutOfGasIsFinal,
     assertOutOfGasUnlistedIsNoAnswer,
     assertPrunedStateOfEveryNodeEndsAfterThreePasses,
+    assertHeaderNotFoundFailsReadOver,
+    assertOtherServerErrorIsFinal,
     assertUnknownBlockFailsReadOver,
     assertNodeInternalErrorWithoutConnectedNextNodeEndsAfterThreePasses,
     assertNodeInternalErrorOfEveryNodeEndsAfterThreePasses,
@@ -227,6 +229,14 @@ describe("MultiRpcProvider", () => {
 
     it("fails a call that runs out of gas over to the next node while no node lists that message", async () => {
         await assertOutOfGasUnlistedIsNoAnswer();
+    });
+
+    it("fails a read over to the next node when the first answers -32000 header not found", async () => {
+        await assertHeaderNotFoundFailsReadOver();
+    });
+
+    it("passes another -32000 answer to the caller after one request without asking the next node", async () => {
+        await assertOtherServerErrorIsFinal();
     });
 
     it("fails a read over to the next node when the first answers with an unknown block", async () => {

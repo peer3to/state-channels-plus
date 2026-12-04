@@ -1681,6 +1681,44 @@ export async function assertOutOfGasUnlistedIsNoAnswer(): Promise<void> {
     });
 }
 
+export async function assertHeaderNotFoundFailsReadOver(): Promise<void> {
+    await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
+        const provider = newProvider(nodes, logger);
+        const funded = (await testAccount(node, 0)).address;
+        proxies[0].rejectRequests("eth_getBalance", {
+            code: -32000,
+            message: "header not found"
+        });
+
+        const balance = await provider.getBalance(funded);
+
+        expect(balance > 0n).to.equal(true);
+        expect(proxies[0].forwardedCount("eth_getBalance")).to.equal(1);
+        expect(proxies[1].forwardedCount("eth_getBalance")).to.equal(1);
+    });
+}
+
+export async function assertOtherServerErrorIsFinal(): Promise<void> {
+    await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
+        const provider = newProvider(nodes, logger);
+        const funded = (await testAccount(node, 0)).address;
+        proxies[0].rejectRequests("eth_getBalance", {
+            code: -32000,
+            message: "busy"
+        });
+
+        const error = await provider.getBalance(funded).then(
+            () => undefined,
+            (failure: unknown) => failure
+        );
+
+        expect(error).to.be.instanceOf(Error);
+        expect(error).not.to.be.instanceOf(ChainReadFailedError);
+        expect(proxies[0].forwardedCount("eth_getBalance")).to.equal(1);
+        expect(proxies[1].forwardedCount("eth_getBalance")).to.equal(0);
+    });
+}
+
 export async function assertUnknownBlockFailsReadOver(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
         const provider = newProvider(nodes, logger);
