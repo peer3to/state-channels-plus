@@ -102,7 +102,7 @@ Specification cases tested: 4/6. Untested: T1.P5, T1.P6.
 Specification cases tested: 11/14. Untested: T1.P2, T1.P3, T1.P4.
 
 [`INV-MEMBERSHIP-PENDING-1-2H1T75` (Submitted joins are locally pending before acknowledgement)](../specification/peer-communication/join-authorization.md#inv-membership-pending-1-2h1t75)
-Specification cases tested: 22/23. Untested: T1.P6.
+Specification cases tested: 23/24. Untested: T1.P6.
 
 [`INV-MIRROR-1-VAF778` (Single implementation)](../specification/enforcement/local-mirror.md#inv-mirror-1-vaf778)
 Specification cases tested: 4/10. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1.P6.
@@ -759,7 +759,7 @@ Specification cases tested: 2/3. Untested: T1.P8.
 Specification cases tested: 41/41.
 
 [`REQ-MIRROR-7-W4ADP7` (A chain read that gets no answer is no verdict)](../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7)
-Specification cases tested: 54/54.
+Specification cases tested: 55/55.
 
 [`REQ-MSG-1-AY3A77` (Snapshots MUST commit both stream tips + totals)](../specification/settlement/cross-layer-messages.md#req-msg-1-ay3a77)
 Specification cases tested: 0/12.

@@ -75,6 +75,7 @@ import {
     id,
     type Interface,
     JsonRpcApiProvider,
+    makeError,
     type Log,
     resolveAddress,
     toQuantity,
@@ -2654,14 +2655,24 @@ export class StubService extends ANetworkRpcService<
         };
     }
 
-    /** The next `times` `isSignerOnChain` reads get no answer, as an RPC outage leaves them; the reads after them run. */
-    public failNextSignerOnChainReads(times: number): void {
+    /** The next `times` `isSignerOnChain` reads get no answer, as an RPC outage leaves them (with `isOtherError`: a refusal of the chain access, which is no read failure); the reads after them run. */
+    public failNextSignerOnChainReads(
+        times: number,
+        isOtherError: boolean
+    ): void {
         const membership = this.sm.membershipService;
         const isSignerOnChain = membership.isSignerOnChain.bind(membership);
         let remaining = times;
         membership.isSignerOnChain = async () => {
             if (remaining > 0) {
                 remaining -= 1;
+                if (isOtherError)
+                    // a refusal of the chain access is an answer, not a failed read
+                    throw makeError(
+                        "stubbed signer on chain refusal",
+                        "UNSUPPORTED_OPERATION",
+                        { operation: "isSignerOnChain" }
+                    );
                 throw new ChainReadFailedError(
                     new Error("stubbed signer on chain read failure")
                 );

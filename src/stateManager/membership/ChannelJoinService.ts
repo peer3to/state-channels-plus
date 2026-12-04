@@ -646,9 +646,15 @@ export default class ChannelJoinService {
         const membership = this.stateManager.membershipService;
         await membership.refreshOnChainEligibility();
         if (!this.isActive(join)) return;
-        if (await membership.isSignerPendingAtLastPendingSetChange())
-            return this.onJoinObserved(join);
-        return this.observeAtBoundOrWait(join, chainTime, false);
+        const isPending =
+            await membership.isSignerPendingAtLastPendingSetChange();
+        if (isPending) return this.onJoinObserved(join);
+        // a failed read (undefined) counts as one: it is no answer of "not pending"
+        return this.observeAtBoundOrWait(
+            join,
+            chainTime,
+            isPending === undefined
+        );
     }
 
     /**

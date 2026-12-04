@@ -1,5 +1,6 @@
 import { pinnedBlockOf } from "@/evm/p2pRuntime/rpcNodes/MultiRpcProvider";
 import { Status } from "@/types";
+import { stageRemovedWhileAway } from "@test/fixtures/RemovedWhileAwayStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -89,6 +90,34 @@ describe("E2E: chain read sites", function () {
         expect(checks.dropCount).to.equal(0);
         expect(await h.control(peer).query.getStatus().request()).to.equal(
             Status.PARTICIPATING
+        );
+    });
+
+    it("a peer removed by a snapshot it never installed, whose first removal check read got no answer, reads again, finds the chain no longer lists it and leaves", async function () {
+        const h = TestSession.getHarness();
+        const { pausedIndex, releaseLogs } = await stageRemovedWhileAway(h);
+        const paused = h.getPeer(pausedIndex);
+        const stub = h.control(paused).stub;
+        await stub.recordMembershipEndChecks().request();
+        await stub.failNextSignerOnChainReads(1).request();
+
+        await releaseLogs([
+            "DisputeCommitted",
+            "DisputeCommittedWithAuditingData"
+        ]);
+        await releaseLogs();
+
+        await h.event.waitUntilLeftChannel(pausedIndex);
+        const checks = await stub.getMembershipEndChecks().request();
+        // the read that got no answer is no verdict; the read after it is
+        expect(checks.signerOnChainAnswers).to.include(false);
+        expect(checks.signerOnChainAnswers).to.not.include(true);
+        expect(checks.dropCount).to.be.greaterThan(0);
+        expect(
+            h.event.getEventCallCount(pausedIndex, "onLeftChannel")
+        ).to.equal(1);
+        expect(await h.control(paused).query.getStatus().request()).to.equal(
+            Status.SYNCED
         );
     });
 

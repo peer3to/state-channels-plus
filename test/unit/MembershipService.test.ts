@@ -1244,6 +1244,21 @@ describe("Unit: MembershipService", function () {
         expect(r.delays).to.deep.equal([8000, 8000, 8000]);
     });
 
+    it("a join check whose post-sync pinned read gets no answer rechecks with the doubling delay, keeps the failed-read count and the bound armed", async () => {
+        const h = TestSession.getHarness();
+        const r = await runJoinCheckWithLostEvent(h, {
+            deadlineOffsetSeconds: -10,
+            isLogServed: true,
+            isPostSyncReadFailing: true
+        });
+        // the sync's own event can run one more check, which doubles the delay
+        expect(r.delays[0]).to.equal(1000);
+        expect(r.delays).to.not.include(8000);
+        expect(r.failedReads).to.equal(r.delays.length);
+        expect(r.checked.isBoundArmed).to.equal(true);
+        expect(r.checked.isRecheckArmed).to.equal(true);
+    });
+
     it("a JOIN that a later handled snapshot consumed is no longer pending at the pin", async () => {
         const h = TestSession.getHarness();
         const joiner = await stagePendingJoinHandledByJoiner(h);

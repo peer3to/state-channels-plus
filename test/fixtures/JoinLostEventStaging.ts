@@ -19,6 +19,8 @@ export async function runJoinCheckWithLostEvent(
         deadlineOffsetSeconds: number;
         isLogServed: boolean;
         isPinUnreadable?: boolean;
+        /** Every pinned read fails: the sync sets the pin, then the post-sync read at it gets no answer. */
+        isPostSyncReadFailing?: boolean;
         checks?: number;
     }
 ) {
@@ -54,6 +56,15 @@ export async function runJoinCheckWithLostEvent(
             )
             .request();
     }
+    if (options.isPostSyncReadFailing)
+        await h
+            .control(joiner)
+            .stub.stubFailChainReads(
+                "getPendingParticipants",
+                Number.MAX_SAFE_INTEGER,
+                { pinnedOnly: true }
+            )
+            .request();
     const chainTime = (await Clock.getBlockchainTime()).timestamp;
     const stub = h.control(joiner).stub;
     await stub.stubRecordPendingReadRechecks().request();
@@ -68,6 +79,8 @@ export async function runJoinCheckWithLostEvent(
                     staged.submissionHeight,
                     args.chainTime + args.deadlineOffsetSeconds
                 );
+                const failedReadsOf = () =>
+                    Reflect.get(service, "failedReads") as number;
                 const stateOf = () => ({
                     isJoinKept: forceJoin.getJoin()?.id === join.id,
                     isCounting:
@@ -90,9 +103,10 @@ export async function runJoinCheckWithLostEvent(
                             []
                         );
                     const checked = stateOf();
+                    const failedReads = failedReadsOf();
                     // the join ends through its status leaving PENDING_PARTICIPANT
                     sm.membershipService.dropMembership();
-                    return { checked, ended: stateOf() };
+                    return { checked, failedReads, ended: stateOf() };
                 } finally {
                     Reflect.apply(
                         Reflect.get(service, "cancelTimer"),
@@ -114,7 +128,7 @@ export async function runJoinCheckWithLostEvent(
     } finally {
         await stub.restorePendingReadRecheckRecording().request();
         await blinded?.restore();
-        if (options.isPinUnreadable)
+        if (options.isPinUnreadable || options.isPostSyncReadFailing)
             await h.control(joiner).stub.restoreChainReadFailures().request();
     }
 }

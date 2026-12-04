@@ -114,3 +114,4 @@ Own join, top-up and force join
 - [x] `UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P123` — a pinned read that gets no answer, whose sync cannot recover the event, before the time bound: the join is unobserved, the bound timer and the read recheck are armed
 - [x] `UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P124` — the same at or past the time bound: the join is treated as observed and kept
 - [x] `UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P125` — a join whose lost event stays unobserved before the time bound, with its reads answering, is rechecked after a fixed 8 s across several checks, with no doubling and no reset to 1 s
+- [x] `UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P126` — a join check whose post-sync pinned read gets no answer counts it as a failed read: the recheck uses the doubling delay from 1 s, the failed-read count is kept, and the bound timer stays armed

@@ -1696,9 +1696,12 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return true;
     }
 
-    /** The next `times` `isSignerOnChain` reads get no answer; the reads after them run. */
-    public failNextSignerOnChainReads(times: number): boolean {
-        this.service.failNextSignerOnChainReads(times);
+    /** The next `times` `isSignerOnChain` reads get no answer (or, with `isOtherError`, a refusal of the chain access, which is no read failure); the reads after them run. */
+    public failNextSignerOnChainReads(
+        times: number,
+        isOtherError = false
+    ): boolean {
+        this.service.failNextSignerOnChainReads(times, isOtherError);
         return true;
     }
 
