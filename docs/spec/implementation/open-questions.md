@@ -464,5 +464,5 @@ and expires there. Before, such a block returned to the queue and the drain afte
 Alternatives: (1) re-dequeue at once, bounded by the queue deadline (before); (2) hold the fresh
 block's entry until an inbound run is stored, keeping its queue deadline (implemented); (3) keep it
 queued but skip it in the drain until an inbound run is stored. Decided (2026-12-04): implementation
-choice under the design owner's F10: (2), the same event as the stored-block case. Owner: [implementation report](source/src/stateManager/ingest/BlockQueueManager.ts.md);
+choice under the design owner's rule: (2), the same event as the stored-block case. Owner: [implementation report](source/src/stateManager/ingest/BlockQueueManager.ts.md);
 affected: [block processing](../specification/block-progression/block-processing.md).

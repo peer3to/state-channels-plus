@@ -83,7 +83,7 @@ peer 1's `onDisputeReducedResultCommitted`, and asserts peer 1 keeps no built di
 - `our dispute without a timeout claim compared to a timeout dispute → no evidence added`: UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P16, INV-DIS-8-1GY6Q5.T1.P33
 - `an own proof of two milestones whose last one every participant signed → the dispute omits its auditing data and uploads only that milestone and its snapshot, which the chain walks`: UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P22, REQ-DA-1-NVV85Z.T1.P7
 - `an own proof of two exit milestones and the latest block, which the departed participants did not sign → the dispute posts its auditing data and uploads every milestone, which the chain walks`: UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P23, REQ-DA-1-NVV85Z.T1.P8
-- `an own proof past two exits whose last milestone holds the chain anchor → the dispute omits its auditing data and uploads only that milestone, which the chain walks from the anchor`: UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P24, REQ-DA-1-NVV85Z.T1.P14
+- `an own proof past two exits whose last milestone holds the chain anchor → the dispute omits its auditing data and uploads only that milestone, which the chain walks from the anchor`: UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P24, REQ-DA-1-NVV85Z.T1.P14, REQ-DA-1-NVV85Z.T1.P21
 - `the final point's state held only in the stored proof → the dispute is built and its auditing data carries that state`: UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P19
 - `a dispute naming a snapshot absent from storage → rejects naming that snapshot, no auditing data`: UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P9
 - `a dispute above the deployed upload cap at every height this peer may dispute → no dispute is built`: REQ-DIS-2-PKVZ7E.T1.P36, UNIT-TEST-DISPUTE-BUILDER-1-HZMQMN.P17

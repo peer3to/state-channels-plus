@@ -587,8 +587,8 @@ judged from the block before them and stored by coordinate, first write wins, wi
 view. What the walk verifies but does not execute is not written to block history and not as change
 points. Hash-keyed inbound and outbound runs stay in their stores.
 
-**Update (2026-12-02), from the design owner's decisions** (review of 2026-11-30, A6: "persisting
-evidence because I may see something later is not needed"; review of 2026-12-02, F8: "Drop the
+**Update (2026-12-02), from the design owner's decisions** (review of 2026-11-30: "persisting
+evidence because I may see something later is not needed"; review of 2026-12-02: "Drop the
 evidence store"). The proof-evidence store is deleted. An audit keeps
 only its audit result in the dispute store: the dispute's fork, its latest snapshot and, when held,
 its encoded latest state; a hop that conflicts with a held block keeps nothing
@@ -605,7 +605,7 @@ holds only the blocks that a dispute replay executed, until their fork is left; 
 agreed history or says what the next block is ([`REQ-PROOFSTORE-9-H50Z18` (The tail and the head)](../specification/storage/proof-store.md#req-proofstore-9-h50z18)). Since 2026-12-02 the block store is deleted: a dispute replay stores nothing.
 
 **Residual (audit path).** Resolved (2026-12-02). Decided (2026-12-04): implementation choice under
-the design owner's F8 and B4. A
+the design owner's rules. A
 dispute replay stores no block, snapshot or state: it keeps each replayed point in memory for the
 next block's predecessor and passes the latest one to the audit's further checks and its audit
 result. A side dispute's replay therefore leaves nothing a later replay or a live block meets at its
@@ -767,7 +767,7 @@ older anchor. The kept record is unit-tested
 ([`REQ-PROOFSTORE-4-XB8Z9W.T1.P4`](../specification/storage/proof-store.md#req-proofstore-4-xb8z9w.t1.p4)); the sync case is code-traced, not executed.
 
 **Status:** Open (2026-11-28); low. Decided (2026-12-04): implementation choice under the design
-owner's A5: no extra retention for the fallback; keep the record. Later fix, not selected for scheduling: a synchronization installs
+owner's rule: no extra retention for the fallback; keep the record. Later fix, not selected for scheduling: a synchronization installs
 an equal final point when the record's anchor is below the chain anchor.
 
 ## Wrong posted finalized-state bytes
@@ -825,7 +825,7 @@ that omits its auditing data now carries only its last milestone
 ([`REQ-DA-1-NVV85Z` (Block data whose calldata commitment is posted MUST be recoverable from the…)](../specification/security/data-availability.md#req-da-1-nvv85z)). An auditor that
 holds no block of that milestone it kept and agreed on cannot judge the proof; when the disputer signed
 a later block, the auditor kills the dispute as `DisputeNotLatestState`. Decided (2026-12-04):
-implementation choice under the design owner's A4: the replay from the own final point may store the
+implementation choice under the design owner's rule: the replay from the own final point may store the
 invalid-block counter, since the chain checks that counter itself; done. A disputer that signed no
 later block is accepted and the auditor uploads its newer view for reduction to choose, decided by
 the design owner on 2026-12-04
@@ -2644,7 +2644,7 @@ Code-traced, not executed.
 [`OQ-SPEC-SYNC-STALE-1-CJTJ6S` (Too-old sync and fork-adoption blacklist policy)](../specification/open-questions.md#oq-spec-sync-stale-1-cjtj6s), a valid proof that ends below the requester's own final point
 and shows no conflict is not installed and costs the responder nothing: no rejection, no blacklist
 ([`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](../specification/peer-communication/synchronization.md#req-sync-5-m7w6jx)). The code does this now, so the race above no longer cuts the
-honest responder. Decided (2026-12-04): implementation choice under the design owner's A4. The
+honest responder. Decided (2026-12-04): implementation choice under the design owner's rule. The
 finding stays open for the fork-adoption race, which that rule does not cover.
 
 <a id="find-sync-8-e9k3yp"></a>
@@ -2662,7 +2662,7 @@ and the inbound blocks once no participant is left) or posts a newer exit snapsh
 payload fails "balance invariant failed", or "proof ends below the finalized state" through the
 local-mirror tiers, and `rejectSync` blacklists the sender. (Since 2026-12-02 a valid proof that ends
 below the local final point and shows no conflict costs nothing, under the rule decided on
-2026-12-04 as an implementation choice under the design owner's A4; the balance-invariant case is
+2026-12-04 as an implementation choice under the design owner's rule; the balance-invariant case is
 unchanged.) Seen in poker bot E2E runs when
 background spectators sync while the seated members' exit posts close the channel. Block intake adds
 to this: `queueBlock` in
@@ -2736,7 +2736,7 @@ on an unknown snapshot in `processStateSnapshotUpdated` (the TODO there) was tri
 aborted a healthy spectator or sync-only observer (E2E-Spectate, E2E-MilestoneSyncReconstruction
 E09, E2E-JoinChannelRaceConditions U115, E2E-DisputeConflictsWithFinalState control,
 SpectateService same-fork target, SpectateSyncProofStart U28). Since 2026-12-04 a spectator aborts
-the channel on a conflict re-root verdict, as the design owner's A4 (2026-11-30) requires ("in the
+the channel on a conflict re-root verdict, as the design owner's rule (2026-11-30) requires ("in the
 cases where you are spectating, the system should know to abort the channel")
 ([`REQ-PROOFSTORE-4-XB8Z9W` (Re-rooting on a chain anchor advance)](../specification/storage/proof-store.md#req-proofstore-4-xb8z9w)).
 That condition is narrower than the reverted stopgap: a snapshot the re-root knows, or one it is
@@ -3108,6 +3108,21 @@ honest dispute with the conflict. The fork does not reduce to Charlie's history
 the joiner case). The check refuses that conflict, because B consumed a JOIN of an address outside
 F's participants above F's inbound head.
 
+**Proposed, for the design owner (2026-12-04): keeping the conflict's JOIN refusal.** Who is
+slashed: a refused conflict slashes only its sender, and only when the sender can take part in
+disputes; Charlie's dispute stands and nobody else is slashed. A conflict that holds slashes S, the
+signers of F that also signed X or a block linked after it. The sender chooses B: an honest auditor
+names the lowest agreed block of the last milestone whose snapshot it holds, and the chain checks
+only that B is a block of that milestone and that the snapshot is the one B commits. In the case
+above every block of the last milestone is at or above its first block, which consumed the JOIN, so
+no choice of B avoids the refusal. Why the regression's mirror case is accepted while the conflict
+is refused: in the regression case below (a colluder's JOIN before a pending joiner L's) the kill of
+L's honest dispute does not cost L its seat, since the winning dispute still applies L's pending
+inbound and the kill slashes only the signers of both histories. In the conflict case the kill
+would end Charlie's seated history: the fork would not reduce to it. The design owner's point 2
+keeps such a check only when a concrete case requires it; this record is that case, and the
+decision to keep the check is his.
+
 The regression needs no such check. A JOIN outside F's participants that B consumed lies above F's
 inbound head on one linear inbound chain, so B's inbound height is above F's; the regression requires
 B's to be below F's.
@@ -3128,7 +3143,8 @@ protected. The harm to L is the submitter's slash (`_killDispute` adds it with
 `addOnChainSlashedParticipant`), not the kill: `_generateDisputeOutputState` applies pending inbound
 before slashes, so the winning dispute still admits L. Change of 2026-11-23: the kill
 spares the submitter and slashes only the addresses that signed both conflicting final points.
-Whether the first kill must slash more is open for the design owner
+The design owner decided (review of 2026-12-04) that the first valid kill wins and its slash set
+must not be empty; it need not slash more
 ([`OQ-SPEC-KILL-SLASH-1-SKT6EY`](../specification/open-questions.md#oq-spec-kill-slash-1-skt6ey)).
 Landed (2026-11-26): both final-history kills slash their set S
 ([fraud-proofs.md §3](../specification/disputes/fraud-proofs.md)), so L's honest dispute killed by
@@ -3226,12 +3242,9 @@ equivocation, and a node that persists its head never signs both.
 
 ### FIND-DISPUTE-10-HS949A
 
-**Limit:** a final-history kill slashes only S, and holds only when S is not empty. When the
-dispute's walk does not prove the threshold of its last milestone (the threshold is not reached, its
-consumed inbound run is not stored, a genesis block zero stays unfinalized, or the milestone before
-it is a hop above the anchor), or the conflicting block is not that milestone's first block, S
-follows the tail rule: F's signers among the signers of the conflicting block and the blocks linked
-after it. The kill spares its submitter, anyone can send it, and a later kill of the same dispute is
+**Limit:** a final-history kill slashes only S, and holds only when S is not empty. S has one
+rule: F's signers among the signers of the conflicting block X (B for a regression) and of the
+blocks linked after it in X's milestone. The kill spares its submitter, anyone can send it, and a later kill of the same dispute is
 a no-op. A colluder can therefore send the first kill with a conflicting block of its choice whose S
 is small, and the disputer and the other colluders leave the window without a slash, where any other
 dispute counter would slash the disputer. The kill still removes the dispute, so it gains no
@@ -3262,11 +3275,10 @@ persistence cases are not part of this card's design and do not justify it. The 
 was decided in
 [`OQ-SPEC-KILL-SLASH-1-SKT6EY`](../specification/open-questions.md#oq-spec-kill-slash-1-skt6ey).
 
-**Evidence:** S now comes from the threshold walk of the dispute's last milestone, or for a tail
-block from that block and the blocks linked after it ([fraud-proofs.md §3](../specification/disputes/fraud-proofs.md)).
-A first block of the last milestone that only one node signed and that does not reach its
-threshold falls to the tail rule: S is F's signers among the signers of that block and the blocks
-linked after it, so the node is in S only with the others who built on that block. A tail block that only one node
+**Evidence:** S is F's signers among the signers of the conflicting block and of the blocks linked
+after it in its milestone ([fraud-proofs.md §3](../specification/disputes/fraud-proofs.md)). A
+conflicting block that only one node signed puts that node in S only with the others who built on
+that block. A tail block that only one node
 signed, with no linked block after it, still puts that node in S alone. `BlockDoubleSign` already
 reaches a node that signs a second block at one height, without this kill.
 
@@ -3280,7 +3292,7 @@ when both blocks had the same author, so a co-signer of two different blocks at 
 case 2, a tail-block conflict) was never reported, although the chain would slash it.
 
 **Status:** Resolved (2026-11-26 and 2026-11-28; off-chain only). Decided (2026-12-04):
-implementation choice under the design owner's A4. The block
+implementation choice under the design owner's rule. The block
 pipeline proves every signer of both blocks at one coordinate except the node itself
 ([`REQ-BLOCK-PIPE-2-PCXNT6` (Complete pre-execution validation)](../specification/block-progression/block-processing.md#req-block-pipe-2-pcxnt6)), and a sync proof kept out does the same against the node's own blocks
 ([`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](../specification/peer-communication/synchronization.md#req-sync-5-m7w6jx)): live and forward sync dispute at once, dispute replay's proofs ride
@@ -3808,8 +3820,9 @@ These divergences get no such proof:
   judgement reverts with `ErrorInboundMessageBlockNotStored` and the node sends no proof.
 
 Known limits of the built path (2026-12-04), not decisions: a proof built on a chain snapshot that
-then moves reverts the call with `RaceConditionAnchorSnapshotMoved`; the retry drops the proof
-instead of rebuilding it. The dispute upload does not plan the calldata of the fraud proofs and the
+then moves reverts the call with `RaceConditionAnchorSnapshotMoved`; the retry leaves the stale
+proof out of the dispute it builds and does not rebuild it. The stored proof is kept in memory, and
+each later dispute build skips it again while it stays stale. The dispute upload does not plan the calldata of the fraud proofs and the
 upload together: at 32 participants the proof alone is 40,868 bytes (conflict form) or 43,172
 bytes (regression form), so with an upload at its 30,720-byte cap the call passes the 65,536-byte
 calldata bound. A slash set that holds the sending node's own address, which arises only when the
@@ -3834,4 +3847,95 @@ Checked (2026-12-04):
   it is measured alone and not sent over the limit. No rule covers the fraud proofs plus the upload
   over the limit. Open for the design owner.
 
-**Status:** Open; known limit, no chain path today.
+**Status:** Open (2026-12-04), for the design owner; known limit, no chain path today.
+
+## Follow-ups from the design owner's review of 2026-12-04
+
+These follow-ups are tracked outside this change. Each record states the current behaviour and what
+the follow-up must settle.
+
+<a id="find-sign-marker-1-dz7169"></a>
+
+### FIND-SIGN-MARKER-1-DZ7169 — Signing on a disputed fork after a successful upload retry
+
+**Defect:** the design owner accepts this as a bug (review of 2026-12-04, point 7): when an upload
+retry succeeds, the dispute marker of the fork must stay set, so the node neither produces nor
+co-signs newer blocks on that fork. The path is traced but not reproduced.
+
+**Status:** Open (2026-12-04), follow-up; needs a reproduction and a fix.
+
+<a id="find-audit-release-1-bp6r9n"></a>
+
+### FIND-AUDIT-RELEASE-1-BP6R9N — Release of audit results
+
+**Limit:** a fork's audit results are dropped only when the fork is released. The design owner asks
+that audit results be released once the audit and the reduction are complete (review of 2026-12-04,
+point 9).
+
+**Status:** Open (2026-12-04), follow-up.
+
+<a id="find-exited-final-1-189ka1"></a>
+
+### FIND-EXITED-FINAL-1-189KA1 — The finalized-block argument with an exited participant
+
+**Limit:** an exited author that submits an older view and signed nothing later is not killed for
+being behind (review of 2026-12-04, point 3). The argument that blocks after the exit become final
+without the exited participant's signature, and that no kill follows from that, is not yet verified
+against the kills and the omission rule.
+
+**Status:** Open (2026-12-04), follow-up; verification of the argument.
+
+<a id="find-prune-coverage-1-sgpxxp"></a>
+
+### FIND-PRUNE-COVERAGE-1-SGPXXP — Pruning coverage for blocks, snapshots and full states
+
+**Limit:** pruning runs with every write of the stored proof, but no review has checked that every
+store of blocks, snapshots and full states is pruned by it, and that the active unfinalized tail is
+kept (review of 2026-12-04, point 9).
+
+**Status:** Open (2026-12-04), follow-up; review.
+
+<a id="find-old-fork-prune-1-fe7gs3"></a>
+
+### FIND-OLD-FORK-PRUNE-1-FE7GS3 — Pruning old-fork history at the reduction
+
+**Limit:** the history of a left fork is released only when the chain anchor leaves it, so a fork
+that never held the anchor is kept
+([`FIND-LEFT-FORK-1-5KN298`](open-findings.md#find-left-fork-1-5kn298)). The design owner asks that
+old-fork history be pruned at the reduction transition, also for forks that never became the
+anchor, while the active tail needed to continue building is kept (review of 2026-12-04, point 9).
+
+**Status:** Open (2026-12-04), follow-up.
+
+<a id="find-snapshot-post-coord-1-0m4rf9"></a>
+
+### FIND-SNAPSHOT-POST-COORD-1-0M4RF9 — Coordinated size-triggered snapshot posting
+
+**Limit:** every due participant posts the size-triggered snapshot; the chain takes one post and
+refuses the others, which costs their gas (review of 2026-12-04, point 6). Coordinating who posts is
+future work.
+
+**Status:** Open (2026-12-04), follow-up.
+
+<a id="find-sync-blacklist-1-dttsqs"></a>
+
+### FIND-SYNC-BLACKLIST-1-DTTSQS — Blacklisting an honest responder during unsettled reductions
+
+**Limit:** a requester can reject and blacklist an honest responder whose verifiable proof and data
+follow a local reduction that is ahead of the settlement on chain. The design owner accepts the current behaviour for
+now (review of 2026-12-04, point 9): the requester should verify the proof and reach the same local
+result. The general rejection policy is
+[`FIND-SYNC-BLACKLIST-1-63NAMV`](open-findings.md#find-sync-blacklist-1-63namv).
+
+**Status:** Accepted for now by the design owner (2026-12-04); high-priority follow-up.
+
+<a id="find-reduce-data-1-a5dffy"></a>
+
+### FIND-REDUCE-DATA-1-A5DFFY — Reduce data that is not held
+
+**Limit:** reduce data that is not held is no result and is asked again. This is current behaviour
+only; it is not accepted. The design owner asks that an honest participant keep what the reduction
+needs, and that a missing required winning state be an invariant error, not ordinary deferral
+(review of 2026-12-04, point 9).
+
+**Status:** Open (2026-12-04), follow-up; not accepted.

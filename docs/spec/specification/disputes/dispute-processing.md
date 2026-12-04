@@ -143,12 +143,12 @@ chain's own check agrees. Stage 5 sends it as the kill in front of the auditor's
 the auditor's final history stays in the window for reduction.
 
 A received proof is judged in one step that returns one verdict: `StateProofModule.apply`, the one
-entry point the design owner's F13 (2026-12-02) asks for. `apply` returns one verdict for each kind
+entry point the design owner's rule (2026-12-02) asks for. `apply` returns one verdict for each kind
 of input it takes. The two audit checks, the final-history check and the replay, keep their own
 named outcome sets (`FinalHistoryOutcome`, `ReplayOutcome`): they judge a dispute's proof and its
 replay, which are not inputs of `apply`, so their outcomes are not folded into its verdict. Decided
-(2026-12-04): implementation choice under the design owner's F13. This does not meet C4: C4
-(2026-11-30) listed these outcome sets as complexity, and they stay as they are.
+(2026-12-04): implementation choice under the design owner's rule. This does not meet the design owner's
+complexity point of 2026-11-30, which listed these outcome sets as complexity; they stay as they are.
 
 Replay the last milestone's tail from each tier's verified state. A failed earlier replay cannot
 accuse the submitter until the canonical chain start has been tried. Do not carry a corrupt
@@ -197,25 +197,26 @@ counter punishing the submitter.
     A lone moot kill is a no-op. A kill-and-dispute refused as a whole because its kill is moot, at
     the send or in the block that mined it, sends
     the node's own upload again without the kill, then the kill alone, and a failed kill stays fatal.
-    The design owner's F6 (2026-12-02) requires: "when the kill causes the revert, resend the upload
+    The design owner's rule (2026-12-02) requires: "when the kill causes the revert, resend the upload
     alone." A kill-and-dispute refused as a whole for another reason, whose kill the chain also
     refuses when it is checked alone, sends the node's own upload again without the kill; that kill
     is not sent again, and its refusal fails the dispute once the upload was handled. When that
     resent upload is refused for a reason the node retries, its own dispute is retried first and the
-    kill's refusal fails the dispute after the retry (Decided (2026-12-04): implementation choice under
-    the design owner's F6: F6 is meant to make the node's upload land). A kill the check alone refuses
+    kill's refusal fails the dispute after the retry (Proposed, for the design owner (2026-12-04): an
+    upload-only resend, which the design owner's rule asks to explain separately; it is meant to make
+    the node's upload land). A kill the check alone refuses
     as moot follows the moot path: the upload is sent again without it and the kill goes alone after
-    it, with no dispute failure (Decided (2026-12-04): implementation choice under the design owner's
-    F6: a refusal of a kill whose evidence no longer holds is the moot kill's no-op, not a dispute
+    it, with no dispute failure (Proposed, for the design owner (2026-12-04): an upload-only resend; a
+    refusal of a kill whose evidence no longer holds is the moot kill's no-op, not a dispute
     failure). A check
     alone that fails without a refusal (a transport failure) also sends the upload again without the
     kill, and the kill goes alone after it, handled as a lone kill; a failure of that upload is the
-    upload's own (Decided (2026-12-04): implementation choice under the design owner's F6: the node
+    upload's own (Proposed, for the design owner (2026-12-04): an upload-only resend; the node
     cannot tell whether the kill caused the revert, and the upload alone does not depend on the
     kill). Any other failure
     of the whole (a kill period already over, a kill the chain takes alone, a gas cap below the
     replay, a refused upload) is handled as the upload's failure, with no resend (Decided
-    (2026-12-04): implementation choice under the design owner's F6: the kill caused the revert only
+    (2026-12-04): implementation choice under the design owner's rule: the kill caused the revert only
     when the chain refuses it alone too; a kill whose kill period is over is not resent around, since
     the node's evidence period ends no later and the upload alone is refused too). A replacement queued behind the node's own
     kill-and-dispute (a kill observed while that upload is in flight) is built and uploaded; after

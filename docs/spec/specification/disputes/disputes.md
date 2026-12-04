@@ -302,7 +302,7 @@ transaction. When nobody sends it in the kill period, a final history that consu
 blocks survives and can win the reduction by length; the joiner then keeps only its deposit in the
 successor fork.
 
-**Assumptions of `reduce`.** The design owner's review of 2026-11-30 (B2) asks that `reduce` work
+**Assumptions of `reduce`.** The design owner's review of 2026-11-30 asks that `reduce` work
 with the assumptions of the rest of the design and disclose them: "you accommodate reduce to work
 with those assumptions and disclose those assumptions." `reduce` is unchanged; it relies on these:
 
@@ -343,8 +343,8 @@ with those assumptions and disclose those assumptions." `reduce` is unchanged; i
   sender pairs each final point with the lowest agreed block above it, which has the most linked
   later blocks whose signatures count.
 
-The design owner's B2 (2026-11-30): "accommodate reduce to work with those assumptions and disclose
-those assumptions". Decided (2026-12-04): implementation choice under the design owner's B2: the
+The design owner's rule (2026-11-30): "accommodate reduce to work with those assumptions and disclose
+those assumptions". Decided (2026-12-04): implementation choice under the design owner's rule: the
 `reduce` rule is unchanged, and its assumptions are disclosed above. The forged tail on a pruned
 first block does not break the first one when the auditor can name the dispute's agreed block: its
 block at the auditor's final point's height conflicts with that final point and is killed. An

@@ -44,11 +44,11 @@ JOIN again reverts with the exact `ErrorDisputeInboundMessageBlocksInvalid` hash
 - `test_FR2_sideChainFinalPointBelowTheJoinCannotKillTheHonestDisputeThroughAConflict`: REQ-FP-7-4DD0D7.T9.P6
 - `test_FR2_conflictWithTheLatestFinalizedPointsInboundKills`: REQ-FP-7-4DD0D7.T9.P7
 - `test_conflict_latestFinalizedPointWhoseExtraInboundIsOnlyATopUpKills`: REQ-FP-7-4DD0D7.T9.P15, UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P93
-- `test_conflict_anchorAsTheLatestFinalizedPointReadsTheAnchorsInbound`: REQ-FP-7-4DD0D7.T9.P30, UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P119
+- `test_conflict_anchorAsTheLatestFinalizedPointReadsTheAnchorsInbound`: REQ-FP-7-4DD0D7.T9.P8, UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P119
 - `test_conflict_unfinalizedGenesisBlockZeroDoesNotRaiseTheInboundCheck`: REQ-FP-7-4DD0D7.T9.P10, UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P88
 - `test_conflict_finalGenesisBlockZeroAboveTheFinalPointsInboundDoesNotKill`: REQ-FP-7-4DD0D7.T9.P11, UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P89
-- `test_conflict_snapshotTheLatestFinalizedBlockDoesNotCommitDoesNotKill`: REQ-FP-7-4DD0D7.T9.P31, UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P120
-- `test_agreed_conflictIsRefusedWhenTheAgreedBlockConsumedAJoinOutsideTheFinalPoint`: REQ-FP-7-4DD0D7.T9.P32, UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P124
+- `test_conflict_snapshotTheLatestFinalizedBlockDoesNotCommitDoesNotKill`: REQ-FP-7-4DD0D7.T9.P12, UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P120
+- `test_agreed_conflictIsRefusedWhenTheAgreedBlockConsumedAJoinOutsideTheFinalPoint`: REQ-FP-7-4DD0D7.T9.P23, UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P124
 - `test_agreed_blockAfterTheFirstSignedByOneMemberIsNotFinalAndDoesNotKill`: REQ-FP-7-4DD0D7.T10.P62, UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P110
 - `test_agreed_blockAfterTheFirstProvenFinalByTheNextBlocksSignersKillsWithoutTheFirstBlocksSnapshot`: REQ-FP-7-4DD0D7.T10.P57, UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P111
 - `test_agreed_regressionWithASnapshotTheAgreedBlockDoesNotCommitDoesNotKill`: REQ-FP-7-4DD0D7.T10.P58
@@ -63,12 +63,12 @@ JOIN again reverts with the exact `ErrorDisputeInboundMessageBlocksInvalid` hash
 - `test_lookup_conflictWithAnInboundHashNeitherStoredNorTheAnchorHeadKills`: REQ-FP-7-4DD0D7.T9.P13, UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P91
 - `test_finalWalk_missingInboundBlockInTheRegressionKillRevertsAndSlashesNobody`: REQ-FP-7-4DD0D7.T10.P49, UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P104, UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P86, UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P84, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P220
 - `test_finalWalk_missingInboundBlockInTheConflictKillRevertsAndSlashesNobody`: REQ-FP-7-4DD0D7.T9.P21, UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P105, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P221
-- `test_latestFinalized_undecodableFirstBlockOfTheLastMilestoneGivesFalseOnTheConflictCheck`: REQ-FP-7-4DD0D7.T9.P33, UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P121
-- `test_latestFinalized_firstBlockOfTheLastMilestoneOnAnotherForkGivesFalseOnTheConflictCheck`: REQ-FP-7-4DD0D7.T9.P34, UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P122
-- `test_latestFinalized_genesisBlockZeroThatDoesNotWalkFromTheGenesisGivesFalse`: REQ-FP-7-4DD0D7.T9.P35, UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P123
+- `test_latestFinalized_undecodableFirstBlockOfTheLastMilestoneGivesFalseOnTheConflictCheck`: REQ-FP-7-4DD0D7.T9.P18, UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P121
+- `test_latestFinalized_firstBlockOfTheLastMilestoneOnAnotherForkGivesFalseOnTheConflictCheck`: REQ-FP-7-4DD0D7.T9.P19, UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P122
+- `test_latestFinalized_genesisBlockZeroThatDoesNotWalkFromTheGenesisGivesFalse`: REQ-FP-7-4DD0D7.T9.P20, UNIT-TEST-STATE-PROOF-FACET-1-JSB4SR.P123
 - `test_regression_largestKillOfOneParticipantSetWithinTheCalldataLimitFitsTheGasLimit`: REQ-FP-7-4DD0D7.T10.P9, REQ-FP-7-4DD0D7.T11.P12
 - `test_regression_disputeAtTheUploadCapLeavesRoomForTheKill`: REQ-FP-7-4DD0D7.T10.P50
-- `test_conflict_killWalksEveryTopUpAboveTheFinalPointsInbound`: REQ-FP-7-4DD0D7.T9.P36
+- `test_conflict_killWalksEveryTopUpAboveTheFinalPointsInbound`: REQ-FP-7-4DD0D7.T9.P22
 - `test_conflict_killAtAThresholdHopOfTheLargestParticipantSetFitsOneTransaction`: REQ-FP-7-4DD0D7.T11.P35
 - `test_conflict_killAtATailBlockOfTheLargestParticipantSetFitsOneTransaction`: REQ-FP-7-4DD0D7.T11.P36
 - `test_history_regressionFormOfTwoFinalHistoriesSlashesTheSignersOfBoth`: REQ-FP-10-2FZ8GT.T1.P15

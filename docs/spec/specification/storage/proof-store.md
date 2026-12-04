@@ -49,7 +49,7 @@ Terms used in this document:
 - **Minimal form.** The stored proof with no covered hop left, and each hop's run cut to its shortest
   prefix that carries the signatures of that hop's signers, with no other signature. Fewest hops
   come first, then fewest bytes. Decided (2026-12-04): implementation choice under the design owner's
-  A2 ([`OQ-SPEC-PROOFSTORE-3-GB6462` (Which membership hops the stored proof keeps)](../open-questions.md#oq-spec-proofstore-3-gb6462)).
+  rule ([`OQ-SPEC-PROOFSTORE-3-GB6462` (Which membership hops the stored proof keeps)](../open-questions.md#oq-spec-proofstore-3-gb6462)).
 - **Tail.** The executed blocks above the final point, hash-linked from the final block to the head,
   each with every signature this node admitted for it. While no hop holds the block at a final point
   that is no genesis (the anchor, with no hop above it), the tail starts with that block.
@@ -131,13 +131,13 @@ history already proves; it then builds from that lower final point, which is sti
 **<a id="inv-proofstore-3-vtd51g"></a>`INV-PROOFSTORE-3-VTD51G` — The final point never moves down
 and never changes at one height.** No write to the stored proof of a fork MUST lower its final point
 or replace it with another point at the same height. A write at the same final point changes only
-how that point is proven ([`REQ-PROOFSTORE-10-0TA996`](proof-store.md#req-proofstore-10-0ta996)). Decided (2026-12-04): implementation choice under the design owner's A2.
+how that point is proven ([`REQ-PROOFSTORE-10-0TA996`](proof-store.md#req-proofstore-10-0ta996)). Decided (2026-12-04): implementation choice under the design owner's rule.
 
 **<a id="inv-proofstore-4-h3swxy"></a>`INV-PROOFSTORE-4-H3SWXY` — No write drops a tail block the
 node signed.** No write to the stored proof MUST drop a tail block that this node signed, unless that
 block is at or below a final point whose run carries this node's own signature. A received history
 that differs from such a block is never installed ([`REQ-PROOFSTORE-10-0TA996`](proof-store.md#req-proofstore-10-0ta996)).
-Decided (2026-12-04): implementation choice under the design owner's A2 and B4.
+Decided (2026-12-04): implementation choice under the design owner's rules.
 
 **<a id="req-proofstore-2-dbn7sy"></a>`REQ-PROOFSTORE-2-DBN7SY` — Advance with own finality.**
 After a block is appended to the record of the active fork, and after late signatures join a block
@@ -147,7 +147,7 @@ written. It derives, over the record's tail, each later point that can be proved
 ([`REQ-SP-8-9ZCCEJ`](../disputes/state-proofs.md#req-sp-8-9zccej)), appends them as hops and
 brings the record to its minimal form: covered hops are dropped from the first to the last but one,
 and again until none is covered, and then every run is cut. The minimal form: Decided (2026-12-04):
-implementation choice under the design owner's A2. Pruning runs with every write, with no setting
+implementation choice under the design owner's rule. Pruning runs with every write, with no setting
 ([`REQ-PROOFSTORE-8-R38KY5`](proof-store.md#req-proofstore-8-r38ky5)). The result is written only when a walk from the anchor verifies it and ends at exactly the
 new final point, and the node holds the state there. The walk runs on the local mirror first and
 asks the chain only when the local walk completes with a false result; an error is no result and
@@ -211,21 +211,21 @@ than the record's, or, without a record of the fork, when the node knows the poi
 anchor is above the node's head; undecided, when the record changed while the re-root ran or its
 write failed; and conflict, when the anchor is not on the node's history. Behind starts a
 synchronization to the anchor. Undecided waits for the next chain event. Conflict is an unknown
-snapshot: a spectator aborts the channel, as the design owner's A4 (2026-11-30) requires ("in the
+snapshot: a spectator aborts the channel, as the design owner's rule (2026-11-30) requires ("in the
 cases where you are spectating, the system should know to abort the channel"); a participant or a
 pending joiner stops with a fatal error that aborts its runtime and is never left unhandled. A
 spectator aborts only for a snapshot of the fork it followed when the snapshot arrived and still
 follows: another fork's snapshot is a fork change that its reduction or a sync follows, and a fork
 change since the snapshot arrived makes the verdict stale. Decided (2026-12-04): implementation
-choice under the design owner's A4: another fork's snapshot is not a conflict with this spectator's
+choice under the design owner's rule: another fork's snapshot is not a conflict with this spectator's
 history; reduction or sync follows it, and `StateProofModule.apply` judges a received proof there.
 The node's role in a conflict is its status when the snapshot arrived: a participant that the
 snapshot removes and that turns synced during the re-root ends through its removal, not an abort.
-Decided (2026-12-04): implementation choice under the design owner's A4: the snapshot was judged
+Decided (2026-12-04): implementation choice under the design owner's rule: the snapshot was judged
 against the history the node held as a participant, and its removal already ends that membership.
 For a participant or a pending joiner, a snapshot of another fork is unknown only after the node's
 own reduction of its fork did not make it known. The verdicts: Decided (2026-12-04): implementation
-choice under the design owner's A4 and F13.
+choice under the design owner's rules.
 
 **<a id="req-proofstore-5-zh56d4"></a>`REQ-PROOFSTORE-5-ZH56D4` — Reset on a fork change.** When the
 node installs the genesis of a fork for which it holds no stored proof, the stored proof MUST become
@@ -267,12 +267,12 @@ of the record or of the held points. A dispute on the fork does not delay it. Wh
   is the record's anchor (a replay from the anchor executes its first block on that state).
 
 The state after a tail block below the head is not kept: a reader that needs it replays the tail
-from the final point (decided by the design owner, review of 2026-12-02, F8: "keep states only
+from the final point (decided by the design owner, review of 2026-12-02: "keep states only
 for the final point and the head. Drop replayed blocks when the audit ends."). One exception keeps
 the common advance free of a replay: an append keeps the state of the head it replaces in memory, one
 point only, until an advance writes or the next append replaces it, so the advance that the append
 starts moves the final point to that block inside the write queue and a read right after the append
-sees it (Decided (2026-12-04): implementation choice under the design owner's A5 and F8). Memory therefore stays
+sees it (Decided (2026-12-04): implementation choice under the design owner's rules). Memory therefore stays
 bounded on a live fork whose final point stalls. A dispute replay stores no block, snapshot or state:
 its points live in memory until the audit ends, and its latest point is that dispute's audit result
 ([`REQ-SP-10-JMVHTB`](../disputes/state-proofs.md#req-sp-10-jmvhtb)). A walk reads the final point
@@ -321,7 +321,7 @@ A newly admitted signature of a hop block (the first block of a hop's run; the f
 last hop) MUST join that hop's run when the signers of that hop admit it, and the record MUST then be
 brought to its minimal form ([`REQ-PROOFSTORE-2-DBN7SY`](proof-store.md#req-proofstore-2-dbn7sy)): a
 late signature on an earlier hop's block can let that run cover the hop before it, which is then
-dropped. Decided by the design owner (review of 2026-12-02, F11): "merge late signatures into hop and
+dropped. Decided by the design owner (review of 2026-12-02): "merge late signatures into hop and
 final blocks". A signature of any other block changes nothing in the record. A dispute
 replay writes neither a block nor a signature to the record, so a signature that only a dispute audit
 merged is not kept and enters the record with the first live copy. The time at which a tail block was
@@ -360,12 +360,12 @@ merge writes only the stored proof and the state it names. The verdict is one of
   point, followed by the record's hops above that point and brought to the minimal form, are fewer
   hops, or as many hops in fewer bytes, than the record's and verify from the anchor; those hops then
   replace the record's, its points stay, and the responder takes no verdict. Decided by the design
-  owner (review of 2026-12-02, F11): "merge a verified received proof into the stored proof, then bring
+  owner (review of 2026-12-02): "merge a verified received proof into the stored proof, then bring
   it back to minimal form". This compaction of an agreeing proof that ends below the own final point,
   received in a synchronization
   ([`REQ-PROOFSTORE-3-FDNJYN`](proof-store.md#req-proofstore-3-fdnjyn)), rides on the known verdict:
   the node acts as for known and only the stored hops change. Decided (2026-12-04): implementation
-  choice under the design owner's F11;
+  choice under the design owner's rule;
 - lost own block: above the own final point it holds a block this node signed and does not hold; it
   merges as an extension does and the block is replayed;
 - undecided: it passes only from a start below the own final point and no final-history kill holds;
@@ -381,7 +381,7 @@ An honest proof that passes from an earlier final point of this node also passes
 one it reaches: a hop that spans the final point and lies on the node's history already holds the
 signatures a walk from that point needs. So such a proof is never undecided and never a conflict.
 The verdicts and their order, lost own block and compacted included: Decided (2026-12-04):
-implementation choice under the design owner's F11 and F13. They keep
+implementation choice under the design owner's rules. They keep
 [`INV-PROOFSTORE-3-VTD51G`](proof-store.md#inv-proofstore-3-vtd51g) and [`INV-PROOFSTORE-4-H3SWXY`](proof-store.md#inv-proofstore-4-h3swxy).
 
 **<a id="req-proofstore-11-jkk01y"></a>`REQ-PROOFSTORE-11-JKK01Y` — A snapshot update when the stored proof
@@ -433,8 +433,9 @@ Coordinated posting is future work.
   milestone snapshot or the replay base state does not judge that proof and stores no counter from
   it; its state-free checks and the own dispute upload still run
   ([`REQ-SP-9-RNXP56`](../disputes/state-proofs.md#req-sp-9-rnxp56)). Reduce data that is not held is no result and is asked again:
-  current behaviour, accepted for now by the design owner (review of 2026-12-04); a missing
-  required winning state as an invariant error is follow-up work outside this change.
+  current behaviour only; it is not accepted. The design owner asks that a missing required winning
+  state be an invariant error, not ordinary deferral (review of 2026-12-04); that is follow-up work
+  outside this change.
   Synchronization serving is unchanged. A re-root first re-roots the record's own hops; when that
   fails and the state at the new anchor is not held, the record is kept unchanged, and no extra
   history is retained for that fallback.

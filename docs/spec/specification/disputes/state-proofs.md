@@ -192,7 +192,7 @@ only: if that reality wins, we can reduce to it"; the reduction needs it, and th
 the reduced fork). When the
 dispute's proof kills the auditor's own history, the replay hands the dispute's latest snapshot and
 state in memory to the audit's later checks, and nothing extra is stored (Decided (2026-12-04):
-implementation choice under the design owner's B4). The
+implementation choice under the design owner's rule). The
 reduce data of the dispute's window, the final-dispute genesis and the audit's further checks read
 it. It is dropped with the fork it belongs to once the node releases that fork
 ([`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../storage/proof-store.md#req-proofstore-8-r38ky5)).
