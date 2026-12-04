@@ -7,6 +7,7 @@ import {
     BLOCK_VALUES_CONTRACT,
     CALLER_AND_ORIGIN_CONTRACT,
     INVALID_OPCODE_CONTRACT,
+    OSAKA_ONLY_OPCODE_CONTRACT,
     OUT_OF_GAS_CONTRACT,
     STATIC_FORWARDER_CONTRACT
 } from "@test/fixtures/lightClient/LightClientNodeFixture";
@@ -759,6 +760,25 @@ describe("Light client provider", function () {
             unsupported: 0
         });
         expect(fixture.forwardedCount("eth_call")).to.equal(0);
+        expect(fixture.loggedErrors()).to.deep.equal([]);
+    });
+
+    it("leaves to the node a call that runs an opcode only Osaka has, and answers with the node's answer", async function () {
+        fixture = await LightClientProviderFixture.start();
+        const { node, provider } = fixture;
+        const osakaOnly = {
+            to: await node.deploy(OSAKA_ONLY_OPCODE_CONTRACT)
+        };
+
+        expect(await outcomeOf(provider.call(osakaOnly))).to.deep.equal(
+            await outcomeOf(node.provider.call(osakaOnly))
+        );
+
+        expect(provider.lightClientCounters).to.deep.include({
+            leftToNodes: 1,
+            failed: 0
+        });
+        expect(fixture.forwardedCount("eth_call")).to.equal(1);
         expect(fixture.loggedErrors()).to.deep.equal([]);
     });
 

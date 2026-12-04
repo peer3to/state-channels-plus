@@ -130,6 +130,21 @@ describe("LocalReadParser", function () {
                 opcode: 254
             })
         ).to.deep.equal(error("InvalidCode(Opcode(254))"));
+        // an undefined opcode, and one only the chain's newer hardfork defines (CLZ)
+        expect(() =>
+            callAnswer({
+                kind: "failure",
+                message: "invalid opcode",
+                opcode: 0x0c
+            })
+        ).to.throw(NotLocalError, /invalid opcode/);
+        expect(() =>
+            callAnswer({
+                kind: "failure",
+                message: "invalid opcode",
+                opcode: 0x1e
+            })
+        ).to.throw(NotLocalError, /invalid opcode/);
         expect(
             callAnswer({ kind: "failure", message: "stack underflow" })
         ).to.deep.equal(error("StackUnderflow"));

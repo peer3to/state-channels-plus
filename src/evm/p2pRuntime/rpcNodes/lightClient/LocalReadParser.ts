@@ -227,6 +227,13 @@ const EVM_ERROR_NAMES: Record<string, string | undefined> = {
 };
 
 /**
+ * The one invalid opcode answered locally: the designated INVALID. Any other
+ * "invalid opcode" may be an opcode the chain's newer hardfork defines and the
+ * local EVM does not, so only the node can say.
+ */
+const INVALID_OPCODE = 0xfe;
+
+/**
  * The answer a node gives for a call that ended as `outcome`. Throws
  * {@link NotLocalError} for a call that failed without reverting with an error
  * the node's name for is not known here.
@@ -248,8 +255,9 @@ export function callAnswer(outcome: LocalCallOutcome): LocalAnswer {
         };
     const name =
         EVM_ERROR_NAMES[outcome.message] ??
-        (outcome.message === "invalid opcode" && outcome.opcode !== undefined
-            ? `InvalidCode(Opcode(${outcome.opcode}))`
+        (outcome.message === "invalid opcode" &&
+        outcome.opcode === INVALID_OPCODE
+            ? `InvalidCode(Opcode(${INVALID_OPCODE}))`
             : undefined);
     // an error the node has no name for here: only the node can say
     if (!name)

@@ -120,6 +120,10 @@ export function partitionWrite(
 /** Creation code of a contract whose code is the invalid opcode `0xfe`. */
 export const INVALID_OPCODE_CONTRACT = "0x600180600b6000396000f3" + "fe";
 
+/** Creation code of a contract that runs CLZ (0x1e), an opcode Osaka has and the local EVM's Prague lacks. */
+export const OSAKA_ONLY_OPCODE_CONTRACT =
+    "0x600880600b6000396000f3" + "5f1e5f5260205ff3";
+
 /** Creation code of a contract that reads memory at 2^32 - 1 and so runs out of any gas. */
 export const OUT_OF_GAS_CONTRACT =
     "0x600780600b6000396000f3" + "63ffffffff5100";

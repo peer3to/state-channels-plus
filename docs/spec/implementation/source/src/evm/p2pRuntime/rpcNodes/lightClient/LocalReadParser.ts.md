@@ -34,5 +34,5 @@ Deciding which JSON-RPC reads the light client answers itself
 - [x] `UNIT-TEST-LC-1-CNNW3S.P13` — storage, balance, code and transaction count reads with one parameter too many
 - [x] `UNIT-TEST-LC-1-CNNW3S.P14` — `eth_blockNumber`, `eth_getLogs`, `eth_estimateGas`, `eth_getProof` and `chain_getHeader`
 - [x] `UNIT-TEST-LC-1-CNNW3S.P15` — a returned call answers its data; a reverted call answers the node's revert error, code 3 with the revert data
-- [x] `UNIT-TEST-LC-1-CNNW3S.P16` — a call that failed locally without reverting is answered with the node's error for it, or throws `NotLocalError` when the node's name for the error is not known here
+- [x] `UNIT-TEST-LC-1-CNNW3S.P16` — a call that failed locally without reverting is answered with the node's error for it, or throws `NotLocalError` when the node's name for the error is not known here; of the invalid opcodes only `0xfe` is named, any other one (an undefined opcode, or one only the chain's newer hardfork defines) throws `NotLocalError`
 - [x] `UNIT-TEST-LC-1-CNNW3S.P17` — a call, storage, balance, code and transaction count read at a block named by a hex quantity, and a balance read at a quantity that is empty, has a leading zero, is no hex, is no string or exceeds the safe integers
