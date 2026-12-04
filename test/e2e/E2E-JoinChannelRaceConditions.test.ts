@@ -8,6 +8,7 @@ import {
 } from "@test/fixtures/ForceJoinCountingStaging";
 import { expectNoPeerPunished } from "@test/fixtures/JoinSnapshotRetryStaging";
 import { rejectionOf } from "@test/fixtures/ProvenSubmissionFailureStaging";
+import { runtimeIsClosed } from "@test/fixtures/RuntimeRootObservation";
 import { MathTestSession as TestSession } from "@test/harness";
 import { expectDecodedError } from "@test/test_utils/customErrorAssertions";
 import {
@@ -20,7 +21,7 @@ import { expect } from "chai";
 
 describe("E2E: Join channel race conditions", function () {
     describe("Snapshot vs join race", function () {
-        it("U115: new on-chain snapshot causes join confirmation to revert with RaceConditionJoinChannelSnapshotMismatch", async function () {
+        it("U115: new on-chain snapshot causes join confirmation to revert with RaceConditionJoinChannelSnapshotMismatch, and the joiner, still a spectator, aborts the channel on that forged snapshot of its own fork: its status drops from SYNCED to OPENED", async function () {
             const h = TestSession.getHarness();
             const {
                 joiner,
@@ -98,13 +99,15 @@ describe("E2E: Join channel race conditions", function () {
             // the forged snapshot S' is on the spectator's fork and conflicts
             // with its history, so the spectator aborts the channel
             await h.event.waitForPeers("onAbort", [joiner.index], 1);
-
-            const onChainSnapshot = await h.channelManager.getStateSnapshot(
-                h.channelId
+            await waitFor(
+                () => runtimeIsClosed(joiner.p2pInstance),
+                h.event.protocolEventTimeoutMs()
             );
-            expect(onChainSnapshot.snapshotData.participants).to.not.include(
-                joiner.address
-            );
+            expect(
+                (joiner.eventSpies.onStatusChanged?.getCalls() ?? [])
+                    .map((call) => call.args)
+                    .at(-1)
+            ).to.deep.equal([Status.SYNCED, Status.OPENED]);
 
             // postFraudulentSnapshot marks every signer of the forged balance
             // invariant as malicious, so their resulting host errors are
