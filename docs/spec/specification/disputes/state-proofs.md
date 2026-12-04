@@ -123,8 +123,9 @@ that read a state, a block before the timeout height or the dispute window do no
 such check applies, the audit treats the dispute as audited, so the peer's own dispute upload
 still runs.
 
-One exception is assumed, not approved: a replay that starts at this peer's own final point can give
-the invalid-block counter also when the proof starts elsewhere. The audit stores it only for a block
+One exception (Decided (2026-12-04): implementation choice under the design owner's A4): a replay
+that starts at this peer's own final point can give the invalid-block counter also when the proof
+starts elsewhere. The chain judges that accusation itself, so it cannot hurt an honest node. The audit stores it only for a block
 whose challenge the chain accepts at that position; the peer asks the chain for that before it stores
 the counter. A block the chain protects (a chain anchor this peer's mirror misses lies above it)
 accuses nobody there, and the audit goes on to the next tier. A block authored by
@@ -142,7 +143,12 @@ hold when the milestone starts below this peer's own final point. No dispute pos
 the design owner rejected that (review of 2026-12-02, §3: "We do not need to post the snapshots, and
 we do not want to."). That counter is not needed there. A dispute that omits its auditing data rests
 on a last milestone that is final by every on-chain participant, and a dispute whose latest state is
-below a block its disputer signed on the same fork is killed with `NotLatestState`. The
+below a block its disputer signed on the same fork is killed with `NotLatestState`. A dispute whose
+disputer signed no block above it, and that this peer cannot judge, is accepted; whether a new kill
+should cover it is open for the design owner
+([`OQ-SPEC-NOTLATEST-1-HFXNSJ` (A disputer that signed no block above its dispute)](../open-questions.md#oq-spec-notlatest-1-hfxnsj)), as is the
+forged tail on a pruned first block
+([`OQ-SPEC-OMIT-1-78TWZY` (The one-milestone omitted-data dispute)](../open-questions.md#oq-spec-omit-1-78twzy)). The
 final-history kills read inbound from an agreed block of that milestone whose snapshot the sender
 holds, not from a posted snapshot ([fraud-proofs.md §3](./fraud-proofs.md)). The exception
 above covers an invalid block after the final point. Internal errors, other
@@ -170,11 +176,14 @@ snapshot, state or membership change point is written for it by the audit. Once 
 ended, a proof of the active fork that the audit accepted from a local start (the node's own final
 point or the local mirror's anchor) merges into the stored proof as a synchronization's does
 ([`REQ-PROOFSTORE-3-FDNJYN` (Seeding from a verified synchronization)](../storage/proof-store.md#req-proofstore-3-fdnjyn)):
-that merge, not the audit result, may install the proof's final point (proposed, for the design
-owner's decision, 2026-12-02). When a hop's
+that merge, not the audit result, may install the proof's final point (Decided (2026-12-04):
+implementation choice under the design owner's F11 and A2). When a hop's
 final block that the walk verified conflicts with the block held at its height, the audit result
-is kept as well, and the conflict is judged again (proposed, for the design owner's decision,
-2026-12-02: the reduction needs it, and the auditor follows the reduced fork). The
+is kept as well, and the conflict is judged again (Decided (2026-12-04): implementation choice under
+the design owner's B4: the reduction needs it, and the auditor follows the reduced fork). When the
+dispute's proof kills the auditor's own history, the replay hands the dispute's latest snapshot and
+state in memory to the audit's later checks, and nothing extra is stored (Decided (2026-12-04):
+implementation choice under the design owner's B4). The
 reduce data of the dispute's window, the final-dispute genesis and the audit's further checks read
 it. It is dropped with the fork it belongs to once the node releases that fork
 ([`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../storage/proof-store.md#req-proofstore-8-r38ky5)).

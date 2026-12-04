@@ -130,9 +130,9 @@ keeps only its audit result, the dispute's latest snapshot and, when held, its s
 ([`REQ-SP-10-JMVHTB`](state-proofs.md#req-sp-10-jmvhtb)), so a final point another audit verified is never a conflict final
 point. An audit whose verified final block conflicts with a block the auditor holds keeps its audit
 result as well: the reduction of the window needs that dispute's latest snapshot and state, and the
-auditor follows the reduced fork; the result is dropped with the fork it was audited on (proposed, for
-the design owner's decision, 2026-12-02: the rule that a conflicting proof keeps nothing belonged to
-the deleted evidence store).
+auditor follows the reduced fork; the result is dropped with the fork it was audited on (Decided
+(2026-12-04): implementation choice under the design owner's B4; the rule that a conflicting proof
+keeps nothing belonged to the deleted evidence store).
 
 The two final-history counters (`DisputeConflictsWithFinalState`, then `DisputeFinalPointRegression`)
 are tried before the proof tiers, again after each valid tier walk, and again when the verified
@@ -140,6 +140,10 @@ proof cannot be persisted because one of its blocks conflicts with the auditor's
 the auditor's final point can advance while the audit runs. A counter is stored only when the
 chain's own check agrees. Stage 5 sends it as the kill in front of the auditor's own dispute, so
 the auditor's final history stays in the window for reduction.
+
+Each of these two checks, the final-history check and the replay, ends in one named outcome from a
+fixed set, and the audit acts on that outcome; a received proof is judged in one step that returns
+one verdict. Decided (2026-12-04): implementation choice under the design owner's C4 and F13.
 
 Replay the last milestone's tail from each tier's verified state. A failed earlier replay cannot
 accuse the submitter until the canonical chain start has been tried. Do not carry a corrupt
@@ -174,7 +178,8 @@ counter punishing the submitter.
   send or in the block that mined it, sends
   the node's own upload again without the kill, then the kill alone, and a failed kill stays fatal.
   Any other failure of the whole (a kill period already over, a gas cap below the replay, a refused
-  upload) is handled as the upload's failure, with no resend. A replacement queued behind the node's own
+  upload) is handled as the upload's failure, with no resend (Decided (2026-12-04): implementation
+  choice under the design owner's F6: only a moot kill leaves the upload independent of the kill). A replacement queued behind the node's own
   kill-and-dispute (a kill observed while that upload is in flight) is built and uploaded; after
   the evidence end it is refused as a lost race, a no-op. A window a kill emptied still takes its
   first replacement after the evidence end. The audit logs the time left until the kill and evidence period ends at its start

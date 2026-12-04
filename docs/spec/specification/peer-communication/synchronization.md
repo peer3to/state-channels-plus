@@ -151,8 +151,8 @@ Ordered verification rejects invalid evidence. Thrown internal or chain-read fai
    it is not installed, and the responder takes no verdict and no close, unless the proof shows a
    conflict with the requester's history (step 9, [`REQ-SYNC-5-M7W6JX`](synchronization.md#req-sync-5-m7w6jx)). Such a proof's
    pass from the final point itself checks nothing of it, so it is walked again from the anchors
-   for that judgement. This no-penalty rule for an old proof is proposed, not decided
-   ([`OQ-SPEC-SYNC-STALE-1-CJTJ6S` (Too-old sync and fork-adoption blacklist policy)](../open-questions.md#oq-spec-sync-stale-1-cjtj6s)).
+   for that judgement. This no-penalty rule for an old proof: Decided (2026-12-04): implementation
+   choice under the design owner's A4 ([`OQ-SPEC-SYNC-STALE-1-CJTJ6S` (Too-old sync and fork-adoption blacklist policy)](../open-questions.md#oq-spec-sync-stale-1-cjtj6s)).
    Empty proofs claim genesis; a proof claiming the anchor itself contains its block.
 7. **Verify the outbound ranges** linking on-chain tip → fork genesis → latest finalized snapshot. The
    latest-fork range starts at the on-chain snapshot when it is on the target fork, else at the fork
@@ -269,7 +269,7 @@ to its queue owner without disposing a synchronized observer.
 | Requester | Transport failure, timeout, or refusal                                                                                                                                                                                        | Sync fails; the selected peer takes a counted close under [`REQ-RPC-6-E60S4J`](rpc.md#req-rpc-6-e60s4j): honest peers observe the same reality within agreementTime, but silence or refusal is not proof, so no verdict is recorded below the bound.                                                                                                                                                                                                                                                                                                                                                                                |
 | Requester | Any verification failure (steps 1–11, 13–14)                                                                                                                                                                                  | Abort: full stop for a fresh spectator, peer cut for a recovering participant; the failed payload is Byzantine evidence against the responder.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | Requester | Persistence conflict at step 12                                                                                                                                                                                               | Abort; the local state is kept or restored and no served history is stored. The payload is treated as a verification failure, so the responder is blacklisted and cut, even when the conflicting local block was stored by another path. Only a conflict the merge finds reaches this row; a conflict found when the proof is judged takes the conflict rows below.                                                                                                                                                                                                                                                                 |
-| Requester | Proof endpoint below local final state                                                                                                                                                                                        | Not installed; no verdict and no close, under the proposed no-penalty rule for an old valid proof ([`OQ-SPEC-SYNC-STALE-1-CJTJ6S`](../open-questions.md#oq-spec-sync-stale-1-cjtj6s)); an earlier start with a sufficiently new endpoint remains acceptable. Its pass from the final point checks nothing, so it is walked from the anchors: one that passes there and shows a conflict takes the conflict rows below ([`REQ-SYNC-5-M7W6JX`](synchronization.md#req-sync-5-m7w6jx)).                                                                                                                                                |
+| Requester | Proof endpoint below local final state                                                                                                                                                                                        | Not installed; no verdict and no close, under the no-penalty rule for an old valid proof (decided 2026-12-04) ([`OQ-SPEC-SYNC-STALE-1-CJTJ6S`](../open-questions.md#oq-spec-sync-stale-1-cjtj6s)); an earlier start with a sufficiently new endpoint remains acceptable. Its pass from the final point checks nothing, so it is walked from the anchors: one that passes there and shows a conflict takes the conflict rows below ([`REQ-SYNC-5-M7W6JX`](synchronization.md#req-sync-5-m7w6jx)).                                                                                                                                    |
 | Requester | Proof conflicts with the requester's history: a final-history kill holds in either direction, a checked block differs from the requester's block at its height, or a pass from the final point differs from an executed block | Not installed and nothing of the proof kept; the requester keeps its stored proof and state. Each signer of both blocks of a pair, other than the requester, gets a double-sign proof. A participant disputes the fork at once when a pair has such a signer or its own history is killed; a spectator aborts. A responder that signed both histories (a pair's double signer, or in a holding kill's slash set) is rejected and blacklisted; any other responder relayed it and takes no verdict and no close ([`REQ-SYNC-5-M7W6JX`](synchronization.md#req-sync-5-m7w6jx)).                                                       |
 | Requester | Proof verifies only from a start below the requester's own final point and shows no conflict                                                                                                                                  | Not installed; no verdict and no close. The next sync request asks again and installs once the proof verifies from the final point ([`REQ-SYNC-5-M7W6JX`](synchronization.md#req-sync-5-m7w6jx)).                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | Requester | Own chain view still behind the payload's chain block after one agreement window                                                                                                                                              | No verdict and no close: the sync fails, and the caller may ask another peer.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
@@ -365,7 +365,10 @@ double signers), and whether the requester's own history loses. A participant, a
 under the spectating context as a pending or seated participant, keeps one double-sign proof per
 double signer of each pair with its other fraud proofs ([`REQ-FP-2-CH4DA1`](../disputes/fraud-proofs.md#req-fp-2-ch4da1)) and
 disputes the fork at once when a pair has a double signer or its own history loses. With neither it
-opens no dispute and changes nothing: the chain has no check for such a conflict yet. Any other
+opens no dispute and changes nothing: the chain has no check for such a conflict yet. Whether the
+node must act there, through a new chain path, is open for the design owner
+([`OQ-SPEC-SYNC-SIDECHAIN-1-XPVQ7D` (Acting on a side chain found in synchronization)](../open-questions.md#oq-spec-sync-sidechain-1-xpvq7d)). The other blame rules of
+this step: Decided (2026-12-04): implementation choice under the design owner's A4. Any other
 spectator aborts, since two signed histories of one fork show that the participants do not
 cooperate. Dispute replay and the chain-committed context never judge a synced proof. The responder
 is rejected and blacklisted, with the reason "both histories signed by the responder", only when it
@@ -432,6 +435,10 @@ Dispute standing is a third, chain-defined predicate.
   reduction on chain; nothing bounds it.
 - The wait for a window's reduction assumes some honest participant reduces it once its kill period
   ends; a window nobody reduces holds the wait until the runtime stops.
+- Known limit: a walk that meets more than one dispute window the requester's chain view has not
+  seen reduced aborts with "more than one unreduced window", and the responder is rejected and
+  blacklisted, even when the responder is honest and only the requester's chain view is behind. This
+  rule predates the stored proof and is kept; it is outside the stored-proof work.
 - Any authenticated peer may request sync; there is no participant-vs-observer access control by
   design (open channels), with restriction as a possible future guard.
 
@@ -456,7 +463,8 @@ the requester holds a different block proves a double sign, whichever history wi
 proof is kept with the other fraud proofs, and a participant disputes at once. Only the requester's
 own blocks are compared, so a height it pruned or never held shows none; the requester never accuses
 itself. A conflict with no double signer and no killed own history gives no dispute, since the chain
-has no check for it yet. A spectator aborts on any conflict. Residual: a side chain that neither kill
+has no check for it yet; whether to add one is open for the design owner
+([`OQ-SPEC-SYNC-SIDECHAIN-1-XPVQ7D` (Acting on a side chain found in synchronization)](../open-questions.md#oq-spec-sync-sidechain-1-xpvq7d)). A spectator aborts on any conflict. Residual: a side chain that neither kill
 nor a held block shows looks like a continuation the requester cannot check; the requester keeps its
 proof and gets no newer state from that peer until the proof verifies from its final point or the
 chain anchor reaches it.
@@ -467,7 +475,7 @@ there, so an honest peer files no WrongGenesis proof for it
 ([`FIND-FRAUD-1-TRWDPS`](../../audit/open-findings.md#find-fraud-1-trwdps)).
 Residual exposures include requester-side balance enforcement without an equivalent universal guarantee
 on the snapshot-update path and adoption-racing responses under the current blacklist policy; an
-old valid proof costs its responder nothing, under a rule proposed for the design owner's decision. A dispute window the chain has not
+old valid proof costs its responder nothing (decided 2026-12-04, [`OQ-SPEC-SYNC-STALE-1-CJTJ6S` (Too-old sync and fork-adoption blacklist policy)](../open-questions.md#oq-spec-sync-stale-1-cjtj6s)). A dispute window the chain has not
 reduced is no verdict ([`REQ-SYNC-4-AWHFPA`](synchronization.md#req-sync-4-awhfpa)): a Byzantine responder can delay a requester until the chain
 reduces the window, the delay the dispute itself imposes, and adopts nothing; a repeated failure after
 the reduction is a verdict. Once the chain has reduced the window, an honest payload served before

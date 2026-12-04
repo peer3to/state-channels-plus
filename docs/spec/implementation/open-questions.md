@@ -37,6 +37,7 @@ Existing `OQ-*` IDs are preserved; new questions use the layer-scoped namespace 
 | [`OQ-IMPL-CLOSE-RESIDUAL-1-W05638`](open-questions.md#oq-impl-close-residual-1-w05638)               | Residual funds when a channel closes                                                                                              | Code                                          | [StateSnapshotFacet](source/contracts/V1/StateChannelDiamondProxy/StateSnapshotFacet.sol.md)                                                                                                          | Open                                                   |
 | [`OQ-IMPL-DISPUTE-CALLDATA-1-S2XEBS`](open-questions.md#oq-impl-dispute-calldata-1-s2xebs)           | Should a reused dispute omit auditing calldata that later becomes optional?                                                       | Luka, review 5 FY2                            | [DisputeBuilder](source/src/disputeManager/DisputeBuilder.ts.md), [data availability](../specification/security/data-availability.md)                                                                 | Future; non-blocking; low priority                     |
 | [`OQ-IMPL-SYNC-PROBE-1-1288ZV`](open-questions.md#oq-impl-sync-probe-1-1288zv)                       | Duplicate probe sync during a runtime's initial sync                                                                              | Shared poker client manager plan (2026-10-26) | [BlockQueueManager](source/src/stateManager/ingest/BlockQueueManager.ts.md), [synchronization.md](../specification/peer-communication/synchronization.md)                                             | Recorded (likely not a problem)                        |
+| [`OQ-IMPL-UNRESOLVED-REQUEUE-1-56XQZ0`](open-questions.md#oq-impl-unresolved-requeue-1-56xqz0)       | A fresh block with an unresolved signer admission waits for an inbound run                                                        | Implementation analysis                       | [BlockQueueManager](source/src/stateManager/ingest/BlockQueueManager.ts.md), [block-processing.md](../specification/block-progression/block-processing.md)                                            | Decided (2026-12-04)                                   |
 
 <a id="oq-impl-dispute-calldata-1-s2xebs"></a>
 
@@ -462,6 +463,6 @@ and expires there. Before, such a block returned to the queue and the drain afte
 
 Alternatives: (1) re-dequeue at once, bounded by the queue deadline (before); (2) hold the fresh
 block's entry until an inbound run is stored, keeping its queue deadline (implemented); (3) keep it
-queued but skip it in the drain until an inbound run is stored. Proposed, for the design owner's
-decision: (2), the same event as the stored-block case. Owner: [implementation report](source/src/stateManager/ingest/BlockQueueManager.ts.md);
+queued but skip it in the drain until an inbound run is stored. Decided (2026-12-04): implementation
+choice under the design owner's F10: (2), the same event as the stored-block case. Owner: [implementation report](source/src/stateManager/ingest/BlockQueueManager.ts.md);
 affected: [block processing](../specification/block-progression/block-processing.md).

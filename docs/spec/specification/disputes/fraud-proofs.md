@@ -144,7 +144,10 @@ of a dispute must contain at least one block that we did not prune and that we a
 the dispute either posts its auditing data, or we kill it as not latest state." and "That block and
 its snapshot are known to us, so we know its inbound height. G is at or below that block, so G's
 inbound height is ≤ that snapshot's inbound height. We use that snapshot for the inbound comparison
-of the kill.").
+of the kill."). `NotLatestState` needs a block the disputer signed above the dispute's latest block;
+a dispute whose disputer signed none, and that the auditor cannot judge, is accepted. Whether a new
+kill should cover it is open for the design owner
+([`OQ-SPEC-NOTLATEST-1-HFXNSJ` (A disputer that signed no block above its dispute)](../open-questions.md#oq-spec-notlatest-1-hfxnsj)).
 
 The conflict kill's F is limited the same way. Its final points are the auditor's stored proof's
 hop points and latest final point; an audit keeps no proof, so an audit adds none. A dispute block
@@ -204,6 +207,11 @@ needs no extra snapshot or calldata:
   not reached, a union whose consumed inbound run is not stored, a genesis block zero that stays
   unfinalized, and a milestone after a hop above the anchor, whose snapshot the dispute does not
   carry.
+
+The tail rule, and that a kill whose hop does not reach its threshold still kills: Decided
+(2026-12-04): implementation choice under the design owner's B1 and F2. The open question on the
+colluder's first kill may change this slash set
+([`OQ-SPEC-KILL-SLASH-1-SKT6EY`](../open-questions.md#oq-spec-kill-slash-1-skt6ey)).
 
 Decided (design owner, 2026-12-02), review F2: "Reuse it on the dispute's last milestone: require
 the threshold, and take S from the signers it counted (∩ F's finality signers)." and F3: "treat the
@@ -353,9 +361,11 @@ participant never decides them. Residual risks, accepted for now:
   deposit. A JOIN consumed in a final block still needs its joiner's signature, so a finalized
   joiner stays protected. The harm to L would be a slash of the dispute's submitter, not the
   kill: the reduction applies pending inbound before slashes, so the winning dispute still admits
-  L. Proposed, for the design owner's decision (2026-11-23): the kill spares the submitter and slashes only its set S (§3).
-  Its residual risks: the set S can include a joiner that signed both histories; and a kill with
-  an empty S lets its disputer leave the window unslashed.
+  L. The kill spares the submitter and slashes only its set S (§3). Its residual risks: the set S
+  can include a joiner that signed both histories; and a kill with an empty or small S, sent first
+  by a colluder, lets the disputer and the other colluders leave the window unslashed. Whether the
+  kill should spare the submitter, and which S the first kill must slash, is open for the design
+  owner ([`OQ-SPEC-KILL-SLASH-1-SKT6EY`](../open-questions.md#oq-spec-kill-slash-1-skt6ey)).
 - A missing inbound block inside the sender's own final proof, in the regression or the conflict
   counter, reverts and slashes nobody; the dispute's own walk still answers "not linked". The
   regression proof names the skipped JOIN's inbound block, which the chain checks is stored, lies in
@@ -366,8 +376,9 @@ participant never decides them. Residual risks, accepted for now:
   transaction's gas; a final proof above 4 hops at 32 participants can exceed one kill's
   64 KiB, so the kill is never sent; and a regression kill whose final hop's union holds 64
   participants (two disjoint sets of 32) over a long skipped inbound run can exceed one
-  transaction's gas, so that kill cannot land. Proposed, for the design owner's decision
-  (2026-11-26): a channel is not expected to reach 32 participants or more than 3–4 hops in one final proof.
+  transaction's gas, so that kill cannot land. Decided (2026-12-04): implementation choice under
+  the design owner's §3 upload-cap rule: a channel is not expected to reach 32 participants or more
+  than 3–4 hops in one final proof.
 - A final-history kill whose agreed block B lies above the last milestone's first block G can be
   refused where the same kill with G holds: a JOIN outside F's participants that B consumed after G
   refuses the conflict counter, and the regression counter reads B's participants, which hold a
