@@ -609,8 +609,8 @@ the design owner's F8 and B4. A
 dispute replay stores no block, snapshot or state: it keeps each replayed point in memory for the
 next block's predecessor and passes the latest one to the audit's further checks and its audit
 result. A side dispute's replay therefore leaves nothing a later replay or a live block meets at its
-height, and live validation compares an incoming block only with the stored proof's blocks. Luka on
-the exception it needed: "live validation should compare an incoming block only with canonical
+height, and live validation compares an incoming block only with the stored proof's blocks. The design
+owner on the exception it needed: "live validation should compare an incoming block only with canonical
 blocks (the stored proof), never with replayed blocks… Remove it". Accepted loss: a double signature
 visible only across two audits (a side copy in one, the honest block in the other) is no longer
 proven by the auditor. Evidence:
@@ -800,14 +800,14 @@ a counter for them), not selected.
 Pruning is always on (2026-12-01): after every write of the stored proof the node holds, of the
 executed history of its fork, only what that proof and its tail hold
 ([`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../specification/storage/proof-store.md#req-proofstore-8-r38ky5)). Below the final point that is the anchor, the hops and their runs; the block
-store holds no executed block at all. The persistence layer of PR #596 (not on this branch) checks the
+store holds no executed block at all. The persistence layer under review (not on this branch) checks the
 head fork on reopen with `Storage.verifyHeadFork`, which throws "misses block" for any gap above
 the lowest stored block (its test "refuses a gap in the head fork's stored blocks"). That check fails
 closed on every reopen now. The persistence work must handle the missing history: persist the stored
 proof, rebuild the points of the tail by replay from the final state, and drop the gap check. Reported
-from the review of #596; not traced in this tree.
+from the review of that persistence layer; not traced in this tree.
 
-**Status:** Open (2026-11-28); for the persistence owner (Luke). Direction: the reopen check
+**Status:** Open (2026-11-28); for the persistence owner. Direction: the reopen check
 accepts the gaps below the stored proof's final point, since their absence is never evidence.
 
 ## Pruned milestone snapshots of an omitted-data dispute
@@ -827,9 +827,11 @@ holds no block of that milestone it kept and agreed on cannot judge the proof; w
 a later block, the auditor kills the dispute as `DisputeNotLatestState`. Decided (2026-12-04):
 implementation choice under the design owner's A4: the replay from the own final point may store the
 invalid-block counter, since the chain checks that counter itself; done. A disputer that signed no
-later block, and the forged tail on a pruned first block, stay open for the design owner
-([`OQ-SPEC-NOTLATEST-1-HFXNSJ` (A disputer that signed no block above its dispute)](../specification/open-questions.md#oq-spec-notlatest-1-hfxnsj),
-[`OQ-SPEC-OMIT-1-78TWZY` (The one-milestone omitted-data dispute)](../specification/open-questions.md#oq-spec-omit-1-78twzy)).
+later block is accepted and the auditor uploads its newer view for reduction to choose, decided by
+the design owner on 2026-12-04
+([`OQ-SPEC-NOTLATEST-1-HFXNSJ` (A disputer that signed no block above its dispute)](../specification/open-questions.md#oq-spec-notlatest-1-hfxnsj)).
+The forged tail on a pruned first block stays open for the design owner
+([`OQ-SPEC-OMIT-1-78TWZY` (The one-milestone omitted-data dispute)](../specification/open-questions.md#oq-spec-omit-1-78twzy)).
 
 Decided (design owner, 2026-12-02), review §3 point 5: "That block and its snapshot are known to us,
 so we know its inbound height. G is at or below that block, so G's inbound height is ≤ that

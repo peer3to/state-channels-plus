@@ -120,9 +120,23 @@ type DisputeAttempt = {
 };
 
 /**
- * The refusals of a kill another landing made moot (`killDispute` takes
- * them as no-ops). A kill-and-dispute multicall one of them reverts is sent
- * again without the kill.
+ * Refusals of a kill whose evidence no longer holds on chain (`killDispute`
+ * takes them as no-ops). Each is a change on chain after the kill was
+ * built, never a duplicate kill: `applyDisputeFraudProofs` skips a dispute
+ * that is no longer committed before any check, so a kill of a killed
+ * dispute does not revert.
+ * - `RaceConditionOnChainSlashes`: every slash the dispute lists is now on
+ *   chain, so the on-chain-slashes counter no longer holds.
+ * - `RaceConditionGenesisTimestampNotAvailable`: the chain no longer gives
+ *   the fork's genesis timestamp a timeout counter needs (the on-chain
+ *   snapshot moved past that genesis), or not yet (the origin fork's window
+ *   is in its kill period).
+ * - `RaceConditionUnexpectedBlockCalldataPosted`: the latest block's
+ *   calldata was posted after the timeout counter was built without it.
+ * - `RaceConditionBlockHeightTooOld`: the on-chain snapshot passed the
+ *   block a nested fraud proof of the kill judges.
+ * Our upload does not depend on the kill: a kill-and-dispute multicall one
+ * of them reverts is sent again without the kill.
  */
 const MOOT_KILL_REFUSALS = new Set<ContractErrorName>([
     "RaceConditionOnChainSlashes",
@@ -687,11 +701,13 @@ class DisputeManager {
                 return await attempt.txResponse.wait();
             } catch (error) {
                 // only an earlier call reverts the best-effort multicall:
-                // our upload does not depend on a moot kill, so it is sent
-                // again without it, and the kill goes alone in the
-                // finally of `dispute`; nor on a kill the chain refuses
-                // alone too. Any other failure (a late kill, a cap
-                // below the replay, a refused upload) is the upload's
+                // our upload does not depend on a kill whose evidence no
+                // longer holds (`MOOT_KILL_REFUSALS`), so it is sent again
+                // without it, and the kill goes alone in the finally of
+                // `dispute`; nor on a kill the chain refuses alone too. A
+                // duplicate kill never reverts, so it never causes a
+                // resend. Any other failure (a late kill, a cap below the
+                // replay, a refused upload) is the upload's
                 const refusal = (
                     await this.multicallRefusal(error, delivery, attempt)
                 )?.name;

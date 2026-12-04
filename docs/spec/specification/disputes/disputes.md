@@ -311,6 +311,12 @@ with those assumptions and disclose those assumptions." `reduce` is unchanged; i
   whose latest state is below a block its disputer signed later on the same fork is killed with
   `NotLatestState`. So two surviving disputes with different blocks at one height exist only when a
   needed kill was not sent.
+- An older dispute whose disputer signed nothing later is not killed for being behind: a participant
+  that exited signs none of the blocks that become final after its exit. It lies on the same
+  history as the newer view, and an honest participant with a newer view uploads it as its own
+  dispute within the evidence period, so the highest `transactionCnt` picks the newer view. Decided
+  by the design owner (review of 2026-12-04): "If no valid kill applies, submit our newer view as a
+  dispute and let reduction choose it."
 - The latest block of every surviving dispute is a valid transition: an invalid block or state proof
   is killed by its counter.
 - Under these two, the highest `transactionCnt` is the latest state of that one history. The hash
@@ -336,8 +342,9 @@ those assumptions". Decided (2026-12-04): implementation choice under the design
 `reduce` rule is unchanged, and its assumptions are disclosed above. This does not decide the two
 cases that can break them: they are open questions for the design owner, and whether `reduce` must
 change waits on their answers. Each lets a dispute survive that these assumptions exclude: the forged tail on a pruned first block, which breaks the first one
-([`OQ-SPEC-OMIT-1-78TWZY` (The one-milestone omitted-data dispute)](../open-questions.md#oq-spec-omit-1-78twzy)), and an old dispute whose disputer signed no
-block above it, which no auditor without its agreed block can kill ([`OQ-SPEC-NOTLATEST-1-HFXNSJ` (A disputer that signed no block above its dispute)](../open-questions.md#oq-spec-notlatest-1-hfxnsj)).
+([`OQ-SPEC-OMIT-1-78TWZY` (The one-milestone omitted-data dispute)](../open-questions.md#oq-spec-omit-1-78twzy)). An old dispute whose disputer signed no
+block above it does not break them while an honest participant uploads its newer view in the
+evidence period ([`OQ-SPEC-NOTLATEST-1-HFXNSJ` (A disputer that signed no block above its dispute)](../open-questions.md#oq-spec-notlatest-1-hfxnsj)).
 
 **Tail inbound past the cut (decided 2026-11-20).** A dispute whose unfinal tail consumes an inbound
 block that is not on chain in the kill period (its hash predicted) cannot produce a successor that
@@ -547,9 +554,12 @@ over the encoded dispute (`verifyThresholdSigned`), and that set holds the node 
 ([`REQ-DIS-13-SNWKMF`](disputes.md#req-dis-13-snwkmf)). An honest node signs the confirmation of its own dispute only, and builds that dispute
 from its own latest state, which is at or above its final point; it never confirms another
 participant's dispute. So without the node's own confirmation, such a dispute is not threshold-final:
-it takes the normal window with its kill period. There it is killed with `NotLatestState`, since its
-disputer signed a block at or above the node's final point (a final point is final by the
-signatures of every participant) on the same fork.
+it takes the normal window with its kill period. There it is killed with `NotLatestState` when its
+disputer signed a block above it on the same fork. A disputer that exited below the node's final
+point signed none of the blocks that became final after its exit; its dispute is not killed for
+being behind, and the node uploads its newer view as its own dispute, which reduction picks
+(decided by the design owner, review of 2026-12-04,
+[`OQ-SPEC-NOTLATEST-1-HFXNSJ` (A disputer that signed no block above its dispute)](../open-questions.md#oq-spec-notlatest-1-hfxnsj)).
 
 ## Security considerations
 

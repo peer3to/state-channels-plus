@@ -336,7 +336,7 @@ locally may still do so. A served window absent on-chain, a recomputation that r
 the chain has reduced, and a reduced window on the latest-mode target fork missing from the payload
 remain verification failures. A reduced window does not prove the responder omitted it: an honest
 payload served before the dispute and verified after the reduction is blacklisted under the current
-stale-response policy
+stale-response policy, accepted for now by the design owner; follow-up outside this change
 ([`OQ-SPEC-SYNC-STALE-1-CJTJ6S` (Too-old sync and fork-adoption blacklist policy)](../open-questions.md#oq-spec-sync-stale-1-cjtj6s)). The responder walks
 every disputed fork regardless of kill period: refusing would fail the requester's request instead.
 
@@ -438,8 +438,8 @@ Dispute standing is a third, chain-defined predicate.
 - Known limit: a walk that meets more than one dispute window the requester's chain view has not
   seen reduced aborts with "more than one unreduced window", and the responder is rejected and
   blacklisted, even when the responder is honest and only the requester's chain view is behind.
-  Decided (2026-12-04): implementation choice, out of this change's scope: the rule predates this
-  change and is kept as it is; the honest-stale responder policy is
+  The rule predates this change and is kept as it is: accepted for now by the design owner (review
+  of 2026-12-04); follow-up outside this change. The honest-stale responder policy is
   [`OQ-SPEC-SYNC-STALE-1-CJTJ6S` (Too-old sync and fork-adoption blacklist policy)](../open-questions.md#oq-spec-sync-stale-1-cjtj6s).
 - Any authenticated peer may request sync; there is no participant-vs-observer access control by
   design (open channels), with restriction as a possible future guard.

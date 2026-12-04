@@ -146,10 +146,11 @@ the design owner rejected that (review of 2026-12-02, §3: "We do not need to po
 we do not want to."). That counter is not needed there. A dispute that omits its auditing data rests
 on a last milestone that is final by every on-chain participant, and a dispute whose latest state is
 below a block its disputer signed on the same fork is killed with `NotLatestState`. A dispute whose
-disputer signed no block above it, and that this peer cannot judge, is accepted; whether a new kill
-should cover it is open for the design owner
-([`OQ-SPEC-NOTLATEST-1-HFXNSJ` (A disputer that signed no block above its dispute)](../open-questions.md#oq-spec-notlatest-1-hfxnsj)), as is the
-forged tail on a pruned first block
+disputer signed no block above it, and that this peer cannot judge, is accepted, and this peer
+uploads its newer view as its own dispute for reduction to choose; being behind alone is no reason
+to kill it (decided by the design owner, review of 2026-12-04,
+[`OQ-SPEC-NOTLATEST-1-HFXNSJ` (A disputer that signed no block above its dispute)](../open-questions.md#oq-spec-notlatest-1-hfxnsj)). The
+forged tail on a pruned first block stays open
 ([`OQ-SPEC-OMIT-1-78TWZY` (The one-milestone omitted-data dispute)](../open-questions.md#oq-spec-omit-1-78twzy)). The
 final-history kills read inbound from an agreed block of that milestone whose snapshot the sender
 holds, not from a posted snapshot ([fraud-proofs.md §3](./fraud-proofs.md)). The exception

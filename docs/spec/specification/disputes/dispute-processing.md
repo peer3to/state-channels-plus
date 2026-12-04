@@ -178,40 +178,57 @@ counter punishing the submitter.
   upload is best effort: the kill lands even when the upload is refused, and the node does not send
   that kill again alone. An upload refused because the evidence period already expired lost that
   race to another auditor's evidence: it is a no-op, with or without a kill in front of it
-  ([`OQ-SPEC-EVIDENCE-RACE-1-TKNWBJ` (Interpreting a lost evidence race)](../open-questions.md#oq-spec-evidence-race-1-tknwbj)). A kill-and-dispute refused as a whole because its kill
-  is moot (the chain refuses it as a race another landing settled, as a lone kill's no-op), at the
-  send or in the block that mined it, sends
-  the node's own upload again without the kill, then the kill alone, and a failed kill stays fatal.
-  The design owner's F6 (2026-12-02) requires: "when the kill causes the revert, resend the upload
-  alone." A kill-and-dispute refused as a whole for another reason, whose kill the chain also
-  refuses when it is checked alone, sends the node's own upload again without the kill; that kill
-  is not sent again, and its refusal fails the dispute once the upload was handled. When that
-  resent upload is refused for a reason the node retries, its own dispute is retried first and the
-  kill's refusal fails the dispute after the retry (Decided (2026-12-04): implementation choice under
-  the design owner's F6: F6 is meant to make the node's upload land). A kill the check alone refuses
-  as moot follows the moot path: the upload is sent again without it and the kill goes alone after
-  it, with no dispute failure (Decided (2026-12-04): implementation choice under the design owner's
-  F6: a refusal another landing settled is the moot kill's no-op, not a dispute failure). A check
-  alone that fails without a refusal (a transport failure) also sends the upload again without the
-  kill, and the kill goes alone after it, handled as a lone kill; a failure of that upload is the
-  upload's own (Decided (2026-12-04): implementation choice under the design owner's F6: the node
-  cannot tell whether the kill caused the revert, and the upload alone does not depend on the
-  kill). Any other failure
-  of the whole (a kill period already over, a kill the chain takes alone, a gas cap below the
-  replay, a refused upload) is handled as the upload's failure, with no resend (Decided
-  (2026-12-04): implementation choice under the design owner's F6: the kill caused the revert only
-  when the chain refuses it alone too; a kill whose kill period is over is not resent around, since
-  the node's evidence period ends no later and the upload alone is refused too). A replacement queued behind the node's own
-  kill-and-dispute (a kill observed while that upload is in flight) is built and uploaded; after
-  the evidence end it is refused as a lost race, a no-op. A window a kill emptied still takes its
-  first replacement after the evidence end. The audit logs the time left until the kill and evidence period ends at its start
-  and with its verdict, and a lone kill logs it at send.
-  The kill stays in one transaction with the node's own dispute, in front of it; the node does
-  not send it alone first to gain time. A node that already disputed the fork sends the kill alone at once,
-  concurrently with its own upload; it does not wait for that upload. Its dispute counts only the
-  slashes known when it was built. A kill landing first therefore keeps a threshold-confirmed
-  dispute from finalizing at upload: it takes the normal window, and the reduction at window end
-  removes the slashed members ([`REQ-DIS-13-SNWKMF`](disputes.md#req-dis-13-snwkmf)).
+  ([`OQ-SPEC-EVIDENCE-RACE-1-TKNWBJ` (Interpreting a lost evidence race)](../open-questions.md#oq-spec-evidence-race-1-tknwbj)). A kill of a dispute that is no longer committed
+  (another kill landed first) never reverts: `applyDisputeFraudProofs` skips that dispute before any
+  check, so the rest of the multicall, the node's upload included, goes on, and a duplicate kill
+  never causes a resend. A kill is moot when the chain changed after it was built so that its
+  evidence no longer holds, with one of these refusals:
+
+    - `RaceConditionOnChainSlashes`: every slash the dispute lists is now on chain, so the
+      on-chain-slashes counter no longer holds.
+    - `RaceConditionGenesisTimestampNotAvailable`: the chain no longer gives the fork's genesis
+      timestamp that a timeout counter needs (the on-chain snapshot moved past that genesis), or not
+      yet (the origin fork's window is in its kill period).
+    - `RaceConditionUnexpectedBlockCalldataPosted`: the latest block's calldata was posted after the
+      timeout counter was built without it.
+    - `RaceConditionBlockHeightTooOld`: the on-chain snapshot passed the block that a nested fraud
+      proof of the kill judges.
+
+    A lone moot kill is a no-op. A kill-and-dispute refused as a whole because its kill is moot, at
+    the send or in the block that mined it, sends
+    the node's own upload again without the kill, then the kill alone, and a failed kill stays fatal.
+    The design owner's F6 (2026-12-02) requires: "when the kill causes the revert, resend the upload
+    alone." A kill-and-dispute refused as a whole for another reason, whose kill the chain also
+    refuses when it is checked alone, sends the node's own upload again without the kill; that kill
+    is not sent again, and its refusal fails the dispute once the upload was handled. When that
+    resent upload is refused for a reason the node retries, its own dispute is retried first and the
+    kill's refusal fails the dispute after the retry (Decided (2026-12-04): implementation choice under
+    the design owner's F6: F6 is meant to make the node's upload land). A kill the check alone refuses
+    as moot follows the moot path: the upload is sent again without it and the kill goes alone after
+    it, with no dispute failure (Decided (2026-12-04): implementation choice under the design owner's
+    F6: a refusal of a kill whose evidence no longer holds is the moot kill's no-op, not a dispute
+    failure). A check
+    alone that fails without a refusal (a transport failure) also sends the upload again without the
+    kill, and the kill goes alone after it, handled as a lone kill; a failure of that upload is the
+    upload's own (Decided (2026-12-04): implementation choice under the design owner's F6: the node
+    cannot tell whether the kill caused the revert, and the upload alone does not depend on the
+    kill). Any other failure
+    of the whole (a kill period already over, a kill the chain takes alone, a gas cap below the
+    replay, a refused upload) is handled as the upload's failure, with no resend (Decided
+    (2026-12-04): implementation choice under the design owner's F6: the kill caused the revert only
+    when the chain refuses it alone too; a kill whose kill period is over is not resent around, since
+    the node's evidence period ends no later and the upload alone is refused too). A replacement queued behind the node's own
+    kill-and-dispute (a kill observed while that upload is in flight) is built and uploaded; after
+    the evidence end it is refused as a lost race, a no-op. A window a kill emptied still takes its
+    first replacement after the evidence end. The audit logs the time left until the kill and evidence period ends at its start
+    and with its verdict, and a lone kill logs it at send.
+    The kill stays in one transaction with the node's own dispute, in front of it; the node does
+    not send it alone first to gain time. A node that already disputed the fork sends the kill alone at once,
+    concurrently with its own upload; it does not wait for that upload. Its dispute counts only the
+    slashes known when it was built. A kill landing first therefore keeps a threshold-confirmed
+    dispute from finalizing at upload: it takes the normal window, and the reduction at window end
+    removes the slashed members ([`REQ-DIS-13-SNWKMF`](disputes.md#req-dis-13-snwkmf)).
+
 - **Kill or slash observed on-chain:** record the offender in the local slash view (a kill is the
   disputer's slash) and exclude it from peer communication. A slash of a still-participating peer on
   an undisputed current fork escalates (Stage 1); a kill that empties the window triggers
@@ -312,8 +329,10 @@ evidence after a kill follows first-wins semantics. An auditor's kill-and-disput
 replacement upload refused because the evidence period already expired lost that race: it is a
 no-op and the node stays live ([`OQ-SPEC-EVIDENCE-RACE-1-TKNWBJ` (Interpreting a lost evidence race)](../open-questions.md#oq-spec-evidence-race-1-tknwbj)). In a kill-and-dispute the upload is
 best effort: the kill in front of it lands even when the upload is refused, and is not sent again
-alone. A kill-and-dispute refused as a whole because its kill is moot sends the node's own upload
-again without the kill, then its kill alone. One refused as a whole by a kill the chain also
+alone. A kill of a dispute another kill already removed never reverts, so it never causes a resend. A
+kill-and-dispute refused as a whole because its kill is moot (one of the refusals named in Stage 5:
+on-chain slashes, genesis timestamp not available, unexpected block calldata posted, block height
+too old) sends the node's own upload again without the kill, then its kill alone. One refused as a whole by a kill the chain also
 refuses alone, for a reason other than a late kill, sends the node's own upload again without the
 kill and then fails with the kill's refusal; any other failure of the whole is the upload's, and a
 failed late kill stays fatal. An invalid first dispute does not delay the peer's own replacement until another valid dispute appears; kill precedes replacement and its expected slash is included, even for a departed submitter. Redundant on-chain actions MUST NOT occur when

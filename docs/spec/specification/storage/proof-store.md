@@ -432,8 +432,10 @@ Coordinated posting is future work.
   ([`REQ-BLOCK-PIPE-2-PCXNT6` (Complete pre-execution validation)](../block-progression/block-processing.md#req-block-pipe-2-pcxnt6)). A dispute audit that lacks a
   milestone snapshot or the replay base state does not judge that proof and stores no counter from
   it; its state-free checks and the own dispute upload still run
-  ([`REQ-SP-9-RNXP56`](../disputes/state-proofs.md#req-sp-9-rnxp56)). Reduce data that is not held is no result and is asked again;
-  synchronization serving is unchanged. A re-root first re-roots the record's own hops; when that
+  ([`REQ-SP-9-RNXP56`](../disputes/state-proofs.md#req-sp-9-rnxp56)). Reduce data that is not held is no result and is asked again:
+  current behaviour, accepted for now by the design owner (review of 2026-12-04); a missing
+  required winning state as an invariant error is follow-up work outside this change.
+  Synchronization serving is unchanged. A re-root first re-roots the record's own hops; when that
   fails and the state at the new anchor is not held, the record is kept unchanged, and no extra
   history is retained for that fallback.
 - Known limit: a base-layer revert of an adoption the node already re-rooted on leaves a stored

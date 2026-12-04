@@ -144,9 +144,12 @@ of a dispute must contain at least one block that we did not prune and that we a
 the dispute either posts its auditing data, or we kill it as not latest state." and "That block and
 its snapshot are known to us, so we know its inbound height. G is at or below that block, so G's
 inbound height is ≤ that snapshot's inbound height. We use that snapshot for the inbound comparison
-of the kill."). `NotLatestState` needs a block the disputer signed above the dispute's latest block;
-a dispute whose disputer signed none, and that the auditor cannot judge, is accepted. Whether a new
-kill should cover it is open for the design owner
+of the kill."). The design owner qualified that wording on 2026-12-04 for the normal exit case: an
+exited participant's later blocks become final without its signature, and "being behind alone is
+no reason to kill her dispute or slash her". `NotLatestState` is used only when its evidence exists,
+a block the disputer signed above the dispute's latest block. A dispute whose disputer signed none,
+and that the auditor cannot judge, is accepted; the node then uploads its newer view as its own
+dispute, and reduction picks it
 ([`OQ-SPEC-NOTLATEST-1-HFXNSJ` (A disputer that signed no block above its dispute)](../open-questions.md#oq-spec-notlatest-1-hfxnsj)).
 
 The conflict kill's F is limited the same way. Its final points are the auditor's stored proof's
