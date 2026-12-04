@@ -8,3 +8,4 @@
   Partial: `openChannelGenesis` is pure by signature, but the balance total of the returned genesis is integrator-owned and not checked by the manager's `open` ([`OQ-19-Y8FDQX` (Channel-balance invariant enforcement points)](../../../../open-questions.md#oq-19-y8fdqx)).
 - [`REQ-ENFSM-2-G4HBKG` (Adapter confinement)](../../../../../specification/enforcement/execution-and-consumer.md#req-enfsm-2-g4hbkg)
   Contradicts: `deposit` and `withdraw` are reachable directly through the proxy `fallback`, not only through manager-owned paths ([`OQ-17-6Z5Q0J` (Consumer-facet functions are externally reachable)](../../../../open-questions.md#oq-17-6z5q0j)).
+- [`REQ-ENFSNAP-5-WY8M4P` (Close-out of a channel's residual)](../../../../../specification/enforcement/snapshot-adoption.md#req-enfsnap-5-wy8m4p)

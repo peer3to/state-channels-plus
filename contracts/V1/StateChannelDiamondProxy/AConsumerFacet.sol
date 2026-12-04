@@ -13,5 +13,7 @@ abstract contract AConsumerFacet is StateChannelManagerStorage {
 
     function deposit(JoinChannel memory joinChannel) external virtual returns (bool);
 
+    /// An exit to address(0) is a closing channel's residual (custody no participant owns); the consumer chooses
+    /// where it goes
     function withdraw(ExitChannel memory exitChannel) external virtual returns (bool);
 }

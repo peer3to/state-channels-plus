@@ -4,8 +4,28 @@ import {Vm} from "forge-std/Vm.sol";
 import {DiamondHarness} from "../harness/DiamondHarness.sol";
 import {StateChannelManagerInterface} from "../../../contracts/V1/StateChannelManagerInterface.sol";
 import {StateChannelManagerEvents} from "../../../contracts/V1/StateChannelManagerEvents.sol";
+import {AConsumerFacet} from "../../../contracts/V1/StateChannelDiamondProxy/AConsumerFacet.sol";
+import {StateChannelCommon} from "../../../contracts/V1/StateChannelDiamondProxy/StateChannelCommon.sol";
 import "../../../contracts/V1/types/DataTypes.sol";
 import "../../../contracts/V1/types/ProofTypes.sol";
+
+/// Etched over the diamond for one call: writes what an expired dispute window that reduced the channel's current
+/// fork leaves in storage.
+contract ReducedForkSeeder is StateChannelCommon {
+    /// the current fork's window expired and reduced to `toForkId` a challenge period ago; returns the genesis time
+    function seedReducedFork(bytes32 channelId, bytes32 toForkId) external returns (uint256 genesisTimestamp) {
+        bytes32 fromForkId = stateSnapshots[channelId].forkId;
+        DisputeWindow storage window = disputeData[channelId].disputeWindowMap[fromForkId];
+        uint256 evidence = _getEvidenceTime();
+        window.forkId = fromForkId;
+        window.evidence.creationTimestamp = block.timestamp - 2 * evidence;
+        window.evidence.lastEvidenceSubmissionTimestamp = block.timestamp - 2 * evidence;
+        window.reducedResult.forkId = toForkId;
+        window.reducedResult.timestamp = block.timestamp - evidence;
+        disputeData[channelId].disputedForks.push(fromForkId);
+        return block.timestamp - evidence;
+    }
+}
 
 contract StateSnapshotFacetOpenChannelRegistryTest is DiamondHarness {
     StateChannelManagerInterface internal diamond;
@@ -92,6 +112,76 @@ contract StateSnapshotFacetOpenChannelRegistryTest is DiamondHarness {
         assertFalse(diamond.hasInboundMessageBlock(CHANNEL_A, openInboundHash), "below the head pruned");
     }
 
+    function test_updateStateSnapshotSameFork_finalClosePaysTheResidualToAddressZero() public {
+        _openChannel(CHANNEL_A, _privateKeys());
+        _deposit(CHANNEL_A, ALICE_PK, 5);
+        ExitChannel memory residual = ExitChannel({participant: address(0), balance: Balance({amount: 5, data: ""})});
+
+        vm.expectCall(address(consumerFacet), abi.encodeCall(AConsumerFacet.withdraw, (residual)), 1);
+        vm.recordLogs();
+        _closeChannel(CHANNEL_A);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+
+        assertEq(diamond.getChannelBalance(CHANNEL_A).totalWithdrawals.amount, 5, "the residual is withdrawn");
+        Balance[] memory updates = _withdrawalUpdates(logs, CHANNEL_A);
+        assertEq(updates.length, 2, "the outbound update, then the residual");
+        assertEq(updates[1].amount, 5, "the last update carries the residual");
+    }
+
+    function test_updateStateSnapshotSameFork_finalCloseWithNoResidualPaysNothing() public {
+        _openChannel(CHANNEL_A, _privateKeys());
+
+        vm.expectCall(address(consumerFacet), abi.encodeWithSelector(AConsumerFacet.withdraw.selector), 0);
+        vm.recordLogs();
+        _closeChannel(CHANNEL_A);
+
+        assertEq(diamond.getChannelBalance(CHANNEL_A).totalWithdrawals.amount, 0);
+        assertEq(_withdrawalUpdates(vm.getRecordedLogs(), CHANNEL_A).length, 1, "only the outbound update");
+    }
+
+    function test_updateStateSnapshotFork_adoptingAZeroParticipantForkPaysTheResidualToAddressZero() public {
+        vm.warp(1_000_000);
+        _openChannel(CHANNEL_A, _privateKeys());
+        _deposit(CHANNEL_A, ALICE_PK, 5);
+        StateSnapshot memory current = diamond.getStateSnapshot(CHANNEL_A);
+        ChannelBalance memory balance = diamond.getChannelBalance(CHANNEL_A);
+        // the reduced fork's genesis: nobody left, the deposit counted at its inbound head
+        StateSnapshot memory genesis;
+        genesis.snapshotData = current.snapshotData;
+        genesis.snapshotData.participants = new address[](0);
+        genesis.snapshotData.originForkId = current.forkId;
+        genesis.snapshotData.latestInboundMessageBlockHash = balance.latestInboundMessageBlockHash;
+        genesis.snapshotData.latestInboundMessageBlockHeight = balance.latestInboundMessageBlockHeight;
+        genesis.forkId = keccak256(abi.encode(genesis.snapshotData));
+        bytes memory proxyCode = address(diamond).code;
+        vm.etch(address(diamond), type(ReducedForkSeeder).runtimeCode);
+        genesis.timestamp = ReducedForkSeeder(address(diamond)).seedReducedFork(CHANNEL_A, genesis.forkId);
+        vm.etch(address(diamond), proxyCode);
+        ExitChannel memory residual = ExitChannel({participant: address(0), balance: Balance({amount: 5, data: ""})});
+
+        vm.expectCall(address(consumerFacet), abi.encodeCall(AConsumerFacet.withdraw, (residual)), 1);
+        diamond.updateStateSnapshotFork(CHANNEL_A, genesis, new MessageBlock[](0));
+
+        (bool open,) = diamond.isChannelOpen(CHANNEL_A);
+        assertFalse(open, "the adopted fork closes the channel");
+        assertEq(diamond.getChannelBalance(CHANNEL_A).totalWithdrawals.amount, 5, "the residual is withdrawn");
+    }
+
+    function test_updateStateSnapshotSameFork_openChannelKeepsItsCustody() public {
+        _openChannel(CHANNEL_A, _privateKeys());
+        _deposit(CHANNEL_A, ALICE_PK, 5);
+        address[] memory participants = new address[](2);
+        participants[0] = vm.addr(ALICE_PK);
+        participants[1] = vm.addr(BOB_PK);
+        (MilestoneProof[] memory proofs, StateSnapshot[] memory snapshots) =
+            _makeSameForkSnapshot(CHANNEL_A, participants, _privateKeys());
+
+        vm.expectCall(address(consumerFacet), abi.encodeWithSelector(AConsumerFacet.withdraw.selector), 0);
+        diamond.updateStateSnapshotSameFork(CHANNEL_A, proofs, snapshots, new MessageBlock[](0));
+
+        assertEq(diamond.getChannelBalance(CHANNEL_A).totalWithdrawals.amount, 0);
+    }
+
     function test_lifecycleEvents_reconstructPagedOpenChannelRegistry() public {
         vm.recordLogs();
         _openThreeChannels();
@@ -156,6 +246,23 @@ contract StateSnapshotFacetOpenChannelRegistryTest is DiamondHarness {
         });
         vm.prank(address(diamond));
         (messageBlock,,) = diamond.depositAssetsComposable(joins, true);
+    }
+
+    function _withdrawalUpdates(Vm.Log[] memory logs, bytes32 channelId)
+        internal
+        pure
+        returns (Balance[] memory updates)
+    {
+        updates = new Balance[](logs.length);
+        uint256 count;
+        for (uint256 i = 0; i < logs.length; i++) {
+            if (logs[i].topics.length < 2 || logs[i].topics[1] != channelId) continue;
+            if (logs[i].topics[0] != StateChannelManagerEvents.WithdrawalsUpdated.selector) continue;
+            updates[count++] = abi.decode(logs[i].data, (Balance));
+        }
+        assembly {
+            mstore(updates, count)
+        }
     }
 
     function _assertRegistry(bytes32[] memory expected) internal view {

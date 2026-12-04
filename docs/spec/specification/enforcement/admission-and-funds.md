@@ -105,6 +105,4 @@ radius to the submitted batch.
 
 ## Future Work
 
-_Non-normative._ Treasury destination for residual funds when a channel closes at zero
-participants (open design note in the current snapshot-housekeeping path); admission-policy hooks
-once the off-chain admission filter is decided ([`OQ-10-04YNC4` (Spectate/join failure-point details)](../open-questions.md#oq-10-04ync4)).
+_Non-normative._ Admission-policy hooks once the off-chain admission filter is decided ([`OQ-10-04YNC4` (Spectate/join failure-point details)](../open-questions.md#oq-10-04ync4)).
