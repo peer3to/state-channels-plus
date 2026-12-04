@@ -52,7 +52,7 @@ describe("Unit: syncedProofConflictDetected", function () {
             });
         });
 
-        it("no pair and the own history stands → SUCCESS: no proof, no dispute (no chain path yet)", async function () {
+        it("no pair, no proof of conflicting final histories and the own history stands → SUCCESS: no proof, no dispute", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 2);
             const observer = h.getPeer(0);

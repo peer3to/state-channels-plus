@@ -3736,3 +3736,34 @@ chain's head, which holds the JOIN, and its event recovery searches logs only fr
 state's timestamp. A side chain built after the JOIN was posted puts the JOIN's log before that
 timestamp, so the dispute build throws until the requester holds the JOIN. The test lets the JOIN
 arrive before it releases the build.
+
+<a id="find-sync-sidechain-2-c50pxj"></a>
+
+### FIND-SYNC-SIDECHAIN-2-C50PXJ — Divergences the conflicting-final-histories proof does not cover
+
+A participant that detects by sync that a served threshold-final history conflicts with its own
+final history sends the proof of the two conflicting final histories with its dispute upload in one
+transaction ([`REQ-FP-10-2FZ8GT` (Two conflicting final histories)](../specification/disputes/fraud-proofs.md#req-fp-10-2fz8gt),
+[`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](../specification/peer-communication/synchronization.md#req-sync-5-m7w6jx)).
+These divergences get no such proof:
+
+- **Re-root conflict.** A conflict found against a history rooted at an earlier chain anchor has
+  no chain path: the chain stores only the current anchor, and both walks start from it.
+- **Signature-level double signature.** Two signatures by one signer over one message have no
+  on-chain proof type; they are punished off chain only (`SignerRecoveryCache`, `P2PManager`).
+- **Own history loses only.** When only the reverse kill holds, the node disputes without the
+  proof: the reverse kill's set comes from the node's own history, so the received proof is not
+  the history H the chain would judge.
+- **Pruned inbound head.** A history whose inbound head the chain pruned cannot be proven: the
+  judgement reverts with `ErrorInboundMessageBlockNotStored` and the node sends no proof.
+
+Known limits of the built path (2026-12-04), not decisions: a proof built on a chain snapshot that
+then moves reverts the call with `RaceConditionAnchorSnapshotMoved`; the retry drops the proof
+instead of rebuilding it. The dispute upload does not plan the calldata of the fraud proofs and the
+upload together: at 32 participants the proof alone is 40,868 bytes (conflict form) or 43,172
+bytes (regression form), so with an upload at its 30,720-byte cap the call passes the 65,536-byte
+calldata bound. A slash set that holds the sending node's own address, which arises only when the
+node's own key signed both histories, slashes the sender in the same call and its own upload then
+fails.
+
+**Status:** Open; known limit, no chain path today.

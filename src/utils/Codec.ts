@@ -22,6 +22,7 @@ import {
     InvalidTimestampProofEthersType,
     WrongGenesisProofEthersType,
     ForgedInboundMessageBlockProofEthersType,
+    ConflictingFinalHistoriesProofEthersType,
     DisputeAuditingDataEthersType,
     DisputeNotLatestStateProofEthersType,
     DisputeInvalidOutputStateProofEthersType,
@@ -107,7 +108,8 @@ import {
     BlockInvalidStateTransitionProofStruct,
     InvalidTimestampProofStruct,
     WrongGenesisProofStruct,
-    ForgedInboundMessageBlockProofStruct
+    ForgedInboundMessageBlockProofStruct,
+    ConflictingFinalHistoriesProofStruct
 } from "@typechain-types/contracts/V1/types/FraudProofTypes";
 import { ethers } from "ethers";
 
@@ -116,7 +118,8 @@ export type FraudStruct =
     | BlockInvalidStateTransitionProofStruct
     | InvalidTimestampProofStruct
     | WrongGenesisProofStruct
-    | ForgedInboundMessageBlockProofStruct;
+    | ForgedInboundMessageBlockProofStruct
+    | ConflictingFinalHistoriesProofStruct;
 
 export type DisputeFraudStruct =
     | DisputeNotLatestStateStruct
@@ -235,6 +238,10 @@ export class Codec {
         [
             FraudProofType.ForgedInboundMessageBlock,
             ForgedInboundMessageBlockProofEthersType
+        ],
+        [
+            FraudProofType.ConflictingFinalHistories,
+            ConflictingFinalHistoriesProofEthersType
         ],
         // Dispute fraud proofs
         [
@@ -486,6 +493,10 @@ export class Codec {
         encoded: Bytes,
         type: FraudProofType.ForgedInboundMessageBlock
     ): ForgedInboundMessageBlockProofStruct;
+    public static decode(
+        encoded: Bytes,
+        type: FraudProofType.ConflictingFinalHistories
+    ): ConflictingFinalHistoriesProofStruct;
     public static decode(
         encoded: Bytes,
         type: DisputeFraudProofType.DisputeNotLatestState

@@ -933,6 +933,15 @@ class DisputeManager {
                     );
                     attempt.retryWithoutStaleProof = true;
                 },
+                // the chain snapshot moved after a conflicting-final-histories
+                // proof was built on it -> rebuild: construction leaves it out
+                RaceConditionAnchorSnapshotMoved: () => {
+                    this.logger.info(
+                        "dispute retry: a conflicting-final-histories proof built on another chain snapshot",
+                        { forkId, channelId: this.channelId }
+                    );
+                    attempt.retryWithoutStaleProof = true;
+                },
                 // the chain inbound head moved past our anchor (a join landed
                 // after construction, or our inbound store lags): the marker
                 // rolls back below and we retry from the chain's head

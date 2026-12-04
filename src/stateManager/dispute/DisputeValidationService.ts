@@ -17,6 +17,7 @@ import {
 import type StateProofModule from "@/stateProof/StateProofModule";
 import {
     type FinalHistory,
+    type FinalHistoryKill,
     ProofTier,
     type ProofTierWalk,
     type StateProofEvidence
@@ -24,7 +25,12 @@ import {
 import Storage from "@/storage";
 import type { BlockPredecessor } from "@/storage/QueueStorage";
 import { timeoutWaitTime } from "@/types";
-import { DisputeFraudProofType } from "@/types/sol-enums";
+import {
+    DisputeFraudProofType,
+    FraudProofType,
+    toSolidityDisputeFraudProofType,
+    toSolidityFraudProofType
+} from "@/types/sol-enums";
 import {
     Address,
     BlockOrSnapshot,
@@ -61,8 +67,17 @@ import {
     DisputeAuditingDataStruct,
     DisputeStruct
 } from "@typechain-types/contracts/V1/types/DisputeTypes";
+import { ConflictingFinalHistoriesProofStruct } from "@typechain-types/contracts/V1/types/FraudProofTypes";
 import { StateProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
 import { type BytesLike, ethers } from "ethers";
+
+/** The chain errors that give no verdict on a final-history counter (custom error name -> log message). */
+const NO_CHAIN_VERDICT: Record<string, string> = {
+    ErrorInboundMessageBlockNotStored:
+        "Chain knows no inbound height for a compared snapshot: no final-history counter",
+    RaceConditionAnchorSnapshotMoved:
+        "Chain snapshot moved since the conflicting-final-histories proof read it: no proof"
+};
 
 enum FinalHistoryOutcome {
     /** no final-history counter */
@@ -154,8 +169,8 @@ export default class DisputeValidationService {
     }
 
     /**
-     * The slash set of each final-history counter the chain accepts against
-     * `stateProof` with F from `history`, none stored. The proof is judged
+     * Each final-history kill the chain accepts against `stateProof` with F
+     * from `history`, none stored. The proof is judged
      * as the state proof of a synthetic dispute of `forkId` that carries
      * nothing else, so it never reaches a commitment check. Empty when no
      * kill holds: the proof then shows no conflict with that history.
@@ -165,7 +180,7 @@ export default class DisputeValidationService {
         stateProof: StateProofStruct,
         evidence: StateProofEvidence,
         history: FinalHistory
-    ): Promise<Address[][]> {
+    ): Promise<FinalHistoryKill[]> {
         const dispute: DisputeStruct = {
             input: {
                 channelId: this.stateManager.channelId,
@@ -186,7 +201,103 @@ export default class DisputeValidationService {
         };
         return (
             await this.findFinalHistoryCounters(dispute, evidence, history)
-        ).map(({ slashes }) => slashes);
+        ).map(({ slashes, killType, kill }) => ({
+            slashes,
+            killType,
+            encodedKill: Codec.encode(kill, killType)
+        }));
+    }
+
+    /**
+     * The fraud proof that `stateProof`, the history H, conflicts with a
+     * final history: H with one of `kills` (each found against H judged as a
+     * dispute's state proof, `findSyntheticDisputeKills`) and the chain
+     * snapshot both walks start from. The chain judges each
+     * (`isConflictingFinalHistories`: H final, the kill holds, its slash set
+     * not empty); among those it accepts, the one whose `applyFraudProofs`
+     * fits one transaction and slashes the most addresses
+     * (`chooseFinalHistoryCounter`). Undefined when the chain accepts none,
+     * or none fits.
+     */
+    public async proveConflictingFinalHistories(
+        forkId: ForkId,
+        stateProof: StateProofStruct,
+        evidence: StateProofEvidence,
+        kills: FinalHistoryKill[]
+    ): Promise<ConflictingFinalHistoriesProofStruct | undefined> {
+        const channelId = this.stateManager.channelId;
+        const anchorSnapshotHash = StateSnapshot.from(
+            await this.stateChannelManagerContract.getStateSnapshot(channelId)
+        ).hash;
+        const { maxTransactionBytes } = this.stateManager.disputeManager;
+        const candidates = [];
+        for (const { slashes, killType, encodedKill } of kills) {
+            const proof: ConflictingFinalHistoriesProofStruct = {
+                history: {
+                    channelId,
+                    forkId,
+                    stateProof,
+                    genesisStateSnapshotData: evidence.genesisStateSnapshotData,
+                    milestoneSnapshots: evidence.milestoneSnapshots
+                },
+                killType: toSolidityDisputeFraudProofType(killType),
+                encodedKill,
+                anchorSnapshotHash,
+                slashes
+            };
+            const accepted = await this.acceptedSlashes(
+                this.stateChannelManagerContract.isConflictingFinalHistories.staticCall(
+                    channelId,
+                    proof
+                )
+            );
+            if (!accepted) continue;
+            const chosen = { ...proof, slashes: accepted };
+            candidates.push({
+                proof: chosen,
+                slashes: accepted,
+                killBytes: ethers.dataLength(
+                    this.stateChannelManagerContract.interface.encodeFunctionData(
+                        "applyFraudProofs",
+                        [
+                            [
+                                {
+                                    proofType: toSolidityFraudProofType(
+                                        FraudProofType.ConflictingFinalHistories
+                                    ),
+                                    participant: accepted[0],
+                                    encodedProof: Codec.encode(
+                                        chosen,
+                                        FraudProofType.ConflictingFinalHistories
+                                    )
+                                }
+                            ],
+                            { channelId }
+                        ]
+                    )
+                )
+            });
+        }
+        const chosen = chooseFinalHistoryCounter(
+            candidates,
+            maxTransactionBytes
+        );
+        if (!chosen) return undefined;
+        if (chosen.killBytes > maxTransactionBytes) {
+            this.logger.warn(
+                "Conflicting-final-histories proof exceeds the transaction calldata limit: it is not sent",
+                {
+                    forkId,
+                    ...LoggerUtils.getTransactionSizeMetadata(
+                        chosen.killBytes,
+                        maxTransactionBytes
+                    ),
+                    ...LoggerUtils.getSlashSetMetadata(chosen.slashes)
+                }
+            );
+            return undefined;
+        }
+        return chosen.proof;
     }
 
     /** `validateDispute` while its fork is held. */
@@ -438,6 +549,9 @@ export default class DisputeValidationService {
             if (!slashes) continue;
             counters.push({
                 slashes,
+                killType:
+                    DisputeFraudProofType.DisputeConflictsWithFinalState as const,
+                kill: proof,
                 killBytes: this.killBytes(
                     dispute,
                     DisputeFraudProofType.DisputeConflictsWithFinalState,
@@ -513,6 +627,9 @@ export default class DisputeValidationService {
             if (!slashes) continue;
             counters.push({
                 slashes,
+                killType:
+                    DisputeFraudProofType.DisputeFinalPointRegression as const,
+                kill: proof,
                 killBytes: this.killBytes(
                     dispute,
                     DisputeFraudProofType.DisputeFinalPointRegression,
@@ -1748,8 +1865,9 @@ export default class DisputeValidationService {
     /**
      * The chain's verdict on a final-history counter: the addresses its kill
      * slashes when the chain accepts it, else undefined. The chain has no
-     * verdict when it knows no inbound height for a compared snapshot: no
-     * counter then. Any other error is rethrown.
+     * verdict when it knows no inbound height for a compared snapshot, or
+     * when its snapshot moved since a conflicting-final-histories proof read
+     * it: no counter then. Any other error is rethrown.
      */
     private async acceptedSlashes(
         verdict: Promise<[boolean, string[]]>
@@ -1759,12 +1877,11 @@ export default class DisputeValidationService {
             return isKill ? slashes.map(getChecksumAddress) : undefined;
         } catch (error) {
             const custom = tryDecodeCustomError(error);
-            if (custom?.name !== "ErrorInboundMessageBlockNotStored")
-                throw error;
-            this.logger.info(
-                "Chain knows no inbound height for a compared snapshot: no final-history counter",
-                { customError: LoggerUtils.getCustomEvmErrorMetadata(custom) }
-            );
+            const reason = custom && NO_CHAIN_VERDICT[custom.name];
+            if (!reason) throw error;
+            this.logger.info(reason, {
+                customError: LoggerUtils.getCustomEvmErrorMetadata(custom)
+            });
             return undefined;
         }
     }

@@ -16,6 +16,7 @@ import {
 import {
     type AnchorInput,
     type BlockPair,
+    type DoubleSignedPair,
     type BuiltStateProof,
     type CompactionInput,
     ConflictBasis,
@@ -84,6 +85,7 @@ import {
     BlockConfirmationStruct,
     StateSnapshotStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
+import type { ConflictingFinalHistoriesProofStruct } from "@typechain-types/contracts/V1/types/FraudProofTypes";
 import {
     MilestoneProofStruct,
     StateProofStruct
@@ -1179,12 +1181,16 @@ class StateProofModule {
         // verified history conflicting with what this peer executed
         const executedPairs = this.findExecutedConflicts(stateProof, walk);
         if (executedPairs.length > 0)
-            return this.toConflict(walk, executedPairs, {
-                loser: ConflictLoser.Own,
-                doubleSigners: [],
-                isFromFinalPoint: true,
-                isBelowFinalPoint
-            });
+            return this.toConflict(
+                walk,
+                this.withDoubleSigners(executedPairs),
+                {
+                    loser: ConflictLoser.Own,
+                    doubleSigners: [],
+                    isFromFinalPoint: true,
+                    isBelowFinalPoint
+                }
+            );
         const base = this.getReplayBase(received, walk, lastRun);
         if (!base)
             return {
@@ -1632,7 +1638,11 @@ class StateProofModule {
      * one its dispute would carry, through its latest block with the tail,
      * `tryBuildStateProof`; F comes from the received hops,
      * `getReceivedFinalHistory`): its own history loses. Both directions:
-     * both lose. Otherwise a held block that differs from a checked one is a
+     * both lose. When a kill holds against the received proof and one of
+     * its supporters is no double signer of a block pair, the verdict
+     * carries the fraud proof that the two final histories conflict, with
+     * the received proof as its history (`proveConflictingFinalHistories`).
+     * Otherwise a held block that differs from a checked one is a
      * conflict no kill decides; with none, the proof shows no conflict but
      * cannot be checked from the final point (`undecided`), or it is an old
      * proof (`known`) when it ends below the final point.
@@ -1673,21 +1683,44 @@ class StateProofModule {
                 : reverseKills.length > 0
                   ? ConflictLoser.Own
                   : undefined;
-        if (loser || blockPairs.length > 0)
-            return this.toConflict(walk, blockPairs, {
-                loser,
-                doubleSigners: [...new Set(kills.flat())],
-                isFromFinalPoint: false,
-                isBelowFinalPoint
-            });
-        if (!isBelowFinalPoint) return { kind: "undecided", walk };
-        const compaction = await this.findBelowFinalPointCompaction(
-            received,
-            walk
-        );
-        return compaction
-            ? { kind: "known", isBelowFinalPoint: true, walk, compaction }
-            : { kind: "known", isBelowFinalPoint: true, walk };
+        if (!loser && blockPairs.length === 0) {
+            if (!isBelowFinalPoint) return { kind: "undecided", walk };
+            const compaction = await this.findBelowFinalPointCompaction(
+                received,
+                walk
+            );
+            return compaction
+                ? { kind: "known", isBelowFinalPoint: true, walk, compaction }
+                : { kind: "known", isBelowFinalPoint: true, walk };
+        }
+        const pairs = this.withDoubleSigners(blockPairs);
+        // a pair proves its double signers (never this peer)
+        const proven = new Set([
+            this.ports.getSignerAddress(),
+            ...pairs.flatMap(({ doubleSigners }) => [...doubleSigners])
+        ]);
+        const supporters = [
+            ...new Set(kills.flatMap(({ slashes }) => slashes))
+        ];
+        // the proof of the two conflicting final histories is built for a
+        // supporter no pair proves: no pair, or a virtual vote only
+        const finalHistoriesProof = supporters.some(
+            (supporter) => !proven.has(supporter)
+        )
+            ? await this.ports.proveConflictingFinalHistories(
+                  forkId,
+                  stateProof,
+                  evidence,
+                  kills
+              )
+            : undefined;
+        return this.toConflict(walk, pairs, {
+            loser,
+            doubleSigners: supporters,
+            finalHistoriesProof,
+            isFromFinalPoint: false,
+            isBelowFinalPoint
+        });
     }
 
     /**
@@ -1696,10 +1729,11 @@ class StateProofModule {
      */
     private toConflict(
         walk: ProofTierWalk,
-        blockPairs: BlockPair[],
+        blockPairs: DoubleSignedPair[],
         found: {
             loser?: ConflictLoser;
             doubleSigners: Address[];
+            finalHistoriesProof?: ConflictingFinalHistoriesProofStruct;
             isFromFinalPoint: boolean;
             isBelowFinalPoint: boolean;
         }
@@ -1712,20 +1746,25 @@ class StateProofModule {
                     ? ConflictBasis.SameHeight
                     : ConflictBasis.InboundRegression,
             ...found,
-            blockPairs: blockPairs.map((pair) => ({
-                ...pair,
-                doubleSigners: findDoubleSigners(
-                    pair.held,
-                    pair.received,
-                    this.ports.getSignerAddress()
-                )
-            })),
+            blockPairs,
             walk,
             ownPoint:
                 this.getView(forkId)?.finalized ??
                 getGenesisSnapshot(this.storage, forkId),
             receivedPoint: walk.finalizedSnapshot
         };
+    }
+
+    /** Each pair with its double signers. */
+    private withDoubleSigners(blockPairs: BlockPair[]): DoubleSignedPair[] {
+        return blockPairs.map((pair) => ({
+            ...pair,
+            doubleSigners: findDoubleSigners(
+                pair.held,
+                pair.received,
+                this.ports.getSignerAddress()
+            )
+        }));
     }
 
     /**

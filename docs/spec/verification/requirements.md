@@ -530,6 +530,9 @@ Specification cases tested: 317/341. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5
 [`REQ-FP-9-QG4PW5` (The fraud-proof taxonomy MUST NOT be treated as complete)](../specification/disputes/fraud-proofs.md#req-fp-9-qg4pw5)
 Specification cases tested: 0/9.
 
+[`REQ-FP-10-2FZ8GT` (Two conflicting final histories)](../specification/disputes/fraud-proofs.md#req-fp-10-2fz8gt)
+Specification cases tested: 19/19.
+
 [`REQ-GOSSIP-1-HTK3NX` (Thin attributed ingress)](../specification/peer-communication/block-gossip.md#req-gossip-1-htk3nx)
 Specification cases tested: 0/4.
 
@@ -999,7 +1002,7 @@ Specification cases tested: 0/3.
 Specification cases tested: 22/22.
 
 [`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](../specification/peer-communication/synchronization.md#req-sync-5-m7w6jx)
-Specification cases tested: 33/33.
+Specification cases tested: 34/34.
 
 [`REQ-TIME-1-FM4651` (Chain time is authoritative)](../specification/protocol-model/time.md#req-time-1-fm4651)
 Specification cases tested: 0/12.

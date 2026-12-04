@@ -348,7 +348,7 @@ describe("Unit: StateProofModule received proof verdicts", function () {
             });
         });
 
-        it("a final point at its own final height that consumed a JOIN more, killing only its own history → conflict below the final point, its own history loses", async function () {
+        it("a final point at its own final height that consumed a JOIN more → conflict below the final point, both histories lose: the conflict kill compares no inbound heights, so each final point kills the other history", async function () {
             const h = TestSession.getHarness();
             const staged = await stageOwnHistoryBehindServedInbound(h);
 
@@ -360,7 +360,7 @@ describe("Unit: StateProofModule received proof verdicts", function () {
 
             expect(verdict).to.deep.include({
                 kind: "conflict",
-                loser: ConflictLoser.Own,
+                loser: ConflictLoser.Both,
                 isFromFinalPoint: false
             });
         });

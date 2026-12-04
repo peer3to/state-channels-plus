@@ -66,7 +66,7 @@ Existing `OQ-*` IDs are preserved; new questions use the layer-scoped namespace 
 | [`OQ-SPEC-KILL-SLASH-1-SKT6EY`](open-questions.md#oq-spec-kill-slash-1-skt6ey)             | Slash set of the final-history kills from a threshold-final milestone                                                                                       | Specification analysis                        | [disputes/fraud-proofs.md](./disputes/fraud-proofs.md)                                                                                                                                                                     | Decided by the design owner (review of 2026-12-04)                                    |
 | [`OQ-SPEC-OMIT-1-78TWZY`](open-questions.md#oq-spec-omit-1-78twzy)                         | The one-milestone omitted-data dispute                                                                                                                      | Specification analysis                        | [security/data-availability.md](./security/data-availability.md)                                                                                                                                                           | Decided by the design owner (review of 2026-12-04)                                    |
 | [`OQ-SPEC-NOTLATEST-1-HFXNSJ`](open-questions.md#oq-spec-notlatest-1-hfxnsj)               | A disputer that signed no block above its dispute                                                                                                           | Specification analysis                        | [disputes/fraud-proofs.md](./disputes/fraud-proofs.md), [disputes/state-proofs.md](./disputes/state-proofs.md)                                                                                                             | Decided (design owner, 2026-12-04)                                                    |
-| [`OQ-SPEC-SYNC-SIDECHAIN-1-XPVQ7D`](open-questions.md#oq-spec-sync-sidechain-1-xpvq7d)     | Acting on a side chain found in synchronization                                                                                                             | Specification analysis                        | [peer-communication/synchronization.md](./peer-communication/synchronization.md), [block-progression/block-processing.md](./block-progression/block-processing.md)                                                         | Decided (design owner); lone conflicting history open for the design owner            |
+| [`OQ-SPEC-SYNC-SIDECHAIN-1-XPVQ7D`](open-questions.md#oq-spec-sync-sidechain-1-xpvq7d)     | Acting on a side chain found in synchronization                                                                                                             | Specification analysis                        | [peer-communication/synchronization.md](./peer-communication/synchronization.md), [block-progression/block-processing.md](./block-progression/block-processing.md)                                                         | Decided by the design owner (review of 2026-12-04)                                    |
 | [`OQ-SPEC-SYNC-STALE-1-CJTJ6S`](open-questions.md#oq-spec-sync-stale-1-cjtj6s)             | Too-old sync and fork-adoption blacklist policy                                                                                                             | Specification analysis                        | [peer-communication/synchronization.md](./peer-communication/synchronization.md)                                                                                                                                           | Too-old case decided (2026-12-04); fork-adoption race accepted for now (design owner) |
 
 ## Register assumptions and constraints
@@ -1252,14 +1252,22 @@ executes or audits it; and a re-root verdict is acted on as an unknown snapshot 
 (a spectator aborts the channel for a snapshot of its own fork, a participant or a pending joiner stops fatally), a synchronization to the snapshot for behind, and a retry at the next chain event for
 undecided ([`REQ-PROOFSTORE-4-XB8Z9W` (Re-rooting on a chain anchor advance)](storage/proof-store.md#req-proofstore-4-xb8z9w)).
 
-**Open for the design owner (2026-12-04):** two conflicting final histories with no dispute on
-chain. When synchronization finds a conflict, no address signed two blocks at one height, and
-the requester's own history stands, no chain path slashes or kills the other history today, and the
-node takes no action. A4 asks for action at once in all cases. Alternatives: (1) a new stand-alone
-fraud proof of two conflicting final proofs from the anchor that slashes the signers of both (a new
-contract path; its size against the contract size limit is not checked); (2) no new contract path:
-the node opens a dispute where it can, and the side chain is killed when it shows up as a dispute
-(current). Affected layers: implementation (the synchronization's validation context), audit.
+**Decided by the design owner (review of 2026-12-04):** alternative (1). "on detected double
+signing or proven divergence, submit the fraud proof and create our dispute in one multicall
+transaction. The fraud proof can slash multiple responsible peers. Do not wait for the conflicting
+history to appear as a dispute before acting on provable fraud." Built: the `ConflictingFinalHistories`
+fraud proof ([`REQ-FP-10-2FZ8GT` (Two conflicting final histories)](disputes/fraud-proofs.md#req-fp-10-2fz8gt))
+judges the synced history with the unchanged final-history kills and slashes their whole slash set; a
+requester that finds such a conflict with no dispute on chain sends the proof and its own dispute in one
+transaction ([`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](peer-communication/synchronization.md#req-sync-5-m7w6jx)).
+Background: when synchronization found a conflict, no address signed two blocks at one height, and
+the requester's own history stood, no chain path slashed or killed the other history, and the node
+took no action. Alternatives were (1) a new stand-alone fraud proof of two conflicting final proofs
+from the anchor that slashes the signers of both, and (2) no new contract path. Not covered: a
+conflict that only the requester's own history loses sends no such proof (the node still disputes);
+a conflict at the re-root and a history whose hop names a pruned inbound head have no chain path
+([`FIND-SYNC-SIDECHAIN-2-C50PXJ`](../audit/open-findings.md#find-sync-sidechain-2-c50pxj)).
+Affected layers: contracts, implementation (the synchronization's validation context), verification.
 
 <a id="oq-spec-notlatest-1-hfxnsj"></a>
 

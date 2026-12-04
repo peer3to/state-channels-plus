@@ -1,5 +1,6 @@
 import type { Block, StateSnapshot } from "@/models";
 import type { StoredProof, StoredProofHop } from "@/types/disputes";
+import type { DisputeFraudProofType } from "@/types/sol-enums";
 import type {
     Address,
     BlockHeight,
@@ -15,6 +16,7 @@ import type {
     SnapshotDataStruct,
     StateSnapshotStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
+import type { ConflictingFinalHistoriesProofStruct } from "@typechain-types/contracts/V1/types/FraudProofTypes";
 import type { StateProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
 
 /** A snapshot with the state machine state it commits to. */
@@ -207,6 +209,13 @@ export type ProofVerdict =
           loser?: ConflictLoser;
           /** the slash sets of the final-history kills that hold against the received proof */
           doubleSigners: Address[];
+          /**
+           * the fraud proof the chain accepts that the received history and
+           * this node's final history conflict (`proveConflictingFinalHistories`);
+           * undefined when no kill holds against the received proof, when a
+           * block pair proves every supporter, or when none can be sent
+           */
+          finalHistoriesProof?: ConflictingFinalHistoriesProofStruct;
           blockPairs: DoubleSignedPair[];
           /** the conflict was found on a proof that passes from this node's final point */
           isFromFinalPoint: boolean;
@@ -323,15 +332,36 @@ export type ProofInput =
     | ReceivedProofInput
     | CompactionInput;
 
+/** A final-history kill the chain accepts against a proof judged as a dispute's state proof. */
+export type FinalHistoryKill = {
+    /** the addresses it slashes: they signed both conflicting histories */
+    slashes: Address[];
+    killType:
+        | DisputeFraudProofType.DisputeConflictsWithFinalState
+        | DisputeFraudProofType.DisputeFinalPointRegression;
+    /** the kill's proof, `Codec`-encoded as `killType` */
+    encodedKill: Bytes;
+};
+
 /** What the module reads from the services built after it. */
 export type ReceivedProofPorts = {
-    /** the slash sets of the final-history kills `history` gives against `stateProof` (the chain's gate) */
+    /** the final-history kills `history` gives against `stateProof` (the chain's gate) */
     findFinalHistoryKills: (
         forkId: ForkId,
         stateProof: StateProofStruct,
         evidence: StateProofEvidence,
         history: FinalHistory
-    ) => Promise<Address[][]>;
+    ) => Promise<FinalHistoryKill[]>;
+    /**
+     * the conflicting-final-histories fraud proof of `stateProof` with one of
+     * `kills` that the chain accepts and that fits one transaction
+     */
+    proveConflictingFinalHistories: (
+        forkId: ForkId,
+        stateProof: StateProofStruct,
+        evidence: StateProofEvidence,
+        kills: FinalHistoryKill[]
+    ) => Promise<ConflictingFinalHistoriesProofStruct | undefined>;
     getSignerAddress: () => Address;
     /** told after an advance of the stored proof of `forkId` is written; the size trigger reads it */
     onStoredProofAdvanced: (forkId: ForkId) => void;

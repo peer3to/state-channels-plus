@@ -36,7 +36,7 @@ height between the verdict and the install, or while its record moves past the r
 - `a proof that ends below its final point with the same hops as its record there → known below the final point, no compaction`: REQ-PROOFSTORE-10-0TA996.T1.P19
 - `a member applies the compaction of a proof below its final point → its record keeps its final point, with the received hop and its own hop above it`: REQ-PROOFSTORE-3-FDNJYN.T1.P4
 - `a threshold-final block at its own final height that conflicts with its final block, killed in both directions → conflict below the final point, both lose`: REQ-PROOFSTORE-10-0TA996.T1.P9
-- `a final point at its own final height that consumed a JOIN more, killing only its own history → conflict below the final point, its own history loses`: REQ-PROOFSTORE-10-0TA996.T1.P10
+- `a final point at its own final height that consumed a JOIN more → conflict below the final point, both histories lose: the conflict kill compares no inbound heights, so each final point kills the other history`: REQ-PROOFSTORE-10-0TA996.T1.P10
 - `Unit: StateProofModule received proof verdicts > a spectator > below both served final points → the later one is extended, walked from its own final point`: REQ-PROOFSTORE-10-0TA996.T1.P11
 - `Unit: StateProofModule received proof verdicts > a spectator > after installing the later final point, the earlier one → known`: REQ-PROOFSTORE-10-0TA996.T1.P12
 - `a continuation it cannot check from its final point, which passes only from the chain's start below it with no kill → undecided`: REQ-PROOFSTORE-10-0TA996.T1.P13

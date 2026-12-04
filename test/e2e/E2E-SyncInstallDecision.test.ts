@@ -1,5 +1,6 @@
 import { Status } from "@/types";
-import { DisputeFraudProofType } from "@/types/sol-enums";
+import { DisputeFraudProofType, FraudProofType } from "@/types/sol-enums";
+import { committedDisputeLogs } from "@test/fixtures/DisputeWindowWorkflowStaging";
 import {
     encodePayload,
     syncFromResponder,
@@ -7,13 +8,14 @@ import {
 } from "@test/fixtures/MilestoneSyncStaging";
 import {
     expectReductionContinuesCharlie,
-    postJoinerBypassDispute,
     readCharliesCommittedState,
-    readDisputeKill
+    readDisputeKill,
+    readOwnDisputeState
 } from "@test/fixtures/OmittedInboundJoinerStaging";
 import { localFinalizedView } from "@test/fixtures/ProofOwnerStaging";
 import {
     assertOwnHistoryBehindServedInboundDisputed,
+    readDisputeTransaction,
     servingConflictAt,
     stageAnchoredHistory,
     stageJoinerBypassServedBySync,
@@ -136,9 +138,9 @@ describe("E2E: Sync install decision", function () {
         });
     });
 
-    it("seated Charlie asks a relay that serves the colluders' side chain past his JOIN → nothing is installed and nothing of it is kept; when the colluders then dispute with that side chain, Charlie's DisputeFinalPointRegression from his own final point kills it on chain and exactly Alice and Bob, who signed both final points, are slashed", async function () {
+    it("seated Charlie asks a relay that serves the colluders' side chain past his JOIN → nothing is installed and the relay is blamed for nothing; Charlie acts at once: one transaction applies the proof of the two conflicting final histories, which slashes exactly Alice and Bob, who signed both, and uploads his dispute, and the fork reduces to Charlie's history", async function () {
         const h = TestSession.getHarness();
-        const { history, sync, finalSnapshot, relay, headBefore } =
+        const { history, sync, relay, headBefore } =
             await stageJoinerBypassServedBySync(h);
         const alice = h.getPeer(history.aliceIndex);
         const bob = h.getPeer(history.bobIndex);
@@ -154,24 +156,33 @@ describe("E2E: Sync install decision", function () {
             "Charlie keeps his own final point"
         ).to.equal(String(history.charlieFinal.hash));
 
-        const posted = await postJoinerBypassDispute(h, history);
-        expect(
-            posted.hopSnapshot.hash,
-            "the dispute's hop is the side chain served to Charlie"
-        ).to.equal(finalSnapshot.hash);
-
-        await h.event.waitForPeers("onDisputeKilled", [charlie.index], 1, {
-            mode: "atLeast"
+        await h.assert.dispute.committedWait({
+            peersIndices: [charlie.index],
+            expectedCount: 1
         });
-        const kill = await readDisputeKill(h, alice.address);
-        expect(kill.killer).to.equal(charlie.address);
-        expect(kill.appliedProofTypes).to.deep.equal([
-            DisputeFraudProofType.DisputeFinalPointRegression
-        ]);
+        expect(
+            await readDisputeTransaction(
+                h,
+                charlie.address,
+                String(history.forkId)
+            )
+        ).to.deep.equal({
+            functions: ["applyFraudProofs", "uploadDispute"],
+            proofTypes: [FraudProofType.ConflictingFinalHistories],
+            historySlashes: [[alice.address, bob.address].sort()]
+        });
         await h.assert.dispute.slashedOnChainExactly([
             alice.address,
             bob.address
         ]);
+        const charliesLog = (await committedDisputeLogs(h)).find(
+            (log) => log.disputer === charlie.address
+        )!;
+        await expectReductionContinuesCharlie(
+            h,
+            history,
+            await readOwnDisputeState(h, history, charliesLog.commitment)
+        );
         expect(
             await h
                 .control(charlie)

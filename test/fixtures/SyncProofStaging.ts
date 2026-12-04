@@ -1,10 +1,12 @@
 // @spec-test-coverage-ignore: sync proof verification, persistence and reconstruction staging exercised by explicit SpectateSyncProofStart and SyncReconstruction declarations
 import { Block, StateSnapshot } from "@/models";
 import { Status, type SyncPayload } from "@/types";
+import { FraudProofType } from "@/types/sol-enums";
 import type { Address, BlockHeight, Hash } from "@/types/types";
 import { Codec, Type } from "@/utils";
 import { buildAndEncodeBlock, hash as randomHash } from "@test/factory";
 import { LOCAL_WALK } from "@test/fixtures/customRpc/harnessControl/services/mirror/MirrorService";
+import { committedDisputeLogs } from "@test/fixtures/DisputeWindowWorkflowStaging";
 import { resignedCopy } from "@test/fixtures/DoubleSignStaging";
 import { blockSignersAt } from "@test/fixtures/LateSignatureStaging";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
@@ -761,6 +763,144 @@ export async function servingConflictAt(
         [anchor.toStruct()],
         payload.latestFinalizedEncodedState
     );
+}
+
+/**
+ * {@link servingConflictAt} by the author alone, then one block above it,
+ * linked to it and signed only by `voterIndex`: the voter supports the
+ * conflicting block by a virtual vote, never by its own signature on it.
+ */
+export async function servingVirtualVoteConflictAt(
+    h: MathPeerTestHarness,
+    payload: SyncPayload,
+    anchor: StateSnapshot,
+    height: number,
+    voterIndex: number
+): Promise<SyncPayload> {
+    const { forkId, run, stored, authorIndex } = await servedRunTo(
+        h,
+        anchor,
+        height
+    );
+    const conflicting = await craftProofBlock(h, {
+        authorIndex,
+        forkId,
+        height,
+        stateSnapshotHash: randomHash(),
+        previousBlockHash: run.at(-1)!.hash
+    });
+    expect(conflicting.block.hash).to.not.equal(stored.hash);
+    const vote = await craftProofBlock(h, {
+        authorIndex: voterIndex,
+        forkId,
+        height: height + 1,
+        stateSnapshotHash: randomHash(),
+        previousBlockHash: String(conflicting.block.hash)
+    });
+    return servingProof(
+        payload,
+        [
+            [
+                ...run.map((served) => served.confirmation),
+                conflicting.block.blockConfirmationStruct,
+                vote.block.blockConfirmationStruct
+            ]
+        ],
+        [anchor.toStruct()],
+        payload.latestFinalizedEncodedState
+    );
+}
+
+/**
+ * {@link stageAnchoredHistory} with two blocks after the anchor, then a
+ * participant whose own final point is its head is served
+ * {@link servingVirtualVoteConflictAt} there: the author of its final block
+ * signs the conflicting block, the third participant only the block above
+ * it. Returns the requester, the author, the voter, the stored final block,
+ * the conflicting block and the served payload.
+ */
+export async function stageVirtualVoteConflict(h: MathPeerTestHarness) {
+    const { forkId, anchor, payload, latestHeight } =
+        await stageAnchoredHistory(h, { blocksAfter: 2 });
+    const stored = await servedBlock(h, forkId, latestHeight);
+    const authorIndex = h.peers.find(
+        (peer) => peer.address === stored.author
+    )!.index;
+    const requester = h.getPeer((authorIndex + 1) % 3);
+    const voter = h.getPeer((authorIndex + 2) % 3);
+    expect(
+        (await localFinalizedView(h, requester.index))?.height,
+        "premise: the requester's own final point is its head"
+    ).to.equal(latestHeight);
+    const served = await servingVirtualVoteConflictAt(
+        h,
+        payload,
+        anchor,
+        latestHeight,
+        voter.index
+    );
+    return {
+        forkId,
+        requester,
+        author: h.getPeer(authorIndex),
+        voter,
+        stored,
+        conflicting: Block.fromBlockConfirmation(
+            served.stateProof.milestones[0].blockConfirmations.at(-2)!
+        ),
+        payload: served
+    };
+}
+
+/**
+ * The transaction that committed `disputer`'s dispute on `forkId`: the
+ * manager functions it called in order (the calls of a multicall, or the
+ * one call), the type of each fraud proof it applied, and the slash set
+ * of each conflicting-final-histories proof among them, sorted.
+ */
+export async function readDisputeTransaction(
+    h: MathPeerTestHarness,
+    disputer: string,
+    forkId: string
+) {
+    const committed = (await committedDisputeLogs(h)).filter(
+        (log) => log.disputer === disputer && log.forkId === forkId
+    );
+    expect(committed, "the disputer's committed dispute").to.have.length(1);
+    const manager = h.channelManager.interface;
+    const { data } = (await h.channelManager.runner!.provider!.getTransaction(
+        committed[0].transactionHash
+    ))!;
+    const parsed = manager.parseTransaction({ data });
+    const calls: string[] =
+        parsed?.name === "multicall" ||
+        parsed?.name === "multicallBestEffortLast"
+            ? [...parsed.args[0]]
+            : [data];
+    const functions: string[] = [];
+    const proofTypes: FraudProofType[] = [];
+    const historySlashes: string[][] = [];
+    for (const call of calls) {
+        const inner = manager.parseTransaction({ data: call });
+        functions.push(String(inner?.name));
+        if (inner?.name !== "applyFraudProofs") continue;
+        for (const proof of inner.args[0]) {
+            // the client enum starts where the Solidity one is zero
+            const proofType = (Number(proof.proofType) +
+                FraudProofType.BlockDoubleSign) as FraudProofType;
+            proofTypes.push(proofType);
+            if (proofType === FraudProofType.ConflictingFinalHistories)
+                historySlashes.push(
+                    Codec.decode(
+                        String(proof.encodedProof),
+                        FraudProofType.ConflictingFinalHistories
+                    )
+                        .slashes.map(String)
+                        .sort()
+                );
+        }
+    }
+    return { functions, proofTypes, historySlashes };
 }
 
 /**
@@ -1681,8 +1821,9 @@ export async function holdCanonicalProofWalk(
  * after the anchor, every timeout check suppressed) and peer 0's served
  * proof with a final point at peer 2's own final height that has consumed
  * a spectator's JOIN more ({@link servingSignedConflictAheadInboundAt}).
- * With that point as F the conflict kill holds against peer 2's own
- * history, not the other way: peer 2's history is the side chain.
+ * The conflict kill compares no inbound heights, so it holds both ways:
+ * that point as F kills peer 2's own history, and peer 2's final point
+ * kills the served one.
  * With `belowOwnFinalPoint` the served final point is one below peer 2's
  * own: the proof ends below that final point, and with the served point
  * as F peer 2's later final point regresses its inbound (peer 2 holds the

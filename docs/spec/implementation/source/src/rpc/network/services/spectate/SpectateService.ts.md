@@ -26,6 +26,7 @@
 - [`INV-PROOFSTORE-1-0N80S6` (The proof write and the state install are one step)](../../../../../../../specification/storage/proof-store.md#inv-proofstore-1-0n80s6)
 - [`REQ-PROOFSTORE-3-FDNJYN` (Seeding from a verified synchronization)](../../../../../../../specification/storage/proof-store.md#req-proofstore-3-fdnjyn)
 - [`REQ-PROOFSTORE-10-0TA996` (The verdict on a received proof)](../../../../../../../specification/storage/proof-store.md#req-proofstore-10-0ta996)
+- [`REQ-FP-10-2FZ8GT` (Two conflicting final histories)](../../../../../../../specification/disputes/fraud-proofs.md#req-fp-10-2fz8gt)
 
 ## UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT
 

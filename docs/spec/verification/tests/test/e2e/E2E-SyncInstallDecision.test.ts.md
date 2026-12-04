@@ -22,9 +22,10 @@ is walked from the anchor, and only the reverse regression kill holds, with the 
 fifth, Alice and Bob post the chain anchor and seat Charlie through his JOIN; a spectator relay that
 signed neither history answers Charlie's request with Alice and Bob's one-hop side chain above his
 final point that never consumes his JOIN. The request fails with no rejection or blacklist, Charlie
-keeps his final point and nothing of the side chain is kept. Alice then uploads a dispute whose hop is
-that side chain; Charlie's audit kills it on chain with a `DisputeFinalPointRegression` from his own
-final point, exactly Alice and Bob are slashed, and the relay is not blacklisted. In the sixth and
+keeps his final point and nothing of the side chain is kept. With no block pair, Charlie acts at once:
+his one dispute transaction applies the proof of the two conflicting final histories, which slashes
+exactly Alice and Bob, and uploads his dispute; the reduced fork continues Charlie's history, and the
+relay is not blacklisted. In the sixth and
 seventh, a spectator first synced that side chain. In the sixth it joins and, as a pending joiner,
 asks Charlie: the request blames Charlie for nothing and the joiner disputes at once; Charlie, whose history now has a final block at the side chain's final height, kills that dispute with one final-history kill (`DisputeConflictsWithFinalState` or `DisputeFinalPointRegression`), exactly Alice and Bob are slashed, and the reduced
 fork continues Charlie's history with the joiner seated. In the seventh it asks Charlie as a
@@ -36,6 +37,6 @@ spectator: the request blames Charlie for nothing, nothing is installed, and the
 - `an observer asks for an honest continuation it cannot check from its own final point (its local diamond missed a consumed top-up) → the first request installs nothing and blames nobody; once its local diamond holds the run the next request to the same peer installs the served head`: REQ-SYNC-5-M7W6JX.T1.P8
 - `a participant asks a relay that serves the history its own final point loses to (a joiner's JOIN more consumed at that height) → the request fails and blames the relay for nothing, nothing is installed, and the participant disputes the fork at once: its dispute is committed and it signs no block on the fork while it disputes`: REQ-SYNC-5-M7W6JX.T2.P6
 - `a participant asks a relay that serves a proof ending one below its own final point, whose final block there has consumed a joiner's JOIN its own final point lacks → the request fails and blames the relay for nothing, nothing is installed, and the participant disputes the fork at once: its dispute is committed and it signs no block on the fork while it disputes`: REQ-SYNC-5-M7W6JX.T2.P8
-- `seated Charlie asks a relay that serves the colluders' side chain past his JOIN → nothing is installed and nothing of it is kept; when the colluders then dispute with that side chain, Charlie's DisputeFinalPointRegression from his own final point kills it on chain and exactly Alice and Bob, who signed both final points, are slashed`: REQ-SYNC-5-M7W6JX.T1.P14
+- `seated Charlie asks a relay that serves the colluders' side chain past his JOIN → nothing is installed and the relay is blamed for nothing; Charlie acts at once: one transaction applies the proof of the two conflicting final histories, which slashes exactly Alice and Bob, who signed both, and uploads his dispute, and the fork reduces to Charlie's history`: REQ-SYNC-5-M7W6JX.T1.P14
 - `a spectator that synced the colluders' side chain past seated Charlie's JOIN joins the channel and then asks Charlie, whose final history kills its own → the request blames Charlie for nothing and the pending joiner disputes at once; Charlie kills that dispute with one final-history kill, which slashes exactly Alice and Bob and not the joiner, and the reduction continues Charlie's history with the joiner seated, and the joiner reduces onto that fork`: REQ-SYNC-5-M7W6JX.T1.P16
 - `a spectator that synced the colluders' side chain past seated Charlie's JOIN asks Charlie, whose final history kills its own → the request blames Charlie for nothing, nothing is installed, and the spectator aborts: it leaves the channel`: REQ-SYNC-5-M7W6JX.T1.P17

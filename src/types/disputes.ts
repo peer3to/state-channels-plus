@@ -326,6 +326,15 @@ export const DisputeFinalPointRegressionProofEthersType = `tuple(
     ${StateSnapshotEthersType} previousSnapshot
 )`;
 
+/** The conflicting-final-histories fraud proof: the history H, the final-history kill that holds against it, the chain snapshot both walks start from and the addresses it slashes. */
+export const ConflictingFinalHistoriesProofEthersType = `tuple(
+    ${ProofWalkInputEthersType} history,
+    uint8 killType,
+    bytes encodedKill,
+    bytes32 anchorSnapshotHash,
+    address[] slashes
+)`;
+
 export const DisputeInvalidOutboundRunProofEthersType = `tuple(
     ${DisputeAuditingDataEthersType} auditingData
 )`;

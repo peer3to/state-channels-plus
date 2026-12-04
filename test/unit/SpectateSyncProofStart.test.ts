@@ -1,5 +1,6 @@
 import Block from "@/models/Block";
 import StateSnapshot from "@/models/StateSnapshot";
+import { FraudProofType } from "@/types/sol-enums";
 import { chainAcceptsDisputeProof } from "@test/fixtures/ChainProofVerdict";
 import { doubleSignProofHashes } from "@test/fixtures/DoubleSignStaging";
 import {
@@ -27,6 +28,7 @@ import {
     applyOnFreshRequester,
     applyPayloads,
     craftProofBlock,
+    readDisputeTransaction,
     readSigningOn,
     servedBlock,
     servingConflictAt,
@@ -39,6 +41,7 @@ import {
     stageDoubleSignedCopyBelowOwnFinalPoint,
     stageOwnHistoryKilledBySync,
     stageRelinkedHistoryOverMissedTopUp,
+    stageVirtualVoteConflict,
     syncAboveHeldQueuedBlock,
     syncOnAnchorAboveOwnFinalPoint,
     syncWhileOwnBlockAdvancesStoredProof
@@ -407,7 +410,7 @@ describe("Unit: SpectateService sync proof verification order", function () {
     });
 
     describe("install decision below the own final point", function () {
-        it("S1: seated Charlie is served the colluders' bypass proof, which never consumes his JOIN → it fails from his final point and passes from the anchor, the regression kill holds: not installed, nothing kept, no dispute (no block pair and its own history stands), and a relay that signed neither history is not rejected or blacklisted", async function () {
+        it("S1: seated Charlie is served the colluders' bypass proof, which never consumes his JOIN → it fails from his final point and passes from the anchor, the regression kill holds: not installed, nothing kept, a relay that signed neither history is not rejected or blacklisted, and with no block pair Charlie disputes at once: one transaction applies the proof of the two conflicting final histories and uploads his dispute, and exactly Alice and Bob, who signed both, are slashed", async function () {
             const h = TestSession.getHarness();
             const history = await stageSeatedJoinerHistory(h);
             const charlie = h.getPeer(history.charlieIndex);
@@ -445,7 +448,27 @@ describe("Unit: SpectateService sync proof verification order", function () {
             ]);
             expect(outcome.rejections).to.deep.equal([]);
             expect(outcome.blacklisted).to.equal(false);
-            expect(outcome.disputeRequests).to.deep.equal([]);
+            expect(outcome.disputeRequests).to.deep.equal([
+                String(history.forkId)
+            ]);
+            await h.assert.dispute.committedWait({
+                peersIndices: [charlie.index],
+                expectedCount: 1
+            });
+            const alice = h.getPeer(history.aliceIndex).address;
+            const bob = h.getPeer(history.bobIndex).address;
+            expect(
+                await readDisputeTransaction(
+                    h,
+                    charlie.address,
+                    String(history.forkId)
+                )
+            ).to.deep.equal({
+                functions: ["applyFraudProofs", "uploadDispute"],
+                proofTypes: [FraudProofType.ConflictingFinalHistories],
+                historySlashes: [[alice, bob].sort()]
+            });
+            await h.assert.dispute.slashedOnChainExactly([alice, bob]);
         });
 
         it("S1: seated Charlie is served the colluders' bypass proof by Alice, who signed it and his final point → not installed, and Alice, who signed both histories, is rejected and blacklisted", async function () {
@@ -673,6 +696,70 @@ describe("Unit: SpectateService sync proof verification order", function () {
             ).to.equal(true);
         });
 
+        it("a participant served a block at its own final height signed only by that height's author, and a block above it signed only by the third participant → the conflict kill holds with both as supporters: the author signed both blocks and gets a double-sign proof, the third participant supports the conflicting block only by a virtual vote, and one transaction applies the proof of the two conflicting final histories, which slashes both, and uploads the participant's dispute: exactly the two are slashed", async function () {
+            const h = TestSession.getHarness();
+            const {
+                forkId,
+                requester,
+                author,
+                voter,
+                stored,
+                conflicting,
+                payload
+            } = await stageVirtualVoteConflict(h);
+            // premise: the voter signed the final block the requester holds
+            expect(stored.signers).to.include(voter.address);
+
+            const outcome = await applyPayloads(h, requester, forkId, [
+                payload
+            ]);
+
+            expect(outcome.outcomes[0]).to.deep.include({
+                accepted: false,
+                threw: ""
+            });
+            expect(outcome.disputeRequests).to.deep.equal([forkId]);
+            // the pair proves the author only: the voter never signed the
+            // conflicting block
+            expect(
+                await doubleSignProofHashes(h, requester, [
+                    author.address,
+                    voter.address
+                ])
+            ).to.deep.equal({
+                [author.address]: [
+                    [String(stored.hash), String(conflicting.hash)]
+                ],
+                [voter.address]: []
+            });
+            await h.assert.dispute.committedWait({
+                peersIndices: [requester.index],
+                expectedCount: 1
+            });
+            // the proof of the two conflicting final histories slashes
+            // both, so the author's double-sign proof rides along only when
+            // the author's proofs are read first
+            const transaction = await readDisputeTransaction(
+                h,
+                requester.address,
+                forkId
+            );
+            expect(transaction.functions).to.deep.equal([
+                "applyFraudProofs",
+                "uploadDispute"
+            ]);
+            expect(transaction.proofTypes).to.include(
+                FraudProofType.ConflictingFinalHistories
+            );
+            expect(transaction.historySlashes).to.deep.equal([
+                [author.address, voter.address].sort()
+            ]);
+            await h.assert.dispute.slashedOnChainExactly([
+                author.address,
+                voter.address
+            ]);
+        });
+
         it("an observer whose local diamond missed a consumed top-up is served the channel's history with every block from height 1 signed a second time → no kill in either direction, but a block pair at a height it holds: not installed, and the responder, a signer of both blocks, is rejected and blacklisted; the observer, a spectator, stores no double-sign proof, opens no dispute and aborts", async function () {
             const h = TestSession.getHarness();
             const staged = await stageRelinkedHistoryOverMissedTopUp(h);
@@ -877,6 +964,7 @@ describe("Unit: SpectateService sync proof verification order", function () {
             ]);
             expect(outcome.rejections).to.deep.equal([]);
             expect(outcome.blacklisted).to.equal(false);
+            expect(outcome.disputeRequests).to.deep.equal([forkId]);
         });
 
         it("S2: an honest continuation fails from the observer's final point (its local diamond missed a consumed top-up) and passes at the chain tier → not installed, no rejection, no blacklist; once its local diamond holds the run the same peer's next answer verifies from that final point and installs", async function () {

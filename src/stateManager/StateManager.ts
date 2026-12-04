@@ -223,6 +223,18 @@ class StateManager<
                         evidence,
                         history
                     ),
+                proveConflictingFinalHistories: (
+                    forkId,
+                    stateProof,
+                    evidence,
+                    kills
+                ) =>
+                    this.disputeValidationService.proveConflictingFinalHistories(
+                        forkId,
+                        stateProof,
+                        evidence,
+                        kills
+                    ),
                 getSignerAddress: () => this.checksumSignerAddress,
                 onStoredProofAdvanced: (forkId) =>
                     this.snapshotUpdateService.requestSizeTriggeredPost(forkId),

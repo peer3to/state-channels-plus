@@ -193,7 +193,8 @@ export default class BlockValidationStrategy extends AValidationStrategy {
     public async syncedProofConflictDetected({
         forkId,
         doubleSignedPairs,
-        isOwnHistoryKilled
+        isOwnHistoryKilled,
+        finalHistoriesProof
     }: SyncedProofConflict): Promise<BlockValidationResult> {
         const provenPairs = doubleSignedPairs.filter(
             ({ doubleSigners }) => doubleSigners.size > 0
@@ -204,19 +205,31 @@ export default class BlockValidationStrategy extends AValidationStrategy {
                 received,
                 doubleSigners
             );
-        // no double signer and the own history stands: the chain has no
-        // check for this conflict yet, so there is no dispute reason
-        if (provenPairs.length === 0 && !isOwnHistoryKilled)
+        // the supporters of both final histories, also those that no pair
+        // shows (virtual voting): one proof slashes them all
+        if (finalHistoriesProof)
+            this.fraudProofService.createConflictingFinalHistoriesProof(
+                finalHistoriesProof
+            );
+        // no proven signer and the own history stands: nothing to act on
+        if (
+            provenPairs.length === 0 &&
+            !finalHistoriesProof &&
+            !isOwnHistoryKilled
+        )
             return BlockValidationResult.SUCCESS;
         this.logger.warn("Synced proof conflict: disputing", {
             forkId,
             isOwnHistoryKilled,
             ...LoggerUtils.getSlashSetMetadata([
-                ...new Set(
-                    provenPairs.flatMap(({ doubleSigners }) => [
+                ...new Set([
+                    ...provenPairs.flatMap(({ doubleSigners }) => [
                         ...doubleSigners
-                    ])
-                )
+                    ]),
+                    ...(finalHistoriesProof?.slashes ?? []).map(
+                        (slash) => slash as Address
+                    )
+                ])
             ])
         });
         // a killed own history whose served side consumed inbound ours

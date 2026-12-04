@@ -1685,8 +1685,10 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
      * pipeline's strategy (`syncedProofConflictDetected`) with every pair's
      * double signers (`findDoubleSigners`) and whether the served final
      * history kills this peer's own proof (it loses alone or with the
-     * received one): a participant disputes at once on a proven double
-     * signer or a killed own history, a spectator aborts. Nothing of the
+     * received one), with the fraud proof that the final histories
+     * conflict when a kill holds against the received one: a participant
+     * disputes at once on a proven double signer, that proof or a killed
+     * own history, a spectator aborts. Nothing of the
      * proof is kept. The responder is rejected only when it signed both
      * histories, as a double signer of a pair or in a kill's slash set; a
      * peer that only relayed the proof is not penalized.
@@ -1744,7 +1746,8 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
                     doubleSignedPairs,
                     isOwnHistoryKilled:
                         verdict.loser === ConflictLoser.Own ||
-                        verdict.loser === ConflictLoser.Both
+                        verdict.loser === ConflictLoser.Both,
+                    finalHistoriesProof: verdict.finalHistoriesProof
                 }
             );
         this.logger.warn(

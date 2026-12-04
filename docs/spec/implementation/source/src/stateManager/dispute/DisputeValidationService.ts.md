@@ -15,6 +15,7 @@
 - [`REQ-FP-7-4DD0D7` (A valid dispute fraud proof applied within the kill period kills the committed…)](../../../../../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7)
 - [`REQ-PROOFSTORE-3-FDNJYN` (Seeding from a verified synchronization)](../../../../../specification/storage/proof-store.md#req-proofstore-3-fdnjyn)
 - [`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](../../../../../specification/peer-communication/synchronization.md#req-sync-5-m7w6jx)
+- [`REQ-FP-10-2FZ8GT` (Two conflicting final histories)](../../../../../specification/disputes/fraud-proofs.md#req-fp-10-2fz8gt)
 
 ## UNIT-TEST-DISPUTE-VALIDATION-SERVICE-1-XBCA09
 

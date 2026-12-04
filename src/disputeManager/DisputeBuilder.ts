@@ -481,9 +481,11 @@ export default class DisputeBuilder {
         }
 
         const fraudProofsToApply: FraudProofStruct[] = [];
-        // read once, and only when a WrongGenesis proof is stored
+        // read once, and only when a WrongGenesis or conflicting-final-histories proof is stored
         let chainSnapshot: StateSnapshotStruct | undefined;
         for (const participant of difference(participants, slashedOnChain)) {
+            // a proof that slashes a set already covers this participant
+            if (slashedOnChain.has(participant)) continue;
             for (const fraudProof of this.storage.fraudProofs.getFraudProofsForParticipant(
                 participant
             )) {
@@ -525,6 +527,31 @@ export default class DisputeBuilder {
                         )
                     )
                         continue;
+                }
+                // a conflicting-final-histories proof walks both histories
+                // from the chain snapshot it was built on: on another it
+                // reverts the whole multicall, and it slashes its whole set
+                if (
+                    Number(fraudProof.proofType) ===
+                    toSolidityFraudProofType(
+                        FraudProofType.ConflictingFinalHistories
+                    )
+                ) {
+                    const { anchorSnapshotHash, slashes } = Codec.decode(
+                        fraudProof.encodedProof,
+                        FraudProofType.ConflictingFinalHistories
+                    );
+                    chainSnapshot ??=
+                        await this.stateChannelManagerContract.getStateSnapshot(
+                            this.channelId
+                        );
+                    if (
+                        StateSnapshot.from(chainSnapshot).hash !==
+                        anchorSnapshotHash
+                    )
+                        continue;
+                    for (const slash of slashes)
+                        slashedOnChain.add(getChecksumAddress(String(slash)));
                 }
                 fraudProofsToApply.push(fraudProof);
                 slashedOnChain.add(participant);

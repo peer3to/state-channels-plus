@@ -15,7 +15,14 @@ export class FraudProofStorage {
     // CREATE
     // ====================================
 
-    storeFraudProof(fraudProof: FraudProofStruct): Hash {
+    /**
+     * Stores `fraudProof` once, indexed under each of `participants`: the
+     * addresses it slashes (its `participant` unless the proof slashes a set).
+     */
+    storeFraudProof(
+        fraudProof: FraudProofStruct,
+        participants: Address[] = [fraudProof.participant as Address]
+    ): Hash {
         const proofHash = hash(fraudProof.encodedProof);
 
         const existing = this.fraudProofs.get(proofHash);
@@ -27,10 +34,12 @@ export class FraudProofStorage {
         this.fraudProofs.set(proofHash, fraudProof);
 
         // Index by participant
-        if (!this.participantToProofs.has(fraudProof.participant)) {
-            this.participantToProofs.set(fraudProof.participant, new Set());
+        for (const participant of participants) {
+            if (!this.participantToProofs.has(participant)) {
+                this.participantToProofs.set(participant, new Set());
+            }
+            this.participantToProofs.get(participant)!.add(proofHash);
         }
-        this.participantToProofs.get(fraudProof.participant)!.add(proofHash);
 
         return proofHash;
     }

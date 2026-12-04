@@ -8,6 +8,7 @@ import {
     BlockConfirmationStruct,
     MessageBlockStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
+import type { ConflictingFinalHistoriesProofStruct } from "@typechain-types/contracts/V1/types/FraudProofTypes";
 
 export type ParticipantSnapshots = {
     previous: StateSnapshot;
@@ -24,6 +25,13 @@ export type SyncedProofConflict = {
     doubleSignedPairs: DoubleSignedPair[];
     /** the served final history kills this node's own proof: its own history is the side chain */
     isOwnHistoryKilled: boolean;
+    /**
+     * the fraud proof that the served history conflicts with this node's
+     * final history, which slashes every signer proven to support both
+     * (virtual voting included); undefined when no kill holds against the
+     * served history or the chain accepts no such proof
+     */
+    finalHistoriesProof?: ConflictingFinalHistoriesProofStruct;
 };
 
 export default abstract class AValidationStrategy {
@@ -104,8 +112,10 @@ export default abstract class AValidationStrategy {
 
     /**
      * A synced proof conflicts with this node's record. Each double signer
-     * of a pair gets one double-sign proof; a double signer or a killed own
-     * history is a dispute reason. Nothing is installed or kept either way.
+     * of a pair gets one double-sign proof, and the final histories' fraud
+     * proof, when given, is kept; a double signer, that proof or a killed
+     * own history is a dispute reason, so the proofs and the dispute go in
+     * one transaction. Nothing is installed or kept of the synced proof.
      */
     public abstract syncedProofConflictDetected(
         conflict: SyncedProofConflict

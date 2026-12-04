@@ -15,7 +15,8 @@ import {
     BlockInvalidStateTransitionProofStruct,
     InvalidTimestampProofStruct,
     WrongGenesisProofStruct,
-    ForgedInboundMessageBlockProofStruct
+    ForgedInboundMessageBlockProofStruct,
+    ConflictingFinalHistoriesProofStruct
 } from "@typechain-types/contracts/V1/types/FraudProofTypes";
 import { FraudProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
 
@@ -261,9 +262,31 @@ export default class FraudProofService {
         });
     }
 
+    /**
+     * Stores the conflicting-final-histories proof `proof`, which the chain
+     * accepted against its current snapshot: one proof that slashes every
+     * address of its slash set, indexed under each of them.
+     */
+    createConflictingFinalHistoriesProof(
+        proof: ConflictingFinalHistoriesProofStruct
+    ): Hash {
+        const slashes = proof.slashes.map((slash) => slash as Address);
+        this.logger.debug("Fraud proof created: ConflictingFinalHistories", {
+            reason: "Signers support two conflicting threshold-final histories of one fork",
+            forkId: proof.history.forkId,
+            ...LoggerUtils.getSlashSetMetadata(slashes)
+        });
+        return this.storeFraudProof(
+            slashes[0],
+            { type: FraudProofType.ConflictingFinalHistories, struct: proof },
+            slashes
+        );
+    }
+
     private storeFraudProof(
         participant: Address,
-        proof: { type: FraudProofType; struct: FraudStruct }
+        proof: { type: FraudProofType; struct: FraudStruct },
+        slashes: Address[] = [participant]
     ): Hash {
         const fraudProof: FraudProofStruct = {
             proofType: toSolidityFraudProofType(proof.type),
@@ -271,7 +294,10 @@ export default class FraudProofService {
             encodedProof: Codec.encode(proof.struct, proof.type)
         };
 
-        const proofHash = this.storage.fraudProofs.storeFraudProof(fraudProof);
+        const proofHash = this.storage.fraudProofs.storeFraudProof(
+            fraudProof,
+            slashes
+        );
 
         return proofHash;
     }
