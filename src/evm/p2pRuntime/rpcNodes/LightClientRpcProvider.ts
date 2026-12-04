@@ -20,7 +20,6 @@ import {
 import { NotLocalError } from "./lightClient/LightClientUnavailableError";
 import { LIGHT_CLIENT_METHODS } from "./lightClient/lightClientWire";
 import {
-    estimateRevertAnswer,
     paramsAtBlock,
     parseEstimate,
     parseLocalRead,
@@ -391,8 +390,8 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
 
     /**
      * Answers the `eth_estimateGas` `request` with the light client's
-     * simulation at the chain's prices when it ran to its end or reverted; the
-     * nodes answer one it cannot run. With the reads compared the nodes are
+     * simulation at the chain's prices when it ran to its end; the nodes answer
+     * one that reverted or that it cannot run. With the reads compared the nodes are
      * asked meanwhile, and their answer is kept next to the simulation's.
      */
     private async answerEstimate(
@@ -426,8 +425,6 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
                     outcome.forwarded.answer.result
                 );
             if (simulated) this.recordEstimate(request, outcome, simulated);
-            if (local && "error" in local)
-                this.compareEstimateRevert(request, local, outcome, simulated);
         }
         if (local) return { id: request.id, ...local };
         if (outcome) {
@@ -443,42 +440,11 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
     private localEstimateAnswer({
         local
     }: SimulatedEstimate): LocalAnswer | undefined {
-        if (local?.kind === "revert") return estimateRevertAnswer(local.data);
+        // a revert is no answer: the nodes estimate on their pending block, the simulation at the head's timestamp
         if (local?.kind !== "estimate" || !local.chain) return undefined;
         // a run with a price below the chain's would answer less than the chain uses
         if (local.chain.hasPriceGap) return undefined;
         return { result: toQuantity(local.chain.gas) };
-    }
-
-    /**
-     * Counts whether the nodes' answer to an estimate that reverted locally
-     * is the same revert; a different answer is logged as an error.
-     */
-    private compareEstimateRevert(
-        request: JsonRpcPayload,
-        local: Extract<LocalAnswer, { error: unknown }>,
-        outcome: { forwarded: unknown } | { error: unknown },
-        simulated: SimulatedEstimate
-    ): void {
-        const nodeAnswer =
-            "error" in outcome ? comparedAnswerOf(outcome.error) : undefined;
-        const localAnswer: ComparedAnswer = {
-            revert: String(local.error.data)
-        };
-        if (nodeAnswer && isSameAnswer(localAnswer, nodeAnswer)) {
-            this.readComparisons.matched++;
-            return;
-        }
-        this.readComparisons.differed++;
-        this.logger.error(
-            "Light client answered a read otherwise than the RPC node at the same block",
-            {
-                ...LoggerUtils.getChainReadMetadata(request),
-                block: simulated.block,
-                local: localAnswer,
-                node: nodeAnswer ?? "no revert"
-            }
-        );
     }
 
     /**

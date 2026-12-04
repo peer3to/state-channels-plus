@@ -9,7 +9,6 @@ import type {
 import { NotLocalError } from "./LightClientUnavailableError";
 import { paramsOf } from "../RpcNodeProvider";
 import {
-    AbiCoder,
     isHexString,
     toQuantity,
     type JsonRpcError,
@@ -268,34 +267,6 @@ export function callAnswer(outcome: LocalCallOutcome): LocalAnswer {
 
 /** JSON-RPC error code the nodes give an estimate that reverts. */
 export const EVM_ERROR_CODE = -32603;
-
-/** The `Error(string)` selector. */
-const ERROR_STRING_SELECTOR = "0x08c379a0";
-
-/**
- * The error a node gives an estimate whose call reverted with `data`: its
- * message names the revert reason when `data` is an `Error(string)`, and its
- * data is the revert data.
- */
-export function estimateRevertAnswer(data: string): LocalAnswer {
-    let reason = "";
-    if (data.toLowerCase().startsWith(ERROR_STRING_SELECTOR))
-        try {
-            [reason] = AbiCoder.defaultAbiCoder().decode(
-                ["string"],
-                `0x${data.slice(ERROR_STRING_SELECTOR.length)}`
-            );
-        } catch {
-            // revert data that only looks like an Error(string)
-        }
-    return {
-        error: {
-            code: EVM_ERROR_CODE,
-            message: `VM Exception while processing transaction: revert${reason === "" ? "" : ` ${reason}`}`,
-            data
-        }
-    };
-}
 
 /**
  * The methods the light client may answer locally: a read of one of them that

@@ -73,7 +73,7 @@ describe("Light client gas estimates answered locally", function () {
         expect(fixture.forwardedCount("eth_estimateGas")).to.equal(0);
     });
 
-    it("answers an estimate that reverts with the error the node gives, and asks the node nothing", async function () {
+    it("leaves an estimate that reverts locally to the node, answers with the error the node gives, and counts it", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider } = fixture;
         const abi = await numberStorageInterface();
@@ -89,16 +89,40 @@ describe("Light client gas estimates answered locally", function () {
             .send("eth_estimateGas", [tx])
             .then(() => undefined, errorOf);
 
-        const localError = await provider
+        const answeredError = await provider
             .send("eth_estimateGas", [tx])
             .then(() => undefined, errorOf);
 
-        expect(localError).to.deep.equal(nodeError);
-        expect(localError).to.have.property(
+        expect(answeredError).to.deep.equal(nodeError);
+        expect(answeredError).to.have.property(
             "message",
             "VM Exception while processing transaction: revert not today"
         );
-        expect(fixture.forwardedCount("eth_estimateGas")).to.equal(0);
+        expect(fixture.forwardedCount("eth_estimateGas")).to.equal(1);
+        const { fromPushedState, withFallbackRead, leftToNodes } =
+            provider.lightClientCounters;
+        expect(fromPushedState + withFallbackRead).to.equal(0);
+        expect(leftToNodes).to.equal(1);
+    });
+
+    it("answers an estimate that reverts locally with the node's estimate when the node does not revert, as when the node's pending block is past the light client's head", async function () {
+        fixture = await LightClientProviderFixture.start();
+        const { node, provider, proxy } = fixture;
+        const abi = await numberStorageInterface();
+        const address = await fixture.deployNumberStorage();
+        proxy.answerNextRequest("eth_estimateGas", toQuantity(54_321));
+
+        const answer = await provider.send("eth_estimateGas", [
+            {
+                from: node.senderAddress,
+                to: address,
+                data: abi.encodeFunctionData("revertWithMessage", ["not today"])
+            }
+        ]);
+
+        expect(answer).to.equal(toQuantity(54_321));
+        expect(fixture.forwardedCount("eth_estimateGas")).to.equal(1);
+        expect(provider.lightClientCounters.leftToNodes).to.equal(1);
     });
 
     it("leaves a creation to the node and counts it", async function () {
@@ -191,7 +215,7 @@ describe("Light client gas estimates answered locally", function () {
         });
     });
 
-    it("counts a reverting estimate the node answers with the same revert as matched, with the reads compared", async function () {
+    it("returns the node's error for an estimate that reverts locally with the reads compared, and compares no read", async function () {
         fixture = await LightClientProviderFixture.start({
             comparesReads: true
         });
@@ -199,7 +223,7 @@ describe("Light client gas estimates answered locally", function () {
         const abi = await numberStorageInterface();
         const address = await fixture.deployNumberStorage();
 
-        await provider
+        const failure = await provider
             .send("eth_estimateGas", [
                 {
                     from: node.senderAddress,
@@ -211,11 +235,18 @@ describe("Light client gas estimates answered locally", function () {
             ])
             .then(
                 () => undefined,
-                () => undefined
+                (error: unknown) =>
+                    (error as { info: { error: unknown } }).info.error
             );
 
+        expect(failure).to.have.property(
+            "message",
+            "VM Exception while processing transaction: revert not today"
+        );
+        expect(fixture.forwardedCount("eth_estimateGas")).to.equal(1);
+        expect(provider.lightClientCounters.leftToNodes).to.equal(1);
         expect(provider.readComparisons).to.deep.equal({
-            matched: 1,
+            matched: 0,
             differed: 0,
             notCompared: 0
         });
