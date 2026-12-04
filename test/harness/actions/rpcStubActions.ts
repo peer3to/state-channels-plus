@@ -1359,6 +1359,23 @@ export class RpcStubActions<
     }
 
     /**
+     * Fault on peer `peerIndex`: its stored dispute fraud proofs are read with
+     * an undecodable encoded proof, so the chain refuses every kill it sends,
+     * alone or in a multicall, for a reason that is not moot.
+     */
+    async undecodableDisputeFraudProofs(
+        peerIndex: number
+    ): Promise<{ restore: () => Promise<void> }> {
+        const ctl = () => this.peerStub(peerIndex);
+        await ctl().stubUndecodableDisputeFraudProofs().request();
+        return {
+            restore: async () => {
+                await ctl().restoreUndecodableDisputeFraudProofs().request();
+            }
+        };
+    }
+
+    /**
      * Answer a peer's chain-signer estimates for the manager `methods` scaled
      * by `numerator / denominator` (the real estimate is still taken and
      * recorded). Stands in for an estimator that reports a smaller or larger

@@ -22,7 +22,11 @@ replacement.
 
 A stub refuses the kill so the kill-and-dispute multicall reverts as a whole; the test reads the
 recorded multicall (reverted, not waited), the lone upload sent after it (landed), its window
-commitment, one initiation event, another peer's committed copy, and the kill applied alone.
+commitment, one initiation event, another peer's committed copy, and the kill applied alone. A
+second stub makes the auditor read its stored kill proof undecodable, so the chain refuses the kill
+alone and in the multicall's estimate; the test reads the lone upload (landed), its window
+commitment, one initiation event, no kill applied, the spammer not slashed, and the kill's refusal
+as one failed contract-event block and the first detached error.
 
 ## Tests
 
@@ -43,3 +47,4 @@ commitment, one initiation event, another peer's committed copy, and the kill ap
 - `CN-5: the kill and the auditor's own dispute do not fit one transaction -> the kill goes alone first, then the dispute alone; it lists no slash, needs the open window, and lands`: REQ-FP-7-4DD0D7.T11.P25
 - `CN-5: the kill and the auditor's own dispute do not fit one transaction, and the lone kill's send fails -> its own dispute is still uploaded and lands without a slash; the spammer stays unslashed and the kill's failure surfaces after the upload`: REQ-FP-7-4DD0D7.T11.P26
 - `the kill in the auditor's kill-and-dispute multicall reverts and with it the whole multicall -> its own dispute is sent again alone and lands, then the kill goes alone and lands`: REQ-DISPUTE-PIPE-6-6FZB9M.T3.P5, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P57
+- `the chain refuses the kill in the auditor's kill-and-dispute for a reason that is not moot, alone too, and with it the whole multicall -> its own dispute is sent again alone and lands, the kill is not sent again, and its refusal surfaces after the upload`: REQ-DISPUTE-PIPE-6-6FZB9M.T3.P6, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P58

@@ -114,7 +114,8 @@ type DisputeAttempt = {
     // the refusal the multicall's all-or-nothing estimate reverted with
     estimatedUploadRefusal?: CustomEvmError;
     lostEvidenceRace?: CustomEvmError;
-    // the kill sent alone threw: rethrown once our upload was handled
+    // the kill threw alone (sent alone, or checked alone after it reverted
+    // our multicall): rethrown once our upload was handled
     killAloneFailure?: { error: unknown };
 };
 
@@ -209,7 +210,11 @@ class DisputeManager {
      * and that refusal is handled as a refused lone upload. A kill that
      * reverts reverts the whole multicall. When the chain refuses it as moot
      * (`MOOT_KILL_REFUSALS`), the upload is sent again without it, and the
-     * kill goes alone after it; any other failure is handled as the
+     * kill goes alone after it. When the chain refuses the kill alone too
+     * for another reason, the upload is sent again without it and the
+     * kill's refusal is rethrown once the upload was handled; a kill refused
+     * because its kill period ended stays the upload's failure, since our
+     * evidence period ended no later. Any other failure is handled as the
      * upload's. A refusal because
      * the chain's inbound head is newer than our anchor loads the missing
      * inbound run and disputes again; `refusedInboundHead` is that head, so a
@@ -650,8 +655,9 @@ class DisputeManager {
     /**
      * Sends the upload as `delivery` plans it until a transaction is mined,
      * and returns its receipt. A multicall with the kill that a moot kill
-     * reverts (`MOOT_KILL_REFUSALS`) is sent again without the kill
-     * (`delivery` changes); its initiation is reported once.
+     * reverts (`MOOT_KILL_REFUSALS`), or that a kill the chain also refuses
+     * alone reverts, is sent again without the kill (`delivery` changes);
+     * its initiation is reported once.
      */
     private async sendUntilMined(
         forkId: ForkId,
@@ -683,17 +689,26 @@ class DisputeManager {
                 // only an earlier call reverts the best-effort multicall:
                 // our upload does not depend on a moot kill, so it is sent
                 // again without it, and the kill goes alone in the
-                // finally of `dispute`. Any other failure (a late kill, a cap
+                // finally of `dispute`; nor on a kill the chain refuses
+                // alone too. Any other failure (a late kill, a cap
                 // below the replay, a refused upload) is the upload's
                 const refusal = (
                     await this.multicallRefusal(error, delivery, attempt)
                 )?.name;
-                if (
-                    !delivery.isKillInMulticall ||
-                    !refusal ||
-                    !MOOT_KILL_REFUSALS.has(refusal)
-                )
-                    throw error;
+                if (!delivery.isKillInMulticall || !refusal) throw error;
+                if (!MOOT_KILL_REFUSALS.has(refusal)) {
+                    // a late kill: our evidence period ended no later than
+                    // the kill period, so our upload alone is refused too
+                    if (refusal === "RaceConditionDisputeKillPeriodExpired")
+                        throw error;
+                    // the kill caused the revert only when the chain also
+                    // refuses it alone; it is not sent again, and its
+                    // refusal is rethrown once our upload was handled
+                    const killRefusal = await this.killRefusalAlone(killProof!);
+                    if (!killRefusal) throw error;
+                    attempt.killSent = true;
+                    attempt.killAloneFailure = { error: killRefusal };
+                }
                 this.logger.warn(
                     "dispute: the multicall with the kill failed, our dispute is sent again without the kill",
                     {
@@ -710,6 +725,21 @@ class DisputeManager {
                 attempt.estimatedUploadRefusal = undefined;
                 attempt.txResponse = undefined;
             }
+        }
+    }
+
+    /**
+     * The refusal of the chain when `killProof` is estimated alone, or null
+     * when the chain takes it (or the estimate names no refusal).
+     */
+    private async killRefusalAlone(
+        killProof: DisputeFraudProofStruct
+    ): Promise<CustomEvmError | null> {
+        try {
+            await this.estimateGas(this.encodeKill(killProof).killCalldata);
+            return null;
+        } catch (error) {
+            return tryDecodeCustomError(error);
         }
     }
 

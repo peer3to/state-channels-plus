@@ -922,6 +922,9 @@ export const stripDisputeReasons: DisputeTamper = (dispute) => {
  * while another node keeps streaming its log, until `chainView.release`.
  * `refuseKill`: the chain refuses the kill peer 0 sends in its multicall
  * (not one it sends alone), and peer 0's lone kills are recorded (`kills`).
+ * `undecodableKillProof`: peer 0 reads its stored kill proof undecodable, so
+ * the chain refuses that kill alone and in the multicall for a reason that
+ * is not moot; its lone kills are recorded (`kills`).
  */
 export async function stageReasonlessInitialDispute(
     h: MathPeerTestHarness,
@@ -930,6 +933,7 @@ export async function stageReasonlessInitialDispute(
         countStateProofBuilds?: { failFirst: boolean };
         lagChainView?: boolean;
         refuseKill?: boolean;
+        undecodableKillProof?: boolean;
     }
 ) {
     await h.scenario.preDisputeSetup({ peerCount: 4 });
@@ -942,9 +946,12 @@ export async function stageReasonlessInitialDispute(
         forward: true,
         refuseKill: options.refuseKill
     });
-    const kills = options.refuseKill
-        ? await h.rpcStub.recordDisputeFraudProofApplies(0)
-        : undefined;
+    const kills =
+        options.refuseKill || options.undecodableKillProof
+            ? await h.rpcStub.recordDisputeFraudProofApplies(0)
+            : undefined;
+    if (options.undecodableKillProof)
+        await h.rpcStub.undecodableDisputeFraudProofs(0);
     const stateProofBuilds = options.countStateProofBuilds
         ? await h.rpcStub.countStateProofBuilds(
               0,

@@ -186,6 +186,7 @@ export type StubKey =
     | "constructDisputeEntry"
     | "disputeSubmissions"
     | "disputeFraudProofApplies"
+    | "undecodableDisputeFraudProofs"
     | "replayGasEstimates"
     | "bestEffortEstimates"
     | "outboundRunVerification"
@@ -6325,6 +6326,40 @@ export class StubService extends ANetworkRpcService<
                 return sent;
             }
         );
+    }
+
+    /**
+     * Fault: this peer reads each stored dispute fraud proof with its encoded
+     * proof cut to nothing. The chain refuses a kill built from it, alone or
+     * at the front of a multicall, with the proxy's "Delegatecall failed"
+     * `Error(string)`: a kill refusal that is not moot.
+     */
+    public installUndecodableDisputeFraudProofs(): void {
+        const proofs = this.sm.storage.disputeFraudProofs;
+        if (!this.stubOriginals.has("undecodableDisputeFraudProofs"))
+            this.stubOriginals.set(
+                "undecodableDisputeFraudProofs",
+                proofs.getDisputeFraudProofForDispute
+            );
+        const original = this.stubOriginals.get(
+            "undecodableDisputeFraudProofs"
+        ) as typeof proofs.getDisputeFraudProofForDispute;
+        proofs.getDisputeFraudProofForDispute = (dispute) => {
+            const proof = original.call(proofs, dispute);
+            return proof && { ...proof, encodedProof: "0x" };
+        };
+    }
+
+    public restoreUndecodableDisputeFraudProofs(): boolean {
+        const original = this.stubOriginals.get(
+            "undecodableDisputeFraudProofs"
+        );
+        if (original === undefined) return false;
+        const proofs = this.sm.storage.disputeFraudProofs;
+        proofs.getDisputeFraudProofForDispute =
+            original as typeof proofs.getDisputeFraudProofForDispute;
+        this.stubOriginals.delete("undecodableDisputeFraudProofs");
+        return true;
     }
 
     public restoreDisputeFraudProofApplies(): boolean {

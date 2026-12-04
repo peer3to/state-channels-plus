@@ -2970,6 +2970,16 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return this.service.restoreDisputeFraudProofApplies();
     }
 
+    /** Fault: stored dispute fraud proofs read with an undecodable proof (see the service). */
+    public stubUndecodableDisputeFraudProofs(): boolean {
+        this.service.installUndecodableDisputeFraudProofs();
+        return true;
+    }
+
+    public restoreUndecodableDisputeFraudProofs(): boolean {
+        return this.service.restoreUndecodableDisputeFraudProofs();
+    }
+
     /**
      * Answer this peer's chain-signer estimates for `methods` scaled by
      * `numerator / denominator` (only the first `times`, when given),

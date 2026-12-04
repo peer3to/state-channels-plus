@@ -188,6 +188,52 @@ describe("Unit: kill then dispute", function () {
         await h.assert.dispute.slashedOnChain(spammer.address);
     });
 
+    it("the chain refuses the kill in the auditor's kill-and-dispute for a reason that is not moot, alone too, and with it the whole multicall -> its own dispute is sent again alone and lands, the kill is not sent again, and its refusal surfaces after the upload", async function () {
+        const h = TestSession.getHarness();
+        const { spammer, submissions, kills } =
+            await stageReasonlessInitialDispute(h, {
+                hold: false,
+                undecodableKillProof: true
+            });
+        const forkId = h.activeForkId!;
+        await waitFor(
+            async () =>
+                (await submissions.submissions()).some(
+                    (submission) => submission.waited
+                ),
+            h.event.protocolEventTimeoutMs()
+        );
+
+        // the multicall's estimate is refused: only the lone upload is sent
+        const [upload, ...rest] = await submissions.submissions();
+        expect(rest).to.deep.equal([]);
+        expect(["uploadDispute", "uploadDisputeWithCalldata"]).to.include(
+            upload.method
+        );
+        expect(upload.revert).to.equal(null);
+        const own = Codec.decode(upload.encodedDispute, Type.Dispute);
+        expect(own.input.disputer).to.equal(h.getPeer(0).address);
+        expect(own.input.onChainSlashes).to.deep.equal([]);
+        expect(
+            await h.channelManager.getWindowCommitments(h.channelId, forkId)
+        ).to.include(hash(Codec.encode(own, Type.Dispute)));
+        expect(h.event.getEventCallCount(0, "onInitiatingDispute")).to.equal(1);
+        // dispute() rethrew the kill's refusal once the upload landed
+        await h.rpcStub.waitUntilDisputeMutexIdle(0);
+        expect(await eventPipelineOutcome(h, 0)).to.deep.equal({
+            failedBlocks: 1,
+            isDisposed: false
+        });
+        await TestSession.expectFirstDetachedError({
+            includes: "Delegatecall failed",
+            timeoutMs: h.event.protocolEventTimeoutMs()
+        });
+        expect(await kills!.applies()).to.deep.equal([]);
+        expect(
+            await h.channelManager.getOnChainSlashedParticipants(h.channelId)
+        ).to.not.include(spammer.address);
+    });
+
     it("an auditor audits an invalid dispute -> the state proof it built during the audit serves the kill and dispute: one build, and the multicall lands", async function () {
         const h = TestSession.getHarness();
         const { submissions, stateProofBuilds, waitUntilSettled } =
