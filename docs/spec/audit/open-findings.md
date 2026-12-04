@@ -571,9 +571,11 @@ Unexecuted retained support can still contaminate installed history through the 
 sync that installs and produce unsupported replay accusations. An audit no longer writes it, and
 neither does a sync that keeps a proof out.
 
-**Disposition:** Audit path resolved by the card #397 evidence store (2026-11-25, evidence-store
-details 2026-11-27). Since 2026-12-02 that store keeps only each audit's audit result (Decided
-(2026-12-04): implementation choice under the design owner's A6 and B4). Sync path narrowed (2026-11-27): a proof that verifies only from
+**Disposition:** Audit path resolved by the proof-evidence store (2026-11-25, evidence-store
+details 2026-11-27). Since 2026-12-02 the evidence store is deleted, and `DisputeStorage` keeps only
+each audit's audit result (Decided (2026-12-04): implementation choice under the design owner's §3
+of 2026-12-02: "we keep the blocks of a dispute audit replay for one reason only: if that reality
+wins, we can reduce to it"). Sync path narrowed (2026-11-27): a proof that verifies only from
 a start below the requester's own final point is not installed
 ([`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](../specification/peer-communication/synchronization.md#req-sync-5-m7w6jx)); it writes nothing to
 block history or the stored proof, and nothing of it is kept (changed 2026-12-02: a side chain is no
@@ -722,7 +724,7 @@ A dispute replay stores each block it executes by coordinate without moving the 
 wins). The conflict check treats a stored block as agreed history when it is at or below the
 executed head ([`REQ-BLOCK-PIPE-2-PCXNT6` (Complete pre-execution validation)](../specification/block-progression/block-processing.md#req-block-pipe-2-pcxnt6)). A head does not prove that every height below it
 holds an executed block: after a compact sync the node holds no blocks below its installed point,
-and the pruning planned in card #397 removes blocks below the anchor. A side dispute's replay can
+and history pruning removes blocks below the anchor. A side dispute's replay can
 then store another author's valid block in such a gap. An honest block at that height linked to
 the stored block before it then yields invalid-transition evidence against its honest author
 (`ValidationService.checkConflictingBlock` → `strategy.invalidStateTransitionDetected`): the chain
@@ -2085,7 +2087,7 @@ the explicit incomplete result of
 ([`REQ-MSGSTORE-1-6ME9D7` (Content-addressed store with tip tracking)](../specification/storage/message-blocks.md#req-msgstore-1-6me9d7)),
 a future production caller would have read a silently truncated run.
 
-**Proposed direction:** Decided (2026-10-14): remove the method. `getLatestMessageBlocks` is
+**Proposed direction:** Proposed, for the design owner's decision (2026-10-14): remove the method. `getLatestMessageBlocks` is
 deleted; its only test caller that observed a stored run now reads `tryGetMessageBlocksInRange`,
 which reports `missingBlockHash`, and the tests of the method itself are deleted. Rejected: changing
 it to return a `MessageBlockRun`, which would keep a second walk-from-tip read with no production
@@ -3121,8 +3123,7 @@ about 13,051 gas per inbound block it consumes; over a run of 32 top-ups the che
 with G below the run and 673,679 gas with G at its top, a constant difference, so the hint adds no
 second pass. A long F still costs its own walk.
 
-**Status:** Open; low. Accepted as a documented limit for now; the PR notes carry the numbers for
-the engineer's review.
+**Status:** Open; low. Known limit, recorded with its measured numbers above.
 
 **Evidence:**
 [DisputeFinalPointRegression.t.sol](../verification/tests/test/V1/StateChannelDiamondProxy/DisputeFinalPointRegression.t.sol.md)
@@ -3133,13 +3134,15 @@ the engineer's review.
 ### FIND-DISPUTE-8-QQK4MA
 
 **Limit:** the `DisputeConflictsWithFinalState` kill keeps its walk of the inbound blocks above F's
-inbound head up to D's (the conflict direction has no hint, by decision). Measured (2026-11-26):
+inbound head up to D's (the conflict direction has no hint). Measured (2026-11-26):
 about 11,751 gas per top-up block, 1,271,558 gas for a full kill over 64 top-ups in a five-party
 channel, so about 1,480 top-ups exhaust a 17,916,000-gas transaction. Colluders who consume more
 top-ups than that above an honest final point make the conflict kill unsendable.
 
-**Status:** Open; medium. No refusal past a bound and no per-block counter, by decision; the PR
-notes carry the measured count for the engineer's review.
+**Status:** Open; medium. Decided (2026-12-04): implementation choice; no design-owner rule covers
+kill gas. No hint, no refusal past a bound and no per-block counter: the conflict kill must prove
+that no new joiner's JOIN lies in the walked interval, and a hint can prove only that one exists, so
+the walk stays. The measured count is above.
 
 **Evidence:**
 [DisputeFinalPointRegression.t.sol](../verification/tests/test/V1/StateChannelDiamondProxy/DisputeFinalPointRegression.t.sol.md)
@@ -3253,10 +3256,9 @@ gas, above the peer3 parachain's 17,916,000. The 32-participant case of
 still fits. The node checks a kill's calldata size, not its gas, before the send
 (`DisputeManager.encodeKill`), so such a kill reaches its send and cannot land.
 
-**Status:** Open; low. Residual: Decided (2026-12-04): implementation choice under the design
-owner's §3 upload-cap rule: a channel is not expected to reach 32 participants or more than 3–4 hops
-in one final proof. No design change; the measuring case is not
-kept in the suite.
+**Status:** Open; low. Known limit (2026-12-04), not a decision: it holds on the expectation that a
+channel does not reach 32 participants or more than 3–4 hops in one final proof; no design-owner
+rule covers that expectation. No design change; the measuring case is not kept in the suite.
 
 **Evidence:** none in the suite. The kept cost case,
 [DisputeFinalPointRegression.t.sol](../verification/tests/test/V1/StateChannelDiamondProxy/DisputeFinalPointRegression.t.sol.md)

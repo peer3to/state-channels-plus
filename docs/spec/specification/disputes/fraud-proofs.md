@@ -376,9 +376,9 @@ participant never decides them. Residual risks, accepted for now:
   transaction's gas; a final proof above 4 hops at 32 participants can exceed one kill's
   64 KiB, so the kill is never sent; and a regression kill whose final hop's union holds 64
   participants (two disjoint sets of 32) over a long skipped inbound run can exceed one
-  transaction's gas, so that kill cannot land. Decided (2026-12-04): implementation choice under
-  the design owner's §3 upload-cap rule: a channel is not expected to reach 32 participants or more
-  than 3–4 hops in one final proof.
+  transaction's gas, so that kill cannot land. Known limit (2026-12-04), not a decision: it holds
+  on the expectation that a channel does not reach 32 participants or more than 3–4 hops in one
+  final proof; no design-owner rule covers that expectation.
 - A final-history kill whose agreed block B lies above the last milestone's first block G can be
   refused where the same kill with G holds: a JOIN outside F's participants that B consumed after G
   refuses the conflict counter, and the regression counter reads B's participants, which hold a

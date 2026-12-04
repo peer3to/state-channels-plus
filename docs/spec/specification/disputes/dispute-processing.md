@@ -131,8 +131,9 @@ keeps only its audit result, the dispute's latest snapshot and, when held, its s
 point. An audit whose verified final block conflicts with a block the auditor holds keeps its audit
 result as well: the reduction of the window needs that dispute's latest snapshot and state, and the
 auditor follows the reduced fork; the result is dropped with the fork it was audited on (Decided
-(2026-12-04): implementation choice under the design owner's B4; the rule that a conflicting proof
-keeps nothing belonged to the deleted evidence store).
+(2026-12-04): implementation choice under the design owner's §3 of 2026-12-02: "we keep the blocks
+of a dispute audit replay for one reason only: if that reality wins, we can reduce to it"; the rule
+that a conflicting proof keeps nothing belonged to the deleted evidence store).
 
 The two final-history counters (`DisputeConflictsWithFinalState`, then `DisputeFinalPointRegression`)
 are tried before the proof tiers, again after each valid tier walk, and again when the verified
@@ -141,9 +142,13 @@ the auditor's final point can advance while the audit runs. A counter is stored 
 chain's own check agrees. Stage 5 sends it as the kill in front of the auditor's own dispute, so
 the auditor's final history stays in the window for reduction.
 
-Each of these two checks, the final-history check and the replay, ends in one named outcome from a
-fixed set, and the audit acts on that outcome; a received proof is judged in one step that returns
-one verdict. Decided (2026-12-04): implementation choice under the design owner's C4 and F13.
+A received proof is judged in one step that returns one verdict: `StateProofModule.apply`, the one
+entry point the design owner's F13 (2026-12-02) asks for. `apply` returns one verdict for each kind
+of input it takes. The two audit checks, the final-history check and the replay, keep their own
+named outcome sets (`FinalHistoryOutcome`, `ReplayOutcome`): they judge a dispute's proof and its
+replay, which are not inputs of `apply`, so their outcomes are not folded into its verdict. Decided
+(2026-12-04): implementation choice under the design owner's F13. This does not meet C4: C4
+(2026-11-30) listed these outcome sets as complexity, and they stay as they are.
 
 Replay the last milestone's tail from each tier's verified state. A failed earlier replay cannot
 accuse the submitter until the canonical chain start has been tried. Do not carry a corrupt

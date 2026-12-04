@@ -437,8 +437,10 @@ Dispute standing is a third, chain-defined predicate.
   ends; a window nobody reduces holds the wait until the runtime stops.
 - Known limit: a walk that meets more than one dispute window the requester's chain view has not
   seen reduced aborts with "more than one unreduced window", and the responder is rejected and
-  blacklisted, even when the responder is honest and only the requester's chain view is behind. This
-  rule predates the stored proof and is kept; it is outside the stored-proof work.
+  blacklisted, even when the responder is honest and only the requester's chain view is behind.
+  Decided (2026-12-04): implementation choice, out of this change's scope: the rule predates this
+  change and is kept as it is; the honest-stale responder policy is
+  [`OQ-SPEC-SYNC-STALE-1-CJTJ6S` (Too-old sync and fork-adoption blacklist policy)](../open-questions.md#oq-spec-sync-stale-1-cjtj6s).
 - Any authenticated peer may request sync; there is no participant-vs-observer access control by
   design (open channels), with restriction as a possible future guard.
 

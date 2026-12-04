@@ -331,9 +331,11 @@ with those assumptions and disclose those assumptions." `reduce` is unchanged; i
   block holds ([fraud-proofs.md §3](./fraud-proofs.md)); a sender that holds the first block's
   snapshot names it, so the kill is lost only when no sender holds it.
 
-Decided (2026-12-04): implementation choice under the design owner's B2: these assumptions are
-disclosed and `reduce` is unchanged. Two cases open for the design owner let a dispute survive that
-these assumptions exclude: the forged tail on a pruned first block, which breaks the first one
+The design owner's B2 (2026-11-30): "accommodate reduce to work with those assumptions and disclose
+those assumptions". Decided (2026-12-04): implementation choice under the design owner's B2: the
+`reduce` rule is unchanged, and its assumptions are disclosed above. This does not decide the two
+cases that can break them: they are open questions for the design owner, and whether `reduce` must
+change waits on their answers. Each lets a dispute survive that these assumptions exclude: the forged tail on a pruned first block, which breaks the first one
 ([`OQ-SPEC-OMIT-1-78TWZY` (The one-milestone omitted-data dispute)](../open-questions.md#oq-spec-omit-1-78twzy)), and an old dispute whose disputer signed no
 block above it, which no auditor without its agreed block can kill ([`OQ-SPEC-NOTLATEST-1-HFXNSJ` (A disputer that signed no block above its dispute)](../open-questions.md#oq-spec-notlatest-1-hfxnsj)).
 
@@ -534,8 +536,9 @@ derive the same validity, precedence, and canonical-successor result from the sa
 of upload or processing order. Outside those assumptions the protocol cannot promise liveness, and it must fail
 closed rather than advance an ambiguous snapshot.
 
-Known limit (Decided (2026-12-04): implementation choice under the design owner's §3 point 4): a
-node whose own confirmation signature is on a threshold-final
+Known limit (Decided (2026-12-04): implementation choice under the design owner's §3 point 4 of
+2026-12-02; the design owner on this limit, same review: "they mostly look fine to me, but this is
+not a final approval"): a node whose own confirmation signature is on a threshold-final
 dispute below its own final point cannot apply that dispute. It throws on the commit event and
 again on recovery, and stays where it was. The signature meant here is the one on the dispute's
 confirmation, not a signature on a block inside its proof. The node's block signatures on its own

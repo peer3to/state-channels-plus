@@ -123,9 +123,11 @@ that read a state, a block before the timeout height or the dispute window do no
 such check applies, the audit treats the dispute as audited, so the peer's own dispute upload
 still runs.
 
-One exception (Decided (2026-12-04): implementation choice under the design owner's A4): a replay
-that starts at this peer's own final point can give the invalid-block counter also when the proof
-starts elsewhere. The chain judges that accusation itself, so it cannot hurt an honest node. The audit stores it only for a block
+One exception: a replay that starts at this peer's own final point can give the invalid-block
+counter also when the proof starts elsewhere. Decided (2026-12-04): implementation choice; no
+design-owner rule covers audit replay accusations, and none is needed because the chain checks the
+accusation itself, so it cannot hurt an honest node. The design owner on this rule (2026-12-02, §3):
+"they mostly look fine to me, but this is not a final approval". The audit stores it only for a block
 whose challenge the chain accepts at that position; the peer asks the chain for that before it stores
 the counter. A block the chain protects (a chain anchor this peer's mirror misses lies above it)
 accuses nobody there, and the audit goes on to the next tier. A block authored by
@@ -180,7 +182,9 @@ that merge, not the audit result, may install the proof's final point (Decided (
 implementation choice under the design owner's F11 and A2). When a hop's
 final block that the walk verified conflicts with the block held at its height, the audit result
 is kept as well, and the conflict is judged again (Decided (2026-12-04): implementation choice under
-the design owner's B4: the reduction needs it, and the auditor follows the reduced fork). When the
+the design owner's §3 of 2026-12-02: "we keep the blocks of a dispute audit replay for one reason
+only: if that reality wins, we can reduce to it"; the reduction needs it, and the auditor follows
+the reduced fork). When the
 dispute's proof kills the auditor's own history, the replay hands the dispute's latest snapshot and
 state in memory to the audit's later checks, and nothing extra is stored (Decided (2026-12-04):
 implementation choice under the design owner's B4). The

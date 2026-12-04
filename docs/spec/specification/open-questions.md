@@ -67,7 +67,7 @@ Existing `OQ-*` IDs are preserved; new questions use the layer-scoped namespace 
 | [`OQ-SPEC-OMIT-1-78TWZY`](open-questions.md#oq-spec-omit-1-78twzy)                         | The one-milestone omitted-data dispute                                                                                                                      | Specification analysis                        | [security/data-availability.md](./security/data-availability.md)                                                                                                                                                           | Decided (design owner); walk check decided (2026-12-04); forged tail open for the design owner |
 | [`OQ-SPEC-NOTLATEST-1-HFXNSJ`](open-questions.md#oq-spec-notlatest-1-hfxnsj)               | A disputer that signed no block above its dispute                                                                                                           | Specification analysis                        | [disputes/fraud-proofs.md](./disputes/fraud-proofs.md), [disputes/state-proofs.md](./disputes/state-proofs.md)                                                                                                             | Open for the design owner                                                                      |
 | [`OQ-SPEC-SYNC-SIDECHAIN-1-XPVQ7D`](open-questions.md#oq-spec-sync-sidechain-1-xpvq7d)     | Acting on a side chain found in synchronization                                                                                                             | Specification analysis                        | [peer-communication/synchronization.md](./peer-communication/synchronization.md), [block-progression/block-processing.md](./block-progression/block-processing.md)                                                         | Decided (design owner); lone conflicting history open for the design owner                     |
-| [`OQ-SPEC-SYNC-STALE-1-CJTJ6S`](open-questions.md#oq-spec-sync-stale-1-cjtj6s)             | Too-old sync and fork-adoption blacklist policy                                                                                                             | Specification analysis                        | [peer-communication/synchronization.md](./peer-communication/synchronization.md)                                                                                                                                           | Too-old case decided (2026-12-04); fork-adoption race open                                     |
+| [`OQ-SPEC-SYNC-STALE-1-CJTJ6S`](open-questions.md#oq-spec-sync-stale-1-cjtj6s)             | Too-old sync and fork-adoption blacklist policy                                                                                                             | Specification analysis                        | [peer-communication/synchronization.md](./peer-communication/synchronization.md)                                                                                                                                           | Too-old case decided (2026-12-04); fork-adoption race out of scope                             |
 
 ## Register assumptions and constraints
 
@@ -722,12 +722,13 @@ recovery guarantee; it does not block documentation of the selected fatal-failur
 
 ## OQ-SPEC-SYNC-STALE-1-CJTJ6S — Too-old sync and fork-adoption blacklist policy
 
-**Decided (2026-12-04): implementation choice under the design owner's A4.** An old valid proof costs nothing. A valid proof whose endpoint is below local finality is not installed and gives no verdict: the responder is neither rejected nor blacklisted, and the requester keeps its state, unless the proof shows a conflict with the requester's record ([`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](peer-communication/synchronization.md#req-sync-5-m7w6jx)). An honest peer that is behind sends exactly such a proof, so it is not junk. Before this change, sync rejected and blacklisted such a responder, even when the peer was honestly stale or restarted. A supplied earlier start reaching the local final point is acceptable. An honest response can also race fork adoption and be blacklisted; the adoption-time policy is still open.
+**Decided (2026-12-04): implementation choice under the design owner's A4.** An old valid proof costs nothing. A valid proof whose endpoint is below local finality is not installed and gives no verdict: the responder is neither rejected nor blacklisted, and the requester keeps its state, unless the proof shows a conflict with the requester's record ([`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](peer-communication/synchronization.md#req-sync-5-m7w6jx)). An honest peer that is behind sends exactly such a proof, so it is not junk. Before this change, sync rejected and blacklisted such a responder, even when the peer was honestly stale or restarted. A supplied earlier start reaching the local final point is acceptable. An honest response can also race fork adoption and be blacklisted; that adoption-time policy predates this change and is out of its scope.
 
 Owner: [synchronization](peer-communication/synchronization.md), its requester-anchored validation and failure
 rules. Alternatives are retaining current exclusion or defining a distinct stale/racing-response outcome with
-specified retry and attribution rules. Requested engineer decision: whether either honest stale case should
-avoid blacklisting, and under what evidence. The too-old case is decided above; the fork-adoption race is not selected.
+specified retry and attribution rules. The too-old case is decided above. The fork-adoption race is
+out of this change's scope: it predates this change, which leaves it as it was, and it is not one
+of the questions open for the design owner.
 
 Related finding: a chain block that lands during one sync verification can fail an honest payload
 ([`FIND-SYNC-8-E9K3YP`](../audit/open-findings.md#find-sync-8-e9k3yp)).
@@ -934,8 +935,9 @@ rebuild lazily on read, which re-walks history on every read and depends on hist
 prune. Consequences: hops that change membership accumulate until the chain anchor passes them
 ([`OQ-SPEC-PROOFSTORE-10-66ZDB2`](open-questions.md#oq-spec-proofstore-10-66zdb2)). **Current rule (2026-12-01). Decided (2026-12-04): implementation choice under the design owner's
 A2.** The node reads "minimal" as fewest hops first, then fewest bytes, so a hop that the next hop
-covers is dropped, a join hop included, and only the hop of a leave can stay. The design owner
-called this reading "mostly fine" (review of 2026-12-02, §3). Recorded as [`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](storage/proof-store.md#req-proofstore-2-dbn7sy); tests [`REQ-PROOFSTORE-2-DBN7SY.T1.P1`](storage/proof-store.md#req-proofstore-2-dbn7sy.t1.p1),
+covers is dropped, a join hop included, and only the hop of a leave can stay. The design owner on
+this rule (review of 2026-12-02, §3): "they mostly look fine to me, but this is not a final
+approval". Recorded as [`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](storage/proof-store.md#req-proofstore-2-dbn7sy); tests [`REQ-PROOFSTORE-2-DBN7SY.T1.P1`](storage/proof-store.md#req-proofstore-2-dbn7sy.t1.p1),
 [`REQ-PROOFSTORE-2-DBN7SY.T1.P2`](storage/proof-store.md#req-proofstore-2-dbn7sy.t1.p2) and [`REQ-PROOFSTORE-2-DBN7SY.T1.P3`](storage/proof-store.md#req-proofstore-2-dbn7sy.t1.p3). Affected layers: state proofs.
 
 <a id="oq-spec-proofstore-4-wjwvvw"></a>
@@ -959,14 +961,14 @@ not merge, and no second walk runs for the merge
 "an audited proof never merges" under A2 as not done, and F11 names a verified received proof: a
 proof the node's own walk accepted in an audit is one; a proof only the chain's walk accepted is not.
 
-Background. Synchronization wrote a received proof only when it extends the node's own final point or
+Background (before 2026-12-02). Synchronization wrote a received proof only when it extends the node's own final point or
 replaces the record from an anchor with a later final point ([`REQ-PROOFSTORE-3-FDNJYN` (Seeding from a verified synchronization)](storage/proof-store.md#req-proofstore-3-fdnjyn)). A received proof can also
 agree with the record below its final point without extending it, carry more hops than the
 minimal form keeps, or conflict with it. Owner: [storage/proof-store.md](./storage/proof-store.md). Alternatives: (1) replace only on a later
-final point (current); (2) merge the agreeing prefix and bring the result to the minimal form of
-[`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](storage/proof-store.md#req-proofstore-2-dbn7sy); (3) keep a conflicting proof only as sync evidence (that store is deleted: a sync keeps nothing of a proof it does not install, [`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](peer-communication/synchronization.md#req-sync-5-m7w6jx)). Blocking effect: a
-record rooted at an anchor keeps the received hops until the next advance, so until then they can grow it
-toward the dispute size limits. Affected
+final point (the rule before 2026-12-02); (2) merge the agreeing prefix and bring the result to the minimal form of
+[`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](storage/proof-store.md#req-proofstore-2-dbn7sy) (chosen, built); (3) keep a conflicting proof only as sync evidence (that store is deleted: a sync keeps nothing of a proof it does not install, [`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](peer-communication/synchronization.md#req-sync-5-m7w6jx)). Blocking effect
+before the merge: a record rooted at an anchor kept the received hops until the next advance, so
+until then they could grow it toward the dispute size limits. Affected
 layers: synchronization.
 
 <a id="oq-spec-proofstore-5-kcs7yg"></a>
@@ -997,7 +999,9 @@ states are kept only at the final point and the head (and the genesis while it i
 state after another tail block is replayed from the final point when a reader needs it, and a dispute
 replay stores nothing. Quoted: "keep states only for the final point and the head. Drop replayed
 blocks when the audit ends." The genesis-as-anchor exception and the replay of a tail state:
-Decided (2026-12-04): implementation choice under the design owner's F8. Recorded in [`REQ-PROOFSTORE-8-R38KY5` (History pruning)](storage/proof-store.md#req-proofstore-8-r38ky5); tests
+Decided (2026-12-04): implementation choice under the design owner's F8. The genesis state is kept
+while it is the chain anchor, because walks start there; it is one state beyond F8's "final point
+and the head". Recorded in [`REQ-PROOFSTORE-8-R38KY5` (History pruning)](storage/proof-store.md#req-proofstore-8-r38ky5); tests
 [`REQ-PROOFSTORE-8-R38KY5.T1.P17`](storage/proof-store.md#req-proofstore-8-r38ky5.t1.p17), [`REQ-PROOFSTORE-8-R38KY5.T1.P32`](storage/proof-store.md#req-proofstore-8-r38ky5.t1.p32) and [`REQ-PROOFSTORE-8-R38KY5.T1.P33`](storage/proof-store.md#req-proofstore-8-r38ky5.t1.p33).
 
 <a id="oq-spec-proofstore-7-sqgb7c"></a>
@@ -1015,10 +1019,11 @@ history each read and depends on data the node may prune. Recorded as [`REQ-PROO
 
 ## OQ-SPEC-PROOFSTORE-8-07YFKT — Re-rooting and base-layer finality of the adoption
 
-Decided (2026-12-04): implementation choice under the design owner's A5 and A6: alternative (1),
+Decided (2026-12-04): implementation choice under the design owner's A6: alternative (1),
 re-root on observation (current). Keeping dropped hops until base-layer finality (3) would keep
-history the design owner ruled out ("there is no block history, just the minimal stateProof");
-waiting for that finality (2) delays the prune A5 keeps always on.
+history A6 rules out ("there is no block history, just the minimal stateProof"). The trade-off: a
+base-layer revert of an adoption loses the dropped hops for good, and verification falls back to
+the chain tier.
 
 The record is re-rooted when the local mirror observes a later same-fork snapshot ([`REQ-PROOFSTORE-4-XB8Z9W` (Re-rooting on a chain anchor advance)](storage/proof-store.md#req-proofstore-4-xb8z9w)).
 If the base layer later reverts that adoption, the dropped hops are gone and the record starts at an
@@ -1125,20 +1130,21 @@ walk of the dispute's last milestone gives the D side, with no extra snapshot or
 block's conflict takes the signers of that block and of the blocks linked after it; the chain
 anchor as F has its participants as U_F.
 
-**Decided (2026-12-04): implementation choice under the design owner's B1 and F2** (applied
+**Decided (2026-12-04): implementation choice under the design owner's B1** (applied
 2026-12-03): when the threshold walk cannot run or does not prove the threshold, S follows the tail
 rule from the conflicting block X (G for a regression), not an empty set: S = U_F ∩ the signers of X
 and of the blocks linked after it. This covers a block that is not a threshold hop, the first block
 of an earlier milestone, a kill whose agreed block is above G, and a last milestone below its
 threshold. The review's rule, quoted: "Slash everyone with a contradiction, including signers that
-build on top of the contradicting reality (virtual voting)." The design owner never ruled on the
-tail rule itself; the open question below may change this slash set. The tail rule does not close
+build on top of the contradicting reality (virtual voting)." B1 does not name the tail rule: it is
+our reading of B1 for the cases the threshold walk does not cover, and the open question below may
+change this slash set. The tail rule does not close
 the colluder's first kill below.
 
-**Decided (2026-12-04): implementation choice under the design owner's B1, F2 and F3**, for the
-details of both kills: a kill whose dispute hop does not reach its threshold still kills, with S from
-the tail rule ("an invalid dispute must be killed, whether or not a given signer gets slashed",
-review of 2026-12-02, §3); a regression whose F and agreed-block inbound heads are equal gives no kill,
+**Decided by the design owner (review of 2026-12-02, §3):** "an invalid dispute must be killed,
+whether or not a given signer gets slashed by that kill". So a kill whose dispute hop does not reach
+its threshold still kills; its S follows the tail rule above. **Decided (2026-12-04): implementation choice under the design
+owner's F2 and F3**, for the other details of both kills: a regression whose F and agreed-block inbound heads are equal gives no kill,
 since no regression is proven; an inbound head of F that the chain neither stores nor holds as the
 anchor's head reverts, since the kill must prove F; and among the counters that fit one transaction
 the auditor sends the one with the largest slash set.
@@ -1186,11 +1192,11 @@ milestones that no auditor above them can judge, since an auditor whose final po
 holds none of their snapshots.
 
 **Decided (2026-12-04): implementation choice under the design owner's §3 point 1** (rule of
-2026-12-02): the disputer omits its auditing data only when the chain's own walk, from the chain's start, proves the one-milestone cut; else it posts its
+2026-12-02): chosen: (2) the disputer omits its auditing data only when the chain's own walk, from the chain's start, proves the one-milestone cut; else it posts its
 auditing data with every milestone. The omission rule and the walk can disagree: the omission is
 judged against the chain snapshot's participants and pending joiners minus the listed slashes, while
 the walk starts at the chain anchor or the fork genesis and needs every member of the hop union. The
-check costs one chain read per build and reuses the chain's walk. Alternatives: (1) keep the cut
+check costs one chain read per build and reuses the chain's walk. Other alternatives: (1) keep the cut
 always, so such a dispute fails the walk and is killed; (3) never cut in that case and post every
 milestone with the data still omitted. Affected layers: implementation (the dispute builder),
 verification.
