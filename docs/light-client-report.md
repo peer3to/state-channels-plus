@@ -11,7 +11,10 @@ synthetic workload (see Results). Channel flows of real participants were measur
 (Channel flows, Capacity with the flows' workload). The fallback strategy was chosen on 2026-11-26.
 On 2026-11-27 the event-built mirror was removed, and the flows were measured again (Channel flows).
 On 2026-11-28 PR #3 took PR #8's node (`bebaa76`): keys are pushed as the blocks change them, and a
-watched key stays watched until its subscription ends.
+watched key stays watched until its subscription ends. On 2026-12-03 and 2026-12-04 three more farm
+runs measured requests per poker hand (Channel flows, Poker hands), the node's capacity with
+receive-only peers (Capacity with receive-only peers) and the node's time per block by stage (Node
+cost per block); their result files are in `docs/bench/`.
 
 ## What is compared
 
@@ -283,8 +286,11 @@ Where the build departs from the card is listed in
   (2026-11-28)), at 10 subscribers at most.
 - The 22 Nov synthetic ramps never missed a step, so their limits (about 35,000 distinct, 43,000
   shared) are extrapolated. The ramps with the flows' workload were run to their first miss.
-- The shared ramps stopped at the peer hosts' limit, not the node's: one node's limit for shared
-  partitions is above 1,800 subscribers and was not reached (Capacity with the flows' workload).
+- The node's own limit was not reached. With every peer verifying, the shared ramps stopped at the
+  peer hosts' limit at 1,800 subscribers (Capacity with the flows' workload); with receive-only peers
+  they stopped at 8,000, again with a peer thread saturated (Capacity with receive-only peers).
+- Import by execution: a dev node builds each block in its proposer and never executes an imported
+  block, and on the node build of 2026-12-03 an executing import traps (Node cost per block).
 - A warm run serves one warm-up flow before the measured one. A node that has served many channels
   for hours, with a manager holding their storage, was not measured.
 
@@ -685,6 +691,29 @@ spread over the flow's 9 rounds. Measured over rounds 13 to 42, after those watc
 costs 1.69 cold and 1.56 warm of 30.34 off: 94.4% and 94.9% fewer requests. What is left is the read
 proof of the commitment slot each new channel height brings (`REQ-LC-12-VPAAP0`).
 
+**Poker hands.** On 2026-12-03 the same question was asked of poker play: poker-contracts' bench
+driver (`a93db46`) played 2 tables of 3 bots for 30 hands after 2 warm-up hands, on testing1, against
+the published test image of the node (`9b08dff`: PR #3's light client with PRs #9 and #11 and the
+poker precompile), SDK `5a8af57c4` with the light client in its own thread. Off and on ran 3 times
+each, interleaved. Requests are what the proxy forwarded per hand after the warm-up, counted by a
+script kept outside this repository. Median of the 3 runs (min-max):
+
+| Requests per hand    | Off                    | On                  |
+| -------------------- | ---------------------- | ------------------- |
+| All                  | 255.22 (254.29-255.79) | 17.94 (17.70-20.81) |
+| `eth_call`           | 248.98 (248.05-249.70) | 0.41 (0.33-0.54)    |
+| `state_getReadProof` | 0                      | 10.87 (10.80-13.56) |
+| `eth_blockNumber`    | 6.23 (6.09-6.24)       | 6.67 (6.57-6.72)    |
+| Must reach a node    | 0                      | 0                   |
+
+The light client removed 92.97% of a hand's requests, so 99% is not reached on poker hands either.
+`eth_blockNumber`, which the light client does not answer and both paths send alike, is 6.67 of the
+17.94 left; without it the cut is 95.47%. Most of the rest is read proofs of keys read for the first
+time at a block. A hand sends nothing that must reach a node: play is off chain, and the
+transactions (opening and joining a table) fall in setup and the warm-up hands. Three more runs in
+compare mode asked the node for every light client read at the same block: 15,411, 15,714 and 15,412
+reads compared, 0 differed.
+
 ### Capacity with the flows' workload
 
 The 22 Nov ramps above wrote one key per partition and watched nothing. On 2026-11-25 to 2026-11-27,
@@ -776,11 +805,101 @@ watch failed in a sustained step.
 Measured with the farm drained of tests; results, logs and scripts are kept outside the repository
 with the bench notes of 2026-11-25 to 2026-11-27 and 2026-11-30.
 
+### Capacity with receive-only peers
+
+In the ramps above every peer verified and applied every push, and the peer hosts were the limit.
+To look for the node's own limit, 1 peer in 20 verifies and applies its pushes
+(`BENCH_VERIFY_FRACTION=0.05`) and the others only receive them. The workload is otherwise the
+current model above on shared partitions: 3 peers per channel, 110 keys per partition, 3 writes on
+each of 20 busy channels per block, 50 watched keys and one read proof per peer per block. Node on
+testing1, peers on testing2 to testing5 with 8 threads each, steps of 60 s after a 10 s warm-up.
+
+On 2026-11-30 (node `cd6e503`) both shared rounds sustained 6,000 subscribers and missed 9,000, and
+distinct partitions sustained 6,000 and missed 8,000. On 2026-12-04 the same workload ran against the
+node of the published test image (`9b08dff`), SDK `f7947b023`, with the peers as before against lean
+peers (`BENCH_LEAN_PEERS=1`: a receive-only peer reads the fields the report needs from the push's
+text instead of parsing its JSON), 3 rounds each, interleaved, on one chain of 5,334 channels. Then
+lean peers ramped from 3,000 until the first miss. Delivered is summed over the rounds, max is the
+largest of the rounds, and the other figures are the median of the rounds' figures:
+
+| Subscribers | Peers         | Delivered          | End to end median / p95 / max | Peer host CPU mean / max | Busiest peer thread | Node CPU mean / p95 (1 core = 100%) |
+| ----------- | ------------- | ------------------ | ----------------------------- | ------------------------ | ------------------- | ----------------------------------- |
+| 1,200       | as before     | 108,000 of 108,000 | 218 / 348 / 505 ms            | 7 / 8%                   | 18%                 | 43 / 90%                            |
+| 1,200       | lean          | 108,000 of 108,000 | 218 / 347 / 472 ms            | 7 / 7%                   | 17%                 | 45 / 91%                            |
+| 3,000       | as before     | 270,000 of 270,000 | 491 / 815 / 1,174 ms          | 16 / 18%                 | 40%                 | 103 / 207%                          |
+| 3,000       | lean          | 270,000 of 270,000 | 498 / 804 / 1,116 ms          | 15 / 17%                 | 39%                 | 106 / 224%                          |
+| 6,000       | as before     | 540,000 of 540,000 | 991 / 1,659 / 4,087 ms        | 33 / 37%                 | 84%                 | 216 / 403%                          |
+| 6,000       | lean          | 546,000 of 546,000 | 953 / 1,566 / 6,489 ms        | 31 / 35%                 | 84%                 | 215 / 405%                          |
+| 8,000       | lean, 1 round | 212,093 of 240,000 | 2,971 / 18,775 / 60,340 ms    | 46 / 53%                 | 96%                 | 258 / 376%                          |
+
+- Lean peers changed nothing measurable: the same pushes arrived at the same latency, and the peer
+  hosts' CPU fell by 1 to 2 points at 6,000. One lean round at 6,000 spanned 31 blocks instead of 30,
+  hence 546,000.
+- The ramp sustained 6,000 and missed 8,000, as on 2026-11-30. At 8,000 the busiest peer thread was
+  96% busy while the peer hosts averaged 46% and the node 2.6 of its 8 cores, so the measurement
+  again points at a peer thread, not the node. The node's own limit needs more peer hosts than
+  testing2 to testing5 or peers spread more evenly over the threads.
+- The node's memory reached 11.9 GB in the ramp. One node served all 7 runs, and its memory peaked at
+  5.1 to 6.6 GB in each of the 6 earlier ones.
+
+### Node cost per block
+
+Where the node's time per block goes, by stage, measured on 2026-12-04 with timers added to a debug
+build of the node (`6d5d5bb`, the test image's `9b08dff` with debug lines, on a local branch of
+peer3-parachain). Three arms ran on fresh chains, interleaved, 3 runs each, with the same writer,
+channels and steps:
+
+- A: node without `--light-client`, the writes only, no subscriber.
+- B: node with `--light-client`, the same writes, no subscriber.
+- C: node with `--light-client`, the same writes, and 1,000 then 3,000 receive-only subscribers (the
+  workload above, 2 subscriptions each) on testing2 to testing5.
+
+Per block, 90 blocks per arm and step, median / p95 in ms. The step names arm C's subscribers; A and
+B wrote the same channels at that step.
+
+| Stage                                         | A, 1,000 | B, 1,000    | C, 1,000    | A, 3,000 | B, 3,000    | C, 3,000    |
+| --------------------------------------------- | -------- | ----------- | ----------- | -------- | ----------- | ----------- |
+| Build (block execution)                       | 14 / 17  | 16 / 20     | 14 / 20     | 17 / 21  | 17 / 22     | 16 / 21     |
+| Learn the record                              |          | 0.16 / 0.28 | 0.17 / 0.26 |          | 0.23 / 0.32 | 0.21 / 0.32 |
+| Push, shared part                             |          |             | 3.6 / 5.2   |          |             | 5.0 / 6.8   |
+| Push, select partitions                       |          |             | 30 / 43     |          |             | 89 / 104    |
+| Push, build messages                          |          |             | 42 / 71     |          |             | 91 / 211    |
+| Push, total                                   |          |             | 78 / 110    |          |             | 189 / 305   |
+| Serialise, sum over the block's subscriptions |          |             | 224 / 273   |          |             | 683 / 834   |
+| Send, sum over the block's subscriptions      |          |             | 80 / 105    |          |             | 271 / 342   |
+
+Build is the proposer's `Prepared block for proposing` time, in whole ms. Learn is the light client's
+work on the execution's record after the block is built. The push runs once per block: the shared
+part reads the block's changes and their proof, then each subscription's partitions are chosen and
+its message built. Serialise and send run on the node's async workers, so their sums exceed the
+push's wall time.
+
+- Recording costs the node nothing measurable while nobody subscribes: build took 14 against 16 ms
+  at the first step and 17 against 17 ms at the second, within the whole-ms resolution, and learning
+  the record 0.16 to 0.23 ms.
+- With subscribers the push and the wire are the cost, and both grow with the subscriptions: about
+  0.028 ms of push per added subscription (78 ms at 2,000, 189 ms at 6,000), 0.11 ms to serialise and
+  0.04 to 0.05 ms to send each one. At 3,000 subscribers that is about 0.95 s of worker time per 2 s
+  block on top of the 189 ms push.
+- The node's memory peaked at 1.3 GB in A and B and 2.7 to 2.8 GB in C.
+- A first series with a 5,000 step stopped there. In both arm C runs that reached it the node's
+  memory went from 3.5 GB to 14.7 GB within about 3 minutes; one run missed 210 of 150,000 pushes and
+  the kernel stopped the node in the other (testing1 has 16 GB and no swap). The debug build writes
+  one line per subscription and block, 5,000 a second at that step, and the receive-only ramps
+  without those lines held 6,000 subscribers (above), so the lines may account for the growth; this
+  was not measured apart. The reported runs use the 1,000 and 3,000 steps.
+
+Not measured: import by execution. A dev node builds each block in its proposer and never executes
+an imported block, and on this node build an executing import traps where PR #3's recording meets
+PR #9's gas change (the 2 failing `recording_test` tests of peer3-parachain).
+
 ### Where the data is
 
-No raw result is in the repository. The files are in a bench archive kept outside it
-(`lc-bench-results/`, one directory per day; the `README.md` of `2026-11-22/` names each run). Run
-names are UTC timestamps.
+The result files of the runs from 2026-12-03 on are in `docs/bench/`, one directory per run, with
+each run's summary; the poker results leave out the chain's blocks, and the farm hosts' addresses
+are replaced by their names. Their logs, and every file of the earlier runs, are in a bench archive
+kept outside the repository (`lc-bench-results/`, one directory per day; the `README.md` of
+`2026-11-22/` names each run). Run names are UTC timestamps.
 
 | Table                                         | Files in the archive                                                                                                                                                           |
 | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -791,6 +910,9 @@ names are UTC timestamps.
 | Channel flows and steady state                | `2026-11-25/w4/{before,after,compared}`, `2026-11-25/w6/{farm-onwarm,local-onwarm}`, `2026-11-26/w7/flows`, `2026-11-27/c-farm`, `2026-11-30/{flows,flows-head,flows-long}`    |
 | Capacity with the flows' workload             | `2026-11-26/w5/results-w5-*`, `2026-11-27/cap`, PR #8's node in `2026-11-27/pr8`, and the current model in `2026-11-30/cap`                                                    |
 | Farm validation, Network check                | `2026-11-28/`                                                                                                                                                                  |
+| Poker hands                                   | `docs/bench/2026-12-03-poker-requests/`                                                                                                                                        |
+| Capacity with receive-only peers              | `docs/bench/2026-12-04-receive-only-capacity/`; 2026-11-30 in `2026-11-30/ceiling/`                                                                                            |
+| Node cost per block                           | `docs/bench/2026-12-04-node-cost-split/` (per-block rows in `blocks-*.csv`); the stopped 5,000 series in `2026-12-03/p65/first-oom/`                                           |
 
 Each directory holds the driver's `results.json`; the breakdown tools write `breakdown.json` and
 `breakdown.md` beside the flow results.

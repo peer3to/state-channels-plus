@@ -1,0 +1,521 @@
+{
+    "run": {
+        "date": "2026-12-04T01:20:06.856Z",
+        "host": {
+            "platform": "linux 6.12.101+deb13-amd64",
+            "cpus": "8 x AMD EPYC 9645 96-Core Processor",
+            "memoryGb": 16,
+            "loadAverage": [0.98, 0.73, 0.73]
+        },
+        "node": {
+            "url": "external",
+            "measuredHere": false
+        },
+        "parameters": {
+            "STEPS": [1000, 3000],
+            "STEP_SECONDS": 60,
+            "WARMUP_SECONDS": 10,
+            "CHANNELS": 1000,
+            "BUSY_FRACTION": 0.5,
+            "FALLBACK_FRACTION": 1,
+            "VERIFY_FRACTION": 0.05,
+            "LEAN_PEERS": false,
+            "PARTITION_KEYS": 110,
+            "WRITES_PER_BLOCK": 3,
+            "PEERS_PER_CHANNEL": 3,
+            "WATCHED_KEYS": 50,
+            "WATCH_FRESH": 0,
+            "WATCH_PREFILL": 0,
+            "WATCH_AHEAD_KEYS": 0,
+            "WATCH_AHEAD_EVERY": 16,
+            "WATCH_AHEAD_STEP": 48,
+            "WATCH_CONFIG_EVERY": 0,
+            "SETUP_PER_BLOCK": 6,
+            "CHANNELS_READY": 0,
+            "BUSY_CHANNELS": 20,
+            "STOP_AT_MISS": false,
+            "NO_SUBSCRIBERS": false,
+            "WORKERS": 8,
+            "PEER_HOSTS": [
+                "root@testing2",
+                "root@testing3",
+                "root@testing4",
+                "root@testing5"
+            ],
+            "BLOCK_TIME_MS": 2000
+        },
+        "contract": "0x5FbDB2315678afecb367f032d93F642f64180aa3",
+        "channelsReady": 1000,
+        "blocksWritten": 244
+    },
+    "steps": [
+        {
+            "subscribers": 1000,
+            "openPeers": 1000,
+            "durationSeconds": 62.18,
+            "blocks": 30,
+            "blocksWritten": 30,
+            "writerFailure": null,
+            "pushes": {
+                "delivered": 30000,
+                "expected": 30000,
+                "skippedBlocks": 0,
+                "refused": 0,
+                "ended": 0,
+                "unopened": 0,
+                "unopenedTotal": 0,
+                "blocksShort": []
+            },
+            "stagesMs": {
+                "build": {
+                    "median": 41,
+                    "p95": 55,
+                    "max": 56
+                },
+                "dispatch": {
+                    "median": 36,
+                    "p95": 69,
+                    "max": 88
+                },
+                "transit": {
+                    "median": 4,
+                    "p95": 110,
+                    "max": 272
+                },
+                "arrival": {
+                    "median": 88,
+                    "p95": 201,
+                    "max": 354
+                },
+                "verify": {
+                    "median": 16,
+                    "p95": 22,
+                    "max": 30
+                },
+                "accept": {
+                    "median": 16.466448999999557,
+                    "p95": 21.819556000002194,
+                    "max": 30.60432199999923
+                },
+                "endToEnd": {
+                    "median": 154,
+                    "p95": 239,
+                    "max": 335
+                }
+            },
+            "slowestPeer": {
+                "peer": 160,
+                "stagesMs": {
+                    "build": {
+                        "median": 41,
+                        "p95": 55,
+                        "max": 56
+                    },
+                    "dispatch": {
+                        "median": 51,
+                        "p95": 70,
+                        "max": 71
+                    },
+                    "transit": {
+                        "median": 136,
+                        "p95": 207,
+                        "max": 222
+                    },
+                    "arrival": {
+                        "median": 234,
+                        "p95": 311,
+                        "max": 320
+                    },
+                    "verify": {
+                        "median": 17,
+                        "p95": 22,
+                        "max": 25
+                    },
+                    "accept": {
+                        "median": 17.004117000004044,
+                        "p95": 22.00085000001127,
+                        "max": 24.27279799999087
+                    },
+                    "endToEnd": {
+                        "median": 252,
+                        "p95": 330,
+                        "max": 335
+                    }
+                }
+            },
+            "peerHeap": {
+                "peers": 1000,
+                "bytes": -55147728
+            },
+            "lagMedianMs": {
+                "firstThird": 87,
+                "lastThird": 89
+            },
+            "bytes": {
+                "perSecond": 22731245,
+                "perPush": {
+                    "median": 47109,
+                    "p95": 53709,
+                    "max": 65481
+                },
+                "newProofNodesPerPush": {
+                    "median": 48,
+                    "p95": 56,
+                    "max": 70
+                }
+            },
+            "unchangedValuesWithNewProofNodes": {
+                "pushes": 28204,
+                "bytesPerPush": {
+                    "median": 46713,
+                    "p95": 53247,
+                    "max": 61123
+                },
+                "newProofNodesPerPush": {
+                    "median": 48,
+                    "p95": 54,
+                    "max": 64
+                },
+                "acceptMs": {
+                    "median": 16.436381999985315,
+                    "p95": 21.811882999987574,
+                    "max": 30.60432199999923
+                }
+            },
+            "changedValues": {
+                "pushes": 1796,
+                "bytesPerPush": {
+                    "median": 51392,
+                    "p95": 57420,
+                    "max": 65481
+                },
+                "newProofNodesPerPush": {
+                    "median": 56,
+                    "p95": 63,
+                    "max": 70
+                },
+                "acceptMs": {
+                    "median": 16.80469599997741,
+                    "p95": 22.686917999992147,
+                    "max": 25.490274000010686
+                }
+            },
+            "initialSyncMs": {
+                "median": 1829,
+                "p95": 3088,
+                "max": 3188
+            },
+            "fallbackReadMs": {
+                "median": 58.10333199999877,
+                "p95": 119.34710899999482,
+                "max": 261.11415899998974
+            },
+            "failedFallbackReads": 0,
+            "watch": {
+                "pushes": {
+                    "delivered": 30000,
+                    "expected": 30000,
+                    "skippedBlocks": 0,
+                    "refused": 0,
+                    "ended": 0
+                },
+                "stagesMs": {
+                    "build": {
+                        "median": 41,
+                        "p95": 55,
+                        "max": 56
+                    },
+                    "dispatch": {
+                        "median": 35,
+                        "p95": 69,
+                        "max": 88
+                    },
+                    "transit": {
+                        "median": 4,
+                        "p95": 106,
+                        "max": 256
+                    },
+                    "arrival": {
+                        "median": 86,
+                        "p95": 196,
+                        "max": 339
+                    },
+                    "verify": {
+                        "median": 9,
+                        "p95": 12,
+                        "max": 29
+                    },
+                    "accept": {
+                        "median": 8.774130000005243,
+                        "p95": 12.13619099999778,
+                        "max": 29.35708899999736
+                    },
+                    "endToEnd": {
+                        "median": 142,
+                        "p95": 236,
+                        "max": 313
+                    }
+                },
+                "bytesPerPush": {
+                    "median": 32168,
+                    "p95": 37041,
+                    "max": 37107
+                },
+                "registrationMs": {
+                    "median": 155.6253679999936,
+                    "p95": 325.13126400001056,
+                    "max": 427.6968130000023
+                },
+                "failedRegistrations": 0,
+                "freshWatchMs": {
+                    "median": null,
+                    "p95": null,
+                    "max": null
+                },
+                "freshWatches": 0,
+                "failedWatches": 0,
+                "keysNotWatched": 0
+            },
+            "node": null,
+            "peerThreadsBusyMax": 0.11535487797760927,
+            "sustained": true,
+            "firstBlock": 67,
+            "lastBlock": 97,
+            "peerHeapBytesPerAddedPeer": null
+        },
+        {
+            "subscribers": 3000,
+            "openPeers": 3000,
+            "durationSeconds": 62.495,
+            "blocks": 30,
+            "blocksWritten": 30,
+            "writerFailure": null,
+            "pushes": {
+                "delivered": 90000,
+                "expected": 90000,
+                "skippedBlocks": 0,
+                "refused": 0,
+                "ended": 0,
+                "unopened": 0,
+                "unopenedTotal": 0,
+                "blocksShort": []
+            },
+            "stagesMs": {
+                "build": {
+                    "median": 101,
+                    "p95": 116,
+                    "max": 136
+                },
+                "dispatch": {
+                    "median": 111,
+                    "p95": 217,
+                    "max": 257
+                },
+                "transit": {
+                    "median": 4,
+                    "p95": 351,
+                    "max": 685
+                },
+                "arrival": {
+                    "median": 242,
+                    "p95": 614,
+                    "max": 975
+                },
+                "verify": {
+                    "median": 19,
+                    "p95": 25,
+                    "max": 47
+                },
+                "accept": {
+                    "median": 18.82082199997967,
+                    "p95": 25.277414999960456,
+                    "max": 46.77374199999031
+                },
+                "endToEnd": {
+                    "median": 441,
+                    "p95": 712,
+                    "max": 985
+                }
+            },
+            "slowestPeer": {
+                "peer": 2580,
+                "stagesMs": {
+                    "build": {
+                        "median": 101,
+                        "p95": 116,
+                        "max": 136
+                    },
+                    "dispatch": {
+                        "median": 214,
+                        "p95": 240,
+                        "max": 244
+                    },
+                    "transit": {
+                        "median": 397,
+                        "p95": 465,
+                        "max": 526
+                    },
+                    "arrival": {
+                        "median": 720,
+                        "p95": 791,
+                        "max": 878
+                    },
+                    "verify": {
+                        "median": 19,
+                        "p95": 26,
+                        "max": 29
+                    },
+                    "accept": {
+                        "median": 18.80736400000751,
+                        "p95": 26.082614000013564,
+                        "max": 28.93686300003901
+                    },
+                    "endToEnd": {
+                        "median": 739,
+                        "p95": 814,
+                        "max": 904
+                    }
+                }
+            },
+            "peerHeap": {
+                "peers": 3000,
+                "bytes": 33022088
+            },
+            "lagMedianMs": {
+                "firstThird": 236,
+                "lastThird": 248
+            },
+            "bytes": {
+                "perSecond": 68796502,
+                "perPush": {
+                    "median": 47637,
+                    "p95": 54710,
+                    "max": 66264
+                },
+                "newProofNodesPerPush": {
+                    "median": 48,
+                    "p95": 55,
+                    "max": 70
+                }
+            },
+            "unchangedValuesWithNewProofNodes": {
+                "pushes": 88200,
+                "bytesPerPush": {
+                    "median": 47571,
+                    "p95": 54171,
+                    "max": 63917
+                },
+                "newProofNodesPerPush": {
+                    "median": 48,
+                    "p95": 55,
+                    "max": 64
+                },
+                "acceptMs": {
+                    "median": 18.817957999999635,
+                    "p95": 25.277414999960456,
+                    "max": 46.77374199999031
+                }
+            },
+            "changedValues": {
+                "pushes": 1800,
+                "bytesPerPush": {
+                    "median": 53753,
+                    "p95": 60137,
+                    "max": 66264
+                },
+                "newProofNodesPerPush": {
+                    "median": 58,
+                    "p95": 65,
+                    "max": 70
+                },
+                "acceptMs": {
+                    "median": 19.08765099995071,
+                    "p95": 24.853032000013627,
+                    "max": 28.95779399998719
+                }
+            },
+            "initialSyncMs": {
+                "median": 4404,
+                "p95": 8194,
+                "max": 8533
+            },
+            "fallbackReadMs": {
+                "median": 164.98517100000754,
+                "p95": 353.9690989999799,
+                "max": 832.9572139999946
+            },
+            "failedFallbackReads": 0,
+            "watch": {
+                "pushes": {
+                    "delivered": 90000,
+                    "expected": 90000,
+                    "skippedBlocks": 0,
+                    "refused": 0,
+                    "ended": 0
+                },
+                "stagesMs": {
+                    "build": {
+                        "median": 101,
+                        "p95": 116,
+                        "max": 136
+                    },
+                    "dispatch": {
+                        "median": 112,
+                        "p95": 218,
+                        "max": 257
+                    },
+                    "transit": {
+                        "median": 4,
+                        "p95": 348,
+                        "max": 687
+                    },
+                    "arrival": {
+                        "median": 242,
+                        "p95": 608,
+                        "max": 975
+                    },
+                    "verify": {
+                        "median": 10,
+                        "p95": 14,
+                        "max": 24
+                    },
+                    "accept": {
+                        "median": 9.91850600001635,
+                        "p95": 13.423698999977205,
+                        "max": 23.218437000003178
+                    },
+                    "endToEnd": {
+                        "median": 415,
+                        "p95": 698,
+                        "max": 958
+                    }
+                },
+                "bytesPerPush": {
+                    "median": 30969,
+                    "p95": 38834,
+                    "max": 39307
+                },
+                "registrationMs": {
+                    "median": 359.3894260000088,
+                    "p95": 561.2439959999756,
+                    "max": 3257.0563390000025
+                },
+                "failedRegistrations": 0,
+                "freshWatchMs": {
+                    "median": null,
+                    "p95": null,
+                    "max": null
+                },
+                "freshWatches": 0,
+                "failedWatches": 0,
+                "keysNotWatched": 0
+            },
+            "node": null,
+            "peerThreadsBusyMax": 0.3345942040910336,
+            "sustained": true,
+            "firstBlock": 219,
+            "lastBlock": 249,
+            "peerHeapBytesPerAddedPeer": 44085
+        }
+    ]
+}
