@@ -7,6 +7,7 @@
 - [`REQ-DISPUTE-PIPE-3-PHE3SQ` (Deterministic reduction)](../../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-3-phe3sq)
 - [`REQ-ENFSNAP-4-ESP98F` (Disputed-fork advance rule)](../../../../../specification/enforcement/snapshot-adoption.md#req-enfsnap-4-esp98f)
 - [`REQ-DISPUTE-PIPE-4-3YVDSA` (Atomic recovery)](../../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-4-3yvdsa)
+  Partial: `resubmitLater` sends a refused reduce again without bound; a reduce the node will never admit (above its size limit) is refused on every resend ([`FIND-CALLDATA-1-SZ02TK`](../../../../../audit/open-findings.md#find-calldata-1-sz02tk))
 - [`REQ-DISPUTE-PIPE-6-6FZB9M` (Minimal intervention and convergence)](../../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-6-6fzb9m)
 - [`REQ-LIF-10-QR8NQ9` (Terminal runtime departure)](../../../../../specification/settlement/lifecycle.md#req-lif-10-qr8nq9)
 - [`REQ-SDK-ARCH-5-AAM7YK` (Chain submissions survive concurrent inclusion)](../../../../../specification/runtime/sdk.md#req-sdk-arch-5-aam7yk)
@@ -16,7 +17,7 @@
 Attempt discipline
 
 - Setup: Race concurrent reducers; drop events then recover; stage a spectator cut off before the window's reduced head or with its applied inbound run unavailable; stage a committed participant with its applied inbound run unavailable and its dispute audit recorded instead of run; fail the provider; supersede with a final dispute; hold the fork adoption post while the successor is disputed, a later reduction becomes final, or a leaver's post of a reduced fork with no participant closes the channel; drop a leaving member to SYNCED during its install
-- Oracle: Convergence classified; unsynchronized windows never reduce; a reducer behind the reduced head never throws: a non-participant aborts cleanly, a committed participant reschedules after `chainFallbackTime`; provider failure fatal; supersession stands down; a settled adoption refusal is neither retried nor reported; a member that left during its install sends no reduction
+- Oracle: Convergence classified; unsynchronized windows never reduce; a reducer behind the reduced head never throws: a non-participant aborts cleanly, a committed participant reschedules after `chainFallbackTime`; provider failure fatal; supersession stands down; a settled adoption refusal is neither retried nor reported; a member that left during its install sends no reduction; a reduce the node refuses at submission is logged and sent again after `chainFallbackTime` unless the chain records its result
 
 - [ ] `UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P1` — concurrent convergence
 - [x] `UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P2` — event recovery before reduce
@@ -39,3 +40,5 @@ Attempt discipline
 - [x] `UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P25` — another reducer's committed reduction while this spectator does not hold the reduced head is not challenged and does not throw
 - [x] `UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P26` — a committed participant without reduce data (its applied inbound run unavailable) reschedules its reduction after `chainFallbackTime`; it keeps its status and its runtime, and does not abort
 - [x] `UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P27` — a spectator behind the window's reduced head aborts cleanly at its reduction without a throw; the participants still reduce
+- [x] `UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P28` — a reduce the node refuses at submission (the reducer cannot pay its fee) is logged with the node's reason, raises no detached error and is sent again after `chainFallbackTime`; once the reducer can pay, the resend lands and the chain adopts the reduced fork
+- [x] `UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P29` — a refused reduce whose result another reducer lands meanwhile is not sent again: every send was refused and none follows the landed result

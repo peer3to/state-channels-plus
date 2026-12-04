@@ -1,7 +1,13 @@
 import { Status } from "@/types";
 import { ForkId } from "@/types/types";
+import { sleep } from "@/utils";
 import { hash as randomHash } from "@test/factory";
+import {
+    drainNativeBalance,
+    refundNativeBalance
+} from "@test/fixtures/BotConnectionFixesStaging";
 import { tryReduceAfterKillPeriod } from "@test/fixtures/DeferredReductionStaging";
+import { recordInfoLogs } from "@test/fixtures/RefusedSubmissionStaging";
 import { runtimeIsClosed } from "@test/fixtures/RuntimeRootObservation";
 import {
     assertSettledAdoptionRefusal,
@@ -11,7 +17,10 @@ import {
     stageHeldSuccessorAdoption
 } from "@test/fixtures/SettledAdoptionStaging";
 import { MathTestSession as TestSession } from "@test/harness";
-import { INBOUND_GAP_TIME_CONFIG } from "@test/harness/core/testTimeConfig";
+import {
+    INBOUND_GAP_TIME_CONFIG,
+    MIN_TEST_TIME_CONFIG
+} from "@test/harness/core/testTimeConfig";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { ZeroHash } from "ethers";
@@ -564,6 +573,112 @@ describe("Unit: ReductionExecutor", function () {
                 );
             } finally {
                 await held.release();
+            }
+        });
+    });
+
+    // FIND-CALLDATA-1-SZ02TK: the node refuses a reduce it will not admit
+    // (e.g. the reducer cannot pay its fee, or the transaction is too large)
+    describe("reduce refused by the node at submission", function () {
+        const REFUSED = "The node refused the reduction at submission";
+        const SUBMIT = "Reduction transaction submit";
+        const EXECUTOR = ["reductionManager", "reductionExecutor"];
+
+        it("a reduce the node refuses at submission, the reducer unable to pay its fee, is logged and not fatal and is sent again after chainFallbackTime; once the reducer can pay, the resend lands and the chain adopts the reduced fork", async function () {
+            const h = TestSession.getHarness();
+            const { sourceForkId } =
+                await h.scenario.stageReducibleDisputedFork();
+            await Promise.all(
+                h.peers.map((peer) =>
+                    h.rpcStub.suppressTimeoutCheck(peer.index)
+                )
+            );
+            const reducer = h.getPeer(0);
+            const logs = await recordInfoLogs(h, reducer, EXECUTOR);
+            try {
+                const drained = await drainNativeBalance(h, reducer);
+                // only this peer reduces; the others keep their reduction timers held
+                await h
+                    .control(reducer)
+                    .stub.restoreReductionTasks(true)
+                    .request();
+                // refused, then refused again on the resend
+                await waitFor(
+                    async () => (await logs.count(REFUSED)) >= 2,
+                    h.event.protocolEventTimeoutMs()
+                );
+                const [refusal] = (await logs.entries()).filter(
+                    (entry) => entry.message === REFUSED
+                );
+                expect(JSON.stringify(refusal.meta)).to.match(
+                    /insufficient funds|enough funds/
+                );
+                expect(await h.query.reducedForkOnChain(sourceForkId)).to.equal(
+                    ZeroHash
+                );
+                // no detached error: settleDetached throws on one
+                await TestSession.settleDetached();
+
+                await refundNativeBalance(h, reducer, drained);
+                const chainForkId = async () =>
+                    (await h.channelManager.getStateSnapshot(h.channelId))
+                        .forkId as ForkId;
+                await waitFor(
+                    async () => (await chainForkId()) !== sourceForkId,
+                    h.event.protocolEventTimeoutMs()
+                );
+                expect(await chainForkId()).to.equal(
+                    await h.query.reducedForkOnChain(sourceForkId)
+                );
+                await TestSession.settleDetached();
+            } finally {
+                await logs.restore();
+            }
+        });
+
+        it("a reduce the node refuses at submission whose result another reducer lands meanwhile → the resend is not sent, and nothing fails", async function () {
+            const h = TestSession.getHarness();
+            const { sourceForkId } =
+                await h.scenario.stageReducibleDisputedFork();
+            await Promise.all(
+                h.peers.map((peer) =>
+                    h.rpcStub.suppressTimeoutCheck(peer.index)
+                )
+            );
+            const refused = h.getPeer(0);
+            const other = h.getPeer(1);
+            const logs = await recordInfoLogs(h, refused, EXECUTOR);
+            try {
+                await drainNativeBalance(h, refused);
+                await h
+                    .control(refused)
+                    .stub.restoreReductionTasks(true)
+                    .request();
+                await waitFor(
+                    async () => (await logs.count(REFUSED)) >= 1,
+                    h.event.protocolEventTimeoutMs()
+                );
+                await h
+                    .control(other)
+                    .stub.restoreReductionTasks(true)
+                    .request();
+                await waitFor(
+                    async () =>
+                        (await h.query.reducedForkOnChain(sourceForkId)) !==
+                        ZeroHash,
+                    h.event.protocolEventTimeoutMs()
+                );
+                // a resend already past its chain read may still be refused once
+                const resendMs = MIN_TEST_TIME_CONFIG.chainFallbackTime * 1000;
+                await sleep(2 * resendMs);
+                const submits = await logs.count(SUBMIT);
+                await sleep(2 * resendMs);
+                // every send was refused, and none followed the landed result
+                expect(await logs.count(SUBMIT)).to.equal(submits);
+                expect(await logs.count(REFUSED)).to.equal(submits);
+                await TestSession.settleDetached();
+            } finally {
+                await logs.restore();
             }
         });
     });

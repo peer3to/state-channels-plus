@@ -10,6 +10,8 @@
 - [`REQ-DIS-6-Y92H1M` (Every initiated dispute window MUST end in a canonical successor fork, genesis…)](../../../../specification/disputes/disputes.md#req-dis-6-y92h1m)
 - [`REQ-DIS-10-SAHJBN` (Timeout claims MUST satisfy the deadline, linkage, schedule, and existence…)](../../../../specification/disputes/disputes.md#req-dis-10-sahjbn)
 - [`REQ-DISPUTE-PIPE-1-HRBFP7` (Bound intake)](../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-1-hrbfp7)
+- [`REQ-DISPUTE-PIPE-4-3YVDSA` (Atomic recovery)](../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-4-3yvdsa)
+  Partial: `dispute` and `killDispute` send a refused upload or kill again without bound; one the node will never admit (above its size limit) is refused on every attempt ([`FIND-CALLDATA-1-SZ02TK`](../../../../audit/open-findings.md#find-calldata-1-sz02tk))
 - [`REQ-DISPUTE-PIPE-5-RZZB48` (Mirrored canonical audit)](../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-5-rzzb48)
 - [`REQ-DISPUTE-PIPE-6-6FZB9M` (Minimal intervention and convergence)](../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-6-6fzb9m)
 - [`INV-MIRROR-1-VAF778` (Single implementation)](../../../../specification/enforcement/local-mirror.md#inv-mirror-1-vaf778)
@@ -34,7 +36,7 @@
 Escalation guard: once per fork, rollback on failure, serialized
 
 - Setup: `dispute(forkId)` against a stubbed contract and populated storage
-- Oracle: Exactly one upload per fork while the flag holds; failed submission rolls the flag back and a retry submits; no double upload under concurrent calls
+- Oracle: Exactly one upload per fork while the flag holds; failed submission rolls the flag back and a retry submits; no double upload under concurrent calls; an upload the node refuses at submission is logged, not fatal, and disputed again after `chainFallbackTime`
 
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P1` — first call submits, second skips
 - [ ] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P2` — failure rolls back, retry succeeds
@@ -86,6 +88,7 @@ Escalation guard: once per fork, rollback on failure, serialized
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P53` — the upload of a mined kill-and-dispute multicall is refused with a custom error no dispute handler takes (`ErrorDisputerNotMsgSender`): the kill landed once in the multicall, the marker rolls back, `dispute` rejects with that refusal and no kill is sent alone
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P54` — the upload of a mined kill-and-dispute multicall is refused without revert data while its all-or-nothing estimate succeeded: nothing classifies the refusal, so `dispute` rejects, the marker rolls back, the kill landed once in the multicall and none is sent alone
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P56` — a snapshot that passes a stored forged-inbound proof's height between construction and mining reverts the multicall with `RaceConditionBlockHeightTooOld`: no rejection, and the dispute is rebuilt once and sent again
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P57` — an upload the node refuses at submission (the disputer cannot pay its fee) is logged with the node's reason, raises no detached error and is disputed again after `chainFallbackTime`; once the disputer can pay, its dispute is committed
 
 ## UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T
 
@@ -105,7 +108,7 @@ Submission composition
 Kill preconditions and races
 
 - Setup: `killDispute(dispute)` with/without a stored proof; window states open/expired/absent
-- Oracle: Submits only with a stored proof and an open window; expired/absent window is a logged no-op; three named race reverts are benign and a late kill (`RaceConditionDisputeKillPeriodExpired`) is fatal; missing proof is an error, never a bare submission
+- Oracle: Submits only with a stored proof and an open window; expired/absent window is a logged no-op; three named race reverts are benign and a late kill (`RaceConditionDisputeKillPeriodExpired`) is fatal; missing proof is an error, never a bare submission; a kill the node refuses at submission is logged, resolves and is sent again after `chainFallbackTime`
 
 - [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P1` — valid kill
 - [ ] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P2` — missing stored proof
@@ -121,6 +124,7 @@ Kill preconditions and races
 - [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P12` — An unrecognized kill send failure rejects with the original error after one apply attempt, without retry or slashing the submitter
 - [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P13` — An unrecognized kill receipt failure rejects with the original error after one apply attempt, without retry or slashing the submitter
 - [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P14` — a nested forged-inbound proof whose inbound block is at or below the snapshot's inbound head reverts `RaceConditionBlockHeightTooOld`: `killDispute` handles it as a no-op
+- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P15` — a kill the node refuses at submission (the killer cannot pay its fee) is logged with the node's reason, `killDispute` resolves, and it is sent again after `chainFallbackTime`; once the killer can pay, it lands within the kill period and slashes the spammer
 
 ## UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9
 

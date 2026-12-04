@@ -6,6 +6,14 @@ import {
 import { timeoutWaitTime } from "@/types";
 import type { Hash } from "@/types/types";
 import { Codec, sleep, Type } from "@/utils";
+import {
+    drainNativeBalance,
+    refundNativeBalance
+} from "@test/fixtures/BotConnectionFixesStaging";
+import {
+    recordInfoLogs,
+    stageSilentWriter
+} from "@test/fixtures/RefusedSubmissionStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { protocolEventTimeoutMs } from "@test/harness/core/testTimeConfig";
 import { waitFor } from "@test/utils/waitFor";
@@ -54,6 +62,70 @@ describe("E2E: Timeouts", function () {
             await h.assert.dispute.initiatedWait({
                 peersIndices: [0, 1]
             });
+        });
+    });
+
+    describe("Uploads The Node Refuses", function () {
+        // FIND-CALLDATA-1-SZ02TK: a member's node refuses its timeout dispute
+        it("a silent writer's timeout dispute whose upload every remaining member's node refuses at submission, none able to pay its fee → the members stay alive with no host error and dispute again; once they can pay, their disputes land, the reduction installs the successor fork and the members play on", async function () {
+            const h = TestSession.getHarness();
+            const staged = await stageSilentWriter(h);
+            const { sourceForkId, silent, members, hostErrors } = staged;
+            const REFUSED = "The node refused the dispute upload at submission";
+            const logs = await Promise.all(
+                members.map((member) =>
+                    recordInfoLogs(h, member, ["disputeManager"])
+                )
+            );
+            try {
+                // the members drain before the writer's turn times out
+                const drained: bigint[] = [];
+                for (const member of members)
+                    drained.push(await drainNativeBalance(h, member, silent));
+                for (const log of logs)
+                    await waitFor(
+                        async () => (await log.count(REFUSED)) >= 2,
+                        h.event.protocolEventTimeoutMs({
+                            withFirstBlockGrace: true
+                        })
+                    );
+                expect(
+                    await h.channelManager.getWindowCommitments(
+                        h.channelId,
+                        sourceForkId
+                    )
+                ).to.deep.equal([]);
+                expect(hostErrors).to.deep.equal([]);
+
+                for (const [index, member] of members.entries())
+                    await refundNativeBalance(
+                        h,
+                        member,
+                        drained[index],
+                        silent
+                    );
+                await h.assert.dispute.initiatedWait({
+                    peersIndices: members.map((member) => member.index)
+                });
+                await waitFor(
+                    async () =>
+                        (await h.channelManager.getStateSnapshot(h.channelId))
+                            .forkId !== sourceForkId,
+                    h.event.protocolEventTimeoutMs({
+                        withFirstBlockGrace: true
+                    })
+                );
+                // the members play on without the silent writer
+                await h.transition.advanceState({
+                    waitForPeers: members.map((member) => member.index)
+                });
+                expect(hostErrors).to.deep.equal([]);
+                // no detached error: settleDetached throws on one
+                await TestSession.settleDetached();
+            } finally {
+                staged.stopRecordingHostErrors();
+                for (const log of logs) await log.restore();
+            }
         });
     });
 

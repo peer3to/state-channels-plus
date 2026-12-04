@@ -1,5 +1,13 @@
 import { Status } from "@/types";
 import type { ForkId } from "@/types/types";
+import {
+    drainNativeBalance,
+    refundNativeBalance
+} from "@test/fixtures/BotConnectionFixesStaging";
+import {
+    recordInfoLogs,
+    stageSilentWriter
+} from "@test/fixtures/RefusedSubmissionStaging";
 import { clientRootFor } from "@test/fixtures/RuntimeRootObservation";
 import {
     MathTestSession as TestSession,
@@ -8,7 +16,7 @@ import {
 } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
-import { id } from "ethers";
+import { id, ZeroHash } from "ethers";
 
 describe("E2E: ReductionManager", function () {
     describe("ordinary reduction submission outcomes", function () {
@@ -272,5 +280,61 @@ describe("E2E: ReductionManager", function () {
                 .query.getCompletedReductionForkId(sourceForkId)
                 .request()
         ).to.equal(await h.control(targetPeer).query.getForkId().request());
+    });
+
+    // FIND-CALLDATA-1-SZ02TK: the live failure, every member's reduce refused
+    it("a silent writer's timeout dispute whose reduce every remaining member's node refuses at submission, none able to pay its fee → the members stay alive with no host error and send it again; once one can pay, its resend lands, the chain adopts the successor fork and the members play on", async function () {
+        const h = TestSession.getHarness();
+        const staged = await stageSilentWriter(h);
+        const { sourceForkId, silent, members, hostErrors } = staged;
+        const REFUSED = "The node refused the reduction at submission";
+        const logs = await Promise.all(
+            members.map((member) =>
+                recordInfoLogs(h, member, [
+                    "reductionManager",
+                    "reductionExecutor"
+                ])
+            )
+        );
+        try {
+            await h.assert.dispute.initiatedWait({
+                peersIndices: members.map((member) => member.index)
+            });
+            // the uploads are sent; the members drain before the kill period ends
+            const drained: bigint[] = [];
+            for (const member of members)
+                drained.push(await drainNativeBalance(h, member, silent));
+            for (const log of logs)
+                await waitFor(
+                    async () => (await log.count(REFUSED)) >= 2,
+                    h.event.protocolEventTimeoutMs()
+                );
+            expect(await h.query.reducedForkOnChain(sourceForkId)).to.equal(
+                ZeroHash
+            );
+            expect(hostErrors).to.deep.equal([]);
+
+            await refundNativeBalance(h, members[0], drained[0], silent);
+            const chainForkId = async () =>
+                (await h.channelManager.getStateSnapshot(h.channelId))
+                    .forkId as ForkId;
+            await waitFor(
+                async () => (await chainForkId()) !== sourceForkId,
+                h.event.protocolEventTimeoutMs()
+            );
+            expect(await chainForkId()).to.equal(
+                await h.query.reducedForkOnChain(sourceForkId)
+            );
+            // the members play on without the silent writer
+            await h.transition.advanceState({
+                waitForPeers: members.map((member) => member.index)
+            });
+            expect(hostErrors).to.deep.equal([]);
+            // no detached error: settleDetached throws on one
+            await TestSession.settleDetached();
+        } finally {
+            staged.stopRecordingHostErrors();
+            for (const log of logs) await log.restore();
+        }
     });
 });

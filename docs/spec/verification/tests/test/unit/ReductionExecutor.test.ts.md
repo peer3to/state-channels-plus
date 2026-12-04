@@ -60,3 +60,5 @@ Two cases hand-drive the reduction of a synced spectator without reduce data, wi
 - `a held adoption of the successor refused because a later reduction is final → settled, not retried`: UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P21
 - `a held adoption of the successor refused because the successor is disputed → settled, not retried`: UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P22
 - `committed dispute missing locally → recovers via event replay, then reduces`: UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P2
+- `a reduce the node refuses at submission, the reducer unable to pay its fee, is logged and not fatal and is sent again after chainFallbackTime; once the reducer can pay, the resend lands and the chain adopts the reduced fork`: UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P28
+- `a reduce the node refuses at submission whose result another reducer lands meanwhile → the resend is not sent, and nothing fails`: UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P29, REQ-DISPUTE-PIPE-4-3YVDSA.T1.P20

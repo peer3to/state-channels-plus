@@ -2,6 +2,7 @@ import type ReductionComputationService from "./ReductionComputationService";
 import type { ReductionComputation } from "./ReductionComputationService";
 import type StateManager from "../StateManager";
 import Clock from "@/Clock";
+import { isRefusedSubmission } from "@/evm/signer/HostNonceManager";
 import { StateSnapshot } from "@/models";
 import { Status } from "@/types";
 import { isCommittedParticipantStatus } from "@/types/flags";
@@ -446,6 +447,14 @@ export default class ReductionExecutor {
                 onMined();
             })
             .catch(async (error) => {
+                if (isRefusedSubmission(error)) {
+                    this.logger.info(
+                        "The node refused the reduction at submission",
+                        { forkId, error: errorMessage(error) }
+                    );
+                    this.resubmitLater(forkId, candidate, submission);
+                    return;
+                }
                 let raceErrorName: ReductionRaceErrorName | undefined;
                 const handlers: EvmErrorHandlers = {};
                 for (const errorName of REDUCTION_RACE_ERRORS) {
@@ -483,6 +492,31 @@ export default class ReductionExecutor {
                 throw customError ?? error;
             });
         DetachedPromises.collect(transaction);
+    }
+
+    /**
+     * The node refused the reduce at submission (e.g. the sender cannot pay
+     * its fee): nothing landed, so the same reduce is sent again after
+     * `chainFallbackTime`, unless the chain records this result by then.
+     */
+    private resubmitLater(
+        forkId: ForkId,
+        candidate: LocalReductionCandidate,
+        submission: { calldata: string[] }
+    ): void {
+        this.stateManager.timeoutManager.scheduleTask(
+            () => {
+                const resend = this.readReducedForkOnChain(forkId).then(
+                    (reducedForkId) => {
+                        if (reducedForkId !== candidate.reducedForkId)
+                            this.submitDetached(forkId, candidate, submission);
+                    }
+                );
+                DetachedPromises.collect(resend);
+            },
+            this.stateManager.timeConfig.chainFallbackTime * 1000,
+            `resubmitReduction-${forkId}`
+        );
     }
 
     /**

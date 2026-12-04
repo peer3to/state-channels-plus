@@ -234,3 +234,5 @@ author is added.
 - `WrongGenesis proof stored, then the chain passes genesis before dispute() → the empty dispute is refused, nobody slashed`: UNIT-TEST-DISPUTE-MANAGER-2-FB6G5R.P23
 - `RaceConditionBlockHeightTooOld on the wait → no rejection, one rebuilt dispute is sent`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P56
 - `RaceConditionBlockHeightTooOld on the apply → consumed, no rejection, no detached error`: UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P14
+- `an upload the node refuses at submission, the disputer unable to pay its fee, is logged and not fatal and is disputed again after chainFallbackTime; once the disputer can pay, its dispute is committed`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P57
+- `a kill the node refuses at submission, the killer unable to pay its fee, is logged and not fatal: killDispute resolves and the kill is sent again after chainFallbackTime; once the killer can pay, it lands within the kill period and slashes the spammer`: UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P15, REQ-DISPUTE-PIPE-4-3YVDSA.T1.P19

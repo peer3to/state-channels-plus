@@ -313,7 +313,9 @@ Observed 2026-11-02 on peer3-testnet, poker table `game1`
 size exceeds the maximum allowed size`.
 - The refusal reached `ReductionExecutor.submitDetached` as an unclassified error and ended every
   participant's runtime fatally at once. With no participant left, no newcomer could pass the
-  initial sync, so the table stayed dead.
+  initial sync, so the table stayed dead. Since 2026-12-04 such a refusal is logged and the reduce sent again
+  ([`FIND-CALLDATA-1-SZ02TK`](open-findings.md#find-calldata-1-sz02tk)); the reduce itself is still too
+  large.
 
 The size grows with the number of disputes in the window (up to one per participant for the same
 fault), with the milestones per state proof, and with the application's block size. The local
@@ -436,6 +438,21 @@ A first observed failure is
 **Required:** every transaction the SDK sends MUST stay within 128 KiB of encoded size for any
 reachable protocol state, by design and not by chance: each submission path needs a stated bound
 that holds for the worst case it can reach, and a test chain that enforces the limit.
+
+**Amended (2026-12-04, Luke):** a node's refusal at submission (its pool does not admit the
+transaction and does not hold it: `HostNonceManager` marks it, `isRefusedSubmission`) of the reduce,
+a dispute upload or a kill is no longer fatal: it is logged and the action sent again after
+`chainFallbackTime`. On the public testnet a seated player's timeout made every bot's 67,204-byte
+reduce exceed the chain's free-lane calldata cap; the node refused it as paid, and each refusal killed a
+bot. This keeps the runtimes and the table's state alive. It bounds nothing: a transaction the node
+will never admit is refused on every resend. Mapped:
+[`REQ-DISPUTE-PIPE-4-3YVDSA.T1.P17`](../specification/disputes/dispute-processing.md#req-dispute-pipe-4-3yvdsa.t1.p17)–`.P20`,
+[`UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37`](../implementation/source/src/stateManager/reduction/ReductionExecutor.ts.md#unit-test-reduction-executor-1-dgad37)
+`.P28`–`.P29`,
+[`UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD`](../implementation/source/src/disputeManager/DisputeManager.ts.md#unit-test-dispute-manager-1-sqv6zd)
+`.P57` and
+[`UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB`](../implementation/source/src/disputeManager/DisputeManager.ts.md#unit-test-dispute-manager-4-hc8zrb)
+`.P15`; passed in focused runs only, the full gate is pending.
 
 **Status:** Open; high. Engineer decision pending on the direction.
 
