@@ -4,6 +4,8 @@ import { PARTITION_CONTRACT } from "@test/fixtures/lightClient/LightClientNodeFi
 import { decodeAnswer } from "@test/fixtures/lightClient/LightClientPrecompileManifests";
 import { LightClientProviderFixture } from "@test/fixtures/lightClient/LightClientProviderFixture";
 import { numberStorageInterface } from "@test/fixtures/lightClient/LightClientProxyRecords";
+import { startOwnerRoot } from "@test/fixtures/lightClient/LightClientRootFixture";
+import { watchedLogger } from "@test/fixtures/lightClient/WatchedLogger";
 import { WORKER_ASYNC_CRASH_MESSAGE } from "@test/fixtures/workerAnswerPrecompile";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -151,6 +153,62 @@ describe("Light client root placement", function () {
             withFallbackRead: 2,
             failed: 1
         });
+    });
+
+    it("starts a new root for the next read when the worker of the light client died before the provider recorded the root", async function () {
+        captured = CapturedWorkers.start();
+        // the host root is reported ready to its owner after the root handed itself over, and before the provider records it
+        const { logger, watch } = watchedLogger();
+        let ended = false;
+        watch((entry) => {
+            const [meta] = entry.meta as [{ root?: string }?];
+            if (
+                entry.message !== "Child root ready" ||
+                meta?.root !== "LightClientHostRoot" ||
+                ended
+            )
+                return;
+            ended = true;
+            captured!.workers
+                .at(-1)!
+                .emit("error", new Error("The worker died as it started"));
+        });
+        const owner = await startOwnerRoot(logger);
+        try {
+            fixture = await LightClientProviderFixture.start({
+                dedicatedThread: true,
+                owner
+            });
+            const { node, provider } = fixture;
+            const abi = await numberStorageInterface();
+            const storage = await fixture.deployNumberStorage();
+            await node.transact(
+                storage,
+                abi.encodeFunctionData("setValue", [42n])
+            );
+            const contract = new Contract(storage, abi, provider);
+
+            // the node answers the read the dead root cannot
+            expect(await contract.getValue()).to.equal(42n);
+            expect(ended).to.equal(true);
+            expect(provider.lightClientCounters).to.deep.include({
+                failed: 1
+            });
+            const workersBefore = captured.workers.length;
+
+            // the next read starts a new root, which answers it
+            expect(await contract.getValue()).to.equal(42n);
+
+            expect(captured.workers.length).to.equal(workersBefore + 1);
+            expect(provider.lightClientCounters).to.deep.include({
+                failed: 1,
+                withFallbackRead: 1
+            });
+        } finally {
+            await fixture?.stop();
+            fixture = undefined;
+            await owner.dispose();
+        }
     });
 
     it("has the nodes sync the followed channel into the new root after the worker of the light client died", async function () {

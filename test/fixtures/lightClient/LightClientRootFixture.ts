@@ -7,6 +7,7 @@ import type { RemoteRoot } from "@/rpc/internal/RemoteRoot";
 import { LightClientHostRoot } from "@/rpc/internal/roots/LightClientHostRoot";
 import type { LightClientRoot } from "@/rpc/internal/roots/LightClientRoot";
 import type { LightClientInitialization } from "@/rpc/internal/services/lightClient/LightClientService";
+import type { Logger } from "@/utils/logging/Logger";
 import {
     RECORDED_CHAIN_ID,
     recordedProofRequests,
@@ -42,9 +43,9 @@ class OwnerRoot extends AInternalRpcRoot {
     }
 }
 
-/** The root a runtime host root stands for: it owns what the light client root's host root hangs from. */
-export function startOwnerRoot(): Promise<AInternalRpcRoot> {
-    return createRoot(OwnerRoot, { args: undefined });
+/** The root a runtime host root stands for: it owns what the light client root's host root hangs from, and logs through `logger` when one is given. */
+export function startOwnerRoot(logger?: Logger): Promise<AInternalRpcRoot> {
+    return createRoot(OwnerRoot, { args: undefined, logger });
 }
 
 /**

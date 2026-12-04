@@ -38,6 +38,8 @@ export class ScriptedLightClientNode {
     /** The answers each method gets from now on, and the ones that go before them. */
     private readonly answers = new Map<string, ScriptedAnswer>();
     private readonly nextAnswers = new Map<string, ScriptedAnswer[]>();
+    /** The methods whose requests wait for their release, and the answers they wait to send. */
+    private readonly heldMethods = new Map<string, (() => void)[]>();
     private readonly server: WebSocketServer;
     private socket?: WebSocket;
 
@@ -94,6 +96,16 @@ export class ScriptedLightClientNode {
         ]);
     }
 
+    /** Holds the answer of every later request of `method`; the returned function answers the held ones and stops holding. */
+    holdRequests(method: string): () => void {
+        const held: (() => void)[] = [];
+        this.heldMethods.set(method, held);
+        return () => {
+            this.heldMethods.delete(method);
+            for (const answer of held) answer();
+        };
+    }
+
     /** How many requests of `method` the node received. */
     requestCount(method: string): number {
         return this.requests.filter((request) => request.method === method)
@@ -112,9 +124,23 @@ export class ScriptedLightClientNode {
             method: string;
             params: unknown[];
         };
+        this.requests.push({ method, params });
+        const held = this.heldMethods.get(method);
+        if (held) {
+            held.push(() => this.answerNow(socket, id, method, params));
+            return;
+        }
+        this.answerNow(socket, id, method, params);
+    }
+
+    private answerNow(
+        socket: WebSocket,
+        id: RequestId,
+        method: string,
+        params: unknown[]
+    ): void {
         const answer = (body: object) =>
             socket.send(JSON.stringify({ jsonrpc: "2.0", id, ...body }));
-        this.requests.push({ method, params });
         const scripted =
             this.nextAnswers.get(method)?.shift() ?? this.answers.get(method);
         if (scripted) answer(scripted);

@@ -734,7 +734,8 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
                   mode: "inline"
               })
             : await createRoot(LightClientHostRoot, options);
-        if (this.destroyed || !lightClientRoot) {
+        // a root closed before it is recorded (its worker died) is no light client either: lightClientFailed ignores it until it is recorded
+        if (this.destroyed || !lightClientRoot || lightClientRoot.isClosed) {
             await hostRoot.dispose();
             throw new Error(
                 this.destroyed

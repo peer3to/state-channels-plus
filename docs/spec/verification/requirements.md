@@ -639,7 +639,7 @@ Specification cases tested: 14/14.
 Specification cases tested: 8/8.
 
 [`REQ-LC-15-X13XBD` (A root that ends is made known, reads fall back, and the next read starts a new…)](../specification/runtime/light-client.md#req-lc-15-x13xbd)
-Specification cases tested: 3/3.
+Specification cases tested: 4/4.
 
 [`REQ-LC-16-SH35JZ` (Plain reads do not wait for a call, and do not move its block)](../specification/runtime/light-client.md#req-lc-16-sh35jz)
 Specification cases tested: 2/2.
