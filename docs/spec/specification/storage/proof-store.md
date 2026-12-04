@@ -215,9 +215,12 @@ than the record's, or, without a record of the fork, when the node knows the poi
 anchor is above the node's head; undecided, when the record changed while the re-root ran or its
 write failed; and conflict, when the anchor is not on the node's history. Behind starts a
 synchronization to the anchor. Undecided waits for the next chain event. Conflict is an unknown
-snapshot: a spectator logs a warning and keeps going; a participant or a pending joiner stops with a
-fatal error that aborts its runtime and is never left unhandled. The verdicts: Decided (2026-12-04):
-implementation choice under the design owner's A4 and F13.
+snapshot: a spectator aborts the channel, as the design owner's A4 (2026-11-30) requires ("in the
+cases where you are spectating, the system should know to abort the channel"); a participant or a
+pending joiner stops with a fatal error that aborts its runtime and is never left unhandled. A
+snapshot of another fork is unknown only after the node's own reduction of its fork did not make it
+known. The verdicts: Decided (2026-12-04): implementation choice under the design owner's A4 and
+F13.
 
 **<a id="req-proofstore-5-zh56d4"></a>`REQ-PROOFSTORE-5-ZH56D4` — Reset on a fork change.** When the
 node installs the genesis of a fork for which it holds no stored proof, the stored proof MUST become
@@ -781,7 +784,7 @@ A conflict at a participant ends in the node's fatal error and abort, never as a
 
 <a id="req-proofstore-4-xb8z9w.t2.p1"></a>`REQ-PROOFSTORE-4-XB8Z9W.T2.P1` — A conflict at a participant: the fatal error aborts the runtime, with no unhandled rejection.
 
-<a id="req-proofstore-4-xb8z9w.t2.p2"></a>`REQ-PROOFSTORE-4-XB8Z9W.T2.P2` — A conflict at a spectator: a warning only, no abort, the spectator stays synced.
+<a id="req-proofstore-4-xb8z9w.t2.p2"></a>`REQ-PROOFSTORE-4-XB8Z9W.T2.P2` — A conflict at a spectator: the spectator aborts the channel, its status drops from synced to opened and its runtime closes.
 
 <a id="req-proofstore-4-xb8z9w.t2.p3"></a>`REQ-PROOFSTORE-4-XB8Z9W.T2.P3` — An undecided re-root at a participant: no action, no abort, the status stays.
 

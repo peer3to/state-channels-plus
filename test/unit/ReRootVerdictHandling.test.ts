@@ -1,7 +1,9 @@
 import { ReRootVerdict } from "@/stateProof/types";
 import { Status } from "@/types";
 import { postAnchorWithReRootVerdict } from "@test/fixtures/ReRootVerdictStaging";
+import { runtimeIsClosed } from "@test/fixtures/RuntimeRootObservation";
 import { MathTestSession as TestSession } from "@test/harness";
+import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 
 // What a node does with the verdict of the re-root to a new chain anchor.
@@ -22,7 +24,7 @@ describe("Unit: EventHandler re-root verdict handling", function () {
         expect(outcome.isAborted).to.equal(true);
     });
 
-    it("a conflict at a spectator → it warns only: no abort, still SYNCED", async function () {
+    it("a conflict at a spectator → it aborts the channel: its status drops from SYNCED to OPENED and its runtime closes", async function () {
         const h = TestSession.getHarness();
         const spectator = await h.scenario.syncSpectator();
 
@@ -30,13 +32,19 @@ describe("Unit: EventHandler re-root verdict handling", function () {
             h,
             spectator.index,
             ReRootVerdict.Conflict,
-            "reRooted"
+            "abort"
         );
 
-        expect(outcome).to.deep.equal({
-            isAborted: false,
-            status: Status.SYNCED
-        });
+        expect(outcome.isAborted).to.equal(true);
+        await waitFor(
+            () => runtimeIsClosed(spectator.p2pInstance),
+            h.event.protocolEventTimeoutMs()
+        );
+        expect(
+            (spectator.eventSpies.onStatusChanged?.getCalls() ?? [])
+                .map((call) => call.args)
+                .at(-1)
+        ).to.deep.equal([Status.SYNCED, Status.OPENED]);
     });
 
     it("an undecided re-root at a participant → no action: no abort, still a participant", async function () {

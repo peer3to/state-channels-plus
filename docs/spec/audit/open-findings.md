@@ -2705,8 +2705,14 @@ on an unknown snapshot in `processStateSnapshotUpdated` (the TODO there) was tri
 (2026-10-28): healthy spectators that are up to date receive such snapshots, and six gate tests
 aborted a healthy spectator or sync-only observer (E2E-Spectate, E2E-MilestoneSyncReconstruction
 E09, E2E-JoinChannelRaceConditions U115, E2E-DisputeConflictsWithFinalState control,
-SpectateService same-fork target, SpectateSyncProofStart U28). The handler still only logs a
-warning, so the observed failure is unchanged.
+SpectateService same-fork target, SpectateSyncProofStart U28). Since 2026-12-04 a spectator aborts
+the channel on a conflict re-root verdict, as the design owner's A4 (2026-11-30) requires ("in the
+cases where you are spectating, the system should know to abort the channel")
+([`REQ-PROOFSTORE-4-XB8Z9W` (Re-rooting on a chain anchor advance)](../specification/storage/proof-store.md#req-proofstore-4-xb8z9w)).
+That condition is narrower than the reverted stopgap: a snapshot the re-root knows, or one it is
+behind, does not abort, and a snapshot of another fork aborts only after the spectator's own
+reduction did not make it known. The failure observed here is unchanged: it needs the resync or
+the typed staleness error below.
 
 **Proposed direction:**
 
