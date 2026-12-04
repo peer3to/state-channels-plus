@@ -930,8 +930,10 @@ decided by the engineer on the date given.
    2026 ([`REQ-LC-20-D5P9W5`](runtime/light-client.md#req-lc-20-d5p9w5),
    [`REQ-LC-21-6C48MG`](runtime/light-client.md#req-lc-21-6c48mg)). What the model cannot run to the end, a call that
    reaches modexp (Osaka's minimum price is not in the local hardfork) or needs gas within 5% of its limit, goes to
-   the endpoint ([`REQ-LC-23-SBA62Q`](runtime/light-client.md#req-lc-23-sba62q)). The estimate carries no headroom of
-   its own; the signers add 30%.
+   the endpoint ([`REQ-LC-23-SBA62Q`](runtime/light-client.md#req-lc-23-sba62q)). An estimate that reverts in the
+   simulation goes to the endpoint too, as the engineer decided on 4 December 2026: the simulation runs at the
+   head's timestamp and the endpoint on its pending block. The estimate carries no headroom of its own; the signers
+   add 30%.
 3. **Capacity has no latency target.** The card asks for the largest subscriber count that meets a
    stated block-to-verified-peer target. The report gives the whole ramp instead; a load level is
    sustained when the backlog does not grow and no update is dropped (2026-11-21).
