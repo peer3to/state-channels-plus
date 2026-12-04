@@ -425,6 +425,10 @@ design owner's B3 ([`OQ-SPEC-PROOFSTORE-10-66ZDB2` (Snapshot updates that bound 
   synchronization serving is unchanged. A re-root first re-roots the record's own hops; when that
   fails and the state at the new anchor is not held, the record is kept unchanged, and no extra
   history is retained for that fallback.
+- Known limit: a base-layer revert of an adoption the node already re-rooted on leaves a stored
+  proof that starts at an anchor the chain no longer holds, so only the chain tier can verify it.
+  The dropped hops are not kept, so the loss is permanent
+  ([`OQ-SPEC-PROOFSTORE-8-07YFKT` (Re-rooting and base-layer finality of the adoption)](../open-questions.md#oq-spec-proofstore-8-07yfkt)).
 - Finality evidence is distinct from application-state validity. The stored proof proves which
   points are final; it does not prove that every application transition was correct.
 - Behavior is the same on every supported host
