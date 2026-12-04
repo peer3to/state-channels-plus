@@ -1,4 +1,4 @@
-// @spec-test-coverage-ignore: log probe for the reduce, dispute upload and kill the node refuses at submission
+// @spec-test-coverage-ignore: log probe and resend delay for the reduce, dispute upload and kill the node refuses at submission
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 
 type HarnessPeer = ReturnType<MathPeerTestHarness["getPeer"]>;
@@ -84,6 +84,16 @@ export async function recordInfoLogs(
             );
         }
     };
+}
+
+/** The peer's span of one chain block: the delay of a refused submission's resend. */
+export function hostBlockSpanMs(
+    h: MathPeerTestHarness,
+    peer: HarnessPeer
+): Promise<number> {
+    return h.execOnHost(peer, (_sm, _args, { Clock }) =>
+        Clock.getBlockSpanMs(1)
+    );
 }
 
 /**

@@ -52,7 +52,10 @@ import {
     storeForgedInboundProofAboveHead
 } from "@test/fixtures/PrunedInboundStaging";
 import { assertRefusalAfterLiveForkSwitch } from "@test/fixtures/ReductionForkSwitchStaging";
-import { recordInfoLogs } from "@test/fixtures/RefusedSubmissionStaging";
+import {
+    hostBlockSpanMs,
+    recordInfoLogs
+} from "@test/fixtures/RefusedSubmissionStaging";
 import {
     disputeAndKillSharingHeldRead,
     disputeOnHost,
@@ -72,7 +75,6 @@ import {
     storeWrongGenesisProofAndConstruct
 } from "@test/fixtures/WrongGenesisPastGenesisStaging";
 import { MathTestSession as TestSession } from "@test/harness";
-import { MIN_TEST_TIME_CONFIG } from "@test/harness/core/testTimeConfig";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { ZeroAddress } from "ethers";
@@ -1679,7 +1681,7 @@ describe("Unit: DisputeManager", function () {
     // SDK's own decoder + handler table decide the outcome.
     describe("dispute → upload failure policy", function () {
         // FIND-CALLDATA-1-SZ02TK: the node refuses an upload it will not admit
-        it("an upload the node refuses at submission, the disputer unable to pay its fee, is logged and not fatal and is disputed again after chainFallbackTime; once the disputer can pay, its dispute is committed", async function () {
+        it("an upload the node refuses at submission, the disputer unable to pay its fee, is logged and not fatal and is disputed again on the next block; once the disputer can pay, its dispute is committed", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 2);
             const forkId = h.activeForkId!;
@@ -1715,7 +1717,7 @@ describe("Unit: DisputeManager", function () {
                     (await tasks.tasks()).filter(
                         (task) => task.taskName === `redispute-${forkId}`
                     )[0]?.delayMs
-                ).to.equal(MIN_TEST_TIME_CONFIG.chainFallbackTime * 1000);
+                ).to.equal(await hostBlockSpanMs(h, disputer));
                 expect(observer.eventSpies.onDisputeCommitted?.called).to.equal(
                     false
                 );
@@ -2718,11 +2720,12 @@ describe("Unit: DisputeManager", function () {
 
     describe("killDispute", function () {
         // FIND-CALLDATA-1-SZ02TK: the node refuses a kill it will not admit
-        it("a kill the node refuses at submission, the killer unable to pay its fee, is logged and not fatal: killDispute resolves and the kill is sent again after chainFallbackTime; once the killer can pay, it lands within the kill period and slashes the spammer", async function () {
+        it("a kill the node refuses at submission, the killer unable to pay its fee, is logged and not fatal: killDispute resolves and the kill is sent again on the next block; once the killer can pay, it lands within a kill period no longer than chainFallbackTime, as by default, and slashes the spammer", async function () {
             const h = TestSession.getHarness();
+            // the defaults' ratio: a resend after chainFallbackTime misses the kill period
             const { killer, spammer } =
                 await h.scenario.stageUnkilledSpamDispute({
-                    timeConfig: { evidenceTime: 30 }
+                    timeConfig: { evidenceTime: 20, chainFallbackTime: 20 }
                 });
             const logs = await recordInfoLogs(h, killer, ["disputeManager"]);
             const tasks = await h.rpcStub.recordScheduledTasks(killer.index);
@@ -2743,7 +2746,7 @@ describe("Unit: DisputeManager", function () {
                     (await tasks.tasks()).filter((task) =>
                         task.taskName.startsWith("rekill-")
                     )[0]?.delayMs
-                ).to.equal(MIN_TEST_TIME_CONFIG.chainFallbackTime * 1000);
+                ).to.equal(await hostBlockSpanMs(h, killer));
                 expect(
                     await h.query.onChainSlashedParticipants()
                 ).to.not.include(spammer.address);

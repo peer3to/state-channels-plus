@@ -3,6 +3,7 @@ import AgreementManager from "../agreementManager";
 import DisputeBuilder, { type ConstructDisputeResult } from "./DisputeBuilder";
 import type { BuiltStateProof } from "../agreementManager/AgreementManager";
 import { Address, ChannelId, ForkId, Hash } from "../types/types";
+import Clock from "@/Clock";
 import { isRefusedSubmission } from "@/evm/signer/HostNonceManager";
 import P2pEventHooks from "@/P2pEventHooks";
 import {
@@ -141,7 +142,8 @@ class DisputeManager {
      * inbound run and disputes again; `refusedInboundHead` is that head, so a
      * retry refused at the same head made no progress and is fatal. An upload
      * the node refuses at submission (e.g. the sender cannot pay its fee)
-     * lands nothing and is disputed again after `chainFallbackTime`. Without
+     * lands nothing and is disputed again on the next block, inside the
+     * evidence period that `chainFallbackTime` would outlast. Without
      * an error, `lostEvidenceRace` is the refusal of an upload whose evidence
      * period had already closed: a no-op, reported to the caller.
      */
@@ -491,7 +493,7 @@ class DisputeManager {
         if (refusedAtSubmission)
             this.stateManager.timeoutManager.scheduleTask(
                 () => this.requestDispute(forkId),
-                this.stateManager.timeConfig.chainFallbackTime * 1000,
+                Clock.getBlockSpanMs(1),
                 `redispute-${forkId}`
             );
         if (refreshSlashes && this.stateManager.forkId === forkId) {
@@ -549,7 +551,15 @@ class DisputeManager {
         this.disputeBuilder.clearCache(forkId);
     }
 
-    public async killDispute(dispute: DisputeStruct): Promise<void> {
+    /**
+     * `afterRefusal`: a resend of a kill the node refused at submission. Its
+     * kill period ending first leaves the dispute standing, so that is
+     * logged as an error.
+     */
+    public async killDispute(
+        dispute: DisputeStruct,
+        afterRefusal = false
+    ): Promise<void> {
         const disputeMeta = LoggerUtils.getDisputeMetadata(dispute);
         const formattedHash = LoggerUtils.formatHash(disputeMeta.disputeHash);
         let txResponse;
@@ -563,6 +573,13 @@ class DisputeManager {
                     dispute.input.channelId,
                     dispute.input.forkId
                 );
+            if (afterRefusal && windowExists && isExpired) {
+                this.logger.error(
+                    `killDispute: the kill period of dispute ${formattedHash} ended while the node refused the kill`,
+                    { disputeMeta }
+                );
+                return;
+            }
             if (!windowExists || isExpired) {
                 this.logger.warn(
                     "killDispute no-op: dispute kill period is unavailable or expired",
@@ -600,7 +617,8 @@ class DisputeManager {
             );
         } catch (error) {
             if (isRefusedSubmission(error)) {
-                // nothing landed: sent again while the kill period lasts
+                // nothing landed: sent again on the next block, while the
+                // kill period lasts (chainFallbackTime would outlast it)
                 this.logger.info(
                     `killDispute: the node refused the kill of dispute ${formattedHash} at submission`,
                     { disputeMeta, error: errorMessage(error) }
@@ -608,12 +626,12 @@ class DisputeManager {
                 this.stateManager.timeoutManager.scheduleTask(
                     () =>
                         DetachedPromises.observe(
-                            this.killDispute(dispute),
+                            this.killDispute(dispute, true),
                             (killError) => {
                                 throw killError;
                             }
                         ),
-                    this.stateManager.timeConfig.chainFallbackTime * 1000,
+                    Clock.getBlockSpanMs(1),
                     `rekill-${disputeMeta.disputeHash}`
                 );
                 return;

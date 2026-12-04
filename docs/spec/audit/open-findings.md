@@ -441,7 +441,7 @@ that holds for the worst case it can reach, and a test chain that enforces the l
 
 **Update (2026-12-04):** a reduction, dispute upload or kill that the node refuses at submission
 (its pool does not admit the transaction and does not hold it: `HostNonceManager` marks it,
-`isRefusedSubmission`) is logged and sent again after `chainFallbackTime`, instead of being fatal. On
+`isRefusedSubmission`) is logged and sent again on the next block, instead of being fatal. Not after `chainFallbackTime`: by default it equals `evidenceTime`, so a resent kill or evidence upload would always miss its period; a resent kill whose kill period ends first is logged as an error. On
 the public testnet a seated player's timeout produced a 67,204-byte reduction above the chain's free-lane
 calldata cap; the node refused it as paid, and each refusal ended a bot. The retry does not bound
 transaction size: a transaction the node never admits is refused on every attempt. The size bound

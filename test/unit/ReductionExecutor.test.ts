@@ -584,7 +584,7 @@ describe("Unit: ReductionExecutor", function () {
         const SUBMIT = "Reduction transaction submit";
         const EXECUTOR = ["reductionManager", "reductionExecutor"];
 
-        it("a reduce the node refuses at submission, the reducer unable to pay its fee, is logged and not fatal and is sent again after chainFallbackTime; once the reducer can pay, the resend lands and the chain adopts the reduced fork", async function () {
+        it("a reduce the node refuses at submission, the reducer unable to pay its fee, is logged and not fatal and is sent again on the next block; once the reducer can pay, the resend lands and the chain adopts the reduced fork", async function () {
             const h = TestSession.getHarness();
             const { sourceForkId } =
                 await h.scenario.stageReducibleDisputedFork();

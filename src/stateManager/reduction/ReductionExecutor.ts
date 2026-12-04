@@ -496,8 +496,10 @@ export default class ReductionExecutor {
 
     /**
      * The node refused the reduce at submission (e.g. the sender cannot pay
-     * its fee): nothing landed, so the same reduce is sent again after
-     * `chainFallbackTime`, unless the chain records this result by then.
+     * its fee): nothing landed, so the same reduce is sent again on the next
+     * block, unless the chain records this result by then. Not after
+     * `chainFallbackTime`: a challenge of another reduction would miss its
+     * challenge period, which is as long by default.
      */
     private resubmitLater(
         forkId: ForkId,
@@ -514,7 +516,7 @@ export default class ReductionExecutor {
                 );
                 DetachedPromises.collect(resend);
             },
-            this.stateManager.timeConfig.chainFallbackTime * 1000,
+            Clock.getBlockSpanMs(1),
             `resubmitReduction-${forkId}`
         );
     }
