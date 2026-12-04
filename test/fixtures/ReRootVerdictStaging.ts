@@ -1,5 +1,7 @@
 // @spec-test-coverage-ignore: re-root verdict staging exercised by explicit ReRootVerdictHandling declarations
-import type { ReRootVerdict } from "@/stateProof/types";
+import { ReRootVerdict } from "@/stateProof/types";
+import type { ForkId } from "@/types/types";
+import type { HeldReRootVerdict } from "@test/fixtures/customRpc/harnessControl/services/stub/StubService";
 import { moveChainSnapshot } from "@test/fixtures/JoinSnapshotRetryStaging";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import { runtimeIsClosed } from "@test/fixtures/RuntimeRootObservation";
@@ -52,4 +54,156 @@ export async function postAnchorWithReRootVerdict(
         if (!runtimeIsClosed(peer.p2pInstance))
             await h.control(peer).stub.restoreReRootVerdict().request();
     }
+}
+
+/** Until peer `peerIndex`'s held anchor was re-rooted; returns what it had when the anchor arrived. */
+async function waitForHeldReRootVerdict(
+    h: MathPeerTestHarness,
+    peerIndex: number
+): Promise<HeldReRootVerdict> {
+    const control = h.control(h.getPeer(peerIndex));
+    let held: HeldReRootVerdict | null = null;
+    await waitFor(async () => {
+        held = await control.stub.getHeldReRootVerdict().request();
+        return held?.isHeld === true;
+    }, h.event.protocolEventTimeoutMs());
+    return held!;
+}
+
+/**
+ * Releases peer `peerIndex`'s held re-root verdict. The verdict is handled in
+ * the microtasks of the release, before the peer answers the status read
+ * below. Returns whether the peer aborted and, when it did not, its status.
+ */
+export async function releaseHeldReRootVerdict(
+    h: MathPeerTestHarness,
+    peerIndex: number
+) {
+    const peer = h.getPeer(peerIndex);
+    await h.control(peer).stub.releaseReRootVerdict().request();
+    const status = runtimeIsClosed(peer.p2pInstance)
+        ? null
+        : await h.control(peer).query.getStatus().request();
+    return {
+        isAborted: peer.eventSpies.onAbort?.called === true,
+        status
+    };
+}
+
+/**
+ * Three participants and a synced spectator. The spectator follows the
+ * dispute of an invalid block from chain events only: the block would reach
+ * it by gossip, and a spectator drops the feed on it. Returns the observer
+ * (a participant that did not write the block).
+ */
+async function stageSpectatorBeforeDispute(h: MathPeerTestHarness) {
+    await h.lifecycle.start(3, 1);
+    const participants = [0, 1, 2];
+    // no transition is scheduled while the spectator syncs
+    const spectatorIndex = (await h.join.addSpectatorWait()).index;
+    await h.assert.sync.peersInSyncWait({
+        peerIndices: [...participants, spectatorIndex]
+    });
+    const offenderIndex = (await h.query.getNextPeerToWrite()).index;
+    const observerIndex = participants.find(
+        (index) => index !== offenderIndex
+    )!;
+    return {
+        forkId: h.activeForkId!,
+        spectatorIndex,
+        offenderIndex,
+        observerIndex
+    };
+}
+
+/** The offender's invalid block opens a dispute; the observer reduces past `forkId`. */
+async function disputeInvalidBlock(
+    h: MathPeerTestHarness,
+    staged: {
+        forkId: ForkId;
+        spectatorIndex: number;
+        offenderIndex: number;
+        observerIndex: number;
+    }
+): Promise<void> {
+    await h.network.blacklistAndDisconnectPeer(staged.spectatorIndex);
+    await h.byzantine.submitInvalidStateTransitionBlock(staged.offenderIndex);
+    await h.assert.dispute.committedWait({
+        peersIndices: [staged.spectatorIndex, staged.observerIndex],
+        expectedCount: 1
+    });
+    await h.assert.sync.forkChangedWait({
+        originalForkId: staged.forkId,
+        honestPeerIndices: [staged.observerIndex]
+    });
+}
+
+/**
+ * A spectator's re-root of a snapshot of its own fork reports a conflict,
+ * held until `releaseHeldReRootVerdict`; meanwhile the spectator follows a
+ * dispute's reduction to the next fork. Returns what the spectator had when
+ * the anchor arrived.
+ */
+export async function stageForkChangeDuringSpectatorReRoot(
+    h: MathPeerTestHarness
+) {
+    const staged = await stageSpectatorBeforeDispute(h);
+    await h
+        .control(h.getPeer(staged.spectatorIndex))
+        .stub.holdReRootVerdict(ReRootVerdict.Conflict, "first")
+        .request();
+    await moveChainSnapshot(h, { isChainOnly: true });
+    const held = await waitForHeldReRootVerdict(h, staged.spectatorIndex);
+    await disputeInvalidBlock(h, staged);
+    await h.assert.sync.forkChangedWait({
+        originalForkId: staged.forkId,
+        honestPeerIndices: [staged.spectatorIndex]
+    });
+    return { ...staged, held };
+}
+
+/**
+ * A spectator's reduction is held while a dispute reduces the participants
+ * to the next fork; their fork adoption post reaches the spectator still on
+ * the disputed fork, and its re-root reports a conflict, held until
+ * `releaseHeldReRootVerdict`. The spectator then reduces to that fork.
+ * Returns what the spectator had when the anchor arrived.
+ */
+export async function stageSpectatorReductionDuringOtherForkReRoot(
+    h: MathPeerTestHarness
+) {
+    const staged = await stageSpectatorBeforeDispute(h);
+    const control = h.control(h.getPeer(staged.spectatorIndex));
+    await control.stub.stubHoldReductionTasks().request();
+    await control.stub.stubHoldReducedCommitEvents().request();
+    await control.stub
+        .holdReRootVerdict(ReRootVerdict.Conflict, "otherFork")
+        .request();
+    await disputeInvalidBlock(h, staged);
+    const held = await waitForHeldReRootVerdict(h, staged.spectatorIndex);
+    await control.stub.restoreReductionTasks(true).request();
+    await control.stub.restoreReducedCommitEvents(true).request();
+    await h.assert.sync.forkChangedWait({
+        originalForkId: staged.forkId,
+        honestPeerIndices: [staged.spectatorIndex]
+    });
+    return { ...staged, held };
+}
+
+/**
+ * A participant leaves; the re-root of the snapshot that removes it reports
+ * a conflict, held until `releaseHeldReRootVerdict`, while the leave ends
+ * and the leaver turns SYNCED. Returns the leaver and what it had when the
+ * anchor arrived.
+ */
+export async function stageRemovalDuringReRoot(h: MathPeerTestHarness) {
+    await h.lifecycle.start(3, 1);
+    const leaverIndex = (await h.query.getNextPeerToWrite()).index;
+    await h
+        .control(h.getPeer(leaverIndex))
+        .stub.holdReRootVerdict(ReRootVerdict.Conflict, "withoutSigner")
+        .request();
+    await h.transition.participantLeaveWait({ leaverIndex });
+    const held = await waitForHeldReRootVerdict(h, leaverIndex);
+    return { leaverIndex, held };
 }

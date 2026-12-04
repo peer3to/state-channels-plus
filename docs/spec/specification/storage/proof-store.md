@@ -220,10 +220,16 @@ cases where you are spectating, the system should know to abort the channel"); a
 pending joiner stops with a fatal error that aborts its runtime and is never left unhandled. A
 spectator aborts only for a snapshot of the fork it followed when the snapshot arrived and still
 follows: another fork's snapshot is a fork change that its reduction or a sync follows, and a fork
-change since the snapshot arrived makes the verdict stale. For a participant or a pending joiner, a
-snapshot of another fork is unknown only after the node's own reduction of its fork did not make it
-known. The verdicts: Decided (2026-12-04): implementation choice under the design owner's A4 and
-F13.
+change since the snapshot arrived makes the verdict stale. Decided (2026-12-04): implementation
+choice under the design owner's A4: another fork's snapshot is not a conflict with this spectator's
+history; reduction or sync follows it, and `StateProofModule.apply` judges a received proof there.
+The node's role in a conflict is its status when the snapshot arrived: a participant that the
+snapshot removes and that turns synced during the re-root ends through its removal, not an abort.
+Decided (2026-12-04): implementation choice under the design owner's A4: the snapshot was judged
+against the history the node held as a participant, and its removal already ends that membership.
+For a participant or a pending joiner, a snapshot of another fork is unknown only after the node's
+own reduction of its fork did not make it known. The verdicts: Decided (2026-12-04): implementation
+choice under the design owner's A4 and F13.
 
 **<a id="req-proofstore-5-zh56d4"></a>`REQ-PROOFSTORE-5-ZH56D4` — Reset on a fork change.** When the
 node installs the genesis of a fork for which it holds no stored proof, the stored proof MUST become
@@ -781,7 +787,7 @@ Post a new chain anchor while the re-root of a participant or a spectator report
 
 **Expected result:**
 
-A conflict at a participant ends in the node's fatal error and abort, never as an unhandled rejection; a conflict at a spectator only warns; an undecided re-root does nothing until the next chain event; a behind re-root starts a synchronization that walks from the anchor and installs.
+A conflict at a participant ends in the node's fatal error and abort, never as an unhandled rejection; a conflict at a spectator of its own fork aborts the channel; one of another fork, or a stale verdict, does nothing; a conflict for the snapshot that removed a participant, which turned synced during the re-root, ends through the removal; an undecided re-root does nothing until the next chain event; a behind re-root starts a synchronization that walks from the anchor and installs.
 
 **Required permutations:**
 
@@ -792,6 +798,12 @@ A conflict at a participant ends in the node's fatal error and abort, never as a
 <a id="req-proofstore-4-xb8z9w.t2.p3"></a>`REQ-PROOFSTORE-4-XB8Z9W.T2.P3` — An undecided re-root at a participant: no action, no abort, the status stays.
 
 <a id="req-proofstore-4-xb8z9w.t2.p4"></a>`REQ-PROOFSTORE-4-XB8Z9W.T2.P4` — A behind re-root at an observer that cannot check a continuation from its final point: it synchronizes, the walk starts at the anchor, and the served head is installed.
+
+<a id="req-proofstore-4-xb8z9w.t2.p5"></a>`REQ-PROOFSTORE-4-XB8Z9W.T2.P5` — A conflict at a spectator for a snapshot of another fork than the one it followed when the snapshot arrived, after it reduced to the snapshot's fork during the re-root: no abort, the spectator stays synced.
+
+<a id="req-proofstore-4-xb8z9w.t2.p6"></a>`REQ-PROOFSTORE-4-XB8Z9W.T2.P6` — A conflict at a spectator for a snapshot of its own fork, after it moved to the next fork during the re-root: no abort, the spectator stays synced.
+
+<a id="req-proofstore-4-xb8z9w.t2.p7"></a>`REQ-PROOFSTORE-4-XB8Z9W.T2.P7` — A conflict for the snapshot that removes a leaving participant, which turned synced during the re-root: handled as the participant it was when the snapshot arrived, its removal ends the handling, no abort.
 
 #### <a id="req-proofstore-5-zh56d4.t1"></a>`REQ-PROOFSTORE-5-ZH56D4.T1`
 

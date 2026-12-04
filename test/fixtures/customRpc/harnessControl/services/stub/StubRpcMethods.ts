@@ -22,11 +22,13 @@ import type {
     RecordedReplayGasRead,
     ReductionSimulationErrorName,
     RefusedUploadKind,
+    ReRootHoldTarget,
     ReplayGasEstimateMethod,
     HeldLobbyReplyKind,
     HeldNegotiationReplyKind,
     HeldMembershipReceiptKind,
     HeldOpenedStatusRead,
+    HeldReRootVerdict,
     ParticipantCheckAnswer,
     ReductionApplicationControl,
     ReductionAttemptHoldPoint,
@@ -2394,6 +2396,24 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
 
     public restoreReRootVerdict(): boolean {
         return this.service.restoreReRootVerdict();
+    }
+
+    /** Hold the re-root verdict of one anchor (see the service). */
+    public holdReRootVerdict(
+        verdict: ReRootVerdict,
+        target: ReRootHoldTarget
+    ): boolean {
+        this.service.holdReRootVerdict(verdict, target);
+        return true;
+    }
+
+    public getHeldReRootVerdict(): HeldReRootVerdict | null {
+        const held = this.service.heldReRootVerdict;
+        return held ? { ...held } : null;
+    }
+
+    public releaseReRootVerdict(): boolean {
+        return this.service.releaseReRootVerdict();
     }
 
     /** Park the next compaction write until `releaseStoredProofCompaction`. */

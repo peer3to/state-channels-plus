@@ -12,8 +12,19 @@ the runtime aborted and, when it did not, its status after the re-root and one m
 aborted spectator they read its last status change and wait for its runtime to close. The
 session hooks fail a case on any unhandled rejection on the host.
 
+Three cases hold one anchor's verdict instead (`holdReRootVerdict`: the first anchor, the first of
+another fork than the node follows, or the first that does not list the signer). The re-root runs,
+the stub records the node's fork and status when the anchor arrived, and the verdict waits for the
+release while the node changes: a spectator reduces to the snapshot's fork, a spectator follows a
+dispute's reduction to the next fork, or a leaving participant turns SYNCED. The release handles the
+verdict before the node answers the status read that follows; the cases read the recorded arrival
+state, the node's fork or status before the release, and whether it aborted and its status after.
+
 ## Tests
 
 - `a conflict at a participant → its fatal error aborts the runtime, never as an unhandled rejection`: REQ-PROOFSTORE-4-XB8Z9W.T2.P1
 - `a conflict at a spectator → it aborts the channel: its status drops from SYNCED to OPENED and its runtime closes`: REQ-PROOFSTORE-4-XB8Z9W.T2.P2
+- `a conflict at a spectator for a snapshot of another fork than the one it followed when the snapshot arrived, after it reduced to that fork during the re-root → no abort: it stays SYNCED on the reduced fork`: REQ-PROOFSTORE-4-XB8Z9W.T2.P5
+- `a conflict at a spectator for a snapshot of its own fork, after the spectator moved to the next fork during the re-root → no abort: it stays SYNCED on the next fork`: REQ-PROOFSTORE-4-XB8Z9W.T2.P6
+- `a conflict for the snapshot that removes a leaving participant, which turned SYNCED during the re-root → handled as the participant it was when the snapshot arrived: its removal ends the handling, no abort`: REQ-PROOFSTORE-4-XB8Z9W.T2.P7
 - `an undecided re-root at a participant → no action: no abort, still a participant`: REQ-PROOFSTORE-4-XB8Z9W.T2.P3

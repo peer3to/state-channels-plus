@@ -38,6 +38,7 @@ import type { JoinRecord } from "@/storage/ForceJoinStorage";
 import { BlockOrigin, type QueuedBlockEntry } from "@/storage/QueueStorage";
 import type NetworkTransport from "@/transport/NetworkTransport";
 import type { ProvenHistory } from "@/types/disputes";
+import type { Status } from "@/types/flags";
 import {
     DisputeFraudProofType,
     toSolidityDisputeFraudProofType
@@ -188,6 +189,7 @@ export type StubKey =
     | "disputeFraudProofApplies"
     | "undecodableDisputeFraudProofs"
     | "killEstimateFailures"
+    | "reRootVerdictHold"
     | "replayGasEstimates"
     | "bestEffortEstimates"
     | "outboundRunVerification"
@@ -240,6 +242,22 @@ export type HeldNegotiationReplyKind = "exchangeTerms" | "openProposal";
 export type HeldMembershipReceiptKind = "joinChannel" | "topUpBalance";
 /** Which of a connect's opened-status reads a hold parks. */
 export type HeldOpenedStatusRead = "first" | "second";
+
+/**
+ * The anchor whose re-root verdict `holdReRootVerdict` holds: the first
+ * one, the first of a fork other than the one the node follows when it
+ * arrives, or the first that does not list this signer.
+ */
+export type ReRootHoldTarget = "first" | "otherFork" | "withoutSigner";
+
+/** What the node had when the held anchor arrived, and whether its re-root is held. */
+export type HeldReRootVerdict = {
+    /** The re-root itself ran; only its verdict waits for the release. */
+    isHeld: boolean;
+    anchorForkId: ForkId;
+    forkIdAtAnchor: ForkId;
+    statusAtAnchor: Status;
+};
 
 /**
  * Where the reduction genesis application is paused (`hold`) or made to fail
@@ -993,6 +1011,10 @@ export class StubService extends ANetworkRpcService<
     fraudProofApplyFailure?: DisputeSubmissionFailureSpec;
     /** Kill estimates seen by the kill-estimate failure stub. */
     killEstimateCount = 0;
+    /** The anchor `holdReRootVerdict` holds, once it arrived. */
+    heldReRootVerdict?: HeldReRootVerdict;
+    /** Releases the held re-root verdict. */
+    releaseHeldReRootVerdict?: () => void;
     /** Estimates seen by the replay-gas estimate probe (newest last). */
     readonly recordedGasEstimates: RecordedGasEstimate[] = [];
     /** Estimates seen by the minimum best-effort estimate probe (newest last). */
@@ -5507,6 +5529,69 @@ export class StubService extends ANetworkRpcService<
         this.sm.stateProofModule.apply =
             original as typeof this.sm.stateProofModule.apply;
         this.stubOriginals.delete("reRootVerdict");
+        return true;
+    }
+
+    /**
+     * Hold the re-root verdict of one anchor (`target`) until
+     * `releaseReRootVerdict`: its re-root runs as usual, then reports
+     * `verdict` once released. Every other input runs as usual; the anchor's
+     * arrival state is kept in `heldReRootVerdict`.
+     */
+    public holdReRootVerdict(
+        verdict: ReRootVerdict,
+        target: ReRootHoldTarget
+    ): void {
+        this.releaseReRootVerdict();
+        const module = this.sm.stateProofModule;
+        const original = module.apply;
+        this.stubOriginals.set("reRootVerdictHold", original);
+        // one signature over the overloads: each input keeps its own result
+        const apply = (original as (input: ProofInput) => unknown).bind(module);
+        const gate = new Promise<void>(
+            (resolve) => (this.releaseHeldReRootVerdict = resolve)
+        );
+        const isTarget = (anchor: StateSnapshot) =>
+            target === "first" ||
+            (target === "otherFork"
+                ? anchor.forkID !== this.sm.forkId
+                : !this.sm.membershipService.includesSigner(
+                      anchor.toStruct().snapshotData.participants as Address[]
+                  ));
+        module.apply = ((input: ProofInput) => {
+            if (input.kind !== "anchor" || !isTarget(input.anchor))
+                return apply(input);
+            // only this anchor is held: later inputs run as usual
+            module.apply = original;
+            const held: HeldReRootVerdict = {
+                isHeld: false,
+                anchorForkId: input.anchor.forkID,
+                forkIdAtAnchor: this.sm.forkId,
+                statusAtAnchor: this.sm.status
+            };
+            this.heldReRootVerdict = held;
+            return (apply(input) as Promise<ReRootVerdict>).then(async () => {
+                held.isHeld = true;
+                await gate;
+                return verdict;
+            });
+        }) as typeof module.apply;
+    }
+
+    /**
+     * Release the held re-root verdict and restore `apply` if no anchor was
+     * held. The verdict's handling runs in the microtasks that follow, before
+     * this node answers another request.
+     */
+    public releaseReRootVerdict(): boolean {
+        const original = this.stubOriginals.get("reRootVerdictHold");
+        if (original === undefined) return false;
+        this.stubOriginals.delete("reRootVerdictHold");
+        if (!this.heldReRootVerdict)
+            this.sm.stateProofModule.apply =
+                original as typeof this.sm.stateProofModule.apply;
+        this.releaseHeldReRootVerdict?.();
+        this.releaseHeldReRootVerdict = undefined;
         return true;
     }
 

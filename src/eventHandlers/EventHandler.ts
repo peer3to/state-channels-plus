@@ -140,9 +140,11 @@ export class EventHandler {
         this.stateManager.membershipService.publishOnChainSnapshot(
             stateSnapshot
         );
-        // the fork this node follows when the anchor arrives; a sync can
-        // change it before the verdict below is acted on
+        // the fork this node follows and its status when the anchor arrives;
+        // a sync, a reduction or a removal can change them before the verdict
+        // below is acted on
         const forkIdAtAnchor = this.stateManager.forkId;
+        const statusAtAnchor = this.stateManager.status;
         // the anchor moved: the stored proof of its fork is rooted there. Not
         // awaited: the re-root waits for queued proof writes, which can wait
         // for event recovery.
@@ -153,7 +155,8 @@ export class EventHandler {
                     channelId,
                     stateSnapshot,
                     verdict,
-                    forkIdAtAnchor
+                    forkIdAtAnchor,
+                    statusAtAnchor
                 )
             )
             .catch((error) => {
@@ -407,7 +410,8 @@ export class EventHandler {
         channelId: ChannelId,
         stateSnapshot: StateSnapshotStruct,
         verdict: ReRootVerdict,
-        forkIdAtAnchor: ForkId
+        forkIdAtAnchor: ForkId,
+        statusAtAnchor: Status
     ): Promise<void> {
         const anchor = StateSnapshot.from(stateSnapshot);
         switch (verdict) {
@@ -415,7 +419,8 @@ export class EventHandler {
                 await this.onUnknownSnapshot(
                     channelId,
                     stateSnapshot,
-                    forkIdAtAnchor
+                    forkIdAtAnchor,
+                    statusAtAnchor
                 );
                 return;
             case ReRootVerdict.Behind:
@@ -434,20 +439,24 @@ export class EventHandler {
     }
 
     /**
-     * A chain snapshot that is not on this node's history. A spectator
+     * A chain snapshot that is not on this node's history. The node's role is
+     * its status when the snapshot arrived (`statusAtAnchor`). A spectator
      * (`SYNCED`) aborts the channel when the snapshot is on the fork it
      * followed when the snapshot arrived and still follows; a participant or
-     * a pending joiner stops with a fatal error.
+     * a pending joiner stops with a fatal error, unless the snapshot removed
+     * it.
      */
     private async onUnknownSnapshot(
         channelId: ChannelId,
         stateSnapshot: StateSnapshotStruct,
-        forkIdAtAnchor: ForkId
+        forkIdAtAnchor: ForkId,
+        statusAtAnchor: Status
     ): Promise<void> {
         const updatedSnapshot = StateSnapshot.from(stateSnapshot);
         const { stateProofModule } = this.stateManager;
-        const status = this.stateManager.status;
-        if (status === Status.SYNCED) {
+        // a participant the snapshot removed can turn SYNCED during the
+        // re-root: it keeps the participant's handling
+        if (statusAtAnchor === Status.SYNCED) {
             // another fork's snapshot is a fork change, not a conflict with
             // this spectator's history: an older fork lies behind it, and a
             // newer one is followed by its reduction or a sync. A fork change
@@ -469,7 +478,7 @@ export class EventHandler {
             this.stateManager.abort();
             return;
         }
-        if (isCommittedParticipantStatus(status)) {
+        if (isCommittedParticipantStatus(statusAtAnchor)) {
             const snapshotParticipants = stateSnapshot.snapshotData
                 .participants as Address[];
             const signerRemoved =
@@ -500,12 +509,12 @@ export class EventHandler {
                     "onStateSnapshotUpdated - unknown snapshot while participant/pending, fatal",
                     {
                         channelId,
-                        status,
+                        status: statusAtAnchor,
                         hash: updatedSnapshot.hash
                     }
                 );
                 throw new Error(
-                    `onStateSnapshotUpdated: unknown snapshot ${updatedSnapshot.hash} while status=${status}`
+                    `onStateSnapshotUpdated: unknown snapshot ${updatedSnapshot.hash} while status=${statusAtAnchor}`
                 );
             }
         }

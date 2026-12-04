@@ -759,7 +759,7 @@ Specification cases tested: 21/21.
 Specification cases tested: 9/9.
 
 [`REQ-PROOFSTORE-4-XB8Z9W` (Re-rooting on a chain anchor advance)](../specification/storage/proof-store.md#req-proofstore-4-xb8z9w)
-Specification cases tested: 9/9.
+Specification cases tested: 12/12.
 
 [`REQ-PROOFSTORE-5-ZH56D4` (Reset on a fork change)](../specification/storage/proof-store.md#req-proofstore-5-zh56d4)
 Specification cases tested: 2/2.
