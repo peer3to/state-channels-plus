@@ -933,19 +933,19 @@ are replaced by their names. Their logs, and every file of the earlier runs, are
 kept outside the repository (`lc-bench-results/`, one directory per day; the `README.md` of
 `2026-11-22/` names each run). Run names are UTC timestamps.
 
-| Table                                         | Files in the archive                                                                                                                                                           |
-| --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Correctness (60 rounds, compare mode)         | `2026-11-22/farm/state-channels-plus/logs/bench/light-client-calls-2026-11-22T14-55-03-539Z`                                                                                   |
-| Calls: requests, node CPU, latency, peer work | the 25 runs `current-nolc-1` to `cold-5` in `2026-11-22/farm/paths/` (`paths-series.log` maps each to its directory)                                                           |
-| Pushes and reconnects                         | the 60-round run above, and `...T15-10-05-542Z` (4 channels per transaction)                                                                                                   |
-| Capacity, shared and distinct partitions      | `2026-11-22/driver-runs/light-client-capacity-2026-11-22T17-04-36-271Z`, `...T18-20-11-609Z`, `...T19-06-29-628Z`, `...T19-14-43-360Z`; node samples in `2026-11-22/farm/cap/` |
-| Channel flows and steady state                | `2026-11-25/w4/{before,after,compared}`, `2026-11-25/w6/{farm-onwarm,local-onwarm}`, `2026-11-26/w7/flows`, `2026-11-27/c-farm`, `2026-11-30/{flows,flows-head,flows-long}`    |
-| Capacity with the flows' workload             | `2026-11-26/w5/results-w5-*`, `2026-11-27/cap`, PR #8's node in `2026-11-27/pr8`, and the current model in `2026-11-30/cap`                                                    |
-| Farm validation, Network check                | `2026-11-28/`                                                                                                                                                                  |
-| Poker hands                                   | `docs/bench/2026-12-03-poker-requests/`                                                                                                                                        |
-| Capacity with receive-only peers              | `docs/bench/2026-12-04-receive-only-capacity/` (9 peer hosts: `*-9hosts*`); 2026-11-30 in `2026-11-30/ceiling/`; the left-out 9-host ramp in `2026-12-03/cap9/full/`           |
-| Node cost per block                           | `docs/bench/2026-12-04-node-cost-split/` (per-block rows in `blocks-*.csv`); the stopped 5,000 series in `2026-12-03/p65/first-oom/`                                           |
-| Event loop (Worker placement, 2026-12-04)     | `docs/bench/2026-12-04-event-loop/`; logs in `2026-12-03/p66/`                                                                                                                 |
+| Table                                         | Files in the archive                                                                                                                                                                                                                                  |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Correctness (60 rounds, compare mode)         | `2026-11-22/farm/state-channels-plus/logs/bench/light-client-calls-2026-11-22T14-55-03-539Z`                                                                                                                                                          |
+| Calls: requests, node CPU, latency, peer work | the 25 runs `current-nolc-1` to `cold-5` in `2026-11-22/farm/paths/` (`paths-series.log` maps each to its directory)                                                                                                                                  |
+| Pushes and reconnects                         | the 60-round run above, and `...T15-10-05-542Z` (4 channels per transaction)                                                                                                                                                                          |
+| Capacity, shared and distinct partitions      | `2026-11-22/driver-runs/light-client-capacity-2026-11-22T17-04-36-271Z`, `...T18-20-11-609Z`, `...T19-06-29-628Z`, `...T19-14-43-360Z`; node samples in `2026-11-22/farm/cap/`                                                                        |
+| Channel flows and steady state                | `2026-11-25/w4/{before,after,compared}`, `2026-11-25/w6/{farm-onwarm,local-onwarm}`, `2026-11-26/w7/flows`, `2026-11-27/c-farm`, `2026-11-30/{flows,flows-head,flows-long}`                                                                           |
+| Capacity with the flows' workload             | `2026-11-26/w5/results-w5-*`, `2026-11-27/cap`, PR #8's node in `2026-11-27/pr8`, and the current model in `2026-11-30/cap`                                                                                                                           |
+| Farm validation, Network check                | `2026-11-28/`                                                                                                                                                                                                                                         |
+| Poker hands                                   | summary in `docs/bench/2026-12-03-poker-requests/`; per-run JSON in `docs-bench-630/2026-12-03-poker-requests/`                                                                                                                                       |
+| Capacity with receive-only peers              | summaries in `docs/bench/2026-12-04-receive-only-capacity/` (9 peer hosts: `*-9hosts*`); per-run JSON in `docs-bench-630/2026-12-04-receive-only-capacity/`; 2026-11-30 in `2026-11-30/ceiling/`; the left-out 9-host ramp in `2026-12-03/cap9/full/` |
+| Node cost per block                           | summary and per-block rows (`blocks-*.csv`) in `docs/bench/2026-12-04-node-cost-split/`; per-run JSON in `docs-bench-630/2026-12-04-node-cost-split/`; the stopped 5,000 series in `2026-12-03/p65/first-oom/`                                        |
+| Event loop (Worker placement, 2026-12-04)     | summary in `docs/bench/2026-12-04-event-loop/`; per-run JSON in `docs-bench-630/2026-12-04-event-loop/`; logs in `2026-12-03/p66/`                                                                                                                    |
 
 Each directory holds the driver's `results.json`; the breakdown tools write `breakdown.json` and
 `breakdown.md` beside the flow results.
@@ -1087,4 +1087,4 @@ SDK host thread of each peer or bot, mean of the per-peer values:
   the light client off, mean of 3 runs. In each arm 3 of the 78 peers left before their loop was read.
 
 The fixes after `0f6e452ef` (the bot review round of 2026-12-04) do not touch the measured paths.
-Result files: `docs/bench/2026-12-04-event-loop/`.
+Summary: `docs/bench/2026-12-04-event-loop/summary.txt`; per-run JSON in the archive (Where the data is).
