@@ -403,24 +403,24 @@ describe("OpenChannelNegotiationService", function () {
         expect(result.detachedErrors).to.equal(0);
     });
 
-    it("tx wait rejection remains an error while the target is unopened", async function () {
+    it("tx wait rejection ends a targeted attempt as targeted-failed while the target is unopened, with no detached rejection", async function () {
         const result = await probeTargetedNegotiationRaces();
 
         expect(result.unopenedReceiptOutcome).to.equal("targeted-failed");
-        expect(result.unopenedReceiptError).to.contain(
-            "targeted receipt failed while unopened"
-        );
+        // The outcome reaches the attempt's owner; a detached rejection would
+        // have no owner and end the runtime.
+        expect(result.unopenedReceiptError).to.equal("");
         expect(result.unopenedReceiptPeerBlacklisted).to.equal(false);
         expect(result.unopenedReceiptTargetRetained).to.equal(true);
     });
 
-    it("ordinary derived-ID receipt rejection does not become an observed-open handoff", async function () {
+    it("ordinary derived-ID receipt rejection does not become an observed-open handoff, retries, and leaves no detached rejection", async function () {
         const result = await probeTargetedNegotiationRaces();
 
         expect(result.ordinaryReceiptOutcome).to.equal("retry");
-        expect(result.ordinaryReceiptError).to.contain(
-            "ordinary receipt failure"
-        );
+        // A reverted opening (e.g. a participant that cannot pay its deposit)
+        // retries; a detached rejection would end the runtime instead.
+        expect(result.ordinaryReceiptError).to.equal("");
         // The receipt may have failed on our own chain provider, so the peer
         // keeps its standing: no verdict and no strike.
         expect(result.ordinaryReceiptPeerBlacklisted).to.equal(false);

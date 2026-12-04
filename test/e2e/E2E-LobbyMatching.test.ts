@@ -2232,11 +2232,10 @@ describe("E2E: lobby matching", function () {
                     ).every(Boolean),
                 h.event.protocolEventTimeoutMs({ withFirstBlockGrace: true })
             );
-            // The reverted receipt surfaces as the higher peer's detached
-            // submission error.
-            await TestSession.settleDetached({
-                expectedErrorIncludes: "transaction execution reverted"
-            });
+            // The reverted receipt is logged and retried, not rethrown: no
+            // detached error (settleDetached throws on one), so the runtime
+            // stays alive.
+            await TestSession.settleDetached();
         } finally {
             await higher.stub.releaseOpeningSubmission().request();
             await higher.stub

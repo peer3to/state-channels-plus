@@ -916,6 +916,12 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
         );
     }
 
+    /**
+     * A failed receipt (a revert, or a failure of our own chain provider) ends
+     * the attempt; its outcome goes to the attempt's owner and the error is
+     * logged. It is not rethrown: this runs detached, so a rejection here has
+     * no owner and would end the runtime instead of retrying.
+     */
     private async observeOpeningReceipt(
         attempt: MatchedAttempt,
         tx: { wait(): Promise<unknown> }
@@ -927,6 +933,11 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
             // observer.
         } catch (error) {
             if (this.state.attempt !== attempt) return;
+            this.logger.warn("The opening transaction failed", {
+                peerAddress: attempt.peerAddress,
+                mode: attempt.mode,
+                error: errorMessage(error)
+            });
             if (attempt.mode === "targeted") {
                 await this.p2pManager.stateManager.refreshOpenedStatusFromChain();
                 if (this.p2pManager.stateManager.status !== Status.NOT_OPENED) {
@@ -938,7 +949,7 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
                     "targeted opening receipt failed",
                     "targeted-failed"
                 );
-                throw error;
+                return;
             }
             // The receipt may have failed on our own chain provider, so the
             // peer is closed without a strike.
@@ -948,7 +959,6 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
                 "ordinary opening receipt failed",
                 "retry"
             );
-            throw error;
         }
     }
 

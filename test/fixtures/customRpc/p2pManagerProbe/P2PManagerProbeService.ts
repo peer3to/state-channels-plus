@@ -455,10 +455,12 @@ export type TargetedNegotiationRaceProbe = {
     receiptTargetRetained: boolean;
     detachedErrors: number;
     unopenedReceiptOutcome: string;
+    /** The detached rejection the receipt failure left, "" for none. */
     unopenedReceiptError: string;
     unopenedReceiptPeerBlacklisted: boolean;
     unopenedReceiptTargetRetained: boolean;
     ordinaryReceiptOutcome: string;
+    /** The detached rejection the receipt failure left, "" for none. */
     ordinaryReceiptError: string;
     ordinaryReceiptPeerBlacklisted: boolean;
     ordinaryReceiptStrikes: number;
