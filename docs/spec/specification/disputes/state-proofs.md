@@ -174,12 +174,12 @@ not required. For example, finality at 70 does not require retaining a separate 
 A dispute audit whose walk accepted the proof and whose replay was valid keeps only an audit result
 for that dispute in the dispute store: the latest snapshot the audit accepted and, when held, the
 encoded latest state there ([dispute-evidence.md](../storage/dispute-evidence.md)). No block,
-snapshot, state or membership change point is written for it by the audit. Once the audit has
-ended, a proof of the active fork that the audit accepted from a local start (the node's own final
-point or the local mirror's anchor) merges into the stored proof as a synchronization's does
-([`REQ-PROOFSTORE-3-FDNJYN` (Seeding from a verified synchronization)](../storage/proof-store.md#req-proofstore-3-fdnjyn)):
-that merge, not the audit result, may install the proof's final point (Decided (2026-12-04):
-implementation choice under the design owner's F11 and A2). When a hop's
+snapshot, state or membership change point is written for it by the audit, and the audit never
+writes the stored proof or moves the view, also for a proof it accepted from the node's own final
+point ([`REQ-PROOFSTORE-3-FDNJYN` (Seeding from a verified synchronization)](../storage/proof-store.md#req-proofstore-3-fdnjyn)).
+Decided by the design owner (review of 2026-12-04): "Keep the audit result and state needed to
+reduce to that history if it wins. This does not mean keeping every replayed block or restoring a
+permanent evidence store." When a hop's
 final block that the walk verified conflicts with the block held at its height, the audit result
 is kept as well, and the conflict is judged again (Decided (2026-12-04): implementation choice under
 the design owner's §3 of 2026-12-02: "we keep the blocks of a dispute audit replay for one reason
@@ -615,7 +615,7 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-10-jmvhtb.t2.p6"></a>`REQ-SP-10-JMVHTB.T2.P6` — A pending auditor replays a tail whose resulting participant set seats it; no replayed block is stored, the latest state is the audit result, and local status, active height and force-join fields stay unchanged.
 
-<a id="req-sp-10-jmvhtb.t2.p7"></a>`REQ-SP-10-JMVHTB.T2.P7` — A pending auditor replays a tail that leaves its join unconsumed; the latest full state is the audit result while pending status and force-join fields stay unchanged, and the merge of the accepted proof moves the active height to the proof's final point.
+<a id="req-sp-10-jmvhtb.t2.p7"></a>`REQ-SP-10-JMVHTB.T2.P7` — A pending auditor replays a tail that leaves its join unconsumed and a proof whose final point is above its view; the latest full state is the audit result while pending status, active height and force-join fields stay unchanged.
 
 <a id="req-sp-10-jmvhtb.t2.p8"></a>`REQ-SP-10-JMVHTB.T2.P8` — A dispute carrying a forged, validly signed block as unexecuted support above its tail is audited before the honest dispute whose tail replays the real block at that height; neither the forged nor the real block is stored, and the honest dispute is valid with no counter.
 
@@ -623,7 +623,7 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-10-jmvhtb.t2.p10"></a>`REQ-SP-10-JMVHTB.T2.P10` — A side dispute replays the same author's re-signed copy of the honest tail block at a height the view leaves free, then the honest dispute replays the real block there; the side replay leaves no block there, the honest dispute is valid with no dispute counter and no proof against the real block's author, and the honest latest state is the audit result.
 
-<a id="req-sp-10-jmvhtb.t2.p11"></a>`REQ-SP-10-JMVHTB.T2.P11` — A threshold-final head an audit verified above the auditor's final point, its state posted: the audit result holds the snapshot and the state, and the merge of the accepted proof installs the head's state.
+<a id="req-sp-10-jmvhtb.t2.p11"></a>`REQ-SP-10-JMVHTB.T2.P11` — A threshold-final head an audit verified above the auditor's final point, its state posted: the audit result holds the snapshot and the state, and the auditor holds no state of the head of its own.
 
 <a id="req-sp-10-jmvhtb.t2.p13"></a>`REQ-SP-10-JMVHTB.T2.P13` — The final-dispute genesis inputs read a latest snapshot and state kept only as an audit result.
 
@@ -638,6 +638,8 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 <a id="req-sp-10-jmvhtb.t2.p21"></a>`REQ-SP-10-JMVHTB.T2.P21` — Two audits in one window: the lagging participant audits the window's dispute, then a second dispute of the same head; both are valid with no counter, nothing replayed is stored, the head's state is an audit result, and the window's reduce data is found.
 
 <a id="req-sp-10-jmvhtb.t2.p22"></a>`REQ-SP-10-JMVHTB.T2.P22` — A dispute whose last milestone ends at its final point, with auditing data omitted, audited by a node that does not hold that point's state: nothing is replayed and the audit returns without judging the proof; the audit result holds the latest snapshot and no state.
+
+<a id="req-sp-10-jmvhtb.t2.p23"></a>`REQ-SP-10-JMVHTB.T2.P23` — Through the chain's dispute event, a pending participant below the head audits an honest dispute whose auditing data is posted, and the window reduces to the disputer's head, which the auditor holds only as the audit result: the window's reduce data is found from it.
 
 #### <a id="req-sp-9-rnxp56.t2"></a>`REQ-SP-9-RNXP56.T2`
 
@@ -871,7 +873,7 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 **Required permutations:**
 
-<a id="req-sp-8-9zccej.t2.p1"></a>`REQ-SP-8-9ZCCEJ.T2.P1` — An audit-verified final block above the active view, its state posted, merges with the accepted proof: the exact final proof at its height is built, and default construction ends at it.
+<a id="req-sp-8-9zccej.t2.p1"></a>`REQ-SP-8-9ZCCEJ.T2.P1` — An audit-verified final block above the active view, its state posted: no exact final proof at its height is built, and default construction ends below it.
 
 <a id="req-sp-8-9zccej.t2.p2"></a>`REQ-SP-8-9ZCCEJ.T2.P2` — Backward search finds the latest final point and retains its unfinalized tail inside one chain-valid milestone.
 

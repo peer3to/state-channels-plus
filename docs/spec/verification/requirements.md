@@ -129,7 +129,7 @@ Specification cases tested: 3/11. Untested: T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T
 Specification cases tested: 5/5.
 
 [`INV-PROOFSTORE-2-4K6815` (The record may lag history but never lead it)](../specification/storage/proof-store.md#inv-proofstore-2-4k6815)
-Specification cases tested: 5/5.
+Specification cases tested: 4/4.
 
 [`INV-PROOFSTORE-3-VTD51G` (The final point never moves down and never changes at one height)](../specification/storage/proof-store.md#inv-proofstore-3-vtd51g)
 Specification cases tested: 2/2.
@@ -963,7 +963,7 @@ Specification cases tested: 32/32.
 Specification cases tested: 86/86.
 
 [`REQ-SP-10-JMVHTB` (After successful synchronization, persist the verified start and retained…)](../specification/disputes/state-proofs.md#req-sp-10-jmvhtb)
-Specification cases tested: 57/57.
+Specification cases tested: 58/58.
 
 [`REQ-SPC-3-AZBKR1` (No permanent exclusion for can't-prove-yet)](../specification/peer-communication/synchronization.md#req-spc-3-azbkr1)
 Specification cases tested: 7/8. Untested: T1.P1.

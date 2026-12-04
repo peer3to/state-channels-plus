@@ -1,5 +1,6 @@
 import {
-    assertEventAuditMergesLaterFinalPoint,
+    assertEventAuditKeepsStoredProof,
+    assertEventAuditReducesFromAuditResult,
     assertForkChangeResetsStoredProof,
     assertSnapshotUpdateReRootsStoredProof
 } from "@test/fixtures/StoredProofStaging";
@@ -14,7 +15,11 @@ describe("E2E: Stored proof", function () {
         await assertForkChangeResetsStoredProof(TestSession.getHarness());
     });
 
-    it("a pending participant below the head audits an honest dispute from its chain event, its auditing data posted → the accepted proof merges: its stored proof ends at the disputer's final point with its state", async function () {
-        await assertEventAuditMergesLaterFinalPoint(TestSession.getHarness());
+    it("a pending participant below the head audits an honest dispute from its chain event, its auditing data posted → its stored proof and view stay byte for byte, and the head's state is kept only as the audit result", async function () {
+        await assertEventAuditKeepsStoredProof(TestSession.getHarness());
+    });
+
+    it("a pending participant below the head audits an honest dispute from its chain event, its auditing data posted, and the window reduces to the disputer's head → its reduce data is found from the audit result", async function () {
+        await assertEventAuditReducesFromAuditResult(TestSession.getHarness());
     });
 });

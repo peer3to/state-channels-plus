@@ -15,13 +15,11 @@ import {
     selectFinalHistoryCandidates
 } from "@/stateManager/dispute/selectFinalHistoryCandidates";
 import { getJoiners } from "@/stateProof/hopSigners";
-import { getGenesisSnapshot } from "@/stateProof/proofHelpers";
 import type StateProofModule from "@/stateProof/StateProofModule";
 import {
     type FinalHistory,
     ProofTier,
     type ProofTierWalk,
-    type ReceivedProof,
     type StateProofEvidence
 } from "@/stateProof/types";
 import Storage from "@/storage";
@@ -134,31 +132,17 @@ export default class DisputeValidationService {
      * counter from the proof, only the checks that need no state
      * (`concludeNotJudged`). Other missing required local data and
      * read errors throw, unless a final-history counter too large to send
-     * was found: that counter is then stored. A proof accepted by a local
-     * tier's walk then merges into the stored proof (`mergeAcceptedProof`),
-     * after the audit's hold. A proof accepted without one (by the chain's
-     * walk, or not judged) does not merge: it is not walked again.
+     * was found: that counter is then stored. The audit never writes the
+     * stored proof or moves the view, even for a proof it accepts: what it
+     * keeps is the audit result (`persistVerifiedProof`), for reduction.
      */
-    public async validateDispute(
+    public validateDispute(
         dispute: DisputeStruct,
         onChainDisputeAuditingData?: DisputeAuditingDataStruct
     ): Promise<boolean> {
-        // the audit's accepted walk, when it accepted one
-        const audit = await this.stateProofModule.holdForkDuring(
-            dispute.input.forkId,
-            () => this.auditDispute(dispute, onChainDisputeAuditingData)
+        return this.stateProofModule.holdForkDuring(dispute.input.forkId, () =>
+            this.auditDispute(dispute, onChainDisputeAuditingData)
         );
-        if (audit === false) return false;
-        // only the audit's own accepted local walk merges: a proof whose
-        // local walks failed does not change the stored proof on another
-        // walk's say-so (it can still arrive by sync)
-        if (audit !== true && audit.tier !== ProofTier.Chain)
-            await this.mergeAcceptedProof(
-                dispute,
-                audit,
-                onChainDisputeAuditingData
-            );
-        return true;
     }
 
     /** The chain's eligibility of the last milestone's block at `blockIndex` for a block-specific challenge. */
@@ -212,7 +196,7 @@ export default class DisputeValidationService {
     private async auditDispute(
         dispute: DisputeStruct,
         onChainDisputeAuditingData?: DisputeAuditingDataStruct
-    ): Promise<ProofTierWalk | boolean> {
+    ): Promise<boolean> {
         if (!(await this.isDisputeInboundHashValid(dispute))) {
             this.logger.warn("Dispute inbound hash not in chain", {
                 dispute: LoggerUtils.getDisputeMetadata(dispute)
@@ -245,7 +229,15 @@ export default class DisputeValidationService {
         if (await this.tryCreateOnChainSlashesNotSubsetProof(dispute))
             return false;
 
-        const evidence = this.getAuditEvidence(dispute, data);
+        const evidence: StateProofEvidence = data
+            ? {
+                  genesisStateSnapshotData: data.genesisStateSnapshotData,
+                  milestoneSnapshots: data.milestoneSnapshots
+              }
+            : this.agreementManager.getStoredEvidence(
+                  dispute.input.forkId,
+                  dispute.input.stateProof
+              );
         if (!(await this.isLatestStateCommitted(dispute, evidence, data)))
             return this.rejectStateProof(dispute, evidence, data);
 
@@ -276,103 +268,6 @@ export default class DisputeValidationService {
         }
         finalHistory.storeUnsendable();
         return false;
-    }
-
-    /** The evidence `dispute`'s proof is walked with: the posted data, else this peer's own snapshots. */
-    private getAuditEvidence(
-        dispute: DisputeStruct,
-        data?: DisputeAuditingDataStruct
-    ): StateProofEvidence {
-        return data
-            ? {
-                  genesisStateSnapshotData: data.genesisStateSnapshotData,
-                  milestoneSnapshots: data.milestoneSnapshots
-              }
-            : this.agreementManager.getStoredEvidence(
-                  dispute.input.forkId,
-                  dispute.input.stateProof
-              );
-    }
-
-    /**
-     * Merges the proof of an accepted dispute of the active fork into the
-     * stored proof as a synced proof merges: `StateProofModule.apply` gives
-     * its verdict against the stored proof (from the audit's accepted local
-     * walk, never a new one) and installs it. An extended or compacted proof is written,
-     * with the install of its final point when this peer is below it; a
-     * proof that ends below this peer's own final point gives only its
-     * smaller hops (`compaction`), never a state. Any other verdict changes
-     * nothing. It runs after the audit's hold of the fork; the write checks
-     * that the stored proof did not change since its staging. The served
-     * state is the posted latest finalized state: without posted data only
-     * this peer's own state at the final point can base an install. A failed
-     * merge leaves the audit's verdict as it is.
-     */
-    private async mergeAcceptedProof(
-        dispute: DisputeStruct,
-        acceptedWalk: ProofTierWalk,
-        data?: DisputeAuditingDataStruct
-    ): Promise<void> {
-        const { forkId, stateProof } = dispute.input;
-        if (!this.stateManager.isActiveFork(forkId)) return;
-        const metadata = { dispute: LoggerUtils.getDisputeMetadata(dispute) };
-        try {
-            const received: ReceivedProof = {
-                stateProof,
-                evidence: this.getAuditEvidence(dispute, data),
-                genesis: getGenesisSnapshot(this.storage, forkId),
-                // no served state: hash("0x") commits to no snapshot
-                encodedFinalizedState:
-                    (data?.latestFinalizedStateStateMachineState ??
-                        "0x") as Bytes
-            };
-            const { verdict, merged } = await this.stateProofModule.apply({
-                kind: "proof",
-                received,
-                acceptedWalk,
-                prepareInstall: async ({ kind }) => {
-                    if (kind !== "extended" && kind !== "compacted")
-                        return undefined;
-                    // the audit stored the posted runs; the install's
-                    // replay to the final point adds its outbound blocks
-                    return (replayed) => {
-                        for (const { outboundMessageBlock } of replayed)
-                            if (outboundMessageBlock)
-                                this.storage.outboundMessages.store(
-                                    outboundMessageBlock
-                                );
-                    };
-                }
-            });
-            if (merged !== undefined) {
-                this.logger.info("Accepted dispute proof merged", {
-                    ...metadata,
-                    kind: verdict.kind,
-                    merged
-                });
-                return;
-            }
-            if (
-                verdict.kind === "known" &&
-                verdict.isBelowFinalPoint &&
-                verdict.compaction
-            ) {
-                const isCompacted = await this.stateProofModule.apply({
-                    kind: "compaction",
-                    forkId,
-                    compaction: verdict.compaction
-                });
-                this.logger.info(
-                    "Accepted dispute proof below the final point compacts the stored proof",
-                    { ...metadata, isCompacted }
-                );
-            }
-        } catch (error) {
-            this.logger.warn(
-                "Accepted dispute proof not merged: the stored proof stays",
-                { ...metadata, error: errorMessage(error) }
-            );
-        }
     }
 
     /**
@@ -494,25 +389,19 @@ export default class DisputeValidationService {
         );
     }
 
-    /**
-     * The walk and replay of the proof, then the checks of its latest state:
-     * false when they store a counter, else the accepted walk (true when
-     * the walk and replay did not judge the proof).
-     */
+    /** The walk and replay of the proof, then the checks of its latest state: false when they store a counter. */
     private async runRemainingChecks(
         dispute: DisputeStruct,
         evidence: StateProofEvidence,
         data?: DisputeAuditingDataStruct
-    ): Promise<ProofTierWalk | boolean> {
+    ): Promise<boolean> {
         const verified = await this.verifyAndReplay(dispute, evidence, data);
         if (typeof verified === "boolean") return verified;
-        return (
-            (await this.continueOtherChecks(
-                dispute,
-                verified.walk,
-                verified.latest,
-                data
-            )) && verified.walk
+        return await this.continueOtherChecks(
+            dispute,
+            verified.walk,
+            verified.latest,
+            data
         );
     }
 

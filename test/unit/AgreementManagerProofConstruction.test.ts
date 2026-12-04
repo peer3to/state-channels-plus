@@ -218,7 +218,7 @@ describe("Unit: AgreementManager proof construction", function () {
         // "latest block missing a signature → one unfinalized genesis-linked
         // milestone, the chain walk accepts it" in AgreementManager.test.ts
 
-        it("a threshold-final block an audit verified above the view, its state posted → the audit merges it: the exact final proof at its height is built, and the view-bounded construction ends at it", async function () {
+        it("a threshold-final block an audit verified above the view, its state posted → no exact final proof at its height is built, and the view-bounded construction ends below it", async function () {
             const h = TestSession.getHarness();
             const { forkId, auditorIndex, headHeight, run } =
                 await stageAuditedHeadAboveView(h);
@@ -243,8 +243,8 @@ describe("Unit: AgreementManager proof construction", function () {
                 { forkId, headHeight }
             );
 
-            expect(built.hasProofAtHead).to.equal(true);
-            expect(built.viewFinal).to.equal(headHeight);
+            expect(built.hasProofAtHead).to.equal(false);
+            expect(built.viewFinal).to.be.lessThan(headHeight);
         });
 
         it("U22: backward construction finds the latest final point and appends the unfinalized tail to its milestone", async function () {

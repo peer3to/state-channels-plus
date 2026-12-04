@@ -291,8 +291,6 @@ export type AnchorInput = { kind: "anchor"; anchor: StateSnapshot };
 export type ReceivedProofInput = {
     kind: "proof";
     received: ReceivedProof;
-    /** a valid walk of this proof an audit accepted, used instead of walking it again */
-    acceptedWalk?: ProofTierWalk;
     prepareInstall: (
         verdict: InstallableVerdict
     ) => Promise<((replayed: ReplayedPoint[]) => void) | undefined>;

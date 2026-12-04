@@ -1089,17 +1089,15 @@ class StateProofModule {
     }
 
     /**
-     * The verdict of a received proof (`classify`), from `acceptedWalk` when
-     * an audit gives one. An installable verdict is installed
-     * (`mergeReceived`) with the chain data `prepareInstall` returns; it
-     * installs nothing when that is undefined.
+     * The verdict of a received proof (`classify`). An installable verdict
+     * is installed (`mergeReceived`) with the chain data `prepareInstall`
+     * returns; it installs nothing when that is undefined.
      */
     private async applyReceived({
         received,
-        acceptedWalk,
         prepareInstall
     }: ReceivedProofInput): Promise<ReceivedProofResult> {
-        const verdict = await this.classify(received, acceptedWalk);
+        const verdict = await this.classify(received);
         if (!("base" in verdict)) return { verdict };
         const persistChainData = await prepareInstall(verdict);
         if (!persistChainData) return { verdict };
@@ -1124,20 +1122,18 @@ class StateProofModule {
      * proof with this node's signature on a block it does not hold above its
      * final point is `lostOwnBlock` (installed as an extension), the same
      * final point is `known` or, with a smaller proof, `compacted`, and a
-     * later one is `extended`. `acceptedWalk`, a valid walk of this proof
-     * an audit accepted, is used instead of walking it again.
+     * later one is `extended`.
      */
-    private async classify(
-        received: ReceivedProof,
-        acceptedWalk?: ProofTierWalk
-    ): Promise<ProofVerdict> {
+    private async classify(received: ReceivedProof): Promise<ProofVerdict> {
         const { stateProof, evidence } = received;
         const forkId = received.genesis.forkID;
         // 2.9) verify stateProof from the latest trusted start: the local
         // finalized state, the local diamond's anchor, then the chain's
-        const tierWalk =
-            acceptedWalk ??
-            (await this.verifyStateProof(forkId, stateProof, evidence));
+        const tierWalk = await this.verifyStateProof(
+            forkId,
+            stateProof,
+            evidence
+        );
         // fails from every start: a broken proof
         if (!tierWalk.valid)
             return { kind: "invalid", reason: "milestones invalid" };

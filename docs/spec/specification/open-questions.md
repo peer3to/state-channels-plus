@@ -952,14 +952,11 @@ with a smaller form replaces the record's hops (compacted), and an agreeing proo
 own final point gives the record its smaller hops up to that point (known, since 2026-12-02); the
 record is then in its minimal form. Late signatures on a hop block join that hop's run
 ([`REQ-PROOFSTORE-9-H50Z18` (The tail and the head)](storage/proof-store.md#req-proofstore-9-h50z18)).
-Decided (2026-12-04): implementation choice under the design owner's F11 and A2. An audited dispute
-proof merges into the stored proof only when the audit's own walk proved it, from the node's own
-final point or the local mirror's anchor; it merges after the audit ends, through the same verdict a
-received proof gets. A proof the audit accepted only from the chain's anchor, or did not judge, does
-not merge, and no second walk runs for the merge
-([`REQ-PROOFSTORE-3-FDNJYN` (Seeding from a verified synchronization)](storage/proof-store.md#req-proofstore-3-fdnjyn)). The design owner's status table of 2026-12-02 lists
-"an audited proof never merges" under A2 as not done, and F11 names a verified received proof: a
-proof the node's own walk accepted in an audit is one; a proof only the chain's walk accepted is not.
+A dispute audit's proof never merges. Decided by the design owner (review of 2026-12-04): "Do not
+merge audited proofs into our stored proof, even when locally verified. During auditing our view and
+proof stay unchanged: no extension, shrinking or compaction. … It does not change the separate
+sync-proof merge policy." The audit keeps only its audit result
+([`REQ-PROOFSTORE-3-FDNJYN` (Seeding from a verified synchronization)](storage/proof-store.md#req-proofstore-3-fdnjyn)).
 
 Background (before 2026-12-02). Synchronization wrote a received proof only when it extends the node's own final point or
 replaces the record from an anchor with a later final point ([`REQ-PROOFSTORE-3-FDNJYN` (Seeding from a verified synchronization)](storage/proof-store.md#req-proofstore-3-fdnjyn)). A received proof can also

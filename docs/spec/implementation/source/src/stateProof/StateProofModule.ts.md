@@ -47,7 +47,7 @@ Proof construction
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P9` — A compact spectator with later finality and overlapping exit evidence rebuilds its latest proof and retains the latest final state without history below the exit
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P10` — After a replay above the active view, the auditor constructs its own dispute ending at its frozen height and snapshot; the newer replayed latest state is the audit result and no replayed block is stored
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P11` — The same disconnected peer reconnects and progresses live; its own constructed dispute uses its latest active snapshot and the new head carries its author or confirmation signature
-- [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P12` — An audit-verified final block above the active view, its state posted, merges with the accepted proof: the exact final proof at its height is built, and default construction ends at it
+- [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P12` — An audit-verified final block above the active view, its state posted: no exact final proof at its height is built, and default construction ends below it
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P13` — Backward search finds the latest final point and retains its unfinalized tail inside one chain-valid milestone
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P14` — An exit hop whose supporting run overlaps a later final point keeps that point as a separate last milestone and the chain verifies both
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P15` — Two membership changes each retain minimum forward signer coverage; the latest fully signed head becomes a separate final milestone found backward
@@ -114,15 +114,14 @@ The stored proof is written only by the own advance, the sync install, the re-ro
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P1` — a sync to a later final point stores the served final point with its state
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P2` — a sync to the final point already stored leaves the stored proof unchanged
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P4` — an install whose stored proof changed after the staging aborts and writes neither the state nor the staged proof
-- [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P5` — an audit that accepts a proof ending at a later final point than the auditor's own, its state posted, merges it: the stored proof ends at that final point with its state
+- [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P5` — an audit that accepts a proof ending at a later final point than the auditor's own, its state posted, writes nothing: the stored proof and the view stay byte for byte
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P6` — an advance of the old fork after a fork change writes nothing and keeps the new fork's stored proof
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P9` — a reset at a genesis of a fork with no stored proof makes that genesis, with its state and no hop, the stored proof and drops the old fork's
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P10` — a sync from the own final point whose last hop changes no membership drops that hop, which the served final point covers
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P11` — own final points with no membership change keep one hop, at the latest final point
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P14` — a re-root while the state at the new anchor and the blocks below the final point are pruned passes from the own hop: the anchor moves there, the hop and the final point with its state are kept
 - [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P15` — a re-root of the old fork held across the successor fork's genesis install writes nothing when released and keeps the successor's stored proof
-- [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P16` — an audit that accepts a proof ending below the auditor's final point, whose first block alone proves the auditor's two-block exit hop, compacts that hop: the anchor, the final point, its state and the latest height stay
-- [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P17` — the same compaction, held before it is queued while an advance moves the stored proof to a later final point, is not written when released: the exit hop keeps both blocks and the later final point stays
+- [x] `UNIT-TEST-AGREEMENT-MANAGER-4-GFM6GB.P16` — an audit that accepts a proof ending below the auditor's final point, whose first block alone proves the auditor's two-block exit hop, compacts nothing: the stored proof stays byte for byte, the exit hop keeps both blocks and the latest height stays
 
 ## UNIT-TEST-AGREEMENT-MANAGER-6-DWQN9W
 

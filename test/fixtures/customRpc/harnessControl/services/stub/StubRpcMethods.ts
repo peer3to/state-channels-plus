@@ -2416,20 +2416,6 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return this.service.releaseReRootVerdict();
     }
 
-    /** Park the next compaction write until `releaseStoredProofCompaction`. */
-    public holdStoredProofCompaction(): boolean {
-        this.service.holdStoredProofCompaction();
-        return true;
-    }
-
-    public getStoredProofCompactionHoldEntered(): number {
-        return this.service.getStoredProofCompactionHoldEntered();
-    }
-
-    public releaseStoredProofCompaction(): boolean {
-        return this.service.releaseStoredProofCompaction();
-    }
-
     public getStoredProofWalkHoldEntered(): number {
         return this.service.getStoredProofWalkHoldEntered();
     }

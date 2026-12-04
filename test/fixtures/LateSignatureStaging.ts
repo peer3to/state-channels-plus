@@ -188,16 +188,12 @@ export async function stageExitHopMissingSignature(
  * other peer gets it, first takes the silenced signature on its leave
  * block, which its proof then proves alone; its auditing data is posted.
  * The observer's exit hop still runs to the block above the leave block.
- * With `advanceDuringMerge` the compaction write of the accepted proof is
- * held before it is queued while the participants finalize one more block
- * and the observer's stored proof moves to it, then released. Returns the
- * leave height, the audit run, the observer's stored proof before and after
- * it, its latest height before and after it, and whether its stored exit
- * hop then carries the silenced signature.
+ * Returns the leave height, the audit run, the observer's stored proof
+ * before and after it, its latest height before and after it, and whether
+ * its stored exit hop then carries the silenced signature.
  */
 export async function auditLeaverDisputeOverFullExitBlock(
-    h: MathPeerTestHarness,
-    options: { advanceDuringMerge: boolean }
+    h: MathPeerTestHarness
 ) {
     const { forkId, silenced, observer, exitHeight } =
         await stageExitHopMissingSignature(h, { blocksAfter: 2 });
@@ -264,54 +260,24 @@ export async function auditLeaverDisputeOverFullExitBlock(
         before.finalized.height,
         "premise: the dispute ends below the observer's final point"
     ).to.be.greaterThan(exitHeight);
-    const { query, stub } = h.control(observer);
+    const { query } = h.control(observer);
     const heightBefore = await query.getLatestBlockHeight(forkId).request();
-    if (options.advanceDuringMerge)
-        await stub.holdStoredProofCompaction().request();
-    try {
-        const audit = h.dispute.auditDispute(
-            observer.index,
-            dispute,
-            auditingData
-        );
-        // settled below; a failure before that is not left unhandled
-        audit.catch(() => undefined);
-        if (options.advanceDuringMerge) {
-            await waitFor(
-                async () =>
-                    (await stub
-                        .getStoredProofCompactionHoldEntered()
-                        .request()) === 1,
-                h.event.protocolEventTimeoutMs()
-            );
-            await h.transition.advanceState({
-                count: 1,
-                waitForPeers: [0, 1, 2],
-                waitForFinalization: true
-            });
-            await waitFor(
-                async () =>
-                    (await storedProofView(h, observer.index, forkId))!
-                        .finalized.height > before.finalized.height,
-                h.event.protocolEventTimeoutMs()
-            );
-            await stub.releaseStoredProofCompaction().request();
-        }
-        const run = await audit;
-        return {
-            exitHeight,
-            run,
-            before,
-            after: (await storedProofView(h, observer.index, forkId))!,
-            heightBefore,
-            heightAfter: await query.getLatestBlockHeight(forkId).request(),
-            exitHopHasSilencedSignature: (
-                await storedHopBlock(h, observer.index, forkId, 0)
-            ).allSignerAddresses.has(silenced.address)
-        };
-    } finally {
-        await stub.releaseStoredProofCompaction().request();
-    }
+    const run = await h.dispute.auditDispute(
+        observer.index,
+        dispute,
+        auditingData
+    );
+    return {
+        exitHeight,
+        run,
+        before,
+        after: (await storedProofView(h, observer.index, forkId))!,
+        heightBefore,
+        heightAfter: await query.getLatestBlockHeight(forkId).request(),
+        exitHopHasSilencedSignature: (
+            await storedHopBlock(h, observer.index, forkId, 0)
+        ).allSignerAddresses.has(silenced.address)
+    };
 }
 
 /** The block of hop `hopIndex` (the first block of its run) in peer `peerIndex`'s stored proof of `forkId`. */
