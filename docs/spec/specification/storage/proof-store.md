@@ -966,8 +966,8 @@ final-point block whose block below is deleted and fails no operation.
 
 **Setup and stimulus:**
 
-Append executed blocks, in order, twice, out of order, unlinked and with a point they do not commit;
-advance, also while a block is appended; add signatures to tail blocks, to the final block, to an
+Append executed blocks, in order, twice, out of order, unlinked and with a point they do not commit,
+and a block 0 whose snapshot keeps the genesis data; advance, also while a block is appended; add signatures to tail blocks, to the final block, to an
 earlier hop's block and to other blocks below the final point; re-root below the final point and at a tail block; install states above and below the
 head, the same genesis opened later and another fork's genesis; let a signature reach only a dispute
 audit; read every derived value. Make the record
@@ -1037,6 +1037,10 @@ a refused block or signature leaves the record as it was; no appended block is l
 <a id="req-proofstore-9-h50z18.t1.p31"></a>`REQ-PROOFSTORE-9-H50Z18.T1.P31` — A late signature on the final block of a one-hop proof: the last hop's run is cut to the final block when the final block alone now proves the hop.
 
 <a id="req-proofstore-9-h50z18.t1.p32"></a>`REQ-PROOFSTORE-9-H50Z18.T1.P32` — A late signature on the hop block of an earlier hop: it joins that hop's run, and the exit hop it now covers is dropped.
+
+<a id="req-proofstore-9-h50z18.t1.p33"></a>`REQ-PROOFSTORE-9-H50Z18.T1.P33` — Block 0's snapshot keeps the genesis data: the next height is 1, and the next block is appended above block 0.
+
+<a id="req-proofstore-9-h50z18.t1.p34"></a>`REQ-PROOFSTORE-9-H50Z18.T1.P34` — Block 0's snapshot keeps the genesis data and is the final point: the first height above the final point is 1, the next blocks are appended above it, and an advance and the final proof move past it.
 
 #### <a id="req-proofstore-10-0ta996.t1"></a>`REQ-PROOFSTORE-10-0TA996.T1`
 

@@ -2790,9 +2790,15 @@ class StateProofModule {
     private toView(stored: StoredProof): StoredProofView {
         const latest = StateSnapshot.from(stored.latestSnapshot);
         const finalized = StateSnapshot.from(stored.finalizedSnapshot);
-        const heightAbove = (point: StateSnapshot) =>
-            point.isGenesis ? 0 : point.blockHeight + 1;
-        const nextHeight = heightAbove(latest);
+        // only an anchor without a hop can be the fork genesis: block 0's
+        // snapshot keeps the genesis data when block 0 changes nothing
+        const firstOpenHeight =
+            stored.hops.length === 0 && finalized.isGenesis
+                ? 0
+                : finalized.blockHeight + 1;
+        // the head is the last tail block's snapshot, else the final point
+        const nextHeight =
+            stored.tail.length > 0 ? latest.blockHeight + 1 : firstOpenHeight;
         return {
             stored,
             latest,
@@ -2800,7 +2806,7 @@ class StateProofModule {
             finalizedHash: this.hashOf(stored.finalizedSnapshot),
             nextHeight,
             tailStart: nextHeight - stored.tail.length,
-            firstOpenHeight: heightAbove(finalized)
+            firstOpenHeight
         };
     }
 
@@ -2864,7 +2870,7 @@ class StateProofModule {
     private isLinkedToHead(block: Block, view: StoredProofView): boolean {
         return (
             block.previousBlockHash ===
-            (view.latest.isGenesis
+            (view.nextHeight === 0
                 ? view.latest.hash
                 : this.findBlock(view, view.nextHeight - 1)?.hash)
         );

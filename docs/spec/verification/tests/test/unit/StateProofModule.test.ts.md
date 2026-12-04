@@ -17,8 +17,8 @@ final hash; the stored proof is the only source. The minimal stored proof cases
 and signers for each block, advance or re-root the stored proof, and compare each hop's final height
 and run signers with hand-written lists; three seeded random histories check that the stored hops
 walk from the anchor to the last final block. The tail and head cases use the same
-staging to append blocks to the stored proof (in order, twice, out of order, unlinked, and while an
-advance waits at its walk), sign them late (also while a compaction or an advance waits at its walk, `stub.holdStoredProofWalkFrom`), re-root and install, and compare the final height, the
+staging to append blocks to the stored proof (in order, twice, out of order, unlinked, a block 0 that
+keeps the genesis snapshot data and state, and while an advance waits at its walk), sign them late (also while a compaction or an advance waits at its walk, `stub.holdStoredProofWalkFrom`), re-root and install, and compare the final height, the
 tail and the head with hand-written values, or the whole encoded record where a write is refused.
 One of them drops a tail block's snapshot from storage before an advance and reads the failure the
 state proof module logs through `stub.observeStoredProofUpdateFailures`, which records and forwards
@@ -58,6 +58,8 @@ block's snapshot of each milestone of the own proof with the points of the store
 - `a re-root below a join hop that the next hop covers → the join hop is gone`: UNIT-TEST-STATE-PROOF-MODULE-4-E3JR3A.P16, REQ-PROOFSTORE-4-XB8Z9W.T1.P6
 - `an executed block is appended → it is the tail, and the head is the state after it`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P1, REQ-PROOFSTORE-9-H50Z18.T1.P1
 - `an advance → the tail starts above the new final point, the head stays`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P2, REQ-PROOFSTORE-9-H50Z18.T1.P2
+- `block 0 keeps the genesis snapshot data → the next block is appended above it at height 1, and the head is the state after that block`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P30, REQ-PROOFSTORE-9-H50Z18.T1.P33
+- `block 0 keeps the genesis snapshot data and is final → the next blocks are appended above the final point, and an advance moves the final point and the final proof past it`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P31, REQ-PROOFSTORE-9-H50Z18.T1.P34
 - `a tail block whose snapshot is not held during an advance → the build fails: nothing is written, the stored proof stays and the failure is logged`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P21, REQ-PSCSTORE-1-7BDTEV.T1.P9
 - `the run of the final point goes on into the tail → its blocks are stored in the tail only, and the hop proves with them`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P3, REQ-PROOFSTORE-9-H50Z18.T1.P3
 - `a late signature on a tail block → the next advance moves the final point`: UNIT-TEST-STATE-PROOF-MODULE-5-TEEHAD.P4, REQ-PROOFSTORE-9-H50Z18.T1.P4

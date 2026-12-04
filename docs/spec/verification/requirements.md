@@ -774,7 +774,7 @@ Specification cases tested: 7/7.
 Specification cases tested: 28/28.
 
 [`REQ-PROOFSTORE-9-H50Z18` (The tail and the head)](../specification/storage/proof-store.md#req-proofstore-9-h50z18)
-Specification cases tested: 29/29.
+Specification cases tested: 31/31.
 
 [`REQ-PROOFSTORE-10-0TA996` (The verdict on a received proof)](../specification/storage/proof-store.md#req-proofstore-10-0ta996)
 Specification cases tested: 22/22.

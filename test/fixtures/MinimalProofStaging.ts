@@ -41,6 +41,11 @@ export type HistoryBlock = {
     signers?: MemberLetters;
     /** The members whose JOINs the block consumes. */
     joins?: MemberLetters;
+    /**
+     * The block changes nothing: its snapshot keeps the data of the snapshot
+     * below it (`members` are those below), and its state is the state there.
+     */
+    unchanged?: boolean;
 };
 
 /**
@@ -57,7 +62,7 @@ export type HeadView = {
     tail: string[];
     /** The height of the latest snapshot; -1 at the genesis. */
     latestHeight: BlockHeight;
-    /** The latest state as text: "state at <height>". */
+    /** The latest state as text: "state at <height>", or "the genesis state". */
     latestState: string;
 };
 
@@ -81,7 +86,8 @@ export class StagedHistory {
 
     private constructor(
         private readonly h: MathPeerTestHarness,
-        private readonly genesis: StateSnapshot
+        private readonly genesis: StateSnapshot,
+        private readonly genesisState: Bytes
     ) {
         [..."ABC"].forEach((letter, index) =>
             this.members.set(letter, h.getPeer(index))
@@ -102,7 +108,7 @@ export class StagedHistory {
             h,
             h.peers.map((peer) => peer.index)
         );
-        const { encodedGenesis } = await h.execOnHost(
+        const { encodedGenesis, encodedGenesisState } = await h.execOnHost(
             h.getPeer(0),
             async (sm, _args, modules) => ({
                 encodedGenesis: String(
@@ -112,12 +118,18 @@ export class StagedHistory {
                             .toStruct(),
                         modules.Type.StateSnapshot
                     )
+                ),
+                encodedGenesisState: String(
+                    sm.storage.getGenesisStateMachineState(sm.forkId)!
                 )
             })
         );
         return new StagedHistory(
             h,
-            StateSnapshot.from(Codec.decode(encodedGenesis, Type.StateSnapshot))
+            StateSnapshot.from(
+                Codec.decode(encodedGenesis, Type.StateSnapshot)
+            ),
+            encodedGenesisState as Bytes
         );
     }
 
@@ -506,8 +518,15 @@ export class StagedHistory {
             tail: stored.tail.map((confirmation) =>
                 this.describe(Block.fromBlockConfirmation(confirmation))
             ),
-            latestHeight: latest.isGenesis ? -1 : latest.blockHeight,
-            latestState: ethers.toUtf8String(stored.encodedLatestState)
+            // block 0's snapshot can keep the genesis data: only a record
+            // without a block has its head at the genesis
+            latestHeight:
+                stored.tail.length === 0 &&
+                stored.hops.length === 0 &&
+                latest.isGenesis
+                    ? -1
+                    : latest.blockHeight,
+            latestState: this.describeState(stored.encodedLatestState)
         };
     }
 
@@ -540,7 +559,7 @@ export class StagedHistory {
         return {
             nextHeight: read.nextHeight,
             blockHeight: read.blockHeight,
-            state: ethers.toUtf8String(read.encodedState)
+            state: this.describeState(read.encodedState)
         };
     }
 
@@ -927,6 +946,14 @@ export class StagedHistory {
         );
     }
 
+    /** A staged state as text: "state at <height>", or "the genesis state". */
+    private describeState(encodedState: Bytes): string {
+        return ethers.hexlify(encodedState) ===
+            ethers.hexlify(this.genesisState)
+            ? "the genesis state"
+            : ethers.toUtf8String(encodedState);
+    }
+
     private lastSnapshot(): StateSnapshot {
         return this.blocks.at(-1)?.snapshot ?? this.genesis;
     }
@@ -1066,7 +1093,7 @@ export class StagedHistory {
     }
 
     private async buildNext(
-        { members, signers = members, joins }: HistoryBlock,
+        { members, signers = members, joins, unchanged }: HistoryBlock,
         previousBlockHash: Hash,
         height: BlockHeight = this.blocks.length,
         delay = 0
@@ -1075,9 +1102,9 @@ export class StagedHistory {
             height === this.blocks.length
                 ? this.lastSnapshot()
                 : (this.blocks[height - 1]?.snapshot ?? this.genesis);
-        const encodedState = ethers.hexlify(
-            ethers.toUtf8Bytes(`state at ${height}`)
-        );
+        const encodedState = unchanged
+            ? (this.blocks[height - 1]?.encodedState ?? this.genesisState)
+            : ethers.hexlify(ethers.toUtf8Bytes(`state at ${height}`));
         const inbound = joins
             ? factory.messageBlock({
                   previousBlockHash:
@@ -1092,17 +1119,19 @@ export class StagedHistory {
               })
             : undefined;
         const snapshot = factory.stateSnapshot({
-            snapshotData: {
-                ...previous.snapshotData,
-                stateMachineStateHash: ethers.keccak256(encodedState),
-                participants: [...members].map(
-                    (letter) => this.member(letter).address
-                ),
-                ...(inbound && {
-                    latestInboundMessageBlockHash: inboundHash(inbound),
-                    latestInboundMessageBlockHeight: inbound.blockHeight
-                })
-            },
+            snapshotData: unchanged
+                ? previous.snapshotData
+                : {
+                      ...previous.snapshotData,
+                      stateMachineStateHash: ethers.keccak256(encodedState),
+                      participants: [...members].map(
+                          (letter) => this.member(letter).address
+                      ),
+                      ...(inbound && {
+                          latestInboundMessageBlockHash: inboundHash(inbound),
+                          latestInboundMessageBlockHeight: inbound.blockHeight
+                      })
+                  },
             forkId: this.genesis.forkID,
             blockHeight: height,
             timestamp: this.genesis.timestamp + height + 1 + delay

@@ -421,6 +421,48 @@ describe("Unit: StateProofModule", function () {
             });
         });
 
+        it("block 0 keeps the genesis snapshot data → the next block is appended above it at height 1, and the head is the state after that block", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+
+            await history.appendAll([
+                { members: "ABC", signers: "A", unchanged: true },
+                { members: "ABC", signers: "B" }
+            ]);
+
+            expect(await history.head()).to.deep.equal({
+                finalizedHeight: 0,
+                tail: ["0 A", "1 B"],
+                latestHeight: 1,
+                latestState: "state at 1"
+            });
+            expect(await history.readHead()).to.deep.equal({
+                nextHeight: 2,
+                blockHeight: 1,
+                state: "state at 1"
+            });
+        });
+
+        it("block 0 keeps the genesis snapshot data and is final → the next blocks are appended above the final point, and an advance moves the final point and the final proof past it", async function () {
+            const history = await StagedHistory.start(TestSession.getHarness());
+            await history.append({ members: "ABC", unchanged: true });
+            await history.advance();
+            expect(await history.hops(), "premise").to.deep.equal(["0 ABC"]);
+
+            await history.appendAll([
+                { members: "ABC" },
+                { members: "ABC", signers: "A" }
+            ]);
+            await history.advance();
+
+            expect(await history.head()).to.deep.equal({
+                finalizedHeight: 1,
+                tail: ["2 A"],
+                latestHeight: 2,
+                latestState: "state at 2"
+            });
+            expect(await history.provenHeight()).to.equal(1);
+        });
+
         it("a tail block whose snapshot is not held during an advance → the build fails: nothing is written, the stored proof stays and the failure is logged", async function () {
             const h = TestSession.getHarness();
             const history = await StagedHistory.start(h);
