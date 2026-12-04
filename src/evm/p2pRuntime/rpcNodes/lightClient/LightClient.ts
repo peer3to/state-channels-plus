@@ -45,6 +45,11 @@ import { getBytes, hexlify, toBeHex, zeroPadValue } from "ethers";
  */
 const MAX_DISCOVERY_PASSES = 256;
 
+/** Lets the event loop run its other work before the caller goes on. */
+function yieldToEventLoop(): Promise<void> {
+    return new Promise((resolve) => setTimeout(resolve, 0));
+}
+
 const BLOCKHASH = 0x40;
 const BLOCKHASH_GAS = 20;
 /** Most block hashes one read proves for the block it runs at, so that a call that asks for many does not ask a node for each. */
@@ -557,6 +562,14 @@ export class LightClient {
                     if (error?.error === "insufficient balance")
                         return { kind: "balanceShort" };
                     if (error) return { kind: "failure", message: error.error };
+                    // a pass that found state missing is discarded: the chain's
+                    // prices run once, in the pass that ran to its end
+                    if (this.evmHeld.state.hasMisses())
+                        return {
+                            kind: "failure",
+                            message: "The pass ran on placeholders"
+                        };
+                    await yieldToEventLoop();
                     const execution = result.execResult.executionGasUsed;
                     // the same call with the chain's prices, counting what its runner counts
                     await this.startMeter(chainEvm, meter, request);
@@ -745,6 +758,8 @@ export class LightClient {
                 result = this.plainPass(block, fetched, pass, askedNode);
             }
             if ("answer" in result) return result.answer;
+            // the next pass is a fresh run of the EVM: let the thread's other work run first
+            if (pass.kind === "evm") await yieldToEventLoop();
             if (result.undecided.length === 0) continue;
             askedNode = true;
             const proven = await this.prove(block, proofs, result.undecided);

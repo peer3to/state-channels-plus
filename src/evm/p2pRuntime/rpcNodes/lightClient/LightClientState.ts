@@ -245,6 +245,11 @@ export class LightClientState extends RPCStateManager {
         return { nonce: account.nonce ?? 0n, balance: account.balance ?? 0n };
     }
 
+    /** Whether the pass has found state missing so far. */
+    hasMisses(): boolean {
+        return this.misses.size > 0;
+    }
+
     /** What the pass found missing; the next pass starts with none. */
     takeMisses(): AccountStateRead[] {
         const taken = [...this.misses.values()];

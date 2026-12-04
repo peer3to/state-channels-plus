@@ -654,7 +654,7 @@ Specification cases tested: 10/10.
 Specification cases tested: 15/15.
 
 [`REQ-LC-20-D5P9W5` (A gas estimate is answered from the simulation at the chain's prices)](../specification/runtime/light-client.md#req-lc-20-d5p9w5)
-Specification cases tested: 13/13.
+Specification cases tested: 16/16.
 
 [`REQ-LC-21-6C48MG` (A call with a gas limit, with value, or that fails without reverting is…)](../specification/runtime/light-client.md#req-lc-21-6c48mg)
 Specification cases tested: 9/9.
