@@ -1,3 +1,4 @@
+import { NotLocalError } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientUnavailableError";
 import StorageProofError from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/StorageProofError";
 import {
     lightClientOverAccounts,
@@ -13,6 +14,17 @@ const CONTRACT = `0x${"b10c".repeat(10)}`;
 const CURRENT = 100n;
 /** A window of three blocks, small enough to leave in a test. */
 const WINDOW = 3;
+/** The most block hashes one read proves; a call that asks for more is left to the node. */
+const MAX_PROVEN_BLOCK_HASHES = 256;
+/** The block the call that reads many hashes runs on, and the window that reaches back to the genesis block. */
+const FAR_CURRENT = 300n;
+const FAR_WINDOW = 300;
+/**
+ * Reads the hash of the numbers 0 up to the word it is called with, and stops:
+ * PUSH1 0; JUMPDEST; DUP1 BLOCKHASH POP; PUSH1 1 ADD; PUSH1 0 CALLDATALOAD;
+ * DUP2 LT; PUSH1 2 JUMPI; STOP.
+ */
+const READS_MANY_HASHES = "0x60005b804050600101600035811060025700";
 
 /** A hash a test gives block `number`. */
 function hashOf(number: number): string {
@@ -48,6 +60,21 @@ async function blockHashOf(
     });
     if (value.kind !== "return") throw new Error("The call did not return");
     return value.data;
+}
+
+/** A light client over a chain of 301 blocks, whose window holds all of them, with a contract that reads many hashes. */
+function lightClientOverFarBlocks() {
+    const blockHashes = Object.fromEntries(
+        Array.from({ length: 301 }, (_, number) => [number, hashOf(number)])
+    );
+    const reader = new RecordedAccountsReader(
+        { [CONTRACT]: { code: READS_MANY_HASHES } },
+        { currentNumber: FAR_CURRENT, blockHashes }
+    );
+    return {
+        reader,
+        lightClient: lightClientOverAccounts({}, [], reader, FAR_WINDOW)
+    };
 }
 
 describe("LightClient BLOCKHASH", function () {
@@ -94,5 +121,38 @@ describe("LightClient BLOCKHASH", function () {
         );
 
         expect(failure).to.be.instanceOf(StorageProofError);
+    });
+
+    it("answers a call that reads as many block hashes as one read proves", async function () {
+        const { lightClient, reader } = lightClientOverFarBlocks();
+
+        const { value } = await lightClient.call({
+            to: CONTRACT,
+            data: toBeHex(MAX_PROVEN_BLOCK_HASHES, 32)
+        });
+
+        expect(value.kind).to.equal("return");
+        expect(reader.requestedBlockHashes).to.have.length(
+            MAX_PROVEN_BLOCK_HASHES
+        );
+    });
+
+    it("leaves to the node a call that reads one block hash more than one read proves, without asking the chain for it", async function () {
+        const { lightClient, reader } = lightClientOverFarBlocks();
+
+        const failure = await lightClient
+            .call({
+                to: CONTRACT,
+                data: toBeHex(MAX_PROVEN_BLOCK_HASHES + 1, 32)
+            })
+            .then(
+                () => undefined,
+                (error: unknown) => error
+            );
+
+        expect(failure).to.be.instanceOf(NotLocalError);
+        expect(reader.requestedBlockHashes).to.have.length(
+            MAX_PROVEN_BLOCK_HASHES
+        );
     });
 });

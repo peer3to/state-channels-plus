@@ -16,3 +16,5 @@ oracles are the hash the call returns and the numbers the recorded chain was ask
 - `asks the chain for the blocks inside its window, and answers zero for older ones without asking`: REQ-LC-22-794TN8.T1.P7
 - `asks the chain for the genesis block's hash, which it keeps whatever the window`: REQ-LC-22-794TN8.T1.P8
 - `fails the call when the chain's proof of a hash is refused`: REQ-LC-22-794TN8.T1.P9
+- `answers a call that reads as many block hashes as one read proves`: REQ-LC-22-794TN8.T1.P11
+- `leaves to the node a call that reads one block hash more than one read proves, without asking the chain for it`: REQ-LC-22-794TN8.T1.P12

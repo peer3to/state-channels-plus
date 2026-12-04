@@ -8,6 +8,7 @@ import {
     type PrecompileInput
 } from "@ethereumjs/evm";
 import { Address } from "@ethereumjs/util";
+import { Buffer } from "buffer";
 
 type CustomOpcode = NonNullable<EVMOpts["customOpcodes"]>[number];
 type CustomPrecompile = NonNullable<EVMOpts["customPrecompiles"]>[number];

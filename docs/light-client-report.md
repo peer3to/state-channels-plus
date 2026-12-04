@@ -986,3 +986,9 @@ hold no warning or error.
 
 Not covered: the light client test suite itself, whose tests start their own dev node; costs on the
 network; more than 10 subscribers.
+
+## Worker placement (2026-12-03)
+
+The root runs in a worker by default (`LIGHT_CLIENT_DEDICATED_THREAD`, `REQ-LC-13-A4P3HJ`). On the farm
+the worker cut the host thread's worst event-loop stall from 176 to 53 ms in the flows and from 491 to
+61 ms in poker, at 3 to 5 s more wall time per flow.

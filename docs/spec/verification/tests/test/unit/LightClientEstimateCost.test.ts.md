@@ -12,3 +12,4 @@ The suite runs the real light client over a reader with no node that proves the 
 - `gives the gas it gives once all the state is proven`: REQ-LC-20-D5P9W5.T1.P14
 - `simulates it at the chain's prices once, not in every pass`: REQ-LC-20-D5P9W5.T1.P15
 - `lets the event loop run other work before it ends`: REQ-LC-20-D5P9W5.T1.P16
+- `prices the storage a run touches where no Buffer global exists, as in a browser thread without a shim`: REQ-LC-20-D5P9W5.T1.P17

@@ -654,13 +654,13 @@ Specification cases tested: 10/10.
 Specification cases tested: 15/15.
 
 [`REQ-LC-20-D5P9W5` (A gas estimate is answered from the simulation at the chain's prices)](../specification/runtime/light-client.md#req-lc-20-d5p9w5)
-Specification cases tested: 16/16.
+Specification cases tested: 17/17.
 
 [`REQ-LC-21-6C48MG` (A call with a gas limit, with value, or that fails without reverting is…)](../specification/runtime/light-client.md#req-lc-21-6c48mg)
-Specification cases tested: 9/9.
+Specification cases tested: 13/13.
 
 [`REQ-LC-22-794TN8` (BLOCKHASH answers as the chain does, from the hashes its state proves)](../specification/runtime/light-client.md#req-lc-22-794tn8)
-Specification cases tested: 10/10.
+Specification cases tested: 12/12.
 
 [`REQ-LC-23-SBA62Q` (What the chain access answers from proven state and what goes to the endpoint…)](../specification/runtime/light-client.md#req-lc-23-sba62q)
 Specification cases tested: 8/8.

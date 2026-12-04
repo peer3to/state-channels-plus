@@ -449,82 +449,6 @@ export class LightClient {
     }
 
     /**
-     * A call with the caller's gas limit `limit`, run at the chain's prices:
-     * out of gas where the run uses more than `limit` (the gas of its proof
-     * size included, which the chain refuses as it does the gas of its
-     * execution), and left to the node where it reaches a precompile priced
-     * below the chain's, or where the gas it needs is within 5% of `limit`,
-     * which the model may undercount.
-     */
-    private async callWithLimit(
-        request: LocalCall,
-        limit: bigint,
-        blockNumber?: number
-    ): Promise<ProvenAnswer<LocalCallOutcome>> {
-        const evm = await this.getEvm();
-        const { evm: chainEvm, meter } = await this.getChainEvm();
-        const { gasPricing } = this.options;
-        const intrinsic = intrinsicGas(evm.common, getBytes(request.data));
-        return await this.run(
-            {
-                kind: "evm",
-                isAnswer: () => true,
-                read: async (environment) => {
-                    if (limit > environment.gasLimit || limit < intrinsic)
-                        throw new NotLocalError(
-                            "The call's gas limit is above the block's or below its intrinsic gas"
-                        );
-                    await this.startMeter(chainEvm, meter, request);
-                    const result = await this.runCall(
-                        chainEvm,
-                        request,
-                        environment,
-                        limit - intrinsic
-                    );
-                    if (meter.hasPriceGap)
-                        throw new NotLocalError(
-                            "The call reaches a precompile that the local hardfork prices below the chain's"
-                        );
-                    const needed = effectiveGas(
-                        gasPricing,
-                        intrinsic + result.execResult.executionGasUsed,
-                        meter
-                    );
-                    if (
-                        result.execResult.exceptionError?.error ===
-                            "out of gas" ||
-                        needed > limit
-                    )
-                        return { kind: "failure", message: "out of gas" };
-                    if (needed * 100n >= limit * 95n)
-                        throw new NotLocalError(
-                            "The call needs gas within 5% of its limit"
-                        );
-                    return outcomeOf(result.execResult);
-                }
-            },
-            blockNumber
-        );
-    }
-
-    /** Starts counting what the chain's runner estimates for the transaction `request`. */
-    private async startMeter(
-        chainEvm: EVM,
-        meter: ChainGasMeter,
-        request: LocalCall
-    ): Promise<void> {
-        const to = Address.fromString(request.to);
-        meter.reset();
-        meter.transaction(
-            transactionProofSize(this.options.gasPricing, request, request.fees)
-        );
-        meter.recipientRead(
-            to,
-            BigInt((await chainEvm.stateManager.getContractCode(to)).length)
-        );
-    }
-
-    /**
      * The gas the transaction `request` needs at the block it is read at: its
      * intrinsic gas and what the local EVM uses running it with the block's
      * gas limit, or the EIP-7623 floor if that is more.
@@ -671,6 +595,82 @@ export class LightClient {
                     hexlify(state.readCodeOf(Address.fromString(address)))
             },
             blockNumber
+        );
+    }
+
+    /**
+     * A call with the caller's gas limit `limit`, run at the chain's prices:
+     * out of gas where the run uses more than `limit` (the gas of its proof
+     * size included, which the chain refuses as it does the gas of its
+     * execution), and left to the node where it reaches a precompile priced
+     * below the chain's, or where the gas it needs is within 5% of `limit`,
+     * which the model may undercount.
+     */
+    private async callWithLimit(
+        request: LocalCall,
+        limit: bigint,
+        blockNumber?: number
+    ): Promise<ProvenAnswer<LocalCallOutcome>> {
+        const evm = await this.getEvm();
+        const { evm: chainEvm, meter } = await this.getChainEvm();
+        const { gasPricing } = this.options;
+        const intrinsic = intrinsicGas(evm.common, getBytes(request.data));
+        return await this.run(
+            {
+                kind: "evm",
+                isAnswer: () => true,
+                read: async (environment) => {
+                    if (limit > environment.gasLimit || limit < intrinsic)
+                        throw new NotLocalError(
+                            "The call's gas limit is above the block's or below its intrinsic gas"
+                        );
+                    await this.startMeter(chainEvm, meter, request);
+                    const result = await this.runCall(
+                        chainEvm,
+                        request,
+                        environment,
+                        limit - intrinsic
+                    );
+                    if (meter.hasPriceGap)
+                        throw new NotLocalError(
+                            "The call reaches a precompile that the local hardfork prices below the chain's"
+                        );
+                    const needed = effectiveGas(
+                        gasPricing,
+                        intrinsic + result.execResult.executionGasUsed,
+                        meter
+                    );
+                    if (
+                        result.execResult.exceptionError?.error ===
+                            "out of gas" ||
+                        needed > limit
+                    )
+                        return { kind: "failure", message: "out of gas" };
+                    if (needed * 100n >= limit * 95n)
+                        throw new NotLocalError(
+                            "The call needs gas within 5% of its limit"
+                        );
+                    return outcomeOf(result.execResult);
+                }
+            },
+            blockNumber
+        );
+    }
+
+    /** Starts counting what the chain's runner estimates for the transaction `request`. */
+    private async startMeter(
+        chainEvm: EVM,
+        meter: ChainGasMeter,
+        request: LocalCall
+    ): Promise<void> {
+        const to = Address.fromString(request.to);
+        meter.reset();
+        meter.transaction(
+            transactionProofSize(this.options.gasPricing, request, request.fees)
+        );
+        meter.recipientRead(
+            to,
+            BigInt((await chainEvm.stateManager.getContractCode(to)).length)
         );
     }
 

@@ -80,6 +80,10 @@ function countedClient() {
     return { lightClient, reader, runs };
 }
 
+/** Code that writes slot 1 and reads it back, which the chain prices by slot. */
+const TOUCHES_STORAGE = "0x600160015560015400";
+const STORING = `0x${"57a0".repeat(10)}`;
+
 const ESTIMATE = { from: SENDER, to: CHAIN[0], data: "0x" };
 
 describe("LightClient estimate that needs several discovery passes", function () {
@@ -121,5 +125,25 @@ describe("LightClient estimate that needs several discovery passes", function ()
         await lightClient.estimateGas(ESTIMATE);
 
         expect(otherWorkRan).to.equal(true);
+    });
+
+    it("prices the storage a run touches where no Buffer global exists, as in a browser thread without a shim", async function () {
+        const lightClient = lightClientOverAccounts({
+            [STORING]: { code: TOUCHES_STORAGE }
+        });
+        const estimate = { from: SENDER, to: STORING, data: "0x" };
+        // the EVMs start before the global goes: only the pricing runs without it
+        await lightClient.estimateGas(estimate);
+        const held = globalThis.Buffer;
+        let answer;
+        try {
+            // @ts-expect-error a browser thread without a shim has no Buffer
+            delete globalThis.Buffer;
+            answer = await lightClient.estimateGas(estimate);
+        } finally {
+            globalThis.Buffer = held;
+        }
+
+        expect(answer.value.kind).to.equal("estimate");
     });
 });
