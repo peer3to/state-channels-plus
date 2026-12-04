@@ -1265,7 +1265,7 @@ own history counts as killed and the node disputes, since its history cannot win
 the requester's own history loses, the reverse kill's slash set is not used to blame the responder,
 which served the winning history; a fork the chain anchor left is released once the node no longer
 executes or audits it; and a re-root verdict is acted on as an unknown snapshot for a conflict
-(a spectator aborts the channel, a participant or a pending joiner stops fatally), a synchronization to the snapshot for behind, and a retry at the next chain event for
+(a spectator aborts the channel for a snapshot of its own fork, a participant or a pending joiner stops fatally), a synchronization to the snapshot for behind, and a retry at the next chain event for
 undecided ([`REQ-PROOFSTORE-4-XB8Z9W` (Re-rooting on a chain anchor advance)](storage/proof-store.md#req-proofstore-4-xb8z9w)).
 
 **Open for the design owner (2026-12-04):** two conflicting final histories with no dispute on

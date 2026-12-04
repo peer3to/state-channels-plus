@@ -218,6 +218,9 @@ synchronization to the anchor. Undecided waits for the next chain event. Conflic
 snapshot: a spectator aborts the channel, as the design owner's A4 (2026-11-30) requires ("in the
 cases where you are spectating, the system should know to abort the channel"); a participant or a
 pending joiner stops with a fatal error that aborts its runtime and is never left unhandled. A
+spectator aborts only for a snapshot of the fork it followed when the snapshot arrived and still
+follows: another fork's snapshot is a fork change that its reduction or a sync follows, and a fork
+change since the snapshot arrived makes the verdict stale. For a participant or a pending joiner, a
 snapshot of another fork is unknown only after the node's own reduction of its fork did not make it
 known. The verdicts: Decided (2026-12-04): implementation choice under the design owner's A4 and
 F13.

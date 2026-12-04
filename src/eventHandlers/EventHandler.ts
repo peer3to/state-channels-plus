@@ -140,13 +140,21 @@ export class EventHandler {
         this.stateManager.membershipService.publishOnChainSnapshot(
             stateSnapshot
         );
+        // the fork this node follows when the anchor arrives; a sync can
+        // change it before the verdict below is acted on
+        const forkIdAtAnchor = this.stateManager.forkId;
         // the anchor moved: the stored proof of its fork is rooted there. Not
         // awaited: the re-root waits for queued proof writes, which can wait
         // for event recovery.
         void this.stateManager.stateProofModule
             .apply({ kind: "anchor", anchor: mirrored })
             .then((verdict) =>
-                this.onReRootVerdict(channelId, stateSnapshot, verdict)
+                this.onReRootVerdict(
+                    channelId,
+                    stateSnapshot,
+                    verdict,
+                    forkIdAtAnchor
+                )
             )
             .catch((error) => {
                 // the continuation is not awaited: its fatal error aborts
@@ -398,12 +406,17 @@ export class EventHandler {
     private async onReRootVerdict(
         channelId: ChannelId,
         stateSnapshot: StateSnapshotStruct,
-        verdict: ReRootVerdict
+        verdict: ReRootVerdict,
+        forkIdAtAnchor: ForkId
     ): Promise<void> {
         const anchor = StateSnapshot.from(stateSnapshot);
         switch (verdict) {
             case ReRootVerdict.Conflict:
-                await this.onUnknownSnapshot(channelId, stateSnapshot);
+                await this.onUnknownSnapshot(
+                    channelId,
+                    stateSnapshot,
+                    forkIdAtAnchor
+                );
                 return;
             case ReRootVerdict.Behind:
                 await this.stateManager.p2pManager.localRpc.spectateService.syncToSnapshot(
@@ -422,19 +435,40 @@ export class EventHandler {
 
     /**
      * A chain snapshot that is not on this node's history. A spectator
-     * (`SYNCED`) aborts the channel; a participant or a pending joiner stops
-     * with a fatal error. Another fork's snapshot is unknown only after the
-     * current fork's reduction did not make it known.
+     * (`SYNCED`) aborts the channel when the snapshot is on the fork it
+     * followed when the snapshot arrived and still follows; a participant or
+     * a pending joiner stops with a fatal error.
      */
     private async onUnknownSnapshot(
         channelId: ChannelId,
-        stateSnapshot: StateSnapshotStruct
+        stateSnapshot: StateSnapshotStruct,
+        forkIdAtAnchor: ForkId
     ): Promise<void> {
         const updatedSnapshot = StateSnapshot.from(stateSnapshot);
         const { stateProofModule } = this.stateManager;
         const status = this.stateManager.status;
-        const isSpectator = status === Status.SYNCED;
-        if (!isSpectator && !isCommittedParticipantStatus(status)) return;
+        if (status === Status.SYNCED) {
+            // another fork's snapshot is a fork change, not a conflict with
+            // this spectator's history: an older fork lies behind it, and a
+            // newer one is followed by its reduction or a sync. A fork change
+            // since the snapshot arrived makes the verdict stale.
+            if (
+                updatedSnapshot.forkID !== forkIdAtAnchor ||
+                updatedSnapshot.forkID !== this.stateManager.forkId
+            ) {
+                this.logger.debug(
+                    "onStateSnapshotUpdated - another fork's snapshot while SYNCED, no abort",
+                    { channelId, hash: updatedSnapshot.hash }
+                );
+                return;
+            }
+            this.logger.warn(
+                "onStateSnapshotUpdated - unknown snapshot of the own fork while SYNCED, aborting",
+                { channelId, hash: updatedSnapshot.hash }
+            );
+            this.stateManager.abort();
+            return;
+        }
         if (isCommittedParticipantStatus(status)) {
             const snapshotParticipants = stateSnapshot.snapshotData
                 .participants as Address[];
@@ -447,42 +481,34 @@ export class EventHandler {
             // never listed: its join service ends the join (seated,
             // refused, expired, or dropped by the chain).
             if (signerRemoved) return;
-        }
-        const currentForkId = this.stateManager.forkId;
-        if (updatedSnapshot.forkID !== currentForkId) {
-            // Chain events carry no cross-event ordering. Join the
-            // fork's one reduction operation before deciding the
-            // announced snapshot is unknown.
-            await this.stateManager.reductionManager.tryReduce(currentForkId);
-        }
-        // the re-root found it off this fork's history; another fork's
-        // snapshot is unknown unless the reduction made it known
-        if (
-            updatedSnapshot.forkID !== currentForkId &&
-            stateProofModule.knowsPoint(updatedSnapshot)
-        )
-            return;
-        if (isSpectator) {
-            // the reduction may have aborted it already
-            if (this.stateManager.status !== Status.SYNCED) return;
-            this.logger.warn(
-                "onStateSnapshotUpdated - unknown snapshot while SYNCED, aborting",
-                { channelId, hash: updatedSnapshot.hash }
-            );
-            this.stateManager.abort();
-            return;
-        }
-        this.logger.error(
-            "onStateSnapshotUpdated - unknown snapshot while participant/pending, fatal",
-            {
-                channelId,
-                status,
-                hash: updatedSnapshot.hash
+            const currentForkId = this.stateManager.forkId;
+            if (updatedSnapshot.forkID !== currentForkId) {
+                // Chain events carry no cross-event ordering. Join the
+                // fork's one reduction operation before deciding the
+                // announced snapshot is unknown.
+                await this.stateManager.reductionManager.tryReduce(
+                    currentForkId
+                );
             }
-        );
-        throw new Error(
-            `onStateSnapshotUpdated: unknown snapshot ${updatedSnapshot.hash} while status=${status}`
-        );
+            // the re-root found it off this fork's history; another fork's
+            // snapshot is unknown unless the reduction made it known
+            if (
+                updatedSnapshot.forkID === currentForkId ||
+                !stateProofModule.knowsPoint(updatedSnapshot)
+            ) {
+                this.logger.error(
+                    "onStateSnapshotUpdated - unknown snapshot while participant/pending, fatal",
+                    {
+                        channelId,
+                        status,
+                        hash: updatedSnapshot.hash
+                    }
+                );
+                throw new Error(
+                    `onStateSnapshotUpdated: unknown snapshot ${updatedSnapshot.hash} while status=${status}`
+                );
+            }
+        }
     }
 
     private async processStateSnapshotUpdated(

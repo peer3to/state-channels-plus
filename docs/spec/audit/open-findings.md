@@ -2710,8 +2710,8 @@ the channel on a conflict re-root verdict, as the design owner's A4 (2026-11-30)
 cases where you are spectating, the system should know to abort the channel")
 ([`REQ-PROOFSTORE-4-XB8Z9W` (Re-rooting on a chain anchor advance)](../specification/storage/proof-store.md#req-proofstore-4-xb8z9w)).
 That condition is narrower than the reverted stopgap: a snapshot the re-root knows, or one it is
-behind, does not abort, and a snapshot of another fork aborts only after the spectator's own
-reduction did not make it known. The failure observed here is unchanged: it needs the resync or
+behind, does not abort, and neither does a snapshot of another fork, or one whose fork the
+spectator left or reached after the snapshot arrived. The failure observed here is unchanged: it needs the resync or
 the typed staleness error below.
 
 **Proposed direction:**
