@@ -10,7 +10,9 @@ and collects a real unanimous join confirmation (`syncSpectatorAndPrepareJoin`),
 state moves before submission. The snapshot cases assert the exact custom reverts
 (`RaceConditionJoinChannelSnapshotMismatch`, `RaceConditionPendingInboundNotConsumed`) — the mismatch case also
 decodes the revert's two hash operands and matches them against the stale pin the joiner submitted and the newly
-posted on-chain snapshot, both derived in the test rather than read back out of the payload — the SDK
+posted on-chain snapshot, both derived in the test rather than read back out of the payload, and the
+spectator then aborts on the forged snapshot of its own fork and is not on the on-chain participant
+list — the SDK
 stand-down with no on-chain mutation while a JOIN remains unconsumed, and successful same-fork
 advancement after the JOIN is consumed. The dispute cases assert the disputed-fork join gate, a
 pending join carried into the reduced participant set, one dispute replaying a pending join before

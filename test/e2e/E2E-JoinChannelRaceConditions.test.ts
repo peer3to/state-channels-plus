@@ -95,18 +95,16 @@ describe("E2E: Join channel race conditions", function () {
                 "currentSnapshotHash must be the new on-chain snapshot S'"
             ).to.equal(currentSnapshotHash);
 
-            expect(
-                await h
-                    .control(h.getPeer(joiner.index))
-                    .query.getStatus()
-                    .request()
-            ).to.equal(Status.SYNCED);
+            // the forged snapshot S' is on the spectator's fork and conflicts
+            // with its history, so the spectator aborts the channel
+            await h.event.waitForPeers("onAbort", [joiner.index], 1);
 
-            const onChainParticipants = await h
-                .control(h.getPeer(joiner.index))
-                .query.getParticipants()
-                .request();
-            expect(onChainParticipants).to.not.include(joiner.address);
+            const onChainSnapshot = await h.channelManager.getStateSnapshot(
+                h.channelId
+            );
+            expect(onChainSnapshot.snapshotData.participants).to.not.include(
+                joiner.address
+            );
 
             // postFraudulentSnapshot marks every signer of the forged balance
             // invariant as malicious, so their resulting host errors are

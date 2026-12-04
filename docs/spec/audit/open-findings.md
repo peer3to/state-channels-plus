@@ -2713,8 +2713,11 @@ cases where you are spectating, the system should know to abort the channel")
 ([`REQ-PROOFSTORE-4-XB8Z9W` (Re-rooting on a chain anchor advance)](../specification/storage/proof-store.md#req-proofstore-4-xb8z9w)).
 That condition is narrower than the reverted stopgap: a snapshot the re-root knows, or one it is
 behind, does not abort, and neither does a snapshot of another fork, or one whose fork the
-spectator left or reached after the snapshot arrived. The failure observed here is unchanged: it needs the resync or
-the typed staleness error below.
+spectator left or reached after the snapshot arrived. In the full gate of 2026-12-04,
+only E2E-JoinChannelRaceConditions U115 of the six failed on a spectator abort: its byzantine peers
+post a forged snapshot on the spectator's own fork, so the abort is the A4 action there, and the
+test now expects it.
+The failure observed here is unchanged: it needs the resync or the typed staleness error below.
 
 **Proposed direction:**
 
