@@ -30,6 +30,7 @@ import type StateManager from "@/stateManager/StateManager";
 import type AValidationStrategy from "@/stateManager/validationStrategy/AValidationStrategy";
 import { toProvenHistory, toStoredProof } from "@/stateProof/storedTail";
 import {
+    type AnchorInput,
     type ProofInput,
     ReRootVerdict,
     type WithStateMutex
@@ -75,6 +76,8 @@ import type {
 } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import type { DisputeFraudProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
 import {
+    AbiCoder,
+    type CallExceptionAction,
     type ContractTransactionResponse,
     getBytes,
     hexlify,
@@ -1011,7 +1014,7 @@ export class StubService extends ANetworkRpcService<
     fraudProofApplyFailure?: DisputeSubmissionFailureSpec;
     /** Kill estimates seen by the kill-estimate failure stub. */
     killEstimateCount = 0;
-    /** The anchor `holdReRootVerdict` holds, once it arrived. */
+    /** The anchor `holdReRootVerdict` holds, from its arrival to the release. */
     heldReRootVerdict?: HeldReRootVerdict;
     /** Releases the held re-root verdict. */
     releaseHeldReRootVerdict?: () => void;
@@ -5507,19 +5510,9 @@ export class StubService extends ANetworkRpcService<
      * runs, its caller then acts on `verdict`.
      */
     public stubReRootVerdict(verdict: ReRootVerdict): void {
-        const module = this.sm.stateProofModule;
-        if (!this.stubOriginals.has("reRootVerdict"))
-            this.stubOriginals.set("reRootVerdict", module.apply);
-        // one signature over the overloads: each input keeps its own result
-        const apply = (
-            this.stubOriginals.get("reRootVerdict") as (
-                input: ProofInput
-            ) => unknown
-        ).bind(module);
-        module.apply = ((input: ProofInput) =>
-            input.kind === "anchor"
-                ? (apply(input) as Promise<ReRootVerdict>).then(() => verdict)
-                : apply(input)) as typeof module.apply;
+        this.wrapAnchorVerdict("reRootVerdict", (input, apply) =>
+            (apply(input) as Promise<ReRootVerdict>).then(() => verdict)
+        );
     }
 
     /** Restore the real re-root verdict. */
@@ -5536,7 +5529,7 @@ export class StubService extends ANetworkRpcService<
      * Hold the re-root verdict of one anchor (`target`) until
      * `releaseReRootVerdict`: its re-root runs as usual, then reports
      * `verdict` once released. Every other input runs as usual; the anchor's
-     * arrival state is kept in `heldReRootVerdict`.
+     * arrival state is kept in `heldReRootVerdict` until the release.
      */
     public holdReRootVerdict(
         verdict: ReRootVerdict,
@@ -5544,10 +5537,6 @@ export class StubService extends ANetworkRpcService<
     ): void {
         this.releaseReRootVerdict();
         const module = this.sm.stateProofModule;
-        const original = module.apply;
-        this.stubOriginals.set("reRootVerdictHold", original);
-        // one signature over the overloads: each input keeps its own result
-        const apply = (original as (input: ProofInput) => unknown).bind(module);
         const gate = new Promise<void>(
             (resolve) => (this.releaseHeldReRootVerdict = resolve)
         );
@@ -5558,11 +5547,12 @@ export class StubService extends ANetworkRpcService<
                 : !this.sm.membershipService.includesSigner(
                       anchor.toStruct().snapshotData.participants as Address[]
                   ));
-        module.apply = ((input: ProofInput) => {
-            if (input.kind !== "anchor" || !isTarget(input.anchor))
-                return apply(input);
+        this.wrapAnchorVerdict("reRootVerdictHold", (input, apply) => {
+            if (!isTarget(input.anchor)) return apply(input);
             // only this anchor is held: later inputs run as usual
-            module.apply = original;
+            module.apply = this.stubOriginals.get(
+                "reRootVerdictHold"
+            ) as typeof module.apply;
             const held: HeldReRootVerdict = {
                 isHeld: false,
                 anchorForkId: input.anchor.forkID,
@@ -5575,7 +5565,7 @@ export class StubService extends ANetworkRpcService<
                 await gate;
                 return verdict;
             });
-        }) as typeof module.apply;
+        });
     }
 
     /**
@@ -5584,15 +5574,42 @@ export class StubService extends ANetworkRpcService<
      * this node answers another request.
      */
     public releaseReRootVerdict(): boolean {
+        const isAnchorHeld = this.heldReRootVerdict !== undefined;
+        this.heldReRootVerdict = undefined;
         const original = this.stubOriginals.get("reRootVerdictHold");
         if (original === undefined) return false;
         this.stubOriginals.delete("reRootVerdictHold");
-        if (!this.heldReRootVerdict)
+        if (!isAnchorHeld)
             this.sm.stateProofModule.apply =
                 original as typeof this.sm.stateProofModule.apply;
         this.releaseHeldReRootVerdict?.();
         this.releaseHeldReRootVerdict = undefined;
         return true;
+    }
+
+    /**
+     * Route the anchor inputs of `StateProofModule.apply` to `onAnchor`,
+     * which gets the real `apply`; every other input runs as usual. The real
+     * `apply` is kept under `key` until that stub restores it.
+     */
+    private wrapAnchorVerdict(
+        key: StubKey,
+        onAnchor: (
+            input: AnchorInput,
+            apply: (input: ProofInput) => unknown
+        ) => unknown
+    ): void {
+        const module = this.sm.stateProofModule;
+        if (!this.stubOriginals.has(key))
+            this.stubOriginals.set(key, module.apply);
+        // one signature over the overloads: each input keeps its own result
+        const apply = (
+            this.stubOriginals.get(key) as (input: ProofInput) => unknown
+        ).bind(module);
+        module.apply = ((input: ProofInput) =>
+            input.kind === "anchor"
+                ? onAnchor(input, apply)
+                : apply(input)) as typeof module.apply;
     }
 
     /**
@@ -5999,7 +6016,7 @@ export class StubService extends ANetworkRpcService<
             const activeFailure = failuresRemaining > 0 ? failure : undefined;
             if (activeFailure) failuresRemaining -= 1;
             if (activeFailure?.at === "send")
-                throw this.submissionFailure(activeFailure);
+                throw this.submissionFailure(activeFailure, "estimateGas");
             if (forward && !activeFailure) {
                 let tx: ContractTransactionResponse;
                 try {
@@ -6041,13 +6058,19 @@ export class StubService extends ANetworkRpcService<
                     activeFailure?.at === "wait"
                         ? {
                               call: async () => {
-                                  throw this.submissionFailure(activeFailure);
+                                  throw this.submissionFailure(
+                                      activeFailure,
+                                      "call"
+                                  );
                               }
                           }
                         : undefined,
                 wait: async () => {
                     if (activeFailure?.at === "wait") {
-                        throw this.submissionFailure(activeFailure);
+                        throw this.submissionFailure(
+                            activeFailure,
+                            "sendTransaction"
+                        );
                     }
                     entry.waited = true;
                     // a receipt without logs: the upload was not refused
@@ -6265,20 +6288,26 @@ export class StubService extends ANetworkRpcService<
         };
     }
 
-    private submissionFailure(failure: DisputeSubmissionFailureSpec): unknown {
+    /**
+     * The error an injected failure throws. A custom error is the
+     * CALL_EXCEPTION ethers' JSON-RPC provider builds for a revert of
+     * `action`: it carries the revert data, and its message does not name
+     * the custom error.
+     */
+    private submissionFailure(
+        failure: DisputeSubmissionFailureSpec,
+        action: CallExceptionAction
+    ): unknown {
         if (failure.customError) {
             // Built from the error's own ABI fragment; a hand-hashed `Name()`
             // selector decodes to nothing once the error gains a parameter.
-            // Like ethers' CALL_EXCEPTION, the refusal is an Error that
-            // carries the revert data and names the custom error.
-            return Object.assign(
-                new Error(`execution reverted: ${failure.customError}`),
-                {
-                    data: factory.encodedCustomErrorRevert(
-                        failure.customError,
-                        failure.customErrorArgs
-                    )
-                }
+            return AbiCoder.getBuiltinCallException(
+                action,
+                {},
+                factory.encodedCustomErrorRevert(
+                    failure.customError,
+                    failure.customErrorArgs
+                )
             );
         }
         return new Error(failure.message ?? "dispute upload failed");
@@ -6364,17 +6393,17 @@ export class StubService extends ANetworkRpcService<
                 // an injected failure replaces the send entirely - forwarding it
                 // would leave a landed transaction behind a "failed" apply
                 if (failure) {
-                    const reject = () => {
-                        const error = this.submissionFailure(failure);
+                    const reject = (action: CallExceptionAction) => {
+                        const error = this.submissionFailure(failure, action);
                         fail(error);
                         throw error;
                     };
-                    if (failure.at === "send") reject();
+                    if (failure.at === "send") reject("estimateGas");
                     return {
                         // a tx that reverts also reverts the preflight `call` that
                         // tryHandleEvmError retries through
-                        provider: { call: async () => reject() },
-                        wait: async () => reject()
+                        provider: { call: async () => reject("call") },
+                        wait: async () => reject("sendTransaction")
                     };
                 }
                 let tx;
@@ -6483,7 +6512,10 @@ export class StubService extends ANetworkRpcService<
                     this.killEstimateCount > failure.times
                 )
                     return estimateGas(tx);
-                throw this.submissionFailure({ ...failure, at: "send" });
+                throw this.submissionFailure(
+                    { ...failure, at: "send" },
+                    "estimateGas"
+                );
             }
         );
     }
