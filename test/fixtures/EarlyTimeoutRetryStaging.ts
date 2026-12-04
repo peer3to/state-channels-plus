@@ -666,10 +666,14 @@ export async function stageWindowBeforeTimeoutDeadline(h: MathPeerTestHarness) {
     const writer = h.peers.find((peer) => peer.address === writerAddress)!;
     const race = await h.rpcStub.holdReductionRace(observer.index);
     const recorder = await h.rpcStub.recordDisputeSubmissions(observer.index);
-    await h
+    // The request returns only after its dispute is confirmed, which can
+    // outlast the request's budget; the window existing is all that is needed,
+    // so it may time out and is settled in restore.
+    const opening = h
         .control(h.getPeer(1))
         .dispute.startSelfRemovalDispute(forkId)
-        .request();
+        .request()
+        .catch(() => undefined);
     await waitFor(
         async () =>
             await h.execOnHost(
@@ -692,6 +696,7 @@ export async function stageWindowBeforeTimeoutDeadline(h: MathPeerTestHarness) {
         height: 2,
         recorder,
         restore: async () => {
+            await opening;
             await recorder.restore();
             await race.release({ replayEvents: false, keepTasksHeld: true });
         }
