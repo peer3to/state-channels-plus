@@ -1002,7 +1002,7 @@ export async function drainNativeBalance(
         );
         const amount = (await h.provider.getBalance(peer.address)) - fee;
         try {
-            await (
+            const receipt = await (
                 await peer.p2pInstance.chainSigner.sendTransaction({
                     type: 0,
                     to: payee.address,
@@ -1011,7 +1011,11 @@ export async function drainNativeBalance(
                     gasLimit: 21_000n
                 })
             ).wait();
-            expect(await h.provider.getBalance(peer.address)).to.equal(0n);
+            // at the drain's block: a "latest" read repeats the one above,
+            // and ethers answers a repeat within 250 ms from its cache
+            expect(
+                await h.provider.getBalance(peer.address, receipt!.blockNumber)
+            ).to.equal(0n);
             return amount;
         } catch (error) {
             if (attempt === 3 || !/enough funds/.test(String(error)))
