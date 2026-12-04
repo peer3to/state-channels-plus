@@ -2980,6 +2980,22 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return this.service.restoreUndecodableDisputeFraudProofs();
     }
 
+    /** Fault: this peer's lone-kill estimates fail (see the service). */
+    public stubKillEstimateFailure(
+        failure: Omit<DisputeSubmissionFailureSpec, "at">
+    ): boolean {
+        this.service.installKillEstimateFailure(failure);
+        return true;
+    }
+
+    public getKillEstimateCount(): number {
+        return this.service.killEstimateCount;
+    }
+
+    public restoreKillEstimateFailure(): boolean {
+        return this.service.restoreKillEstimateFailure();
+    }
+
     /**
      * Answer this peer's chain-signer estimates for `methods` scaled by
      * `numerator / denominator` (only the first `times`, when given),

@@ -187,6 +187,7 @@ export type StubKey =
     | "disputeSubmissions"
     | "disputeFraudProofApplies"
     | "undecodableDisputeFraudProofs"
+    | "killEstimateFailures"
     | "replayGasEstimates"
     | "bestEffortEstimates"
     | "outboundRunVerification"
@@ -990,6 +991,8 @@ export class StubService extends ANetworkRpcService<
     fraudProofApplyHold?: DisputeSubmissionHold;
     /** Failure the apply probe injects, when installed. */
     fraudProofApplyFailure?: DisputeSubmissionFailureSpec;
+    /** Kill estimates seen by the kill-estimate failure stub. */
+    killEstimateCount = 0;
     /** Estimates seen by the replay-gas estimate probe (newest last). */
     readonly recordedGasEstimates: RecordedGasEstimate[] = [];
     /** Estimates seen by the minimum best-effort estimate probe (newest last). */
@@ -6181,12 +6184,17 @@ export class StubService extends ANetworkRpcService<
         if (failure.customError) {
             // Built from the error's own ABI fragment; a hand-hashed `Name()`
             // selector decodes to nothing once the error gains a parameter.
-            return {
-                data: factory.encodedCustomErrorRevert(
-                    failure.customError,
-                    failure.customErrorArgs
-                )
-            };
+            // Like ethers' CALL_EXCEPTION, the refusal is an Error that
+            // carries the revert data and names the custom error.
+            return Object.assign(
+                new Error(`execution reverted: ${failure.customError}`),
+                {
+                    data: factory.encodedCustomErrorRevert(
+                        failure.customError,
+                        failure.customErrorArgs
+                    )
+                }
+            );
         }
         return new Error(failure.message ?? "dispute upload failed");
     }
@@ -6360,6 +6368,43 @@ export class StubService extends ANetworkRpcService<
             original as typeof proofs.getDisputeFraudProofForDispute;
         this.stubOriginals.delete("undecodableDisputeFraudProofs");
         return true;
+    }
+
+    /**
+     * Fault: this peer's chain estimates of a lone kill
+     * (`applyDisputeFraudProofs`) fail as `failure` says: with its custom
+     * error (the chain refuses the kill) or with its message (a transport
+     * failure). With `failure.times`, only the first `times` kill estimates
+     * fail; later ones run on the chain. Each kill estimate is counted;
+     * other estimates pass through.
+     */
+    public installKillEstimateFailure(
+        failure: Omit<DisputeSubmissionFailureSpec, "at">
+    ): void {
+        this.restoreKillEstimateFailure();
+        const selector =
+            this.sm.stateChannelManagerContract.interface.getFunction(
+                "applyDisputeFraudProofs"
+            )!.selector;
+        this.killEstimateCount = 0;
+        this.wrapManagerEstimateGas(
+            "killEstimateFailures",
+            (estimateGas) => async (tx) => {
+                if (String(tx.data).slice(0, 10) !== selector)
+                    return estimateGas(tx);
+                this.killEstimateCount += 1;
+                if (
+                    failure.times != null &&
+                    this.killEstimateCount > failure.times
+                )
+                    return estimateGas(tx);
+                throw this.submissionFailure({ ...failure, at: "send" });
+            }
+        );
+    }
+
+    public restoreKillEstimateFailure(): boolean {
+        return this.restoreManagerEstimateGas("killEstimateFailures");
     }
 
     public restoreDisputeFraudProofApplies(): boolean {

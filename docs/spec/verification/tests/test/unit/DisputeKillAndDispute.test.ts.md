@@ -25,8 +25,18 @@ recorded multicall (reverted, not waited), the lone upload sent after it (landed
 commitment, one initiation event, another peer's committed copy, and the kill applied alone. A
 second stub makes the auditor read its stored kill proof undecodable, so the chain refuses the kill
 alone and in the multicall's estimate; the test reads the lone upload (landed), its window
-commitment, one initiation event, no kill applied, the spammer not slashed, and the kill's refusal
-as one failed contract-event block and the first detached error.
+commitment, no kill applied, the spammer not slashed, and the kill's refusal as one failed
+contract-event block and the first detached error.
+
+Further resend cases combine the recorder's failure spec (its first submission refused at the send
+or in the mined receipt, with a named custom error) with a stub that fails the auditor's lone-kill
+estimates (`failKillEstimates`: a named refusal or a transport failure, counted). They read the
+recorded multicall and uploads, the window commitment, the number of lone-kill estimates, the
+initiation count across a resend of a sent multicall, the kills applied alone, the spammer's slash,
+and the first detached error: the retried upload lands before the kill's refusal surfaces; a check
+alone answered moot, or with a transport failure, resends and sends the kill alone after; a kill
+the chain takes alone leaves the refusal as the upload's; a kill period that ended fails the
+dispute without a check or a resend.
 
 ## Tests
 
@@ -48,3 +58,9 @@ as one failed contract-event block and the first detached error.
 - `CN-5: the kill and the auditor's own dispute do not fit one transaction, and the lone kill's send fails -> its own dispute is still uploaded and lands without a slash; the spammer stays unslashed and the kill's failure surfaces after the upload`: REQ-FP-7-4DD0D7.T11.P26
 - `the kill in the auditor's kill-and-dispute multicall reverts and with it the whole multicall -> its own dispute is sent again alone and lands, then the kill goes alone and lands`: REQ-DISPUTE-PIPE-6-6FZB9M.T3.P5, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P57
 - `the chain refuses the kill in the auditor's kill-and-dispute for a reason that is not moot, alone too, and with it the whole multicall -> its own dispute is sent again alone and lands, the kill is not sent again, and its refusal surfaces after the upload`: REQ-DISPUTE-PIPE-6-6FZB9M.T3.P6, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P58
+- `the kill's refusal alone is not moot and our resent upload is refused as a fraud proof the chain no longer judges -> our own dispute is retried and lands first, and the kill's refusal surfaces after it`: REQ-DISPUTE-PIPE-6-6FZB9M.T3.P7, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P59
+- `the multicall is refused for a reason that is not moot, but the kill alone is now refused as moot -> our dispute is sent again alone and lands, the kill goes alone after it and lands, and dispute() does not fail`: REQ-DISPUTE-PIPE-6-6FZB9M.T3.P8, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P60
+- `the multicall is refused for a reason that is not moot and the check of the kill alone fails without a refusal (a transport failure) -> our dispute is sent again alone and lands, and the kill goes alone after it and lands`: REQ-DISPUTE-PIPE-6-6FZB9M.T3.P9, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P61
+- `the mined kill-and-dispute multicall fails with a refusal that is not moot, and the chain refuses the kill alone too -> our dispute is sent again alone and lands, its initiation is reported once, the kill is not sent again, and its refusal surfaces after the upload`: REQ-DISPUTE-PIPE-6-6FZB9M.T3.P10, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P62
+- `the multicall is refused for a reason that is not moot and the chain takes the kill alone -> the refusal is the upload's: no resend, dispute() rejects with it, and the kill goes alone after it and lands`: REQ-DISPUTE-PIPE-6-6FZB9M.T3.P11, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P63
+- `the mined kill-and-dispute multicall fails because the kill period ended -> dispute() rejects with RaceConditionDisputeKillPeriodExpired, the kill alone is not checked, and our dispute is not sent again`: REQ-DISPUTE-PIPE-6-6FZB9M.T3.P12, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P64

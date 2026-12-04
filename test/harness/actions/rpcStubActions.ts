@@ -1376,6 +1376,29 @@ export class RpcStubActions<
     }
 
     /**
+     * Fail a peer's chain estimates of a lone kill as `failure` says: with
+     * its custom error (the chain refuses the kill) or its message (a
+     * transport failure); only the first `failure.times` when given.
+     * `count` is the number of lone-kill estimates seen.
+     */
+    async failKillEstimates(
+        peerIndex: number,
+        failure: Omit<DisputeSubmissionFailureSpec, "at">
+    ): Promise<{
+        count: () => Promise<number>;
+        restore: () => Promise<void>;
+    }> {
+        const ctl = () => this.peerStub(peerIndex);
+        await ctl().stubKillEstimateFailure(failure).request();
+        return {
+            count: () => ctl().getKillEstimateCount().request(),
+            restore: async () => {
+                await ctl().restoreKillEstimateFailure().request();
+            }
+        };
+    }
+
+    /**
      * Answer a peer's chain-signer estimates for the manager `methods` scaled
      * by `numerator / denominator` (the real estimate is still taken and
      * recorded). Stands in for an estimator that reports a smaller or larger

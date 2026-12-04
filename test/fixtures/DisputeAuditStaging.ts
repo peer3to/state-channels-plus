@@ -925,6 +925,10 @@ export const stripDisputeReasons: DisputeTamper = (dispute) => {
  * `undecodableKillProof`: peer 0 reads its stored kill proof undecodable, so
  * the chain refuses that kill alone and in the multicall for a reason that
  * is not moot; its lone kills are recorded (`kills`).
+ * `uploadFailure`: peer 0's recorded submissions fail as that spec says;
+ * its lone kills are recorded (`kills`).
+ * `killEstimateFailure`: peer 0's estimates of a lone kill fail as that spec
+ * says (`killEstimates` counts them); its lone kills are recorded (`kills`).
  */
 export async function stageReasonlessInitialDispute(
     h: MathPeerTestHarness,
@@ -934,6 +938,8 @@ export async function stageReasonlessInitialDispute(
         lagChainView?: boolean;
         refuseKill?: boolean;
         undecodableKillProof?: boolean;
+        uploadFailure?: DisputeSubmissionFailureSpec;
+        killEstimateFailure?: Omit<DisputeSubmissionFailureSpec, "at">;
     }
 ) {
     await h.scenario.preDisputeSetup({ peerCount: 4 });
@@ -944,14 +950,21 @@ export async function stageReasonlessInitialDispute(
     const submissions = await h.rpcStub.recordDisputeSubmissions(0, {
         hold: options.hold,
         forward: true,
+        failWith: options.uploadFailure,
         refuseKill: options.refuseKill
     });
     const kills =
-        options.refuseKill || options.undecodableKillProof
+        options.refuseKill ||
+        options.undecodableKillProof ||
+        options.uploadFailure ||
+        options.killEstimateFailure
             ? await h.rpcStub.recordDisputeFraudProofApplies(0)
             : undefined;
     if (options.undecodableKillProof)
         await h.rpcStub.undecodableDisputeFraudProofs(0);
+    const killEstimates = options.killEstimateFailure
+        ? await h.rpcStub.failKillEstimates(0, options.killEstimateFailure)
+        : undefined;
     const stateProofBuilds = options.countStateProofBuilds
         ? await h.rpcStub.countStateProofBuilds(
               0,
@@ -966,6 +979,7 @@ export async function stageReasonlessInitialDispute(
         spammer,
         submissions,
         kills,
+        killEstimates,
         stateProofBuilds,
         chainView,
         /** Until a recorded upload was mined or reverted. */

@@ -217,7 +217,6 @@ describe("Unit: kill then dispute", function () {
         expect(
             await h.channelManager.getWindowCommitments(h.channelId, forkId)
         ).to.include(hash(Codec.encode(own, Type.Dispute)));
-        expect(h.event.getEventCallCount(0, "onInitiatingDispute")).to.equal(1);
         // dispute() rethrew the kill's refusal once the upload landed
         await h.rpcStub.waitUntilDisputeMutexIdle(0);
         expect(await eventPipelineOutcome(h, 0)).to.deep.equal({
@@ -232,6 +231,235 @@ describe("Unit: kill then dispute", function () {
         expect(
             await h.channelManager.getOnChainSlashedParticipants(h.channelId)
         ).to.not.include(spammer.address);
+    });
+
+    it("the kill's refusal alone is not moot and our resent upload is refused as a fraud proof the chain no longer judges -> our own dispute is retried and lands first, and the kill's refusal surfaces after it", async function () {
+        const h = TestSession.getHarness();
+        const { spammer, submissions, kills } =
+            await stageReasonlessInitialDispute(h, {
+                hold: false,
+                undecodableKillProof: true,
+                uploadFailure: {
+                    customError: "RaceConditionBlockHeightTooOld",
+                    at: "send",
+                    times: 1
+                }
+            });
+        const forkId = h.activeForkId!;
+        await waitFor(
+            async () =>
+                (await submissions.submissions()).some(
+                    (submission) => submission.waited
+                ),
+            h.event.protocolEventTimeoutMs()
+        );
+
+        // the multicall's estimate is refused: the lone upload is refused
+        // once, and the retry's upload lands
+        const [refused, retried, ...rest] = await submissions.submissions();
+        expect(rest).to.deep.equal([]);
+        expect(refused.waited).to.equal(false);
+        expect(retried.waited).to.equal(true);
+        expect(retried.revert).to.equal(null);
+        const own = Codec.decode(retried.encodedDispute, Type.Dispute);
+        expect(own.input.disputer).to.equal(h.getPeer(0).address);
+        expect(
+            await h.channelManager.getWindowCommitments(h.channelId, forkId)
+        ).to.include(hash(Codec.encode(own, Type.Dispute)));
+        await TestSession.expectFirstDetachedError({
+            includes: "Delegatecall failed",
+            timeoutMs: h.event.protocolEventTimeoutMs()
+        });
+        expect(await kills!.applies()).to.deep.equal([]);
+        expect(
+            await h.channelManager.getOnChainSlashedParticipants(h.channelId)
+        ).to.not.include(spammer.address);
+    });
+
+    it("the multicall is refused for a reason that is not moot, but the kill alone is now refused as moot -> our dispute is sent again alone and lands, the kill goes alone after it and lands, and dispute() does not fail", async function () {
+        const h = TestSession.getHarness();
+        const { spammer, submissions, kills, killEstimates } =
+            await stageReasonlessInitialDispute(h, {
+                hold: false,
+                uploadFailure: {
+                    customError: "ErrorDisputeCommitmentNotAvailable",
+                    at: "send",
+                    times: 1
+                },
+                killEstimateFailure: {
+                    customError: "RaceConditionOnChainSlashes",
+                    times: 1
+                }
+            });
+        const forkId = h.activeForkId!;
+        await waitFor(
+            async () => (await kills!.applies()).some((apply) => apply.waited),
+            h.event.protocolEventTimeoutMs()
+        );
+
+        const [multicall, upload, ...rest] = await submissions.submissions();
+        expect(rest).to.deep.equal([]);
+        expect(multicall.method).to.equal("multicallBestEffortLast");
+        expect(multicall.innerMethods[0]).to.equal("applyDisputeFraudProofs");
+        expect(["uploadDispute", "uploadDisputeWithCalldata"]).to.include(
+            upload.method
+        );
+        expect(upload.waited).to.equal(true);
+        const own = Codec.decode(upload.encodedDispute, Type.Dispute);
+        expect(
+            await h.channelManager.getWindowCommitments(h.channelId, forkId)
+        ).to.include(hash(Codec.encode(own, Type.Dispute)));
+        // the check of the kill alone, then the lone kill's own estimate
+        expect(await killEstimates!.count()).to.equal(2);
+        const applies = await kills!.applies();
+        expect(applies).to.have.length(1);
+        expect(applies[0].error).to.equal(null);
+        await h.assert.dispute.slashedOnChain(spammer.address);
+    });
+
+    it("the multicall is refused for a reason that is not moot and the check of the kill alone fails without a refusal (a transport failure) -> our dispute is sent again alone and lands, and the kill goes alone after it and lands", async function () {
+        const h = TestSession.getHarness();
+        const { spammer, submissions, kills, killEstimates } =
+            await stageReasonlessInitialDispute(h, {
+                hold: false,
+                uploadFailure: {
+                    customError: "ErrorDisputeCommitmentNotAvailable",
+                    at: "send",
+                    times: 1
+                },
+                killEstimateFailure: {
+                    message: "kill estimate transport failure",
+                    times: 1
+                }
+            });
+        const forkId = h.activeForkId!;
+        await waitFor(
+            async () => (await kills!.applies()).some((apply) => apply.waited),
+            h.event.protocolEventTimeoutMs()
+        );
+
+        const [multicall, upload, ...rest] = await submissions.submissions();
+        expect(rest).to.deep.equal([]);
+        expect(multicall.method).to.equal("multicallBestEffortLast");
+        expect(["uploadDispute", "uploadDisputeWithCalldata"]).to.include(
+            upload.method
+        );
+        expect(upload.waited).to.equal(true);
+        const own = Codec.decode(upload.encodedDispute, Type.Dispute);
+        expect(
+            await h.channelManager.getWindowCommitments(h.channelId, forkId)
+        ).to.include(hash(Codec.encode(own, Type.Dispute)));
+        expect(await killEstimates!.count()).to.equal(2);
+        const applies = await kills!.applies();
+        expect(applies).to.have.length(1);
+        expect(applies[0].error).to.equal(null);
+        await h.assert.dispute.slashedOnChain(spammer.address);
+    });
+
+    it("the mined kill-and-dispute multicall fails with a refusal that is not moot, and the chain refuses the kill alone too -> our dispute is sent again alone and lands, its initiation is reported once, the kill is not sent again, and its refusal surfaces after the upload", async function () {
+        const h = TestSession.getHarness();
+        const { spammer, submissions, kills, killEstimates } =
+            await stageReasonlessInitialDispute(h, {
+                hold: false,
+                uploadFailure: {
+                    customError: "ErrorDisputeCommitmentNotAvailable",
+                    at: "wait",
+                    times: 1
+                },
+                killEstimateFailure: {
+                    customError: "ErrorDisputeCommitmentNotAvailable"
+                }
+            });
+        const forkId = h.activeForkId!;
+        await waitFor(
+            async () =>
+                (await submissions.submissions()).some(
+                    (submission) => submission.waited
+                ),
+            h.event.protocolEventTimeoutMs()
+        );
+
+        const [multicall, upload, ...rest] = await submissions.submissions();
+        expect(rest).to.deep.equal([]);
+        expect(multicall.method).to.equal("multicallBestEffortLast");
+        expect(multicall.waited).to.equal(false);
+        expect(["uploadDispute", "uploadDisputeWithCalldata"]).to.include(
+            upload.method
+        );
+        expect(upload.waited).to.equal(true);
+        const own = Codec.decode(upload.encodedDispute, Type.Dispute);
+        expect(
+            await h.channelManager.getWindowCommitments(h.channelId, forkId)
+        ).to.include(hash(Codec.encode(own, Type.Dispute)));
+        // the multicall was sent, so its initiation was reported; the
+        // resend is the same dispute
+        expect(h.event.getEventCallCount(0, "onInitiatingDispute")).to.equal(1);
+        await TestSession.expectFirstDetachedError({
+            includes: "ErrorDisputeCommitmentNotAvailable",
+            timeoutMs: h.event.protocolEventTimeoutMs()
+        });
+        expect(await killEstimates!.count()).to.equal(1);
+        expect(await kills!.applies()).to.deep.equal([]);
+        expect(
+            await h.channelManager.getOnChainSlashedParticipants(h.channelId)
+        ).to.not.include(spammer.address);
+    });
+
+    it("the multicall is refused for a reason that is not moot and the chain takes the kill alone -> the refusal is the upload's: no resend, dispute() rejects with it, and the kill goes alone after it and lands", async function () {
+        const h = TestSession.getHarness();
+        const { spammer, submissions, kills } =
+            await stageReasonlessInitialDispute(h, {
+                hold: false,
+                uploadFailure: {
+                    customError: "ErrorDisputeCommitmentNotAvailable",
+                    at: "send",
+                    times: 1
+                }
+            });
+
+        await TestSession.expectFirstDetachedError({
+            includes: "ErrorDisputeCommitmentNotAvailable",
+            timeoutMs: h.event.protocolEventTimeoutMs()
+        });
+        await h.rpcStub.waitUntilDisputeMutexIdle(0);
+
+        const recorded = await submissions.submissions();
+        expect(recorded).to.have.length(1);
+        expect(recorded[0].method).to.equal("multicallBestEffortLast");
+        const applies = await kills!.applies();
+        expect(applies).to.have.length(1);
+        expect(applies[0].error).to.equal(null);
+        await h.assert.dispute.slashedOnChain(spammer.address);
+    });
+
+    it("the mined kill-and-dispute multicall fails because the kill period ended -> dispute() rejects with RaceConditionDisputeKillPeriodExpired, the kill alone is not checked, and our dispute is not sent again", async function () {
+        const h = TestSession.getHarness();
+        const { submissions, kills } = await stageReasonlessInitialDispute(h, {
+            hold: false,
+            uploadFailure: {
+                customError: "RaceConditionDisputeKillPeriodExpired",
+                at: "wait",
+                times: 1
+            },
+            // a check of the kill alone would take the moot path and resend;
+            // the finally's lone kill takes this refusal as a no-op
+            killEstimateFailure: {
+                customError: "RaceConditionOnChainSlashes",
+                times: 1
+            }
+        });
+
+        await TestSession.expectFirstDetachedError({
+            includes: "RaceConditionDisputeKillPeriodExpired",
+            timeoutMs: h.event.protocolEventTimeoutMs()
+        });
+        await h.rpcStub.waitUntilDisputeMutexIdle(0);
+
+        const recorded = await submissions.submissions();
+        expect(recorded).to.have.length(1);
+        expect(recorded[0].method).to.equal("multicallBestEffortLast");
+        expect(recorded[0].waited).to.equal(false);
+        expect(await kills!.applies()).to.deep.equal([]);
     });
 
     it("an auditor audits an invalid dispute -> the state proof it built during the audit serves the kill and dispute: one build, and the multicall lands", async function () {

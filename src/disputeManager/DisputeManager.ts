@@ -104,8 +104,8 @@ type DisputeAttempt = {
     postedTimeout?: TimeoutStruct;
     uploadFailed: boolean;
     observedOnChainSlashes: Address[];
-    // the kill went out: in our mined multicall, or alone ahead of the
-    // upload (no second kill after it)
+    // no lone kill after the upload: the kill went out (in our mined
+    // multicall, or alone ahead of the upload), or the chain refused it alone
     killSent: boolean;
     latestStateTimestamp: number;
     inboundRetry?: { chainHead: Hash; anchor: Hash };
@@ -212,10 +212,12 @@ class DisputeManager {
      * (`MOOT_KILL_REFUSALS`), the upload is sent again without it, and the
      * kill goes alone after it. When the chain refuses the kill alone too
      * for another reason, the upload is sent again without it and the
-     * kill's refusal is rethrown once the upload was handled; a kill refused
-     * because its kill period ended stays the upload's failure, since our
-     * evidence period ended no later. Any other failure is handled as the
-     * upload's. A refusal because
+     * kill's refusal is rethrown once the upload was handled, after our
+     * own retry of a refused upload; a kill refused alone as moot, or whose
+     * check alone gives no answer, goes alone after the upload as a moot
+     * kill does. A kill refused because its kill period ended stays the
+     * upload's failure, since our evidence period ended no later. Any other
+     * failure is handled as the upload's. A refusal because
      * the chain's inbound head is newer than our anchor loads the missing
      * inbound run and disputes again; `refusedInboundHead` is that head, so a
      * retry refused at the same head made no progress and is fatal. Without
@@ -261,8 +263,11 @@ class DisputeManager {
         if (attempt.uploadFailed)
             await this.handBackPostedBlock(forkId, attempt.postedTimeout);
         if (attempt.rethrow !== undefined) throw attempt.rethrow;
-        if (attempt.killAloneFailure) throw attempt.killAloneFailure.error;
-        return this.retryDispute(forkId, attempt);
+        if (!attempt.killAloneFailure)
+            return this.retryDispute(forkId, attempt);
+        // our own dispute is retried first; the kill's refusal surfaces after
+        await this.retryDispute(forkId, attempt);
+        throw attempt.killAloneFailure.error;
     }
 
     /** Block-pipeline callers must release the state mutex before construction. */
@@ -656,8 +661,8 @@ class DisputeManager {
      * Sends the upload as `delivery` plans it until a transaction is mined,
      * and returns its receipt. A multicall with the kill that a moot kill
      * reverts (`MOOT_KILL_REFUSALS`), or that a kill the chain also refuses
-     * alone reverts, is sent again without the kill (`delivery` changes);
-     * its initiation is reported once.
+     * alone (or whose check alone gives no answer) reverts, is sent again
+     * without the kill (`delivery` changes); its initiation is reported once.
      */
     private async sendUntilMined(
         forkId: ForkId,
@@ -704,10 +709,17 @@ class DisputeManager {
                     // the kill caused the revert only when the chain also
                     // refuses it alone; it is not sent again, and its
                     // refusal is rethrown once our upload was handled
-                    const killRefusal = await this.killRefusalAlone(killProof!);
-                    if (!killRefusal) throw error;
-                    attempt.killSent = true;
-                    attempt.killAloneFailure = { error: killRefusal };
+                    const killAlone = await this.killAloneAnswer(killProof!);
+                    if (killAlone === "taken") throw error;
+                    // a kill now moot, or one the check could not judge,
+                    // goes alone after our upload, as a moot kill does
+                    if (
+                        killAlone !== "unknown" &&
+                        !MOOT_KILL_REFUSALS.has(killAlone.name)
+                    ) {
+                        attempt.killSent = true;
+                        attempt.killAloneFailure = { error: killAlone };
+                    }
                 }
                 this.logger.warn(
                     "dispute: the multicall with the kill failed, our dispute is sent again without the kill",
@@ -729,17 +741,24 @@ class DisputeManager {
     }
 
     /**
-     * The refusal of the chain when `killProof` is estimated alone, or null
-     * when the chain takes it (or the estimate names no refusal).
+     * The chain's answer when `killProof` is estimated alone: "taken", its
+     * refusal, or "unknown" when the estimate failed without naming one (a
+     * transport failure).
      */
-    private async killRefusalAlone(
+    private async killAloneAnswer(
         killProof: DisputeFraudProofStruct
-    ): Promise<CustomEvmError | null> {
+    ): Promise<CustomEvmError | "taken" | "unknown"> {
         try {
             await this.estimateGas(this.encodeKill(killProof).killCalldata);
-            return null;
+            return "taken";
         } catch (error) {
-            return tryDecodeCustomError(error);
+            const refusal = tryDecodeCustomError(error);
+            if (refusal) return refusal;
+            this.logger.warn(
+                "dispute: the check of the kill alone failed without a refusal",
+                { channelId: this.channelId, error: errorMessage(error) }
+            );
+            return "unknown";
         }
     }
 
