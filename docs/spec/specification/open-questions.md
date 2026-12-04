@@ -51,6 +51,7 @@ Existing `OQ-*` IDs are preserved; new questions use the layer-scoped namespace 
 | [`OQ-SPEC-JOIN-REJOIN-1-D506RT`](open-questions.md#oq-spec-join-rejoin-1-d506rt)           | Rejoin after eviction collects against the disputed snapshot                                                                                                | Shared poker client manager plan (2026-10-26) | [peer-communication/join-authorization.md](./peer-communication/join-authorization.md)                                                                                                                                     | Open (later)                      |
 | [`OQ-SPEC-REDUCE-SPECTATOR-1-1YWDC5`](open-questions.md#oq-spec-reduce-spectator-1-1ywdc5) | Spectator reduction without the reduced latest state snapshot                                                                                               | Shared poker client manager plan (2026-10-26) | [disputes/dispute-processing.md](./disputes/dispute-processing.md), [peer-communication/synchronization.md](./peer-communication/synchronization.md)                                                                       | Resolved                          |
 | [`OQ-SPEC-RELAY-1-SW2BKP`](open-questions.md#oq-spec-relay-1-sw2bkp)                       | Confirmation re-broadcast volume delays counter-signatures past the agreement window                                                                        | Six-player browser game (2026-10-27)          | [peer-communication/block-gossip.md](./peer-communication/block-gossip.md)                                                                                                                                                 | Open (later)                      |
+| [`OQ-SPEC-CLOCK-1-Z8TBFE`](open-questions.md#oq-spec-clock-1-z8tbfe)                       | Keeping runtime clocks in agreement over a session                                                                                                          | Testnet lobby stall (2026-12-03)              | [protocol-model/time.md](./protocol-model/time.md)                                                                                                                                                                         | Resolved                          |
 
 ## Register assumptions and constraints
 
@@ -734,6 +735,21 @@ armed); a process- or node-level offset taken once and shared by every runtime o
 explicit maximum skew that honest runtimes must hold, with the windows sized from it. Requested
 engineer decision: which clock model the protocol requires. Until then, the guarantee holds only
 while chain time tracks wall time within `agreementTime` for the whole session.
+
+**Resolved (2026-12-03, engineer decision by Luke):** event-driven re-sync. A runtime takes its start
+adjustment from a fresh block: a head off the wall clock by more than one block interval may be
+stale, so the start waits up to two block intervals for a new block and keeps the head's adjustment
+only when none comes. For the rest of the session it checks every new block, moves forward when it
+is behind a block by more than one block interval, moves back when it is ahead by more than two,
+and never runs backward. The rule is normative in [`REQ-TIME-7-P2RMVT`](protocol-model/time.md#req-time-7-p2rmvt) with its
+consequences in [time](protocol-model/time.md) §2. The handshake skew check and its retry and
+suspension policy stay as they are: they keep the shared-time assumption and bound handshake
+replay. Strongest rejected alternative: a forward-only clock, which leaves a device whose wall clock
+runs fast ahead of chain time and its peers. Also rejected: not counting a skew rejection toward the
+retry bound, which would change the tested suspension policy. Residual: a runtime whose chain or RPC
+node stays stalled past its start's wait and its peers' handshake retries is still suspended, as is a
+genuinely skewed one. Affected layers: the [Clock](../implementation/source/src/Clock.ts.md) report
+and [`OQ-IMPL-CLOCK-1-R6W7FM` (Runtime clock offset taken once at host start)](../implementation/open-questions.md#oq-impl-clock-1-r6w7fm), the Clock unit suite and the lobby matching suite.
 
 <a id="oq-spec-evidence-race-1-tknwbj"></a>
 

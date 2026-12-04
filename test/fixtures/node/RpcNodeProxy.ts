@@ -1,4 +1,5 @@
 // @spec-test-coverage-ignore: test-owned WebSocket proxy in front of the test node; executable evidence belongs to its calling test declarations
+import { toQuantity } from "ethers";
 import { once } from "node:events";
 import { type RawData, WebSocket, WebSocketServer } from "ws";
 
@@ -161,6 +162,8 @@ export class RpcNodeProxy {
      * transaction hash of the log each carries; undefined while they pass.
      */
     private withheldNotifications?: WithheldNotification[];
+    /** The block `latest` reads as while {@link stallHead} holds the head. */
+    private stalledHeight?: number;
     private isCut = false;
     private isBlackholed = false;
 
@@ -363,6 +366,23 @@ export class RpcNodeProxy {
         };
     }
 
+    /**
+     * Act as a node whose head stopped at `height` until the returned resume:
+     * the block number and the latest block read as that block, and no
+     * subscription notification passes. Notifications from the stall are
+     * dropped; other reads still reach the node.
+     */
+    stallHead(height: number): () => void {
+        this.answerRequests("eth_blockNumber", toQuantity(height));
+        this.stalledHeight = height;
+        const notifications = this.withholdNotifications();
+        return () => {
+            this.stopAnsweringRequests("eth_blockNumber");
+            this.stalledHeight = undefined;
+            notifications.stop();
+        };
+    }
+
     /** Keep every socket open but forward nothing in either direction. */
     blackhole(): void {
         this.isBlackholed = true;
@@ -471,6 +491,25 @@ export class RpcNodeProxy {
                 : undefined;
             if (heldReplies && id !== undefined)
                 this.heldReplyIds.set(id, heldReplies);
+            if (
+                method === "eth_getBlockByNumber" &&
+                this.stalledHeight !== undefined &&
+                Array.isArray(params) &&
+                params[0] === "latest"
+            ) {
+                data = Buffer.from(
+                    JSON.stringify({
+                        jsonrpc: "2.0",
+                        id,
+                        method,
+                        params: [
+                            toQuantity(this.stalledHeight),
+                            ...params.slice(1)
+                        ]
+                    })
+                );
+                isBinary = false;
+            }
             const hold = method ? this.heldMethods.get(method) : undefined;
             if (hold && hold.remaining > 0) {
                 hold.remaining -= 1;

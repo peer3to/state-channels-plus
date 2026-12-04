@@ -2841,7 +2841,7 @@ item on it instead of closing or deleting them.
   head);
 - the event key carries the block hash, the only reorg-aware piece: a log mined again in another
   block is handled as a new log;
-- the runtime clock is synced once per session and never corrects for a reorganization
+- the runtime clock follows new blocks by number and never corrects for a reorganization
   ([`OQ-SPEC-CLOCK-1-Z8TBFE` (Keeping runtime clocks in agreement over a session)](../specification/open-questions.md#oq-spec-clock-1-z8tbfe));
 - the join candidate rule "promote on the canonical event, roll back on reorg" in
   [`OQ-10-04YNC4` (Spectate/join failure-point details)](../specification/open-questions.md#oq-10-04ync4) has no rollback to call.
