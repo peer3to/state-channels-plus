@@ -19,6 +19,7 @@ import {
 } from "@test/fixtures/node/LoggerResponseFixture";
 import { createLoggerSdkFixture } from "@test/fixtures/node/LoggerServiceFixture";
 import { recordReportedErrors } from "@test/fixtures/RuntimeRootObservation";
+import { RuntimeRpcControl } from "@test/fixtures/runtimeRpc/RuntimeRpcControl";
 import { deferred } from "@test/utils/deferred";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -991,6 +992,99 @@ describe("LoggerService", function () {
         const channelId = ethers.id("inline channel");
         await sdk.remote.loggerProbe.updateContext({ channelId }).request();
         expect(sdk.logger.getSharedContext().channelId).to.equal(channelId);
+    });
+
+    it("a context update by one logger of a shared family reaches a worker of another service", async () => {
+        const sdk = await createLoggerSdkFixture(receiver, { inlineSdk: true });
+        fixtures.push(sdk);
+        const sibling = await createLoggerSdkFixture(receiver, {
+            inlineSdk: true,
+            vmWorker: true,
+            peerLogger: sdk.logger
+        });
+        fixtures.push(sibling);
+        const close = connectLoggerPeers(sdk, sibling);
+        try {
+            const channelId = ethers.id("shared family channel");
+            sdk.logger.updateSharedContext({ channelId });
+            await waitFor(async () => {
+                const child = await sibling.remote.loggerProbe
+                    .childContext()
+                    .request();
+                return child.channelId === channelId;
+            });
+        } finally {
+            close();
+        }
+    });
+
+    it("a relayed context update does not return to the logger that made it", async () => {
+        const sdk = await createLoggerSdkFixture(receiver, { inlineSdk: true });
+        fixtures.push(sdk);
+        const sibling = await createLoggerSdkFixture(receiver, {
+            inlineSdk: true,
+            vmWorker: true,
+            peerLogger: sdk.logger
+        });
+        fixtures.push(sibling);
+        const close = connectLoggerPeers(sdk, sibling);
+        try {
+            const link = [...sibling.clientRoot.connections.keys()].find(
+                (transport) => transport !== sibling.parentTransport
+            )!;
+            const linkControl = RuntimeRpcControl.attach(link);
+            const channelId = ethers.id("no echo channel");
+            sdk.logger.updateSharedContext({ channelId });
+            await waitFor(async () => {
+                const child = await sibling.remote.loggerProbe
+                    .childContext()
+                    .request();
+                return child.channelId === channelId;
+            });
+            expect(
+                linkControl.sent.filter(
+                    (frame) =>
+                        frame.service === "logger" &&
+                        frame.method === "contextUpdate"
+                )
+            ).to.have.length(0);
+        } finally {
+            close();
+        }
+    });
+
+    it("an update that changes nothing is relayed to no worker", async () => {
+        const sdk = await createLoggerSdkFixture(receiver, { inlineSdk: true });
+        fixtures.push(sdk);
+        const sibling = await createLoggerSdkFixture(receiver, {
+            inlineSdk: true,
+            vmWorker: true,
+            peerLogger: sdk.logger
+        });
+        fixtures.push(sibling);
+        const close = connectLoggerPeers(sdk, sibling);
+        try {
+            const channelId = ethers.id("repeated channel");
+            sdk.logger.updateSharedContext({ channelId });
+            await waitFor(async () => {
+                const child = await sibling.remote.loggerProbe
+                    .childContext()
+                    .request();
+                return child.channelId === channelId;
+            });
+            const relayed = () =>
+                sibling.frames.filter(
+                    (frame) =>
+                        frame.service === "logger" &&
+                        frame.method === "contextUpdate"
+                ).length;
+            const before = relayed();
+            sdk.logger.updateSharedContext({ channelId });
+            await sibling.remote.loggerProbe.context().request();
+            expect(relayed()).to.equal(before);
+        } finally {
+            close();
+        }
     });
 
     it("reaches a VM worker owned by an inline SDK", async () => {

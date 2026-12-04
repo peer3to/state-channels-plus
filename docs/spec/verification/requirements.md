@@ -726,7 +726,7 @@ Specification cases tested: 4/5. Untested: T1.P3.
 Specification cases tested: 2/4. Untested: T1.P3, T1.P4.
 
 [`REQ-LOG-4-W5XR7Q` (Every line says where it came from)](../specification/runtime/log-collection.md#req-log-4-w5xr7q)
-Specification cases tested: 4/6. Untested: T1.P4, T1.P5.
+Specification cases tested: 5/7. Untested: T1.P4, T1.P5.
 
 [`REQ-LOG-5-ST6S0G` (Sending twice does not store twice)](../specification/runtime/log-collection.md#req-log-5-st6s0g)
 Specification cases tested: 3/4. Untested: T1.P1.
