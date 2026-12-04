@@ -39,3 +39,4 @@ boundaries, predecessor-post reschedules, per-fork retention) remain with the de
 - `M7 a real post of a parent the writer never signed refuses the upload, and the recheck waits for the moved deadline`: REQ-DISPUTE-PIPE-10-BT8YAR.T1.P20
 - `M8 a parent post landing during timeout construction re-runs the check instead of submitting the stale deadline`: REQ-DISPUTE-PIPE-10-BT8YAR.T1.P21
 - `M9 a window opened before the post-moved deadline keeps the observer from storing a claim the chain refuses`: REQ-DISPUTE-PIPE-10-BT8YAR.T1.P23, REQ-DISPUTE-PIPE-10-BT8YAR.T1.P26
+- `a silent writer's timeout dispute whose upload every remaining member's node refuses at submission, none able to pay its fee → the members stay alive with no host error and dispute again; once they can pay, their disputes land, the reduction installs the successor fork and the members play on`: REQ-DISPUTE-PIPE-4-3YVDSA.T1.P18

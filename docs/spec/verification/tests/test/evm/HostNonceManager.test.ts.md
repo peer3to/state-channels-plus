@@ -46,6 +46,12 @@ transaction nor its replacement is counted under its selector. Without replaceme
 the recovered response neither wait ever ends, and the test timeout fails the case. Signing
 confinement and port-crossing rules belong to the p2p runtime suites, not here.
 
+Two shared-node cases classify failed sends. The unpayable transfer above, sent with an explicit limit,
+must reject with the node's funds error, `isRefusedSubmission` must hold for that rejection, and the
+wallet's next send must take nonce 0: the refusal took none. A call to a deployed always-reverting
+contract with no limit must reject at its estimate with `CALL_EXCEPTION`, and neither that rejection,
+a plain `Error` nor `undefined` may count as a refused submission.
+
 Two more cases own a node for the same reason. The first records every JSON-RPC request its
 provider sends, through the provider's `debug` events. It waits past the provider's 250 ms request
 cache so that no read from setup is reused, then sends one call through the manager with legacy
@@ -83,6 +89,8 @@ answer held until after the cut, settles, mines and keeps nonce 0.
 - `sends its replacement-scan start-block read in the same request as the broadcast`: none
 - `recovers a transaction the node accepted when the broadcast's block-number read failed`: none
 - `records nothing for a broadcast the node rejected`: UNIT-TEST-GAS-USAGE-RECORDER-1-F2H4X8.P10, REQ-SDK-ARCH-6-8DE4ER.T1.P10
+- `marks a broadcast the node refused and does not hold as a refused submission`: UNIT-TEST-HOST-NONCE-MANAGER-1-Y9EAEB.P1
+- `does not mark a send that fails before its broadcast, nor an error it never threw, as a refused submission`: UNIT-TEST-HOST-NONCE-MANAGER-1-Y9EAEB.P2
 - `leaves a deployment out of the table`: UNIT-TEST-GAS-USAGE-RECORDER-1-F2H4X8.P11
 - `cannot create another nonce owner by reconnecting`: none
 - `recovers an indeterminate nonce lazily on the next send`: none

@@ -11,6 +11,7 @@ import {
     chainNonceReader,
     countFinalizedBlocks,
     disputeOmittedJoin,
+    drainNativeBalance,
     exitOnLeaveTurn,
     latestRequestToResponderBehindChainFork,
     latestSyncFromResponderBehindDerivedFork,
@@ -21,6 +22,7 @@ import {
     recordedForceJoinDeadlineDelays,
     recordHostErrors,
     recordSnapshotPostWaitResults,
+    refundNativeBalance,
     runLeaveCheck,
     stageInboundBlockedExit,
     stageExitPostAndOwnDisputeHeld,
@@ -1130,6 +1132,60 @@ describe("Unit: bot-connection fixes", function () {
                     .control(leaver)
                     .stub.restoreStateSnapshotPost()
                     .request();
+            }
+        });
+
+        it("U72: an exit post the node refuses at submission, the leaver unable to pay its fee, is logged and not fatal: once the leaver can pay, a later finalized block's post lands the exit with no dispute", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 0);
+            const leaver = h.getPeer(1);
+            const disputes = await h.rpcStub.recordDisputeSubmissions(
+                leaver.index
+            );
+            const posts = await recordSnapshotPostWaitResults(h, leaver);
+            const logs = await recordLeaveChannelLogs(h, leaver);
+            const exit = exitOnLeaveTurn(leaver);
+            const refusedLogs = async () =>
+                (await logs.entries()).filter(
+                    (entry) =>
+                        entry.message ===
+                        "The node refused the exit snapshot post at submission"
+                );
+            try {
+                const drained = await drainNativeBalance(h, leaver);
+                await leaver.p2pInstance.p2pSigner.leaveChannel();
+                await h.transition.keepAuthoringUntil({
+                    until: () => exit() !== undefined,
+                    waitForPeers: [0, 1, 2],
+                    maximumBlocks: 6
+                });
+                await exit();
+                // the finalized exit block makes the leaver post, and the
+                // node refuses the post: no custom error, nothing mined
+                expect((await posts.resultsWait(1))[0]).to.equal("failed");
+                await waitFor(
+                    async () => (await refusedLogs()).length >= 1,
+                    h.event.protocolEventTimeoutMs()
+                );
+                expect(JSON.stringify((await refusedLogs())[0].meta)).to.match(
+                    /insufficient funds|enough funds/
+                );
+                // no detached error: settleDetached throws on one
+                await TestSession.settleDetached();
+                expect(leaver.eventSpies.onLeftChannel?.called).to.equal(false);
+
+                await refundNativeBalance(h, leaver, drained);
+                await h.transition.advanceState({ waitForPeers: [0, 2] });
+                await h.event.waitUntilLeftChannel(leaver.index);
+                expect((await posts.results()).at(-1)).to.equal("posted");
+                expect(
+                    await h.channelManager.getParticipants(h.channelId)
+                ).to.not.include(leaver.address);
+                expect(await disputes.submissions()).to.deep.equal([]);
+                await TestSession.settleDetached();
+            } finally {
+                await logs.restore();
+                await posts.restore();
             }
         });
 

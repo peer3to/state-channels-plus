@@ -48,6 +48,13 @@ raw receipt error names no custom error). The post's rejection still decodes to
 recorded post outcomes, one "The chain refused the exit snapshot post" log entry with that refusal,
 `onLeftChannel` for every member (once for the leaver), the leaver's `NOT_OPENED` status, no host error and
 no detached error.
+The node-refused exit-post case starts three founders and empties the next writer's native balance with one plain
+transfer to another founder, so the node refuses its every transaction at submission. That founder leaves through
+the public leave; its recorded exit posts fail with no custom error on the exit block and on the next finalized
+block, while the chain still lists it and it has no `onLeftChannel`. The other founder then pays the amount back,
+and after one more finalized block the oracles are `onLeftChannel` for the leaver, a last recorded `posted`
+outcome, the chain no longer listing it, one more block played by the two others, no host error and no detached
+error.
 The lone-leaver case starts two founders. Founder 0 exits on its leave turn and its posted exit leaves founder 1
 alone; founder 1 then leaves without sending its exit, so its held leave watchdog starts the self-removal dispute,
 which is final at upload and whose reduced state has no participant. The oracles are the closed channel (no open
@@ -74,6 +81,7 @@ while the two founders author, and a block seats it as `PARTICIPATING`.
 - `a late joiner's exit post that runs after its co-leavers' exits closed the channel posts nothing and does not fail, and its runtime stays alive and leaves`: REQ-LIF-10-QR8NQ9.T1.P26
 - `an exit post prepared against the open fork and still unsent when its co-leavers' exits close the channel is rejected at its estimate with RaceConditionSnapshotForkMismatch, logged as a chain refusal, and the leaver's runtime stays alive and leaves`: REQ-LIF-10-QR8NQ9.T1.P27
 - `an exit post whose estimate passed before its co-leavers' exits closed the channel and that is mined after the close reverts in its block, its replay recovers RaceConditionSnapshotForkMismatch, it is logged as a chain refusal, and the leaver's runtime stays alive and leaves`: REQ-LIF-10-QR8NQ9.T1.P28
+- `a leaver whose exit post the node refuses at submission, for want of its fee, stays alive with no host error while the table plays on, and once it can pay a later post lands the exit and it leaves`: REQ-LIF-10-QR8NQ9.T1.P41
 - `public terminal leave settles before disposal and excludes the former signer`: REQ-LIF-10-QR8NQ9.T1.P5
 - `a lone participant's leave that falls back to its self-removal dispute posts the reduced fork that has no participant: the channel closes and the leaver gets onLeftChannel once`: REQ-LIF-10-QR8NQ9.T1.P29
 - `every participant leaves and a JOIN lands before any exit snapshot is posted: the refused exit posts fall back to the leave watchdogs' self-removal disputes, whose reduction seats the joiner as the only participant and keeps the channel open; each leaver gets onLeftChannel once with no abort, the exits and the deposit are counted once, and the joiner authors the next block`: REQ-LIF-10-QR8NQ9.T1.P35

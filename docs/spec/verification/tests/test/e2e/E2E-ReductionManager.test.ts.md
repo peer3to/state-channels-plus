@@ -27,3 +27,4 @@ The empty-dispute-window case runs at the harness evidence floor (`MIN_TEST_TIME
 - `RaceConditionReductionExpectationDoesntMatch aborts and rejects the operation`: INTEGRATION-TEST-DISPUTE-PIPE-1-BPTFY9.P4
 - `an empty dispute set posts replacement evidence and resumes the same reduction`: UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P3
 - `dispute-window recovery defeated → the reduction defers, the peer is not evicted`: none
+- `a silent writer's timeout dispute whose reduce every remaining member's node refuses at submission, none able to pay its fee → the members stay alive with no host error and send it again; once one can pay, its resend lands, the chain adopts the successor fork and the members play on`: REQ-DISPUTE-PIPE-4-3YVDSA.T1.P17

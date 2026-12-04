@@ -13,7 +13,11 @@ import type { Hash } from "@/types/types";
 import { Codec, hash, Type } from "@/utils";
 import { config } from "@/utils/config";
 import { withGasHeadroom } from "@/utils/gas";
-import { stageInboundBlockedExit } from "@test/fixtures/BotConnectionFixesStaging";
+import {
+    drainNativeBalance,
+    refundNativeBalance,
+    stageInboundBlockedExit
+} from "@test/fixtures/BotConnectionFixesStaging";
 import { chainAcceptsDisputeProof } from "@test/fixtures/ChainProofVerdict";
 import { REPLAY_GAS_READ_STUB_FAILURE } from "@test/fixtures/customRpc/harnessControl/services/stub/StubService";
 import { assertDisputeAdmissionRefuses } from "@test/fixtures/DisputeAdmissionStaging";
@@ -48,6 +52,10 @@ import {
     storeForgedInboundProofAboveHead
 } from "@test/fixtures/PrunedInboundStaging";
 import { assertRefusalAfterLiveForkSwitch } from "@test/fixtures/ReductionForkSwitchStaging";
+import {
+    hostBlockSpanMs,
+    recordInfoLogs
+} from "@test/fixtures/RefusedSubmissionStaging";
 import {
     disputeAndKillSharingHeldRead,
     disputeOnHost,
@@ -1672,6 +1680,63 @@ describe("Unit: DisputeManager", function () {
     // contract boundary as the real 4-byte custom-error revert data, so the
     // SDK's own decoder + handler table decide the outcome.
     describe("dispute → upload failure policy", function () {
+        // FIND-CALLDATA-1-SZ02TK: the node refuses an upload it will not admit
+        it("an upload the node refuses at submission, the disputer unable to pay its fee, is logged and not fatal and is disputed again on the next block; once the disputer can pay, its dispute is committed", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 2);
+            const forkId = h.activeForkId!;
+            const writer = await h
+                .control(h.getPeer(0))
+                .query.getNextToWrite()
+                .request();
+            const [disputer, observer] = h.peers.filter(
+                (peer) => peer.address !== writer
+            );
+            // only the disputer answers the silent writer
+            for (const peer of h.peers)
+                if (peer.index !== disputer.index)
+                    await h.rpcStub.suppressTimeoutCheck(peer.index);
+            const logs = await recordInfoLogs(h, disputer, ["disputeManager"]);
+            const tasks = await h.rpcStub.recordScheduledTasks(disputer.index);
+            const REFUSED = "The node refused the dispute upload at submission";
+            try {
+                const drained = await drainNativeBalance(h, disputer);
+                await waitFor(
+                    async () => (await logs.count(REFUSED)) >= 2,
+                    h.event.protocolEventTimeoutMs({
+                        withFirstBlockGrace: true
+                    })
+                );
+                const [refusal] = (await logs.entries()).filter(
+                    (entry) => entry.message === REFUSED
+                );
+                expect(JSON.stringify(refusal.meta)).to.match(
+                    /insufficient funds|enough funds/
+                );
+                expect(
+                    (await tasks.tasks()).filter(
+                        (task) => task.taskName === `redispute-${forkId}`
+                    )[0]?.delayMs
+                ).to.equal(await hostBlockSpanMs(h, disputer));
+                expect(observer.eventSpies.onDisputeCommitted?.called).to.equal(
+                    false
+                );
+                // no detached error: settleDetached throws on one
+                await TestSession.settleDetached();
+
+                await refundNativeBalance(h, disputer, drained);
+                await waitForCommittedDisputeOf(
+                    h,
+                    observer.index,
+                    disputer.address
+                );
+                await TestSession.settleDetached();
+            } finally {
+                await tasks.restore();
+                await logs.restore();
+            }
+        });
+
         it("ErrorCantParticipateInDispute → dispute() resolves and the fork stays undisputed", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 3);
@@ -2654,6 +2719,55 @@ describe("Unit: DisputeManager", function () {
     });
 
     describe("killDispute", function () {
+        // FIND-CALLDATA-1-SZ02TK: the node refuses a kill it will not admit
+        it("a kill the node refuses at submission, the killer unable to pay its fee, is logged and not fatal: killDispute resolves and the kill is sent again on the next block; once the killer can pay, it lands within a kill period no longer than chainFallbackTime, as by default, and slashes the spammer", async function () {
+            const h = TestSession.getHarness();
+            // the defaults' ratio: a resend after chainFallbackTime misses the kill period
+            const { killer, spammer } =
+                await h.scenario.stageUnkilledSpamDispute({
+                    timeConfig: { evidenceTime: 20, chainFallbackTime: 20 }
+                });
+            const logs = await recordInfoLogs(h, killer, ["disputeManager"]);
+            const tasks = await h.rpcStub.recordScheduledTasks(killer.index);
+            const refusals = async () =>
+                (await logs.entries()).filter((entry) =>
+                    entry.message.startsWith(
+                        "killDispute: the node refused the kill"
+                    )
+                );
+            try {
+                const drained = await drainNativeBalance(h, killer);
+                await killStoredDisputeOnHost(h, killer.index);
+                const [refusal] = await refusals();
+                expect(JSON.stringify(refusal.meta)).to.match(
+                    /insufficient funds|enough funds/
+                );
+                expect(
+                    (await tasks.tasks()).filter((task) =>
+                        task.taskName.startsWith("rekill-")
+                    )[0]?.delayMs
+                ).to.equal(await hostBlockSpanMs(h, killer));
+                expect(
+                    await h.query.onChainSlashedParticipants()
+                ).to.not.include(spammer.address);
+                // no detached error: settleDetached throws on one
+                await TestSession.settleDetached();
+
+                await refundNativeBalance(h, killer, drained);
+                await waitFor(
+                    async () =>
+                        (await h.query.onChainSlashedParticipants()).includes(
+                            spammer.address
+                        ),
+                    h.event.protocolEventTimeoutMs()
+                );
+                await TestSession.settleDetached();
+            } finally {
+                await tasks.restore();
+                await logs.restore();
+            }
+        });
+
         it("no stored fraud proof → killDispute rejects, nothing is submitted", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 3);

@@ -313,7 +313,9 @@ Observed 2026-11-02 on peer3-testnet, poker table `game1`
 size exceeds the maximum allowed size`.
 - The refusal reached `ReductionExecutor.submitDetached` as an unclassified error and ended every
   participant's runtime fatally at once. With no participant left, no newcomer could pass the
-  initial sync, so the table stayed dead.
+  initial sync, so the table stayed dead. Since 2026-12-04 such a refusal is logged and the reduction sent again
+  instead of being fatal ([`FIND-CALLDATA-1-SZ02TK`](open-findings.md#find-calldata-1-sz02tk)); the
+  size bound remains an open engineer decision.
 
 The size grows with the number of disputes in the window (up to one per participant for the same
 fault), with the milestones per state proof, and with the application's block size. The local
@@ -437,6 +439,21 @@ A first observed failure is
 reachable protocol state, by design and not by chance: each submission path needs a stated bound
 that holds for the worst case it can reach, and a test chain that enforces the limit.
 
+**Update (2026-12-04):** a reduction, dispute upload or kill that the node refuses at submission
+(its pool does not admit the transaction and does not hold it: `HostNonceManager` marks it,
+`isRefusedSubmission`) is logged and sent again on the next block, instead of being fatal. Not after `chainFallbackTime`: by default it equals `evidenceTime`, so a resent kill or evidence upload would always miss its period; a resent kill whose kill period ends first is logged as an error. On
+the public testnet a seated player's timeout produced a 67,204-byte reduction above the chain's free-lane
+calldata cap; the node refused it as paid, and each refusal ended a bot. The retry does not bound
+transaction size: a transaction the node never admits is refused on every attempt. The size bound
+remains an open engineer decision. Mapped:
+[`REQ-DISPUTE-PIPE-4-3YVDSA.T1.P17`](../specification/disputes/dispute-processing.md#req-dispute-pipe-4-3yvdsa.t1.p17)–`.P20`,
+[`UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37`](../implementation/source/src/stateManager/reduction/ReductionExecutor.ts.md#unit-test-reduction-executor-1-dgad37)
+`.P28`–`.P29`,
+[`UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD`](../implementation/source/src/disputeManager/DisputeManager.ts.md#unit-test-dispute-manager-1-sqv6zd)
+`.P57` and
+[`UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB`](../implementation/source/src/disputeManager/DisputeManager.ts.md#unit-test-dispute-manager-4-hc8zrb)
+`.P15`; passed in focused runs only, the full gate is pending.
+
 **Status:** Open; high. Engineer decision pending on the direction.
 
 ## Membership-read ownership consolidation
@@ -484,6 +501,15 @@ see the
 [`REQ-LIF-10-QR8NQ9.T1.P24`](../specification/settlement/lifecycle.md#req-lif-10-qr8nq9.t1.p24) and
 [`REQ-LIF-10-QR8NQ9.T1.P25`](../specification/settlement/lifecycle.md#req-lif-10-qr8nq9.t1.p25) are
 mapped to the refused and fatal exit-post cases, which passed in the recorded full SDK gate.
+
+**Amended (2026-12-04, Luke):** a node's refusal of the exit post at submission (the pool does not
+admit it: `HostNonceManager` rethrows the broadcast error of a transaction the node does not hold,
+`isRefusedSubmission`) is logged and posted again like the listed chain refusals, not fatal. On the
+public testnet bots whose free allowance ran out could not pay the post's fee, and each such refusal
+killed the bot. Mapped:
+[`REQ-LIF-10-QR8NQ9.T1.P41`](../specification/settlement/lifecycle.md#req-lif-10-qr8nq9.t1.p41) and
+[`UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P59`](../implementation/source/src/stateManager/membership/LeaveChannelService.ts.md#unit-test-leave-channel-service-1-cx6qh9);
+passed in focused runs only, the full gate is pending.
 
 ## Sync reduction gas and failure attribution
 
