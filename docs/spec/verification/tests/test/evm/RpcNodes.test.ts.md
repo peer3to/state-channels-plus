@@ -12,7 +12,7 @@ ones, restores it, or holds one method's requests, and the proxy records which m
 Oracles compare answers with the node's own HTTP answers and check which proxy saw
 `eth_getBalance`, `eth_sendRawTransaction` or `eth_subscribe`. Absence checks use a one-second
 window as the test input. Transaction receipts are read from the node directly; ethers' receipt
-wait is tested once, with two confirmations, after both sockets reconnected. Further cases blackhole a proxy (socket open, nothing forwarded) to prove the heartbeat ends a silent socket, swallow a forwarded transaction's reply before cutting the node, start a second private chain to prove a node on another chain is refused, and destroy or stop the provider with requests in flight or waiting.
+wait is tested with two confirmations after both sockets reconnected, and once more where the provider closes under it. Further cases blackhole a proxy (socket open, nothing forwarded) to prove the heartbeat ends a silent socket, swallow a forwarded transaction's reply before cutting the node, start a second private chain to prove a node on another chain is refused, and destroy or stop the provider with requests in flight or waiting. One case closes the provider while the head read of an ethers receipt wait on a manual-seal node is held at the proxy: the read is answered, the wait resolves and no rejection is left unhandled.
 
 Three cases seal one contract that stores its creation timestamp on a manual-seal node and wait
 until the wall clock is past that second, so the pending block is later than the latest. A call
@@ -104,6 +104,7 @@ within the one-second window (every node was destroyed).
 - `rejects a read in flight when destroyed`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P9, REQ-CHAINOBS-2-2NCSQ3.T1.P8
 - `rejects a read waiting for a node when destroyed`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P10, REQ-CHAINOBS-2-2NCSQ3.T1.P9
 - `rejects a read waiting for a node when reconnects stop`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P11, REQ-CHAINOBS-2-2NCSQ3.T1.P10
+- `answers a transaction wait's head read in flight before closing, with no unhandled rejection`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P34
 - `rejects the exported chain access startup when no node is reachable and destroys every node`: UNIT-TEST-RUNTIME-CHAIN-URLS-1-VRHEVW.P13, REQ-CHAINOBS-4-JA3YF8.T1.P7
 - `starts the runtime chain context without waiting for a silent node`: UNIT-TEST-RUNTIME-CHAIN-URLS-1-VRHEVW.P7, REQ-CHAINOBS-1-5JTHY8.T1.P7
 - `logs nothing and leaves no unhandled rejection when destroyed during a connection attempt`: UNIT-TEST-RPC-NODE-1-VTXH1M.P9
