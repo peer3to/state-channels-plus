@@ -946,8 +946,8 @@ describe("browser tier environment", function () {
     });
 
     it("keeps the launch policy loadable by the CommonJS suite and both gates", function () {
-        // Node only unflagged require(esm) in 22.12 and CI pins Node 20, so a
-        // gate helper this file requires has to stay CommonJS.
+        // Node only unflagged require(esm) in 22.12, so a gate helper this
+        // file requires stays CommonJS.
         expect(
             fs.existsSync(
                 path.join(REPO_TEST_DIR, "browser", "chromiumLaunch.js")
