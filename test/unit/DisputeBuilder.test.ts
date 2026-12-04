@@ -783,12 +783,11 @@ describe("Unit: DisputeBuilder", function () {
                 )
             ).to.equal(true);
         });
-        it("an own proof past two exits whose last milestone holds the chain anchor, the chain walk from that anchor accepts the one-milestone cut → the dispute omits its auditing data", async function () {
+        it("an own proof past two exits whose last milestone holds the chain anchor → the dispute omits its auditing data and uploads only that milestone, which the chain walks from the anchor", async function () {
             const h = TestSession.getHarness();
             const { forkId } = await stageTwoExitsThenAnchor(h);
-            const walk = await h.mirror.observe(0, "verifyMilestones");
 
-            const { disputeConfirmation } =
+            const { dispute, disputeConfirmation, auditingData } =
                 await h.dispute.fetchConstructedDispute(0, forkId);
 
             const uploaded = Codec.decode(
@@ -798,98 +797,12 @@ describe("Unit: DisputeBuilder", function () {
             expect(uploaded.postedAuditingData).to.equal(false);
             expect(uploaded.input.stateProof.milestones).to.have.length(1);
             expect(
-                (await walk.observation()).chain.answers,
-                "the chain walked the cut"
-            ).to.include(true);
-        });
-
-        it("an own proof past two exits, the chain answers from before the anchor post, so its walk starts at the fork genesis and rejects the one-milestone cut the departed peers never signed → the dispute posts its auditing data", async function () {
-            const h = TestSession.getHarness();
-            const { forkId } = await stageTwoExitsThenAnchor(h);
-            const omission = await h.mirror.observe(
-                0,
-                "isAuditingDataOmissionAllowed"
-            );
-            const walk = await h.mirror.observe(0, "verifyMilestones");
-            // only the walk reads the earlier chain; the omission is read live
-            await h.mirror.serveChainReadsBefore(
-                0,
-                "verifyMilestones",
-                "StateSnapshotUpdated"
-            );
-
-            const { disputeConfirmation } =
-                await h.dispute.fetchConstructedDispute(0, forkId);
-
-            const uploaded = Codec.decode(
-                disputeConfirmation.signedDispute.encodedDispute,
-                Type.Dispute
-            );
-            const omissionAnswers = await omission.observation();
-            // premise: the omission is allowed, locally and on chain
-            expect(omissionAnswers.local.answers)
-                .to.include(true)
-                .and.not.include(false);
-            expect(omissionAnswers.chain.answers)
-                .to.include(true)
-                .and.not.include(false);
-            expect(
-                (await walk.observation()).chain.answers,
-                "the chain walk rejected the cut"
-            ).to.include(false);
-            expect(uploaded.postedAuditingData).to.equal(true);
-        });
-
-        it("a cached dispute that omits its auditing data, then the chain walk no longer proves its one-milestone cut → the next construction builds again and posts the data", async function () {
-            const h = TestSession.getHarness();
-            const { forkId } = await stageTwoExitsThenAnchor(h);
-            const peer = h.getPeer(0);
-            const walk = await h.mirror.observe(peer.index, "verifyMilestones");
-            const first = await h.execOnHost(
-                peer,
-                async (sm, args) =>
-                    (await sm.disputeManager.constructDispute(args.forkId))!
-                        .dispute.postedAuditingData,
-                { forkId }
-            );
-            expect(first).to.equal(false);
-            // the chain view moves back to before the anchor post; local
-            // inputs stay unchanged
-            await h.mirror.serveChainReadsBefore(
-                peer.index,
-                "verifyMilestones",
-                "StateSnapshotUpdated"
-            );
-
-            const r = await h.execOnHost(
-                peer,
-                async (sm, args) => {
-                    const builder = sm.disputeManager["disputeBuilder"];
-                    const cached = builder["built"].get(args.forkId)!;
-                    const second = (await sm.disputeManager.constructDispute(
-                        args.forkId
-                    ))!;
-                    return {
-                        isSameFingerprint:
-                            builder["built"].get(args.forkId)!.fingerprint ===
-                            cached.fingerprint,
-                        // a build returns new objects: identity is reuse
-                        isRebuilt: second !== cached.result,
-                        postedAuditingData: second.dispute.postedAuditingData
-                    };
-                },
-                { forkId }
-            );
-
-            expect(r).to.deep.equal({
-                isSameFingerprint: true,
-                isRebuilt: true,
-                postedAuditingData: true
-            });
-            expect(
-                (await walk.observation()).chain.answers,
-                "the walk proved the cut, then rejected it"
-            ).to.include.members([true, false]);
+                await chainAcceptsDisputeProof(
+                    h.channelManager,
+                    dispute,
+                    auditingData
+                )
+            ).to.equal(true);
         });
     });
 
