@@ -247,7 +247,7 @@ and a node's error notification MUST be taken after the pushes that arrived befo
 When the light client root ends because its worker died or its connection failed, the chain access MUST
 log an error. A read in flight MUST fail and fall back to the endpoint, logged and counted as
 [`REQ-LC-3-W7RRHM`](light-client.md#req-lc-3-w7rrhm) requires. The next read the light client may answer
-MUST start a new root, also when the root ended before the chain access recorded it, and from then on the chain access MUST have the endpoints sync every
+MUST start a new root. This includes a root that ended before the chain access recorded it as its root. From then on the chain access MUST have the endpoints sync every
 subscription again, so that the new root holds what they push; what the ended root held is not used. A
 root that reports an error and stays open MUST be logged as an error and kept.
 
@@ -329,7 +329,8 @@ estimate, so that a heavy estimate does not hold the thread for its whole durati
 
 **<a id="req-lc-21-6c48mg"></a>`REQ-LC-21-6C48MG` — A call with a gas limit, with value, or that fails without reverting is answered from proven state where it can be.**
 A call that names a gas limit MUST run with that limit at the chain's prices ([`REQ-LC-19-40H4CC`](light-client.md#req-lc-19-40h4cc)),
-and fee fields at zero change nothing in it. A call that uses more gas than its limit, the gas of its proof size
+and fee fields at zero change nothing in it. A call whose gas limit is above the gas limit of the block it runs at, or below its intrinsic gas,
+MUST be sent to the endpoint. A call that uses more gas than its limit, the gas of its proof size
 included, which the chain refuses as it does the gas of its execution, MUST be answered with the error the endpoint gives
 for it. A call that needs gas within 5% of its limit, and one that reaches a precompile whose price the local hardfork gives
 below the chain's, MUST be sent to the endpoint, because the model may undercount what the chain uses. A call that
