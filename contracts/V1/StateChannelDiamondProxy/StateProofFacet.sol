@@ -156,8 +156,13 @@ contract StateProofFacet is StateChannelCommon {
      * The dispute's block X at `blockIndex` of milestone `milestoneIndex`, one its walk checks, is at the height of a
      * threshold-final state F of the same fork (`proof.finalProof`) and commits another snapshot: the dispute's
      * history conflicts with the final history. Only F's own height is compared: the final proof proves the snapshot
-     * at that height, not which blocks lie below it. The checks of the dispute's own data run before the walk of F.
-     * `slashes` are `_conflictSlashes` from X. An empty `slashes` is no kill.
+     * at that height, not which blocks lie below it. When the dispute's agreed block B (`_latestFinalizedInbound`)
+     * consumed more inbound blocks than F, and those extra blocks hold a JOIN of an address outside F's participants,
+     * F is no evidence against it: F's history never counted that joiner. Extra blocks that only top up F's
+     * participants do not refuse the kill, and neither does a B head the chain neither stores nor holds as the anchor's
+     * head: the prune passed it, so it is below F's. When the dispute's latest finalized point is the walk's start, F
+     * walked from it passes. The checks of the dispute's own data run before the walk of F. `slashes` are
+     * `_conflictSlashes` from X. An empty `slashes` is no kill.
      */
     function isDisputeConflictingWithFinalState(Dispute memory dispute, DisputeConflictsWithFinalState memory proof)
         public
@@ -180,15 +185,37 @@ contract StateProofFacet is StateChannelCommon {
             !decoded || conflicting.transaction.header.channelId != dispute.input.channelId
                 || conflicting.transaction.header.forkId != dispute.input.forkId
         ) return (false, slashes);
+        (bool isKnown, bool isStart, bytes32 agreedInboundHash) = _latestFinalizedInbound(
+            dispute, proof.agreedBlockIndex, proof.agreedSnapshot, proof.finalProof.genesisStateSnapshotData
+        );
+        if (!isKnown) return (false, slashes);
         (bool isFinal, StateSnapshot memory finalPoint, address[] memory finalSigners) =
             _killFinalPointOf(dispute, proof.finalProof);
         if (
             !isFinal || conflicting.transaction.header.transactionCnt != finalPoint.blockHeight
                 || conflicting.stateSnapshotHash == keccak256(abi.encode(finalPoint))
         ) return (false, slashes);
+        if (!isStart && _hasJoinOutsideFinalPoint(dispute.input.channelId, finalPoint, agreedInboundHash)) {
+            return (false, slashes);
+        }
         slashes = _conflictSlashes(dispute, proof.milestoneIndex, proof.blockIndex, finalSigners);
         // a kill must slash at least one proven signer of both histories
         return (slashes.length != 0, slashes);
+    }
+
+    /// The dispute's agreed block, whose inbound head is `agreedInboundHash`, consumed more inbound blocks than F
+    /// (`finalPoint`) and those extra blocks hold a JOIN of an address outside F's participants. A head the chain
+    /// neither stores nor holds as the anchor's head is below the anchor's head, so below F's: no extra blocks.
+    function _hasJoinOutsideFinalPoint(bytes32 channelId, StateSnapshot memory finalPoint, bytes32 agreedInboundHash)
+        internal
+        view
+        returns (bool)
+    {
+        (bool isFound, uint256 agreedInboundHeight) = _resolveInboundHeight(channelId, agreedInboundHash);
+        // F is walked from the same start, and a walk never lowers the inbound height
+        bytes32 finalInboundHash = finalPoint.snapshotData.latestInboundMessageBlockHash;
+        if (!isFound || _inboundHeightOf(channelId, finalInboundHash) >= agreedInboundHeight) return false;
+        return _hasJoinOutside(channelId, agreedInboundHash, finalInboundHash, finalPoint.snapshotData.participants);
     }
 
     /**
@@ -287,6 +314,24 @@ contract StateProofFacet is StateChannelCommon {
         for (uint256 i = 0; i < tally.set.length; i++) {
             if (tally.set[i] != address(0)) slashes[count++] = tally.set[i];
         }
+    }
+
+    /// The stored inbound run above `lowerInboundHash` up to `upperInboundHash` holds a JOIN of an address outside
+    /// `participants` (a top-up of a participant is no such JOIN). The run must be stored down to the lower head: a
+    /// run the chain does not hold, also an upper head that is only the anchor's unstored inbound head, reverts with
+    /// `ErrorInboundMessageBlockNotStored` for the upper head and never reads as a run without JOINs.
+    function _hasJoinOutside(
+        bytes32 channelId,
+        bytes32 upperInboundHash,
+        bytes32 lowerInboundHash,
+        address[] memory participants
+    ) internal view returns (bool) {
+        if (!_isInboundRunStored(channelId, upperInboundHash, lowerInboundHash)) {
+            revert ErrorInboundMessageBlockNotStored(channelId, upperInboundHash);
+        }
+        address[] memory joiners =
+            _derivePendingParticipantsFromInboundHash(channelId, upperInboundHash, lowerInboundHash);
+        return UtilityFacet(utilityFacetAddress).subtractAddressArrays(joiners, participants).length != 0;
     }
 
     /// The regression's agreed block B is threshold-final by the walk's rule: the dispute's walk with its last milestone
@@ -406,6 +451,86 @@ contract StateProofFacet is StateChannelCommon {
         }
         if (blockIndex < boundaryEnd) return false;
         return !canUseOnChainSnapshot || challengedBlock.transaction.header.transactionCnt > anchor.blockHeight;
+    }
+
+    /// The first block of the dispute's last milestone. It is the dispute's latest finalized point, except under a
+    /// genesis start with block zero first, where `_latestFinalizedInbound` decides whether block zero is final.
+    /// False `firstDecoded` when the proof has no last-milestone block or that block does not decode.
+    function _lastMilestoneFirstBlock(Dispute memory dispute)
+        internal
+        view
+        returns (bool firstDecoded, Block memory firstBlock)
+    {
+        MilestoneProof[] memory milestones = dispute.input.stateProof.milestones;
+        if (milestones.length == 0) return (false, firstBlock);
+        BlockConfirmation[] memory lastRun = milestones[milestones.length - 1].blockConfirmations;
+        if (lastRun.length == 0) return (false, firstBlock);
+        return UtilityFacet(utilityFacetAddress).tryDecodeBlock(lastRun[0].signedBlock.encodedBlock);
+    }
+
+    /// The inbound head of the dispute's agreed block B, for its latest finalized point G. G is the first block of the
+    /// dispute's last milestone, or the same-fork anchor when that is at or above it (`_lastMilestoneFirstBlock`); the
+    /// anchor as G is read from the chain, with its own inbound head, and B is not read. B is the block at
+    /// `agreedBlockIndex` of the last milestone, at or above G: G and B must be on the dispute's channel and fork and B
+    /// must commit `agreedSnapshot`. Under a genesis start with B = G = block zero, block zero is G only when the
+    /// dispute's last milestone finalizes it (walked with `genesisStateSnapshotData`); an unfinalized block zero
+    /// finalizes nothing, so G is the fork genesis. `isStart` when G is the walk's start (the anchor or the fork
+    /// genesis). False `isKnown` when G or B cannot be read, the snapshot is not the one B commits, or the last
+    /// milestone does not walk from the genesis.
+    function _latestFinalizedInbound(
+        Dispute memory dispute,
+        uint256 agreedBlockIndex,
+        StateSnapshot memory agreedSnapshot,
+        SnapshotData memory genesisStateSnapshotData
+    ) internal view returns (bool isKnown, bool isStart, bytes32 inboundHash) {
+        (bool firstDecoded, Block memory firstBlock) = _lastMilestoneFirstBlock(dispute);
+        if (!firstDecoded) return (false, false, bytes32(0));
+        (bool canUseOnChainSnapshot, StateSnapshot memory anchor) =
+            _getAnchorSnapshot(dispute.input.channelId, dispute.input.forkId);
+        if (canUseOnChainSnapshot && firstBlock.transaction.header.transactionCnt <= anchor.blockHeight) {
+            return (true, true, anchor.snapshotData.latestInboundMessageBlockHash);
+        }
+        BlockConfirmation[] memory lastRun =
+        dispute.input.stateProof.milestones[dispute.input.stateProof.milestones.length - 1].blockConfirmations;
+        if (agreedBlockIndex >= lastRun.length) return (false, false, bytes32(0));
+        (bool agreedDecoded, Block memory agreedBlock) =
+            UtilityFacet(utilityFacetAddress).tryDecodeBlock(lastRun[agreedBlockIndex].signedBlock.encodedBlock);
+        if (
+            !agreedDecoded || firstBlock.transaction.header.channelId != dispute.input.channelId
+                || firstBlock.transaction.header.forkId != dispute.input.forkId
+                || agreedBlock.transaction.header.channelId != dispute.input.channelId
+                || agreedBlock.transaction.header.forkId != dispute.input.forkId
+                || agreedBlock.stateSnapshotHash != keccak256(abi.encode(agreedSnapshot))
+        ) return (false, false, bytes32(0));
+        if (!canUseOnChainSnapshot && firstBlock.transaction.header.transactionCnt == 0 && agreedBlockIndex == 0) {
+            (bool isWalked, StateSnapshot memory finalized) =
+                _genesisZeroFinalizedSnapshot(dispute, agreedSnapshot, genesisStateSnapshotData);
+            if (!isWalked) return (false, false, bytes32(0));
+            if (keccak256(abi.encode(finalized)) != firstBlock.stateSnapshotHash) {
+                return (true, true, finalized.snapshotData.latestInboundMessageBlockHash);
+            }
+        }
+        return (true, false, agreedSnapshot.snapshotData.latestInboundMessageBlockHash);
+    }
+
+    /// The walk of the dispute's last milestone alone from the fork genesis, with `finalizedSnapshot` as its hop
+    /// evidence: its finalized snapshot is block zero's when the run reaches the threshold, else the genesis.
+    function _genesisZeroFinalizedSnapshot(
+        Dispute memory dispute,
+        StateSnapshot memory finalizedSnapshot,
+        SnapshotData memory genesisStateSnapshotData
+    ) internal view returns (bool isWalked, StateSnapshot memory finalized) {
+        MilestoneProof[] memory milestones = dispute.input.stateProof.milestones;
+        ProofWalkInput memory input;
+        input.channelId = dispute.input.channelId;
+        input.forkId = dispute.input.forkId;
+        input.stateProof.milestones = new MilestoneProof[](1);
+        input.stateProof.milestones[0] = milestones[milestones.length - 1];
+        input.genesisStateSnapshotData = genesisStateSnapshotData;
+        input.milestoneSnapshots = new StateSnapshot[](1);
+        input.milestoneSnapshots[0] = finalizedSnapshot;
+        ProofWalkResult memory walk = _walkStateProof(input, stateSnapshots[input.channelId]);
+        return (walk.valid, walk.finalizedSnapshot);
     }
 
     /**

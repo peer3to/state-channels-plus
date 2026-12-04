@@ -407,12 +407,11 @@ describe("E2E: dispute validation / dispute final point regression", function ()
         await h.assert.dispute.slashedOnChainExactly([alice.address]);
     });
 
-    it("the colluders prove a side-chain final point below seated Charlie's JOIN at the height of his last milestone's first block, which they also signed -> the conflict kills Charlie's honest dispute, exactly Alice and Bob are slashed, and Charlie keeps his seat", async function () {
+    it("the colluders prove a side-chain final point below seated Charlie's JOIN at the height of his last milestone's first block B, which consumed the JOIN -> the chain refuses the conflict, the attempt slashes its sender, and Charlie's dispute stays committed", async function () {
         const h = TestSession.getHarness();
         const { history, dispute, conflict } =
             await stageSideChainCountersAgainstCharlie(h);
         const alice = h.getPeer(history.aliceIndex);
-        const bob = h.getPeer(history.bobIndex);
         const charlie = h.getPeer(history.charlieIndex);
 
         const tx =
@@ -433,15 +432,20 @@ describe("E2E: dispute validation / dispute final point regression", function ()
             );
         await tx.wait();
 
-        const kill = await readDisputeKill(h, charlie.address);
-        expect(kill.killer).to.equal(alice.address);
-        expect(kill.appliedProofTypes).to.deep.equal([
-            DisputeFraudProofType.DisputeConflictsWithFinalState
-        ]);
-        // the conflict reads no inbound: Alice and Bob signed both blocks at that height
-        await h.assert.dispute.slashedOnChainExactly([
-            alice.address,
-            bob.address
-        ]);
+        // the inbound B consumed above the side-chain point's head holds Charlie's JOIN, outside its participants
+        const kills = await h.channelManager.queryFilter(
+            h.channelManager.filters.DisputeKilled(h.channelId)
+        );
+        expect(
+            kills.filter((log) => log.args.disputer === charlie.address),
+            "no kill of Charlie's dispute lands"
+        ).to.have.length(0);
+        expect(
+            await h.channelManager.getWindowCommitments(
+                h.channelId,
+                dispute.input.forkId
+            )
+        ).to.include(hash(Codec.encode(dispute, Type.Dispute)));
+        await h.assert.dispute.slashedOnChainExactly([alice.address]);
     });
 });

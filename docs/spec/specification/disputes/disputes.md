@@ -330,10 +330,15 @@ with those assumptions and disclose those assumptions." `reduce` is unchanged; i
   so a dispute that lists fewer slashes or an older inbound tip changes neither.
 - The regression kill compares inbound at an agreed block B of the dispute's last milestone that
   the chain proves final by the threshold and virtual voting, and whose snapshot the sender holds.
-  The conflict kill needs no snapshot of the dispute: a last milestone that spans an auditor's final
-  point Y's height and holds another block there is killed at Y even when its first block was
-  pruned (design owner's decision, review of 2026-12-04, point 2: "If they differ, prove Y final and
-  use the same-height conflict proof to kill the dispute.").
+  The conflict kill names its block X at the final point's height by its milestone and block index
+  and also names an agreed block B of the last milestone with its snapshot: it is refused when the
+  inbound B consumed above the final point's head holds a JOIN of an address outside the final
+  point's participants. A last milestone that spans an auditor's final point Y's height and holds
+  another block there is killed at Y (design owner's decision, review of 2026-12-04, point 2: "If
+  they differ, prove Y final and use the same-height conflict proof to kill the dispute."), but only
+  by a sender that can name B: an auditor that holds no snapshot of any block of that milestone
+  cannot, and the chain refuses its conflict
+  ([`OQ-SPEC-OMIT-1-78TWZY` (The one-milestone omitted-data dispute)](../open-questions.md#oq-spec-omit-1-78twzy)).
 - A B that the chain cannot prove final is refused ([fraud-proofs.md §3](./fraud-proofs.md)); the
   sender pairs each final point with the lowest agreed block above it, which has the most linked
   later blocks whose signatures count.
@@ -341,8 +346,9 @@ with those assumptions and disclose those assumptions." `reduce` is unchanged; i
 The design owner's B2 (2026-11-30): "accommodate reduce to work with those assumptions and disclose
 those assumptions". Decided (2026-12-04): implementation choice under the design owner's B2: the
 `reduce` rule is unchanged, and its assumptions are disclosed above. The forged tail on a pruned
-first block does not break the first one: its block at an auditor's final point's height conflicts
-with that final point and is killed
+first block does not break the first one when the auditor can name the dispute's agreed block: its
+block at the auditor's final point's height conflicts with that final point and is killed. An
+auditor that holds no snapshot of any block of that milestone cannot name it, so it has no such kill
 ([`OQ-SPEC-OMIT-1-78TWZY` (The one-milestone omitted-data dispute)](../open-questions.md#oq-spec-omit-1-78twzy)). An old dispute whose disputer signed no
 block above it does not break them while an honest participant uploads its newer view in the
 evidence period ([`OQ-SPEC-NOTLATEST-1-HFXNSJ` (A disputer that signed no block above its dispute)](../open-questions.md#oq-spec-notlatest-1-hfxnsj)).
@@ -583,8 +589,11 @@ head can point to a forged block whose balance cannot be added; the total sum ma
 invalid instead of a revert that would stop every honest audit and the on-chain counter, and an
 out-of-gas in the sum reverts so a low gas limit never becomes a verdict. The final-point counters
 protect a joiner's final history only when someone sends the kill in the kill period (§5). The
-conflict compares no inbound heights, and the regression counts every consumed inbound block, a
-top-up as much as a JOIN. Known residual: colluders whose side final point consumed more inbound
+conflict counts only a JOIN of an address outside the final point's participants that the
+dispute's agreed block consumed above the final point's inbound head, and the regression counts
+every consumed inbound block, a top-up as much as a JOIN. Known residual: a colluder whose own JOIN
+from a fresh address is consumed in a divergent history above an honest final point refuses the
+conflict counter against that history. Known residual: colluders whose side final point consumed more inbound
 than a later joiner's honest forced-inclusion dispute can kill that dispute; the kill slashes only
 the signers of both histories, not the joiner. Unresolved size bounds, timeout
 edges, and reducer eligibility are security gaps tracked by the linked questions and audit findings.

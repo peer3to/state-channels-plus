@@ -1201,14 +1201,24 @@ can audit forward from the retained state. If they differ, prove Y final and use
 conflict proof to kill the dispute." This answers the case raised on 2026-12-03: an omitted-data
 dispute whose last milestone starts at a block G below the auditor's final point Y, which the auditor
 pruned, holds honest blocks, forks below Y and ends in a forged tail above every block the disputer
-signed. Its block at Y's height commits another snapshot, so the auditor kills it with
-`DisputeConflictsWithFinalState` at Y, with no snapshot of G
+signed. Its block at Y's height commits another snapshot, so an auditor that can name an agreed
+block of that milestone kills it with `DisputeConflictsWithFinalState` at Y
 ([fraud-proofs.md §3](disputes/fraud-proofs.md)). The kill slashes the signers of both Y and the
 forked blocks from that height on, and an empty set is no kill
 ([`OQ-SPEC-KILL-SLASH-1-SKT6EY`](open-questions.md#oq-spec-kill-slash-1-skt6ey)): a forked branch that only a puppet
 joiner outside Y's participants signs from Y's height on is not killed by it. Not built: posting G's
 snapshot, a wider `NotLatestState`, the dispute's inbound anchor as the bound, keeping the snapshots
 above the anchor, and the rule that everyone must also sign the last milestone's latest block.
+Built (2026-12-04): the conflict also names the dispute's agreed block B, a block of the last
+milestone, with its snapshot, and is refused when the inbound B consumed above Y's inbound head holds
+a JOIN of an address outside Y's participants. It reads B's snapshot, not that of X, the dispute's
+block at Y's height: the sender may not hold X's snapshot, since X is on the other history, and only
+a check from G or B refuses a conflict
+at an early hop when G consumed a later JOIN. An auditor that keeps no snapshot of any block of the
+last milestone (it keeps its anchor, hops, final point, head and tail) cannot name B: its conflict at
+Y can name only G with a snapshot G does not commit, so the chain refuses it, and the auditor accepts
+the dispute. So the same-height conflict of point 2 is not built for that auditor; a JOIN consumed
+between G and X is not covered either, since the lowest B is named. Open for the design owner.
 Affected layers: implementation
 ([DisputeFraudProofFacet](../implementation/source/contracts/V1/StateChannelDiamondProxy/DisputeFraudProofFacet.sol.md)),
 verification.

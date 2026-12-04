@@ -11,6 +11,7 @@ import { Block, StateSnapshot } from "@/models";
 import {
     type AgreedBlock,
     type FinalHistoryCandidates,
+    selectAgreedBlock,
     selectAgreedBlocks,
     selectFinalHistoryCandidates
 } from "@/stateManager/dispute/selectFinalHistoryCandidates";
@@ -448,19 +449,27 @@ export default class DisputeValidationService {
     ) {
         const { forkId, stateProof } = dispute.input;
         const anchor = await this.agreementManager.getChainAnchor(forkId);
+        const agreedBlocks = this.findAgreedBlocks(dispute, evidence);
         const candidates = selectFinalHistoryCandidates(
             forkId,
             stateProof,
             history,
-            this.findAgreedBlocks(dispute, evidence),
+            agreedBlocks,
             anchor?.blockHeight
         );
+        const agreed = selectAgreedBlock(
+            agreedBlocks,
+            evidence.milestoneSnapshots.at(-1)
+        );
         return [
-            ...(await this.findConflictsWithFinalStateCounters(
-                dispute,
-                history,
-                candidates
-            )),
+            ...(agreed
+                ? await this.findConflictsWithFinalStateCounters(
+                      dispute,
+                      agreed,
+                      history,
+                      candidates
+                  )
+                : []),
             ...(await this.findFinalPointRegressionCounters(
                 dispute,
                 evidence,
@@ -471,7 +480,7 @@ export default class DisputeValidationService {
     }
 
     /**
-     * The agreed blocks B a regression can measure from
+     * The agreed blocks B a final-history kill can measure from
      * (`selectAgreedBlocks`): the first block of the dispute's last milestone
      * counts with `evidence`'s snapshot of it (the posted data, else this
      * peer's stored snapshot); a block of this peer's own history counts with
@@ -521,11 +530,14 @@ export default class DisputeValidationService {
      * conflict, even when this peer holds a block there. Each conflict is
      * offered to the chain with the prefix that proves that point; every one
      * the chain accepts is a counter. A block the dispute's walk does not
-     * check is no conflict. The conflicts come from `candidates`
-     * (`selectFinalHistoryCandidates`).
+     * check is no conflict.
+     * The chain also compares the final point's inbound height with that of
+     * the dispute's agreed block (`agreed`, `selectAgreedBlock`). The
+     * conflicts come from `candidates` (`selectFinalHistoryCandidates`).
      */
     private async findConflictsWithFinalStateCounters(
         dispute: DisputeStruct,
+        agreed: AgreedBlock,
         history: FinalHistory,
         candidates: FinalHistoryCandidates
     ) {
@@ -539,7 +551,7 @@ export default class DisputeValidationService {
             const finalizedSnapshot = StateSnapshot.from(
                 finalProof.milestoneSnapshots.at(-1)!
             );
-            const proof = { finalProof, ...conflict };
+            const proof = { finalProof, ...conflict, ...agreed };
             const slashes = await this.acceptedSlashes(
                 this.stateChannelManagerContract.isDisputeConflictingWithFinalState.staticCall(
                     dispute,

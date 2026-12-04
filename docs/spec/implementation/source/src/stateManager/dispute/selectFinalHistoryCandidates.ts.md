@@ -24,13 +24,16 @@ The conflict and regression candidates of one dispute proof against one final hi
 
 ## UNIT-TEST-SELECT-AGREED-BLOCK-1-Q66JNG
 
-The agreed blocks of the regression kill: the blocks of the dispute's last milestone whose snapshot this peer can name, in run order (`selectAgreedBlocks`).
+The agreed blocks of the final-history kills: the blocks of the dispute's last milestone whose snapshot this peer can name, in run order, for the regression (`selectAgreedBlocks`), and the one block B the conflict names (`selectAgreedBlock`).
 
-- Setup: Call `selectAgreedBlocks` with a factory last milestone of blocks 9, 10 and 11 of one fork, each committing its own factory snapshot, a first-block snapshot or none, and a chosen set of held block snapshots
-- Oracle: The returned indexes with the hashes of their snapshots
+- Setup: Call `selectAgreedBlocks` with a factory last milestone of blocks 9, 10 and 11 of one fork, each committing its own factory snapshot, a first-block snapshot or none, and a chosen set of held block snapshots; call `selectAgreedBlock` with chosen agreed blocks and an evidence first-block snapshot or none
+- Oracle: The returned indexes with the hashes of their snapshots, or undefined
 
 - [x] `UNIT-TEST-SELECT-AGREED-BLOCK-1-Q66JNG.P1` — the first block commits the given snapshot and a later block is held: both, in run order
 - [x] `UNIT-TEST-SELECT-AGREED-BLOCK-1-Q66JNG.P2` — no snapshot of the first block, two later blocks held: both, in run order
 - [x] `UNIT-TEST-SELECT-AGREED-BLOCK-1-Q66JNG.P3` — a given snapshot the first block does not commit and a later block held: the later block alone
 - [x] `UNIT-TEST-SELECT-AGREED-BLOCK-1-Q66JNG.P4` — a held block of another fork: skipped
 - [x] `UNIT-TEST-SELECT-AGREED-BLOCK-1-Q66JNG.P6` — no block held and no snapshot of the first block: none
+- [x] `UNIT-TEST-SELECT-AGREED-BLOCK-1-Q66JNG.P7` — `selectAgreedBlock` with agreed blocks at indexes 1 and 2: the conflict's B is the lowest, index 1 with its snapshot, not the evidence snapshot
+- [x] `UNIT-TEST-SELECT-AGREED-BLOCK-1-Q66JNG.P8` — `selectAgreedBlock` with no agreed block and an evidence first-block snapshot: index 0 with that snapshot
+- [x] `UNIT-TEST-SELECT-AGREED-BLOCK-1-Q66JNG.P9` — `selectAgreedBlock` with no agreed block and no evidence snapshot: undefined, so no conflict is offered

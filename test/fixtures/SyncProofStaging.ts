@@ -1821,9 +1821,8 @@ export async function holdCanonicalProofWalk(
  * after the anchor, every timeout check suppressed) and peer 0's served
  * proof with a final point at peer 2's own final height that has consumed
  * a spectator's JOIN more ({@link servingSignedConflictAheadInboundAt}).
- * The conflict kill compares no inbound heights, so it holds both ways:
- * that point as F kills peer 2's own history, and peer 2's final point
- * kills the served one.
+ * With that point as F the conflict kill holds against peer 2's own
+ * history, not the other way: peer 2's history is the side chain.
  * With `belowOwnFinalPoint` the served final point is one below peer 2's
  * own: the proof ends below that final point, and with the served point
  * as F peer 2's later final point regresses its inbound (peer 2 holds the

@@ -741,6 +741,10 @@ describe("Codec", function () {
                 FraudProofType.ForgedInboundMessageBlock
             ],
             [
+                codecValues.conflictingFinalHistoriesProof(),
+                FraudProofType.ConflictingFinalHistories
+            ],
+            [
                 codecValues.disputeNotLatestStateProof(),
                 DisputeFraudProofType.DisputeNotLatestState
             ],

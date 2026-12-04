@@ -740,7 +740,9 @@ export async function stageSideChainCountersAgainstCharlie(
         conflict: {
             finalProof: atAgreed.finalProof,
             milestoneIndex: lastMilestoneIndex,
-            blockIndex: 0
+            blockIndex: 0,
+            agreedBlockIndex: 0,
+            agreedSnapshot: agreedSnapshot.toStruct()
         }
     };
 }

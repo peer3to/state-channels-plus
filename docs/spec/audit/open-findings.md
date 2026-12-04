@@ -830,11 +830,13 @@ invalid-block counter, since the chain checks that counter itself; done. A dispu
 later block is accepted and the auditor uploads its newer view for reduction to choose, decided by
 the design owner on 2026-12-04
 ([`OQ-SPEC-NOTLATEST-1-HFXNSJ` (A disputer that signed no block above its dispute)](../specification/open-questions.md#oq-spec-notlatest-1-hfxnsj)).
-A last milestone that spans the auditor's final point Y's height is compared at Y and needs no
-snapshot of its first block: a match is audited forward from Y, and a block at Y's height that
-commits another snapshot is killed by `DisputeConflictsWithFinalState` at Y. So a forged tail on a
-pruned first block is killed (design owner, review of 2026-12-04, point 2)
+A last milestone that spans the auditor's final point Y's height is compared at Y: a match is audited
+forward from Y, and a block X at Y's height that commits another snapshot is killed by
+`DisputeConflictsWithFinalState` at Y (design owner, review of 2026-12-04, point 2)
 ([`OQ-SPEC-OMIT-1-78TWZY` (The one-milestone omitted-data dispute)](../specification/open-questions.md#oq-spec-omit-1-78twzy)).
+That conflict also names an agreed block B of the last milestone with its snapshot, and the chain
+refuses it when the inbound B consumed above Y's inbound head holds a JOIN of an address outside Y's
+participants ([fraud-proofs.md §3](../specification/disputes/fraud-proofs.md)).
 
 Decided (design owner, 2026-12-02), review §3 point 5: "That block and its snapshot are known to us,
 so we know its inbound height. G is at or below that block, so G's inbound height is ≤ that
@@ -843,12 +845,30 @@ design owner's review of 2026-12-04, point 2, supersedes that upper bound: "Prov
 using the threshold and virtual voting, then use that final point in the comparison with F. A
 matching snapshot alone is not enough." Built 2026-12-04: the regression names an agreed block B of
 the last milestone by its index, with its snapshot, and the chain proves B final by the walk of that
-milestone cut to start at B; the conflict names its block X and carries no snapshot of the dispute
-([fraud-proofs.md §3](../specification/disputes/fraud-proofs.md)). The `uploadDispute` and
-`DisputeCommitted` ABIs are unchanged. A B the chain cannot prove final is refused; the auditor
-pairs each final point with the lowest agreed block above it.
+milestone cut to start at B ([fraud-proofs.md §3](../specification/disputes/fraud-proofs.md)). The
+`uploadDispute` and `DisputeCommitted` ABIs are unchanged. A B the chain cannot prove final is
+refused; the auditor pairs each final point with the lowest agreed block above it.
 
-**Status:** Resolved (2026-12-04).
+Built 2026-12-04, conflict: the conflict names its block X by milestone and block index and names
+B, the lowest agreed block of the last milestone, with its snapshot. The check reads B's snapshot,
+not X's. The sender may not hold X's snapshot, since X is on the other history. Only a check from G
+or B refuses the case where the conflict is at an early hop while G consumed a later JOIN
+(`test_FR2_sideChainFinalPointBelowTheJoinCannotKillTheHonestDisputeThroughAConflict`).
+
+Residual of point 2. An auditor that keeps no snapshot of any block of the dispute's last milestone
+(it keeps its anchor, hops, final point, head and tail) still offers one conflict at Y. Its stored
+evidence fills the missing first-block snapshot with the fork genesis, so `selectAgreedBlock` falls
+back to index 0 with that snapshot. Block 1 does not commit it, so the chain refuses the conflict
+(unknown B). Measured: an omitted-data dispute whose one milestone starts at block 1, below Y, and
+ends in a forged block at Y's height is accepted by that auditor (true, no counter), and the forged
+block at Y's height is not replayed. So the same-height conflict of point 2 is not built for that
+auditor. A JOIN consumed between G and X is not covered either: the lowest B is named, so a JOIN
+after B and at or below X does not refuse the conflict. Evidence: the `DisputeAuditTiers` case "an
+omitted-data dispute whose one milestone starts at block 1, below the auditor's final point Y, and
+ends in a forged block at Y's height, while the auditor holds the snapshot of no block of that
+milestone".
+
+**Status:** Open (2026-12-04), for the design owner.
 
 ## Forks left without an anchor
 
@@ -3044,8 +3064,10 @@ consumed inbound block counts, a top-up as much as a JOIN.
 Each height is the chain's, never a snapshot's own height field: a stored inbound block reads its
 stored height, and the anchor's inbound head reads the anchor's inbound height. Any other head of B
 is below the anchor's head (since 2026-12-03); any other head of F reverts the check, so it neither
-kills nor slashes. `DisputeConflictsWithFinalState` compares no inbound heights (since 2026-12-04):
-two blocks at one height that are both final are fraud by the signers of both. An honest auditor
+kills nor slashes. `DisputeConflictsWithFinalState` names the same agreed-block fields: B is the
+lowest agreed block of D's last milestone, with its snapshot, and the conflict is refused when the
+inbound blocks B consumed above F's inbound head hold a JOIN of an address outside F's participants
+(restored 2026-12-04). An honest auditor
 builds the kill next to the conflict kill, from its own final point and an agreed block of the
 dispute's last milestone whose snapshot it holds, and stores it only when the chain's check agrees
 ([`REQ-FP-7-4DD0D7.T10`](../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7.t10)).
@@ -3054,7 +3076,8 @@ An auditor whose latest final point is not below B uses the final points of its 
 instead, the one with the fewest hops first; it never rebuilds a final proof from block history. The
 stored proof keeps only its minimal form
 ([`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](../specification/storage/proof-store.md#req-proofstore-2-dbn7sy)), so a point that a later hop covers is no such point. A genesis block zero that is not final is not
-proven final, so it is no B.
+proven final, so it is no B of the regression; for the conflict, the latest finalized point is then
+the fork's start state, so an unfinalized block zero never raises the conflict's inbound check.
 
 **Residual:** when the dispute omits its auditing data, the auditor reads B's snapshot from its
 own store, and a node that holds no snapshot of a block of the last milestone builds no regression
@@ -3067,10 +3090,34 @@ that list against the chain before any walk or snapshot lookup, so such a Y is k
 `DisputeOnChainSlashesNotSubset` whether or not the auditor holds B's snapshot
 ([`REQ-FP-7-4DD0D7.T10`](../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7.t10)).
 
-Until 2026-12-04 both checks counted only the JOIN of an address outside the lower point's
-participants, and a colluder's own JOIN refused the conflict counter. Since then the conflict reads
-no inbound and the regression counts every consumed inbound block, so that refusal is gone
-([`REQ-FP-7-4DD0D7.T9`](../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7.t9)).
+Conflict JOIN check (restored 2026-12-04). The conflict counts only a JOIN of an address outside
+F's participants that B consumed above F's inbound head, in the stored inbound run above F's head up
+to B's; a run the chain does not store reverts with `ErrorInboundMessageBlockNotStored`. When G, the
+first block of D's last milestone, is at or below the same-fork anchor, the anchor is the latest
+finalized point and B is not read. Under a genesis start, block zero counts only when the last
+milestone finalizes it. A B snapshot that is unknown or that B does not commit refuses the conflict.
+A B head that the chain neither stores nor holds as the anchor's head counts as no extra inbound.
+
+Why the check is needed. Alice and Bob post the anchor. Charlie joins and is seated. The first block
+B of his last milestone consumed his JOIN. Alice and Bob sign a side chain from the anchor that never
+consumes the JOIN. Its point F, at the height of a block X of Charlie's last milestone, is
+threshold-final over F's participants, which do not include Charlie. Without the check, any node
+whose final history is that side chain (for example a spectator that synced it) kills Charlie's
+honest dispute with the conflict. The fork does not reduce to Charlie's history
+([E2E-SyncInstallDecision.test.ts](../verification/tests/test/e2e/E2E-SyncInstallDecision.test.ts.md),
+the joiner case). The check refuses that conflict, because B consumed a JOIN of an address outside
+F's participants above F's inbound head.
+
+The regression needs no such check. A JOIN outside F's participants that B consumed lies above F's
+inbound head on one linear inbound chain, so B's inbound height is above F's; the regression requires
+B's to be below F's.
+
+Residual, accepted and documented as before: a colluder can post its own JOIN from a fresh address
+and consume it in a divergent history above F; the conflict counter against that history is then
+refused ([`REQ-FP-7-4DD0D7.T9`](../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7.t9)).
+The check reads B's snapshot, not X's, and B is the lowest agreed block; its limits for an auditor
+that holds no snapshot of the last milestone are
+[`FIND-PRUNE-MILESTONE-1-5E7X27`](open-findings.md#find-prune-milestone-1-5e7x27).
 
 A colluder C whose JOIN comes before a pending joiner L's can build a side final point F' that
 consumes C's JOIN but not L's. B of L's honest forced-inclusion dispute consumed less inbound than F',
@@ -3096,8 +3143,10 @@ Kill robustness (2026-11-26): a missing inbound block inside the sender's own fi
 either kill, reverts with `ErrorInboundMessageBlockNotStored` and slashes nobody; the dispute's own
 walk still answers "not linked". The regression proof names no inbound block between the two heads
 and walks no run between them; a hop of B whose consumed inbound run the chain does not store does
-not prove B final, so the regression is refused. The remaining gas limit is
-[`FIND-DISPUTE-7-5XSA8H`](open-findings.md#find-dispute-7-5xsa8h).
+not prove B final, so the regression is refused. The conflict walks the stored run above F's head
+up to B's. The remaining gas limits are
+[`FIND-DISPUTE-7-5XSA8H`](open-findings.md#find-dispute-7-5xsa8h) and
+[`FIND-DISPUTE-8-QQK4MA`](open-findings.md#find-dispute-8-qqk4ma).
 
 A padding attacker cannot push the kill past one transaction's calldata: dispute uploads are capped
 at `maxDisputeUploadBytes` (a deploy parameter, default 30,720 bytes of encoded dispute), so a D at
@@ -3137,19 +3186,20 @@ inbound block it consumes. A long F still costs its own walk.
 
 ### FIND-DISPUTE-8-QQK4MA
 
-**Limit (until 2026-12-04):** the `DisputeConflictsWithFinalState` kill kept its walk of the inbound blocks above F's
-inbound head up to D's (the conflict direction has no hint). Measured (2026-11-26):
+**Limit:** the `DisputeConflictsWithFinalState` kill keeps its walk of the inbound blocks above F's
+inbound head up to B's (the conflict direction has no hint). Measured (2026-11-26):
 about 11,751 gas per top-up block, 1,271,558 gas for a full kill over 64 top-ups in a five-party
 channel, so about 1,480 top-ups exhaust a 17,916,000-gas transaction. Colluders who consume more
 top-ups than that above an honest final point make the conflict kill unsendable.
 
-**Status:** _Resolved (2026-12-04)._ The conflict kill compares no inbound heights, so it walks no
-inbound block above F's inbound head (design owner, review of 2026-12-04, point 2: the same-height
-conflict proof kills the dispute when its block at Y's height differs).
+**Status:** Open; medium. Decided (2026-12-04): implementation choice; no design-owner rule covers
+kill gas. No hint, no refusal past a bound and no per-block counter: the conflict kill must prove
+that no new joiner's JOIN lies in the walked interval, and a hint can prove only that one exists, so
+the walk stays. The measured count is above.
 
 **Evidence:**
 [DisputeFinalPointRegression.t.sol](../verification/tests/test/V1/StateChannelDiamondProxy/DisputeFinalPointRegression.t.sol.md)
-(`test_conflict_blockAtTheFinalHeightThatConsumedMoreInboundThanTheFinalPointKills`).
+(`test_conflict_killWalksEveryTopUpAboveTheFinalPointsInbound`).
 
 <a id="find-dispute-9-2t8spq"></a>
 
@@ -3765,5 +3815,23 @@ bytes (regression form), so with an upload at its 30,720-byte cap the call passe
 calldata bound. A slash set that holds the sending node's own address, which arises only when the
 node's own key signed both histories, slashes the sender in the same call and its own upload then
 fails.
+
+Checked (2026-12-04):
+
+- **Exit-hop conflict in the unit case.** The unit case where a relay serves a proof that ends below
+  the participant's own final point (an exit-hop conflict) never uploaded its dispute. The
+  seated-joiner staging suppresses the requester's dispute initiation. This is not a defect. The
+  test now restores initiation and asserts the committed dispute, sent as `applyFraudProofs` with
+  `uploadDisputeWithCalldata` in one multicall.
+- **Oversized fraud proofs with the upload.** An oversized `[applyFraudProofs, upload]` is not
+  measured today. `DisputeManager.planDelivery` measures the multicall only when a kill rides along.
+  The send fails with an error that is not a contract error. `handleUploadFailure` finds no handler
+  for it, rolls the dispute marker back and keeps the error, and `dispute` rethrows it before its
+  retry, so it is not retried. The node ends with no dispute and none of the fraud proofs on chain;
+  a later trigger builds the same set again. The existing size rule covers a kill alone:
+  `chooseFinalHistoryCounter` prefers a counter that fits, a counter that does not fit is stored but
+  not sent, and `killDispute` refuses it. The conflicting-final-histories proof follows that rule:
+  it is measured alone and not sent over the limit. No rule covers the fraud proofs plus the upload
+  over the limit. Open for the design owner.
 
 **Status:** Open; known limit, no chain path today.

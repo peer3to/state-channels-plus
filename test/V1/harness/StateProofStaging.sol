@@ -709,14 +709,30 @@ abstract contract StateProofStaging is DiamondHarness {
         return abi.encode(TimeoutSupersededByFinalState(_finalProof(proofForkId, milestones, snapshots)));
     }
 
-    /// the conflict allegation: the challenger's final proof and the dispute's block at `blockIndex` of milestone
-    /// `milestoneIndex`
-    function _conflictProof(ProofWalkInput memory finalProof, uint256 milestoneIndex, uint256 blockIndex)
-        internal
-        pure
-        returns (bytes memory)
-    {
-        return abi.encode(DisputeConflictsWithFinalState(finalProof, milestoneIndex, blockIndex));
+    /// the conflict allegation: the challenger's final proof, the dispute's block at `blockIndex` of milestone
+    /// `milestoneIndex` and the snapshot of the dispute's latest finalized point `latestFinalizedSnapshot` as the
+    /// agreed block (the first block of the last milestone)
+    function _conflictProof(
+        ProofWalkInput memory finalProof,
+        uint256 milestoneIndex,
+        uint256 blockIndex,
+        StateSnapshot memory latestFinalizedSnapshot
+    ) internal pure returns (bytes memory) {
+        return _conflictProofAgreedAt(finalProof, milestoneIndex, blockIndex, 0, latestFinalizedSnapshot);
+    }
+
+    /// the conflict allegation with the agreed block at `agreedBlockIndex` of the last milestone, committing
+    /// `agreedSnapshot`
+    function _conflictProofAgreedAt(
+        ProofWalkInput memory finalProof,
+        uint256 milestoneIndex,
+        uint256 blockIndex,
+        uint256 agreedBlockIndex,
+        StateSnapshot memory agreedSnapshot
+    ) internal pure returns (bytes memory) {
+        return abi.encode(
+            DisputeConflictsWithFinalState(finalProof, milestoneIndex, blockIndex, agreedBlockIndex, agreedSnapshot)
+        );
     }
 
     /// the final-point regression allegation: the challenger's final proof and the first block of the dispute's last

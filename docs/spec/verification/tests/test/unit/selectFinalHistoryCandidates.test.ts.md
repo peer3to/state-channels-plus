@@ -5,7 +5,7 @@ Exercises: [selectFinalHistoryCandidates.ts](../../../../implementation/source/s
 
 ## Overview
 
-Calls `selectFinalHistoryCandidates` with factory blocks against three factory final points. Checks which blocks conflict (height, snapshot, fork, chain anchor) and, for chosen agreed blocks, which final points a regression measures from which agreed block. Calls `selectAgreedBlocks` with a three-block factory last milestone and chosen held snapshots, and checks which blocks are agreed blocks.
+Calls `selectFinalHistoryCandidates` with factory blocks against three factory final points. Checks which blocks conflict (height, snapshot, fork, chain anchor) and, for chosen agreed blocks, which final points a regression measures from which agreed block. Calls `selectAgreedBlocks` with a three-block factory last milestone and chosen held snapshots, and checks which blocks are agreed blocks. Calls `selectAgreedBlock` with chosen agreed blocks and an evidence snapshot or none, and checks which block and snapshot the conflict names as B.
 
 ## Tests
 
@@ -22,3 +22,6 @@ Calls `selectFinalHistoryCandidates` with factory blocks against three factory f
 - `an evidence snapshot the first block does not commit, block 11 held -> block 11 alone`: UNIT-TEST-SELECT-AGREED-BLOCK-1-Q66JNG.P3
 - `a held block of another fork -> skipped, the held block of the fork remains`: UNIT-TEST-SELECT-AGREED-BLOCK-1-Q66JNG.P4
 - `no block held and no snapshot of the first block -> no agreed block`: UNIT-TEST-SELECT-AGREED-BLOCK-1-Q66JNG.P6
+- `agreed blocks at indices 1 and 2 and an evidence snapshot -> the conflict's B is the lowest, index 1 with its snapshot`: UNIT-TEST-SELECT-AGREED-BLOCK-1-Q66JNG.P7
+- `no agreed block and an evidence snapshot -> the first block with that snapshot, which the chain does not read or refuses`: UNIT-TEST-SELECT-AGREED-BLOCK-1-Q66JNG.P8
+- `no agreed block and no evidence snapshot -> no agreed block, so no conflict is offered`: UNIT-TEST-SELECT-AGREED-BLOCK-1-Q66JNG.P9

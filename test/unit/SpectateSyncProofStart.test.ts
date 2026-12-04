@@ -938,7 +938,7 @@ describe("Unit: SpectateService sync proof verification order", function () {
             await construction.release();
         });
 
-        it("a relay serves a proof that ends below the participant's own final point, whose threshold-final block conflicts with a lower final point of its history (the exit hop of a member that left) → walked from the anchor, the conflict kill holds: not installed, and the relay, which signed neither history, is not rejected or blacklisted", async function () {
+        it("a relay serves a proof that ends below the participant's own final point, whose threshold-final block conflicts with a lower final point of its history (the exit hop of a member that left) → walked from the anchor, the conflict kill holds: not installed, the relay, which signed neither history, is not rejected or blacklisted, and the participant disputes the fork at once: its dispute is committed", async function () {
             const h = TestSession.getHarness();
             const staged = await stageLowerHopConflictServedByRelay(h);
             const { requester, forkId, localFinalized } = staged;
@@ -946,6 +946,9 @@ describe("Unit: SpectateService sync proof verification order", function () {
                 .control(requester)
                 .query.getLatestBlockHeight(forkId)
                 .request())!;
+            // the seated-joiner staging suppresses the requester's own
+            // disputes; here the sync verdict starts it
+            await h.dispute.restoreDisputeInitiation([requester.index]);
 
             const outcome = await applyPayloads(
                 h,
@@ -965,6 +968,15 @@ describe("Unit: SpectateService sync proof verification order", function () {
             expect(outcome.rejections).to.deep.equal([]);
             expect(outcome.blacklisted).to.equal(false);
             expect(outcome.disputeRequests).to.deep.equal([forkId]);
+            await h.assert.dispute.committedWait({
+                peersIndices: [requester.index],
+                expectedCount: 1
+            });
+            // its dispute posts its auditing data
+            expect(
+                (await readDisputeTransaction(h, requester.address, forkId))
+                    .functions
+            ).to.deep.equal(["applyFraudProofs", "uploadDisputeWithCalldata"]);
         });
 
         it("S2: an honest continuation fails from the observer's final point (its local diamond missed a consumed top-up) and passes at the chain tier → not installed, no rejection, no blacklist; once its local diamond holds the run the same peer's next answer verifies from that final point and installs", async function () {

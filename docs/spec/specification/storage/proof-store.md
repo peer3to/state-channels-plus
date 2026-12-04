@@ -1071,7 +1071,7 @@ Each proof gets the verdict its case names, with its basis, loser, trusted start
 
 <a id="req-proofstore-10-0ta996.t1.p9"></a>`REQ-PROOFSTORE-10-0TA996.T1.P9` — A block at the own final height that conflicts with the own final block and is killed in both directions: a same-height conflict below the final point, both histories lose.
 
-<a id="req-proofstore-10-0ta996.t1.p10"></a>`REQ-PROOFSTORE-10-0TA996.T1.P10` — A final point at the own final height that consumed one JOIN more: a conflict below the final point, both histories lose, since the conflict kill compares no inbound heights and each final point kills the other history.
+<a id="req-proofstore-10-0ta996.t1.p10"></a>`REQ-PROOFSTORE-10-0TA996.T1.P10` — A final point at the own final height that consumed one JOIN more and kills only the own history: a conflict below the final point, the own history loses.
 
 <a id="req-proofstore-10-0ta996.t1.p11"></a>`REQ-PROOFSTORE-10-0TA996.T1.P11` — A spectator below both served final points: the later one is extended, walked from its own final point.
 

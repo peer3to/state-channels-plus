@@ -1,6 +1,7 @@
 import { Block, StateSnapshot } from "@/models";
 import {
     type AgreedBlock,
+    selectAgreedBlock,
     selectAgreedBlocks,
     selectFinalHistoryCandidates
 } from "@/stateManager/dispute/selectFinalHistoryCandidates";
@@ -281,6 +282,34 @@ describe("Unit: selectAgreedBlocks", function () {
         expect(
             selectAgreedBlocks(FORK, LAST_RUN, undefined, heldSnapshots([]))
         ).to.deep.equal([]);
+    });
+});
+
+describe("Unit: selectAgreedBlock", function () {
+    it("agreed blocks at indices 1 and 2 and an evidence snapshot -> the conflict's B is the lowest, index 1 with its snapshot", function () {
+        const agreed = selectAgreedBlock(
+            [
+                { agreedBlockIndex: 1, agreedSnapshot: S10.toStruct() },
+                { agreedBlockIndex: 2, agreedSnapshot: S11.toStruct() }
+            ],
+            S9.toStruct()
+        );
+
+        expect(agreedSummary(agreed ? [agreed] : [])).to.deep.equal([
+            [1, S10.hash]
+        ]);
+    });
+
+    it("no agreed block and an evidence snapshot -> the first block with that snapshot, which the chain does not read or refuses", function () {
+        const agreed = selectAgreedBlock([], S10.toStruct());
+
+        expect(agreedSummary(agreed ? [agreed] : [])).to.deep.equal([
+            [0, S10.hash]
+        ]);
+    });
+
+    it("no agreed block and no evidence snapshot -> no agreed block, so no conflict is offered", function () {
+        expect(selectAgreedBlock([], undefined)).to.equal(undefined);
     });
 });
 

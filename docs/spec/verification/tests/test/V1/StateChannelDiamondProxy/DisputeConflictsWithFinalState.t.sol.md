@@ -4,7 +4,7 @@ Test file: [test/V1/StateChannelDiamondProxy/DisputeConflictsWithFinalState.t.so
 
 ## Overview
 
-Applies final-state conflict counters to disputes and controls. Checks exact final-height conflict, same-fork proof validity, protected historical blocks and resulting slashes. The proof names the conflicting block by its milestone and block index and carries no snapshot of the dispute, so an omitted-data run whose first block lies below the final point is still compared.
+Applies final-state conflict counters to disputes and controls. Checks exact final-height conflict, same-fork proof validity, protected historical blocks and resulting slashes. The proof names the conflicting block by its milestone and block index and names an agreed block of the dispute's last milestone with its snapshot for the inbound check; an omitted-data run whose first block is a hop below the final point is compared with that hop and its snapshot as the agreed block.
 
 ## Tests
 

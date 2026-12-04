@@ -34,6 +34,7 @@ import {
     stageSeatedJoinerHistory
 } from "@test/fixtures/OmittedInboundJoinerStaging";
 import { storedFinalPointHeights } from "@test/fixtures/StoredProofStaging";
+import { stageSpectatorOnSideChain } from "@test/fixtures/SyncProofStaging";
 import {
     authorUntilTurnOf,
     leaveUnposted
@@ -1184,7 +1185,7 @@ describe("Unit: DisputeValidationService", function () {
             ]);
         });
 
-        it("the hop sits at Charlie's final height, commits another snapshot and names an inbound head the chain never held -> the conflict reads no inbound, so the chain's check accepts: false + DisputeConflictsWithFinalState", async function () {
+        it("the hop sits at Charlie's final height, commits another snapshot and names an inbound head the chain never held -> that head counts as no extra inbound, so the chain's conflict check accepts: false + DisputeConflictsWithFinalState", async function () {
             const h = TestSession.getHarness();
             const history = await stageSeatedJoinerHistory(h);
             const charlie = h.getPeer(history.charlieIndex);
@@ -2026,6 +2027,61 @@ describe("Unit: DisputeValidationService", function () {
             expect(run.storedProof?.disputeFraudProofType).to.equal(
                 DisputeFraudProofType.DisputeInvalidBlockInStateProofApplyFraudProof
             );
+        });
+
+        it("a spectator that installed the colluders' side chain past seated Charlie's JOIN audits Charlie's honest dispute, whose block at the side chain's final height commits another snapshot -> the conflict is offered and the chain refuses it, since Charlie's agreed block consumed his JOIN, an address outside the side chain's participants: no final-history kill is stored", async function () {
+            const h = TestSession.getHarness();
+            const { history, spectator, finalSnapshot } =
+                await stageSpectatorOnSideChain(h);
+            const charlie = h.getPeer(history.charlieIndex);
+            await h.control(charlie).dispute.setForceExit(true).request();
+            const { dispute, auditingData } =
+                await h.dispute.fetchConstructedDispute(
+                    charlie.index,
+                    history.forkId
+                );
+            const atFinalHeight = dispute.input.stateProof.milestones
+                .flatMap((milestone) => milestone.blockConfirmations)
+                .map((confirmation) =>
+                    Block.fromBlockConfirmation(confirmation)
+                )
+                .find((block) => block.height === finalSnapshot.blockHeight);
+            expect(
+                atFinalHeight?.stateSnapshotHash,
+                "premise: Charlie's block at the side chain's final height commits another snapshot"
+            ).to.exist.and.not.equal(finalSnapshot.hash);
+            const conflicts = await h.mirror.observe(
+                spectator.index,
+                "isDisputeConflictingWithFinalState"
+            );
+            const regressions = await h.mirror.observe(
+                spectator.index,
+                "isDisputeFinalPointRegression"
+            );
+
+            const run = await h.dispute.auditDispute(
+                spectator.index,
+                dispute,
+                auditingData
+            );
+
+            const offered = await conflicts.observation();
+            expect(
+                offered.chain.answers,
+                "the spectator offers the conflict"
+            ).to.not.deep.equal([]);
+            expect(
+                offered.chain.answers,
+                "the chain refuses every conflict offer"
+            ).to.not.include(true);
+            expect(
+                (await regressions.observation()).chain.answers,
+                "no regression holds"
+            ).to.not.include(true);
+            expect(run.storedProof?.disputeFraudProofType).to.not.be.oneOf([
+                DisputeFraudProofType.DisputeConflictsWithFinalState,
+                DisputeFraudProofType.DisputeFinalPointRegression
+            ]);
         });
     });
 

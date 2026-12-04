@@ -62,7 +62,7 @@ contract ConflictingFinalHistoriesTest is StateProofStaging {
             _historyProof(
                 history,
                 DisputeFraudProofType.DisputeConflictsWithFinalState,
-                _conflictProof(_finalAtSeven(forkId), 0, 2),
+                _conflictProof(_finalAtSeven(forkId), 0, 2, _snapshot(5, genesisData.participants)),
                 _none()
             )
         );
@@ -77,10 +77,13 @@ contract ConflictingFinalHistoriesTest is StateProofStaging {
         ProofWalkInput memory history = _historyHoppingToSeven(_signers(ALICE_KEY), _signers(ALICE_KEY));
         ProofWalkInput memory finalProof = _finalAtSeven(forkId);
         assertTrue(
-            _conflicts(_dispute(history.stateProof.milestones), DisputeConflictsWithFinalState(finalProof, 1, 0)),
+            _conflicts(
+                _dispute(history.stateProof.milestones),
+                DisputeConflictsWithFinalState(finalProof, 1, 0, 0, _otherSeven())
+            ),
             "premise: the kill alone holds against H as a dispute"
         );
-        bytes memory kill = _conflictProof(finalProof, 1, 0);
+        bytes memory kill = _conflictProof(finalProof, 1, 0, _otherSeven());
 
         _applyHistoryProofBy(
             bob, _historyProof(history, DisputeFraudProofType.DisputeConflictsWithFinalState, kill, _set(alice))
@@ -112,7 +115,7 @@ contract ConflictingFinalHistoriesTest is StateProofStaging {
 
     function test_conflictingFinalHistories_finalProofOfAnotherForkIsRefused() public {
         ProofWalkInput memory history = _historyHoppingToSeven(_signers(ALICE_KEY, BOB_KEY), _signers(ALICE_KEY));
-        bytes memory kill = _conflictProof(_finalAtSeven(keccak256("another fork")), 1, 0);
+        bytes memory kill = _conflictProof(_finalAtSeven(keccak256("another fork")), 1, 0, _otherSeven());
 
         _applyHistoryProofBy(
             bob, _historyProof(history, DisputeFraudProofType.DisputeConflictsWithFinalState, kill, _set(alice, bob))
@@ -133,10 +136,10 @@ contract ConflictingFinalHistoriesTest is StateProofStaging {
         _coSign(run, 1, _signers(ALICE_KEY, BOB_KEY));
         ProofWalkInput memory history = _finalProof(forkId, _one(run), _entries(anchor));
         assertTrue(
-            _conflicts(_dispute(_one(run)), DisputeConflictsWithFinalState(anchorProof, 0, 0)),
+            _conflicts(_dispute(_one(run)), DisputeConflictsWithFinalState(anchorProof, 0, 0, 0, anchor)),
             "premise: the kill alone holds against H as a dispute"
         );
-        bytes memory kill = _conflictProof(anchorProof, 0, 0);
+        bytes memory kill = _conflictProof(anchorProof, 0, 0, anchor);
         assertFalse(_diamond().verifyMilestones(history).valid, "premise: the run holding the anchor must commit it");
 
         _applyHistoryProofBy(
@@ -160,7 +163,7 @@ contract ConflictingFinalHistoriesTest is StateProofStaging {
             _historyProof(
                 history,
                 DisputeFraudProofType.DisputeConflictsWithFinalState,
-                _conflictProof(notFinal, 1, 0),
+                _conflictProof(notFinal, 1, 0, _otherSeven()),
                 _set(alice, bob)
             )
         );
@@ -275,7 +278,7 @@ contract ConflictingFinalHistoriesTest is StateProofStaging {
         return _historyProof(
             history,
             DisputeFraudProofType.DisputeConflictsWithFinalState,
-            _conflictProof(_finalAtSeven(forkId), 1, 0),
+            _conflictProof(_finalAtSeven(forkId), 1, 0, _otherSeven()),
             slashes
         );
     }
@@ -284,7 +287,7 @@ contract ConflictingFinalHistoriesTest is StateProofStaging {
     /// signed by A. Returns H and the conflict of its block 7 against F = 7.
     function _anchorRunConflictAtSeven() internal returns (ProofWalkInput memory history, bytes memory kill) {
         history = _anchorRunForkedAtSeven(4, _signers(ALICE_KEY));
-        kill = _conflictProof(_finalAtSeven(forkId), 0, 2);
+        kill = _conflictProof(_finalAtSeven(forkId), 0, 2, _snapshot(5, genesisData.participants));
     }
 
     /// H: the chain anchor 5, seeded here, and its run of `count` blocks from 5; B co-signs block 6, block 7 commits

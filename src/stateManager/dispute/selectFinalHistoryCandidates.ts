@@ -16,8 +16,8 @@ export type FinalStateConflict = {
 };
 
 /**
- * The agreed block B of a regression: its index in the dispute's last
- * milestone and the snapshot it commits.
+ * The agreed block B of a final-history kill: its index in the dispute's
+ * last milestone and the snapshot it commits.
  */
 export type AgreedBlock = Pick<
     DisputeFinalPointRegressionStruct,
@@ -123,4 +123,24 @@ export function selectAgreedBlocks(
                 : heldSnapshotOf(block);
         return agreedSnapshot ? [{ agreedBlockIndex, agreedSnapshot }] : [];
     });
+}
+
+/**
+ * The agreed block B the conflict kill compares inbound with: the lowest of
+ * `agreedBlocks` (`selectAgreedBlocks`). Without one, the first block of the
+ * last milestone with `firstSnapshot`: the chain then reads the anchor as
+ * the latest finalized point, or refuses the kill. Undefined when there is
+ * no `firstSnapshot` either.
+ */
+export function selectAgreedBlock(
+    agreedBlocks: AgreedBlock[],
+    firstSnapshot: StateSnapshotStruct | undefined
+): AgreedBlock | undefined {
+    return (
+        agreedBlocks[0] ??
+        (firstSnapshot && {
+            agreedBlockIndex: 0,
+            agreedSnapshot: firstSnapshot
+        })
+    );
 }

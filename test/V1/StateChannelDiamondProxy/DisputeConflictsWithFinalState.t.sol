@@ -45,7 +45,11 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
         ProofWalkInput memory finalProof = _finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY));
         assertEq(_diamond().verifyMilestones(finalProof).finalizedSnapshot.blockHeight, 7, "F is block 7");
 
-        _apply(dispute, DisputeFraudProofType.DisputeConflictsWithFinalState, _conflictProof(finalProof, 0, 2));
+        _apply(
+            dispute,
+            DisputeFraudProofType.DisputeConflictsWithFinalState,
+            _conflictProof(finalProof, 0, 2, _snapshot(5, genesisData.participants))
+        );
 
         // F's signers are its hop's union {A, B}. Block 7 is a tail block of the anchor run: it and block 8 are signed by
         // A alone, so S = {A} ∩ {A, B} = {A}
@@ -58,7 +62,9 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
         _apply(
             dispute,
             DisputeFraudProofType.DisputeConflictsWithFinalState,
-            _conflictProof(_finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 0, 2)
+            _conflictProof(
+                _finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 0, 2, _snapshot(5, genesisData.participants)
+            )
         );
 
         _assertRejected(dispute);
@@ -70,7 +76,9 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
         _apply(
             dispute,
             DisputeFraudProofType.DisputeConflictsWithFinalState,
-            _conflictProof(_finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 0, 3)
+            _conflictProof(
+                _finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 0, 3, _snapshot(5, genesisData.participants)
+            )
         );
 
         _assertRejected(dispute);
@@ -82,7 +90,12 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
         _apply(
             dispute,
             DisputeFraudProofType.DisputeConflictsWithFinalState,
-            _conflictProof(_finalAtSeven(keccak256("another fork"), _signers(ALICE_KEY, BOB_KEY)), 0, 2)
+            _conflictProof(
+                _finalAtSeven(keccak256("another fork"), _signers(ALICE_KEY, BOB_KEY)),
+                0,
+                2,
+                _snapshot(5, genesisData.participants)
+            )
         );
 
         _assertRejected(dispute);
@@ -94,7 +107,11 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
         ProofWalkInput memory finalProof = _finalAtSeven(forkId, _signers(ALICE_KEY));
         assertFalse(_diamond().verifyMilestones(finalProof).valid, "the final proof does not walk");
 
-        _apply(dispute, DisputeFraudProofType.DisputeConflictsWithFinalState, _conflictProof(finalProof, 0, 2));
+        _apply(
+            dispute,
+            DisputeFraudProofType.DisputeConflictsWithFinalState,
+            _conflictProof(finalProof, 0, 2, _snapshot(5, genesisData.participants))
+        );
 
         _assertRejected(dispute);
     }
@@ -106,7 +123,11 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
         ProofWalkInput memory finalProof = _finalProof(forkId, new MilestoneProof[](0), new StateSnapshot[](0));
         assertTrue(_diamond().verifyMilestones(finalProof).valid, "the empty proof walks to the genesis");
 
-        _apply(dispute, DisputeFraudProofType.DisputeConflictsWithFinalState, _conflictProof(finalProof, 0, 0));
+        _apply(
+            dispute,
+            DisputeFraudProofType.DisputeConflictsWithFinalState,
+            _conflictProof(finalProof, 0, 0, _snapshot(0, genesisData.participants))
+        );
 
         _assertRejected(dispute);
     }
@@ -126,7 +147,9 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
         _apply(
             dispute,
             DisputeFraudProofType.DisputeConflictsWithFinalState,
-            _conflictProof(_finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 0, 0)
+            _conflictProof(
+                _finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 0, 0, _snapshot(5, genesisData.participants)
+            )
         );
 
         _assertRejected(dispute);
@@ -140,7 +163,11 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
         Dispute memory dispute = _dispute(_one(_genesisRun(8, genesisData.participants, _signers(ALICE_KEY, BOB_KEY))));
         _commit(dispute);
 
-        _apply(dispute, DisputeFraudProofType.DisputeConflictsWithFinalState, _conflictProof(finalProof, 0, 7));
+        _apply(
+            dispute,
+            DisputeFraudProofType.DisputeConflictsWithFinalState,
+            _conflictProof(finalProof, 0, 7, _snapshot(0, genesisData.participants))
+        );
 
         _assertRejected(dispute);
     }
@@ -157,7 +184,9 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
         _apply(
             dispute,
             DisputeFraudProofType.DisputeConflictsWithFinalState,
-            _conflictProof(_finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 0, 2)
+            _conflictProof(
+                _finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 0, 2, _snapshot(5, genesisData.participants)
+            )
         );
 
         _assertRejected(dispute);
@@ -177,7 +206,9 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
         _apply(
             dispute,
             DisputeFraudProofType.DisputeConflictsWithFinalState,
-            _conflictProof(_finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 0, 1)
+            _conflictProof(
+                _finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 0, 1, _snapshot(5, genesisData.participants)
+            )
         );
 
         _assertRejected(dispute);
@@ -196,7 +227,7 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
         Dispute memory dispute = _dispute(_one(run));
         _commit(dispute);
 
-        _apply(dispute, DisputeFraudProofType.DisputeConflictsWithFinalState, _conflictProof(finalProof, 0, 0));
+        _apply(dispute, DisputeFraudProofType.DisputeConflictsWithFinalState, _conflictProof(finalProof, 0, 0, anchor));
 
         // F is the anchor, so F's signers are the anchor's participants {A, B}. Block 5 is a tail block of the anchor
         // run: A signed it, A and B signed the linked block 6, A block 7, so S = {A, B}
@@ -216,7 +247,7 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
         Dispute memory dispute = _dispute(_one(run));
         _commit(dispute);
 
-        _apply(dispute, DisputeFraudProofType.DisputeConflictsWithFinalState, _conflictProof(finalProof, 0, 0));
+        _apply(dispute, DisputeFraudProofType.DisputeConflictsWithFinalState, _conflictProof(finalProof, 0, 0, anchor));
 
         // F's signers are the anchor's participants {A, B}. Blocks 5 and 6 are signed by A, C and B, so
         // S = {A, C, B} ∩ {A, B} = {A, B}
@@ -234,7 +265,7 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
         _apply(
             dispute,
             DisputeFraudProofType.DisputeConflictsWithFinalState,
-            _conflictProof(_finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 1, 0)
+            _conflictProof(_finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 1, 0, _snapshot(7, _set(alice)))
         );
 
         // F's signers are its hop's union {A, B}. A and B signed the dispute's hop to 7: S = {A, B} ∩ {A, B}, the
@@ -254,7 +285,7 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
         _apply(
             dispute,
             DisputeFraudProofType.DisputeConflictsWithFinalState,
-            _conflictProof(_finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 1, 0)
+            _conflictProof(_finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 1, 0, _snapshot(7, _set(alice)))
         );
 
         // C signed block 7 and is outside F's signer set; A and B signed the linked block 8: S = {C, A, B} ∩ F's
@@ -277,11 +308,13 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
         _apply(
             dispute,
             DisputeFraudProofType.DisputeConflictsWithFinalState,
-            _conflictProof(_finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 0, 2)
+            _conflictProof(
+                _finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 0, 2, _snapshot(5, genesisData.participants)
+            )
         );
 
-        // the conflict reads no snapshot of the run: block 7 and the linked block 8 are signed by A alone, so
-        // S = {A} ∩ F's {A, B} = {A}; B signed only the hop at 5, below the conflict
+        // the challenger names the hop's snapshot at 5 as the agreed block. Block 7 and the linked block 8 are signed
+        // by A alone, so S = {A} ∩ F's {A, B} = {A}; B signed only the hop at 5, below the conflict
         _assertConflictKilled(dispute, _set(alice));
     }
 
@@ -299,7 +332,9 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
         _apply(
             dispute,
             DisputeFraudProofType.DisputeConflictsWithFinalState,
-            _conflictProof(_finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 0, 2)
+            _conflictProof(
+                _finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 0, 2, _snapshot(5, genesisData.participants)
+            )
         );
 
         // block 7 is a tail block signed by A; block 8 breaks the link, so B's signature on it does not count:
@@ -315,7 +350,7 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
         MilestoneProof memory hop = _thresholdRun(6, 1, genesisData.participants, _signers(ALICE_KEY, BOB_KEY));
         _commitAt(hop, 0, keccak256(abi.encode(misHeighted)), _signers(ALICE_KEY, BOB_KEY));
         ProofWalkInput memory finalProof = _finalProof(forkId, _one(hop), _entries(misHeighted));
-        bytes memory proof = _conflictProof(finalProof, 0, 2);
+        bytes memory proof = _conflictProof(finalProof, 0, 2, _snapshot(5, genesisData.participants));
         assertFalse(_diamond().verifyMilestones(finalProof).valid, "F's hop proves no state at another height");
 
         _apply(dispute, DisputeFraudProofType.DisputeConflictsWithFinalState, proof);
@@ -333,7 +368,11 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
         Dispute memory dispute = _dispute(_one(run));
         _commit(dispute);
 
-        _apply(dispute, DisputeFraudProofType.DisputeConflictsWithFinalState, _conflictProof(finalProof, 0, 0));
+        _apply(
+            dispute,
+            DisputeFraudProofType.DisputeConflictsWithFinalState,
+            _conflictProof(finalProof, 0, 0, _snapshot(8, genesisData.participants))
+        );
 
         // F is the anchor 8, so F's signers are its participants {A, B}. Block 8 is a tail block of the anchor run:
         // it and block 9 are signed by A alone, so S = {A}
@@ -357,7 +396,7 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
             alice,
             dispute,
             DisputeFraudProofType.DisputeConflictsWithFinalState,
-            _conflictProof(_finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 1, 0)
+            _conflictProof(_finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 1, 0, _snapshot(7, _set(alice)))
         );
 
         // X's hop to 7 is signed by A and B, its tail by A and C; F's signers are {A, B}: S = {A, B, C} ∩ {A, B} =
@@ -377,7 +416,9 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
         _apply(
             dispute,
             DisputeFraudProofType.DisputeConflictsWithFinalState,
-            _conflictProof(_finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 0, 2)
+            _conflictProof(
+                _finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 0, 2, _snapshot(5, genesisData.participants)
+            )
         );
 
         // block 7 is a tail block signed by A and B, block 8 by A: S = {A, B} ∩ F's {A, B} = {A, B}. The victim D
@@ -419,7 +460,7 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
         _apply(
             dispute,
             DisputeFraudProofType.DisputeConflictsWithFinalState,
-            _conflictProof(_finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 1, 0)
+            _conflictProof(_finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 1, 0, _snapshot(7, _set(alice)))
         );
 
         // the hop is signed by A and C: S = {A, C} ∩ F's {A, B} = {A}
@@ -445,7 +486,11 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
         StateSnapshot[] memory snapshots = _entries(_snapshot(7, _set(bob, carol)));
         ProofWalkInput memory finalProof =
             _finalProof(forkId, _one(_hopRun(snapshots[0], 1, _signers(ALICE_KEY, BOB_KEY, CAROL_KEY))), snapshots);
-        _apply(dispute, DisputeFraudProofType.DisputeConflictsWithFinalState, _conflictProof(finalProof, 1, 0));
+        _apply(
+            dispute,
+            DisputeFraudProofType.DisputeConflictsWithFinalState,
+            _conflictProof(finalProof, 1, 0, _snapshot(7, _set(carol, dave)))
+        );
 
         // F's hop union is {A, B} ∪ {B, C} = {A, B, C}; the dispute's hop is signed by C and D: S = {C}, and A's seat
         // was already lost to its refused counter
@@ -465,7 +510,9 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
         _apply(
             dispute,
             DisputeFraudProofType.DisputeConflictsWithFinalState,
-            _conflictProof(_finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 1, 0)
+            _conflictProof(
+                _finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 1, 0, _snapshot(9, genesisData.participants)
+            )
         );
 
         // the earlier hop is signed by A and B: S = {A, B} ∩ F's {A, B}
@@ -481,8 +528,10 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
         _commit(dispute);
         // two accepted counters: F = 8 against the tail block 8, signed by A alone (S = {A}), and F = 7 against the hop,
         // signed by A and B (S = {A, B})
-        bytes memory tailCounter = _conflictProof(_finalAt(8, _signers(ALICE_KEY, BOB_KEY)), 1, 1);
-        bytes memory hopCounter = _conflictProof(_finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 1, 0);
+        bytes memory tailCounter =
+            _conflictProof(_finalAt(8, _signers(ALICE_KEY, BOB_KEY)), 1, 1, _snapshot(7, _set(alice)));
+        bytes memory hopCounter =
+            _conflictProof(_finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 1, 0, _snapshot(7, _set(alice)));
         (bool tailKills, address[] memory tailSlashes) = _diamond()
             .isDisputeConflictingWithFinalState(dispute, abi.decode(tailCounter, (DisputeConflictsWithFinalState)));
         (bool hopKills, address[] memory hopSlashes) = _diamond()
@@ -518,7 +567,8 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
 
     /// the counter against `_newMembersHopDispute` at its hop to 7 with F = 7 signed by A and B: S is empty
     function _newMembersHopCounter() internal view returns (bytes memory) {
-        return _conflictProof(_finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 1, 0);
+        return
+            _conflictProof(_finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 1, 0, _snapshot(7, _set(carol, dave)));
     }
 
     /// the challenger's final proof to F at `height`: one hop from the anchor 5, signed by `signers`
@@ -546,7 +596,9 @@ contract DisputeConflictsWithFinalStateTest is StateProofStaging {
             proofType: DisputeFraudProofType.DisputeConflictsWithFinalState,
             participant: dispute.input.disputer,
             dispute: dispute,
-            encodedProof: _conflictProof(_finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 0, 2)
+            encodedProof: _conflictProof(
+                _finalAtSeven(forkId, _signers(ALICE_KEY, BOB_KEY)), 0, 2, _snapshot(5, genesisData.participants)
+            )
         });
     }
 
