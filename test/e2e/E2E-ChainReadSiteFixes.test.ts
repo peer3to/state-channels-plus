@@ -137,6 +137,8 @@ describe("E2E: chain read sites", function () {
         const proxied = 2;
         await h.lifecycle.start(3, 0, {
             rpcNodeProxiesByPeer: { [proxied]: 2 },
+            // the nodes serve the pinned reads and the events, not the light client
+            rpcNodeProxiesWithoutLightClient: { [proxied]: [0, 1] },
             // the lag holds the channel idle past the default first-block window
             timeConfig: { chainFallbackTime: IDLE_CHANNEL_FALLBACK_TIME }
         });

@@ -30,6 +30,12 @@ const SHORT_FLUSH_MS = 300;
 /** A bound a neighbour's failure surely reaches the origin within, even on a loaded worker. */
 const FAILURE_FLUSH_MS = 1_000;
 
+/** An SDK without a light client: its extra root, thread and `lc` log stream are not what these tests count. */
+const createSdkWithoutLightClient = (
+    receiver: LogReceiver,
+    options: Parameters<typeof createLoggerSdkFixture>[1] = {}
+) => createLoggerSdkFixture(receiver, { ...options, withoutLightClient: true });
+
 describe("LoggerService", function () {
     let receiver: LogReceiver;
     let restoreConfig: () => void;
@@ -51,7 +57,7 @@ describe("LoggerService", function () {
     });
 
     it("attaches one shared store and preserves children until final disposal", async () => {
-        const sdk = await createLoggerSdkFixture(receiver);
+        const sdk = await createSdkWithoutLightClient(receiver);
         fixtures.push(sdk);
         const extra = createUploaderFixture({ uploadEndpoint: receiver.url });
         const child = extra.logger.child({ component: "survivor" });
@@ -74,7 +80,9 @@ describe("LoggerService", function () {
     });
 
     it("rejects attaching a logger family to a second service", async () => {
-        const sdk = await createLoggerSdkFixture(receiver, { inlineSdk: true });
+        const sdk = await createSdkWithoutLightClient(receiver, {
+            inlineSdk: true
+        });
         fixtures.push(sdk);
         const other = [...sdk.roots].find((root) => root !== sdk.clientRoot)!;
         expect(() => sdk.logger.attachLoggerService(other.logger)).to.throw(
@@ -86,7 +94,7 @@ describe("LoggerService", function () {
     });
 
     it("detaches surviving loggers when the service is disposed", async () => {
-        const sdk = await createLoggerSdkFixture(receiver);
+        const sdk = await createSdkWithoutLightClient(receiver);
         fixtures.push(sdk);
         await sdk.instance.dispose();
         expect(sdk.logger.loggerService).to.equal(undefined);
@@ -102,7 +110,7 @@ describe("LoggerService", function () {
     });
 
     it("a standalone logger uploads without collecting an unrelated SDK", async () => {
-        const sdk = await createLoggerSdkFixture(receiver);
+        const sdk = await createSdkWithoutLightClient(receiver);
         fixtures.push(sdk);
         const extra = createUploaderFixture({ uploadEndpoint: receiver.url });
         try {
@@ -124,7 +132,7 @@ describe("LoggerService", function () {
     });
 
     it("updates the channel of every local store attached to the service", async () => {
-        const sdk = await createLoggerSdkFixture(receiver);
+        const sdk = await createSdkWithoutLightClient(receiver);
         fixtures.push(sdk);
         const extra = createUploaderFixture({ uploadEndpoint: receiver.url });
         try {
@@ -143,7 +151,7 @@ describe("LoggerService", function () {
     });
 
     it("uploads a connected realm's logger", async () => {
-        const sdk = await createLoggerSdkFixture(receiver);
+        const sdk = await createSdkWithoutLightClient(receiver);
         fixtures.push(sdk);
         await sdk.remote.loggerProbe.write("sdk entry").request();
         expect(await sdk.gossipUpload("connected")).to.deep.equal({
@@ -155,7 +163,9 @@ describe("LoggerService", function () {
     });
 
     it("reaches a realm two ports away", async () => {
-        const sdk = await createLoggerSdkFixture(receiver, { vmWorker: true });
+        const sdk = await createSdkWithoutLightClient(receiver, {
+            vmWorker: true
+        });
         fixtures.push(sdk);
         await sdk.remote.loggerProbe.childWriteAtEndpoint("vm entry").request();
         await sdk.gossipUpload("two ports");
@@ -164,7 +174,9 @@ describe("LoggerService", function () {
     });
 
     it("a leaf upload reaches its parent roots", async () => {
-        const sdk = await createLoggerSdkFixture(receiver, { vmWorker: true });
+        const sdk = await createSdkWithoutLightClient(receiver, {
+            vmWorker: true
+        });
         fixtures.push(sdk);
         sdk.logger.info("main entry");
         await sdk.remote.loggerProbe.childGossipUpload("leaf").request();
@@ -181,7 +193,7 @@ describe("LoggerService", function () {
                 return 200;
             }
         });
-        const sdk = await createLoggerSdkFixture(receiver);
+        const sdk = await createSdkWithoutLightClient(receiver);
         fixtures.push(sdk);
         try {
             sdk.logger.info("local result");
@@ -199,7 +211,7 @@ describe("LoggerService", function () {
     });
 
     it("coalesces nearby local triggers into one gossip generation", async () => {
-        const sdk = await createLoggerSdkFixture(receiver);
+        const sdk = await createSdkWithoutLightClient(receiver);
         fixtures.push(sdk);
         await Promise.all([
             sdk.gossipUpload("one"),
@@ -215,7 +227,7 @@ describe("LoggerService", function () {
     });
 
     it("advances for a fresh local trigger after the window", async () => {
-        const sdk = await createLoggerSdkFixture(receiver);
+        const sdk = await createSdkWithoutLightClient(receiver);
         fixtures.push(sdk);
         await sdk.gossipUpload("first");
         // Time is the oracle: cross the configured 100 ms coalescing window.
@@ -232,7 +244,7 @@ describe("LoggerService", function () {
     });
 
     it("ignores equal and older generations after the window", async () => {
-        const sdk = await createLoggerSdkFixture(receiver);
+        const sdk = await createSdkWithoutLightClient(receiver);
         fixtures.push(sdk);
         await sdk.remote.logger.upload(20, "first").request();
         // Time is the oracle: cross the configured 100 ms coalescing window.
@@ -260,7 +272,7 @@ describe("LoggerService", function () {
     });
 
     it("ignores an old frame released after a newer generation and delay", async () => {
-        const sdk = await createLoggerSdkFixture(receiver);
+        const sdk = await createSdkWithoutLightClient(receiver);
         fixtures.push(sdk);
         const received = sdk.control.holdNextMessage("upload");
         await sdk.remote.loggerProbe.gossipUpload("held generation").request();
@@ -281,7 +293,9 @@ describe("LoggerService", function () {
     });
 
     it("adopts a higher generation without incrementing it", async () => {
-        const sdk = await createLoggerSdkFixture(receiver, { vmWorker: true });
+        const sdk = await createSdkWithoutLightClient(receiver, {
+            vmWorker: true
+        });
         fixtures.push(sdk);
         await sdk.remote.logger.upload(17, "adopt").request();
         const frames = await sdk.remote.loggerProbe.frames().request();
@@ -293,7 +307,9 @@ describe("LoggerService", function () {
     });
 
     it("synchronizes a newly connected root before its first local trigger", async () => {
-        const sdk = await createLoggerSdkFixture(receiver, { inlineSdk: true });
+        const sdk = await createSdkWithoutLightClient(receiver, {
+            inlineSdk: true
+        });
         fixtures.push(sdk);
         await sdk.remote.logger.upload(25, "existing generation").request();
         const child = await createLateLoggerChild(sdk);
@@ -313,7 +329,7 @@ describe("LoggerService", function () {
     });
 
     it("rejects invalid upload generations through the RPC boundary", async () => {
-        const sdk = await createLoggerSdkFixture(receiver);
+        const sdk = await createSdkWithoutLightClient(receiver);
         fixtures.push(sdk);
         for (const index of [
             -1,
@@ -340,7 +356,7 @@ describe("LoggerService", function () {
     });
 
     it("does not wrap an exhausted upload index", async () => {
-        const sdk = await createLoggerSdkFixture(receiver);
+        const sdk = await createSdkWithoutLightClient(receiver);
         fixtures.push(sdk);
         sdk.clientRoot.logger.upload(Number.MAX_SAFE_INTEGER, "last index");
         // Time is the oracle: cross the configured 100 ms coalescing window.
@@ -349,7 +365,9 @@ describe("LoggerService", function () {
     });
 
     it("terminates gossip across a cycle of real root connections", async () => {
-        const sdk = await createLoggerSdkFixture(receiver, { inlineSdk: true });
+        const sdk = await createSdkWithoutLightClient(receiver, {
+            inlineSdk: true
+        });
         fixtures.push(sdk);
         const close = connectLoggerCycle(sdk);
         try {
@@ -378,7 +396,7 @@ describe("LoggerService", function () {
                 return 200;
             }
         });
-        const sdk = await createLoggerSdkFixture(receiver);
+        const sdk = await createSdkWithoutLightClient(receiver);
         fixtures.push(sdk);
         sdk.logger.info("flush main");
         await sdk.remote.loggerProbe.write("flush host").request();
@@ -414,7 +432,7 @@ describe("LoggerService", function () {
                 return 200;
             }
         });
-        const sdk = await createLoggerSdkFixture(receiver);
+        const sdk = await createSdkWithoutLightClient(receiver);
         fixtures.push(sdk);
         sdk.logger.info("flush before close");
         await sdk.remote.loggerProbe.write("held before close").request();
@@ -445,7 +463,9 @@ describe("LoggerService", function () {
                 return 200;
             }
         });
-        const sdk = await createLoggerSdkFixture(receiver, { inlineSdk: true });
+        const sdk = await createSdkWithoutLightClient(receiver, {
+            inlineSdk: true
+        });
         fixtures.push(sdk);
         // After the fixture: its setup rebuilds the config, and so does this, so the
         // receiver's endpoint goes in again.
@@ -489,7 +509,9 @@ describe("LoggerService", function () {
     });
 
     it("a flush ends at its bound when a neighbour never answers", async () => {
-        const sdk = await createLoggerSdkFixture(receiver, { inlineSdk: true });
+        const sdk = await createSdkWithoutLightClient(receiver, {
+            inlineSdk: true
+        });
         fixtures.push(sdk);
         // After the fixture: its setup rebuilds the config, and so does this, so the
         // receiver's endpoint goes in again.
@@ -526,7 +548,7 @@ describe("LoggerService", function () {
                 return 200;
             }
         });
-        const sdk = await createLoggerSdkFixture(receiver, {
+        const sdk = await createSdkWithoutLightClient(receiver, {
             inlineSdk: true,
             vmWorker: true
         });
@@ -582,7 +604,9 @@ describe("LoggerService", function () {
                 return 200;
             }
         });
-        const sdk = await createLoggerSdkFixture(receiver, { inlineSdk: true });
+        const sdk = await createSdkWithoutLightClient(receiver, {
+            inlineSdk: true
+        });
         fixtures.push(sdk);
         await sdk.remote.loggerProbe.write("held late upload").request();
         let isSettled = false;
@@ -625,9 +649,11 @@ describe("LoggerService", function () {
                 return 200;
             }
         });
-        const sdk = await createLoggerSdkFixture(receiver, { inlineSdk: true });
+        const sdk = await createSdkWithoutLightClient(receiver, {
+            inlineSdk: true
+        });
         fixtures.push(sdk);
-        const beyond = await createLoggerSdkFixture(receiver, {
+        const beyond = await createSdkWithoutLightClient(receiver, {
             inlineSdk: true
         });
         fixtures.push(beyond);
@@ -656,7 +682,7 @@ describe("LoggerService", function () {
     });
 
     it("with log collection off a flush asks no realm and settles at once", async () => {
-        const sdk = await createLoggerSdkFixture(receiver, {
+        const sdk = await createSdkWithoutLightClient(receiver, {
             inlineSdk: true,
             disabled: true
         });
@@ -689,7 +715,9 @@ describe("LoggerService", function () {
                 return 200;
             }
         });
-        const sdk = await createLoggerSdkFixture(receiver, { inlineSdk: true });
+        const sdk = await createSdkWithoutLightClient(receiver, {
+            inlineSdk: true
+        });
         fixtures.push(sdk);
         // The host's held upload keeps its real flush running.
         await sdk.remote.loggerProbe.write("held host upload").request();
@@ -720,7 +748,9 @@ describe("LoggerService", function () {
     });
 
     it("a slow flush answer that lands after its requester's logger was disposed warns nothing", async () => {
-        const sdk = await createLoggerSdkFixture(receiver, { inlineSdk: true });
+        const sdk = await createSdkWithoutLightClient(receiver, {
+            inlineSdk: true
+        });
         fixtures.push(sdk);
         // After the fixture: its setup rebuilds the config, and so does this, so the
         // receiver's endpoint goes in again.
@@ -771,7 +801,9 @@ describe("LoggerService", function () {
     });
 
     it("a flush across a cycle of real root connections settles once", async () => {
-        const sdk = await createLoggerSdkFixture(receiver, { inlineSdk: true });
+        const sdk = await createSdkWithoutLightClient(receiver, {
+            inlineSdk: true
+        });
         fixtures.push(sdk);
         const close = connectLoggerCycle(sdk);
         try {
@@ -792,7 +824,7 @@ describe("LoggerService", function () {
     });
 
     it("concurrent roots upload without waiting on one another", async () => {
-        const sdk = await createLoggerSdkFixture(receiver);
+        const sdk = await createSdkWithoutLightClient(receiver);
         fixtures.push(sdk);
         sdk.logger.info("main concurrent");
         await sdk.remote.loggerProbe.write("sdk concurrent").request();
@@ -813,7 +845,7 @@ describe("LoggerService", function () {
                 return 200;
             }
         });
-        const sdk = await createLoggerSdkFixture(receiver);
+        const sdk = await createSdkWithoutLightClient(receiver);
         fixtures.push(sdk);
         try {
             sdk.logger.info("first snapshot");
@@ -838,7 +870,7 @@ describe("LoggerService", function () {
     });
 
     it("cancels a pending service upload on disposal", async () => {
-        const sdk = await createLoggerSdkFixture(receiver);
+        const sdk = await createSdkWithoutLightClient(receiver);
         fixtures.push(sdk);
         await sdk.gossipUpload("window");
         sdk.logger.info("pending entry");
@@ -849,7 +881,9 @@ describe("LoggerService", function () {
     });
 
     it("a disabled store still relays uploads to enabled neighbours", async () => {
-        const sdk = await createLoggerSdkFixture(receiver, { disabled: true });
+        const sdk = await createSdkWithoutLightClient(receiver, {
+            disabled: true
+        });
         fixtures.push(sdk);
         const extra = createUploaderFixture({ uploadEndpoint: receiver.url });
         try {
@@ -870,7 +904,7 @@ describe("LoggerService", function () {
     });
 
     it("a child logger does not add a second upload", async () => {
-        const sdk = await createLoggerSdkFixture(receiver);
+        const sdk = await createSdkWithoutLightClient(receiver);
         fixtures.push(sdk);
         const child = sdk.logger.child({ component: "child" });
         try {
@@ -883,7 +917,7 @@ describe("LoggerService", function () {
     });
 
     it("an attached error triggers local and remote uploads", async () => {
-        const sdk = await createLoggerSdkFixture(receiver);
+        const sdk = await createSdkWithoutLightClient(receiver);
         fixtures.push(sdk);
         await sdk.remote.loggerProbe.write("remote error context").request();
         sdk.logger.error("local error");
@@ -900,7 +934,7 @@ describe("LoggerService", function () {
             respond: (received) =>
                 received.threadName === "main" && fail ? 500 : 200
         });
-        const sdk = await createLoggerSdkFixture(receiver);
+        const sdk = await createSdkWithoutLightClient(receiver);
         fixtures.push(sdk);
         sdk.logger.info("retry me");
         await sdk.remote.loggerProbe.write("other store succeeds").request();
@@ -918,7 +952,7 @@ describe("LoggerService", function () {
     });
 
     it("a synchronous post failure does not block the local upload", async () => {
-        const sdk = await createLoggerSdkFixture(receiver);
+        const sdk = await createSdkWithoutLightClient(receiver);
         fixtures.push(sdk);
         sdk.control.failNextPost("upload");
         sdk.logger.info("local despite failed port");
@@ -928,7 +962,9 @@ describe("LoggerService", function () {
     });
 
     it("rapid channel updates reach both neighbours without echoing to their sender", async () => {
-        const sdk = await createLoggerSdkFixture(receiver, { vmWorker: true });
+        const sdk = await createSdkWithoutLightClient(receiver, {
+            vmWorker: true
+        });
         fixtures.push(sdk);
         const first = ethers.id("first rapid channel");
         const final = ethers.id("final rapid channel");
@@ -956,7 +992,9 @@ describe("LoggerService", function () {
     });
 
     it("context set after connecting reaches the leaf before its first upload", async () => {
-        const sdk = await createLoggerSdkFixture(receiver, { vmWorker: true });
+        const sdk = await createSdkWithoutLightClient(receiver, {
+            vmWorker: true
+        });
         fixtures.push(sdk);
         const channelId = ethers.id("channel-set-after-connecting");
         await sdk.remote.loggerProbe.childWriteAtEndpoint("vm entry").request();
@@ -970,7 +1008,7 @@ describe("LoggerService", function () {
     });
 
     it("does not apply a peer address arriving from a child", async () => {
-        const sdk = await createLoggerSdkFixture(receiver);
+        const sdk = await createSdkWithoutLightClient(receiver);
         fixtures.push(sdk);
         const address = sdk.logger.getSharedContext().peerAddress;
         const channelId = ethers.id("child channel");
@@ -987,7 +1025,9 @@ describe("LoggerService", function () {
     });
 
     it("a second root in the same realm follows the channel", async () => {
-        const sdk = await createLoggerSdkFixture(receiver, { inlineSdk: true });
+        const sdk = await createSdkWithoutLightClient(receiver, {
+            inlineSdk: true
+        });
         fixtures.push(sdk);
         const channelId = ethers.id("inline channel");
         await sdk.remote.loggerProbe.updateContext({ channelId }).request();
@@ -1088,7 +1128,7 @@ describe("LoggerService", function () {
     });
 
     it("reaches a VM worker owned by an inline SDK", async () => {
-        const sdk = await createLoggerSdkFixture(receiver, {
+        const sdk = await createSdkWithoutLightClient(receiver, {
             inlineSdk: true,
             vmWorker: true
         });
@@ -1105,9 +1145,11 @@ describe("LoggerService", function () {
         ).to.have.length(3);
     });
     it("connected SDK roots share the caller store without registering it twice", async () => {
-        const sdk = await createLoggerSdkFixture(receiver, { inlineSdk: true });
+        const sdk = await createSdkWithoutLightClient(receiver, {
+            inlineSdk: true
+        });
         fixtures.push(sdk);
-        const sibling = await createLoggerSdkFixture(receiver, {
+        const sibling = await createSdkWithoutLightClient(receiver, {
             inlineSdk: true,
             peerLogger: sdk.logger
         });
@@ -1137,7 +1179,9 @@ describe("LoggerService", function () {
     });
 
     it("a leaf crash retains late channel identity and triggers its client upload", async () => {
-        const sdk = await createLoggerSdkFixture(receiver, { vmWorker: true });
+        const sdk = await createSdkWithoutLightClient(receiver, {
+            vmWorker: true
+        });
         fixtures.push(sdk);
         const channelId = ethers.id("leaf crash channel");
         await sdk.remote.loggerProbe.updateContext({ channelId }).request();
@@ -1158,7 +1202,9 @@ describe("LoggerService", function () {
     });
 
     it("does not pass peer identity between inline roots", async () => {
-        const sdk = await createLoggerSdkFixture(receiver, { inlineSdk: true });
+        const sdk = await createSdkWithoutLightClient(receiver, {
+            inlineSdk: true
+        });
         fixtures.push(sdk);
         const address = sdk.logger.getSharedContext().peerAddress;
         await sdk.remote.loggerProbe

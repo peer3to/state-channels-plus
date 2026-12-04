@@ -19,6 +19,10 @@ import type { AInternalRpcRoot } from "@/rpc/internal/AInternalRpcRoot";
 import type { LogEntry } from "@/utils/logging/Logger";
 import type { RpcNodeProxy } from "@test/fixtures/node/RpcNodeProxy";
 import { recordingLogger } from "@test/fixtures/node/RpcNodesFixture";
+import {
+    answerMethodsWithout,
+    isLightClientMethod
+} from "@test/fixtures/node/RpcNodeWithoutLightClient";
 import { waitFor } from "@test/utils/waitFor";
 import { toBeHex, type Interface } from "ethers";
 import { ethers } from "hardhat";
@@ -97,13 +101,11 @@ export class LightClientProviderFixture {
                     "rpc_methods",
                     []
                 )) as { methods: string[] };
-                proxy.answerRequests("rpc_methods", {
-                    methods: methods.filter((method) =>
-                        options.withoutEndpoints
-                            ? !method.startsWith("lightClient_")
-                            : method !== LIGHT_CLIENT_METHODS.watch
-                    )
-                });
+                answerMethodsWithout(proxy, methods, (method) =>
+                    options.withoutEndpoints
+                        ? isLightClientMethod(method)
+                        : method === LIGHT_CLIENT_METHODS.watch
+                );
             }
             const { logger, entries } = recordingLogger("debug");
             const provider = await createRpcNodesProvider(

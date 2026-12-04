@@ -311,6 +311,8 @@ export class MathScenarioActions extends ScenarioActions {
             evidenceTime?: number;
         };
         configOverrides?: HarnessOptions["configOverrides"];
+        rpcNodeProxiesByPeer?: HarnessOptions["rpcNodeProxiesByPeer"];
+        rpcNodeProxiesWithoutLightClient?: HarnessOptions["rpcNodeProxiesWithoutLightClient"];
     }) {
         await this.harness.lifecycle.timeoutSetup(
             options?.peerCount ?? 3,
@@ -384,6 +386,8 @@ export class MathScenarioActions extends ScenarioActions {
      */
     async stageReducibleDisputedFork(options?: {
         configOverrides?: HarnessOptions["configOverrides"];
+        rpcNodeProxiesByPeer?: HarnessOptions["rpcNodeProxiesByPeer"];
+        rpcNodeProxiesWithoutLightClient?: HarnessOptions["rpcNodeProxiesWithoutLightClient"];
         beforeDispute?: () => Promise<void>;
         afterDispute?: () => Promise<void>;
         disputingPeerIndices?: number[];
@@ -401,6 +405,9 @@ export class MathScenarioActions extends ScenarioActions {
             peerCount,
             transitionCount: options?.transitionCount,
             configOverrides: options?.configOverrides,
+            rpcNodeProxiesByPeer: options?.rpcNodeProxiesByPeer,
+            rpcNodeProxiesWithoutLightClient:
+                options?.rpcNodeProxiesWithoutLightClient,
             timeConfig: { evidenceTime: options?.timeConfig?.evidenceTime ?? 3 }
         });
         const sourceForkId = this.harness.activeForkId!;
@@ -1002,6 +1009,8 @@ export class MathScenarioActions extends ScenarioActions {
      */
     async previousBlockUnsignedByNextWriter(options: {
         timeConfig: TimeConfig;
+        rpcNodeProxiesByPeer?: HarnessOptions["rpcNodeProxiesByPeer"];
+        rpcNodeProxiesWithoutLightClient?: HarnessOptions["rpcNodeProxiesWithoutLightClient"];
     }) {
         const { observer, author, previous, forkId, postParent } =
             await this.unpostedParentUnsignedByNextWriter(options);
@@ -1016,9 +1025,16 @@ export class MathScenarioActions extends ScenarioActions {
      */
     async unpostedParentUnsignedByNextWriter(options: {
         timeConfig: TimeConfig;
+        rpcNodeProxiesByPeer?: HarnessOptions["rpcNodeProxiesByPeer"];
+        rpcNodeProxiesWithoutLightClient?: HarnessOptions["rpcNodeProxiesWithoutLightClient"];
     }) {
         const h = this.harness;
-        await h.lifecycle.start(3, 1, { timeConfig: options.timeConfig });
+        await h.lifecycle.start(3, 1, {
+            timeConfig: options.timeConfig,
+            rpcNodeProxiesByPeer: options.rpcNodeProxiesByPeer,
+            rpcNodeProxiesWithoutLightClient:
+                options.rpcNodeProxiesWithoutLightClient
+        });
         const forkId = h.activeForkId!;
 
         const parentAuthorAddress = await h

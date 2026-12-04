@@ -195,6 +195,14 @@ async function stageAndApplyDisputeWindowInboundSync(
     };
     let restoreRequesterDisputeWork: (() => Promise<void>) | undefined;
     const { sourceForkId } = await h.scenario.stageReducibleDisputedFork({
+        // its node socket answers the reduction call with the failure, which
+        // a light client's local answer would not send
+        ...(options.nodeFailureOnReduction
+            ? {
+                  rpcNodeProxiesByPeer: { [REQUESTER_INDEX]: 1 },
+                  rpcNodeProxiesWithoutLightClient: { [REQUESTER_INDEX]: [0] }
+              }
+            : {}),
         // peer 2 lacks the top-up, so only the others are awaited
         disputingPeerIndices: [0, 3],
         beforeDispute: async () => {
