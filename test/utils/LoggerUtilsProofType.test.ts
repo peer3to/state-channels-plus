@@ -34,13 +34,15 @@ describe("LoggerUtils proof-type names", function () {
         const proofTypes = LoggerUtils.getFraudProofMetadata([
             factory.fraudProof({ proofType: 0 }),
             factory.fraudProof({ proofType: 1 }),
-            factory.fraudProof({ proofType: 4 })
+            factory.fraudProof({ proofType: 4 }),
+            factory.fraudProof({ proofType: 5 })
         ]).map((meta) => meta.proofType);
 
         expect(proofTypes).to.deep.equal([
             "BlockDoubleSign",
             "BlockInvalidStateTransition",
-            "ForgedInboundMessageBlock"
+            "ForgedInboundMessageBlock",
+            "ConflictingFinalHistories"
         ]);
     });
 
@@ -54,8 +56,8 @@ describe("LoggerUtils proof-type names", function () {
         ).to.equal("UNKNOWN(99)");
         expect(
             LoggerUtils.getFraudProofMetadata([
-                factory.fraudProof({ proofType: 5 })
+                factory.fraudProof({ proofType: 99 })
             ])[0].proofType
-        ).to.equal("UNKNOWN(5)");
+        ).to.equal("UNKNOWN(99)");
     });
 });
