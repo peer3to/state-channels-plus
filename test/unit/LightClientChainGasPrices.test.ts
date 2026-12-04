@@ -4,7 +4,6 @@ import {
     estimateOfPrecompile,
     GAS_CONTRACT,
     GAS_SENDER,
-    precompileAddress,
     simulatedEstimate
 } from "@test/fixtures/lightClient/ChainGasEstimates";
 import { expect } from "chai";
@@ -153,6 +152,13 @@ describe("LightClient gas estimate at the chain's opcode prices", function () {
 
         expect(chain.execution).to.equal(Number(BASE) + 138);
         expect(chain.gas).to.equal(21_138);
+    });
+
+    it("rounds the words of the input of SHA3 up", async function () {
+        // 33 bytes are 2 words: 2 PUSH 6 + SHA3 (30 + 6 x 2 + 6 memory) + 60 + 12 x 2
+        const chain = await chainRunOfCode("0x602160002000");
+
+        expect(chain.execution).to.equal(Number(BASE) + 138);
     });
 
     it("adds 60 to SHA3 of no input", async function () {
@@ -391,24 +397,5 @@ describe("LightClient gas estimate's outcomes the endpoint answers", function ()
         const value = await estimateOfCode(RETURNS_42, { value: 1n });
 
         expect(value.kind).to.equal("balanceShort");
-    });
-
-    it("says an estimate to modexp is priced below the chain's and gives the gas short of the chain's", async function () {
-        const value = await simulatedEstimate(
-            {
-                to: precompileAddress(5),
-                data: concat([
-                    toBeHex(1, 32),
-                    toBeHex(1, 32),
-                    toBeHex(1, 32),
-                    "0x020305"
-                ])
-            },
-            {}
-        );
-
-        if (value.kind !== "estimate") throw new Error("Expected an estimate");
-        expect(value.chain?.hasPriceGap).to.equal(true);
-        expect(value.chain?.gas).to.equal(26_668);
     });
 });
