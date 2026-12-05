@@ -1085,13 +1085,13 @@ export async function expectFirstDetachedRefusal(
  * but not both in one multicall: the larger of the two plus half the
  * smaller. Measured from both peers' disputes before the spam is posted;
  * the half-dispute margin covers what the kill's snapshot and the
- * replacement's flags change.
+ * replacement's flags change. Also returns the kill's measured bytes.
  */
 async function splitTransactionBytes(
     h: MathPeerTestHarness,
     spammerIndex: number,
     auditorIndex: number
-): Promise<number> {
+): Promise<{ maxTransactionBytes: number; killBytes: number }> {
     const spam = (await h.dispute.fetchConstructedDispute(spammerIndex))
         .dispute;
     const own = await h.dispute.fetchConstructedDispute(auditorIndex);
@@ -1114,10 +1114,12 @@ async function splitTransactionBytes(
             Codec.encode(own.auditingData, Type.DisputeAuditingData) as string
         )
         .request();
-    return (
-        Math.max(killBytes, uploadBytes) +
-        Math.floor(Math.min(killBytes, uploadBytes) / 2)
-    );
+    return {
+        maxTransactionBytes:
+            Math.max(killBytes, uploadBytes) +
+            Math.floor(Math.min(killBytes, uploadBytes) / 2),
+        killBytes
+    };
 }
 
 /**
@@ -1127,9 +1129,13 @@ async function splitTransactionBytes(
  * lone kills and its uploads are recorded and forwarded; with `lostRace`
  * its kill is held until peer 2's kill and replacement landed, with
  * `killFailure` its lone kill fails as that spec says, and with
- * `uploadFailure` its uploads fail as that spec says. Peers 1 and 3 (and
- * peer 2 without `lostRace`) stay out of the kill race; timeout checks and
- * reductions are held.
+ * `uploadFailure` its uploads fail as that spec says. With
+ * `loneFraudProof` peer 0 also stores an invalid-transition fraud proof
+ * against peer 3, its limit is one byte below that proof's multicall with
+ * its upload (so the proof goes alone too, after the kill), and its lone
+ * fraud proofs are recorded (failing as `loneFraudProof.failWith` says).
+ * Peers 1 and 3 (and peer 2 without `lostRace`) stay out of the kill race;
+ * timeout checks and reductions are held.
  */
 export async function stageSplitKillAndDispute(
     h: MathPeerTestHarness,
@@ -1137,6 +1143,7 @@ export async function stageSplitKillAndDispute(
         lostRace: boolean;
         killFailure?: DisputeSubmissionFailureSpec;
         uploadFailure?: DisputeSubmissionFailureSpec;
+        loneFraudProof?: { failWith?: DisputeSubmissionFailureSpec };
     }
 ) {
     await h.scenario.preDisputeSetup({
@@ -1153,15 +1160,33 @@ export async function stageSplitKillAndDispute(
     const rival = h.getPeer(2);
     const suppressed = options.lostRace ? [1, 3] : [1, 2, 3];
     for (const index of suppressed) await h.rpcStub.suppressDisputeKill(index);
-    const maxTransactionBytes = await splitTransactionBytes(
-        h,
-        spammer.index,
-        auditor.index
-    );
+    const offender = options.loneFraudProof
+        ? await h.byzantine.storeInvalidTransitionFraudProof(auditor.index, {
+              offenderIndex: 3
+          })
+        : undefined;
+    const split = await splitTransactionBytes(h, spammer.index, auditor.index);
+    let maxTransactionBytes = split.maxTransactionBytes;
+    if (options.loneFraudProof) {
+        const { multicallBytes } = await h
+            .control(auditor)
+            .dispute.fraudProofDeliveryBytes(forkId)
+            .request();
+        maxTransactionBytes = multicallBytes - 1;
+        expect(
+            split.killBytes,
+            "premise: the kill fits alone under the limit"
+        ).to.be.lessThan(maxTransactionBytes);
+    }
     const restoreTransactionBytes = await h.rpcStub.limitTransactionBytes(
         auditor.index,
         maxTransactionBytes
     );
+    const lone = options.loneFraudProof
+        ? await h.rpcStub.recordFraudProofsAlone(auditor.index, {
+              failWith: options.loneFraudProof.failWith
+          })
+        : undefined;
     const kills = await h.rpcStub.recordDisputeFraudProofApplies(
         auditor.index,
         { hold: options.lostRace, failWith: options.killFailure }
@@ -1205,7 +1230,17 @@ export async function stageSplitKillAndDispute(
     await uploadLanded(uploads, "the auditor");
     // the kill and the upload were sent: the limit is no longer needed
     await restoreTransactionBytes();
-    return { forkId, auditor, spammer, rival, kills, uploads, rivalUploads };
+    return {
+        forkId,
+        auditor,
+        spammer,
+        rival,
+        kills,
+        uploads,
+        rivalUploads,
+        offender,
+        lone
+    };
 }
 
 /**

@@ -79,8 +79,11 @@ import type { DisputeFraudProofStruct } from "@typechain-types/contracts/V1/type
 import {
     AbiCoder,
     type AddressLike,
+    type BigNumberish,
     type CallExceptionAction,
     type ContractTransactionResponse,
+    type FunctionFragment,
+    dataLength,
     getBytes,
     hexlify,
     id,
@@ -485,7 +488,15 @@ export type DisputeSubmissionFailureSpec = {
     message?: string;
     /** Whether the failure surfaces from the send or from `tx.wait()`. */
     at: "send" | "wait";
+    /**
+     * A `wait` failure of a lone fraud-proof send whose replay of the same
+     * call passes on the real chain, so the sender sends it again for real.
+     */
+    isReplayPassing?: boolean;
 };
+
+/** Where the lone fraud-proof probe parks a send until released. */
+export type FraudProofsAloneHoldPoint = "beforeSend" | "afterLanding";
 
 export type DisputeSubmissionOriginals = {
     multicallBestEffortLast: StateChannelManagerInterface["multicallBestEffortLast"];
@@ -527,6 +538,8 @@ export type HeldOnChainSlashesQueryState = {
 export type RecordedFraudProofApply = {
     /** Participants named by the applied (dispute) fraud proofs. */
     participants: string[];
+    /** Solidity proof type of each applied proof, in call order. */
+    proofTypes: number[];
     /** `gasLimit` override sent with the transaction, or null. */
     gasLimit: string | null;
     /** Failure message from the send or from `wait()`, or null when it landed. */
@@ -723,6 +736,11 @@ export class StubService extends ANetworkRpcService<
     // Failed stored-proof updates the state proof module logged, recorded while forwarding them.
     private storedProofUpdateFailureObservation?: {
         failures: StoredProofUpdateFailure[];
+        restore: () => void;
+    };
+    // Warnings of conflicting-final-histories proofs the dispute builder did not build again, counted while forwarding them.
+    private finalHistoryRebuildWarningObservation?: {
+        count: number;
         restore: () => void;
     };
     // Restores the real blacklist write after an injected failure.
@@ -1015,6 +1033,11 @@ export class StubService extends ANetworkRpcService<
     fraudProofApplyFailure?: DisputeSubmissionFailureSpec;
     /** Lone `applyFraudProofs` sends seen by their probe (newest last). */
     readonly recordedFraudProofsAlone: RecordedFraudProofApply[] = [];
+    /** Gate the lone fraud-proof probe parks a send on, and where, when installed. */
+    fraudProofsAloneHold?: {
+        point: FraudProofsAloneHoldPoint;
+        hold: DisputeSubmissionHold;
+    };
     /** Kill estimates seen by the kill-estimate failure stub. */
     killEstimateCount = 0;
     /** The anchor `holdReRootVerdict` holds, from its arrival to the release. */
@@ -1295,6 +1318,44 @@ export class StubService extends ANetworkRpcService<
     public restoreStoredProofUpdateFailures(): void {
         this.storedProofUpdateFailureObservation?.restore();
         this.storedProofUpdateFailureObservation = undefined;
+    }
+
+    /**
+     * Count each warning the dispute builder logs for a stored
+     * conflicting-final-histories proof it does not build again on the
+     * current chain snapshot, forwarding each.
+     */
+    public observeFinalHistoryRebuildWarnings(): void {
+        this.restoreFinalHistoryRebuildWarnings();
+        // Observe the private logger while forwarding every real message.
+        const logger = this.sm.disputeManager["disputeBuilder"]["logger"];
+        const warn = logger.warn;
+        const observation = {
+            count: 0,
+            restore: () => {
+                logger.warn = warn;
+            }
+        };
+        logger.warn = (message, ...rest) => {
+            if (
+                typeof message === "string" &&
+                message.startsWith(
+                    "dispute: a conflicting-final-histories proof built on an earlier chain snapshot is not accepted"
+                )
+            )
+                observation.count += 1;
+            return warn.call(logger, message, ...rest);
+        };
+        this.finalHistoryRebuildWarningObservation = observation;
+    }
+
+    public getFinalHistoryRebuildWarningCount(): number {
+        return this.finalHistoryRebuildWarningObservation?.count ?? 0;
+    }
+
+    public restoreFinalHistoryRebuildWarnings(): void {
+        this.finalHistoryRebuildWarningObservation?.restore();
+        this.finalHistoryRebuildWarningObservation = undefined;
     }
 
     /** Make every blacklist write fail until restored. */
@@ -6396,7 +6457,7 @@ export class StubService extends ANetworkRpcService<
         contract.applyDisputeFraudProofs = this.recordingProofSend(
             original,
             this.recordedFraudProofApplies,
-            () => this.fraudProofApplyHold,
+            { beforeSend: () => this.fraudProofApplyHold },
             failure
         );
     }
@@ -6405,11 +6466,18 @@ export class StubService extends ANetworkRpcService<
      * Record every `applyFraudProofs` sent alone (the fraud proofs sent
      * ahead of a dispute upload that does not fit with them) and how it
      * settled, still running the real transaction. `failure` reverts the
-     * send (or its `wait()`) instead of sending it. The multicall's
-     * `applyFraudProofs` leg is built, not sent, and is not recorded.
+     * send (or its `wait()`) instead of sending it. `holdAt` parks the first
+     * send before it is sent, or after it landed, until released. With
+     * `limitToFirstProofs` the per-transaction calldata limit is set to the
+     * first `applyFraudProofs` calldata the manager builds, so those proofs
+     * fit alone but not with the upload (`restoreMaxTransactionBytes`
+     * restores it). The multicall's `applyFraudProofs` leg is built, not
+     * sent, and is not recorded.
      */
     public installFraudProofsAloneRecorder(
-        failure?: DisputeSubmissionFailureSpec
+        failure?: DisputeSubmissionFailureSpec,
+        holdAt?: FraudProofsAloneHoldPoint,
+        limitToFirstProofs = false
     ): void {
         const contract = this.sm.stateChannelManagerContract;
         if (!this.stubOriginals.has("fraudProofsAlone"))
@@ -6421,15 +6489,63 @@ export class StubService extends ANetworkRpcService<
             "fraudProofsAlone"
         ) as typeof contract.applyFraudProofs;
         this.recordedFraudProofsAlone.length = 0;
-        contract.applyFraudProofs = this.recordingProofSend(
-            original,
+        this.fraudProofsAloneHold?.hold.release();
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        this.fraudProofsAloneHold = holdAt
+            ? { point: holdAt, hold: { gate, release, held: 0 } }
+            : undefined;
+        const holdAtPoint = (point: FraudProofsAloneHoldPoint) => () =>
+            this.fraudProofsAloneHold?.point === point
+                ? this.fraudProofsAloneHold.hold
+                : undefined;
+        // the method the recording sends through and copies its helpers from:
+        // with `limitToFirstProofs` its `populateTransaction` also sets the
+        // limit (the original's own helpers cannot be redefined)
+        let source = original;
+        if (limitToFirstProofs) {
+            const populate = original.populateTransaction;
+            let isLimited = false;
+            const sending = (...args: Parameters<typeof original>) =>
+                Reflect.apply(original, original, args);
+            Object.defineProperties(sending, {
+                ...Object.getOwnPropertyDescriptors(original),
+                populateTransaction: {
+                    value: async (...args: Parameters<typeof populate>) => {
+                        const populated = await Reflect.apply(
+                            populate,
+                            original,
+                            args
+                        );
+                        if (!isLimited) {
+                            isLimited = true;
+                            this.limitTransactionBytes(
+                                dataLength(populated.data)
+                            );
+                        }
+                        return populated;
+                    }
+                }
+            });
+            source = sending as unknown as typeof original;
+        }
+        const recording = this.recordingProofSend(
+            source,
             this.recordedFraudProofsAlone,
-            () => undefined,
+            {
+                beforeSend: holdAtPoint("beforeSend"),
+                afterLanding: holdAtPoint("afterLanding")
+            },
             failure
         );
+        contract.applyFraudProofs = recording;
     }
 
     public restoreFraudProofsAlone(): boolean {
+        this.fraudProofsAloneHold?.hold.release();
+        this.fraudProofsAloneHold = undefined;
         const original = this.stubOriginals.get("fraudProofsAlone");
         if (original === undefined) return false;
         const contract = this.sm.stateChannelManagerContract;
@@ -6441,14 +6557,22 @@ export class StubService extends ANetworkRpcService<
 
     /**
      * `original`, a manager method that sends fraud proofs, recording each
-     * send in `entries` and how it settled; parked at `currentHold()` when
+     * send in `entries` and how it settled; parked at `holds.beforeSend()`
+     * before the send and at `holds.afterLanding()` once it landed, when
      * set, and replaced by `failure` when given (only its first `times`
      * sends, when set).
      */
-    private recordingProofSend<T extends (...args: never[]) => unknown>(
+    private recordingProofSend<
+        T extends ((...args: never[]) => unknown) & {
+            fragment: FunctionFragment;
+        }
+    >(
         original: T,
         entries: RecordedFraudProofApply[],
-        currentHold: () => DisputeSubmissionHold | undefined,
+        holds: {
+            beforeSend: () => DisputeSubmissionHold | undefined;
+            afterLanding?: () => DisputeSubmissionHold | undefined;
+        },
         failure: DisputeSubmissionFailureSpec | undefined
     ): T {
         const contract = this.sm.stateChannelManagerContract;
@@ -6456,20 +6580,21 @@ export class StubService extends ANetworkRpcService<
         return this.asRecordingContractMethod(
             original,
             async (
-                proofs: { participant: AddressLike }[],
+                proofs: { participant: AddressLike; proofType: BigNumberish }[],
                 ...rest: unknown[]
             ) => {
                 const entry: RecordedFraudProofApply = {
                     participants: proofs.map((proof) =>
                         String(proof.participant)
                     ),
+                    proofTypes: proofs.map((proof) => Number(proof.proofType)),
                     gasLimit: this.overrideGasLimit(rest.at(-1)),
                     error: null,
                     customError: null,
                     waited: false
                 };
                 entries.push(entry);
-                const hold = currentHold();
+                const hold = holds.beforeSend();
                 if (hold) {
                     hold.held += 1;
                     await hold.gate;
@@ -6493,6 +6618,24 @@ export class StubService extends ANetworkRpcService<
                         throw error;
                     };
                     if (failure.at === "send") reject("estimateGas");
+                    if (failure.isReplayPassing)
+                        return {
+                            // the same call: its replay runs on the real chain
+                            to: await contract.getAddress(),
+                            from: await this.sm.signer.getAddress(),
+                            data: (
+                                contract.interface as Interface
+                            ).encodeFunctionData(
+                                original.fragment,
+                                [proofs, ...rest].slice(
+                                    0,
+                                    original.fragment.inputs.length
+                                )
+                            ),
+                            value: 0n,
+                            provider: this.chainProvider,
+                            wait: async () => reject("sendTransaction")
+                        };
                     return {
                         // a tx that reverts also reverts the preflight `call` that
                         // tryHandleEvmError retries through
@@ -6518,6 +6661,11 @@ export class StubService extends ANetworkRpcService<
                     try {
                         const receipt = await originalWait(...args);
                         entry.waited = true;
+                        const landed = holds.afterLanding?.();
+                        if (landed) {
+                            landed.held += 1;
+                            await landed.gate;
+                        }
                         return receipt;
                     } catch (error) {
                         fail(error);

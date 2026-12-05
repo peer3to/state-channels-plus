@@ -39,7 +39,12 @@ the chain takes alone leaves the refusal as the upload's, read by its decoded cu
 period that ended fails the dispute without a check or a resend (one estimate: the lone kill
 after). The recorder's custom errors are the CALL_EXCEPTION errors ethers builds, so their message
 does not name the error. One split case also refuses the first lone upload: the retried upload
-lands, then the lone kill's failure surfaces.
+lands, then the lone kill's failure surfaces. Two split cases also store an invalid-transition fraud proof
+against peer 3 on the auditor and set its limit one byte below that proof's multicall with the
+upload, after checking the kill alone fits: the kill, the proof and the upload land alone in three
+transactions, ordered by the block of the kill log, the proof's slash log and the upload's commit
+log, and the upload lists the proof's slash; when the lone kill and the lone proof both fail to
+send, the upload lands without the slash and the kill's failure is the first detached error.
 
 ## Tests
 
@@ -59,6 +64,8 @@ lands, then the lone kill's failure surfaces.
 - `a kill lands while a slow auditor's kill and dispute is in flight → the replacement it queues is built and its lone upload, refused because the evidence period closed, is a no-op`: REQ-DISPUTE-PIPE-6-6FZB9M.T1.P13, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P49
 - `CN-5: the kill and the auditor's own dispute do not fit one transaction -> the kill goes alone first, then the dispute alone; it lists no slash, needs the open window, and lands`: REQ-FP-7-4DD0D7.T11.P25
 - `CN-5: the kill and the auditor's own dispute do not fit one transaction, and the lone kill's send fails -> its own dispute is still uploaded and lands without a slash; the spammer stays unslashed and the kill's failure surfaces after the upload`: REQ-FP-7-4DD0D7.T11.P26
+- `CN-5: the kill and the auditor's own dispute do not fit one transaction, and its fraud proof does not fit with its upload either -> three transactions: the kill alone, then the fraud proof alone, then the upload alone, which lists the proof's slash and lands`: REQ-FP-7-4DD0D7.T11.P41, UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P19
+- `CN-5: the kill, the auditor's fraud proof and its upload each go alone, and both the lone kill and the lone fraud proof fail -> its own dispute is still uploaded without the proof's slash and lands, and the kill's failure, not the fraud proof's, surfaces after the upload`: REQ-FP-7-4DD0D7.T11.P42, UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P20
 - `CN-5: the kill and the auditor's own dispute do not fit one transaction, the lone kill's send fails, and the upload is refused as a fraud proof the chain no longer judges -> its own dispute is retried and lands, and the kill's failure surfaces after it`: REQ-DISPUTE-PIPE-6-6FZB9M.T3.P13, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P65
 - `the kill in the auditor's kill-and-dispute multicall reverts and with it the whole multicall -> its own dispute is sent again alone and lands, then the kill goes alone and lands`: REQ-DISPUTE-PIPE-6-6FZB9M.T3.P5, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P57
 - `the chain refuses the kill in the auditor's kill-and-dispute for a reason that is not moot, alone too, and with it the whole multicall -> its own dispute is sent again alone and lands, the kill is not sent again, and its refusal surfaces after the upload`: REQ-DISPUTE-PIPE-6-6FZB9M.T3.P6, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P58

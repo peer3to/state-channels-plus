@@ -23,6 +23,7 @@ import {
 import {
     DebugProxy,
     DetachedPromises,
+    getChecksumAddress,
     hash,
     Codec,
     type ContractErrorName,
@@ -500,12 +501,14 @@ class DisputeManager {
      * undefined when the latest block is below the anchor (this view is
      * behind the chain) or the replay of a synced run is not finished.
      * `withoutFraudProofs` leaves the stored fraud proofs and their slashes out.
+     * `chainSlashes` replaces the local diamond's slash set with the chain's.
      */
     public constructDispute(
         forkId: ForkId,
         options?: {
             latestStateProof?: Promise<BuiltStateProof | undefined>;
             withoutFraudProofs?: boolean;
+            chainSlashes?: Address[];
         }
     ): Promise<ConstructDisputeResult | undefined> {
         return this.disputeBuilder.constructDispute(forkId, options);
@@ -540,7 +543,6 @@ class DisputeManager {
             latestStateProof: options?.latestStateProof
         });
         if (!constructed) return this.skipUnconstructed(forkId);
-        this.startAttempt(constructed, attempt);
 
         // Without fraud proofs no gas limit is passed: the chain signer
         // sends each upload with its estimate plus headroom (see
@@ -556,6 +558,7 @@ class DisputeManager {
             attempt
         );
         if (!planned) return this.skipUnconstructed(forkId);
+        this.startAttempt(planned.constructed, attempt);
         const { delivery } = planned;
         const receipt = await this.sendUntilMined(
             forkId,
@@ -640,12 +643,12 @@ class DisputeManager {
      * is sent alone here, before the upload; its failure is kept in
      * `attempt`. The fraud proofs follow the same rule against the upload:
      * when they do not fit with it, they are sent alone here (after a lone
-     * kill) and mined before the upload, which lists their slashes. Too large
-     * alone, or failed alone, they stay out and the dispute is built again
-     * without them and their slashes; a failure is kept in `attempt`, except
-     * a proof the chain no longer judges (`STALE_FRAUD_PROOF_REFUSALS`),
-     * which throws as the upload's refusal. Undefined when that build
-     * constructs no dispute.
+     * kill) and mined before the upload, which lists their slashes while the
+     * chain still holds them all. Too large alone, or failed alone, they stay
+     * out and the dispute is built again without them and their slashes; a
+     * failure is kept in `attempt`, except a proof the chain no longer judges
+     * (`STALE_FRAUD_PROOF_REFUSALS`), which throws as the upload's refusal.
+     * Undefined when that build constructs no dispute.
      */
     private async planDelivery(
         forkId: ForkId,
@@ -653,10 +656,7 @@ class DisputeManager {
         options: DisputeOptions | undefined,
         killProof: DisputeFraudProofStruct | undefined,
         attempt: DisputeAttempt
-    ): Promise<
-        | { delivery: DisputeDelivery; constructed: ConstructDisputeResult }
-        | undefined
-    > {
+    ) {
         const {
             dispute,
             disputeConfirmation,
@@ -729,7 +729,7 @@ class DisputeManager {
                       this.maxTransactionBytes
                   );
         if (
-            proofsDelivery !== undefined &&
+            proofsCalldata !== undefined &&
             proofsDelivery !== KillDelivery.InMulticall
         ) {
             // the upload goes alone: the kill is not in a multicall here
@@ -738,17 +738,41 @@ class DisputeManager {
                 isKillInMulticall: false,
                 bestEffort: false
             };
+            // the chain's slash set after the proofs landed alone
+            let chainSlashes: Address[] | undefined;
             if (
                 proofsDelivery === KillDelivery.Alone &&
                 (await this.sendFraudProofsAlone(
                     forkId,
                     fraudProofsToApply,
-                    proofsCalldata!,
+                    proofsCalldata,
                     attempt
                 ))
-            )
-                // their slashes are on chain now: the dispute as built lists them
-                return { delivery, constructed };
+            ) {
+                // a snapshot posted after them clears the chain's slashes,
+                // and an upload that lists a slash the chain lacks kills
+                // itself: the dispute as built goes only while the chain
+                // holds every slash it lists
+                chainSlashes = (
+                    await this.eventSyncService.readPinnedChainMembership(
+                        this.channelId
+                    )
+                ).slashed;
+                if (
+                    dispute.input.onChainSlashes.every((slash) =>
+                        chainSlashes!.includes(getChecksumAddress(slash))
+                    )
+                )
+                    return { delivery, constructed };
+                this.logger.warn(
+                    "dispute: the chain no longer holds every slash our dispute lists, it is built again from the chain's slashes without the fraud proofs",
+                    {
+                        forkId,
+                        channelId: this.channelId,
+                        ...LoggerUtils.getSlashSetMetadata(chainSlashes)
+                    }
+                );
+            }
             if (proofsDelivery === KillDelivery.NotSent)
                 this.logger.warn(
                     "dispute: the fraud proofs exceed the transaction calldata limit, our dispute is uploaded without them",
@@ -756,17 +780,17 @@ class DisputeManager {
                         forkId,
                         channelId: this.channelId,
                         ...LoggerUtils.getTransactionSizeMetadata(
-                            ethers.dataLength(proofsCalldata!),
+                            ethers.dataLength(proofsCalldata),
                             this.maxTransactionBytes
                         )
                     }
                 );
             const withoutProofs = await this.constructDispute(forkId, {
                 latestStateProof: options?.latestStateProof,
-                withoutFraudProofs: true
+                withoutFraudProofs: true,
+                chainSlashes
             });
             if (!withoutProofs) return undefined;
-            this.startAttempt(withoutProofs, attempt);
             return { delivery, constructed: withoutProofs };
         }
         const bestEffort = calls.length > 0;
@@ -812,35 +836,26 @@ class DisputeManager {
             await txResponse.wait();
             return true;
         } catch (error) {
-            let failure: unknown = error;
             // a mined send without revert data is checked and sent again, as
             // a kill's; a stale proof's refusal is thrown, also from that check
-            const throwRefusal = (refusal: CustomEvmError) => {
-                throw refusal;
-            };
-            try {
-                if (
-                    await tryHandleEvmError(error, {
-                        tx: txResponse,
-                        gasLimit: replayGasLimit,
-                        logger: this.logger,
-                        forkId,
-                        signer: this.signer,
-                        handlers: Object.fromEntries(
-                            [...STALE_FRAUD_PROOF_REFUSALS].map((name) => [
-                                name,
-                                throwRefusal
-                            ])
-                        )
-                    })
+            let staleRefusal: CustomEvmError | undefined;
+            const isResent = await tryHandleEvmError(error, {
+                tx: txResponse,
+                gasLimit: replayGasLimit,
+                logger: this.logger,
+                forkId,
+                signer: this.signer,
+                handlers: Object.fromEntries(
+                    [...STALE_FRAUD_PROOF_REFUSALS].map((name) => [
+                        name,
+                        (refusal: CustomEvmError) => {
+                            staleRefusal = refusal;
+                        }
+                    ])
                 )
-                    return true;
-            } catch (thrown) {
-                failure = thrown;
-            }
-            const refusal = tryDecodeCustomError(failure);
-            if (refusal && STALE_FRAUD_PROOF_REFUSALS.has(refusal.name))
-                throw refusal;
+            });
+            if (staleRefusal) throw staleRefusal;
+            if (isResent) return true;
             // our upload still goes, without the proofs' slashes, and the
             // failure is rethrown after it
             this.logger.warn(
@@ -848,10 +863,10 @@ class DisputeManager {
                 {
                     forkId,
                     channelId: this.channelId,
-                    error: errorMessage(failure)
+                    error: errorMessage(error)
                 }
             );
-            attempt.proofsAloneFailure = { error: failure };
+            attempt.proofsAloneFailure = { error };
             return false;
         }
     }

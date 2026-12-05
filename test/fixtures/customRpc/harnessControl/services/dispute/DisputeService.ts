@@ -13,7 +13,11 @@ import type P2PManager from "@/P2PManager";
 import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
 import DisputeFraudProofService from "@/stateManager/dispute/DisputeFraudProofService";
 import type NetworkTransport from "@/transport/NetworkTransport";
-import { DisputeFraudProofType } from "@/types/sol-enums";
+import {
+    DisputeFraudProofType,
+    FraudProofType,
+    toSolidityFraudProofType
+} from "@/types/sol-enums";
 import type { Address, BlockHeight, Bytes, ForkId, Hash } from "@/types/types";
 import { SignatureUtils, Codec, Type, hash as keccakHash } from "@/utils";
 import {
@@ -509,6 +513,25 @@ export class DisputeService extends ANetworkRpcService<
                 ])
             )
         };
+    }
+
+    /**
+     * The first conflicting-final-histories fraud proof this host stored
+     * against `participant`, as stored (its encoded proof), or null.
+     */
+    storedFinalHistoriesProof(
+        participant: Address
+    ): { encodedProof: string } | null {
+        const stored = this.storage.fraudProofs
+            .getFraudProofsForParticipant(participant)
+            .find(
+                (proof) =>
+                    Number(proof.proofType) ===
+                    toSolidityFraudProofType(
+                        FraudProofType.ConflictingFinalHistories
+                    )
+            );
+        return stored ? { encodedProof: String(stored.encodedProof) } : null;
     }
 
     /**

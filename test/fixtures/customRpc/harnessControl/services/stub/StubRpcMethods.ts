@@ -12,6 +12,7 @@ import {
 } from "./StubService";
 import type {
     DisputeSubmissionFailureSpec,
+    FraudProofsAloneHoldPoint,
     PausedConstructDisputeState,
     PausedConstructDisputeStatus,
     PausedReductionStatus,
@@ -119,6 +120,22 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         this.service.restoreStoredProofUpdateFailures();
         return true;
     }
+
+    /** Count the dispute builder's warnings of a final-histories proof not built again (see the service). */
+    public observeFinalHistoryRebuildWarnings(): boolean {
+        this.service.observeFinalHistoryRebuildWarnings();
+        return true;
+    }
+
+    public getFinalHistoryRebuildWarningCount(): number {
+        return this.service.getFinalHistoryRebuildWarningCount();
+    }
+
+    public restoreFinalHistoryRebuildWarnings(): boolean {
+        this.service.restoreFinalHistoryRebuildWarnings();
+        return true;
+    }
+
     public stubBlacklistWriteFailure(): boolean {
         this.service.stubBlacklistWriteFailure();
         return true;
@@ -3000,18 +3017,41 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
     /**
      * Record each `applyFraudProofs` sent alone ahead of a dispute upload and
      * how it settled (the real transaction still runs, unless `failure`).
+     * `holdAt` parks the first send before it is sent or after it landed
+     * until `releaseFraudProofsAlone`; `limitToFirstProofs` sets the calldata
+     * limit to the first proofs built (see the service).
      */
     public stubRecordFraudProofsAlone(
-        failure?: DisputeSubmissionFailureSpec
+        failure?: DisputeSubmissionFailureSpec,
+        holdAt?: FraudProofsAloneHoldPoint,
+        limitToFirstProofs?: boolean
     ): boolean {
-        this.service.installFraudProofsAloneRecorder(failure);
+        this.service.installFraudProofsAloneRecorder(
+            failure,
+            holdAt,
+            limitToFirstProofs
+        );
         return true;
     }
 
-    public getRecordedFraudProofsAlone(): RecordedFraudProofApply[] {
-        return this.service.recordedFraudProofsAlone.map((apply) => ({
-            ...apply
-        }));
+    public getRecordedFraudProofsAlone(): {
+        applies: RecordedFraudProofApply[];
+        held: number;
+    } {
+        return {
+            applies: this.service.recordedFraudProofsAlone.map((apply) => ({
+                ...apply
+            })),
+            held: this.service.fraudProofsAloneHold?.hold.held ?? 0
+        };
+    }
+
+    public releaseFraudProofsAlone(): boolean {
+        const parked = this.service.fraudProofsAloneHold;
+        if (!parked) return false;
+        this.service.fraudProofsAloneHold = undefined;
+        parked.hold.release();
+        return true;
     }
 
     public restoreFraudProofsAlone(): boolean {

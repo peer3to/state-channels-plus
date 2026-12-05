@@ -43,6 +43,7 @@ import { waitForCommittedDisputeOf } from "@test/fixtures/EvidenceComparisonStag
 import {
     disputeUnderFraudProofLimit,
     expectReasonlessUploadRefused,
+    expectTimeoutUploadWithoutProofs,
     expectUploadAfterLoneProofs
 } from "@test/fixtures/FraudProofDeliveryStaging";
 import { stageOutboundAroundAnchor } from "@test/fixtures/HistoricSyncStaging";
@@ -73,9 +74,11 @@ import {
     stageUnkilledTimeoutCalldataDispute
 } from "@test/fixtures/ReplayGasLimitStaging";
 import {
+    judgeStoredFinalHistoriesOnChainAnchor,
     readCommittedHistoryAnchors,
     readDisputeTransaction,
-    stageVirtualVoteConflictAnchorMoved
+    stageVirtualVoteConflictAnchorMoved,
+    stageVirtualVoteConflictAnchorMovedBeforeLoneProofs
 } from "@test/fixtures/SyncProofStaging";
 import {
     stageChainPastGenesis,
@@ -1873,6 +1876,117 @@ describe("Unit: DisputeManager", function () {
                 uploads[0]
             );
         });
+
+        it("a fraud proof sent alone over the calldata limit lands, and a same-fork snapshot posted before the upload clears its slash on chain → the dispute is built again from the chain's slashes without the fraud proof: uploadDispute lists no slash and asks for an open window, so the chain refuses it with RaceConditionDisputeWindowNotOpen before it is mined, the chain holds no slash and dispute() resolves", async function () {
+            const h = TestSession.getHarness();
+            const { peer, offender, failure, uploads, lone, offenderSlashes } =
+                await disputeUnderFraudProofLimit(h, {
+                    limitOf: (bytes) => bytes.multicallBytes - 1,
+                    snapshotPostBeforeUpload: true
+                });
+
+            expect(lone).to.have.length(1);
+            expect(lone[0]).to.include({ error: null, waited: true });
+            expect(lone[0].participants).to.deep.equal([offender.address]);
+            // the lone proof slashed the offender; the snapshot post cleared it
+            expect(offenderSlashes).to.have.length(1);
+            expect(
+                await h.channelManager.getOnChainSlashedParticipants(
+                    h.channelId
+                )
+            ).to.deep.equal([]);
+            // an upload listing the cleared slash would be killed on chain
+            expect(uploads).to.have.length(1);
+            expectReasonlessUploadRefused(uploads[0], peer.address);
+            expect(failure).to.equal(undefined);
+        });
+
+        it("a fraud proof whose applyFraudProofs alone is one byte over the calldata limit, and the dispute also claims the next writer's timeout → the proof is not sent; uploadDispute alone lists no slash, keeps the timeout, needs no open window, and lands; the offender stays unslashed and dispute() resolves", async function () {
+            const h = TestSession.getHarness();
+            const { peer, failure, uploads, lone, offenderSlashes } =
+                await disputeUnderFraudProofLimit(h, {
+                    limitOf: (bytes) => bytes.proofsBytes - 1,
+                    ownTimeout: true
+                });
+
+            expect(lone).to.deep.equal([]);
+            expect(uploads).to.have.length(1);
+            await expectTimeoutUploadWithoutProofs(h, uploads[0], peer.address);
+            expect(offenderSlashes).to.deep.equal([]);
+            expect(failure).to.equal(undefined);
+        });
+
+        it("a fraud proof sent alone over the calldata limit whose send fails, and the dispute also claims the next writer's timeout → uploadDispute alone lists no slash, keeps the timeout, needs no open window, and lands; the offender stays unslashed, and dispute() then rejects with the lone send's failure", async function () {
+            const h = TestSession.getHarness();
+            const { peer, offender, failure, uploads, lone, offenderSlashes } =
+                await disputeUnderFraudProofLimit(h, {
+                    limitOf: (bytes) => bytes.multicallBytes - 1,
+                    aloneFailure: {
+                        message: "the lone fraud proofs failed",
+                        at: "send"
+                    },
+                    ownTimeout: true
+                });
+
+            expect(lone).to.have.length(1);
+            expect(lone[0].participants).to.deep.equal([offender.address]);
+            expect(lone[0].error).to.equal("the lone fraud proofs failed");
+            expect(uploads).to.have.length(1);
+            await expectTimeoutUploadWithoutProofs(h, uploads[0], peer.address);
+            expect(offenderSlashes).to.deep.equal([]);
+            // rethrown once the upload landed
+            expect(failure).to.include("the lone fraud proofs failed");
+        });
+
+        it("a fraud proof sent alone over the calldata limit is mined and fails without revert data, and its replay fails too → it is not sent again; uploadDispute alone lists no slash and asks for an open window, so the chain refuses it with RaceConditionDisputeWindowNotOpen, nobody is slashed, and dispute() rejects with the lone send's failure", async function () {
+            const h = TestSession.getHarness();
+            const { peer, offender, failure, uploads, lone, offenderSlashes } =
+                await disputeUnderFraudProofLimit(h, {
+                    limitOf: (bytes) => bytes.multicallBytes - 1,
+                    aloneFailure: {
+                        message: "the lone fraud proofs reverted",
+                        at: "wait"
+                    }
+                });
+
+            expect(lone).to.have.length(1);
+            expect(lone[0].participants).to.deep.equal([offender.address]);
+            expect(lone[0]).to.include({
+                error: "the lone fraud proofs reverted",
+                waited: false
+            });
+            expect(uploads).to.have.length(1);
+            expectReasonlessUploadRefused(uploads[0], peer.address);
+            expect(offenderSlashes).to.deep.equal([]);
+            expect(failure).to.include("the lone fraud proofs reverted");
+        });
+
+        it("a fraud proof sent alone over the calldata limit is mined and fails without revert data, and its replay passes on the chain → it is sent again and lands, then uploadDispute alone lists the offender's slash and lands, and dispute() resolves", async function () {
+            const h = TestSession.getHarness();
+            const { peer, offender, failure, uploads, lone, offenderSlashes } =
+                await disputeUnderFraudProofLimit(h, {
+                    limitOf: (bytes) => bytes.multicallBytes - 1,
+                    aloneFailure: {
+                        message: "the lone fraud proofs reverted",
+                        at: "wait",
+                        isReplayPassing: true
+                    }
+                });
+
+            // the failed send is recorded; its resend goes through the signer
+            expect(lone).to.have.length(1);
+            expect(lone[0].participants).to.deep.equal([offender.address]);
+            expect(lone[0].error).to.equal("the lone fraud proofs reverted");
+            expect(offenderSlashes).to.have.length(1);
+            expect(uploads).to.have.length(1);
+            await expectUploadAfterLoneProofs(
+                h,
+                peer.address,
+                [offender.address],
+                uploads[0]
+            );
+            expect(failure).to.equal(undefined);
+        });
     });
 
     describe("dispute → a proof of two conflicting final histories on a moved chain snapshot", function () {
@@ -1921,22 +2035,36 @@ describe("Unit: DisputeManager", function () {
             expect(
                 await readCommittedHistoryAnchors(h, requester.address, forkId)
             ).to.deep.equal([anchor.hash]);
+            // the chain's own judgement of the stored proof on the new anchor
+            expect(
+                await judgeStoredFinalHistoriesOnChainAnchor(
+                    h,
+                    requester,
+                    voter.address
+                )
+            ).to.deep.equal({
+                isKill: true,
+                slashes: [author.address, voter.address].sort(),
+                refusal: null
+            });
             await h.assert.dispute.slashedOnChainExactly([
                 author.address,
                 voter.address
             ]);
         });
 
-        it("the chain anchor moves to the conflict height, where the side chain holds the conflicting block, after the proof of the two conflicting final histories was built on the old anchor and before it is sent → the send is refused with RaceConditionAnchorSnapshotMoved; the proof does not hold on the new anchor, so the retried multicall leaves it out and lands with the double-sign proof alone, which slashes exactly the author", async function () {
+        it("the chain anchor moves to the conflict height, where the side chain holds the conflicting block, after the proof of the two conflicting final histories was built on the old anchor and before it is sent → the send is refused with RaceConditionAnchorSnapshotMoved; the chain does not accept the proof built on the new anchor, the builder judges it once and warns once, and the retried multicall leaves it out and lands with the double-sign proof alone, which slashes exactly the author", async function () {
             const h = TestSession.getHarness();
             const {
                 forkId,
                 requester,
                 author,
+                voter,
                 conflicting,
                 outcome,
                 anchor,
-                submissions
+                submissions,
+                rebuildWarnings
             } = await stageVirtualVoteConflictAnchorMoved(h, {
                 anchorAtConflict: true
             });
@@ -1961,7 +2089,102 @@ describe("Unit: DisputeManager", function () {
                 proofTypes: [FraudProofType.BlockDoubleSign],
                 historySlashes: []
             });
+            // the chain's own judgement of the stored proof on the new anchor
+            expect(
+                await judgeStoredFinalHistoriesOnChainAnchor(
+                    h,
+                    requester,
+                    voter.address
+                )
+            ).to.include({ isKill: false });
+            // every build on that anchor reuses the one judgement
+            expect(rebuildWarnings).to.equal(1);
             await h.assert.dispute.slashedOnChainExactly([author.address]);
+        });
+
+        it("the chain anchor moves to the block below the conflict after the proof of the two conflicting final histories was built on the old anchor, and the calldata limit then drops below that proof alone → the send is refused with RaceConditionAnchorSnapshotMoved; the proof built again on the new anchor no longer fits one transaction, so it is left out: no send carries it, the double-sign proof still lands, and exactly the author is slashed", async function () {
+            const h = TestSession.getHarness();
+            const {
+                forkId,
+                requester,
+                author,
+                voter,
+                outcome,
+                anchor,
+                proofAnchor,
+                submissions,
+                lone
+            } = await stageVirtualVoteConflictAnchorMoved(h, {
+                limitBelowFinalHistoriesProof: true
+            });
+            expect(outcome.disputeRequests).to.deep.equal([forkId]);
+            expect(anchor.blockHeight).to.be.greaterThan(
+                proofAnchor.blockHeight
+            );
+            expect(submissions[0].revert?.name).to.equal(
+                "RaceConditionAnchorSnapshotMoved"
+            );
+            // the proof holds on the new anchor: only its size leaves it out
+            expect(
+                await judgeStoredFinalHistoriesOnChainAnchor(
+                    h,
+                    requester,
+                    voter.address
+                )
+            ).to.include({ isKill: true });
+            const finalHistoriesType = toSolidityFraudProofType(
+                FraudProofType.ConflictingFinalHistories
+            );
+            for (const apply of lone)
+                expect(apply.proofTypes).to.not.include(finalHistoriesType);
+            expect(
+                (await readDisputeTransaction(h, requester.address, forkId))
+                    .proofTypes
+            ).to.not.include(FraudProofType.ConflictingFinalHistories);
+            await h.assert.dispute.slashedOnChainExactly([author.address]);
+        });
+
+        it("the chain anchor moves to the block below the conflict while the fraud proofs, over the calldata limit with the upload, wait to be sent alone → the lone send is refused on chain with RaceConditionAnchorSnapshotMoved and no upload goes with it; the dispute is built again, the proofs built on the new anchor go alone and land, and uploadDispute alone lists the author's and the voter's slashes and lands", async function () {
+            const h = TestSession.getHarness();
+            const {
+                forkId,
+                requester,
+                author,
+                voter,
+                outcome,
+                proofAnchor,
+                anchor,
+                lone,
+                uploads
+            } = await stageVirtualVoteConflictAnchorMovedBeforeLoneProofs(h);
+            expect(outcome.disputeRequests).to.deep.equal([forkId]);
+            expect(anchor.blockHeight).to.be.greaterThan(
+                proofAnchor.blockHeight
+            );
+
+            const [refused, landed, ...rest] = lone;
+            expect(rest).to.deep.equal([]);
+            expect(refused.customError).to.equal(
+                "RaceConditionAnchorSnapshotMoved"
+            );
+            expect(landed).to.include({ error: null, waited: true });
+            expect(landed.proofTypes).to.include(
+                toSolidityFraudProofType(
+                    FraudProofType.ConflictingFinalHistories
+                )
+            );
+            // the refused attempt sent no upload
+            expect(uploads).to.have.length(1);
+            await expectUploadAfterLoneProofs(
+                h,
+                requester.address,
+                [author.address, voter.address],
+                uploads[0]
+            );
+            await h.assert.dispute.slashedOnChainExactly([
+                author.address,
+                voter.address
+            ]);
         });
     });
 

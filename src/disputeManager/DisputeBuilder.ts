@@ -156,6 +156,15 @@ export default class DisputeBuilder {
     private readonly readMaxDisputeUploadBytes = memoizeRead(() =>
         this.stateChannelManagerContract.getMaxDisputeUploadBytes()
     );
+    // the rebuilt conflicting-final-histories proofs on one chain snapshot
+    private finalHistoryRebuilds?: {
+        chainSnapshotHash: Hash;
+        // stored proof's encoded proof -> its rebuild there (undefined: not accepted or too large)
+        results: Map<
+            string,
+            Promise<ConflictingFinalHistoriesProofStruct | undefined>
+        >;
+    };
 
     constructor(
         public channelId: ChannelId,
@@ -231,16 +240,22 @@ export default class DisputeBuilder {
      * behind the chain) or the replay of a synced run is not finished, or
      * when no valid dispute fits the upload cap. `withoutFraudProofs` leaves
      * every stored fraud proof and its slashes out (they were not sent).
+     * `chainSlashes` is the chain's slash set, read after fraud proofs were
+     * sent alone; the dispute lists it instead of the local diamond's set.
      */
     public async constructDispute(
         forkId: ForkId,
         options?: {
             latestStateProof?: Promise<BuiltStateProof | undefined>;
             withoutFraudProofs?: boolean;
+            chainSlashes?: Address[];
         }
     ): Promise<ConstructDisputeResult | undefined> {
-        const withoutFraudProofs = options?.withoutFraudProofs ?? false;
-        const inputs = await this.readInputs(forkId, { withoutFraudProofs });
+        const sources = {
+            withoutFraudProofs: options?.withoutFraudProofs ?? false,
+            chainSlashes: options?.chainSlashes
+        };
+        const inputs = await this.readInputs(forkId, sources);
         const built = this.built.get(forkId);
         if (
             built?.fingerprint === fingerprintOf(inputs) &&
@@ -254,7 +269,7 @@ export default class DisputeBuilder {
                 : await this.stateProofModule.tryBuildStateProof(forkId);
         if (!builtStateProof) return undefined;
         // evidence stored while the proof was built goes in too
-        const latest = await this.readInputs(forkId, { withoutFraudProofs });
+        const latest = await this.readInputs(forkId, sources);
         // a block that landed meanwhile needs its own proof
         if (latest.latestBlockHeight !== builtStateProof.blockHeight)
             return this.constructDispute(forkId, options);
@@ -262,7 +277,7 @@ export default class DisputeBuilder {
             forkId,
             latest,
             await this.build(forkId, latest, builtStateProof),
-            withoutFraudProofs
+            sources
         );
         if (!result) return undefined;
         this.built.set(forkId, { fingerprint: fingerprintOf(latest), result });
@@ -305,13 +320,13 @@ export default class DisputeBuilder {
      * signed is killable (`DisputeNotLatestState`), so no height below that
      * block is tried, nor any height at or below a block this peer does not
      * hold, nor any height at or below one whose proof needs such a block.
-     * Undefined when none fits. `withoutFraudProofs` as in `constructDispute`.
+     * Undefined when none fits. `sources` as in `constructDispute`.
      */
     private async fitUploadCap(
         forkId: ForkId,
         inputs: DisputeInputs,
         built: ConstructDisputeResult,
-        withoutFraudProofs: boolean
+        sources: { withoutFraudProofs: boolean; chainSlashes?: Address[] }
     ): Promise<ConstructDisputeResult | undefined> {
         const maxDisputeUploadBytes = await this.readMaxDisputeUploadBytes();
         const encodedDisputeBytes = encodedDisputeBytesOf(built);
@@ -339,7 +354,7 @@ export default class DisputeBuilder {
             const cutInputs = await this.readInputs(forkId, {
                 latestBlockHeight: height,
                 replayed: openTail,
-                withoutFraudProofs
+                ...sources
             });
             const builtStateProof =
                 await this.stateProofModule.tryBuildStateProof(forkId, height, {
@@ -439,18 +454,21 @@ export default class DisputeBuilder {
     /**
      * The inputs at `latestBlockHeight`, by default this peer's latest block;
      * the state there is held, or one of the `replayed` points. With
-     * `withoutFraudProofs` no stored fraud proof is read.
+     * `withoutFraudProofs` no stored fraud proof is read. The on-chain
+     * slashes are `chainSlashes` when given, else the local diamond's.
      */
     private async readInputs(
         forkId: ForkId,
         {
             latestBlockHeight = this.stateProofModule.nextHeight(forkId) - 1,
             replayed = [],
-            withoutFraudProofs = false
+            withoutFraudProofs = false,
+            chainSlashes
         }: {
             latestBlockHeight?: number;
             replayed?: StatePoint[];
             withoutFraudProofs?: boolean;
+            chainSlashes?: Address[];
         } = {}
     ): Promise<DisputeInputs> {
         // read with the snapshot: a later head prunes it
@@ -465,9 +483,10 @@ export default class DisputeBuilder {
                     forkId,
                     height: latestBlockHeight
                 }),
-                this.diamondStateMachine.localDiamondContract.getOnChainSlashedParticipants(
-                    this.channelId
-                ),
+                chainSlashes ??
+                    this.diamondStateMachine.localDiamondContract.getOnChainSlashedParticipants(
+                        this.channelId
+                    ),
                 this.stateProofModule.getParticipantsUnion({
                     forkId,
                     height: latestBlockHeight
@@ -485,7 +504,8 @@ export default class DisputeBuilder {
                 throw error;
             });
 
-        // Construction uses the local observation. A refused conditional upload
+        // Construction uses the local observation, or the chain's set read
+        // after fraud proofs were sent alone. A refused conditional upload
         // recovers missing chain slashes before normal reconstruction. A kill
         // in the same multicall adds none: the chain admits a subset of its
         // slashes.
@@ -584,12 +604,14 @@ export default class DisputeBuilder {
                         await this.stateChannelManagerContract.getStateSnapshot(
                             this.channelId
                         );
-                    if (
-                        StateSnapshot.from(chainSnapshot).hash !==
-                        proof.anchorSnapshotHash
-                    ) {
-                        const rebuilt =
-                            await this.rebuildFinalHistoriesProof(proof);
+                    const chainSnapshotHash =
+                        StateSnapshot.from(chainSnapshot).hash;
+                    if (chainSnapshotHash !== proof.anchorSnapshotHash) {
+                        const rebuilt = await this.rebuildFinalHistoriesProof(
+                            storedProof,
+                            proof,
+                            chainSnapshotHash
+                        );
                         if (!rebuilt) continue;
                         proof = rebuilt;
                         fraudProof = {
@@ -603,8 +625,14 @@ export default class DisputeBuilder {
                             )
                         };
                     }
-                    for (const slash of proof.slashes)
-                        slashedOnChain.add(getChecksumAddress(String(slash)));
+                    const slashes = proof.slashes.map((slash) =>
+                        getChecksumAddress(String(slash))
+                    );
+                    // the chain's set on a new snapshot can leave out the
+                    // participant the proof is stored under -> its next proof
+                    if (!slashes.includes(getChecksumAddress(participant)))
+                        continue;
+                    for (const slash of slashes) slashedOnChain.add(slash);
                 }
                 fraudProofsToApply.push(fraudProof);
                 slashedOnChain.add(participant);
@@ -657,14 +685,43 @@ export default class DisputeBuilder {
     }
 
     /**
-     * `proof`, built on an earlier chain snapshot, built again on the current
-     * one from its history and its kill (`proveConflictingFinalHistories`).
-     * Undefined, logged, when the chain no longer accepts it there (the walk
-     * of the history or of the kill's final history from the new snapshot
-     * fails, or the kill no longer holds) or it no longer fits one
-     * transaction. The stored proof is kept unchanged.
+     * `proof`, built on an earlier chain snapshot, built again on the chain
+     * snapshot `chainSnapshotHash` from its history and its kill
+     * (`proveConflictingFinalHistories`). Undefined, logged, when the chain
+     * does not accept it there (the walk of the history or of the kill's
+     * final history from that snapshot fails, or the kill no longer holds)
+     * or it no longer fits one transaction. Judged once per stored proof and
+     * chain snapshot: the results of the current snapshot only are kept. The
+     * stored proof is kept unchanged.
      */
-    private async rebuildFinalHistoriesProof(
+    private rebuildFinalHistoriesProof(
+        storedProof: FraudProofStruct,
+        proof: ConflictingFinalHistoriesProofStruct,
+        chainSnapshotHash: Hash
+    ): Promise<ConflictingFinalHistoriesProofStruct | undefined> {
+        if (this.finalHistoryRebuilds?.chainSnapshotHash !== chainSnapshotHash)
+            this.finalHistoryRebuilds = {
+                chainSnapshotHash,
+                results: new Map()
+            };
+        const { results } = this.finalHistoryRebuilds;
+        const encodedProof = String(storedProof.encodedProof);
+        let result = results.get(encodedProof);
+        if (!result) {
+            // a failed chain read is not kept: the next build judges again
+            result = this.proveFinalHistoriesAgain(proof).catch(
+                (error: unknown) => {
+                    results.delete(encodedProof);
+                    throw error;
+                }
+            );
+            results.set(encodedProof, result);
+        }
+        return result;
+    }
+
+    /** `rebuildFinalHistoriesProof` without its memo. */
+    private async proveFinalHistoriesAgain(
         proof: ConflictingFinalHistoriesProofStruct
     ): Promise<ConflictingFinalHistoriesProofStruct | undefined> {
         const slashes = proof.slashes.map((slash) =>
@@ -674,22 +731,24 @@ export default class DisputeBuilder {
             (type) =>
                 toSolidityDisputeFraudProofType(type) === Number(proof.killType)
         );
-        const rebuilt =
-            killType === undefined
-                ? undefined
-                : await this.proveConflictingFinalHistories(
-                      String(proof.history.forkId),
-                      proof.history.stateProof,
-                      {
-                          genesisStateSnapshotData:
-                              proof.history.genesisStateSnapshotData,
-                          milestoneSnapshots: proof.history.milestoneSnapshots
-                      },
-                      [{ slashes, killType, encodedKill: proof.encodedKill }]
-                  );
+        // this node builds the proof only from the two final-history kills
+        if (killType === undefined)
+            throw new Error(
+                `rebuildFinalHistoriesProof - a stored conflicting-final-histories proof carries kill type ${proof.killType}`
+            );
+        const rebuilt = await this.proveConflictingFinalHistories(
+            String(proof.history.forkId),
+            proof.history.stateProof,
+            {
+                genesisStateSnapshotData:
+                    proof.history.genesisStateSnapshotData,
+                milestoneSnapshots: proof.history.milestoneSnapshots
+            },
+            [{ slashes, killType, encodedKill: proof.encodedKill }]
+        );
         if (!rebuilt) {
             this.logger.warn(
-                "dispute: a conflicting-final-histories proof built on an earlier chain snapshot does not hold on the current one, it is left out",
+                "dispute: a conflicting-final-histories proof built on an earlier chain snapshot is not accepted on the current one, or no longer fits one transaction: it is left out",
                 {
                     forkId: String(proof.history.forkId),
                     channelId: this.channelId,
@@ -704,7 +763,9 @@ export default class DisputeBuilder {
                 forkId: String(proof.history.forkId),
                 channelId: this.channelId,
                 ...LoggerUtils.getSlashSetMetadata(
-                    rebuilt.slashes.map((slash) => slash as Address)
+                    rebuilt.slashes.map((slash) =>
+                        getChecksumAddress(String(slash))
+                    )
                 )
             }
         );

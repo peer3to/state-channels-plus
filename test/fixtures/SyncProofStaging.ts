@@ -3,7 +3,7 @@ import { Block, StateSnapshot } from "@/models";
 import { Status, type SyncPayload } from "@/types";
 import { FraudProofType } from "@/types/sol-enums";
 import type { Address, BlockHeight, Hash } from "@/types/types";
-import { Codec, Type } from "@/utils";
+import { Codec, tryDecodeCustomError, Type } from "@/utils";
 import { buildAndEncodeBlock, hash as randomHash } from "@test/factory";
 import { LOCAL_WALK } from "@test/fixtures/customRpc/harnessControl/services/mirror/MirrorService";
 import { committedDisputeLogs } from "@test/fixtures/DisputeWindowWorkflowStaging";
@@ -872,36 +872,63 @@ export async function stageVirtualVoteConflict(
 }
 
 /**
+ * Peer 0's same-fork snapshot post: `prepare` builds its calldata (a
+ * premise: there is one), `post` sends it and waits until it is mined.
+ */
+function peer0SnapshotPost(h: MathPeerTestHarness) {
+    let callData: string[] = [];
+    return {
+        prepare: async (forkId: string) => {
+            const prepared = await h
+                .control(h.getPeer(0))
+                .transition.prepareUpdateSnapshotSameFork(forkId)
+                .request();
+            expect(prepared.canPost, "premise: the post is prepared").to.equal(
+                true
+            );
+            callData = prepared.callData;
+        },
+        post: async () => {
+            const post = await h
+                .getPeer(0)
+                .p2pInstance.stateChannelManagerContract.multicall(callData);
+            await post.wait();
+        }
+    };
+}
+
+/**
  * {@link stageVirtualVoteConflict} with peer 0's snapshot post of the block
  * below the final point prepared before the last block (with
  * `anchorAtConflict`, of its final block at the conflict height, prepared
  * once the requester's submission is held). The requester's dispute
  * submissions are recorded, forwarded and held; it is served the conflict,
  * stores the proof of the two conflicting final histories built on the
- * chain anchor, and its first submission is held. Then the prepared post
- * moves the chain anchor to that block and the submissions are released.
- * Returns the staging, the requester's sync outcome, the anchor the proof
- * was built on, the new anchor and the requester's submissions once its
- * dispute is committed.
+ * chain anchor, and its first submission is held. With
+ * `limitBelowFinalHistoriesProof` the requester's per-transaction calldata
+ * limit is then set one byte below that proof's `applyFraudProofs` alone,
+ * and its lone fraud proofs are recorded. Then the prepared post moves the
+ * chain anchor to that block and the submissions are released. The
+ * requester's builder warnings of a final-histories proof not built again
+ * are counted from the release. Returns the staging, the requester's sync
+ * outcome, the anchor the proof was built on, the new anchor, the
+ * requester's submissions and lone fraud proofs once its dispute is
+ * committed, and that warning count.
  */
 export async function stageVirtualVoteConflictAnchorMoved(
     h: MathPeerTestHarness,
-    options: { anchorAtConflict?: boolean } = {}
+    options: {
+        anchorAtConflict?: boolean;
+        limitBelowFinalHistoriesProof?: boolean;
+    } = {}
 ) {
-    let callData: string[] = [];
-    const prepare = async (forkId: string) => {
-        const prepared = await h
-            .control(h.getPeer(0))
-            .transition.prepareUpdateSnapshotSameFork(forkId)
-            .request();
-        expect(prepared.canPost, "premise: the post is prepared").to.equal(
-            true
-        );
-        callData = prepared.callData;
-    };
+    const snapshotPost = peer0SnapshotPost(h);
     const staged = await stageVirtualVoteConflict(h, {
-        beforeLastBlock: options.anchorAtConflict ? undefined : prepare
+        beforeLastBlock: options.anchorAtConflict
+            ? undefined
+            : snapshotPost.prepare
     });
+    const requester = h.control(staged.requester);
     const submissions = await h.rpcStub.recordDisputeSubmissions(
         staged.requester.index,
         { hold: true, forward: true }
@@ -911,24 +938,129 @@ export async function stageVirtualVoteConflictAnchorMoved(
     ]);
     await submissions.waitUntilHeld();
     const proofAnchor = await chainSnapshot(h);
-    if (options.anchorAtConflict) await prepare(staged.forkId);
-    const post = await h
-        .getPeer(0)
-        .p2pInstance.stateChannelManagerContract.multicall(callData);
-    await post.wait();
+    if (options.anchorAtConflict) await snapshotPost.prepare(staged.forkId);
+    // the voter's only stored proof is the final-histories proof
+    const restoreLimit = options.limitBelowFinalHistoriesProof
+        ? await h.rpcStub.limitTransactionBytes(
+              staged.requester.index,
+              (await requester.dispute
+                  .storedFraudProofsAloneBytes(staged.voter.address)
+                  .request()) - 1
+          )
+        : undefined;
+    const lone = await h.rpcStub.recordFraudProofsAlone(staged.requester.index);
+    await snapshotPost.post();
     const anchor = await chainSnapshot(h);
+    await requester.stub.observeFinalHistoryRebuildWarnings().request();
     await submissions.release();
     await h.assert.dispute.committedWait({
         peersIndices: [staged.requester.index],
         expectedCount: 1
     });
+    const rebuildWarnings = await requester.stub
+        .getFinalHistoryRebuildWarningCount()
+        .request();
+    await requester.stub.restoreFinalHistoryRebuildWarnings().request();
+    await restoreLimit?.();
     return {
         ...staged,
         outcome,
         proofAnchor,
         anchor,
-        submissions: await submissions.submissions()
+        submissions: await submissions.submissions(),
+        lone: await lone.applies(),
+        rebuildWarnings
     };
+}
+
+/**
+ * {@link stageVirtualVoteConflict} with peer 0's snapshot post of the block
+ * below the final point prepared before the last block. The requester's
+ * per-transaction calldata limit is set to the first fraud proofs it builds,
+ * so they go alone ahead of its upload; its lone fraud proofs are recorded
+ * and the first is held before it is sent, its uploads are recorded and
+ * forwarded. It is served the conflict and stores the proof of the two
+ * conflicting final histories built on the chain anchor; once its lone send
+ * is held, the prepared post moves the chain anchor and the send goes on.
+ * Returns the staging, the requester's sync outcome, the anchor the proof
+ * was built on, the new anchor, and the requester's lone fraud proofs and
+ * uploads once its dispute is committed.
+ */
+export async function stageVirtualVoteConflictAnchorMovedBeforeLoneProofs(
+    h: MathPeerTestHarness
+) {
+    const snapshotPost = peer0SnapshotPost(h);
+    const staged = await stageVirtualVoteConflict(h, {
+        beforeLastBlock: snapshotPost.prepare
+    });
+    const lone = await h.rpcStub.recordFraudProofsAlone(
+        staged.requester.index,
+        { holdAt: "beforeSend", limitToFirstProofs: true }
+    );
+    const uploads = await h.rpcStub.recordDisputeSubmissions(
+        staged.requester.index,
+        { forward: true }
+    );
+    const outcome = await applyPayloads(h, staged.requester, staged.forkId, [
+        staged.payload
+    ]);
+    await lone.waitUntilHeld();
+    const proofAnchor = await chainSnapshot(h);
+    await snapshotPost.post();
+    const anchor = await chainSnapshot(h);
+    await lone.release();
+    await h.assert.dispute.committedWait({
+        peersIndices: [staged.requester.index],
+        expectedCount: 1
+    });
+    const recorded = await lone.applies();
+    await lone.restore();
+    return {
+        ...staged,
+        outcome,
+        proofAnchor,
+        anchor,
+        lone: recorded,
+        uploads: await uploads.submissions()
+    };
+}
+
+/**
+ * The chain's own judgement, through the manager's routed
+ * `isConflictingFinalHistories`, of the conflicting-final-histories proof
+ * `holder` stored against `participant` built on the current chain anchor:
+ * the stored proof with only its anchor hash replaced. `isKill` false with
+ * the custom error's name when the chain reverts.
+ */
+export async function judgeStoredFinalHistoriesOnChainAnchor(
+    h: MathPeerTestHarness,
+    holder: Peer,
+    participant: Address
+): Promise<{ isKill: boolean; slashes: string[]; refusal: string | null }> {
+    const stored = await h
+        .control(holder)
+        .dispute.storedFinalHistoriesProof(participant)
+        .request();
+    expect(stored, "premise: the final-histories proof is stored").to.not.equal(
+        null
+    );
+    const proof = Codec.decode(
+        stored!.encodedProof,
+        FraudProofType.ConflictingFinalHistories
+    );
+    proof.anchorSnapshotHash = (await chainSnapshot(h)).hash;
+    try {
+        const [isKill, slashes] =
+            await h.channelManager.isConflictingFinalHistories.staticCall(
+                h.channelId,
+                proof
+            );
+        return { isKill, slashes: slashes.map(String).sort(), refusal: null };
+    } catch (error) {
+        const refusal = tryDecodeCustomError(error);
+        if (!refusal) throw error;
+        return { isKill: false, slashes: [], refusal: refusal.name };
+    }
 }
 
 /**

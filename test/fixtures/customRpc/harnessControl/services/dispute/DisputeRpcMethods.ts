@@ -225,6 +225,16 @@ export class DisputeRpcMethods extends ANetworkRpcMethods<DisputeService> {
         return this.service.storedFraudProofsAloneBytes(participant);
     }
 
+    /**
+     * The first conflicting-final-histories fraud proof this host stored
+     * against `participant`, encoded as stored, or null.
+     */
+    public storedFinalHistoriesProof(
+        participant: Address
+    ): { encodedProof: string } | null {
+        return this.service.storedFinalHistoriesProof(participant);
+    }
+
     /** Genesis state-snapshot for `forkId`, encoded (`Type.StateSnapshot`), or null. */
     public getGenesisSnapshotStruct(
         forkId: ForkId

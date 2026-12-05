@@ -23,6 +23,7 @@ import {
     killSpamDispute,
     waitForCommittedDisputeOf
 } from "@test/fixtures/EvidenceComparisonStaging";
+import { readChainSlashes } from "@test/fixtures/FraudProofDeliveryStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -643,6 +644,90 @@ describe("Unit: kill then dispute", function () {
             await h.channelManager.getOnChainSlashedParticipants(h.channelId)
         ).to.not.include(spammer.address);
         await h.rpcStub.waitUntilDisputeMutexIdle(auditor.index);
+        await TestSession.expectFirstDetachedError({
+            includes: "the kill send failed",
+            timeoutMs: h.event.protocolEventTimeoutMs()
+        });
+    });
+
+    it("CN-5: the kill and the auditor's own dispute do not fit one transaction, and its fraud proof does not fit with its upload either -> three transactions: the kill alone, then the fraud proof alone, then the upload alone, which lists the proof's slash and lands", async function () {
+        const h = TestSession.getHarness();
+        const { auditor, spammer, offender, kills, lone, uploads } =
+            await stageSplitKillAndDispute(h, {
+                lostRace: false,
+                loneFraudProof: {}
+            });
+
+        const applies = await kills.applies();
+        expect(applies).to.have.length(1);
+        expect(applies[0]).to.include({ error: null, waited: true });
+        expect(applies[0].participants).to.deep.equal([spammer.address]);
+        const loneApplies = await lone!.applies();
+        expect(loneApplies).to.have.length(1);
+        expect(loneApplies[0]).to.include({ error: null, waited: true });
+        expect(loneApplies[0].participants).to.deep.equal([offender!.address]);
+        const recorded = await uploads.submissions();
+        expect(recorded).to.have.length(1);
+        const [upload] = recorded;
+        expect(["uploadDispute", "uploadDisputeWithCalldata"]).to.include(
+            upload.method
+        );
+        expect(upload.fraudProofParticipants).to.deep.equal([]);
+        expect(upload.revert).to.equal(null);
+        const own = Codec.decode(upload.encodedDispute, Type.Dispute);
+        expect(own.input.disputer).to.equal(auditor.address);
+        expect(own.input.onChainSlashes).to.deep.equal([offender!.address]);
+        // each lands in its own transaction, in this order
+        const [killed] = await killedDisputeLogs(h);
+        expect(killed.disputer).to.equal(spammer.address);
+        const [slashed, ...moreSlashes] = await readChainSlashes(
+            h,
+            offender!.address
+        );
+        expect(moreSlashes).to.deep.equal([]);
+        const ownCommit = (await committedDisputeLogs(h)).find(
+            (log) => log.commitment === commitmentOf(own)
+        );
+        expect(ownCommit, "the upload's commit log").to.not.equal(undefined);
+        expect(killed.blockNumber, "the kill lands first").to.be.lessThan(
+            slashed.blockNumber
+        );
+        expect(
+            slashed.blockNumber,
+            "the fraud proof lands before the upload"
+        ).to.be.lessThan(ownCommit!.blockNumber);
+    });
+
+    it("CN-5: the kill, the auditor's fraud proof and its upload each go alone, and both the lone kill and the lone fraud proof fail -> its own dispute is still uploaded without the proof's slash and lands, and the kill's failure, not the fraud proof's, surfaces after the upload", async function () {
+        const h = TestSession.getHarness();
+        const { forkId, auditor, offender, kills, lone, uploads } =
+            await stageSplitKillAndDispute(h, {
+                lostRace: false,
+                killFailure: { message: "the kill send failed", at: "send" },
+                loneFraudProof: {
+                    failWith: {
+                        message: "the lone fraud proofs failed",
+                        at: "send"
+                    }
+                }
+            });
+        // dispute() holds its mutex until the upload was mined
+        await h.rpcStub.waitUntilDisputeMutexIdle(auditor.index);
+
+        const applies = await kills.applies();
+        expect(applies).to.have.length(1);
+        expect(applies[0].error).to.equal("the kill send failed");
+        const loneApplies = await lone!.applies();
+        expect(loneApplies).to.have.length(1);
+        expect(loneApplies[0].error).to.equal("the lone fraud proofs failed");
+        const [upload, ...rest] = await uploads.submissions();
+        expect(rest).to.deep.equal([]);
+        expect(upload.revert).to.equal(null);
+        const own = await expectOwnUploadLanded(h, forkId, upload);
+        expect(own.input.disputer).to.equal(auditor.address);
+        expect(own.input.onChainSlashes).to.deep.equal([]);
+        expect(await readChainSlashes(h, offender!.address)).to.deep.equal([]);
+        // the kill's failure is rethrown first, once the upload was sent
         await TestSession.expectFirstDetachedError({
             includes: "the kill send failed",
             timeoutMs: h.event.protocolEventTimeoutMs()

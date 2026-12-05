@@ -16,6 +16,7 @@ import type {
 import type {
     BlockWorkHoldPoint,
     DisputeSubmissionFailureSpec,
+    FraudProofsAloneHoldPoint,
     RecordedBestEffortEstimate,
     RecordedDisputeSubmission,
     RecordedFraudProofApply,
@@ -1492,21 +1493,45 @@ export class RpcStubActions<
     /**
      * Record each `applyFraudProofs` a peer sends alone, ahead of a dispute
      * upload that does not fit with it (the real transaction still runs).
-     * With `failWith` the send fails as that spec says instead.
+     * With `failWith` the send fails as that spec says instead. `holdAt`
+     * parks the first send before it is sent, or after it landed, until
+     * `release`. `limitToFirstProofs` sets the peer's calldata limit to the
+     * first `applyFraudProofs` calldata it builds, until `restore`.
      */
     async recordFraudProofsAlone(
         peerIndex: number,
-        options: { failWith?: DisputeSubmissionFailureSpec } = {}
+        options: {
+            failWith?: DisputeSubmissionFailureSpec;
+            holdAt?: FraudProofsAloneHoldPoint;
+            limitToFirstProofs?: boolean;
+        } = {}
     ): Promise<{
         applies: () => Promise<RecordedFraudProofApply[]>;
+        waitUntilHeld: (timeoutMs?: number) => Promise<void>;
+        release: () => Promise<void>;
         restore: () => Promise<void>;
     }> {
         const ctl = () => this.peerStub(peerIndex);
-        await ctl().stubRecordFraudProofsAlone(options.failWith).request();
+        await ctl()
+            .stubRecordFraudProofsAlone(
+                options.failWith,
+                options.holdAt,
+                options.limitToFirstProofs
+            )
+            .request();
+        const recorded = () => ctl().getRecordedFraudProofsAlone().request();
         return {
-            applies: () => ctl().getRecordedFraudProofsAlone().request(),
+            applies: async () => (await recorded()).applies,
+            waitUntilHeld: (
+                timeoutMs = this.harness.event.protocolEventTimeoutMs()
+            ) => waitFor(async () => (await recorded()).held > 0, timeoutMs),
+            release: async () => {
+                await ctl().releaseFraudProofsAlone().request();
+            },
             restore: async () => {
                 await ctl().restoreFraudProofsAlone().request();
+                if (options.limitToFirstProofs)
+                    await ctl().restoreMaxTransactionBytes().request();
             }
         };
     }

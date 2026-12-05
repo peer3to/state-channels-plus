@@ -1,5 +1,9 @@
 import { Status } from "@/types";
-import { DisputeFraudProofType, FraudProofType } from "@/types/sol-enums";
+import {
+    DisputeFraudProofType,
+    FraudProofType,
+    toSolidityFraudProofType
+} from "@/types/sol-enums";
 import { committedDisputeLogs } from "@test/fixtures/DisputeWindowWorkflowStaging";
 import {
     expectUploadAfterLoneProofs,
@@ -211,6 +215,10 @@ describe("E2E: Sync install decision", function () {
 
         expect(lone).to.have.length(1);
         expect(lone[0]).to.include({ error: null, waited: true });
+        // the lone call carries the one proof of the two final histories
+        expect(lone[0].proofTypes).to.deep.equal([
+            toSolidityFraudProofType(FraudProofType.ConflictingFinalHistories)
+        ]);
         expect([alice.address, bob.address]).to.include.members(
             lone[0].participants
         );

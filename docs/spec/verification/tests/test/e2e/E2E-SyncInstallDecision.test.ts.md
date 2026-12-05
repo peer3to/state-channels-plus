@@ -29,7 +29,9 @@ relay is not blacklisted. A variant of the fifth holds Charlie's upload construc
 the stored proof and sets his per-transaction calldata limit to that proof's `applyFraudProofs`
 alone, so the proof and the upload do not fit one transaction: the proof is mined alone first,
 slashing exactly Alice and Bob, and his dispute is uploaded alone in a later transaction that lists
-both slashes. In the sixth and
+both slashes; the lone call carries exactly one proof, of the conflicting-final-histories type. The
+calldata limit is lowered through the peer's configuration (`maxTransactionBytes`) to that proof's
+size; a lone transaction near the real default limit (about 40 KB) is not exercised. In the sixth and
 seventh, a spectator first synced that side chain. In the sixth it joins and, as a pending joiner,
 asks Charlie: the request blames Charlie for nothing and the joiner disputes at once; Charlie, whose history now has a final block at the side chain's final height, kills that dispute with one final-history kill (`DisputeConflictsWithFinalState` or `DisputeFinalPointRegression`), exactly Alice and Bob are slashed, and the reduced
 fork continues Charlie's history with the joiner seated. In the seventh it asks Charlie as a
