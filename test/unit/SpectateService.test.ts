@@ -1034,10 +1034,27 @@ describe("Unit: SpectateService", function () {
                 {
                     reduction: "chainAfterFinalityRead",
                     mutate: () => undefined,
-                    nodeInternalErrorOnReduction: true
+                    nodeFailureOnReduction: "internalError"
                 }
             );
             // premise: the node's internal error reached the reduction call
+            expect(r.reductionCallsFailed).to.be.greaterThan(0);
+            expect(r.syncError).to.be.a("string");
+            expect(r.accepted).to.equal(undefined);
+            expect(r.rejections).to.deep.equal([]);
+            expect(r.responderBlacklisted).to.equal(false);
+        });
+
+        it("the chain reduces the served window between the finality read and the window fetch, then the requester's node runs the reduction call out of gas → the sync throws, no verdict, responder not blacklisted", async function () {
+            const r = await applyDisputeWindowInboundSyncPayload(
+                TestSession.getHarness(),
+                {
+                    reduction: "chainAfterFinalityRead",
+                    mutate: () => undefined,
+                    nodeFailureOnReduction: "outOfGas"
+                }
+            );
+            // premise: the out of gas answer reached the reduction call
             expect(r.reductionCallsFailed).to.be.greaterThan(0);
             expect(r.syncError).to.be.a("string");
             expect(r.accepted).to.equal(undefined);

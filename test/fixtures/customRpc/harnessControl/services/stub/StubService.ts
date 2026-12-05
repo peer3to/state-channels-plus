@@ -52,6 +52,7 @@ import {
     tryDecodeCustomError,
     Type
 } from "@/utils";
+import { ChainReadFailedError } from "@/utils/chainRead";
 import { type ChannelKey, channelKey } from "@/utils/channelKey";
 import { errorMessage } from "@/utils/errorMessage";
 import type { RaceConditionErrorName } from "@/utils/evmErrorHandler";
@@ -74,6 +75,7 @@ import {
     id,
     type Interface,
     JsonRpcApiProvider,
+    makeError,
     type Log,
     resolveAddress,
     toQuantity,
@@ -257,6 +259,9 @@ export type PendingSetPinAtEvent = {
     pinBlock: number | null;
     isPending: boolean | null;
 };
+
+/** How a node answers a reduction call, without revert data: its internal error, or out of gas at its call gas cap. */
+export type ReductionNodeFailure = "internalError" | "outOfGas";
 
 export type HeldLobbyReplyKind = "pick" | "commit";
 export type HeldNegotiationReplyKind = "exchangeTerms" | "openProposal";
@@ -2650,6 +2655,32 @@ export class StubService extends ANetworkRpcService<
         };
     }
 
+    /** The next `times` `isSignerOnChain` reads get no answer, as an RPC outage leaves them (with `isOtherError`: a refusal of the chain access, which is no read failure); the reads after them run. */
+    public failNextSignerOnChainReads(
+        times: number,
+        isOtherError: boolean
+    ): void {
+        const membership = this.sm.membershipService;
+        const isSignerOnChain = membership.isSignerOnChain.bind(membership);
+        let remaining = times;
+        membership.isSignerOnChain = async () => {
+            if (remaining > 0) {
+                remaining -= 1;
+                if (isOtherError)
+                    // a refusal of the chain access is an answer, not a failed read
+                    throw makeError(
+                        "stubbed signer on chain refusal",
+                        "UNSUPPORTED_OPERATION",
+                        { operation: "isSignerOnChain" }
+                    );
+                throw new ChainReadFailedError(
+                    new Error("stubbed signer on chain read failure")
+                );
+            }
+            return isSignerOnChain();
+        };
+    }
+
     public getMembershipEndChecks(): {
         signerOnChainAnswers: boolean[];
         dropCount: number;
@@ -3338,10 +3369,13 @@ export class StubService extends ANetworkRpcService<
     }
 
     // every reduceAndFinalize eth_call the requester sends is answered by its
-    // node socket with JSON-RPC's internal error and no revert data (Besu at
-    // a head block it has not stored), until restore; the runtime's own
-    // provider turns that answer into its read error
-    public stubNodeInternalErrorOnReductionCalls(): void {
+    // node socket with JSON-RPC's internal error and no revert data, until
+    // restore; the runtime's own provider turns that answer into its read
+    // error. "internalError": Besu at a head block it has not stored;
+    // "outOfGas": the peer3 node's answer to a call that exhausts its gas cap
+    public stubNodeFailureOnReductionCalls(
+        failure: ReductionNodeFailure
+    ): void {
         const provider = this.chainProvider;
         if (!(provider instanceof MultiRpcProvider))
             throw new Error("Expected the runtime RPC node provider");
@@ -3373,7 +3407,13 @@ export class StubService extends ANetworkRpcService<
                 observation.failed += 1;
                 return requests.map(({ id }) => ({
                     id,
-                    error: { code: -32603, message: "Internal error" }
+                    error: {
+                        code: -32603,
+                        message:
+                            failure === "outOfGas"
+                                ? "out of gas"
+                                : "Internal error"
+                    }
                 }));
             };
             restores.push(() => Reflect.deleteProperty(socket, "_send"));
@@ -3451,7 +3491,7 @@ export class StubService extends ANetworkRpcService<
         return { ...this.reductionCallObservation };
     }
 
-    public restoreNodeInternalErrorOnReductionCalls(): void {
+    public restoreNodeFailureOnReductionCalls(): void {
         this.restoreReductionCallFailures?.();
         this.restoreReductionCallFailures = undefined;
     }

@@ -6,7 +6,7 @@
 ## LocalDiamond is deleted — 2026-12-01
 
 For [`INV-MIRROR-1-VAF778` (Single implementation)](../specification/enforcement/local-mirror.md#inv-mirror-1-vaf778)
-and [`REQ-MIRROR-4-H9C4YS` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-h9c4ys).
+and [`REQ-MIRROR-4-YFM94G` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-yfm94g).
 `LocalDiamond` and its merged binding offered every chain getter against a local storage the mirror
 removal left empty. The three pure checks (`hasDisputeReason`, `isDisputeInboundAnchorBehindLatestState`,
 `isBlockAuthorParticipant`) are now `public pure` entries on
@@ -162,9 +162,10 @@ provider was created by `createRpcNodesProvider` when `LIGHT_CLIENT` was true; s
 runtime gets it, and it is on when the node lists the endpoints (below). The provider loads the light
 client, and with it the EVM's modules, at the first read it may answer: the host-root entry must load no
 EVM (`packageHostRootExport.test.ts`), and it imports the provider. The local EVM is the one
-`createEvm` builds, so its hardfork is the SDK's and not read from the chain. peer3's own precompile
-address (`0x…0800`, `XCM_PRECOMPILE` in `runtime/src/free_lane_rules.rs`) and its constants are written
-into the source and must follow a runtime upgrade by hand. The header check against the Ethereum block
+`createEvm` builds, so its hardfork is the SDK's and not read from the chain. peer3's constants,
+among them the stub its runtime stores at each precompile address it serves itself (`0x60006000fd`), are
+written into the source and must follow a runtime upgrade by hand; the source holds no address of a chain
+precompile ([`REQ-LC-17-A7Y32V` (The application's precompiles run locally)](../specification/runtime/light-client.md#req-lc-17-a7y32v)). The header check against the Ethereum block
 hash guards the decoder against a changed block layout; no honest node makes it fail, so only the unit
 suite exercises it. The limit of 256 passes per read is not reached by any test.
 
@@ -182,7 +183,7 @@ drop the nodes no held key uses, and decide reads from the held nodes.
 decide and has the node prove the rest at that block, holds its lock only while a pass runs, counts an
 answered read by whether it asked the node, and keeps each accepted block's stages
 ([LightClientCounters.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/LightClientCounters.ts.md)). The local EVM runs on Prague, the newest hardfork its
-package knows, with only Ethereum's precompiles 1 to 9 and the code size limit; created code follows
+package knows, with only Ethereum's precompiles 1 to 9, the application's precompiles and the code size limit; created code follows
 the EVM's checkpoints ([LightClientState.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/LightClientState.ts.md)); a call that carries value goes to the node.
 [LightClientRpcProvider.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/LightClientRpcProvider.ts.md) is every runtime's chain access: the light client is on when the node lists
 the endpoints, the question is kept once answered or refused as not served (-32601, and Hardhat's
@@ -601,11 +602,16 @@ Luka decided these changes in the shared poker client manager plan (poker-contra
    destroyed, so a destroy right after a subscription leaves no unhandled rejection; an error answer on a live
    socket still does ([`FIND-RPC-5-G4WNX5`](open-findings.md#find-rpc-5-g4wnx5)). The provider still never throws after its start
    while every endpoint is down ([`FIND-RPC-3-FY8YV3`](open-findings.md#find-rpc-3-fy8yv3)).
+   Since 2026-12-03 `forward` classifies a node's answer to a read (`isCannotAnswerNow`, `isExecutionFailure` and the chain's
+   listed messages in `LightClientChain.ts`), makes `CHAIN_READ_PASSES` passes over the nodes one `CHAIN_BLOCK_TIME_MS`
+   apart, routes a read pinned to a block number by each node's own pushed head, waits at most four block times for one, and
+   ends in `ChainReadFailedError`; `RpcNodeProvider.readStateAt` vouches for every numeric log window with one state read.
+   [`FIND-RPC-8-59FKS6`](open-findings.md#find-rpc-8-59fks6) is resolved by it.
 3. [JoinChannelService](../implementation/source/src/rpc/network/services/joinChannel/JoinChannelService.ts.md) `signJoinRequest` does only local
    work: the deadline against `Clock.getTimeInSeconds()`, and threshold membership through the new
    [MembershipService](../implementation/source/src/stateManager/membership/MembershipService.ts.md) `isSignerInThresholdSet`, which reads the local
    diamond mirror first and the chain only when the mirror does not list the signer. Requirement:
-   [`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v).
+   [`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp).
 4. [NetworkRpcRouter](../implementation/source/src/rpc/router/NetworkRpcRouter.ts.md) `onRpc` drops a frame whose transport is closed, and
    [WebRTCTransport](../implementation/source/src/transport/WebRTCTransport.ts.md) `onMessage` returns early on a closed transport. The old
    receive-after-close case of the network router family is deleted with its test. Requirement:
@@ -737,7 +743,7 @@ with [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P104`](../implementation/source/s
 [`REQ-JOINSIG-4-3NBKHK.T1.P7`](../specification/peer-communication/join-authorization.md#req-joinsig-4-3nbkhk.t1.p7)
 with [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P105`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md#unit-test-channel-join-service-1-bjkheb)
 (a full-channel refusal is not retried after the snapshot moves), and
-[`REQ-JOINSIG-1-8X1A4V.T1.P24`](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v.t1.p24)
+[`REQ-JOINSIG-1-D5P6WP.T1.P24`](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp.t1.p24)
 with [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P106`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md#unit-test-channel-join-service-1-bjkheb)
 (the top-up retry cap). Each of the five tests fails with its guard removed. They passed in the full SDK gate on
 2026-10-15 (`yarn test:parallel:distributed --test-parallel-script --test-browser`, 3847/3847).
@@ -767,24 +773,24 @@ refused attempt is marked retrying before the decision, a join that ended or a r
 collection submits nothing more, a collection that fails ends the join `SYNCED` without abort (a top-up returns
 `false` and keeps its participation), and a runtime disposed while a submission is pending handles no refusal.
 The specification states the rule in
-[`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v)
+[`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp)
 and [`REQ-TJOIN-5-Q795M7` (Phase-specific failure)](../specification/peer-communication/targeted-channel-join.md#req-tjoin-5-q795m7).
-Evidence: [`REQ-JOINSIG-1-8X1A4V.T1.P19`](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v.t1.p19)
+Evidence: [`REQ-JOINSIG-1-D5P6WP.T1.P19`](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp.t1.p19)
 with [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P93`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md#unit-test-channel-join-service-1-bjkheb)
 (two joins land one after another while the joiner's submissions are held; it lands on its third submission),
 [`REQ-TJOIN-5-Q795M7.T1.P25`](../specification/peer-communication/targeted-channel-join.md#req-tjoin-5-q795m7.t1.p25)
 with [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P97`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md#unit-test-channel-join-service-1-bjkheb)
-and [`REQ-JOINSIG-1-8X1A4V.T1.P22`](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v.t1.p22)
+and [`REQ-JOINSIG-1-D5P6WP.T1.P22`](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp.t1.p22)
 with [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P96`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md#unit-test-channel-join-service-1-bjkheb)
 (a join and a top-up whose snapshot moves twice); all three fail on the code with one retry. The cap:
-[`REQ-JOINSIG-1-8X1A4V.T1.P20`](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v.t1.p20)
+[`REQ-JOINSIG-1-D5P6WP.T1.P20`](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp.t1.p20)
 with [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P94`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md#unit-test-channel-join-service-1-bjkheb)
 (a channel of four, a snapshot move before each of five submissions) and
-[`REQ-JOINSIG-1-8X1A4V.T1.P21`](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v.t1.p21)
+[`REQ-JOINSIG-1-D5P6WP.T1.P21`](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp.t1.p21)
 with [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P95`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md#unit-test-channel-join-service-1-bjkheb)
 (the second landed join fills the channel; the retry's `ErrorTooManyParticipants` is final). The disposal guard
 keeps its evidence:
-[`REQ-JOINSIG-1-8X1A4V.T1.P18`](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v.t1.p18)
+[`REQ-JOINSIG-1-D5P6WP.T1.P18`](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp.t1.p18)
 with [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P92`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md#unit-test-channel-join-service-1-bjkheb).
 Concurrent joiners still race on chain and pay gas for refused submissions; coordinating them is deferred in
 [`FIND-JOIN-2-EK5DWW`](open-findings.md#find-join-2-ek5dww). These passed in the full SDK gate on 2026-10-15
@@ -810,7 +816,7 @@ with [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P100`](../implementation/source/s
 [`REQ-JOINSIG-4-3NBKHK.T1.P4`](../specification/peer-communication/join-authorization.md#req-joinsig-4-3nbkhk.t1.p4)
 with [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P101`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md#unit-test-channel-join-service-1-bjkheb)
 (a pending participant fills the channel; a seated-only read would collect),
-and the updated [`REQ-JOINSIG-1-8X1A4V.T1.P21`](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v.t1.p21) (now an abort). These passed in the full SDK gate on 2026-10-15
+and the updated [`REQ-JOINSIG-1-D5P6WP.T1.P21`](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp.t1.p21) (now an abort). These passed in the full SDK gate on 2026-10-15
 (`yarn test:parallel:distributed --test-parallel-script --test-browser`, 3847/3847).
 
 ## Lone leaver's self-removal reduction is never posted — 2026-10-14
@@ -953,7 +959,7 @@ No SDK or contract behavior changes are made for these failures; the sync-reduct
 ## PR #520 second-review corrections (2026-10-07)
 
 The local-first revert behavior is unchanged: local errors propagate without a chain fallback.
-The [local-mirror test plan](../specification/enforcement/local-mirror.md#req-mirror-4-h9c4ys.t1)
+The [local-mirror test plan](../specification/enforcement/local-mirror.md#req-mirror-4-yfm94g.t1)
 now names separate fatal-revert permutations for the four audit predicates and dispute construction.
 Their existing declarations are mapped in the
 [audit-read report](../verification/tests/test/unit/DisputeValidationServiceChainReads.test.ts.md)
@@ -1005,7 +1011,7 @@ failure keeps participation. A second submission failure is final under its exis
 Uncertain submissions are not retried. No code or test was changed by this decision. The
 intermediate-state and lifetime cases ([`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P74`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md#unit-test-channel-join-service-1-bjkheb)–`.P77`) are mapped to
 tests that passed in the recorded full SDK gate.
-Owning requirement: [`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v).
+Owning requirement: [`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp).
 
 ## Live blocks wait for the initial sync — 2026-10-11
 
@@ -1630,7 +1636,7 @@ rethrows it (`isInvalidStateTransitionError` in
 [evmErrorHandler.ts](../implementation/source/src/utils/evmErrorHandler.ts.md)) and
 [BlockIngestService.ts](../implementation/source/src/stateManager/ingest/BlockIngestService.ts.md)
 restores the state with no fraud proof and no dispute. The accepted residual (the 16.7M
-floor) is recorded under [`REQ-MIRROR-4-H9C4YS` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-h9c4ys)
+floor) is recorded under [`REQ-MIRROR-4-YFM94G` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-yfm94g)
 and in [security-assessment.md](security-assessment.md#local-evm-call-gas--2026-09-26).
 
 **Evidence memo.** [DisputeManager.ts](../implementation/source/src/disputeManager/DisputeManager.ts.md) owns it
@@ -1758,7 +1764,7 @@ state; the existing forge reduction and fraud-proof suites passed on the new cod
 the gas it was forwarded and returned no data, and re-throws every other failure unchanged
 ([LocalDisputeExecutor.sol.md](../implementation/source/contracts/V1/StateChannelDiamondProxy/LocalDisputeExecutor.sol.md)).
 The error stays an error, never an answer
-([`REQ-MIRROR-4-H9C4YS` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-h9c4ys)). The
+([`REQ-MIRROR-4-YFM94G` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-yfm94g)). The
 detection counts the 1/64 that the facet keeps when a nested call runs out of gas
 ([LocalDisputeExecutor.sol](../../../contracts/V1/StateChannelDiamondProxy/LocalDisputeExecutor.sol):
 `returnData.length == 0 && gasUsed + forwarded / 64 + 5_000 >= forwarded`), so an exhausted budget

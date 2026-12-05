@@ -50,6 +50,8 @@ Options:
       --no-sdk-thread            Run the SDK host on the main thread
       --vm-thread                Run the VM executor in a worker thread
       --no-vm-thread             Run the VM executor on the main thread
+      --lc-thread                Run the light client in a worker thread
+      --no-lc-thread             Run the light client in the host thread
       --dry-run                  Print resolved scheduling configuration only
       --parachain                Run the slot nodes and tests on the parachain dev node
       --distributed              Run tasks on authenticated remote workers
@@ -129,6 +131,7 @@ function parseCliArgs(argv) {
         // Thread-mode toggles: undefined = fall back to env/default.
         sdkThread: undefined,
         vmThread: undefined,
+        lcThread: undefined,
         distributed: false,
         discoveryTimeoutMs: 30000,
         forwardEnv: [],
@@ -542,6 +545,14 @@ function parseCliArgs(argv) {
         }
         if (arg === "--no-vm-thread") {
             options.vmThread = false;
+            continue;
+        }
+        if (arg === "--lc-thread") {
+            options.lcThread = true;
+            continue;
+        }
+        if (arg === "--no-lc-thread") {
+            options.lcThread = false;
             continue;
         }
 

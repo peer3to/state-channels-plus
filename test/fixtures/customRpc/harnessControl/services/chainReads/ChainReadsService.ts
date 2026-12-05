@@ -7,6 +7,7 @@ import MultiRpcProvider from "@/evm/p2pRuntime/rpcNodes/MultiRpcProvider";
 import type P2PManager from "@/P2PManager";
 import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
 import type NetworkTransport from "@/transport/NetworkTransport";
+import { ChainReadFailedError } from "@/utils/chainRead";
 import type {
     LocalDisputeExecutor,
     StateChannelManagerInterface,
@@ -360,7 +361,9 @@ export class ChainReadsService extends ANetworkRpcService<
         provider.getBlockNumber = async () => {
             Reflect.deleteProperty(provider, "servingNodeHead");
             Reflect.deleteProperty(provider, "getBlockNumber");
-            throw new Error("stubbed head read failure");
+            throw new ChainReadFailedError(
+                new Error("stubbed head read failure")
+            );
         };
     }
 

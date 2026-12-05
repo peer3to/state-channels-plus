@@ -55,6 +55,8 @@ export abstract class AInternalRpcRoot<
     public readonly lifecycle: RuntimeLifecycleService;
 
     private disposal?: Promise<void>;
+    // Set when the parent connection shares this root's realm (inline child).
+    private hasSameRealmParent = false;
     private startContext?: RootStartContext;
 
     private readonly closeListeners = new Set<() => void>();
@@ -117,6 +119,14 @@ export abstract class AInternalRpcRoot<
                 (remoteRoot) => remoteRoot.remoteRelation === "child"
             )
         );
+    }
+    /**
+     * The detached-promise registry belongs to the realm, so only the realm's
+     * top root drains it at quiesce and adopts it at disposal. An inline child
+     * shares the registry with its parent and does neither.
+     */
+    public get ownsRealmDetachedWork(): boolean {
+        return !this.hasSameRealmParent;
     }
     public get isDisposed(): boolean {
         return this.isDisposing;
@@ -196,6 +206,7 @@ export abstract class AInternalRpcRoot<
      * sibling's in-flight work at this moment settles the same way.
      */
     private adoptDetachedWork(): void {
+        if (!this.ownsRealmDetachedWork) return;
         const origins = DetachedPromises.adoptPending((error, collectedAt) => {
             this.rootLogger.debug("Detached work ended by disposal", {
                 error: errorMessage(error),
@@ -234,6 +245,8 @@ export abstract class AInternalRpcRoot<
             placement.sameRealm,
             placement.remoteRelation
         );
+        if (placement.remoteRelation === "parent" && placement.sameRealm)
+            this.hasSameRealmParent = true;
         this.connections.set(transport, remoteRoot);
         this.lifecycle.connectionAdded(transport);
         return remoteRoot;

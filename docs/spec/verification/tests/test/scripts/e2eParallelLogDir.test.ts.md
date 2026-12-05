@@ -47,3 +47,4 @@ Checks the parallel runner's log directory handling and its `--use-slot` option.
 - `emits no annotation for a passing task inside GitHub Actions`: none
 - `lists every failed task in the GitHub step summary`: none
 - `disables remote crash-log uploads because each child has a local run log`: none
+- `gives every child the light client thread mode of the run`: none

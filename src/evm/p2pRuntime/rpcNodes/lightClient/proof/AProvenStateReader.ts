@@ -91,6 +91,13 @@ export default abstract class AProvenStateReader {
     abstract environment(block: ProvenBlock): Promise<BlockEnvironment>;
 
     /**
+     * The Ethereum hash of the block numbered `number`, as `block`'s state
+     * commits to it: the zero hash where the chain keeps none. Throws
+     * {@link StorageProofError} when the node does not prove it.
+     */
+    abstract blockHash(block: ProvenBlock, number: number): Promise<string>;
+
+    /**
      * What `reads` ask, as `block`'s state root commits to it, in the order
      * of `reads`. Throws {@link StorageProofError} when the node's proof does
      * not decide everything asked.

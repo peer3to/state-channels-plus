@@ -333,7 +333,7 @@ able to block later admissions. The flow:
    identity == joiner == signer of the join, channel matches, deadline not passed, and the local
    signer is in the threshold set. A countersigner does not check the joiner's snapshot/fork pins:
    its signature covers only the encoded join, and the adjudicator checks the pins at submission
-   ([`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](../peer-communication/join-authorization.md#req-joinsig-1-8x1a4v)). The per-request
+   ([`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../peer-communication/join-authorization.md#req-joinsig-1-d5p6wp)). The per-request
    timeout is `min(agreementTime, deadline − chainTime)`.
 3. **Submit + deposit (on-chain).** The joiner submits
    `joinChannel(confirmation, expectedSnapshotHash, expectedForkId)`; `msg.sender` must be the

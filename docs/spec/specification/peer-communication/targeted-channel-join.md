@@ -99,7 +99,7 @@ as a join without a retry. An unchanged snapshot, a moved snapshot the runtime d
 store gives no retry. A failed snapshot read rejects the call under the
 [SDK-wide RPC availability assumption](../runtime/sdk.md#assumptions-and-constraints), without feature-specific
 refusal cleanup or fallback. A top-up follows the same retry rule
-([`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](join-authorization.md#req-joinsig-1-8x1a4v)). A snapshot observation
+([`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](join-authorization.md#req-joinsig-1-d5p6wp)). A snapshot observation
 that omits an unseated joiner does not itself abort the join; the join owner applies the final submission-refusal
 policy when no retry is available. The internal retry does not hide final failures or create RPC-outage recovery.
 
@@ -183,7 +183,7 @@ failure follows a move of the on-chain snapshot from a stored pin to another sto
 confirmation is refused because a join that landed first widened the threshold set: the call collects and submits it
 again against the current chain state, for each such refusal up to the channel's maximum participant count of
 retries; any other failure, or one past that cap, is final. Only a proven failure (a decoded contract error or a mined failed receipt) can give the retry; an uncertain submission keeps pending protection and gets no retry. A first join whose first collection fails because the network gives no authorization (a threshold member unreachable, with no answer, or with a wrong-signer answer) submits nothing; the call returns `false`, and the runtime aborts and is disposed. When a fresh collection for a retry fails that way, the call ends as a failure with no further submission: a first join becomes `SYNCED` and does not abort. Only such a collection failure has these outcomes; any other failure while a first or a fresh authorization is prepared rejects the call. A committed caller's top-up whose collection fails that way returns `false`, submits nothing and keeps its status. The automatic retry remains one logical join under
-[`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](join-authorization.md#req-joinsig-1-8x1a4v): the public promise stays pending and no intermediate `SYNCED` or `onLeftChannel` is exposed. Accepted pending or participating state survives later operational failure.
+[`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](join-authorization.md#req-joinsig-1-d5p6wp): the public promise stays pending and no intermediate `SYNCED` or `onLeftChannel` is exposed. Accepted pending or participating state survives later operational failure.
 
 **<a id="req-tjoin-6-0hevyh"></a>`REQ-TJOIN-6-0HEVYH` — Single-channel runtime ownership.** Once a runtime
 selects a nonzero channel ID, it rejects a different target before mutation. Only `connectToChannel` selects a

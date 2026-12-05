@@ -17,6 +17,7 @@ import {
     runJoinCheckWithFailingRead,
     runUnlistedJoinCheckWithFailingRead
 } from "@test/fixtures/JoinCheckReadFailureStaging";
+import { runJoinCheckWithLostEvent } from "@test/fixtures/JoinLostEventStaging";
 import {
     readSignerMembershipLookups,
     recordPendingJoinerChainCalls,
@@ -600,7 +601,12 @@ describe("Unit: MembershipService", function () {
                 const tracked = sm.storage.forceJoin.getJoin();
                 if (!tracked) throw new Error("Expected a tracked join");
                 // the authorization deadline passed on chain and by the clock
-                sm.storage.forceJoin.startJoin(tracked.submissionHeight, 1);
+                sm.storage.forceJoin.startJoin(
+                    tracked.submissionHeight,
+                    (await sm.stateChannelManagerContract.runner!.provider!.getBlock(
+                        "latest"
+                    ))!.timestamp - 10
+                );
                 membership.observePendingSetChangedAt(args.joinBlock);
                 const checkJoin = Reflect.get(service, "checkJoin");
                 await Reflect.apply(checkJoin, service, []);
@@ -652,7 +658,12 @@ describe("Unit: MembershipService", function () {
                 const tracked = sm.storage.forceJoin.getJoin();
                 if (!tracked) throw new Error("Expected a tracked join");
                 // the authorization deadline passed on chain and by the clock
-                sm.storage.forceJoin.startJoin(tracked.submissionHeight, 1);
+                sm.storage.forceJoin.startJoin(
+                    tracked.submissionHeight,
+                    (await sm.stateChannelManagerContract.runner!.provider!.getBlock(
+                        "latest"
+                    ))!.timestamp - 10
+                );
                 membership.observePendingSetChangedAt(args.joinBlock);
                 // every block below the head is fully handled
                 const head = (
@@ -718,7 +729,12 @@ describe("Unit: MembershipService", function () {
                 const tracked = sm.storage.forceJoin.getJoin();
                 if (!tracked) throw new Error("Expected a tracked join");
                 // the authorization deadline passed on chain and by the clock
-                sm.storage.forceJoin.startJoin(tracked.submissionHeight, 1);
+                sm.storage.forceJoin.startJoin(
+                    tracked.submissionHeight,
+                    (await sm.stateChannelManagerContract.runner!.provider!.getBlock(
+                        "latest"
+                    ))!.timestamp - 10
+                );
                 membership.observePendingSetChangedAt(args.joinBlock);
                 const watermark = sm.storage.eventSync.getLatestProcessedBlock(
                     sm.channelId
@@ -772,6 +788,7 @@ describe("Unit: MembershipService", function () {
                 Number.MAX_SAFE_INTEGER
             )
             .request();
+        await h.rpcStub.hideChainLogs(joiner.index);
         const stub = h.control(joiner).stub;
         // five pinned reads fail, growing the delay to its 8 s cap;
         // the sixth reaches the chain
@@ -781,14 +798,19 @@ describe("Unit: MembershipService", function () {
             })
             .request();
         await stub.stubRecordPendingReadRechecks().request();
-        const answered = await h.execOnHost(
+        const pin = await h.execOnHost(
             joiner,
             async (sm, args) => {
                 const membership = sm.membershipService;
                 const service = sm.channelJoinService;
                 const forceJoin = sm.storage.forceJoin;
                 // the authorization deadline passed on chain and by the clock
-                forceJoin.startJoin(forceJoin.getJoin()!.submissionHeight, 1);
+                forceJoin.startJoin(
+                    forceJoin.getJoin()!.submissionHeight,
+                    (await sm.stateChannelManagerContract.runner!.provider!.getBlock(
+                        "latest"
+                    ))!.timestamp - 10
+                );
                 // the pin is the block before the JOIN, where the chain lists nobody
                 membership.observePendingSetChangedAt(args.joinBlock - 1);
                 const pin = Reflect.get(
@@ -803,16 +825,28 @@ describe("Unit: MembershipService", function () {
                 const checkJoin = Reflect.get(service, "checkJoin");
                 const check = () => Reflect.apply(checkJoin, service, []);
                 for (let i = 0; i < 5; i++) await check();
-                // the chain's own answer at the pin
-                await check();
-                return {
-                    pin,
-                    isCounting:
-                        forceJoin.getJoin()?.countingStartsAt !== undefined
-                };
+                return pin;
             },
             { joinBlock: joinLog.blockNumber }
         );
+        // the synchronization reads again, and finds no log to recover
+        await h.control(joiner).chainReads.restoreMembershipReads().request();
+        // the chain's own answer at the pin, with the synchronization answering
+        const answered = {
+            pin,
+            isCounting: await h.execOnHost(joiner, async (sm) => {
+                const service = sm.channelJoinService;
+                await Reflect.apply(
+                    Reflect.get(service, "checkJoin"),
+                    service,
+                    []
+                );
+                return (
+                    sm.storage.forceJoin.getJoin()?.countingStartsAt !==
+                    undefined
+                );
+            })
+        };
         expect(answered).to.deep.equal({
             pin: joinLog.blockNumber - 1,
             isCounting: false
@@ -827,10 +861,10 @@ describe("Unit: MembershipService", function () {
             const checkJoin = Reflect.get(service, "checkJoin");
             await Reflect.apply(checkJoin, service, []);
         });
-        // the answer reset the backoff: the next failure waits 1 s again, not 8 s
+        // the answered check armed the fixed 8 s wait and reset the backoff: the next failure waits 1 s again
         expect(
             await stub.getPendingReadRecheckDelays().request()
-        ).to.deep.equal([1000, 2000, 4000, 8000, 8000, 1000]);
+        ).to.deep.equal([1000, 2000, 4000, 8000, 8000, 8000, 1000]);
     });
 
     it("a fresh join submission resets the recheck delay that failed pinned reads grew", async () => {
@@ -868,13 +902,23 @@ describe("Unit: MembershipService", function () {
                 const checkJoin = Reflect.get(service, "checkJoin");
                 const check = () => Reflect.apply(checkJoin, service, []);
                 // the authorization deadline passed on chain and by the clock
-                forceJoin.startJoin(forceJoin.getJoin()!.submissionHeight, 1);
+                forceJoin.startJoin(
+                    forceJoin.getJoin()!.submissionHeight,
+                    (await sm.stateChannelManagerContract.runner!.provider!.getBlock(
+                        "latest"
+                    ))!.timestamp - 10
+                );
                 membership.observePendingSetChangedAt(args.joinBlock);
                 for (let i = 0; i < 3; i++) await check();
                 // the same peer submits its join again; the chain keeps the pending one
                 const submitJoin = Reflect.get(service, "submitJoin");
                 await Reflect.apply(submitJoin, service, [args.prepared]);
-                forceJoin.startJoin(forceJoin.getJoin()!.submissionHeight, 1);
+                forceJoin.startJoin(
+                    forceJoin.getJoin()!.submissionHeight,
+                    (await sm.stateChannelManagerContract.runner!.provider!.getBlock(
+                        "latest"
+                    ))!.timestamp - 10
+                );
                 await check();
             },
             { joinBlock: joinLog.blockNumber, prepared }
@@ -1108,6 +1152,111 @@ describe("Unit: MembershipService", function () {
         expect(r.failed.isJoinKept).to.equal(true);
         expect(r.failed.endings).to.equal(0);
         expect(r.answered.endings).to.equal(1);
+    });
+
+    it("a join check past the authorization deadline, with the chain listing the signer and the pinned read answering false, runs the chain membership sync and observes the join at once, arming no recheck", async () => {
+        const h = TestSession.getHarness();
+        const r = await runJoinCheckWithLostEvent(h, {
+            deadlineOffsetSeconds: -10,
+            isLogServed: true
+        });
+        expect(r.checked).to.deep.equal({
+            isJoinKept: true,
+            isCounting: true,
+            isPinSet: true,
+            isBoundArmed: false,
+            isRecheckArmed: false
+        });
+    });
+
+    it("a join check before the time bound whose event no node serves leaves the join unobserved and arms the bound and the read recheck, which end with the join", async () => {
+        const h = TestSession.getHarness();
+        const r = await runJoinCheckWithLostEvent(h, {
+            deadlineOffsetSeconds: -10,
+            isLogServed: false
+        });
+        expect(r.checked).to.deep.equal({
+            isJoinKept: true,
+            isCounting: false,
+            isPinSet: false,
+            isBoundArmed: true,
+            isRecheckArmed: true
+        });
+        expect(r.ended.isBoundArmed).to.equal(false);
+        expect(r.ended.isRecheckArmed).to.equal(false);
+    });
+
+    it("a join check at the time bound whose event no node serves treats the join as observed and keeps it", async () => {
+        const h = TestSession.getHarness();
+        // the bound is the force-join deadline duration after the deadline: long passed
+        const r = await runJoinCheckWithLostEvent(h, {
+            deadlineOffsetSeconds: -1_000_000,
+            isLogServed: false
+        });
+        expect(r.checked).to.deep.equal({
+            isJoinKept: true,
+            isCounting: true,
+            isPinSet: false,
+            isBoundArmed: false,
+            isRecheckArmed: false
+        });
+    });
+
+    it("a join check whose pinned read gets no answer and whose sync cannot recover the event is unobserved before the time bound, with the bound and the recheck armed", async () => {
+        const h = TestSession.getHarness();
+        const r = await runJoinCheckWithLostEvent(h, {
+            deadlineOffsetSeconds: -10,
+            isLogServed: false,
+            isPinUnreadable: true
+        });
+        expect(r.checked).to.deep.equal({
+            isJoinKept: true,
+            isCounting: false,
+            isPinSet: true,
+            isBoundArmed: true,
+            isRecheckArmed: true
+        });
+    });
+
+    it("a join check whose pinned read gets no answer and whose sync cannot recover the event treats the join as observed at the time bound", async () => {
+        const h = TestSession.getHarness();
+        const r = await runJoinCheckWithLostEvent(h, {
+            deadlineOffsetSeconds: -1_000_000,
+            isLogServed: false,
+            isPinUnreadable: true
+        });
+        expect(r.checked).to.deep.equal({
+            isJoinKept: true,
+            isCounting: true,
+            isPinSet: true,
+            isBoundArmed: false,
+            isRecheckArmed: false
+        });
+    });
+
+    it("a lost-event wait before the time bound rechecks at a fixed 8 s across several unobserved checks, with no doubling and no 1 s reset", async () => {
+        const h = TestSession.getHarness();
+        const r = await runJoinCheckWithLostEvent(h, {
+            deadlineOffsetSeconds: -10,
+            isLogServed: false,
+            checks: 3
+        });
+        expect(r.delays).to.deep.equal([8000, 8000, 8000]);
+    });
+
+    it("a join check whose post-sync pinned read gets no answer rechecks with the doubling delay, keeps the failed-read count and the bound armed", async () => {
+        const h = TestSession.getHarness();
+        const r = await runJoinCheckWithLostEvent(h, {
+            deadlineOffsetSeconds: -10,
+            isLogServed: true,
+            isPostSyncReadFailing: true
+        });
+        // the sync's own event can run one more check, which doubles the delay
+        expect(r.delays[0]).to.equal(1000);
+        expect(r.delays).to.not.include(8000);
+        expect(r.failedReads).to.equal(r.delays.length);
+        expect(r.checked.isBoundArmed).to.equal(true);
+        expect(r.checked.isRecheckArmed).to.equal(true);
     });
 
     it("a JOIN that a later handled snapshot consumed is no longer pending at the pin", async () => {

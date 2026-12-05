@@ -1125,8 +1125,12 @@ describe("Unit: ValidationService", function () {
 
         it("the previous block's commitment read and the chain's timestamp check run at the same block", async function () {
             const h = TestSession.getHarness();
+            // the observer is whichever peer the others leave out; the node
+            // answers its chain reads, which its socket records
             const staged = await h.scenario.previousBlockUnsignedByNextWriter({
-                timeConfig: RECOVERY_TIME_CONFIG
+                timeConfig: RECOVERY_TIME_CONFIG,
+                rpcNodeProxiesByPeer: { 0: 1, 1: 1, 2: 1 },
+                rpcNodeProxiesWithoutLightClient: { 0: [0], 1: [0], 2: [0] }
             });
             const { observer, author, previous, forkId, parentPostTimestamp } =
                 staged;

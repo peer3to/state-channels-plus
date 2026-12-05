@@ -15,8 +15,16 @@ import { expect } from "chai";
 // a port hop plus a POST per realm -> above the fixture's 2s default
 const UPLOAD_WAIT_MS = 20_000;
 
-const THREADED = { runSdkInThread: true, vmDedicatedThread: true };
-const INLINE = { runSdkInThread: false, vmDedicatedThread: false };
+const THREADED = {
+    runSdkInThread: true,
+    vmDedicatedThread: true,
+    lightClientDedicatedThread: true
+};
+const INLINE = {
+    runSdkInThread: false,
+    vmDedicatedThread: false,
+    lightClientDedicatedThread: false
+};
 
 /** one peer's uploads in a round, grouped by thread */
 /** the SDK host builds its own logger inside its own thread, so its store needs a
@@ -111,7 +119,10 @@ describe("E2E: crash log upload", function () {
                 `peer ${peer.index} streams`
             ).to.include.members(["main", "sdk"]);
             for (const upload of round) {
-                expect(upload.channelId).to.equal(String(h.channelId));
+                expect(
+                    upload.channelId,
+                    `${upload.threadName} stream`
+                ).to.equal(String(h.channelId));
             }
         }
     });

@@ -9,7 +9,7 @@ import {
     RPCStateManager,
     StorageCache
 } from "@ethereumjs/statemanager";
-import { Account, type Address } from "@ethereumjs/util";
+import { Account, equalsBytes, type Address } from "@ethereumjs/util";
 import { getBytes, hexlify, keccak256 } from "ethers";
 
 /** Keccak-256 of empty code, the code hash of an account without code. */
@@ -51,10 +51,12 @@ export type LightClientStateOptions = {
      */
     isLocalOnly: (address: AccountAddress) => boolean;
     /**
-     * Whether the chain answers calls to `address` with a precompile of its
-     * own that the local EVM does not reproduce.
+     * Whether the application registered a precompile at `address`: the local
+     * EVM runs it, and its account is the chain's like any other.
      */
-    isNodeOnly: (address: AccountAddress) => boolean;
+    isRegistered: (address: AccountAddress) => boolean;
+    /** The code the chain stores at each precompile address it serves itself. */
+    precompileStub: Uint8Array;
 };
 
 /**
@@ -69,9 +71,12 @@ export type LightClientStateOptions = {
  */
 export class LightClientState extends RPCStateManager {
     private readonly isLocalOnly: (address: AccountAddress) => boolean;
-    private readonly isNodeOnly: (address: AccountAddress) => boolean;
+    private readonly isRegistered: (address: AccountAddress) => boolean;
+    private readonly precompileStub: Uint8Array;
     /** The proven chain state; the inherited caches are only the call's writes. */
     private readonly accounts = new Map<AccountAddress, HeldAccount>();
+    /** Whether the call credited an account that holds nothing. */
+    private hasUnprovenCredit = false;
     /** What the running pass found missing, by address. */
     private readonly misses = new Map<AccountAddress, AccountStateRead>();
     /**
@@ -85,7 +90,8 @@ export class LightClientState extends RPCStateManager {
     constructor(options: LightClientStateOptions) {
         super({ provider: UNUSED_PROVIDER_URL, blockTag: 0n });
         this.isLocalOnly = options.isLocalOnly;
-        this.isNodeOnly = options.isNodeOnly;
+        this.isRegistered = options.isRegistered;
+        this.precompileStub = options.precompileStub;
     }
 
     // Overrides RPCStateManager.setBlockTag: the block moves by forgetting
@@ -119,18 +125,7 @@ export class LightClientState extends RPCStateManager {
             throw new Error("Storage key must be 32 bytes long");
         const written = this._storageCache.get(address, key);
         if (written !== undefined) return written;
-        const accountAddress = toAccountAddress(address);
-        this.assertRunsHere(accountAddress);
-        const slot = hexlify(key);
-        const account = this.accountOf(accountAddress);
-        const known = account.storage.get(slot);
-        if (known !== undefined) {
-            if (account.fromNode.slots.has(slot)) this.hasUsedNodeProof = true;
-            return known;
-        }
-        const missingSlots = this.missing(accountAddress).slots;
-        if (!missingSlots.includes(slot)) missingSlots.push(slot);
-        return new Uint8Array(32);
+        return this.readSlot(toAccountAddress(address), key);
     }
 
     // Overrides RPCStateManager.getAccount: the call's own writes, then the
@@ -143,12 +138,12 @@ export class LightClientState extends RPCStateManager {
                 : undefined;
         const accountAddress = toAccountAddress(address);
         if (this.isLocalOnly(accountAddress)) return undefined;
-        this.assertRunsHere(accountAddress);
         const account = this.accountOf(accountAddress);
         this.noteAccountRead(accountAddress, account);
         if (account.code === undefined)
             this.missing(accountAddress).code = true;
         else if (account.fromNode.code) this.hasUsedNodeProof = true;
+        this.assertRunsHere(accountAddress);
         const balance = account.balance ?? 0n;
         const nonce = account.nonce ?? 0n;
         const code = account.code ?? new Uint8Array();
@@ -162,6 +157,32 @@ export class LightClientState extends RPCStateManager {
         });
     }
 
+    // Overrides RPCStateManager.putAccount: an account that holds nothing is
+    // not proven to exist, and the chain keeps its existential deposit back
+    // from the balance it reports for the account a transfer makes, which this
+    // state does not. The write is noted, not refused: the EVM keeps an error
+    // of a write as that of its frame, so the caller asks
+    // {@link takeUnprovenCredit} when the run ended and leaves the call to the node.
+    override async putAccount(
+        address: Address,
+        account?: Account
+    ): Promise<void> {
+        if (
+            account !== undefined &&
+            account.balance > 0n &&
+            (await this.getAccount(address)) === undefined
+        )
+            this.hasUnprovenCredit = true;
+        await super.putAccount(address, account);
+    }
+
+    /** Whether the call credited an account that holds nothing, since the last call; clears it. */
+    takeUnprovenCredit(): boolean {
+        const taken = this.hasUnprovenCredit;
+        this.hasUnprovenCredit = false;
+        return taken;
+    }
+
     // Overrides RPCStateManager.accountExists: the base would ask eth_getProof.
     override async accountExists(address: Address): Promise<boolean> {
         return (await this.getAccount(address)) !== undefined;
@@ -173,8 +194,9 @@ export class LightClientState extends RPCStateManager {
         const created = this._contractCache.get(address.toString());
         if (created !== undefined) return created;
         const accountAddress = toAccountAddress(address);
+        const code = this.readCode(accountAddress);
         this.assertRunsHere(accountAddress);
-        return this.readCode(accountAddress) ?? new Uint8Array();
+        return code ?? new Uint8Array();
     }
 
     // Overrides RPCStateManager.checkpoint: also keeps the code the call has
@@ -203,6 +225,13 @@ export class LightClientState extends RPCStateManager {
         throw new Error("The light client state serves no Ethereum proof");
     }
 
+    /** The 32-byte word of `slot` of `address` as proven; zero and recorded as missing if not proven yet. */
+    readStorageOf(address: Address, key: Uint8Array): Uint8Array {
+        if (key.length !== 32)
+            throw new Error("Storage key must be 32 bytes long");
+        return this.readSlot(toAccountAddress(address), key);
+    }
+
     /** The code of `address` as proven; empty and recorded as missing if not proven yet. */
     readCodeOf(address: Address): Uint8Array {
         return this.readCode(toAccountAddress(address)) ?? new Uint8Array();
@@ -214,6 +243,11 @@ export class LightClientState extends RPCStateManager {
         const account = this.accountOf(accountAddress);
         this.noteAccountRead(accountAddress, account);
         return { nonce: account.nonce ?? 0n, balance: account.balance ?? 0n };
+    }
+
+    /** Whether the pass has found state missing so far. */
+    hasMisses(): boolean {
+        return this.misses.size > 0;
     }
 
     /** What the pass found missing; the next pass starts with none. */
@@ -254,6 +288,11 @@ export class LightClientState extends RPCStateManager {
         });
     }
 
+    /** Notes that the call used state a node proved on request, which no account read shows. */
+    markUsedNodeProof(): void {
+        this.hasUsedNodeProof = true;
+    }
+
     /** Whether a read since the last call used state a node proved on request. */
     takeUsedNodeProof(): boolean {
         const hasUsed = this.hasUsedNodeProof;
@@ -272,6 +311,7 @@ export class LightClientState extends RPCStateManager {
      * a call that stopped halfway leaves checkpoints a revert would miss.
      */
     resetCallWrites(): void {
+        this.hasUnprovenCredit = false;
         this._storageCache = new StorageCache({
             size: CALL_CACHE_SIZE,
             type: CacheType.ORDERED_MAP
@@ -283,6 +323,21 @@ export class LightClientState extends RPCStateManager {
         this._contractCache = new Map();
         this.createdCodeCheckpoints = [];
         this.originalStorageCache.clear();
+    }
+
+    // The proven word of a slot, or zero with the slot recorded as missing.
+    private readSlot(address: AccountAddress, key: Uint8Array): Uint8Array {
+        this.assertRunsHere(address);
+        const slot = hexlify(key);
+        const account = this.accountOf(address);
+        const known = account.storage.get(slot);
+        if (known !== undefined) {
+            if (account.fromNode.slots.has(slot)) this.hasUsedNodeProof = true;
+            return known;
+        }
+        const missingSlots = this.missing(address).slots;
+        if (!missingSlots.includes(slot)) missingSlots.push(slot);
+        return new Uint8Array(32);
     }
 
     // The proven code, or undefined with the code recorded as missing.
@@ -303,9 +358,16 @@ export class LightClientState extends RPCStateManager {
         else if (account.fromNode.account) this.hasUsedNodeProof = true;
     }
 
-    // An address the chain answers with its own precompile is not run here.
+    // An address whose proven code is the chain's precompile stub, and that
+    // the application registered no precompile at, is not run here. Code not
+    // proven yet passes: it is recorded as missing, and the next pass has it.
     private assertRunsHere(address: AccountAddress): void {
-        if (this.isNodeOnly(address))
+        const code = this.accounts.get(address)?.code;
+        if (
+            code !== undefined &&
+            !this.isRegistered(address) &&
+            equalsBytes(code, this.precompileStub)
+        )
             throw new NotLocalError(`${address} is a chain precompile`);
     }
 

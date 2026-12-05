@@ -94,6 +94,7 @@ const {
     buildBaseEnv: (threadModes: {
         sdkThread: boolean;
         vmThread: boolean;
+        lcThread: boolean;
     }) => NodeJS.ProcessEnv;
     main: (options?: {
         testPattern?: string;
@@ -213,6 +214,8 @@ describe("e2e-parallel argParser - logDir validation", function () {
             "--no-sdk-thread",
             "--vm-thread",
             "--no-vm-thread",
+            "--lc-thread",
+            "--no-lc-thread",
             "--dry-run",
             "--distributed",
             "--discovery-timeout",
@@ -877,8 +880,25 @@ describe("e2e-parallel logging - github annotations", function () {
 
 describe("e2e-parallel child environment", function () {
     it("disables remote crash-log uploads because each child has a local run log", function () {
-        const env = buildBaseEnv({ sdkThread: true, vmThread: true });
+        const env = buildBaseEnv({
+            sdkThread: true,
+            vmThread: true,
+            lcThread: true
+        });
 
         expect(env.CRASH_LOG_UPLOAD_ENDPOINT).to.equal("");
+    });
+
+    it("gives every child the light client thread mode of the run", function () {
+        const modes = { sdkThread: true, vmThread: true };
+
+        expect(
+            buildBaseEnv({ ...modes, lcThread: true })
+                .LIGHT_CLIENT_DEDICATED_THREAD
+        ).to.equal("true");
+        expect(
+            buildBaseEnv({ ...modes, lcThread: false })
+                .LIGHT_CLIENT_DEDICATED_THREAD
+        ).to.equal("false");
     });
 });

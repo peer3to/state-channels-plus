@@ -60,9 +60,18 @@ export type RecordedMessage = ForwardedRequest & {
      * notifications.
      */
     reply?: "result" | { error: unknown };
+    /** The node's result for a method in {@link KEPT_RESULT_METHODS}, when it answered with one. */
+    replyValue?: unknown;
     /** For a notification: the length in bytes of the frame sent to the client. */
     frameBytes?: number;
 };
+
+/** The requests whose result the proxy keeps with the record: gas estimates, sent transactions and their receipts. */
+const KEPT_RESULT_METHODS: ReadonlySet<string> = new Set([
+    "eth_estimateGas",
+    "eth_sendRawTransaction",
+    "eth_getTransactionReceipt"
+]);
 
 /** The sequence number of the next record, shared by every proxy in this process. */
 let nextRecordSequence = 0;
@@ -93,6 +102,7 @@ function readJsonRpcFrame(data: RawData): {
     method?: JsonRpcMethod;
     id?: JsonRpcId;
     params?: unknown;
+    result?: unknown;
     error?: unknown;
 } {
     try {
@@ -108,8 +118,9 @@ function readJsonRpcFrame(data: RawData): {
                 ? message.id
                 : undefined;
         const params = "params" in message ? message.params : undefined;
+        const result = "result" in message ? message.result : undefined;
         const error = "error" in message ? message.error : undefined;
-        return { method, id, params, error };
+        return { method, id, params, result, error };
     } catch {
         // not JSON: forwarded unread
         return {};
@@ -207,6 +218,11 @@ export class RpcNodeProxy {
     private readonly rejectedMethods = new Map<
         JsonRpcMethod,
         JsonRpcErrorObject
+    >();
+    /** Method -> the block tag and the error this proxy answers every request of it at that tag with, unforwarded. */
+    private readonly rejectedAtBlockTags = new Map<
+        JsonRpcMethod,
+        { blockTag: unknown; error: JsonRpcErrorObject }
     >();
     /** Requests this proxy answered with an error, in order. */
     private readonly failedRequests: ForwardedRequest[] = [];
@@ -334,6 +350,18 @@ export class RpcNodeProxy {
     /** Answer every `method` request with `error`, unforwarded, as a node that does not serve it. */
     rejectRequests(method: JsonRpcMethod, error: JsonRpcErrorObject): void {
         this.rejectedMethods.set(method, error);
+    }
+
+    /**
+     * Answer every `method` request whose last param is `blockTag` with
+     * `error`, unforwarded; the same method at another block is forwarded.
+     */
+    rejectRequestsAtBlockTag(
+        method: JsonRpcMethod,
+        blockTag: unknown,
+        error: JsonRpcErrorObject
+    ): void {
+        this.rejectedAtBlockTags.set(method, { blockTag, error });
     }
 
     /** Answer every `method` request with an error until {@link stopFailingRequests}. */
@@ -483,6 +511,13 @@ export class RpcNodeProxy {
         this.notificationChanges.set(method, change);
     }
 
+    /** Send every open client a `method` notification with `params`, as if the node had pushed it. */
+    pushNotification(method: JsonRpcMethod, params: unknown): void {
+        const frame = JSON.stringify({ jsonrpc: "2.0", method, params });
+        for (const client of this.links.keys())
+            if (client.readyState === WebSocket.OPEN) client.send(frame);
+    }
+
     /**
      * Keep the node's `method` notifications at the proxy until `release`
      * sends them on in order; later ones pass again.
@@ -612,6 +647,20 @@ export class RpcNodeProxy {
                 reply({ error: rejection });
                 return;
             }
+            const rejectedAtTag = method
+                ? this.rejectedAtBlockTags.get(method)
+                : undefined;
+            if (
+                method &&
+                id !== undefined &&
+                rejectedAtTag &&
+                Array.isArray(params) &&
+                params.at(-1) === rejectedAtTag.blockTag
+            ) {
+                this.failedRequests.push({ method, params });
+                reply({ error: rejectedAtTag.error });
+                return;
+            }
             const failures = method
                 ? this.failingMethods.get(method)
                 : undefined;
@@ -697,7 +746,8 @@ export class RpcNodeProxy {
         });
         upstream.on("message", (data, isBinary) => {
             if (this.isBlackholed) return;
-            const { method, id, params, error } = readJsonRpcFrame(data);
+            const { method, id, params, result, error } =
+                readJsonRpcFrame(data);
             if (!method && id !== undefined) {
                 for (const [watchId, limited] of limitedWatches) {
                     if (id !== watchId && id !== limited.proofId) continue;
@@ -713,6 +763,11 @@ export class RpcNodeProxy {
             if (answered && id !== undefined) {
                 awaitingReply.delete(id);
                 answered.reply = error === undefined ? "result" : { error };
+                if (
+                    error === undefined &&
+                    KEPT_RESULT_METHODS.has(answered.method)
+                )
+                    answered.replyValue = result;
             }
             if (!method && id !== undefined && this.swallowedReplyIds.has(id))
                 return;

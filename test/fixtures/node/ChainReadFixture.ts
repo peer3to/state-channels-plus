@@ -1,6 +1,10 @@
 // @spec-test-coverage-ignore: node-backed fixture that triggers readChain; declarations live in chainRead.test.ts
 import { testAccount } from "./IsolatedHardhatNode";
-import { type ProxiedNodes, withProxiedNodes } from "./RpcNodesFixture";
+import {
+    newProvider,
+    type ProxiedNodes,
+    withProxiedNodes
+} from "./RpcNodesFixture";
 import MultiRpcProvider from "@/evm/p2pRuntime/rpcNodes/MultiRpcProvider";
 import { readChain } from "@/utils/chainRead";
 
@@ -10,7 +14,7 @@ async function failureOfCall(
 ): Promise<unknown> {
     let failure: unknown;
     await withProxiedNodes(1, async (context) => {
-        const provider = new MultiRpcProvider(context.nodes, context.logger);
+        const provider = newProvider(context.nodes, context.logger);
         const funded = (await testAccount(context.node, 0)).address;
         stage(context, provider);
         failure = await readChain(() =>
@@ -40,10 +44,23 @@ export function failureOfHeaderNotFound(): Promise<unknown> {
     );
 }
 
+/** The node answers the call with a -32000 error it gives every time: insufficient funds. */
+export function failureOfFixedNodeAnswer(): Promise<unknown> {
+    return failureOfCall(({ proxies }) =>
+        proxies[0].rejectRequests("eth_call", {
+            code: -32000,
+            message: "insufficient funds for gas * price + value"
+        })
+    );
+}
+
 /** The node answers the call with -32603 and no revert data. */
 export function failureOfInternalErrorWithoutData(): Promise<unknown> {
     return failureOfCall(({ proxies }) =>
-        proxies[0].failNextRequestInternally("eth_call")
+        proxies[0].rejectRequests("eth_call", {
+            code: -32603,
+            message: "Internal error"
+        })
     );
 }
 

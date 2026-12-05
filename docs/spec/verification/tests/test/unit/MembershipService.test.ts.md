@@ -65,6 +65,14 @@ dispute it constructs declares no self-removal.
 
 Ten cases check the pinned read that no earlier step answers, with the joiner's node discarding the state at the pin through the stub service's block-bounded read failure. The synchronization at a later head block moves the pin and observes the join, answers false once a snapshot consumed it, recovers a missing inbound block through the handlers, leaves the pin when the run's log is hidden (the join check past the deadline then arms its recheck, with no second read at the unmoved pin), leaves it when the head block read or the multicall gets no answer (one warning per pin over three checks), rejects when a handler fails, answers after a failed read at the block below the watermark, makes no read when the pin is readable, and is shared by two checks at once. The four recheck cases above also fail the synchronization's head block read, so that only the pinned read decides.
 
+Five cases run one join check of a pending joiner whose JOIN the chain lists but whose inbound event never reached its
+handler, so the pinned lookup answers false, with the authorization deadline set from the chain's time to a passed time
+(ten seconds before it, which is before the time bound) or to a very old one (at the time bound). The joiner's node answers
+no logs for the chain's events in the cases where the lost event cannot be recovered, and in two cases the pinned read
+itself gets no answer because the node holds no state at the pin. The oracle is the state the check left: whether the join is
+kept, counting (observed), whether the pin was set, and whether the bound timer and the read recheck are armed, and for the
+unobserved case the same after the join ends.
+
 ## Tests
 
 - `an authoritative slash survives failed slash log recovery and repeated lookups`: none
@@ -80,22 +88,22 @@ Ten cases check the pinned read that no earlier step answers, with the joiner's 
 - `concurrent cache misses share one refresh and decide from chain membership`: none
 - `reset removes both cached sets until a verified chain refresh`: REQ-GOSSIP-4-J5Z4DF.T1.P24, UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P25
 - `a refresh read before a live snapshot update does not overwrite that newer snapshot in membership`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P16, REQ-GOSSIP-4-J5Z4DF.T1.P43, UNIT-TEST-EVENT-HANDLER-1-RZ2C7W.P21
-- `a pending joiner's refresh makes its pinned multicall chain call and one pending-set chain read`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P17, UNIT-TEST-EVENT-HANDLER-1-RZ2C7W.P19, REQ-GOSSIP-4-J5Z4DF.T1.P44
+- `a pending joiner's refresh makes its pinned multicall chain call and one pending-set chain read`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P17, UNIT-TEST-EVENT-HANDLER-1-RZ2C7W.P19, REQ-GOSSIP-4-J5Z4DF.T1.P57
 - `a joiner whose JOIN log was dropped recovers it through the chain membership sync, which pins the pending set at the read block before the handlers run`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P29, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P10
 - `a chain membership sync that replays inbound blocks the joiner holds pins the pending set at the read block before their events run`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P29, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P10
 - `a chain membership sync whose inbound run is unavailable leaves the pending-set pin where it was`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P30
 - `a joiner that handles its JOIN's inbound event has the pin at that event's block when the event runs`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P26, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P10
 - `a joiner that handles a snapshot update has the pin at that update's block when the event runs`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P26, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P10
-- `a pending joiner that handled its JOIN's inbound event reads the pending set from the chain when it applies a snapshot`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P72, UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P80, REQ-SDK-ARCH-1-7H14H6.T1.P9, REQ-MIRROR-6-0WSB4V.T1.P18
-- `a pending joiner that has not handled its JOIN's inbound event reads the pending set from the chain once`: UNIT-TEST-EVENT-HANDLER-1-RZ2C7W.P20, UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P73, REQ-SDK-ARCH-1-7H14H6.T1.P10
-- `a pending JOIN the chain lists but the joiner has not handled is not observed and starts no force-join counters`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P70, REQ-SDK-ARCH-1-7H14H6.T1.P7, INV-TJOIN-2-H7JSQM.T2.P12, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P12
+- `a pending joiner that handled its JOIN's inbound event reads the pending set from the chain when it applies a snapshot`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P72, UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P80, REQ-SDK-ARCH-1-RB8R22.T1.P9, REQ-MIRROR-6-0WSB4V.T1.P18
+- `a pending joiner that has not handled its JOIN's inbound event reads the pending set from the chain once`: UNIT-TEST-EVENT-HANDLER-1-RZ2C7W.P20, UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P73, REQ-SDK-ARCH-1-RB8R22.T1.P10
+- `a pending JOIN the chain lists but the joiner has not handled is not observed and starts no force-join counters`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P70, REQ-SDK-ARCH-1-RB8R22.T1.P7, INV-TJOIN-2-H7JSQM.T2.P12, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P12
 - `the pending lookup follows the last handled inbound block: before the JOIN's block it lists nothing, at it the JOIN, and an older event handled later does not move it back`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P82, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P10
 - `a JOIN that a later handled snapshot consumed is no longer pending at the pin`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P83, UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P26, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P11
 - `a pinned pending-set read that no step answers is not observed: the lookup resolves undefined and warns, and the join check does not reject`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P98, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P18
 - `a join check past the authorization deadline whose pinned read failed and whose synchronization got no answer arms a recheck, and the next check observes the join`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P99, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P19
 - `a pinned read that rejects at the pin moves the pin to the newest fully handled block and observes the join there`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P86, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P15
 - `a pinned read that keeps failing with no later handled block and no synchronization answer is not observed, warns once for the pin and doubles its recheck delay up to 8 s`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P100, UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P118, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P20
-- `a pinned read that answers the join is not pending yet starts the recheck delay over`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P119, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P17
+- `a pinned read that answers the join is not pending yet starts the recheck delay over`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P119, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P28
 - `a fresh join submission resets the recheck delay that failed pinned reads grew`: none
 - `a pinned read that no step answers synchronizes the chain membership: the pin moves to the head block and the join is observed there`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P88, REQ-MIRROR-7-W4ADP7.T1.P20
 - `a pinned read that no step answers is answered false at the head block when the chain no longer lists the signer, and the pin moves there`: UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P89, REQ-MIRROR-7-W4ADP7.T1.P21
@@ -145,3 +153,10 @@ Ten cases check the pinned read that no earlier step answers, with the joiner's 
 - `an unobserved join past its authorization deadline whose read of the chain's signer lists gets no answer arms a recheck after one second and keeps the join and its expiry timer, and the check that is answered keeps them, as the chain lists the signer`: REQ-MIRROR-7-W4ADP7.T1.P37
 - `a join the chain does not list, past its authorization deadline, whose read of the chain's time gets no answer arms a recheck and keeps the join, and ends only when the check is answered`: REQ-MIRROR-7-W4ADP7.T1.P45
 - `a join the chain does not list, past its authorization deadline, whose read of the chain's signer lists gets no answer arms a recheck and keeps the join, and ends only when the check is answered`: REQ-MIRROR-7-W4ADP7.T1.P46
+- `a join check past the authorization deadline, with the chain listing the signer and the pinned read answering false, runs the chain membership sync and observes the join at once, arming no recheck`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P120, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P21
+- `a join check before the time bound whose event no node serves leaves the join unobserved and arms the bound and the read recheck, which end with the join`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P121, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P22
+- `a join check at the time bound whose event no node serves treats the join as observed and keeps it`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P122, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P23
+- `a join check whose pinned read gets no answer and whose sync cannot recover the event is unobserved before the time bound, with the bound and the recheck armed`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P123, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P25
+- `a join check whose pinned read gets no answer and whose sync cannot recover the event treats the join as observed at the time bound`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P124, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P26
+- `a lost-event wait before the time bound rechecks at a fixed 8 s across several unobserved checks, with no doubling and no 1 s reset`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P125, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P27
+- `a join check whose post-sync pinned read gets no answer rechecks with the doubling delay, keeps the failed-read count and the bound armed`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P126, INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P29

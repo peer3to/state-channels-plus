@@ -27,6 +27,15 @@ export type Config = {
     LOCAL_DISCOVERY_REGISTRY_URL: string;
     VM_DEDICATED_THREAD: boolean;
     /**
+     * true (the default) runs each runtime's light client in a worker thread
+     * of its own; false runs it in the runtime host's thread. Either way it
+     * sits in a root of its own, and a runtime that never reads through the
+     * light client starts none. On the farm (3 Dec 2026) the worker cut the
+     * host thread's worst stall from 176 to 53 ms in the flows and from 491
+     * to 61 ms in poker, at 3 to 5 s more wall time per flow.
+     */
+    LIGHT_CLIENT_DEDICATED_THREAD: boolean;
+    /**
      * true (the default) runs the SDK in a worker thread, the supported mode.
      * Inline mode (false) is deprecated; its removal is decided with the
      * mobile design.
@@ -101,6 +110,7 @@ const DEFAULT_CONFIG: Config = {
     HOLEPUNCH_RELAYER_URLS: [],
     LOCAL_DISCOVERY_REGISTRY_URL: "",
     VM_DEDICATED_THREAD: false,
+    LIGHT_CLIENT_DEDICATED_THREAD: true,
     RUN_SDK_IN_THREAD: true,
     EVENT_LOOP_DELAY_ERROR_THRESHOLD_SECONDS: 0,
     EVENT_LOOP_MONITOR_STARTUP: false,

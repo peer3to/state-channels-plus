@@ -3,6 +3,7 @@ import {
     assertBlockEventsComeFromNodeSockets,
     assertChainIdAskedOncePerConnection,
     assertChainIdAskedOnlyByNodeSockets,
+    assertConnectingNodeWakesAWaitingRead,
     assertDestroyAfterLogSubscriptionStaysQuiet,
     assertDestroyDuringPendingAttemptStaysQuiet,
     assertFailedLogPageAnsweredForRetry,
@@ -39,15 +40,38 @@ import {
     assertHeldRequestAnsweredAfterRestore,
     assertNeverConnectedNodeFailsAtOnce,
     assertInternalErrorWithRevertDataIsFinal,
+    assertNodeInternalErrorAnsweredOnSecondPass,
     assertNodeInternalErrorFailsCallOver,
-    assertNodeInternalErrorFinalWithoutConnectedNextNode,
-    assertNodeInternalErrorOfEveryNodeIsFinal,
+    assertNumberedBlockMissingBelowHeadFailsOver,
+    assertOutOfGasIsFinal,
+    assertOutOfGasUnlistedIsNoAnswer,
+    assertPrunedStateOfEveryNodeEndsAfterThreePasses,
+    assertHeaderNotFoundFailsReadOver,
+    assertOtherServerErrorIsFinal,
+    assertUnknownBlockFailsReadOver,
+    assertNodeInternalErrorWithoutConnectedNextNodeEndsAfterThreePasses,
+    assertNodeInternalErrorOfEveryNodeEndsAfterThreePasses,
     assertMissingLatestBlockFailsOver,
-    assertMissingLatestBlockOfEveryNodeIsFinal,
-    assertMissingLatestBlockOfEveryNodeRetriedOnce,
+    assertMissingLatestBlockOfEveryNodeEndsAfterThreePasses,
+    assertMissingLatestBlockOfEveryNodeAnsweredOnSecondPass,
     assertMissingNumberedBlockIsAnswer,
-    assertInternalErrorBeatsMissingLatestBlock,
+    assertInternalErrorIsTheCauseOverMissingLatestBlock,
     assertReadFailsOverWhenNodeDropsMidRequest,
+    assertReadAtLatestIsNotWaitedFor,
+    assertReadEndsAfterFourBlockTimesWithoutANodeAtItsBlock,
+    assertWaitCapCountsFromTheFirstWait,
+    assertWaitingReadWokenByLowerHeadWaitsAgainWithOneWarning,
+    assertReadPinnedByBlockNumberObjectSkipsNodeBehind,
+    assertReadSkipsNodeBehindItsBlock,
+    assertReadWaitsForANodeToReachItsBlock,
+    assertDestroyRejectsReadWaitingForABlock,
+    assertEveryLogWindowChecksItsFirstBlockState,
+    assertLogPageOverPrunedStateIsNotHandedOverWithItsLogs,
+    assertLogPageOverPrunedStateIsNotNoLogs,
+    assertLogQueryByBlockHashOrTagIsSentWithoutAStateRead,
+    assertLogReadFailsOverToNodeHoldingTheState,
+    assertLogReadOverStateNoNodeHoldsNamesArchiveState,
+    assertLogsPastEveryNodesHeadAreNotNoLogs,
     assertReadsFailOverToNextNode,
     assertRefusedNodeKeepsReconnecting,
     assertReopenedSocketHandedToWatchers,
@@ -187,8 +211,92 @@ describe("MultiRpcProvider", () => {
         await assertNodeInternalErrorFailsCallOver();
     });
 
-    it("rejects a call with the internal error when every node answers with it", async () => {
-        await assertNodeInternalErrorOfEveryNodeIsFinal();
+    it("rejects a call with a ChainReadFailedError after three passes when every node answers with its internal error", async () => {
+        await assertNodeInternalErrorOfEveryNodeEndsAfterThreePasses();
+    });
+
+    it("answers a call on the second pass when every node first answers with its internal error", async () => {
+        await assertNodeInternalErrorAnsweredOnSecondPass();
+    });
+
+    it("rejects a read at a block whose state every node discarded with a ChainReadFailedError after three passes", async () => {
+        await assertPrunedStateOfEveryNodeEndsAfterThreePasses();
+    });
+
+    it("passes out of gas, which the chain lists, to the caller as the chain's answer without a second pass or node", async () => {
+        await assertOutOfGasIsFinal();
+    });
+
+    it("fails a call that runs out of gas over to the next node while no node lists that message", async () => {
+        await assertOutOfGasUnlistedIsNoAnswer();
+    });
+
+    it("fails a read over to the next node when the first answers -32000 header not found", async () => {
+        await assertHeaderNotFoundFailsReadOver();
+    });
+
+    it("passes another -32000 answer to the caller after one request without asking the next node", async () => {
+        await assertOtherServerErrorIsFinal();
+    });
+
+    it("fails a read over to the next node when the first answers with an unknown block", async () => {
+        await assertUnknownBlockFailsReadOver();
+    });
+
+    it("fails a block read by number over to the next node when the first answers null at or below its pushed head", async () => {
+        await assertNumberedBlockMissingBelowHeadFailsOver();
+    });
+
+    it("skips a node whose pushed head has not reached the block a read is pinned to", async () => {
+        await assertReadSkipsNodeBehindItsBlock();
+    });
+
+    it("skips a node behind the block of a read pinned by an EIP-1898 block number", async () => {
+        await assertReadPinnedByBlockNumberObjectSkipsNodeBehind();
+    });
+
+    it("holds a read pinned to a block no node reached with one warning, and answers it once a head reaches the block", async () => {
+        await assertReadWaitsForANodeToReachItsBlock();
+    });
+
+    it("waits again with the one warning when a head below its block wakes it, and answers once a head reaches the block", async () => {
+        await assertWaitingReadWokenByLowerHeadWaitsAgainWithOneWarning();
+    });
+
+    it("counts the cap of a waiting read from its first wait, not from a head below its block", async () => {
+        await assertWaitCapCountsFromTheFirstWait();
+    });
+
+    it("ends a read pinned to a block no node reaches with a ChainReadFailedError after four block times", async () => {
+        await assertReadEndsAfterFourBlockTimesWithoutANodeAtItsBlock();
+    });
+
+    it("rejects a read waiting for a node to reach its block when destroyed", async () => {
+        await assertDestroyRejectsReadWaitingForABlock();
+    });
+
+    it("wakes a read waiting for a node to reach its block when a node connects, and asks that node", async () => {
+        await assertConnectingNodeWakesAWaitingRead();
+    });
+
+    it("never answers a log read past every node's head with no logs", async () => {
+        await assertLogsPastEveryNodesHeadAreNotNoLogs();
+    });
+
+    it("reads logs from the next node when the first holds no state for the window's first block", async () => {
+        await assertLogReadFailsOverToNodeHoldingTheState();
+    });
+
+    it("ends a log read over state no node holds in the typed error that names archive state", async () => {
+        await assertLogReadOverStateNoNodeHoldsNamesArchiveState();
+    });
+
+    it("sends a log query by block hash or by tag to a node without a state read", async () => {
+        await assertLogQueryByBlockHashOrTagIsSentWithoutAStateRead();
+    });
+
+    it("sends a read at the latest block to a node without waiting for a head", async () => {
+        await assertReadAtLatestIsNotWaitedFor();
     });
 
     it("passes a transaction's internal error to the caller without sending it to the next node", async () => {
@@ -199,8 +307,8 @@ describe("MultiRpcProvider", () => {
         await assertInternalErrorWithRevertDataIsFinal();
     });
 
-    it("rejects a call with the internal error at once when no other node is connected", async () => {
-        await assertNodeInternalErrorFinalWithoutConnectedNextNode();
+    it("rejects a call with a ChainReadFailedError after three passes over the one connected node", async () => {
+        await assertNodeInternalErrorWithoutConnectedNextNodeEndsAfterThreePasses();
     });
 
     it("fails a latest block read over to the next node when the first answers with no block", async () => {
@@ -208,18 +316,18 @@ describe("MultiRpcProvider", () => {
     });
 
     it("answers a latest block read on a second pass when every node first answers with no block", async () => {
-        await assertMissingLatestBlockOfEveryNodeRetriedOnce();
+        await assertMissingLatestBlockOfEveryNodeAnsweredOnSecondPass();
     });
 
-    it("rejects a latest block read when every node answers with no block twice", async () => {
-        await assertMissingLatestBlockOfEveryNodeIsFinal();
+    it("rejects a latest block read with a ChainReadFailedError when every node answers with no block in three passes", async () => {
+        await assertMissingLatestBlockOfEveryNodeEndsAfterThreePasses();
     });
 
-    it("rejects a latest block read with the internal error, without a second pass, when the other node answers with no block", async () => {
-        await assertInternalErrorBeatsMissingLatestBlock();
+    it("rejects a latest block read with the internal error as the cause when the other node answers with no block", async () => {
+        await assertInternalErrorIsTheCauseOverMissingLatestBlock();
     });
 
-    it("answers a block read by an unmined number with no block without failing over", async () => {
+    it("answers a block read by an unmined number with no block when no node's head is known", async () => {
         await assertMissingNumberedBlockIsAnswer();
     });
 
@@ -315,6 +423,18 @@ describe("MultiRpcProvider", () => {
 describe("readLogPages", () => {
     it("reads logs in ascending windows and hands each window over before reading the next", async () => {
         await assertLogPagesReadInAscendingWindows();
+    });
+
+    it("answers a window as failed, not as empty, when the node holds no state for its first block", async () => {
+        await assertLogPageOverPrunedStateIsNotNoLogs();
+    });
+
+    it("checks the state of every window's first block, not only the first window's", async () => {
+        await assertEveryLogWindowChecksItsFirstBlockState();
+    });
+
+    it("hands over no page of logs from a node that holds no state for the window's first block", async () => {
+        await assertLogPageOverPrunedStateIsNotHandedOverWithItsLogs();
     });
 
     it("answers the failed window so a retry reads only from there", async () => {

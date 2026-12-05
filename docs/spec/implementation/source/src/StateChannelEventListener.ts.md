@@ -6,6 +6,7 @@
 
 - [`REQ-STOR-3-4RJGER` (Restart recovery without trust)](../../../specification/storage/durability.md#req-stor-3-4rjger)
 - [`REQ-CHAINOBS-3-N137ZP` (Per-endpoint observation with reconnect and catch-up)](../../../specification/runtime/chain-observation.md#req-chainobs-3-n137zp)
+- [`REQ-MIRROR-7-W4ADP7` (A chain read that gets no answer is no verdict)](../../../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7)
 - [`REQ-TRUST-2-X8GCZ7` (A client MUST have at least one available, honest RPC connection through which…)](../../../specification/security/trust-model.md#req-trust-2-x8gcz7)
 - [`REQ-IX-7-A004VZ` (Chain observation)](../../../specification/interactions.md#req-ix-7-a004vz)
 - [`REQ-LC-8-BBYC51` (A participant follows the channel it has selected)](../../../specification/runtime/light-client.md#req-lc-8-bbyc51)
@@ -39,3 +40,5 @@ Mode-specific channel-listener ownership
 - [x] `UNIT-TEST-STATE-CHANNEL-EVENT-LISTENER-1-XHNMVW.P21` — a clear that runs while a select still removes the previous subscription wins: the late select subscribes nothing
 - [x] `UNIT-TEST-STATE-CHANNEL-EVENT-LISTENER-1-XHNMVW.P22` — a select that starts while an older select is still removing live subscriptions wins; the older select subscribes nothing
 - [x] `UNIT-TEST-STATE-CHANNEL-EVENT-LISTENER-1-XHNMVW.P23` — a select started while a clear is still removing live subscriptions keeps its key and subscription
+- [x] `UNIT-TEST-STATE-CHANNEL-EVENT-LISTENER-1-XHNMVW.P24` — a catch-up read through a node that holds no state for the watermark window is not caught up: it answers the watermark and sends the node no log query
+- [x] `UNIT-TEST-STATE-CHANNEL-EVENT-LISTENER-1-XHNMVW.P25` — the reconnect catch-up of a backup that holds no state for the window reads that window through the first node, never asks the backup for its logs, and releases its hold on the watermark

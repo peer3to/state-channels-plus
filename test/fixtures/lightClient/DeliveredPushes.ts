@@ -22,7 +22,7 @@ export class DeliveredPushes implements LightClientSubscriptionListener {
 
     unsubscribed(): void {}
 
-    pushed(key: SubscriptionKey, message: unknown): boolean {
+    async pushed(key: SubscriptionKey, message: unknown): Promise<boolean> {
         this.delivered.push({
             contract: this.contracts.get(key)!,
             message

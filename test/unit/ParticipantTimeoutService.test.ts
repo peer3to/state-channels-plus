@@ -104,15 +104,19 @@ describe("Unit: ParticipantTimeoutService", function () {
                     ).entered === 1
             );
             await h.control(peer).stub.releaseTimeoutBuild().request();
-            await construct;
-            expect(
+            const storedTimeouts = async () =>
                 (
                     await h
                         .control(peer)
                         .stub.getTimeoutBuildObservation()
                         .request()
-                ).stored
-            ).to.equal(1);
+                ).stored;
+            await waitFor(async () => (await storedTimeouts()) === 1);
+            // The construction goes on to post the dispute, whose confirmation
+            // can outlast the request's budget; only the store is asserted, so
+            // the request may time out, and no second store may follow it.
+            await construct.catch(() => undefined);
+            expect(await storedTimeouts()).to.equal(1);
         } finally {
             await h.control(peer).stub.restoreTimeoutBuildRecording().request();
         }

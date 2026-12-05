@@ -82,10 +82,6 @@ export const STATIC_FORWARDER_CONTRACT =
     "60006000366020900380602060003760006000355a" +
     "fa3d600060003e3d600082602457fd5bf3";
 
-/** Creation code of a contract that returns the hash of the block before the call's. */
-export const PREVIOUS_BLOCK_HASH_CONTRACT =
-    "0x600d80600b6000396000f3" + "60014303406000526020" + "6000f3";
-
 /**
  * Creation code of a contract that, called with 128 bytes `[topic, r, w, v]`,
  * stores `sload(r) + v` at slot `w` and logs with `topic` as its second topic
@@ -123,6 +119,10 @@ export function partitionWrite(
 
 /** Creation code of a contract whose code is the invalid opcode `0xfe`. */
 export const INVALID_OPCODE_CONTRACT = "0x600180600b6000396000f3" + "fe";
+
+/** Creation code of a contract that runs CLZ (0x1e), an opcode Osaka has and the local EVM's Prague lacks. */
+export const OSAKA_ONLY_OPCODE_CONTRACT =
+    "0x600880600b6000396000f3" + "5f1e5f5260205ff3";
 
 /** Creation code of a contract that reads memory at 2^32 - 1 and so runs out of any gas. */
 export const OUT_OF_GAS_CONTRACT =
@@ -345,6 +345,12 @@ export class LightClientNodeFixture {
      */
     async firstBlockSealed(): Promise<void> {
         await waitFor(async () => (await this.provider.getBlockNumber()) > 0);
+    }
+
+    /** Seals `count` more blocks at once, as the node does when asked (`engine_createBlock`). */
+    async createBlocks(count: number): Promise<void> {
+        for (let created = 0; created < count; created++)
+            await this.provider.send("engine_createBlock", [true, false, null]);
     }
 
     /** The node's process id, for reading its CPU and memory use. */
