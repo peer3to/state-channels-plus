@@ -657,7 +657,7 @@ Specification cases tested: 48/48.
 Specification cases tested: 16/16.
 
 [`REQ-LC-21-6C48MG` (A call with a gas limit, with value, or that fails without reverting is…)](../specification/runtime/light-client.md#req-lc-21-6c48mg)
-Specification cases tested: 20/20.
+Specification cases tested: 21/21.
 
 [`REQ-LC-22-794TN8` (BLOCKHASH answers as the chain does, from the hashes its state proves)](../specification/runtime/light-client.md#req-lc-22-794tn8)
 Specification cases tested: 11/11.
@@ -759,7 +759,7 @@ Specification cases tested: 2/3. Untested: T1.P8.
 Specification cases tested: 41/41.
 
 [`REQ-MIRROR-7-W4ADP7` (A chain read that gets no answer is no verdict)](../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7)
-Specification cases tested: 55/55.
+Specification cases tested: 56/56.
 
 [`REQ-MSG-1-AY3A77` (Snapshots MUST commit both stream tips + totals)](../specification/settlement/cross-layer-messages.md#req-msg-1-ay3a77)
 Specification cases tested: 0/12.

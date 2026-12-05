@@ -1,4 +1,4 @@
-import { isExecutionFailure } from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
+import { isFixedNodeAnswer } from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
 import { CHAIN_BLOCK_TIME_MS } from "@/utils/chainBlockTime";
 import { errorMessage } from "@/utils/errorMessage";
 import { isError } from "ethers";
@@ -24,14 +24,17 @@ export class ChainReadFailedError extends Error {
 }
 
 /**
- * Whether `error` is the chain's answer: a revert that carries revert data,
- * or an execution failure the chain lists (out of gas), is deterministic, so
- * it must never be retried.
+ * Whether `error` is an answer to the read: a revert that carries revert
+ * data, or a node's answer other than "cannot answer now" (an execution
+ * failure the chain lists, such as out of gas, or an error the node gives
+ * every time), is deterministic, so it must never be retried. The provider
+ * marks a node's answers (see `isFixedNodeAnswer`), so it alone decides
+ * which node errors are answers.
  */
 function isChainAnswer(error: unknown): boolean {
     return (
         (isError(error, "CALL_EXCEPTION") && typeof error.data === "string") ||
-        isExecutionFailure(error)
+        isFixedNodeAnswer(error)
     );
 }
 
@@ -44,9 +47,10 @@ function isChainAccessRefusal(error: unknown): boolean {
 }
 
 /**
- * What a failed read throws: a revert with data is an answer and stays as it
- * is, and so does a refusal of the chain access; any other failure is no
- * answer and becomes a `ChainReadFailedError`.
+ * What a failed read throws: an answer to the read stays as it is, and so
+ * does a refusal of the chain access; any other failure (no node could
+ * answer, or none was reachable) is no answer and becomes a
+ * `ChainReadFailedError`.
  */
 export function asChainReadError(error: unknown): unknown {
     return error instanceof ChainReadFailedError ||

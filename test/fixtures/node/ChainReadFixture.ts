@@ -44,6 +44,16 @@ export function failureOfHeaderNotFound(): Promise<unknown> {
     );
 }
 
+/** The node answers the call with a -32000 error it gives every time: insufficient funds. */
+export function failureOfFixedNodeAnswer(): Promise<unknown> {
+    return failureOfCall(({ proxies }) =>
+        proxies[0].rejectRequests("eth_call", {
+            code: -32000,
+            message: "insufficient funds for gas * price + value"
+        })
+    );
+}
+
 /** The node answers the call with -32603 and no revert data. */
 export function failureOfInternalErrorWithoutData(): Promise<unknown> {
     return failureOfCall(({ proxies }) =>
