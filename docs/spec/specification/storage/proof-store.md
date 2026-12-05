@@ -787,7 +787,7 @@ Post a new chain anchor while the re-root of a participant or a spectator report
 
 **Expected result:**
 
-A conflict at a participant ends in the node's fatal error and abort, never as an unhandled rejection; a conflict at a spectator of its own fork aborts the channel; one of another fork, or a stale verdict, does nothing; a conflict for the snapshot that removed a participant, which turned synced during the re-root, ends through the removal; an undecided re-root does nothing until the next chain event; a behind re-root starts a synchronization that walks from the anchor and installs.
+A conflict at a participant ends in the node's fatal error and abort, never as an unhandled rejection; a conflict at a spectator of its own fork aborts the channel; one of another fork, or a stale verdict, does nothing; a conflict for the snapshot that removed a participant, which turned synced after the snapshot arrived, before or during the re-root, ends through the removal; an undecided re-root does nothing until the next chain event; a behind re-root starts a synchronization that walks from the anchor and installs.
 
 **Required permutations:**
 
@@ -804,6 +804,8 @@ A conflict at a participant ends in the node's fatal error and abort, never as a
 <a id="req-proofstore-4-xb8z9w.t2.p6"></a>`REQ-PROOFSTORE-4-XB8Z9W.T2.P6` — A conflict at a spectator for a snapshot of its own fork, after it moved to the next fork during the re-root: no abort, the spectator stays synced.
 
 <a id="req-proofstore-4-xb8z9w.t2.p7"></a>`REQ-PROOFSTORE-4-XB8Z9W.T2.P7` — A conflict for the snapshot that removes a leaving participant, which turned synced during the re-root: handled as the participant it was when the snapshot arrived, its removal ends the handling, no abort.
+
+<a id="req-proofstore-4-xb8z9w.t2.p8"></a>`REQ-PROOFSTORE-4-XB8Z9W.T2.P8` — A conflict for the snapshot that removes a leaving participant, which turned synced after the snapshot arrived and before its re-root started: handled as the participant it was when the snapshot arrived, its removal ends the handling, no abort.
 
 #### <a id="req-proofstore-5-zh56d4.t1"></a>`REQ-PROOFSTORE-5-ZH56D4.T1`
 

@@ -2431,6 +2431,12 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return this.service.releaseReRootVerdict();
     }
 
+    /** Hold the mirror of the snapshot that removes this signer (see the service). */
+    public holdRemovalSnapshotUntilSynced(): boolean {
+        this.service.holdRemovalSnapshotUntilSynced();
+        return true;
+    }
+
     public getStoredProofWalkHoldEntered(): number {
         return this.service.getStoredProofWalkHoldEntered();
     }

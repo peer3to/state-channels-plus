@@ -199,12 +199,30 @@ export async function stageSpectatorReductionDuringOtherForkReRoot(
  * anchor arrived.
  */
 export async function stageRemovalDuringReRoot(h: MathPeerTestHarness) {
+    return await stageRemoval(h, false);
+}
+
+/**
+ * As `stageRemovalDuringReRoot`, but the leaver turns SYNCED after the
+ * snapshot that removes it arrived and before its re-root: the mirror update
+ * of that snapshot waits until the leave ended.
+ */
+export async function stageRemovalBeforeReRoot(h: MathPeerTestHarness) {
+    return await stageRemoval(h, true);
+}
+
+async function stageRemoval(
+    h: MathPeerTestHarness,
+    isRemovedBeforeReRoot: boolean
+) {
     await h.lifecycle.start(3, 1);
     const leaverIndex = (await h.query.getNextPeerToWrite()).index;
-    await h
-        .control(h.getPeer(leaverIndex))
-        .stub.holdReRootVerdict(ReRootVerdict.Conflict, "withoutSigner")
+    const control = h.control(h.getPeer(leaverIndex));
+    await control.stub
+        .holdReRootVerdict(ReRootVerdict.Conflict, "withoutSigner")
         .request();
+    if (isRemovedBeforeReRoot)
+        await control.stub.holdRemovalSnapshotUntilSynced().request();
     await h.transition.participantLeaveWait({ leaverIndex });
     const held = await waitForHeldReRootVerdict(h, leaverIndex);
     return { leaverIndex, held };

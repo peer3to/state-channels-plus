@@ -116,6 +116,13 @@ export class EventHandler {
             );
             return;
         }
+        // the fork this node follows and its status when the anchor arrives,
+        // read before the first await: another log of the same transaction
+        // (its storage clear) can end a removed member's membership while
+        // the mirror applies the snapshot, and a sync, a reduction or a
+        // removal can change them before the verdict below is acted on
+        const forkIdAtAnchor = this.stateManager.forkId;
+        const statusAtAnchor = this.stateManager.status;
         const localDiamond = this.diamondStateMachine.localDiamondContract;
         await localDiamond.onStateSnapshotUpdated(
             channelId,
@@ -140,11 +147,6 @@ export class EventHandler {
         this.stateManager.membershipService.publishOnChainSnapshot(
             stateSnapshot
         );
-        // the fork this node follows and its status when the anchor arrives;
-        // a sync, a reduction or a removal can change them before the verdict
-        // below is acted on
-        const forkIdAtAnchor = this.stateManager.forkId;
-        const statusAtAnchor = this.stateManager.status;
         // the anchor moved: the stored proof of its fork is rooted there. Not
         // awaited: the re-root waits for queued proof writes, which can wait
         // for event recovery.

@@ -39,7 +39,7 @@ import type { JoinRecord } from "@/storage/ForceJoinStorage";
 import { BlockOrigin, type QueuedBlockEntry } from "@/storage/QueueStorage";
 import type NetworkTransport from "@/transport/NetworkTransport";
 import type { ProvenHistory } from "@/types/disputes";
-import type { Status } from "@/types/flags";
+import { Status } from "@/types/flags";
 import {
     DisputeFraudProofType,
     toSolidityDisputeFraudProofType
@@ -70,6 +70,7 @@ import * as factory from "@test/factory";
 import { signBlockVariant } from "@test/fixtures/QueueAdmissionFixture";
 import { deferred } from "@test/utils/deferred";
 import type { StateChannelManagerInterface } from "@typechain-types";
+import type { StateSnapshotStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 import type {
     DisputeAuditingDataStruct,
     DisputeConfirmationStruct
@@ -194,6 +195,8 @@ export type StubKey =
     | "undecodableDisputeFraudProofs"
     | "killEstimateFailures"
     | "reRootVerdictHold"
+    | "reRootArrival"
+    | "removalSnapshotHold"
     | "replayGasEstimates"
     | "bestEffortEstimates"
     | "outboundRunVerification"
@@ -261,6 +264,8 @@ export type HeldReRootVerdict = {
     anchorForkId: ForkId;
     forkIdAtAnchor: ForkId;
     statusAtAnchor: Status;
+    /** The node's status when the anchor's re-root started. */
+    statusAtReRoot: Status;
 };
 
 /**
@@ -5523,7 +5528,8 @@ export class StubService extends ANetworkRpcService<
      * Hold the re-root verdict of one anchor (`target`) until
      * `releaseReRootVerdict`: its re-root runs as usual, then reports
      * `verdict` once released. Every other input runs as usual; the anchor's
-     * arrival state is kept in `heldReRootVerdict` until the release.
+     * arrival state is kept in `heldReRootVerdict` until the release. Only an
+     * anchor that arrives after this call is held.
      */
     public holdReRootVerdict(
         verdict: ReRootVerdict,
@@ -5534,15 +5540,32 @@ export class StubService extends ANetworkRpcService<
         const gate = new Promise<void>(
             (resolve) => (this.releaseHeldReRootVerdict = resolve)
         );
-        const isTarget = (anchor: StateSnapshot) => {
-            if (target === "ownFork") return anchor.forkID === this.sm.forkId;
-            if (target === "otherFork") return anchor.forkID !== this.sm.forkId;
+        // snapshot hash -> this node's fork and status when the snapshot's
+        // event reached the handler, before the handler's first await
+        const arrivals = new Map<Hash, { forkId: ForkId; status: Status }>();
+        const eventHandler = this.sm.eventHandler;
+        const onSnapshot = eventHandler.onStateSnapshotUpdated;
+        this.stubOriginals.set("reRootArrival", onSnapshot);
+        eventHandler.onStateSnapshotUpdated = (
+            ...args: Parameters<typeof onSnapshot>
+        ) => {
+            arrivals.set(StateSnapshot.from(args[1]).hash, {
+                forkId: this.sm.forkId,
+                status: this.sm.status
+            });
+            return onSnapshot.apply(eventHandler, args);
+        };
+        const isTarget = (anchor: StateSnapshot, forkIdAtAnchor: ForkId) => {
+            if (target === "ownFork") return anchor.forkID === forkIdAtAnchor;
+            if (target === "otherFork") return anchor.forkID !== forkIdAtAnchor;
             return !this.sm.membershipService.includesSigner(
                 anchor.toStruct().snapshotData.participants as Address[]
             );
         };
         this.wrapAnchorVerdict("reRootVerdictHold", (input, apply) => {
-            if (!isTarget(input.anchor)) return apply(input);
+            const arrival = arrivals.get(input.anchor.hash);
+            if (!arrival || !isTarget(input.anchor, arrival.forkId))
+                return apply(input);
             // only this anchor is held: later inputs run as usual
             module.apply = this.stubOriginals.get(
                 "reRootVerdictHold"
@@ -5550,8 +5573,9 @@ export class StubService extends ANetworkRpcService<
             const held: HeldReRootVerdict = {
                 isHeld: false,
                 anchorForkId: input.anchor.forkID,
-                forkIdAtAnchor: this.sm.forkId,
-                statusAtAnchor: this.sm.status
+                forkIdAtAnchor: arrival.forkId,
+                statusAtAnchor: arrival.status,
+                statusAtReRoot: this.sm.status
             };
             this.heldReRootVerdict = held;
             return (apply(input) as Promise<ReRootVerdict>).then(async () => {
@@ -5570,6 +5594,12 @@ export class StubService extends ANetworkRpcService<
     public releaseReRootVerdict(): boolean {
         const isAnchorHeld = this.heldReRootVerdict !== undefined;
         this.heldReRootVerdict = undefined;
+        const onSnapshot = this.stubOriginals.get("reRootArrival");
+        if (onSnapshot !== undefined) {
+            this.sm.eventHandler.onStateSnapshotUpdated =
+                onSnapshot as typeof this.sm.eventHandler.onStateSnapshotUpdated;
+            this.stubOriginals.delete("reRootArrival");
+        }
         const original = this.stubOriginals.get("reRootVerdictHold");
         if (original === undefined) return false;
         this.stubOriginals.delete("reRootVerdictHold");
@@ -5579,6 +5609,36 @@ export class StubService extends ANetworkRpcService<
         this.releaseHeldReRootVerdict?.();
         this.releaseHeldReRootVerdict = undefined;
         return true;
+    }
+
+    /**
+     * The mirror applies the next snapshot that does not list this signer
+     * only once this node is SYNCED: that snapshot's handler has started and
+     * waits on the mirror while the removal ends the membership. One-shot.
+     */
+    public holdRemovalSnapshotUntilSynced(): void {
+        this.restoreRemovalSnapshotHold();
+        const localDiamond = this.sm.diamondStateMachine.localDiamondContract;
+        const original = localDiamond.onStateSnapshotUpdated;
+        this.stubOriginals.set("removalSnapshotHold", original);
+        localDiamond.onStateSnapshotUpdated = (async (
+            ...args: Parameters<typeof original>
+        ) => {
+            // the event handler passes the event's struct
+            const snapshot = args[1] as StateSnapshotStruct;
+            const participants = snapshot.snapshotData
+                .participants as Address[];
+            if (this.sm.membershipService.includesSigner(participants))
+                return original(...args);
+            this.restoreRemovalSnapshotHold();
+            if (this.sm.status !== Status.SYNCED)
+                await this.sm.events.next(
+                    "p2pEventHooks",
+                    "onStatusChanged",
+                    (_, status) => status === Status.SYNCED
+                );
+            return original(...args);
+        }) as typeof original;
     }
 
     /**
@@ -5604,6 +5664,15 @@ export class StubService extends ANetworkRpcService<
             input.kind === "anchor"
                 ? onAnchor(input, apply)
                 : apply(input)) as typeof module.apply;
+    }
+
+    private restoreRemovalSnapshotHold(): void {
+        const original = this.stubOriginals.get("removalSnapshotHold");
+        if (original === undefined) return;
+        const localDiamond = this.sm.diamondStateMachine.localDiamondContract;
+        localDiamond.onStateSnapshotUpdated =
+            original as typeof localDiamond.onStateSnapshotUpdated;
+        this.stubOriginals.delete("removalSnapshotHold");
     }
 
     /** How many walks entered the `holdStoredProofWalkFrom` hold (0 or 1). */

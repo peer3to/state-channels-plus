@@ -4,6 +4,7 @@ import {
     postAnchorWithReRootVerdict,
     releaseHeldReRootVerdict,
     stageForkChangeDuringSpectatorReRoot,
+    stageRemovalBeforeReRoot,
     stageRemovalDuringReRoot,
     stageSpectatorReductionDuringOtherForkReRoot
 } from "@test/fixtures/ReRootVerdictStaging";
@@ -110,6 +111,24 @@ describe("Unit: EventHandler re-root verdict handling", function () {
         expect(
             await h.control(h.getPeer(leaverIndex)).query.getStatus().request()
         ).to.equal(Status.SYNCED);
+
+        const outcome = await releaseHeldReRootVerdict(h, leaverIndex);
+
+        expect(outcome).to.deep.equal({
+            isAborted: false,
+            status: Status.SYNCED
+        });
+    });
+
+    it("a conflict for the snapshot that removes a leaving participant, which turned SYNCED after the snapshot arrived and before its re-root → handled as the participant it was when the snapshot arrived: its removal ends the handling, no abort", async function () {
+        const h = TestSession.getHarness();
+        const { leaverIndex, held } = await stageRemovalBeforeReRoot(h);
+        // a participant when the snapshot arrived, already SYNCED when its
+        // re-root started, on that snapshot's fork: as a spectator it would
+        // abort
+        expect(held.statusAtAnchor).to.equal(Status.PARTICIPATING);
+        expect(held.statusAtReRoot).to.equal(Status.SYNCED);
+        expect(held.anchorForkId).to.equal(held.forkIdAtAnchor);
 
         const outcome = await releaseHeldReRootVerdict(h, leaverIndex);
 
