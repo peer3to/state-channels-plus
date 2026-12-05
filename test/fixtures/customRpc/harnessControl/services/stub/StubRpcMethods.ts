@@ -2997,6 +2997,27 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return this.service.restoreDisputeFraudProofApplies();
     }
 
+    /**
+     * Record each `applyFraudProofs` sent alone ahead of a dispute upload and
+     * how it settled (the real transaction still runs, unless `failure`).
+     */
+    public stubRecordFraudProofsAlone(
+        failure?: DisputeSubmissionFailureSpec
+    ): boolean {
+        this.service.installFraudProofsAloneRecorder(failure);
+        return true;
+    }
+
+    public getRecordedFraudProofsAlone(): RecordedFraudProofApply[] {
+        return this.service.recordedFraudProofsAlone.map((apply) => ({
+            ...apply
+        }));
+    }
+
+    public restoreFraudProofsAlone(): boolean {
+        return this.service.restoreFraudProofsAlone();
+    }
+
     /** Fault: stored dispute fraud proofs read with an undecodable proof (see the service). */
     public stubUndecodableDisputeFraudProofs(): boolean {
         this.service.installUndecodableDisputeFraudProofs();

@@ -78,6 +78,7 @@ import type {
 import type { DisputeFraudProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
 import {
     AbiCoder,
+    type AddressLike,
     type CallExceptionAction,
     type ContractTransactionResponse,
     getBytes,
@@ -192,6 +193,7 @@ export type StubKey =
     | "constructDisputeEntry"
     | "disputeSubmissions"
     | "disputeFraudProofApplies"
+    | "fraudProofsAlone"
     | "undecodableDisputeFraudProofs"
     | "killEstimateFailures"
     | "reRootVerdictHold"
@@ -523,7 +525,7 @@ export type HeldOnChainSlashesQueryState = {
 };
 
 export type RecordedFraudProofApply = {
-    /** Participants named by the applied dispute fraud proofs. */
+    /** Participants named by the applied (dispute) fraud proofs. */
     participants: string[];
     /** `gasLimit` override sent with the transaction, or null. */
     gasLimit: string | null;
@@ -534,7 +536,7 @@ export type RecordedFraudProofApply = {
      * mined revert, from the replay of the same call.
      */
     customError: string | null;
-    /** Set once `killDispute` awaited the returned transaction. */
+    /** Set once the sender (`killDispute`, or `dispute` for lone fraud proofs) awaited the returned transaction. */
     waited: boolean;
 };
 
@@ -1011,6 +1013,8 @@ export class StubService extends ANetworkRpcService<
     fraudProofApplyHold?: DisputeSubmissionHold;
     /** Failure the apply probe injects, when installed. */
     fraudProofApplyFailure?: DisputeSubmissionFailureSpec;
+    /** Lone `applyFraudProofs` sends seen by their probe (newest last). */
+    readonly recordedFraudProofsAlone: RecordedFraudProofApply[] = [];
     /** Kill estimates seen by the kill-estimate failure stub. */
     killEstimateCount = 0;
     /** The anchor `holdReRootVerdict` holds, from its arrival to the release. */
@@ -6389,20 +6393,83 @@ export class StubService extends ANetworkRpcService<
             : undefined;
         this.fraudProofApplyFailure = failure;
 
-        contract.applyDisputeFraudProofs = this.asRecordingContractMethod(
+        contract.applyDisputeFraudProofs = this.recordingProofSend(
             original,
-            async (proofs: DisputeFraudProofStruct[], overrides?: unknown) => {
+            this.recordedFraudProofApplies,
+            () => this.fraudProofApplyHold,
+            failure
+        );
+    }
+
+    /**
+     * Record every `applyFraudProofs` sent alone (the fraud proofs sent
+     * ahead of a dispute upload that does not fit with them) and how it
+     * settled, still running the real transaction. `failure` reverts the
+     * send (or its `wait()`) instead of sending it. The multicall's
+     * `applyFraudProofs` leg is built, not sent, and is not recorded.
+     */
+    public installFraudProofsAloneRecorder(
+        failure?: DisputeSubmissionFailureSpec
+    ): void {
+        const contract = this.sm.stateChannelManagerContract;
+        if (!this.stubOriginals.has("fraudProofsAlone"))
+            this.stubOriginals.set(
+                "fraudProofsAlone",
+                contract.applyFraudProofs
+            );
+        const original = this.stubOriginals.get(
+            "fraudProofsAlone"
+        ) as typeof contract.applyFraudProofs;
+        this.recordedFraudProofsAlone.length = 0;
+        contract.applyFraudProofs = this.recordingProofSend(
+            original,
+            this.recordedFraudProofsAlone,
+            () => undefined,
+            failure
+        );
+    }
+
+    public restoreFraudProofsAlone(): boolean {
+        const original = this.stubOriginals.get("fraudProofsAlone");
+        if (original === undefined) return false;
+        const contract = this.sm.stateChannelManagerContract;
+        contract.applyFraudProofs =
+            original as typeof contract.applyFraudProofs;
+        this.stubOriginals.delete("fraudProofsAlone");
+        return true;
+    }
+
+    /**
+     * `original`, a manager method that sends fraud proofs, recording each
+     * send in `entries` and how it settled; parked at `currentHold()` when
+     * set, and replaced by `failure` when given (only its first `times`
+     * sends, when set).
+     */
+    private recordingProofSend<T extends (...args: never[]) => unknown>(
+        original: T,
+        entries: RecordedFraudProofApply[],
+        currentHold: () => DisputeSubmissionHold | undefined,
+        failure: DisputeSubmissionFailureSpec | undefined
+    ): T {
+        const contract = this.sm.stateChannelManagerContract;
+        let failedSends = 0;
+        return this.asRecordingContractMethod(
+            original,
+            async (
+                proofs: { participant: AddressLike }[],
+                ...rest: unknown[]
+            ) => {
                 const entry: RecordedFraudProofApply = {
                     participants: proofs.map((proof) =>
                         String(proof.participant)
                     ),
-                    gasLimit: this.overrideGasLimit(overrides),
+                    gasLimit: this.overrideGasLimit(rest.at(-1)),
                     error: null,
                     customError: null,
                     waited: false
                 };
-                this.recordedFraudProofApplies.push(entry);
-                const hold = this.fraudProofApplyHold;
+                entries.push(entry);
+                const hold = currentHold();
                 if (hold) {
                     hold.held += 1;
                     await hold.gate;
@@ -6415,7 +6482,11 @@ export class StubService extends ANetworkRpcService<
                 };
                 // an injected failure replaces the send entirely - forwarding it
                 // would leave a landed transaction behind a "failed" apply
-                if (failure) {
+                if (
+                    failure &&
+                    (failure.times === undefined || failedSends < failure.times)
+                ) {
+                    failedSends += 1;
                     const reject = (action: CallExceptionAction) => {
                         const error = this.submissionFailure(failure, action);
                         fail(error);
@@ -6433,7 +6504,7 @@ export class StubService extends ANetworkRpcService<
                 try {
                     tx = await Reflect.apply(original, contract, [
                         proofs,
-                        ...(overrides ? [overrides] : [])
+                        ...rest.filter((arg) => arg !== undefined)
                     ]);
                 } catch (error) {
                     fail(error);

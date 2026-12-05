@@ -1451,14 +1451,21 @@ export async function servingJoinerBypass(
  * neither history serves seated Charlie the colluders' bypass proof
  * ({@link servingJoinerBypass}) when he asks it to sync. Returns the history,
  * the sync outcome, the served side chain's final point, the relay and
- * Charlie's head before the request.
+ * Charlie's head before the request. `beforeSync` runs just before Charlie
+ * asks the relay.
  */
-export async function stageJoinerBypassServedBySync(h: MathPeerTestHarness) {
+export async function stageJoinerBypassServedBySync(
+    h: MathPeerTestHarness,
+    options: {
+        beforeSync?: (history: SeatedJoinerHistory) => Promise<void>;
+    } = {}
+) {
     const history = await stageSeatedJoinerHistory(h);
     const charlie = h.getPeer(history.charlieIndex);
     const relay = h.getPeer((await h.join.addSpectatorWait()).index);
     await waitForMutualConnection(h, charlie, relay);
     const { payload, finalSnapshot } = await servingJoinerBypass(h, history);
+    await options.beforeSync?.(history);
     const headBefore = (await h
         .control(charlie)
         .query.getLatestBlockHeight(history.forkId)

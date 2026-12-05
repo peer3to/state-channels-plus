@@ -1269,6 +1269,14 @@ fraud proof ([`REQ-FP-10-2FZ8GT` (Two conflicting final histories)](disputes/fra
 judges the synced history with the unchanged final-history kills and slashes their whole slash set; a
 requester that finds such a conflict with no dispute on chain sends the proof and its own dispute in one
 transaction ([`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](peer-communication/synchronization.md#req-sync-5-m7w6jx)).
+When the proof and the upload do not fit one transaction's calldata limit, the kill's delivery rule
+applies to the fraud proofs: the proof goes alone first and is mined, and the upload then lists its
+slashes; a proof too large to send alone is not sent
+([dispute processing](disputes/dispute-processing.md#stage-2--construction-and-submission-disputer-role), [`REQ-FP-5-ZXW0J5`](disputes/fraud-proofs.md#req-fp-5-zxw0j5)).
+**Proposed, for the design owner (2026-12-05):** a failed lone send lets the upload go without the
+proof's slashes and is reported after it; a lone send refused as stale builds the dispute again. An
+upload left without the proofs that were its only reason asks for an open dispute window, so the
+chain refuses it while none is open.
 Background: when synchronization found a conflict, no address signed two blocks at one height, and
 the requester's own history stood, no chain path slashed or killed the other history, and the node
 took no action. Alternatives were (1) a new stand-alone fraud proof of two conflicting final proofs

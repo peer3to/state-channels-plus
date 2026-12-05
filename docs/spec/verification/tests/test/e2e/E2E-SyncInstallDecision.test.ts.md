@@ -25,7 +25,11 @@ final point that never consumes his JOIN. The request fails with no rejection or
 keeps his final point and nothing of the side chain is kept. With no block pair, Charlie acts at once:
 his one dispute transaction applies the proof of the two conflicting final histories, which slashes
 exactly Alice and Bob, and uploads his dispute; the reduced fork continues Charlie's history, and the
-relay is not blacklisted. In the sixth and
+relay is not blacklisted. A variant of the fifth holds Charlie's upload construction after it read
+the stored proof and sets his per-transaction calldata limit to that proof's `applyFraudProofs`
+alone, so the proof and the upload do not fit one transaction: the proof is mined alone first,
+slashing exactly Alice and Bob, and his dispute is uploaded alone in a later transaction that lists
+both slashes. In the sixth and
 seventh, a spectator first synced that side chain. In the sixth it joins and, as a pending joiner,
 asks Charlie: the request blames Charlie for nothing and the joiner disputes at once; Charlie, whose history now has a final block at the side chain's final height, kills that dispute with one final-history kill (`DisputeConflictsWithFinalState` or `DisputeFinalPointRegression`), exactly Alice and Bob are slashed, and the reduced
 fork continues Charlie's history with the joiner seated. In the seventh it asks Charlie as a
@@ -38,5 +42,6 @@ spectator: the request blames Charlie for nothing, nothing is installed, and the
 - `a participant asks a relay that serves the history its own final point loses to (a joiner's JOIN more consumed at that height) → the request fails and blames the relay for nothing, nothing is installed, and the participant disputes the fork at once: its dispute is committed and it signs no block on the fork while it disputes`: REQ-SYNC-5-M7W6JX.T2.P6
 - `a participant asks a relay that serves a proof ending one below its own final point, whose final block there has consumed a joiner's JOIN its own final point lacks → the request fails and blames the relay for nothing, nothing is installed, and the participant disputes the fork at once: its dispute is committed and it signs no block on the fork while it disputes`: REQ-SYNC-5-M7W6JX.T2.P8
 - `seated Charlie asks a relay that serves the colluders' side chain past his JOIN → nothing is installed and the relay is blamed for nothing; Charlie acts at once: one transaction applies the proof of the two conflicting final histories, which slashes exactly Alice and Bob, who signed both, and uploads his dispute, and the fork reduces to Charlie's history`: REQ-SYNC-5-M7W6JX.T1.P14
+- `seated Charlie is served the colluders' side chain past his JOIN, and the proof of the two conflicting final histories with his upload is over his calldata limit → the proof goes alone and is mined first, slashing exactly Alice and Bob; then his dispute is uploaded alone in a later transaction and lists both slashes`: REQ-FP-5-ZXW0J5.T2.P7
 - `a spectator that synced the colluders' side chain past seated Charlie's JOIN joins the channel and then asks Charlie, whose final history kills its own → the request blames Charlie for nothing and the pending joiner disputes at once; Charlie kills that dispute with one final-history kill, which slashes exactly Alice and Bob and not the joiner, and the reduction continues Charlie's history with the joiner seated, and the joiner reduces onto that fork`: REQ-SYNC-5-M7W6JX.T1.P16
 - `a spectator that synced the colluders' side chain past seated Charlie's JOIN asks Charlie, whose final history kills its own → the request blames Charlie for nothing, nothing is installed, and the spectator aborts: it leaves the channel`: REQ-SYNC-5-M7W6JX.T1.P17

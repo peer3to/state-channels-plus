@@ -3805,7 +3805,7 @@ arrive before it releases the build.
 
 A participant that detects by sync that a served threshold-final history conflicts with its own
 final history sends the proof of the two conflicting final histories with its dispute upload in one
-transaction ([`REQ-FP-10-2FZ8GT` (Two conflicting final histories)](../specification/disputes/fraud-proofs.md#req-fp-10-2fz8gt),
+transaction, or the proof alone first when the two do not fit one ([`REQ-FP-10-2FZ8GT` (Two conflicting final histories)](../specification/disputes/fraud-proofs.md#req-fp-10-2fz8gt),
 [`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](../specification/peer-communication/synchronization.md#req-sync-5-m7w6jx)).
 These divergences get no such proof:
 
@@ -3822,10 +3822,7 @@ These divergences get no such proof:
 Known limits of the built path (2026-12-04), not decisions: a proof built on a chain snapshot that
 then moves reverts the call with `RaceConditionAnchorSnapshotMoved`; the retry leaves the stale
 proof out of the dispute it builds and does not rebuild it. The stored proof is kept in memory, and
-each later dispute build skips it again while it stays stale. The dispute upload does not plan the calldata of the fraud proofs and the
-upload together: at 32 participants the proof alone is 40,868 bytes (conflict form) or 43,172
-bytes (regression form), so with an upload at its 30,720-byte cap the call passes the 65,536-byte
-calldata bound. A slash set that holds the sending node's own address, which arises only when the
+each later dispute build skips it again while it stays stale. A slash set that holds the sending node's own address, which arises only when the
 node's own key signed both histories, slashes the sender in the same call and its own upload then
 fails.
 
@@ -3836,16 +3833,19 @@ Checked (2026-12-04):
   seated-joiner staging suppresses the requester's dispute initiation. This is not a defect. The
   test now restores initiation and asserts the committed dispute, sent as `applyFraudProofs` with
   `uploadDisputeWithCalldata` in one multicall.
-- **Oversized fraud proofs with the upload.** An oversized `[applyFraudProofs, upload]` is not
-  measured today. `DisputeManager.planDelivery` measures the multicall only when a kill rides along.
-  The send fails with an error that is not a contract error. `handleUploadFailure` finds no handler
-  for it, rolls the dispute marker back and keeps the error, and `dispute` rethrows it before its
-  retry, so it is not retried. The node ends with no dispute and none of the fraud proofs on chain;
-  a later trigger builds the same set again. The existing size rule covers a kill alone:
-  `chooseFinalHistoryCounter` prefers a counter that fits, a counter that does not fit is stored but
-  not sent, and `killDispute` refuses it. The conflicting-final-histories proof follows that rule:
-  it is measured alone and not sent over the limit. No rule covers the fraud proofs plus the upload
-  over the limit. Open for the design owner.
+- **Oversized fraud proofs with the upload.** Built (2026-12-05) as the kill's delivery rule applied
+  to the fraud proofs ([dispute processing](../specification/disputes/dispute-processing.md#stage-2--construction-and-submission-disputer-role)):
+  `DisputeManager.planDelivery` measures `[applyFraudProofs, upload]` with `planKillDelivery`. At 32
+  participants the proof alone is 40,868 bytes (conflict form) or 43,172 bytes (regression form), so
+  with an upload at its 30,720-byte cap the pair passes the 65,536-byte calldata bound; the proof
+  then goes alone first and is mined, and the upload lists its slashes. Fraud proofs too large alone
+  are not sent, and the upload is built again without them and their slashes. **Proposed, for the
+  design owner (2026-12-05):** a lone send refused with `RaceConditionBlockHeightTooOld` or
+  `RaceConditionAnchorSnapshotMoved` is handled as the upload's refusal, so the dispute is built
+  again; any other failure lets the upload go without the proofs' slashes and is rethrown after the
+  upload, its retry and a lone kill's failure. An upload left without the proofs that were its
+  only reason asks for an open dispute window, so the chain refuses it while none is open. The
+  fraud proofs go as one call and are not split among transactions.
 
 **Status:** Open (2026-12-04), for the design owner; known limit, no chain path today.
 

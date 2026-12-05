@@ -211,15 +211,18 @@ export default class DisputeBuilder {
      * `latestStateProof` is used when it still reaches the latest block.
      * undefined when the latest block is below the anchor (this view is
      * behind the chain) or the replay of a synced run is not finished, or
-     * when no valid dispute fits the upload cap.
+     * when no valid dispute fits the upload cap. `withoutFraudProofs` leaves
+     * every stored fraud proof and its slashes out (they were not sent).
      */
     public async constructDispute(
         forkId: ForkId,
         options?: {
             latestStateProof?: Promise<BuiltStateProof | undefined>;
+            withoutFraudProofs?: boolean;
         }
     ): Promise<ConstructDisputeResult | undefined> {
-        const inputs = await this.readInputs(forkId);
+        const withoutFraudProofs = options?.withoutFraudProofs ?? false;
+        const inputs = await this.readInputs(forkId, { withoutFraudProofs });
         const built = this.built.get(forkId);
         if (
             built?.fingerprint === fingerprintOf(inputs) &&
@@ -233,14 +236,15 @@ export default class DisputeBuilder {
                 : await this.stateProofModule.tryBuildStateProof(forkId);
         if (!builtStateProof) return undefined;
         // evidence stored while the proof was built goes in too
-        const latest = await this.readInputs(forkId);
+        const latest = await this.readInputs(forkId, { withoutFraudProofs });
         // a block that landed meanwhile needs its own proof
         if (latest.latestBlockHeight !== builtStateProof.blockHeight)
             return this.constructDispute(forkId, options);
         const result = await this.fitUploadCap(
             forkId,
             latest,
-            await this.build(forkId, latest, builtStateProof)
+            await this.build(forkId, latest, builtStateProof),
+            withoutFraudProofs
         );
         if (!result) return undefined;
         this.built.set(forkId, { fingerprint: fingerprintOf(latest), result });
@@ -283,12 +287,13 @@ export default class DisputeBuilder {
      * signed is killable (`DisputeNotLatestState`), so no height below that
      * block is tried, nor any height at or below a block this peer does not
      * hold, nor any height at or below one whose proof needs such a block.
-     * Undefined when none fits.
+     * Undefined when none fits. `withoutFraudProofs` as in `constructDispute`.
      */
     private async fitUploadCap(
         forkId: ForkId,
         inputs: DisputeInputs,
-        built: ConstructDisputeResult
+        built: ConstructDisputeResult,
+        withoutFraudProofs: boolean
     ): Promise<ConstructDisputeResult | undefined> {
         const maxDisputeUploadBytes = await this.readMaxDisputeUploadBytes();
         const encodedDisputeBytes = encodedDisputeBytesOf(built);
@@ -313,7 +318,11 @@ export default class DisputeBuilder {
             if (!this.readStateAt(forkId, height, openTail)) break;
             // read before the proof is built: a final point that moves
             // meanwhile prunes this height
-            const cutInputs = await this.readInputs(forkId, height, openTail);
+            const cutInputs = await this.readInputs(forkId, {
+                latestBlockHeight: height,
+                replayed: openTail,
+                withoutFraudProofs
+            });
             const builtStateProof =
                 await this.stateProofModule.tryBuildStateProof(forkId, height, {
                     heldTailOnly: true
@@ -410,14 +419,21 @@ export default class DisputeBuilder {
     }
 
     /**
-     * The inputs at `height`, by default this peer's latest block; the state
-     * there is held, or one of the `replayed` points.
+     * The inputs at `latestBlockHeight`, by default this peer's latest block;
+     * the state there is held, or one of the `replayed` points. With
+     * `withoutFraudProofs` no stored fraud proof is read.
      */
     private async readInputs(
         forkId: ForkId,
-        latestBlockHeight: number = this.stateProofModule.nextHeight(forkId) -
-            1,
-        replayed: StatePoint[] = []
+        {
+            latestBlockHeight = this.stateProofModule.nextHeight(forkId) - 1,
+            replayed = [],
+            withoutFraudProofs = false
+        }: {
+            latestBlockHeight?: number;
+            replayed?: StatePoint[];
+            withoutFraudProofs?: boolean;
+        } = {}
     ): Promise<DisputeInputs> {
         // read with the snapshot: a later head prunes it
         const latestStateMachineState = this.readStateAt(
@@ -483,7 +499,9 @@ export default class DisputeBuilder {
         const fraudProofsToApply: FraudProofStruct[] = [];
         // read once, and only when a WrongGenesis or conflicting-final-histories proof is stored
         let chainSnapshot: StateSnapshotStruct | undefined;
-        for (const participant of difference(participants, slashedOnChain)) {
+        for (const participant of withoutFraudProofs
+            ? []
+            : difference(participants, slashedOnChain)) {
             // a proof that slashes a set already covers this participant
             if (slashedOnChain.has(participant)) continue;
             for (const fraudProof of this.storage.fraudProofs.getFraudProofsForParticipant(

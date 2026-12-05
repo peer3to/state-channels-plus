@@ -93,7 +93,17 @@ one, and escalate.
    does not, the kill is sent alone first and the node's own dispute is still uploaded in a second
    transaction; a kill that another auditor landed first makes the lone kill a no-op and the upload
    still lands, and a lone kill whose send fails still lets the upload go, its failure reported
-   after the upload and the node's own retry of a refused upload. Classify races: ineligibility (the node was slashed), a window
+   after the upload and the node's own retry of a refused upload. The fraud proofs follow the same
+   rule against the upload, measured as one `applyFraudProofs` call: when they fit alone but not with
+   the upload, they are sent alone first (after a lone kill) and mined, and the upload then lists
+   their slashes; fraud proofs too large to send alone are not sent, and the upload goes without
+   them and their slashes ([`REQ-FP-5-ZXW0J5`](fraud-proofs.md#req-fp-5-zxw0j5)). **Proposed, for the design owner (2026-12-05):** a
+   lone send that the chain refuses as a proof it no longer judges (block height too old, anchor
+   snapshot moved) is handled as a refused upload, so the dispute is built again; any other failure
+   of the lone send lets the upload go without those proofs and their slashes, and the failure is
+   reported after the upload, its retry and a lone kill's failure. An upload left without the
+   proofs that were its only reason asks for an open dispute window, so the chain refuses it while
+   none is open. Classify races: ineligibility (the node was slashed), a window
    opened too early for the timeout, or an expired evidence window (a lost evidence race: a no-op reported to the caller,
    [`OQ-SPEC-EVIDENCE-RACE-1-TKNWBJ` (Interpreting a lost evidence race)](../open-questions.md#oq-spec-evidence-race-1-tknwbj)); roll back the once-per-fork guard on failure. An upload carries the signer's estimate plus headroom, not a fixed gas limit, so a concurrent dispute landing between estimate and inclusion cannot push a late disputer out of gas and past the evidence window; in a replaying batch the replay requirement gives that margin while the batch stays under the cap.
 

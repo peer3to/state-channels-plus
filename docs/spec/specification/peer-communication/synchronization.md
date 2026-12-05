@@ -370,7 +370,7 @@ also keeps the proof of the two conflicting final histories, with the received p
 and the kill the chain accepts ([`REQ-FP-10-2FZ8GT` (Two conflicting final histories)](../disputes/fraud-proofs.md#req-fp-10-2fz8gt)), which slashes the
 whole set. It keeps that proof only when it fits one transaction's calldata limit; otherwise it keeps
 none, and the double-sign proofs and the dispute go on as below. It disputes the fork at once when a pair has a double signer, when it holds that proof, or
-when its own history loses; its dispute upload and the fraud proofs it holds go in one transaction.
+when its own history loses; its dispute upload and the fraud proofs it holds go in one transaction, or the fraud proofs alone first when the two do not fit one transaction's calldata limit ([dispute processing](../disputes/dispute-processing.md#stage-2--construction-and-submission-disputer-role)).
 With none of these it opens no dispute and changes nothing: no fraud proof exists against anyone
 but itself, and its own history stands
 ([`OQ-SPEC-SYNC-SIDECHAIN-1-XPVQ7D` (Acting on a side chain found in synchronization)](../open-questions.md#oq-spec-sync-sidechain-1-xpvq7d)). The other blame rules of
@@ -473,7 +473,7 @@ proof is kept with the other fraud proofs, and a participant disputes at once. O
 own blocks are compared, so a height it pruned or never held shows none; the requester never accuses
 itself. A conflict that a kill proves but no pair shows, wholly or for a signer that supports the
 conflicting block only by a virtual vote, is proven to the chain by the proof of the two conflicting
-final histories, sent with the requester's own dispute in one transaction; the proof slashes the whole
+final histories, sent with the requester's own dispute in one transaction (alone first when the two do not fit one); the proof slashes the whole
 set of the kill and is skipped once every member of it is slashed. A conflict that only the
 requester's own history loses is disputed at once without that proof: the reverse kill's set is not
 sent as a fraud proof. Without a chain path: a conflict found at the re-root, and a history whose hop

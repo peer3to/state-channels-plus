@@ -30,6 +30,7 @@
 - [`REQ-DISPUTE-PIPE-13-R2QJZN` (Time out only the next height)](../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-13-r2qjzn)
 - [`REQ-FP-7-4DD0D7` (A valid dispute fraud proof applied within the kill period kills the committed…)](../../../../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7)
 - [`REQ-FP-10-2FZ8GT` (Two conflicting final histories)](../../../../specification/disputes/fraud-proofs.md#req-fp-10-2fz8gt)
+- [`REQ-FP-5-ZXW0J5` (A dispute may list any subset of recorded slashes)](../../../../specification/disputes/fraud-proofs.md#req-fp-5-zxw0j5)
 
 ## UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD
 
@@ -102,8 +103,8 @@ Escalation guard: once per fork, rollback on failure, serialized
 
 Submission composition
 
-- Setup: `dispute(forkId)` observing populated transactions; `encodeUpload` for the arguments of a real upload mined alone, with auditing data posted and omitted
-- Oracle: Proofs present → single batched call ordering proofs before upload; absent → plain upload; calldata variant iff decided; no gas limit passed on the plain and calldata uploads (the replay-gas limit of the batched call is [`UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9`](DisputeManager.ts.md#unit-test-dispute-manager-6-yrbgq9)); `encodeUpload` equals the calldata of the mined upload transaction
+- Setup: `dispute(forkId)` observing populated transactions, also with a per-transaction calldata limit set from the measured bytes of the fraud proofs alone and with the upload, and a lone `applyFraudProofs` that lands, fails, or is refused as stale; `encodeUpload` for the arguments of a real upload mined alone, with auditing data posted and omitted
+- Oracle: Proofs present → single batched call ordering proofs before upload, or the proofs alone first and mined when the batch is over the calldata limit (on both sides of the limit for the batch and for the proofs alone), then a plain upload listing their slashes only when they landed; absent → plain upload; calldata variant iff decided; no gas limit passed on the plain and calldata uploads (the replay-gas limit of the batched call is [`UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9`](DisputeManager.ts.md#unit-test-dispute-manager-6-yrbgq9)); `encodeUpload` equals the calldata of the mined upload transaction
 
 - [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P1` — batched ordering
 - [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P2` — plain upload without proofs
@@ -112,6 +113,12 @@ Submission composition
 - [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P5` — plain upload variant when auditing not decided
 - [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P6` — `encodeUpload` of a dispute that omits its auditing data is exactly the calldata of its mined `uploadDispute` transaction
 - [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P7` — `encodeUpload` of a dispute that posts its auditing data is exactly the calldata of its mined `uploadDisputeWithCalldata` transaction
+- [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P8` — fraud proofs whose multicall with the upload is exactly at the calldata limit: one multicall of `applyFraudProofs` and the upload, nothing sent alone
+- [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P9` — fraud proofs whose multicall with the upload is one byte over the limit: `applyFraudProofs` alone is mined first, with the replay gas limit, then the upload alone lists their slashes
+- [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P10` — fraud proofs whose `applyFraudProofs` alone is exactly at the limit: sent alone first, then the upload lists their slashes
+- [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P11` — fraud proofs whose `applyFraudProofs` alone is one byte over the limit and that are the dispute's only reason: not sent; the dispute is built again without them, its upload lists none of their slashes and asks for an open window, the chain refuses it with `RaceConditionDisputeWindowNotOpen`, and `dispute` resolves
+- [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P12` — the lone `applyFraudProofs` of the dispute's only reason fails to send: the upload without their slashes asks for an open window and the chain refuses it with `RaceConditionDisputeWindowNotOpen`, then `dispute` rejects with the lone failure
+- [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P13` — the lone `applyFraudProofs` is refused with `RaceConditionBlockHeightTooOld`: no upload is sent with it, the dispute is retried, its proofs go alone again and land, and the upload lists their slashes
 
 ## UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB
 

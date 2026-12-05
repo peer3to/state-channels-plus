@@ -33,7 +33,7 @@ import type {
     DisputeAuditingDataStruct
 } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import type { StateProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
-import { BytesLike, ZeroAddress, ZeroHash } from "ethers";
+import { BytesLike, dataLength, ZeroAddress, ZeroHash } from "ethers";
 
 type BlockTransform = (bs: BlockStruct) => BlockStruct;
 
@@ -476,6 +476,59 @@ export class DisputeService extends ANetworkRpcService<
             struct: { latestStateSnapshot }
         });
         return this.disputeManager.encodeKill(disputeFraudProof).killBytes;
+    }
+
+    /**
+     * The calldata bytes of the fraud proofs this host's dispute of `forkId`
+     * carries, sent alone (`applyFraudProofs`) and in one best-effort
+     * multicall with its upload, encoded from the dispute it builds now.
+     */
+    async fraudProofDeliveryBytes(
+        forkId: ForkId
+    ): Promise<{ proofsBytes: number; multicallBytes: number }> {
+        const built = await this.disputeManager.constructDispute(forkId);
+        if (!built || built.fraudProofsToApply.length === 0)
+            throw new Error(
+                `fraudProofDeliveryBytes: no dispute of fork ${forkId} with fraud proofs`
+            );
+        const manager = this.sm.stateChannelManagerContract.interface;
+        const proofsCalldata = manager.encodeFunctionData("applyFraudProofs", [
+            built.fraudProofsToApply,
+            { channelId: this.sm.channelId }
+        ]);
+        const { uploadCalldata } = this.disputeManager.encodeUpload(
+            built.dispute,
+            built.disputeConfirmation,
+            built.auditingData
+        );
+        return {
+            proofsBytes: dataLength(proofsCalldata),
+            multicallBytes: dataLength(
+                manager.encodeFunctionData("multicallBestEffortLast", [
+                    [proofsCalldata, uploadCalldata]
+                ])
+            )
+        };
+    }
+
+    /**
+     * The calldata bytes of `applyFraudProofs` sending every fraud proof this
+     * host stored against `participant`, read from storage without building
+     * a dispute.
+     */
+    storedFraudProofsAloneBytes(participant: Address): number {
+        const fraudProofs =
+            this.storage.fraudProofs.getFraudProofsForParticipant(participant);
+        if (fraudProofs.length === 0)
+            throw new Error(
+                `storedFraudProofsAloneBytes: no fraud proof stored against ${participant}`
+            );
+        return dataLength(
+            this.sm.stateChannelManagerContract.interface.encodeFunctionData(
+                "applyFraudProofs",
+                [fraudProofs, { channelId: this.sm.channelId }]
+            )
+        );
     }
 
     /** `disputeManager.encodeUpload` of the dispute `disputeConfirmation` signs. */

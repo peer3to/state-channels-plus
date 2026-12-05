@@ -124,6 +124,18 @@ genesis (`WrongGenesisPastGenesisStaging`) the proof stays stored but is left ou
 is not added to `onChainSlashes`; while the chain still holds the genesis it is bundled and the
 author is added.
 
+Six `dispute()` cases store a real invalid-transition proof, measure the bytes of its
+`applyFraudProofs` call alone and in one multicall with the upload (`FraudProofDeliveryStaging`),
+and set the peer's per-transaction calldata limit on each side of those two sizes. At the multicall
+size one multicall carries both and the slash lands in the upload's transaction; one byte below it,
+and at the size of the proofs alone, the proofs are mined alone first (their slash log precedes the
+upload's commit log) and the plain upload lists the offender's slash; one byte below the proofs'
+size nothing is sent alone and the upload lists no slash; with the proof as its only reason it asks
+for an open window and the chain refuses it with `RaceConditionDisputeWindowNotOpen`. A lone send
+failed by the stub lets the same upload go and be refused, and `dispute()` then rejects with the
+failure; a lone send refused once with `RaceConditionBlockHeightTooOld` sends no upload, and the
+retry's lone send lands before an upload that lists the slash.
+
 ## Tests
 
 - `dispute admission refuses a changed fork before construction`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P27
@@ -170,6 +182,12 @@ author is added.
 - `no fraud proof, unfinalized fork → uploadDisputeWithCalldata alone`: UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P3
 - `a fraud proof, settled fork → multicall of applyFraudProofs + uploadDispute`: UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P1
 - `a fraud proof, unfinalized fork → multicall of applyFraudProofs + uploadDisputeWithCalldata`: none
+- `a fraud proof whose multicall with the upload is exactly at the calldata limit → one multicall of applyFraudProofs + uploadDispute, nothing sent alone, the offender slashed`: UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P8, REQ-FP-5-ZXW0J5.T2.P1
+- `a fraud proof whose multicall with the upload is one byte over the calldata limit → applyFraudProofs goes alone and is mined first, then uploadDispute alone lists the offender's slash and lands`: UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P9, REQ-FP-5-ZXW0J5.T2.P2
+- `a fraud proof whose applyFraudProofs alone is exactly at the calldata limit → it goes alone and is mined first, then uploadDispute alone lists the offender's slash and lands`: UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P10, REQ-FP-5-ZXW0J5.T2.P3
+- `a fraud proof whose applyFraudProofs alone is one byte over the calldata limit, and it is the dispute's only reason → it is not sent; uploadDispute alone lists no slash and asks for an open window, so the chain refuses it with RaceConditionDisputeWindowNotOpen, nobody is slashed and dispute() resolves`: UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P11, REQ-FP-5-ZXW0J5.T2.P4
+- `a fraud proof sent alone over the calldata limit whose send fails, and it is the dispute's only reason → uploadDispute alone lists no slash and asks for an open window, so the chain refuses it with RaceConditionDisputeWindowNotOpen, nobody is slashed, and dispute() rejects with the lone send's failure`: UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P12, REQ-FP-5-ZXW0J5.T2.P5
+- `a fraud proof sent alone over the calldata limit that the chain refuses as one it no longer judges (RaceConditionBlockHeightTooOld) → no upload goes with it, the dispute is built again, its proof goes alone again and lands, and the upload lists the offender's slash`: UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P13, REQ-FP-5-ZXW0J5.T2.P6
 - `ErrorCantParticipateInDispute → dispute() resolves and the fork stays undisputed`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P4
 - `a view behind the chain's anchor (a leaver whose latest block the remaining participants' exit snapshot passed) → dispute() resolves {} with no upload and the fork stays undisputed`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P55
 - `an inbound block landing after construction refuses the upload → the retry loads the inbound run and lands at the chain's head`: REQ-DIS-2-PKVZ7E.T2.P1, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P34

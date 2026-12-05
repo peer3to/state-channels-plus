@@ -8,7 +8,7 @@ import Clock from "@/Clock";
 import ANetworkRpcMethods from "@/rpc/network/ANetworkRpcMethods";
 
 import type NetworkTransport from "@/transport/NetworkTransport";
-import type { BlockHeight, ForkId, Hash } from "@/types/types";
+import type { Address, BlockHeight, ForkId, Hash } from "@/types/types";
 import { Codec, Type } from "@/utils";
 import type {
     DisputeStruct,
@@ -205,6 +205,24 @@ export class DisputeRpcMethods extends ANetworkRpcMethods<DisputeService> {
             Codec.decode(encodedDisputeConfirmation, Type.DisputeConfirmation),
             Codec.decode(encodedAuditingData, Type.DisputeAuditingData)
         );
+    }
+
+    /**
+     * The calldata bytes of the fraud proofs this host's dispute of `forkId`
+     * carries, sent alone and in one multicall with its upload.
+     */
+    public fraudProofDeliveryBytes(
+        forkId: ForkId
+    ): Promise<{ proofsBytes: number; multicallBytes: number }> {
+        return this.service.fraudProofDeliveryBytes(forkId);
+    }
+
+    /**
+     * The calldata bytes of `applyFraudProofs` sending every fraud proof this
+     * host stored against `participant`, without building a dispute.
+     */
+    public storedFraudProofsAloneBytes(participant: Address): number {
+        return this.service.storedFraudProofsAloneBytes(participant);
     }
 
     /** Genesis state-snapshot for `forkId`, encoded (`Type.StateSnapshot`), or null. */

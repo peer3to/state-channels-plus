@@ -2,6 +2,10 @@ import { Status } from "@/types";
 import { DisputeFraudProofType, FraudProofType } from "@/types/sol-enums";
 import { committedDisputeLogs } from "@test/fixtures/DisputeWindowWorkflowStaging";
 import {
+    expectUploadAfterLoneProofs,
+    stageJoinerBypassProofsOverLimit
+} from "@test/fixtures/FraudProofDeliveryStaging";
+import {
     encodePayload,
     syncFromResponder,
     syncFromServedPayload
@@ -189,6 +193,50 @@ describe("E2E: Sync install decision", function () {
                 .query.isBlacklisted(relay.address)
                 .request()
         ).to.equal(false);
+    });
+
+    it("seated Charlie is served the colluders' side chain past his JOIN, and the proof of the two conflicting final histories with his upload is over his calldata limit → the proof goes alone and is mined first, slashing exactly Alice and Bob; then his dispute is uploaded alone in a later transaction and lists both slashes", async function () {
+        const h = TestSession.getHarness();
+        const { history, sync, headBefore, lone, uploads } =
+            await stageJoinerBypassProofsOverLimit(h);
+        const alice = h.getPeer(history.aliceIndex);
+        const bob = h.getPeer(history.bobIndex);
+        const charlie = h.getPeer(history.charlieIndex);
+        expect(sync).to.deep.equal({
+            synced: false,
+            rejections: [],
+            blacklisted: false,
+            latestHeight: headBefore
+        });
+
+        expect(lone).to.have.length(1);
+        expect(lone[0]).to.include({ error: null, waited: true });
+        expect([alice.address, bob.address]).to.include.members(
+            lone[0].participants
+        );
+        expect(
+            await readDisputeTransaction(
+                h,
+                charlie.address,
+                String(history.forkId)
+            )
+        ).to.deep.equal({
+            functions: ["uploadDispute"],
+            proofTypes: [],
+            historySlashes: []
+        });
+        const landed = uploads.filter((upload) => upload.revert === null);
+        expect(landed).to.have.length(1);
+        await expectUploadAfterLoneProofs(
+            h,
+            charlie.address,
+            [alice.address, bob.address],
+            landed[0]
+        );
+        await h.assert.dispute.slashedOnChainExactly([
+            alice.address,
+            bob.address
+        ]);
     });
 
     it("a spectator that synced the colluders' side chain past seated Charlie's JOIN joins the channel and then asks Charlie, whose final history kills its own → the request blames Charlie for nothing and the pending joiner disputes at once; Charlie kills that dispute with one final-history kill, which slashes exactly Alice and Bob and not the joiner, and the reduction continues Charlie's history with the joiner seated, and the joiner reduces onto that fork", async function () {

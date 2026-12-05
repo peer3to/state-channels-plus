@@ -117,6 +117,9 @@ type DisputeAttempt = {
     // the kill threw alone (sent alone, or checked alone after it reverted
     // our multicall): rethrown after our upload and its retry
     killAloneFailure?: { error: unknown };
+    // the fraud proofs threw alone (sent alone ahead of the upload, which then
+    // went without them): rethrown after our upload, its retry and the kill's
+    proofsAloneFailure?: { error: unknown };
 };
 
 /**
@@ -143,6 +146,18 @@ const MOOT_KILL_REFUSALS = new Set<ContractErrorName>([
     "RaceConditionGenesisTimestampNotAvailable",
     "RaceConditionUnexpectedBlockCalldataPosted",
     "RaceConditionBlockHeightTooOld"
+]);
+
+/**
+ * Refusals of a fraud proof the chain no longer judges: the snapshot passed
+ * the block it judges, or moved off the snapshot a conflicting-final-histories
+ * proof was built on. In the upload's multicall one reverts the whole
+ * transaction; sent alone, it is handled the same way: as the upload's
+ * refusal, so the dispute is built again (`retryDispute`).
+ */
+const STALE_FRAUD_PROOF_REFUSALS = new Set<ContractErrorName>([
+    "RaceConditionBlockHeightTooOld",
+    "RaceConditionAnchorSnapshotMoved"
 ]);
 
 /** The calls of a dispute's upload transaction, as a resend without the kill changes them. */
@@ -220,6 +235,11 @@ class DisputeManager {
      * - kill and upload over the calldata limit: the kill goes alone first,
      *   and its failure is thrown after our upload and its retry; one too
      *   large to send alone is not sent (`killDispute`).
+     * - fraud proofs and upload over the calldata limit: the proofs go alone
+     *   first (after a lone kill) and the upload lists their slashes once
+     *   they landed. Too large alone, or failed alone, they stay out and the
+     *   upload goes without them and their slashes; a failure is thrown after
+     *   our upload, its retry and the kill's failure.
      * - in a multicall the upload is best effort: the kill and fraud proofs
      *   land even when the upload is refused, handled as a refused lone upload.
      * - a kill that reverts the multicall: the upload is sent again without
@@ -265,17 +285,21 @@ class DisputeManager {
             if (options?.kill && !attempt.killSent)
                 await this.killDispute(options.kill);
         }
-        if (isSkipped) return {};
-        // The failed upload has released both the signing marker and dispute
-        // mutex. Recheck the timeout through its owner instead of resending it.
-        this.scheduleTimeoutRecheck(forkId, attempt);
-        // our marker dropped any posted block at ingest -> hand it back once
-        if (attempt.uploadFailed)
-            await this.handBackPostedBlock(forkId, attempt.postedTimeout);
-        if (attempt.rethrow !== undefined) throw attempt.rethrow;
-        // our own dispute is retried first; the kill's refusal surfaces after
-        const result = await this.retryDispute(forkId, attempt);
+        let result: { lostEvidenceRace?: CustomEvmError } = {};
+        if (!isSkipped) {
+            // The failed upload has released both the signing marker and dispute
+            // mutex. Recheck the timeout through its owner instead of resending it.
+            this.scheduleTimeoutRecheck(forkId, attempt);
+            // our marker dropped any posted block at ingest -> hand it back once
+            if (attempt.uploadFailed)
+                await this.handBackPostedBlock(forkId, attempt.postedTimeout);
+            if (attempt.rethrow !== undefined) throw attempt.rethrow;
+            // our own dispute is retried first; the kill's refusal surfaces after
+            result = await this.retryDispute(forkId, attempt);
+        }
+        // the lone sends' failures, in the order they were sent
         if (attempt.killAloneFailure) throw attempt.killAloneFailure.error;
+        if (attempt.proofsAloneFailure) throw attempt.proofsAloneFailure.error;
         return result;
     }
 
@@ -468,11 +492,13 @@ class DisputeManager {
      * through its latest block (a dispute replay never moves it).
      * undefined when the latest block is below the anchor (this view is
      * behind the chain) or the replay of a synced run is not finished.
+     * `withoutFraudProofs` leaves the stored fraud proofs and their slashes out.
      */
     public constructDispute(
         forkId: ForkId,
         options?: {
             latestStateProof?: Promise<BuiltStateProof | undefined>;
+            withoutFraudProofs?: boolean;
         }
     ): Promise<ConstructDisputeResult | undefined> {
         return this.disputeBuilder.constructDispute(forkId, options);
@@ -506,26 +532,8 @@ class DisputeManager {
         const constructed = await this.constructDispute(forkId, {
             latestStateProof: options?.latestStateProof
         });
-        if (!constructed) {
-            this.storage.disputes.storeDisputedFork(forkId, false);
-            this.logger.info(
-                "no dispute: this view is behind the chain's anchor, a synced run is not replayed to its end, or no valid dispute fits the upload cap",
-                { forkId, channelId: this.channelId }
-            );
-            return false;
-        }
-        const { dispute, auditingData, fraudProofsToApply } = constructed;
-        attempt.observedOnChainSlashes = constructed.observedOnChainSlashes;
-        attempt.submittedTimeout = dispute.input.timeout;
-        attempt.latestStateTimestamp = Number(
-            auditingData.latestStateSnapshot.timestamp
-        );
-
-        LoggerUtils.logDisputeInitiated(
-            this.logger,
-            dispute,
-            fraudProofsToApply
-        );
+        if (!constructed) return this.skipUnconstructed(forkId);
+        this.startAttempt(constructed, attempt);
 
         // Without fraud proofs no gas limit is passed: the chain signer
         // sends each upload with its estimate plus headroom (see
@@ -533,16 +541,18 @@ class DisputeManager {
         // this protects against). A fraud-proof replay must also be
         // funded upfront (see fraudProofGasLimit).
 
-        const delivery = await this.planDelivery(
+        const planned = await this.planDelivery(
             forkId,
             constructed,
             options,
             killProof,
             attempt
         );
+        if (!planned) return this.skipUnconstructed(forkId);
+        const { delivery } = planned;
         const receipt = await this.sendUntilMined(
             forkId,
-            constructed,
+            planned.constructed,
             killProof,
             delivery,
             attempt
@@ -559,6 +569,35 @@ class DisputeManager {
             throw refusal;
         }
         return true;
+    }
+
+    /** No dispute was constructed for `forkId`: the dispute marker rolls back, nothing is sent. */
+    private skipUnconstructed(forkId: ForkId): false {
+        this.storage.disputes.storeDisputedFork(forkId, false);
+        this.logger.info(
+            "no dispute: this view is behind the chain's anchor, a synced run is not replayed to its end, or no valid dispute fits the upload cap",
+            { forkId, channelId: this.channelId }
+        );
+        return false;
+    }
+
+    /** Records in `attempt` what the steps after the upload read of the dispute it sends, and logs its initiation. */
+    private startAttempt(
+        constructed: ConstructDisputeResult,
+        attempt: DisputeAttempt
+    ): void {
+        const { dispute, auditingData, fraudProofsToApply } = constructed;
+        attempt.observedOnChainSlashes = constructed.observedOnChainSlashes;
+        attempt.submittedTimeout = dispute.input.timeout;
+        attempt.latestStateTimestamp = Number(
+            auditingData.latestStateSnapshot.timestamp
+        );
+
+        LoggerUtils.logDisputeInitiated(
+            this.logger,
+            dispute,
+            fraudProofsToApply
+        );
     }
 
     /**
@@ -588,10 +627,18 @@ class DisputeManager {
     }
 
     /**
-     * The calls of the upload transaction: the fraud proofs and the upload,
-     * with the kill first when it fits the calldata limit with them
-     * (`planKillDelivery`). A kill that does not fit is sent alone here,
-     * before the upload; its failure is kept in `attempt`.
+     * The calls of the upload transaction and the dispute it uploads: the
+     * fraud proofs and the upload, with the kill first when it fits the
+     * calldata limit with them (`planKillDelivery`). A kill that does not fit
+     * is sent alone here, before the upload; its failure is kept in
+     * `attempt`. The fraud proofs follow the same rule against the upload:
+     * when they do not fit with it, they are sent alone here (after a lone
+     * kill) and mined before the upload, which lists their slashes. Too large
+     * alone, or failed alone, they stay out and the dispute is built again
+     * without them and their slashes; a failure is kept in `attempt`, except
+     * a proof the chain no longer judges (`STALE_FRAUD_PROOF_REFUSALS`),
+     * which throws as the upload's refusal. Undefined when that build
+     * constructs no dispute.
      */
     private async planDelivery(
         forkId: ForkId,
@@ -599,7 +646,10 @@ class DisputeManager {
         options: DisputeOptions | undefined,
         killProof: DisputeFraudProofStruct | undefined,
         attempt: DisputeAttempt
-    ): Promise<DisputeDelivery> {
+    ): Promise<
+        | { delivery: DisputeDelivery; constructed: ConstructDisputeResult }
+        | undefined
+    > {
         const {
             dispute,
             disputeConfirmation,
@@ -611,16 +661,16 @@ class DisputeManager {
             disputeConfirmation,
             auditingData
         );
-        const calls: string[] = [];
-        if (fraudProofsToApply.length > 0)
-            calls.push(
-                (
-                    await this.stateChannelManagerContract.applyFraudProofs.populateTransaction(
-                        fraudProofsToApply,
-                        { channelId: this.channelId }
-                    )
-                ).data
-            );
+        const proofsCalldata =
+            fraudProofsToApply.length > 0
+                ? (
+                      await this.stateChannelManagerContract.applyFraudProofs.populateTransaction(
+                          fraudProofsToApply,
+                          { channelId: this.channelId }
+                      )
+                  ).data
+                : undefined;
+        const calls: string[] = proofsCalldata ? [proofsCalldata] : [];
         const kill = killProof ? this.encodeKill(killProof) : undefined;
         const killDelivery =
             kill === undefined
@@ -658,12 +708,145 @@ class DisputeManager {
         }
         // a kill too large to send alone stays out: `killDispute` in the
         // finally of `dispute` logs it and sends nothing
+
+        // the fraud proofs fit with the upload whenever the kill does
+        const proofsDelivery =
+            proofsCalldata === undefined
+                ? undefined
+                : planKillDelivery(
+                      ethers.dataLength(proofsCalldata),
+                      this.multicallBytes([
+                          proofsCalldata,
+                          uploadDisputeCalldata
+                      ]),
+                      this.maxTransactionBytes
+                  );
+        if (
+            proofsDelivery !== undefined &&
+            proofsDelivery !== KillDelivery.InMulticall
+        ) {
+            // the upload goes alone: the kill is not in a multicall here
+            const delivery: DisputeDelivery = {
+                calls: [],
+                isKillInMulticall: false,
+                bestEffort: false
+            };
+            if (
+                proofsDelivery === KillDelivery.Alone &&
+                (await this.sendFraudProofsAlone(
+                    forkId,
+                    fraudProofsToApply,
+                    proofsCalldata!,
+                    attempt
+                ))
+            )
+                // their slashes are on chain now: the dispute as built lists them
+                return { delivery, constructed };
+            if (proofsDelivery === KillDelivery.NotSent)
+                this.logger.warn(
+                    "dispute: the fraud proofs exceed the transaction calldata limit, our dispute is uploaded without them",
+                    {
+                        forkId,
+                        channelId: this.channelId,
+                        ...LoggerUtils.getTransactionSizeMetadata(
+                            ethers.dataLength(proofsCalldata!),
+                            this.maxTransactionBytes
+                        )
+                    }
+                );
+            const withoutProofs = await this.constructDispute(forkId, {
+                latestStateProof: options?.latestStateProof,
+                withoutFraudProofs: true
+            });
+            if (!withoutProofs) return undefined;
+            this.startAttempt(withoutProofs, attempt);
+            return { delivery, constructed: withoutProofs };
+        }
         const bestEffort = calls.length > 0;
         // the kill and fraud proofs land before the upload (which counts
         // the fraud proofs' slashes, not the kill's), and stay landed when
         // the upload is refused
         if (bestEffort) calls.push(uploadDisputeCalldata);
-        return { calls, isKillInMulticall, bestEffort };
+        return {
+            delivery: { calls, isKillInMulticall, bestEffort },
+            constructed
+        };
+    }
+
+    /**
+     * Sends `fraudProofs` alone ahead of the upload (their call
+     * `proofsCalldata`) and waits until it is mined. True when it landed.
+     * A refusal of a proof the chain no longer judges
+     * (`STALE_FRAUD_PROOF_REFUSALS`) throws; any other failure is kept in
+     * `attempt` and gives false.
+     */
+    private async sendFraudProofsAlone(
+        forkId: ForkId,
+        fraudProofs: FraudProofStruct[],
+        proofsCalldata: string,
+        attempt: DisputeAttempt
+    ): Promise<boolean> {
+        let txResponse: ethers.ContractTransactionResponse | undefined;
+        // a replaying send's capped limit, kept by a retry of its revert
+        let replayGasLimit: bigint | undefined;
+        try {
+            const replays = fraudProofs.some(replaysStateTransition);
+            const gasLimit = await this.fraudProofGasLimit(
+                this.estimateGas(proofsCalldata),
+                replays
+            );
+            if (replays) replayGasLimit = gasLimit;
+            txResponse =
+                await this.stateChannelManagerContract.applyFraudProofs(
+                    fraudProofs,
+                    { channelId: this.channelId },
+                    { gasLimit }
+                );
+            await txResponse.wait();
+            return true;
+        } catch (error) {
+            let failure: unknown = error;
+            // a mined send without revert data is checked and sent again, as
+            // a kill's; a stale proof's refusal is thrown, also from that check
+            const throwRefusal = (refusal: CustomEvmError) => {
+                throw refusal;
+            };
+            try {
+                if (
+                    await tryHandleEvmError(error, {
+                        tx: txResponse,
+                        gasLimit: replayGasLimit,
+                        logger: this.logger,
+                        forkId,
+                        signer: this.signer,
+                        handlers: Object.fromEntries(
+                            [...STALE_FRAUD_PROOF_REFUSALS].map((name) => [
+                                name,
+                                throwRefusal
+                            ])
+                        )
+                    })
+                )
+                    return true;
+            } catch (thrown) {
+                failure = thrown;
+            }
+            const refusal = tryDecodeCustomError(failure);
+            if (refusal && STALE_FRAUD_PROOF_REFUSALS.has(refusal.name))
+                throw refusal;
+            // our upload still goes, without the proofs' slashes, and the
+            // failure is rethrown after it
+            this.logger.warn(
+                "dispute: the fraud proofs sent alone failed, our dispute is uploaded without them",
+                {
+                    forkId,
+                    channelId: this.channelId,
+                    error: errorMessage(failure)
+                }
+            );
+            attempt.proofsAloneFailure = { error: failure };
+            return false;
+        }
     }
 
     /**

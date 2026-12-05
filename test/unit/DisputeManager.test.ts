@@ -30,12 +30,21 @@ import {
     assertAdmittedBlockPrecedesDispute,
     assertBlockWorkAfterDisputeRollback
 } from "@test/fixtures/DisputeSigningStaging";
-import { minedOwnUploadAndEncoding } from "@test/fixtures/DisputeWindowWorkflowStaging";
+import {
+    commitmentOf,
+    committedDisputeLogs,
+    minedOwnUploadAndEncoding
+} from "@test/fixtures/DisputeWindowWorkflowStaging";
 import {
     MISMATCH_TIMEOUT_ERROR,
     mismatchRefusalArgs
 } from "@test/fixtures/EarlyTimeoutRetryStaging";
 import { waitForCommittedDisputeOf } from "@test/fixtures/EvidenceComparisonStaging";
+import {
+    disputeUnderFraudProofLimit,
+    expectReasonlessUploadRefused,
+    expectUploadAfterLoneProofs
+} from "@test/fixtures/FraudProofDeliveryStaging";
 import { stageOutboundAroundAnchor } from "@test/fixtures/HistoricSyncStaging";
 import {
     runKillSentAfterKillPeriod,
@@ -1708,6 +1717,156 @@ describe("Unit: DisputeManager", function () {
             expect(
                 h.event.getEventCallCount(peer.index, "onInitiatingDispute")
             ).to.equal(1);
+        });
+    });
+
+    // where the fraud proofs go when they and the upload meet the
+    // per-transaction calldata limit: the kill's delivery rule, applied to
+    // the applyFraudProofs call
+    describe("dispute → fraud proofs and the calldata limit", function () {
+        it("a fraud proof whose multicall with the upload is exactly at the calldata limit → one multicall of applyFraudProofs + uploadDispute, nothing sent alone, the offender slashed", async function () {
+            const h = TestSession.getHarness();
+            const { peer, offender, failure, uploads, lone, offenderSlashes } =
+                await disputeUnderFraudProofLimit(h, {
+                    limitOf: (bytes) => bytes.multicallBytes
+                });
+
+            expect(failure).to.equal(undefined);
+            expect(lone).to.deep.equal([]);
+            expect(uploads).to.have.length(1);
+            const [upload] = uploads;
+            expect(upload.method).to.equal("multicallBestEffortLast");
+            expect(upload.innerMethods).to.deep.equal([
+                "applyFraudProofs",
+                "uploadDispute"
+            ]);
+            expect(upload.fraudProofParticipants).to.deep.equal([
+                offender.address
+            ]);
+            expect(upload.revert).to.equal(null);
+            const dispute = Codec.decode(upload.encodedDispute, Type.Dispute);
+            expect(dispute.input.disputer).to.equal(peer.address);
+            expect(dispute.input.onChainSlashes).to.deep.equal([
+                offender.address
+            ]);
+            // the slash and the upload land in one transaction
+            expect(offenderSlashes).to.have.length(1);
+            const commit = (await committedDisputeLogs(h)).find(
+                (log) => log.commitment === commitmentOf(dispute)
+            );
+            expect(commit?.transactionHash).to.equal(
+                offenderSlashes[0].transactionHash
+            );
+        });
+
+        it("a fraud proof whose multicall with the upload is one byte over the calldata limit → applyFraudProofs goes alone and is mined first, then uploadDispute alone lists the offender's slash and lands", async function () {
+            const h = TestSession.getHarness();
+            const { peer, offender, failure, uploads, lone } =
+                await disputeUnderFraudProofLimit(h, {
+                    limitOf: (bytes) => bytes.multicallBytes - 1
+                });
+
+            expect(failure).to.equal(undefined);
+            expect(lone).to.have.length(1);
+            expect(lone[0]).to.include({ error: null, waited: true });
+            expect(lone[0].participants).to.deep.equal([offender.address]);
+            // a replaying proof is funded upfront, as in the multicall
+            expect(
+                BigInt(lone[0].gasLimit!) >
+                    (await h.channelManager.getStateTransitionReplayGas())
+            ).to.equal(true);
+            expect(uploads).to.have.length(1);
+            await expectUploadAfterLoneProofs(
+                h,
+                peer.address,
+                [offender.address],
+                uploads[0]
+            );
+        });
+
+        it("a fraud proof whose applyFraudProofs alone is exactly at the calldata limit → it goes alone and is mined first, then uploadDispute alone lists the offender's slash and lands", async function () {
+            const h = TestSession.getHarness();
+            const { peer, offender, failure, uploads, lone } =
+                await disputeUnderFraudProofLimit(h, {
+                    limitOf: (bytes) => bytes.proofsBytes
+                });
+
+            expect(failure).to.equal(undefined);
+            expect(lone).to.have.length(1);
+            expect(lone[0]).to.include({ error: null, waited: true });
+            expect(lone[0].participants).to.deep.equal([offender.address]);
+            expect(uploads).to.have.length(1);
+            await expectUploadAfterLoneProofs(
+                h,
+                peer.address,
+                [offender.address],
+                uploads[0]
+            );
+        });
+
+        it("a fraud proof whose applyFraudProofs alone is one byte over the calldata limit, and it is the dispute's only reason → it is not sent; uploadDispute alone lists no slash and asks for an open window, so the chain refuses it with RaceConditionDisputeWindowNotOpen, nobody is slashed and dispute() resolves", async function () {
+            const h = TestSession.getHarness();
+            const { peer, failure, uploads, lone, offenderSlashes } =
+                await disputeUnderFraudProofLimit(h, {
+                    limitOf: (bytes) => bytes.proofsBytes - 1
+                });
+
+            expect(failure).to.equal(undefined);
+            expect(lone).to.deep.equal([]);
+            expect(uploads).to.have.length(1);
+            expectReasonlessUploadRefused(uploads[0], peer.address);
+            expect(offenderSlashes).to.deep.equal([]);
+        });
+
+        it("a fraud proof sent alone over the calldata limit whose send fails, and it is the dispute's only reason → uploadDispute alone lists no slash and asks for an open window, so the chain refuses it with RaceConditionDisputeWindowNotOpen, nobody is slashed, and dispute() rejects with the lone send's failure", async function () {
+            const h = TestSession.getHarness();
+            const { peer, offender, failure, uploads, lone, offenderSlashes } =
+                await disputeUnderFraudProofLimit(h, {
+                    limitOf: (bytes) => bytes.multicallBytes - 1,
+                    aloneFailure: {
+                        message: "the lone fraud proofs failed",
+                        at: "send"
+                    }
+                });
+
+            expect(lone).to.have.length(1);
+            expect(lone[0].participants).to.deep.equal([offender.address]);
+            expect(lone[0].error).to.equal("the lone fraud proofs failed");
+            expect(uploads).to.have.length(1);
+            expectReasonlessUploadRefused(uploads[0], peer.address);
+            expect(offenderSlashes).to.deep.equal([]);
+            // rethrown once the upload was sent
+            expect(failure).to.include("the lone fraud proofs failed");
+        });
+
+        it("a fraud proof sent alone over the calldata limit that the chain refuses as one it no longer judges (RaceConditionBlockHeightTooOld) → no upload goes with it, the dispute is built again, its proof goes alone again and lands, and the upload lists the offender's slash", async function () {
+            const h = TestSession.getHarness();
+            const { peer, offender, failure, uploads, lone } =
+                await disputeUnderFraudProofLimit(h, {
+                    limitOf: (bytes) => bytes.multicallBytes - 1,
+                    aloneFailure: {
+                        customError: "RaceConditionBlockHeightTooOld",
+                        at: "send",
+                        times: 1
+                    }
+                });
+
+            expect(failure).to.equal(undefined);
+            const [refused, landed, ...rest] = lone;
+            expect(rest).to.deep.equal([]);
+            expect(refused.customError).to.equal(
+                "RaceConditionBlockHeightTooOld"
+            );
+            expect(landed).to.include({ error: null, waited: true });
+            expect(landed.participants).to.deep.equal([offender.address]);
+            // the refused attempt sent no upload
+            expect(uploads).to.have.length(1);
+            await expectUploadAfterLoneProofs(
+                h,
+                peer.address,
+                [offender.address],
+                uploads[0]
+            );
         });
     });
 

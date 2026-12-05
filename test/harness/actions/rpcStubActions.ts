@@ -1490,6 +1490,28 @@ export class RpcStubActions<
     }
 
     /**
+     * Record each `applyFraudProofs` a peer sends alone, ahead of a dispute
+     * upload that does not fit with it (the real transaction still runs).
+     * With `failWith` the send fails as that spec says instead.
+     */
+    async recordFraudProofsAlone(
+        peerIndex: number,
+        options: { failWith?: DisputeSubmissionFailureSpec } = {}
+    ): Promise<{
+        applies: () => Promise<RecordedFraudProofApply[]>;
+        restore: () => Promise<void>;
+    }> {
+        const ctl = () => this.peerStub(peerIndex);
+        await ctl().stubRecordFraudProofsAlone(options.failWith).request();
+        return {
+            applies: () => ctl().getRecordedFraudProofsAlone().request(),
+            restore: async () => {
+                await ctl().restoreFraudProofsAlone().request();
+            }
+        };
+    }
+
+    /**
      * Record a peer's reads of the manager's replay requirement (still
      * forwarded to the chain); the first `failFirst` reads reject instead.
      * `hold` parks each read, recorded as pending, until `release`.
