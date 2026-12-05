@@ -326,6 +326,11 @@ with those assumptions and disclose those assumptions." `reduce` is unchanged; i
 - The kills are transactions. They need a live honest participant or its watchtower in the kill
   period ([trust-model.md](../security/trust-model.md), A7, A8 and A10). When nobody sends a needed kill, the known limit
   above applies.
+- Known limit (2026-12-05), from these rules and not tested: a forked branch that only a joiner
+  outside a final point's participants signs from that point's height on gives the final-history
+  kill an empty slash set, so no kill removes it
+  ([`OQ-SPEC-OMIT-1-78TWZY` (The one-milestone omitted-data dispute)](../open-questions.md#oq-spec-omit-1-78twzy)). The node uploads its newer view, but `reduce`
+  picks the highest `transactionCnt`: when that branch's forged tail is higher, its dispute wins.
 - The slash set and the inbound tip are read from the chain at window expiry, not from the disputes,
   so a dispute that lists fewer slashes or an older inbound tip changes neither.
 - The regression kill compares inbound at an agreed block B of the dispute's last milestone that

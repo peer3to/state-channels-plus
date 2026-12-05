@@ -770,6 +770,47 @@ older anchor. The kept record is unit-tested
 owner's rule: no extra retention for the fallback; keep the record. Later fix, not selected for scheduling: a synchronization installs
 an equal final point when the record's anchor is below the chain anchor.
 
+## Block 0 that keeps the genesis snapshot data
+
+<a id="find-genesis-like-1-cp58jb"></a>
+
+### FIND-GENESIS-LIKE-1-CP58JB — Places that still read a block 0 with the genesis data as the genesis
+
+`StateSnapshot.isGenesis` (`src/models/StateSnapshot.ts:106`) is true when `forkID ===
+snapshotDataHash`. A block 0 that leaves the state unchanged keeps the genesis snapshot data, so
+the check is also true for that block's snapshot. Commit `b9cfadd50` fixed the stored proof's view
+for that case (`StateProofModule.toView` now reads the next height from the stored record, and
+`isLinkedToHead` no longer asks `isGenesis`), with unit tests ("block 0 keeps the genesis snapshot
+data …", [`REQ-PROOFSTORE-9-H50Z18.T1.P33`](../specification/storage/proof-store.md#req-proofstore-9-h50z18.t1.p33) and
+[`REQ-PROOFSTORE-9-H50Z18.T1.P34`](../specification/storage/proof-store.md#req-proofstore-9-h50z18.t1.p34)).
+
+The same check still decides in these places, and none has a test with such a block 0, so their
+behaviour there is unverified:
+
+- `StateProofModule.knowsPoint` (`src/stateProof/StateProofModule.ts:852`).
+- `StateProofModule.getHeldHopStartBelow` (`src/stateProof/StateProofModule.ts:944`).
+- The final height of a received final point, `finalized.isGenesis ? -1 : …`, in
+  `StateProofModule.unsafeMergeReceived` (`src/stateProof/StateProofModule.ts:1500`).
+- The prune keep-set, `StateSnapshot.from(stored.anchorSnapshot).isGenesis`, in
+  `StateProofModule.prune` (`src/stateProof/StateProofModule.ts:2644`).
+- `StateProofModule.getHeadAbove` (`src/stateProof/StateProofModule.ts:2738`).
+- `StateProofModule.isLaterSnapshot` (`src/stateProof/StateProofModule.ts:3060-3061`).
+- `selectReceivedHops` (`src/stateProof/proofHelpers.ts:63`).
+- Also: `StateProofModule.resetStoredProof` (`src/stateProof/StateProofModule.ts:1319`) and
+  `StateProofModule.stageReceivedProof` (`src/stateProof/StateProofModule.ts:1585` and `:1595`).
+
+The affected requirements are [`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../specification/storage/proof-store.md#req-proofstore-8-r38ky5),
+[`REQ-PROOFSTORE-9-H50Z18` (The tail and the head)](../specification/storage/proof-store.md#req-proofstore-9-h50z18) and
+[`REQ-PROOFSTORE-10-0TA996` (The verdict on a received proof)](../specification/storage/proof-store.md#req-proofstore-10-0ta996). Not proven wrong, not proven right.
+
+**Open for the design owner:** separately, `StateSnapshotStorage.storeStateSnapshot`
+(`src/storage/StateSnapshotStorage.ts:32-33`) indexes any snapshot whose `isGenesis` is true as
+the fork's genesis, so such a block 0's snapshot replaces the genesis snapshot under its fork. This
+is unchanged from the base branch.
+
+**Status:** Open (2026-12-05); known limit. To be closed outside this change, with a failing test
+per place first.
+
 ## Wrong posted finalized-state bytes
 
 <a id="find-audit-posted-state-1-0j61v1"></a>
@@ -3830,7 +3871,8 @@ or past the divergence, past H's latest block, or onto a block H or the final hi
 hold, or when the kill no longer holds there. A rebuilt proof then follows the delivery rule of the
 fraud proofs, so one too large to send alone is not sent. **Proposed, for the design owner (2026-12-05):**
 every dispute build rebuilds a stale proof, not only the retry after the refusal, and the rebuilt
-proof is not stored; the stored proof stays as received. A slash set that holds the sending node's own address, which arises only when the
+proof is not stored; the stored proof stays as received. Each stored proof is judged once per chain
+snapshot. A slash set that holds the sending node's own address, which arises only when the
 node's own key signed both histories, slashes the sender in the same call and its own upload then
 fails.
 
@@ -3853,7 +3895,8 @@ Checked (2026-12-04):
   again; any other failure lets the upload go without the proofs' slashes and is rethrown after the
   upload, its retry and a lone kill's failure. An upload left without the proofs that were its
   only reason asks for an open dispute window, so the chain refuses it while none is open. The
-  fraud proofs go as one call and are not split among transactions.
+  known limits of this delivery are stated once, in
+  [dispute processing](../specification/disputes/dispute-processing.md#stage-2--construction-and-submission-disputer-role) step 6.
 
 **Status:** Open (2026-12-04), for the design owner; known limit, no chain path today.
 

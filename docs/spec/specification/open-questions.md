@@ -1058,8 +1058,8 @@ snapshot itself. Do not wait for a designated poster or require two hops. Other 
 post; that is fine for now." Every committed participant whose record is due posts; one post lands
 and the chain refuses the others
 ([`REQ-PROOFSTORE-11-JKK01Y` (A snapshot update when the stored proof grows)](storage/proof-store.md#req-proofstore-11-jkk01y)). Coordinated posting is future work.
-**Proposed, for the design owner (2026-12-04): implementation choice of the byte limit, which the
-design owner leaves open:** the record is due when its hops encode to more than half of the dispute
+**Decided (2026-12-04): implementation choice that the design owner's point 6 leaves to the
+author ("You may choose the exact byte limit."):** the record is due when its hops encode to more than half of the dispute
 upload cap, so a dispute built from it keeps room under the cap for its tail and fixed part. **Decided (2026-12-04):
 implementation choice:** the check runs after each advance of the stored proof. A refusal to post
 is not a fault (alternative (3) is not taken).

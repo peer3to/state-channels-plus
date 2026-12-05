@@ -72,8 +72,13 @@ one, and escalate.
    again; it is sent by the delivery rule of step 6 when the chain accepts it there, and left out
    of that dispute otherwise ([`REQ-FP-10-2FZ8GT` (Two conflicting final histories)](fraud-proofs.md#req-fp-10-2fz8gt)). **Proposed, for the design owner (2026-12-05):**
    every dispute build does this, not only the retry after a `RaceConditionAnchorSnapshotMoved`
-   refusal, and the rebuilt proof is not stored: the stored proof stays as it was built, and a
-   proof that does not hold on the current snapshot is judged again on each build.
+   refusal, and the rebuilt proof is not stored: the stored proof stays as it was built. The node
+   judges each stored proof once per chain snapshot and keeps only the current snapshot's
+   judgements, so a proof that does not hold there is warned about once. The dispute lists only
+   the rebuilt proof's slashes; when that set leaves out the participant the proof is stored under,
+   the node tries that participant's next stored proof. Known limit: the rebuild tries only the
+   stored proof's one kill; it does not search for another kill that would hold on the new
+   snapshot.
 3. **Timeout claim** if held at the proof's latest block height + 1 (a lower held claim names a
    height the node passed and is dropped; a higher one stays held and is not attached,
    [`REQ-DISPUTE-PIPE-13-R2QJZN`](dispute-processing.md#req-dispute-pipe-13-r2qjzn)); **auditing data** (genesis snapshot data, per-milestone snapshots,
@@ -110,7 +115,17 @@ one, and escalate.
    of the lone send lets the upload go without those proofs and their slashes, and the failure is
    reported after the upload, its retry and a lone kill's failure. An upload left without the
    proofs that were its only reason asks for an open dispute window, so the chain refuses it while
-   none is open. Classify races: ineligibility (the node was slashed), a window
+   none is open. After the lone proofs land, the node reads the chain's slash set again: the upload
+   lists their slashes only while the chain holds every slash it lists, since an upload listing a
+   slash the chain lacks is disprovable ([`REQ-FP-5-ZXW0J5`](fraud-proofs.md#req-fp-5-zxw0j5)); a same-fork snapshot post that clears
+   them first makes the node build the dispute again from the chain's set, without the fraud
+   proofs. Known limits: a snapshot post mined between that read and the upload still clears the
+   slashes, and the upload is then killed with `DisputeOnChainSlashesNotSubset` and its disputer
+   slashed (the contracts are unchanged). The fraud proofs go as one call, all or none: one proof
+   too large leaves all of them out, and they are not split among transactions. After a lone send
+   that failed and an upload that landed, nothing sends those proofs again. A lone kill is sent
+   before the fraud proofs are planned, so three transactions can go where two would do (the kill
+   with the proofs, then the upload). Classify races: ineligibility (the node was slashed), a window
    opened too early for the timeout, or an expired evidence window (a lost evidence race: a no-op reported to the caller,
    [`OQ-SPEC-EVIDENCE-RACE-1-TKNWBJ` (Interpreting a lost evidence race)](../open-questions.md#oq-spec-evidence-race-1-tknwbj)); roll back the once-per-fork guard on failure. An upload carries the signer's estimate plus headroom, not a fixed gas limit, so a concurrent dispute landing between estimate and inclusion cannot push a late disputer out of gas and past the evidence window; in a replaying batch the replay requirement gives that margin while the batch stays under the cap.
 
@@ -219,17 +234,18 @@ counter punishing the submitter.
     refuses when it is checked alone, sends the node's own upload again without the kill; that kill
     is not sent again, and its refusal fails the dispute once the upload was handled. When that
     resent upload is refused for a reason the node retries, its own dispute is retried first and the
-    kill's refusal fails the dispute after the retry (Proposed, for the design owner (2026-12-04): an
-    upload-only resend, which the design owner's rule asks to explain separately; it is meant to make
-    the node's upload land). A kill the check alone refuses
+    kill's refusal fails the dispute after the retry (the explanation of an upload-only resend that the
+    design owner's point 7 asks for: "Explain any different actual failure separately; this does not
+    approve ignoring all errors." The resend is meant to make the node's upload land; it is not
+    approved). A kill the check alone refuses
     as moot follows the moot path: the upload is sent again without it and the kill goes alone after
-    it, with no dispute failure (Proposed, for the design owner (2026-12-04): an upload-only resend; a
-    refusal of a kill whose evidence no longer holds is the moot kill's no-op, not a dispute
-    failure). A check
+    it, with no dispute failure (the explanation point 7 asks for, not an approval, of this
+    upload-only resend: a refusal of a kill whose evidence no longer holds is the moot kill's no-op,
+    not a dispute failure). A check
     alone that fails without a refusal (a transport failure) also sends the upload again without the
     kill, and the kill goes alone after it, handled as a lone kill; a failure of that upload is the
-    upload's own (Proposed, for the design owner (2026-12-04): an upload-only resend; the node
-    cannot tell whether the kill caused the revert, and the upload alone does not depend on the
+    upload's own (the explanation point 7 asks for, not an approval, of this upload-only resend: the
+    node cannot tell whether the kill caused the revert, and the upload alone does not depend on the
     kill). Any other failure
     of the whole (a kill period already over, a kill the chain takes alone, a gas cap below the
     replay, a refused upload) is handled as the upload's failure, with no resend (Decided
