@@ -1,4 +1,6 @@
-# node:22.23.5-bookworm-slim; udx-native 1.22.3 (hyperswarm) segfaults on load on Node 20 and 22.12-22.13
+# node:22.23.5-bookworm-slim. udx-native 1.22.3 (via hyperswarm) segfaults on load on Node 20 and
+# 22.12-22.13; yarn.lock pins 1.21.3, but an install without it (a consumer's, the packed-tools test)
+# resolves 1.22.3.
 ARG NODE_IMAGE=node@sha256:be979e5523c76fa4d5ca4ebd3099078f220aa47ec39c48ad5b5df9314debd6eb
 ARG FOUNDRY_IMAGE=ghcr.io/foundry-rs/foundry@sha256:8347b728d5d393dac1c018691b36f506d23b9dcd78341d40ea0fcb11c3a19cdd
 # the parachain dev node for --parachain runs, published by peer3-parachain

@@ -14,7 +14,7 @@ On 2026-11-28 PR #3 took PR #8's node (`bebaa76`): keys are pushed as the blocks
 watched key stays watched until its subscription ends. On 2026-12-03 and 2026-12-04 three more farm
 runs measured requests per poker hand (Channel flows, Poker hands), the node's capacity with
 receive-only peers (Capacity with receive-only peers) and the node's time per block by stage (Node
-cost per block); their result files are in `docs/bench/`. On 2026-12-04 the gate ran with the light
+cost per block); their summaries are in `docs/bench/` and their per-run results in the bench archive. On 2026-12-04 the gate ran with the light
 client on (Farm validation, Run of 2026-12-04), the host thread's event loop was measured again (Worker
 placement) and the receive-only ramp ran with 9 peer hosts.
 
@@ -927,9 +927,9 @@ PR #9's gas change (the 2 failing `recording_test` tests of peer3-parachain).
 
 ### Where the data is
 
-The result files of the runs from 2026-12-03 on are in `docs/bench/`, one directory per run, with
-each run's summary; the poker results leave out the chain's blocks, and the farm hosts' addresses
-are replaced by their names. Their logs, and every file of the earlier runs, are in a bench archive
+The summaries of the runs from 2026-12-03 on are in `docs/bench/`, one directory per series; their
+per-run result files are in the bench archive under `docs-bench-630/`. In those result files the poker
+results leave out the chain's blocks, and the farm hosts' addresses are replaced by their names. Their logs, and every file of the earlier runs, are in a bench archive
 kept outside the repository (`lc-bench-results/`, one directory per day; the `README.md` of
 `2026-11-22/` names each run). Run names are UTC timestamps.
 
