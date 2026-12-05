@@ -14,6 +14,8 @@ const BLOCK_GAS_LIMIT = 30_000_000n;
 
 /** The gas of RETURNS_42 at the chain's prices: its intrinsic gas and 18 of execution; its proof size's gas, 594 x 14, is less. */
 const RETURNS_42_NEEDS = 21_018n;
+/** ADDRESS BALANCE POP STOP: reads the balance of its own address. */
+const READS_OWN_BALANCE = "0x30315000";
 /** A contract of 24,000 bytes of code, which STOPs at once. */
 const MUCH_CODE = "0x" + "00".repeat(24_000);
 /** The gas of the proof size of a call to MUCH_CODE: (199 + 108 + 93 + 76 + 24,000 + 108) = 24,584 bytes x 14. */
@@ -142,5 +144,14 @@ describe("LightClient call with a gas limit at the bounds", function () {
             await callWithGas(1_000_000n, RETURNS_42, precompileAddress(6)),
             "bn128 addition"
         ).to.have.property("kind", "return");
+    });
+
+    it("runs a call with a gas limit as the chain runs a transaction, its recipient warm: a call that reads its own balance returns at a gas limit it would run out of with its recipient cold", async function () {
+        // warm: 21,000 + ADDRESS 2 + BALANCE 100 + POP 2 = 21,104, and 21,104 x 100 < 22,216 x 95;
+        // cold, BALANCE costs 2,600: 23,604, above the limit
+        expect(await callWithGas(22_216n, READS_OWN_BALANCE)).to.have.property(
+            "kind",
+            "return"
+        );
     });
 });

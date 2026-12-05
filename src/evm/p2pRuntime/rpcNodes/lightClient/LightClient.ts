@@ -625,11 +625,15 @@ export class LightClient {
                             "The call's gas limit is above the block's or below its intrinsic gas"
                         );
                     await this.startMeter(chainEvm, meter, request);
+                    // the chain runs it as a transaction: its sender, recipient,
+                    // coinbase and precompiles start warm (a call that names an
+                    // access list goes to the node, see parseCall)
                     const result = await this.runCall(
                         chainEvm,
                         request,
                         environment,
-                        limit - intrinsic
+                        limit - intrinsic,
+                        []
                     );
                     if (meter.hasPriceGap)
                         throw new NotLocalError(
