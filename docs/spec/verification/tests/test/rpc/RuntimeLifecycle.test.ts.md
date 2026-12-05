@@ -53,10 +53,8 @@ The two root diagnostic cases retain service and method metadata without contrac
 - `collects new host errors after an earlier worker drain`: UNIT-TEST-RUNTIME-LIFECYCLE-1-GRZ48T.P12
 - `shares concurrent child quiescence and drains again after completion`: REQ-RUNTIME-3-VQXW59.T1.P23, UNIT-TEST-RUNTIME-LIFECYCLE-1-GRZ48T.P6
 - `quiesces a same-realm child without waiting on the realm's other detached work, which the top root drains`: UNIT-TEST-RUNTIME-LIFECYCLE-1-GRZ48T.P13, REQ-RUNTIME-3-VQXW59.T1.P102
-- `leaves the realm's other detached failures unadopted when a same-realm child disposes`: UNIT-TEST-ROOT-DISPOSAL-1-NMS66W.P11, REQ-RUNTIME-3-VQXW59.T1.P103
-- `adopts the realm's detached work when the top root disposes`: UNIT-TEST-ROOT-DISPOSAL-1-NMS66W.P11, REQ-RUNTIME-3-VQXW59.T1.P104
-- `drains the client realm's detached work at quiescence when the host is inline`: UNIT-TEST-RUNTIME-LIFECYCLE-1-GRZ48T.P14, REQ-RUNTIME-3-VQXW59.T1.P105
-- `leaves the client realm's detached work pending at quiescence when the host is a worker`: UNIT-TEST-RUNTIME-LIFECYCLE-1-GRZ48T.P14, REQ-RUNTIME-3-VQXW59.T1.P105
+- `leaves the realm's other detached failures unadopted when a same-realm child disposes, and adopts the realm's detached work when the top root disposes`: UNIT-TEST-ROOT-DISPOSAL-1-NMS66W.P11, REQ-RUNTIME-3-VQXW59.T1.P103, REQ-RUNTIME-3-VQXW59.T1.P104
+- `drains the client realm's detached work at quiescence when the host is inline, and leaves it pending when the host is a worker`: UNIT-TEST-RUNTIME-LIFECYCLE-1-GRZ48T.P14, REQ-RUNTIME-3-VQXW59.T1.P105
 - `finishes final cleanup when the parent closes during an admitted disposal`: REQ-RUNTIME-3-VQXW59.T1.P51, REQ-RUNTIME-3-VQXW59.T1.P84, UNIT-TEST-RUNTIME-LIFECYCLE-1-GRZ48T.P15
 - `exits the SDK worker after its parent is lost during disposal`: REQ-RUNTIME-3-VQXW59.T1.P52, UNIT-TEST-RUNTIME-LIFECYCLE-1-GRZ48T.P16
 - `exits the SDK worker after its failed setup loses the error reply`: REQ-RUNTIME-3-VQXW59.T1.P53, UNIT-TEST-RUNTIME-LIFECYCLE-1-GRZ48T.P17

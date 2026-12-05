@@ -22,8 +22,7 @@ array spelling have no test in this suite.
 ## Tests
 
 - `runs the sdk in a worker thread when nothing sets RUN_SDK_IN_THREAD`: REQ-RUN-13-27YE2T.T1.P2
-- `runs the light client in a worker thread when nothing sets LIGHT_CLIENT_DEDICATED_THREAD`: REQ-LC-13-A4P3HJ.T1.P14
-- `runs the light client in the host thread when LIGHT_CLIENT_DEDICATED_THREAD is false`: REQ-LC-13-A4P3HJ.T1.P14
+- `runs the light client in a worker thread when nothing sets LIGHT_CLIENT_DEDICATED_THREAD, and in the host thread when it is false`: REQ-LC-13-A4P3HJ.T1.P14
 - `applies peer3.config.ts as baseConfig`: REQ-CFG-1-W7C6C6.T1.P2
 - `parses HOLEPUNCH_RELAYER_URLS from env JSON array`: REQ-CFG-1-W7C6C6.T1.P3, REQ-CFG-2-FCY3ZR.T1.P3
 - `parses HOLEPUNCH_RELAYER_URLS from env comma-separated list`: REQ-CFG-3-9NKNSV.T1.P1, REQ-CFG-2-FCY3ZR.T1.P18

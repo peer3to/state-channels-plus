@@ -54,6 +54,4 @@ Real SDK roots and their actual message ports exercise store attachment, local o
 - `does not pass peer identity between inline roots`: UNIT-TEST-LOGGER-GOSSIP-1-MGTRF0.P32
 - `rapid channel updates reach both neighbours without echoing to their sender`: UNIT-TEST-LOGGER-GOSSIP-1-MGTRF0.P33, REQ-LOG-4-W5XR7Q.T1.P6
 - `updates the channel of every local store attached to the service`: UNIT-TEST-LOGGER-GOSSIP-1-MGTRF0.P34
-- `a context update by one logger of a shared family reaches a worker of another service`: UNIT-TEST-LOGGER-GOSSIP-1-MGTRF0.P35, REQ-LOG-4-W5XR7Q.T1.P7
-- `a relayed context update does not return to the logger that made it`: UNIT-TEST-LOGGER-GOSSIP-1-MGTRF0.P36, REQ-LOG-4-W5XR7Q.T1.P7
-- `an update that changes nothing is relayed to no worker`: UNIT-TEST-LOGGER-GOSSIP-1-MGTRF0.P37, REQ-LOG-4-W5XR7Q.T1.P7
+- `a context update by one logger of a shared family reaches a worker of another service, does not return to the logger that made it, and an update that changes nothing is relayed to no worker`: UNIT-TEST-LOGGER-GOSSIP-1-MGTRF0.P35, REQ-LOG-4-W5XR7Q.T1.P7, UNIT-TEST-LOGGER-GOSSIP-1-MGTRF0.P36, UNIT-TEST-LOGGER-GOSSIP-1-MGTRF0.P37
