@@ -165,8 +165,14 @@ export default class ContractExecutor extends AContractExecutor {
      * (about 30 calls) then blocks the loop for its whole sum. Holding the
      * mutex until a later timer turn queues those requests, and each one
      * starts in its own loop iteration.
+     *
+     * Each call is one transaction, so its journal ends here. The EVM's
+     * journal adds an entry for every committed call frame and only a VM
+     * transaction clears it; driven through `runCall` alone it kept every
+     * frame of the channel's life, and warm slots carried over between calls.
      */
     private release(): void {
+        this.evm.journal.cleanJournal();
         setTimeout(() => this.mutex.unlock(), 0);
     }
 

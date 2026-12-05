@@ -202,6 +202,39 @@ describe("ContractExecutor", function () {
         expect(afterValue).to.equal(beforeValue);
     });
 
+    it("keeps the EVM journal the same size over many calls and simulations", async function () {
+        const setValueFunction =
+            SimpleNumberStorage.interface.getFunction("setValue");
+        const journal = evm.journal as any;
+        const journalSize = () => ({
+            diffs: journal.journalDiff.length,
+            touched: journal.touched.size,
+            journalHeight: journal.journalHeight
+        });
+        await executeContractCall(
+            SimpleNumberStorage.interface.encodeFunctionData(setValueFunction, [
+                1n
+            ])
+        );
+        const afterOneCall = journalSize();
+
+        for (let i = 2n; i < 50n; i++) {
+            const data = SimpleNumberStorage.interface.encodeFunctionData(
+                setValueFunction,
+                [i]
+            );
+            await executeContractCall(data);
+            await simulateContractCall(data);
+        }
+
+        expect(journalSize()).to.deep.equal(afterOneCall);
+        expect(afterOneCall).to.deep.equal({
+            diffs: 1,
+            touched: 0,
+            journalHeight: 0
+        });
+    });
+
     it("should not expand the underlying EVM DB on simulated mutating calls", async function () {
         const setValueFunction =
             SimpleNumberStorage.interface.getFunction("setValue");
