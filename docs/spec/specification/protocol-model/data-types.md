@@ -167,9 +167,14 @@ Semantics: [../protocol/fraud-proofs.md](../disputes/fraud-proofs.md).
 | `DisputeFraudProof` | `proofType`, `participant`, `dispute`, `encodedProof` | A dispute-level fraud claim; carries the accused `Dispute` itself.                                                        |
 
 `FraudProofType` (block-level): `BlockDoubleSign`, `BlockInvalidStateTransition`, `WrongGenesis`,
-`InvalidTimestamp`, `ForgedInboundMessageBlock`. Payload structs:
+`InvalidTimestamp`, `ForgedInboundMessageBlock`, `ConflictingFinalHistories`. Payload structs:
 `BlockDoubleSignProof`, `BlockInvalidStateTransitionProof`, `WrongGenesisProof`,
-`InvalidTimestampProof`, `ForgedInboundMessageBlockProof`, plus `BlockEmptyProof` (marked in the unresolved design
+`InvalidTimestampProof`, `ForgedInboundMessageBlockProof`,
+`ConflictingFinalHistoriesProof { history, killType, encodedKill, anchorSnapshotHash, slashes }`
+(the history H as a `ProofWalkInput`, a final-history kill against it encoded by its
+`DisputeFraudProofType`, the hash of the chain snapshot both walks start from, and the kill's set S;
+its `participant` is one member of S, and the proof slashes all of S,
+[`REQ-FP-10-2FZ8GT` (Two conflicting final histories)](../disputes/fraud-proofs.md#req-fp-10-2fz8gt)), plus `BlockEmptyProof` (marked in the unresolved design
 for removal in favor of requiring transitions to actually change state).
 
 `DisputeFraudProofType` (dispute-level), each with a matching payload struct:
@@ -190,6 +195,7 @@ for removal in favor of requiring transitions to actually change state).
 | `DisputeInvalidBlockStructure`                                                                                               | contained a structurally invalid block.                                                                                |
 | `DisputeBlockAuthorNotParticipant`                                                                                           | contained a block authored by a non-participant.                                                                       |
 | `DisputeInvalidOutboundRun`                                                                                                  | posted an outbound run that does not link the current chain anchor's outbound head to its latest state's.              |
+| `DisputeFinalPointRegression`                                                                                                | holds a block of its last milestone, proven final above a proved final point, that consumed fewer inbound blocks.      |
 
 ## Assumptions and constraints
 

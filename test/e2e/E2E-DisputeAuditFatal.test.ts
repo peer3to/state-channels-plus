@@ -15,9 +15,11 @@ import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 
 /**
- * Plan 35 (milestone-only state proof), E21: each fatal audit workflow on a
- * live, committed dispute. The auditor's event pipeline fails with the
- * error; it stores no counter and sends no kill and no dispute.
+ * E21: audit workflows on a live, committed dispute that fail or cannot
+ * judge the proof. A failing read is fatal: the auditor's event pipeline
+ * fails with the error. Absent local data is no evidence: the proof is not
+ * judged, the dispute is stored as audited and the auditor's own dispute
+ * build runs. Neither stores a counter or sends a kill.
  */
 describe("E2E: fatal dispute audits", function () {
     it("E21: a verification read that throws during a live audit is fatal: no fraud proof, no kill, no dispute, and no fallback to the chain read", async function () {
@@ -69,7 +71,7 @@ describe("E2E: fatal dispute audits", function () {
         ).to.include(commitmentOf(spam));
     });
 
-    it("E21: an auditor missing the full finalized state its replay starts from is fatal: no fallback to a weaker check, no fraud proof, no kill, no dispute", async function () {
+    it("E21: an auditor missing the full finalized state its replay starts from does not judge the tail: no fraud proof, no kill; the dispute is stored as audited and its own dispute build runs, which stops on the same missing state", async function () {
         const h = TestSession.getHarness();
         const { forkId, leader, others, authored, height } =
             await stageOffWireBlock(h);
@@ -116,10 +118,19 @@ describe("E2E: fatal dispute audits", function () {
             async () => (await reads.observation()).local.reads > 0,
             h.event.protocolEventTimeoutMs()
         );
+        // the audit passes the dispute on; the own dispute build that
+        // follows needs this peer's latest state, which is the missing base
         await TestSession.settleDetached({
-            expectedErrorIncludes: "Dispute replay: the full state of the"
+            expectedErrorIncludes: "createDispute - missing state machine state"
         });
 
+        expect(
+            await h
+                .control(auditor)
+                .query.hasDisputeConfirmation(commitmentOf(opening))
+                .request(),
+            "the dispute is stored as audited"
+        ).to.equal(true);
         expect(
             await h.control(auditor).query.getDisputeFraudProofTypes().request()
         ).to.deep.equal([]);
@@ -130,7 +141,7 @@ describe("E2E: fatal dispute audits", function () {
         ).to.equal(height);
     });
 
-    it("E21: an auditor that cannot build the on-chain evidence for a proof it cannot verify (a milestone snapshot it must hold is missing) is fatal: no unsupported counter, no kill, no dispute", async function () {
+    it("E21: an auditor that cannot build the on-chain evidence for a proof it cannot verify (a milestone snapshot it must hold is missing) does not judge the proof: no unsupported counter, no kill; the dispute is stored as audited and its own dispute build, whose snapshot the stored proof holds, runs and adds no evidence", async function () {
         const h = TestSession.getHarness();
         const { forkId, writer, auditor, authored, height } =
             await stageAuditorBehindLastFinalBlock(h);
@@ -155,7 +166,10 @@ describe("E2E: fatal dispute audits", function () {
             auditor.index,
             "isCorrectLatestState"
         );
-        // the auditor signed the block but no longer holds its snapshot
+        const evidence = await h.rpcStub.recordEvidenceComparisons(
+            auditor.index
+        );
+        // the auditor signed the block but its snapshot store lost the snapshot
         expect(
             await h
                 .control(auditor)
@@ -178,11 +192,32 @@ describe("E2E: fatal dispute audits", function () {
             async () => (await reads.observation()).local.reads > 0,
             h.event.protocolEventTimeoutMs()
         );
-        await TestSession.settleDetached({
-            expectedErrorIncludes:
-                "lacks the milestone snapshots to prove it on chain"
-        });
+        // the audit passes the dispute on; the own dispute build that
+        // follows reads this peer's latest snapshot from the stored proof
+        await waitFor(
+            async () =>
+                (await evidence.audits()).some(
+                    ({ outcome }) => outcome !== "pending"
+                ),
+            h.event.protocolEventTimeoutMs()
+        );
+        expect(
+            (await evidence.audits()).map(({ outcome, answer }) => ({
+                outcome,
+                answer
+            }))
+        ).to.deep.equal([{ outcome: "resolved", answer: false }]);
+        expect(
+            (await evidence.comparisons()).map(({ outcome }) => outcome)
+        ).to.deep.equal(["resolved"]);
 
+        expect(
+            await h
+                .control(auditor)
+                .query.hasDisputeConfirmation(commitmentOf(opening))
+                .request(),
+            "the dispute is stored as audited"
+        ).to.equal(true);
         expect(
             await h.control(auditor).query.getDisputeFraudProofTypes().request()
         ).to.deep.equal([]);

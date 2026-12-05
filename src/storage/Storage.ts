@@ -1,6 +1,5 @@
 import { BlacklistStorage } from "./BlacklistStorage";
 import { BlockCalldataStorage } from "./BlockCalldataStorage";
-import { BlockStorage } from "./BlockStorage";
 import { DisputeFraudProofStorage } from "./DisputeFraudProofStorage";
 import { DisputeStorage } from "./DisputeStorage";
 import { EventSyncStorage } from "./EventSyncStorage";
@@ -8,24 +7,32 @@ import { ForceExitStorage } from "./ForceExitStorage";
 import { ForceJoinStorage } from "./ForceJoinStorage";
 import { FraudProofStorage } from "./FraudProofStorage";
 import { MessageBlockStorage } from "./MessageBlockStorage";
-import { ParticipantSetChangeStorage } from "./ParticipantSetChangeStorage";
-import { type BlockPredecessor, QueueStorage } from "./QueueStorage";
+import { QueueStorage } from "./QueueStorage";
 import { StateMachineStateStorage } from "./StateMachineStateStorage";
-import { StateSnapshotStorage } from "./StateSnapshotStorage";
+import {
+    type StateSnapshotHash,
+    StateSnapshotStorage
+} from "./StateSnapshotStorage";
+import { StoredProofStorage } from "./StoredProofStorage";
 
 import { TimeoutStorage } from "./TimeoutStorage";
-import { Block, BlockCoordinates, StateSnapshot } from "@/models";
-import { ForkId, Bytes, BlockOrSnapshot, Hash } from "@/types/types";
+import { StateSnapshot } from "@/models";
+import { ForkId, Bytes, Hash } from "@/types/types";
 import { Address } from "@/types/types";
 import { deepCopyProxy, getChecksumAddress } from "@/utils";
 
+/** What one prune deleted, per store. */
+export type PrunedPoints = {
+    snapshotCount: number;
+    stateCount: number;
+};
+
 export class Storage {
-    public readonly blocks: BlockStorage;
     public readonly inboundMessages: MessageBlockStorage;
     public readonly outboundMessages: MessageBlockStorage;
     public readonly stateSnapshots: StateSnapshotStorage;
     public readonly stateMachineStates: StateMachineStateStorage;
-    public readonly participantSetChanges: ParticipantSetChangeStorage;
+
     public readonly queues: QueueStorage;
     public readonly disputes: DisputeStorage;
     public readonly fraudProofs: FraudProofStorage;
@@ -36,18 +43,16 @@ export class Storage {
     public readonly blockCalldata: BlockCalldataStorage;
     public readonly eventSync: EventSyncStorage;
     public readonly blacklist: BlacklistStorage;
+    public readonly storedProofs: StoredProofStorage;
 
     // `maxChannelParticipants` comes from the deployed contract, so the queue's
     // retention bound follows the chain instead of restating it.
     constructor(maxChannelParticipants?: number) {
-        this.blocks = deepCopyProxy(new BlockStorage());
         this.inboundMessages = deepCopyProxy(new MessageBlockStorage());
         this.outboundMessages = deepCopyProxy(new MessageBlockStorage());
         this.stateSnapshots = deepCopyProxy(new StateSnapshotStorage());
         this.stateMachineStates = deepCopyProxy(new StateMachineStateStorage());
-        this.participantSetChanges = deepCopyProxy(
-            new ParticipantSetChangeStorage()
-        );
+
         this.queues = deepCopyProxy(new QueueStorage(maxChannelParticipants));
         this.disputes = deepCopyProxy(new DisputeStorage());
         this.fraudProofs = deepCopyProxy(new FraudProofStorage());
@@ -58,31 +63,72 @@ export class Storage {
         this.blockCalldata = deepCopyProxy(new BlockCalldataStorage());
         this.eventSync = deepCopyProxy(new EventSyncStorage());
         this.blacklist = deepCopyProxy(new BlacklistStorage());
+        // immutable: its readers are on hot paths and take no copy
+        this.storedProofs = new StoredProofStorage();
         return deepCopyProxy(this);
     }
 
     /**
-     * Get the state snapshot for given block coordinates.
-     *
-     * If height < 0 (previous to first block): returns the genesis state snapshot of that fork
-     * If height >= 0: gets the state snapshot from that block height
-     *
+     * Deletes the snapshots of `forkId` in neither set and the states no
+     * held snapshot needs: those of `statefulHashes` keep their state, the
+     * others of `pointHashes` do not. The fork genesis is kept, with its
+     * state only when it is in `statefulHashes`.
      */
-    getStateSnapshot(coordinates: BlockCoordinates): StateSnapshot | undefined {
-        const { forkId, height } = coordinates;
+    prunePoints(
+        forkId: ForkId,
+        statefulHashes: ReadonlySet<StateSnapshotHash>,
+        pointHashes: ReadonlySet<StateSnapshotHash>
+    ): PrunedPoints {
+        const genesis = this.stateSnapshots.getGenesisSnapshotByForkId(forkId);
+        const stateless = new Set(
+            [...pointHashes, ...(genesis ? [genesis.hash] : [])].filter(
+                (snapshotHash) => !statefulHashes.has(snapshotHash)
+            )
+        );
+        const statelessStateHashes = [...stateless].flatMap(
+            (snapshotHash) =>
+                this.stateSnapshots.getStateSnapshotByHash(snapshotHash)
+                    ?.stateMachineStateHash ?? []
+        );
+        const deletedStateHashes = this.stateSnapshots.deleteSnapshotsExcept(
+            forkId,
+            new Set([...statefulHashes, ...stateless])
+        );
+        return {
+            snapshotCount: deletedStateHashes.length,
+            stateCount: this.deleteUnreferencedStates(
+                [...deletedStateHashes, ...statelessStateHashes],
+                stateless
+            )
+        };
+    }
 
-        if (height < 0) {
-            return this.stateSnapshots.getGenesisSnapshotByForkId(forkId);
-        }
+    /**
+     * Deletes everything of `forkId`, a fork the chain anchor left: its
+     * snapshots (its genesis too) and their states.
+     */
+    pruneFork(forkId: ForkId): PrunedPoints {
+        const deletedStateHashes = this.stateSnapshots.deleteFork(forkId);
+        return {
+            snapshotCount: deletedStateHashes.length,
+            stateCount: this.deleteUnreferencedStates(deletedStateHashes)
+        };
+    }
 
-        const block = this.blocks.getBlock(forkId, height);
-        if (!block) {
-            return undefined;
-        }
+    /** The snapshot of `snapshotHash`: a held one, else a dispute audit result's. */
+    getSnapshotIncludingAudited(snapshotHash: Hash): StateSnapshot | undefined {
+        return (
+            this.stateSnapshots.getStateSnapshotByHash(snapshotHash) ??
+            this.disputes.getAuditedSnapshot(snapshotHash)
+        );
+    }
 
-        const stateSnapshotHash = block.stateSnapshotHash;
-
-        return this.stateSnapshots.getStateSnapshotByHash(stateSnapshotHash);
+    /** The state of `stateHash`: a held one, else a dispute audit result's. */
+    getStateIncludingAudited(stateHash: Hash): Bytes | undefined {
+        return (
+            this.stateMachineStates.getStateMachineState(stateHash) ??
+            this.disputes.getAuditedState(stateHash)
+        );
     }
 
     getGenesisStateMachineState(forkId: ForkId): Bytes | undefined {
@@ -96,80 +142,6 @@ export class Storage {
 
         return this.stateMachineStates.getStateMachineState(
             stateMachineStateHash
-        );
-    }
-
-    getPreviousStateSnapshot(
-        coordinates: BlockCoordinates
-    ): StateSnapshot | undefined {
-        return this.getStateSnapshot({
-            forkId: coordinates.forkId,
-            height: coordinates.height - 1
-        });
-    }
-
-    /** The block below `coordinates` (none at height 0) and the snapshot it results in (the fork genesis at height 0). */
-    getPreviousBlockAndSnapshot(coordinates: BlockCoordinates): {
-        block?: Block;
-        snapshot?: StateSnapshot;
-    } {
-        const { forkId, height } = coordinates;
-        return {
-            block:
-                height > 0
-                    ? this.blocks.getBlock(forkId, height - 1)
-                    : undefined,
-            snapshot: this.getPreviousStateSnapshot(coordinates)
-        };
-    }
-
-    /**
-     * `block` (none: the fork genesis) as a replay predecessor: with the
-     * snapshot it results in and that snapshot's state, when both are held.
-     */
-    getPredecessor(
-        forkId: ForkId,
-        block?: Block
-    ): BlockPredecessor | undefined {
-        const snapshot = block
-            ? this.stateSnapshots.getStateSnapshotByHash(
-                  block.stateSnapshotHash
-              )
-            : this.stateSnapshots.getGenesisSnapshotByForkId(forkId);
-        const state =
-            snapshot &&
-            this.stateMachineStates.getStateMachineState(
-                snapshot.stateMachineStateHash
-            );
-        if (!snapshot || state === undefined) return undefined;
-        return { block, snapshot, state };
-    }
-
-    getParticipantsUnion(
-        coordinates: BlockCoordinates,
-        resultingStateSnapshotHash?: Hash
-    ): Address[] {
-        const previousSnapshot = this.getPreviousStateSnapshot(coordinates);
-        let resultingSnapshot: StateSnapshot | undefined;
-        if (resultingStateSnapshotHash) {
-            resultingSnapshot = this.stateSnapshots.getStateSnapshotByHash(
-                resultingStateSnapshotHash
-            );
-        } else {
-            const block = this.blocks.getBlock(
-                coordinates.forkId,
-                coordinates.height
-            );
-            if (block) {
-                resultingSnapshot = this.stateSnapshots.getStateSnapshotByHash(
-                    block.stateSnapshotHash
-                );
-            }
-        }
-
-        return this.getParticipantsUnionFromSnapshots(
-            previousSnapshot,
-            resultingSnapshot
         );
     }
 
@@ -187,33 +159,26 @@ export class Storage {
         return [...participants];
     }
 
-    getPreviousBlockOrSnapshot(coordinates: BlockCoordinates): BlockOrSnapshot {
-        const { forkId, height } = coordinates;
-
-        if (height > 0) {
-            const prevBlock = this.blocks.getBlock(forkId, height - 1)!;
-
-            return { block: prevBlock };
-        }
-
-        const genesisSnapshot =
-            this.stateSnapshots.getGenesisSnapshotByForkId(forkId)!;
-        return { stateSnapshot: genesisSnapshot };
-    }
-
-    getPreviousRelevantTimestamp(
-        coordinates: BlockCoordinates,
-        participantAddress: Address
+    /**
+     * Deletes each of `stateHashes` that no held snapshot references, except
+     * those of `excludedSnapshotHashes` (snapshots kept without their
+     * state). States are hash-keyed, so one state can back several
+     * snapshots. Returns how many were deleted.
+     */
+    private deleteUnreferencedStates(
+        stateHashes: Hash[],
+        excludedSnapshotHashes?: ReadonlySet<Hash>
     ): number {
-        const previousBlockOrSnapshot =
-            this.getPreviousBlockOrSnapshot(coordinates);
-
-        if (previousBlockOrSnapshot.block) {
-            return previousBlockOrSnapshot.block.getRelevantTimestamp(
-                participantAddress
-            );
-        }
-
-        return previousBlockOrSnapshot.stateSnapshot!.timestamp;
+        const referenced = this.stateSnapshots.getReferencedStateHashes(
+            excludedSnapshotHashes
+        );
+        let deletedCount = 0;
+        for (const stateHash of new Set(stateHashes))
+            if (
+                !referenced.has(stateHash) &&
+                this.stateMachineStates.deleteStateMachineState(stateHash)
+            )
+                deletedCount++;
+        return deletedCount;
     }
 }

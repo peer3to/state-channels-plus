@@ -23,7 +23,10 @@ Three evidence stores:
 - **Dispute store.** Dispute confirmations (a signed dispute plus co-signatures) keyed by the hash
   of the encoded dispute; a per-fork own-dispute guard recording whether this node itself disputed
   the fork. Whether a fork is disputed at all is chain state and is answered by a chain read
-  through the local mirror.
+  through the local mirror. It also keeps the audit result of each dispute this node audited, keyed
+  by the dispute hash: the dispute's fork, its latest snapshot and, when held, its encoded latest
+  state ([`REQ-SP-10-JMVHTB`](../disputes/state-proofs.md#req-sp-10-jmvhtb)). A fork's audit results are dropped when the fork
+  is released ([`REQ-PROOFSTORE-8-R38KY5` (History pruning)](proof-store.md#req-proofstore-8-r38ky5)).
 - **Fraud-proof store.** Fraud proofs keyed by the hash of the encoded proof, with a secondary index
   from offending participant to their proofs.
 - **Dispute-fraud-proof store.** Dispute fraud proofs keyed by the hash of the _disputed_ dispute's

@@ -18,7 +18,10 @@ total stays at it. A fifth test replays that event for the already-deleted block
 with the same head emits it: nothing changes and the head block stays. A sixth test replays the
 open, runs a real join on the harness diamond and replays its inbound event: the mirror's pending
 set and the chain's are both exactly the joiner. A seventh test mirrors an on-chain slash, applies
-`onChannelStorageCleared` and finds the slash set empty.
+`onChannelStorageCleared` and finds the slash set empty. Three tests create a dispute window
+in the mirror, through `onDisputeCommitted` or `persistDisputeWindow`, apply
+`onChannelStorageCleared` and find the fork no longer disputed; one of them disputes the fork again
+after a first clearing and finds the new window deleted by the second.
 
 ## Tests
 
@@ -29,3 +32,6 @@ set and the chain's are both exactly the joiner. A seventh test mirrors an on-ch
 - `test_openReplay_eitherOrder_storesTheGenesisInboundBlockOnlyThroughTheInboundEvent`: UNIT-TEST-LOCAL-DIAMOND-1-PJE47M.P3, REQ-MIRROR-2-E9F3TM.T2.P1
 - `test_onInboundMessagesProcessed_joinAfterGenesis_mirrorPendingMatchesChain`: UNIT-TEST-LOCAL-DIAMOND-1-PJE47M.P8
 - `test_onChannelStorageCleared_clearsTheMirroredOnChainSlashes`: UNIT-TEST-LOCAL-DIAMOND-1-PJE47M.P9
+- `test_onChannelStorageCleared_afterAMirroredDispute_deletesItsWindow`: UNIT-TEST-LOCAL-DIAMOND-1-PJE47M.P10
+- `test_onChannelStorageCleared_afterAPersistedDisputeWindow_deletesIt`: UNIT-TEST-LOCAL-DIAMOND-1-PJE47M.P11
+- `test_onChannelStorageCleared_disputeAfterAnEarlierClearing_deletesTheNewWindow`: UNIT-TEST-LOCAL-DIAMOND-1-PJE47M.P12

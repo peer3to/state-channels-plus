@@ -29,7 +29,7 @@ import { expect } from "chai";
 
 // A fresh requester (a held spectator with no history of its own) applies
 // served payloads through the real `applySyncResponse`, then rebuilds its
-// own proof with `AgreementManager.buildStateProof` and walks it on chain.
+// own proof with `StateProofModule.buildStateProof` and walks it on chain.
 describe("Unit: SpectateService sync persistence and reconstruction", function () {
     describe("proof start below the receiver's finalized state", function () {
         it("U54/U56: a proof from the anchor reaching the receiver's own finalized head → accepted again without installing its state again or re-running a block, stored blocks, signers and state unchanged", async function () {
@@ -120,7 +120,7 @@ describe("Unit: SpectateService sync persistence and reconstruction", function (
             );
         });
 
-        it("U56/E08: an honest responder's valid proof ending below the receiver's finalized state → rejected, proof ends below the finalized state, responder blacklisted, receiver head unchanged", async function () {
+        it("U56/E08: an honest responder's valid proof ending below the receiver's finalized state → not installed and it costs the responder nothing: no rejection, no blacklist, receiver head unchanged", async function () {
             const h = TestSession.getHarness();
             // the older proof is what an honest responder that restarted
             // before the newer blocks would still serve
@@ -141,10 +141,8 @@ describe("Unit: SpectateService sync persistence and reconstruction", function (
                 { accepted: true, threw: "", head: tip },
                 { accepted: false, threw: "", head: tip }
             ]);
-            expect(outcome.rejections).to.deep.equal([
-                "proof ends below the finalized state"
-            ]);
-            expect(outcome.blacklisted).to.equal(true);
+            expect(outcome.rejections).to.deep.equal([]);
+            expect(outcome.blacklisted).to.equal(false);
         });
 
         it("U55: a receiver holding the anchor state is served an earlier genuine state with the run through the tip → its own state replays the run, accepted, not blacklisted", async function () {
@@ -236,7 +234,7 @@ describe("Unit: SpectateService sync persistence and reconstruction", function (
             ).to.equal(true);
         });
 
-        it("U58: a proof carrying a finalized participant change above the construction anchor → the change point is stored and the rebuilt proof proves that hop and verifies on chain", async function () {
+        it("U58: a proof carrying a finalized participant change above the construction anchor → its hop is stored and the rebuilt proof proves that hop and verifies on chain", async function () {
             const h = TestSession.getHarness();
             const { forkId, changeHeight, remaining, release } =
                 await stageHeldUnpostedLeave(h);
@@ -349,7 +347,7 @@ describe("Unit: SpectateService sync persistence and reconstruction", function (
             expect(outcome.rebuilt!.chainValid).to.equal(true);
         });
 
-        it("U61: a valid unfinal replay tail at the spectating entry → its blocks, snapshots and states persist and the view advances to the tail end", async function () {
+        it("U61: a valid unfinal replay tail at the spectating entry → its blocks and snapshots persist, of its states only the head's is held, and the view advances to the tail end", async function () {
             const h = TestSession.getHarness();
             // peer 2 is cut off: the run above the anchor stays unfinal
             const { forkId, anchor, latestHeight, payload } =
@@ -384,12 +382,14 @@ describe("Unit: SpectateService sync persistence and reconstruction", function (
                 tail.map((block) => block.hash)
             );
             expect(outcome.snapshotsStored).to.deep.equal([true, true]);
-            expect(outcome.statesStored).to.deep.equal([true, true]);
+            // only the final point and the head keep a state: the tail block
+            // below the head is replayed when read
+            expect(outcome.statesStored).to.deep.equal([false, true]);
         });
     });
 
     describe("skipped material", function () {
-        it("U81: a milestone wholly below the anchor whose snapshot drops a participant → accepted, its block, snapshot and change point are not stored, the rebuilt proof verifies from the anchor", async function () {
+        it("U81: a milestone wholly below the anchor whose snapshot drops a participant → accepted, its block and snapshot are not stored, the rebuilt proof verifies from the anchor", async function () {
             const h = TestSession.getHarness();
             const { forkId, onChainSnapshot, payload, latestHeight } =
                 await stageAnchoredSyncPayload(h);
@@ -435,7 +435,7 @@ describe("Unit: SpectateService sync persistence and reconstruction", function (
             });
         });
 
-        it("U81: a forged block before the anchor inside the run holding the anchor, its snapshot dropping a participant → accepted from the anchor, its block, snapshot and change point are not stored, the rebuilt proof verifies", async function () {
+        it("U81: a forged block before the anchor inside the run holding the anchor, its snapshot dropping a participant → accepted from the anchor, its block and snapshot are not stored, the rebuilt proof verifies", async function () {
             const h = TestSession.getHarness();
             const { forkId, anchor, latestHeight, payload } =
                 await stageAnchoredHistory(h, { blocksAfter: 2 });
@@ -540,18 +540,20 @@ describe("Unit: SpectateService sync persistence and reconstruction", function (
             expect(outcome.statesStored).to.deep.equal([false]);
         });
 
-        it("U83: two occurrences of one block carry different signatures the threshold needs → stored merged, the tail replays, the proof rebuilt through that block proves it final on its own merged signatures and verifies", async function () {
+        it("U83: two occurrences of one block carry different signatures the threshold needs → stored merged, the tail replays, the proof rebuilt through the tail keeps the received hops as verified, proves the merged block final and verifies", async function () {
             const h = TestSession.getHarness();
             const { forkId, payload, first, support, tail } =
                 await stageMergedSignaturePayload(h);
-            // rebuilt through the merged block: neither occurrence alone
-            // makes it a one-block milestone
+            const supportSnapshotHash = StateSnapshot.from(
+                payload.milestoneSnapshots[1]
+            ).hash;
+            // the stored proof keeps the hops the sync verified: one valid
+            // path is enough, it is not rebuilt from the merged block
             const outcome = await applyOnFreshRequester(h, forkId, [payload], {
                 inspect: {
                     heights: [first.height, support.height, tail.height]
                 },
-                reconstruct: true,
-                reconstructHeight: support.height
+                reconstruct: true
             });
             expect(outcome.outcomes).to.deep.equal([
                 { accepted: true, threw: "", head: tail.height }
@@ -563,10 +565,12 @@ describe("Unit: SpectateService sync persistence and reconstruction", function (
             expect(outcome.blocks[2]?.hash).to.equal(tail.hash);
             expect(outcome.rebuilt).to.deep.include({
                 chainValid: true,
-                latestProofHeight: support.height
+                latestProofHeight: tail.height,
+                finalizedSnapshotHash: supportSnapshotHash
             });
             expect(outcome.rebuilt!.milestones).to.deep.equal([
-                [support.height]
+                [first.height, support.height],
+                [support.height, tail.height]
             ]);
         });
 

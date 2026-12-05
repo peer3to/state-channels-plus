@@ -86,6 +86,7 @@ voids the guarantees that depend on it.
 | A7  | **Honest peer per channel.**                                                                                              | At least one non-Byzantine participant exists in each channel (§6).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | A8  | **Watchtower for offline participants.**                                                                                  | An honest participant that may go offline has a continuously available delegate that can monitor and contest on its behalf (§7).                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | A9  | **No on-path adversary during authentication** _(temporary — [`REQ-TRUST-6-Z586T0`](trust-model.md#req-trust-6-z586t0))._ | Until peer authentication binds both identities and the transport session, its guarantees assume no active on-path adversary between two honest peers. A relayed identity proof must not establish identity in a different session ([`OQ-35-E5RRDF`](../../implementation/open-questions.md#oq-35-e5rrdf)). Every peer-authentication and blacklist-attribution guarantee depends on A9.                                                                                                                                                                           |
+| A10 | **Kills are sent in the kill period.**                                                                                    | The reduction of a dispute window trusts that every committed dispute surviving the kill period lies on one history and holds valid transitions ([disputes.md, assumptions of `reduce`](../disputes/disputes.md#5-reduction-rules-and-order-independence)). That holds only when someone sends each needed kill in the kill period: a live honest participant (A7) or its watchtower (A8). When nobody does, a final history that consumed fewer inbound blocks can win the reduction by height.                                                                   |
 
 **[`REQ-TRUST-6-Z586T0`](trust-model.md#req-trust-6-z586t0)** _(temporary assumption A9)._ Until the handshake binds both peer identities and
 the transport/session, the specification MUST state that peer authentication holds only against an
@@ -135,6 +136,10 @@ Consequences an integrator must accept:
   [../protocol/cross-layer-messages.md](../settlement/cross-layer-messages.md)).
 - Honest-majority is NOT required; one honest participant with chain access (A6) and enough time
   (A4, dispute windows) suffices to enforce its rights.
+- Each honest participant is protected by its own signature and its place in the inbound queue, and
+  is online (or delegated, §7) during the dispute window and the kill period: an honest signer signs
+  one history only, and a history that skipped its consumed JOIN is killed only by a kill sent in
+  the kill period ([disputes.md](../disputes/disputes.md)).
 
 ## 7. Watchtower requirement for offline participants
 

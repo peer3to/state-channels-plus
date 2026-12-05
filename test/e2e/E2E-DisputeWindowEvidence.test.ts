@@ -1,4 +1,5 @@
 import { DisputeFraudProofType } from "@/types/sol-enums";
+import type { Hash } from "@/types/types";
 import { Codec, Type } from "@/utils";
 import {
     commitmentOf,
@@ -307,25 +308,32 @@ describe("E2E: evidence in the dispute window", function () {
         expect(latestProofBlock(higher).hash).to.equal(authored.hash);
         await restoreLeaderNetwork();
 
-        // the opener's audit of the higher dispute stores the off-wire block,
-        // its snapshot and its state
-        const storedChain = (peerIndex: number) =>
-            h
-                .control(h.getPeer(peerIndex))
-                .query.assertStoredBlockChain(forkId, height)
-                .request();
+        // the opener's and the late peer's audits of the higher dispute keep
+        // the off-wire block's snapshot and state as the audit result; the
+        // replayed block stays out of block history
+        const offWireStateHash = authored.stateSnapshotHash as Hash;
         await waitFor(
-            async () => (await storedChain(opener.index)).ok,
+            () =>
+                h
+                    .control(opener)
+                    .query.hasAuditedLatestState(offWireStateHash)
+                    .request(),
             h.event.protocolEventTimeoutMs()
         );
         await waitFor(
-            async () => (await storedChain(late.index)).ok,
+            () =>
+                h
+                    .control(late)
+                    .query.hasAuditedLatestState(offWireStateHash)
+                    .request(),
             h.event.protocolEventTimeoutMs()
         );
-        expect(await storedChain(opener.index)).to.deep.equal({
-            ok: true,
-            blockHash: authored.hash
-        });
+        expect(
+            await h
+                .control(opener)
+                .query.getBlockByHeight(forkId, height)
+                .request()
+        ).to.equal(null);
 
         const assertFrozen = async () => {
             const query = h.control(opener).query;
@@ -342,9 +350,9 @@ describe("E2E: evidence in the dispute window", function () {
                     .control(h.getPeer(index))
                     .query.getBlockByHeight(forkId, height)
                     .request();
-                expect(stored?.confirmationSignerAddresses).to.not.include(
-                    opener.address
-                );
+                expect(
+                    stored?.confirmationSignerAddresses ?? []
+                ).to.not.include(opener.address);
             }
         };
         await assertFrozen();

@@ -141,7 +141,7 @@ class LocalP2pSigner<TCustomRpc extends MainRpcService = MainRpcService>
                 participant: this.p2pManager.stateManager.signerAddress,
                 forkId: this.p2pManager.stateManager.forkId,
                 transactionCnt: BigInt(
-                    this.p2pManager.stateManager.storage.blocks.getNextBlockHeight(
+                    this.p2pManager.stateManager.stateProofModule.nextHeight(
                         this.p2pManager.stateManager.forkId
                     )
                 ),

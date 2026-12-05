@@ -33,7 +33,7 @@ Admission and atomic deposit
 - [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P13` — join after an on-chain slash succeeds without the slashed participant's signature
 - [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P14` — on-chain-slashed participant's top-up reverts before deposit
 - [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P15` — malformed threshold signature reverts
-- [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P16` — stale top-up snapshot pin reverts without changing participant lifecycle state
+- [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P16` — a top-up guarded by a snapshot the chain never had: the chain refuses that guard, the top-up lands once with a fresh confirmation, and no peer is punished
 - [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P17` — join pending participant reverts per the snapshot ∪ pending membership rule
 - [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P18` — join at the exact deadline succeeds
 - [ ] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P19` — pending participant's top-up succeeds

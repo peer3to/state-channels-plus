@@ -40,6 +40,12 @@ export type IngestBlockConfirmationOptions = (
 export default class BlockQueueManager {
     private readonly timeoutHandles: Map<Hash, ReturnType<typeof setTimeout>> =
         new Map();
+    // the queue deadline of each fresh block held for an inbound run
+    // (`awaitInboundRun`), apart from the queued copies' timeouts
+    private readonly heldDeadlineHandles: Map<
+        Hash,
+        ReturnType<typeof setTimeout>
+    > = new Map();
     private readonly logger: Logger;
 
     // Fork-recovery gate. A mismatched block may just mean we're late to reduce
@@ -243,7 +249,7 @@ export default class BlockQueueManager {
         // landed since; the entries drain via the post-transition call.
         if (activeForkId !== this.stateManager.forkId) return;
         const maxHeight =
-            this.stateManager.storage.blocks.getNextBlockHeight(activeForkId);
+            this.stateManager.stateProofModule.nextHeight(activeForkId);
 
         const entries = this.stateManager.storage.queues.tryDequeuePriority(
             activeForkId,
@@ -321,16 +327,17 @@ export default class BlockQueueManager {
 
     /**
      * Is this peer already past the block? Either the block is stored, or
-     * its height is at or below the local height on its fork with no block
-     * stored there: a sync moved this peer ahead and it never had that
-     * block. Dispute replay judges blocks out of live order, so only a
-     * stored block is past for it.
+     * its height is at or below the local height on its fork and it is the
+     * block executed there, or none is held there: the final point moved
+     * past it, or a sync moved this peer ahead and it never had that block.
+     * Dispute replay judges blocks out of live order, so only a stored block
+     * is past for it.
      */
     public isPastBlock(block: Block, strategy: AValidationStrategy): boolean {
         return (
             this.isBlockStored(block) ||
             (strategy.enforcesLiveForkAndOrderingGates &&
-                this.isFreeHeightBelowInstalledHistory(block))
+                this.isBelowInstalledHistory(block))
         );
     }
 
@@ -398,6 +405,44 @@ export default class BlockQueueManager {
             0,
             `BlockQueueManager.queueTimeout (restore past deadline) - ${hash}`
         );
+    }
+
+    /**
+     * Puts back an entry whose signer admission needs a consumed inbound run
+     * this node lacks: it waits until an inbound run arrives
+     * (`onInboundRunStored`) rather than retrying at once. A block not
+     * stored yet keeps a deadline while it waits: once its agreement window
+     * and its queue lifetime have ended it goes back to the queue, which
+     * times it out.
+     */
+    public awaitInboundRun(entry: QueuedBlockEntry): void {
+        const isFresh = !this.isBlockStored(entry.block);
+        this.stateManager.storage.queues.holdUntilInboundRun(entry);
+        if (isFresh) this.scheduleHeldEntryDeadline(entry);
+    }
+
+    /**
+     * An inbound run arrived: the entries that wait for one run again. A
+     * stored block's merge runs; a fresh block goes back to the queue with
+     * the rest of its window and drains now.
+     */
+    public onInboundRunStored(): void {
+        for (const entry of this.stateManager.storage.queues.takeEntriesAwaitingInboundRun()) {
+            const strategy = this.stateManager.getActiveValidationStrategy(
+                entry.block
+            );
+            const deadline = this.heldDeadlineHandles.get(entry.block.hash);
+            if (deadline) {
+                this.timeoutManager.cancelTask(deadline);
+                this.heldDeadlineHandles.delete(entry.block.hash);
+            }
+            if (this.isBlockStored(entry.block)) {
+                this.scheduleStoredBlockConfirmationMerge(entry, strategy);
+                continue;
+            }
+            this.restoreQueuedEntry(entry, strategy);
+            this.scheduleQueueExecution(entry.block.forkId);
+        }
     }
 
     /**
@@ -546,7 +591,7 @@ export default class BlockQueueManager {
             return;
         }
 
-        const nextHeight = this.stateManager.storage.blocks.getNextBlockHeight(
+        const nextHeight = this.stateManager.stateProofModule.nextHeight(
             entry.block.forkId
         );
 
@@ -581,9 +626,7 @@ export default class BlockQueueManager {
             this.stateManager.storage.queues.getQueuedEntry(blockHash);
         if (!entry) return false;
 
-        const now = Clock.getTimeInSeconds();
-        const remainingSeconds =
-            this.timeConfig.agreementTime - (now - entry.firstSeenAt);
+        const remainingSeconds = this.getRemainingWindowSeconds(entry);
 
         if (remainingSeconds <= 0) return false;
 
@@ -598,6 +641,60 @@ export default class BlockQueueManager {
         );
         this.timeoutHandles.set(blockHash, timeout);
         return true;
+    }
+
+    /** Seconds left of the entry's fixed lifetime (`firstSeenAt + agreementTime`). */
+    private getRemainingWindowSeconds(entry: QueuedBlockEntry): number {
+        return (
+            this.timeConfig.agreementTime -
+            (Clock.getTimeInSeconds() - entry.firstSeenAt)
+        );
+    }
+
+    /**
+     * Arms the deadline of a fresh block held for an inbound run
+     * (`awaitInboundRun`), once per hold: when no run arrives first, it
+     * leaves the hold and goes back to the queue, past its deadline, so the
+     * queue timeout handles it. The deadline is the first second of the
+     * floored clock at which the block fails the agreement-window check
+     * (`abs(now - timestamp) <= agreementTime`) and its queue lifetime is
+     * over: released earlier, it would pass that check, be held again and
+     * be released again at once.
+     */
+    private scheduleHeldEntryDeadline(entry: QueuedBlockEntry): void {
+        const hash = entry.block.hash;
+        if (this.heldDeadlineHandles.has(hash)) return;
+        const { agreementTime } = this.timeConfig;
+        const deadline = Math.max(
+            entry.block.timestamp + agreementTime + 1,
+            entry.firstSeenAt + agreementTime
+        );
+        // Wall milliseconds until the floored clock reads `deadline`.
+        const delayMs =
+            (deadline - Clock.getTimeInSeconds()) * 1000 - (Date.now() % 1000);
+        // Already past: the block passed the agreement-window check on its
+        // on-chain timestamp (it stays in time), or its window ended while it
+        // was judged. A release would only judge it again; it waits for the
+        // inbound run.
+        if (delayMs <= 0) return;
+        this.heldDeadlineHandles.set(
+            hash,
+            this.timeoutManager.scheduleTask(
+                () => this.releaseHeldEntry(hash),
+                delayMs,
+                `BlockQueueManager.releaseHeldEntry - fork ${entry.block.forkId} - block ${entry.block.height}`
+            )
+        );
+    }
+
+    /** The held fresh block's window ended: it goes back to the queue, which times it out. */
+    private releaseHeldEntry(blockHash: Hash): void {
+        this.heldDeadlineHandles.delete(blockHash);
+        const entry =
+            this.stateManager.storage.queues.takeEntryAwaitingInboundRun(
+                blockHash
+            );
+        if (entry) this.restoreQueuedEntry(entry);
     }
 
     private scheduleQueueExecution(forkId: ForkId): void {
@@ -753,16 +850,20 @@ export default class BlockQueueManager {
         }
         // a free height below the installed history: a compact proof does
         // not store the blocks under its final point, so it is inconclusive
-        if (this.isFreeHeightBelowInstalledHistory(block)) return false;
+        if (this.isBelowInstalledHistory(block)) return false;
         return block.forkId === this.stateManager.forkId;
     }
 
-    private isFreeHeightBelowInstalledHistory(block: Block): boolean {
-        const blocks = this.stateManager.storage.blocks;
-        return (
-            block.height < blocks.getNextBlockHeight(block.forkId) &&
-            !blocks.getBlock(block.forkId, block.height)
+    /** A height below the next one, where no block or exactly `block` is held as executed. */
+    private isBelowInstalledHistory(block: Block): boolean {
+        const { stateProofModule } = this.stateManager;
+        if (block.height >= stateProofModule.nextHeight(block.forkId))
+            return false;
+        const executed = stateProofModule.executedBlock(
+            block.forkId,
+            block.height
         );
+        return !executed || executed.hash === block.hash;
     }
 
     private isBlockForThisChannel(block: Block): boolean {
@@ -774,7 +875,10 @@ export default class BlockQueueManager {
 
     private isBlockStored(block: Block): boolean {
         return (
-            this.stateManager.storage.blocks.getBlock(block.hash) !== undefined
+            this.stateManager.stateProofModule.signableBlock(
+                block.forkId,
+                block.hash
+            ) !== undefined
         );
     }
 }

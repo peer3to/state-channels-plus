@@ -10,7 +10,6 @@
 - [`REQ-DIS-4-6J6YYG` (Reduction runs only after the kill period expires and consumes exactly the…)](../../../../../specification/disputes/disputes.md#req-dis-4-6j6yyg)
 - [`INV-DIS-7-9GGZSD` (In a fork whose reduction applies an on-chain slash of a participant of the…)](../../../../../specification/disputes/disputes.md#inv-dis-7-9ggzsd)
 - [`INV-DIS-8-1GY6Q5` (A fork applies at most one timeout, targeting the participant at the lowest…)](../../../../../specification/disputes/disputes.md#inv-dis-8-1gy6q5)
-  Contradicts: Empty-timeout struct (height 0) suppresses real timeouts. Slash-carrying case intended (slash precedence, decision 2026-08-14); slash-free case still cancels order-dependently — open per [`OQ-9-XR1MFS` (Timeout precedence edge rules)](../../../../../specification/open-questions.md#oq-9-xr1mfs).
 - [`REQ-SM-8-8CHSQ8` (A successful slash or removal MUST return and record exactly one corresponding…)](../../../../../specification/protocol-model/state-machines.md#req-sm-8-8chsq8)
 - [`REQ-SM-10-JD8TSF` (Slashing or removal of a participant absent from the state being transformed…)](../../../../../specification/protocol-model/state-machines.md#req-sm-10-jd8tsf)
 - [`REQ-DIS-2-PKVZ7E` (Upload is limited to eligible disputers)](../../../../../specification/disputes/disputes.md#req-dis-2-pkvz7e)
@@ -23,6 +22,7 @@
 - [`INV-DIS-5-J1QZ92` (The reduced result is independent of the order in which valid dispute inputs…)](../../../../../specification/disputes/disputes.md#inv-dis-5-j1qz92)
 - [`REQ-DIS-6-Y92H1M` (Every initiated dispute window MUST end in a canonical successor fork, genesis…)](../../../../../specification/disputes/disputes.md#req-dis-6-y92h1m)
 - [`INV-FIN-8-G6V1M1` (Valid transitions that lacked finality when a dispute began are not reverted)](../../../../../specification/protocol-model/finality.md#inv-fin-8-g6v1m1)
+- [`REQ-FIN-9-B09SWY` (A JOIN that no final point consumed gives no kill)](../../../../../specification/protocol-model/finality.md#req-fin-9-b09swy)
 - [`REQ-FP-1-9PD823` (Fraud-proof enforcement is separate from the dispute game)](../../../../../specification/disputes/fraud-proofs.md#req-fp-1-9pd823)
 - [`REQ-FP-5-ZXW0J5` (A dispute may list any subset of recorded slashes)](../../../../../specification/disputes/fraud-proofs.md#req-fp-5-zxw0j5)
 - [`REQ-FP-7-4DD0D7` (A valid dispute fraud proof applied within the kill period kills the committed…)](../../../../../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7)
@@ -34,12 +34,12 @@
 Reduction algebra
 
 - Setup: Reduce permuted committed sets incl. kills, empty timeouts, tie-breaks, precedence cases
-- Oracle: Deterministic per-field folds; precedence rules hold; divergences documented (empty-timeout, order permutation)
+- Oracle: Deterministic per-field folds; precedence rules hold; divergence documented (order permutation)
 
 - [ ] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P1` — latest-block tie-break
 - [ ] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P2` — slash union + filtering
-- [ ] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P3` — lowest-height timeout
-- [ ] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P4` — empty-timeout cancellation (slash case intended; slash-free case documents [`OQ-9-XR1MFS` (Timeout precedence edge rules)](../../../../../specification/open-questions.md#oq-9-xr1mfs))
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P3` — lowest-height real timeout wins, the higher timeout first around a dispute without a timeout claim
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P4` — an empty timeout never cancels a real timeout: a real timeout committed before a dispute without a timeout claim is kept
 - [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P5` — slashes-suppress-timeout
 - [ ] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P6` — order permutations (documents [`OQ-4-JGDCNX` (Dispute-reduction order-independence)](../../../../../verification/open-questions.md#oq-4-jgdcnx))
 - [ ] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P7` — idempotent finalize
@@ -63,6 +63,30 @@ Reduction algebra
 - [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P32` — `reduce` after a same-fork prune whose walk stops on a stored inbound block above the snapshot's inbound head: the output carries that block's hash and its own height
 - [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P33` — `reduce` after a same-fork prune where an inbound block newer than the window's expiry landed: the walk steps over it and ends on the kept head, with the snapshot's inbound height
 - [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P34` — `reduce` after an open-channel storage clearing reports the snapshot's inbound head with its real height, not zero
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P35` — a real timeout and a self-removal without a timeout, in both commit orders, reduce to the same successor snapshot data
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P36` — the lower timeout of a dispute with a shorter latest state applies on the highest state; the participant the longer dispute timed out keeps its seat
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P37` — `reduceAndFinalize` reverts on the inbound run when the winner's tail consumed an inbound block that landed after the window cut; nothing is committed
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P38` — when that block landed before the cut, the successor applies only the blocks above the winner's head: each deposit counts once
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P39` — `reduce` whose snapshot inbound head block is not stored (a mirror gap, or a closing clearing) reads the snapshot's own inbound height for that head
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P40` — `reduce` of a window opened in the same block as the prune cuts at the snapshot inbound head's time and stops on that head with its height
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P41` — `reduceAndFinalize` for a window opened before the prune below the snapshot head finds no window (the prune deleted it), so it reduces and commits nothing
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P42` — the public `reduce` view without an expired dispute window cuts before every inbound block and reads the zero hash at height zero without reverting
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P43` — `reduce` whose cut is before the first inbound block reads the zero hash at height zero without reverting
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P44` — `reduce` whose cut is before the pruned snapshot inbound head's time ends on the pruned block below the head and reads height zero without reverting
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P45` — the balance-invariant check reads the deposit total of a stored inbound head, not the snapshot's total
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P46` — the balance-invariant check reads the snapshot's deposit total for the snapshot inbound head whose block is not stored
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P47` — the balance-invariant check of a state naming an inbound head that is not on chain answers false and does not revert
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P48` — the balance-invariant check of a state naming the zero inbound hash on a channel with inbound blocks answers false and does not revert
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P49` — an on-chain slash of an address outside the reduced state takes no effect: balances keep and the real timeout still applies
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P50` — an exited address that joins again in the pending inbound run is removed by its on-chain slash, and that effective slash suppresses the timeout
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P51` — lowest-height real timeout wins, the lower timeout first around a dispute without a timeout claim
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P52` — a real timeout at height 0 committed before a dispute without a timeout claim is kept
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P53` — a real timeout at height 0 committed after a dispute without a timeout claim is kept
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P54` — a dispute without a timeout claim committed before a real timeout does not cancel it
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P55` — only disputes without a timeout claim: no timeout
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P56` — an unset timeout participant with a nonzero height is no claim and is skipped
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P57` — a slash-carrying dispute without a timeout claim does not cancel the fold's real timeout
+- [x] `UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P58` — `reduce` with a cut above the kept snapshot inbound head after `clearStorage` reads the stored inbound block's hash and height
 
 ## UNIT-TEST-SM-DISPUTE-VERIFICATION-1-ZAJQV6
 

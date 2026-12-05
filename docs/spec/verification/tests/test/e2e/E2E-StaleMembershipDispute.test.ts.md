@@ -16,4 +16,4 @@ The removed-participant kill scenario is assigned below. Other predicate permuta
 
 ## Tests
 
-- `departed author + stale resulting snapshot in a stateProof → DisputeBlockAuthorNotParticipant only, then killed on-chain`: REQ-DIS-3-C4KYSF.T1.P16
+- `departed author + stale resulting snapshot in a stateProof → DisputeInvalidBlockInStateProofApplyFraudProof only, then killed on-chain`: REQ-DIS-3-C4KYSF.T1.P16

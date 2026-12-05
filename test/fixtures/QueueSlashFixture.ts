@@ -1,6 +1,7 @@
 // @spec-test-coverage-ignore: shared fixture triggers production behavior; executable evidence belongs to its calling test declarations
 import { SourceEligibility } from "@/stateManager/membership/MembershipService";
 import { refreshOutcome } from "@test/fixtures/PendingJoinEligibilityStaging";
+import { keepFinalPointThrough } from "@test/fixtures/ProofOwnerStaging";
 import { MathTestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -39,6 +40,8 @@ export async function stageQueueSlash(
         .query.getLatestBlockBundle(forkId)
         .request();
     if (!block) throw new Error("Expected historical block");
+    // a copy of a final block is dropped without a merge
+    await keepFinalPointThrough(h, observer.index, block.height - 1);
     const hold = retainHonestCopy
         ? await h.rpcStub.holdBlockWork(observer.index, "storedMerge")
         : undefined;

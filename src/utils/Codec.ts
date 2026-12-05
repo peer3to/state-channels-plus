@@ -1,6 +1,6 @@
 import type { ContractExecutionResult } from "@/evm/contractExecutor";
-import type { SyncPayload } from "@/types";
-import { SyncPayloadEthersType } from "@/types";
+import type { StoredProof, SyncPayload } from "@/types";
+import { StoredProofEthersType, SyncPayloadEthersType } from "@/types";
 import {
     BlockEthersType,
     BlockCommitmentEthersType,
@@ -22,6 +22,7 @@ import {
     InvalidTimestampProofEthersType,
     WrongGenesisProofEthersType,
     ForgedInboundMessageBlockProofEthersType,
+    ConflictingFinalHistoriesProofEthersType,
     DisputeAuditingDataEthersType,
     DisputeNotLatestStateProofEthersType,
     DisputeInvalidOutputStateProofEthersType,
@@ -36,6 +37,7 @@ import {
     InvalidDisputeReasonProofEthersType,
     TimeoutSupersededByFinalStateProofEthersType,
     DisputeConflictsWithFinalStateProofEthersType,
+    DisputeFinalPointRegressionProofEthersType,
     DisputeInvalidOutboundRunProofEthersType,
     TimeoutThresholdProofEthersType,
     TimeoutCalldataPostedProofEthersType,
@@ -92,7 +94,8 @@ import {
     DisputeStateProofBelowOnChainAnchorStruct,
     TimeoutSupersededByFinalStateStruct,
     DisputeConflictsWithFinalStateStruct,
-    DisputeInvalidOutboundRunStruct
+    DisputeInvalidOutboundRunStruct,
+    DisputeFinalPointRegressionStruct
 } from "@typechain-types/contracts/V1/types/DisputeFraudProofTypes";
 import {
     DisputeStruct,
@@ -105,7 +108,8 @@ import {
     BlockInvalidStateTransitionProofStruct,
     InvalidTimestampProofStruct,
     WrongGenesisProofStruct,
-    ForgedInboundMessageBlockProofStruct
+    ForgedInboundMessageBlockProofStruct,
+    ConflictingFinalHistoriesProofStruct
 } from "@typechain-types/contracts/V1/types/FraudProofTypes";
 import { ethers } from "ethers";
 
@@ -114,7 +118,8 @@ export type FraudStruct =
     | BlockInvalidStateTransitionProofStruct
     | InvalidTimestampProofStruct
     | WrongGenesisProofStruct
-    | ForgedInboundMessageBlockProofStruct;
+    | ForgedInboundMessageBlockProofStruct
+    | ConflictingFinalHistoriesProofStruct;
 
 export type DisputeFraudStruct =
     | DisputeNotLatestStateStruct
@@ -138,7 +143,8 @@ export type DisputeFraudStruct =
     | DisputeStateProofBelowOnChainAnchorStruct
     | TimeoutSupersededByFinalStateStruct
     | DisputeConflictsWithFinalStateStruct
-    | DisputeInvalidOutboundRunStruct;
+    | DisputeInvalidOutboundRunStruct
+    | DisputeFinalPointRegressionStruct;
 
 type StructType =
     | FraudStruct
@@ -163,7 +169,8 @@ type StructType =
     | BalanceStruct
     | SignedBlockStruct
     | StateProofStruct
-    | SyncPayload;
+    | SyncPayload
+    | StoredProof;
 
 // Enum for better autocomplete and type safety
 export enum Type {
@@ -187,7 +194,8 @@ export enum Type {
     Balance,
     SignedBlock,
     StateProof,
-    SyncPayload
+    SyncPayload,
+    StoredProof
 }
 
 export class Codec {
@@ -218,6 +226,7 @@ export class Codec {
         [Type.SignedBlock, SignedBlockEthersType],
         [Type.StateProof, StateProofEthersType],
         [Type.SyncPayload, SyncPayloadEthersType],
+        [Type.StoredProof, StoredProofEthersType],
         // Fraud proofs
         [FraudProofType.BlockDoubleSign, BlockDoubleSignProofEthersType],
         [
@@ -229,6 +238,10 @@ export class Codec {
         [
             FraudProofType.ForgedInboundMessageBlock,
             ForgedInboundMessageBlockProofEthersType
+        ],
+        [
+            FraudProofType.ConflictingFinalHistories,
+            ConflictingFinalHistoriesProofEthersType
         ],
         // Dispute fraud proofs
         [
@@ -315,6 +328,10 @@ export class Codec {
         [
             DisputeFraudProofType.DisputeInvalidOutboundRun,
             DisputeInvalidOutboundRunProofEthersType
+        ],
+        [
+            DisputeFraudProofType.DisputeFinalPointRegression,
+            DisputeFinalPointRegressionProofEthersType
         ]
     ]);
 
@@ -430,6 +447,7 @@ export class Codec {
         type: Type.SnapshotData
     ): SnapshotDataStruct;
     public static decode(encoded: Bytes, type: Type.SyncPayload): SyncPayload;
+    public static decode(encoded: Bytes, type: Type.StoredProof): StoredProof;
     public static decode(
         encoded: Bytes,
         type: Type.JoinChannelBlock
@@ -475,6 +493,10 @@ export class Codec {
         encoded: Bytes,
         type: FraudProofType.ForgedInboundMessageBlock
     ): ForgedInboundMessageBlockProofStruct;
+    public static decode(
+        encoded: Bytes,
+        type: FraudProofType.ConflictingFinalHistories
+    ): ConflictingFinalHistoriesProofStruct;
     public static decode(
         encoded: Bytes,
         type: DisputeFraudProofType.DisputeNotLatestState
@@ -563,6 +585,10 @@ export class Codec {
         encoded: Bytes,
         type: DisputeFraudProofType.DisputeInvalidOutboundRun
     ): DisputeInvalidOutboundRunStruct;
+    public static decode(
+        encoded: Bytes,
+        type: DisputeFraudProofType.DisputeFinalPointRegression
+    ): DisputeFinalPointRegressionStruct;
 
     public static decode<T extends StructType>(
         encoded: Bytes,

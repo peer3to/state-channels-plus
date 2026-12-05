@@ -1,0 +1,891 @@
+// @spec-test-coverage-ignore: stored proof staging exercised by explicit AgreementManagerStoredProof and E2E-StoredProof declarations
+import type { MathPeerTestHarness } from "./MathPeerTestHarness";
+import Block from "@/models/Block";
+import StateSnapshot from "@/models/StateSnapshot";
+import { toProvenHistory } from "@/stateProof/storedTail";
+import type { SyncPayload } from "@/types";
+import type { ProvenHistory } from "@/types/disputes";
+import type { BlockHeight, ForkId, Hash } from "@/types/types";
+import { Codec, Type } from "@/utils";
+import {
+    activeView,
+    holdsAuditedSnapshot,
+    holdsAuditedState,
+    holdsState,
+    snapshotAt,
+    stageBlindPendingAuditor
+} from "@test/fixtures/DisputeAuditStaging";
+import { postSelfRemovalDispute } from "@test/fixtures/MilestoneProofStartStaging";
+import {
+    proofHeights,
+    servedPayload,
+    syncFromResponder
+} from "@test/fixtures/MilestoneSyncStaging";
+import { localFinalizedView } from "@test/fixtures/ProofOwnerStaging";
+import {
+    installState,
+    syncWithHeldInstall
+} from "@test/fixtures/SyncInstallStaging";
+import { stageSpectatorBehindUnfinalizedTail } from "@test/fixtures/SyncReplayBaseStaging";
+import { waitFor } from "@test/utils/waitFor";
+import type { StateProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
+import { expect } from "chai";
+import { id } from "ethers";
+
+type Peer = ReturnType<MathPeerTestHarness["getPeer"]>;
+
+type SnapshotPoint = { hash: string; height: number };
+
+/** A peer's stored proof of one fork as plain values. */
+export type StoredProofView = {
+    anchor: SnapshotPoint;
+    /** the block heights of each hop's milestone */
+    hopHeights: number[][];
+    finalized: SnapshotPoint;
+    /** the stored state hashes to the final point's state hash */
+    isStateHeld: boolean;
+    /** the whole record, `Type.StoredProof`-encoded, to compare two reads */
+    encoded: string;
+};
+
+/**
+ * Peer `peerIndex`'s stored proof of `forkId` (default: its active fork)
+ * once its queued stored-proof writes are done; null when none is stored.
+ */
+export async function storedProofView(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    forkId?: ForkId
+): Promise<StoredProofView | null> {
+    const view = await h.execOnHost(
+        h.getPeer(peerIndex),
+        async (sm, args, modules) => {
+            const forkId = args.forkId ?? sm.forkId;
+            // its read waits for the queued stored-proof writes
+            await sm.stateProofModule.getLocalFinalizedSnapshot(forkId);
+            const stored = sm.storage.storedProofs.get(forkId);
+            const genesis =
+                sm.storage.stateSnapshots.getGenesisSnapshotByForkId(forkId);
+            if (!stored || !genesis) return null;
+            const snapshotType = genesis.constructor as typeof StateSnapshot;
+            const point = (struct: typeof stored.anchorSnapshot) => ({
+                hash: String(snapshotType.from(struct).hash),
+                height: Number(struct.blockHeight)
+            });
+            return {
+                anchor: point(stored.anchorSnapshot),
+                finalized: point(stored.finalizedSnapshot),
+                isStateHeld:
+                    modules.ethers.keccak256(stored.encodedFinalizedState) ===
+                    stored.finalizedSnapshot.snapshotData.stateMachineStateHash,
+                encoded: String(
+                    modules.Codec.encode(stored, modules.Type.StoredProof)
+                )
+            };
+        },
+        { forkId: forkId ?? null }
+    );
+    if (!view) return null;
+    const { hops } = toProvenHistory(
+        Codec.decode(view.encoded, Type.StoredProof)
+    );
+    return {
+        ...view,
+        hopHeights: hops.map(({ milestone }) =>
+            milestone.blockConfirmations.map(
+                (confirmation) =>
+                    Block.fromBlockConfirmation(confirmation).height
+            )
+        )
+    };
+}
+
+/**
+ * Peer `peerIndex`'s stored proof of `forkId` as stored now, without
+ * waiting for queued writes, `Type.StoredProof`-encoded; null when none is
+ * stored.
+ */
+async function storedProofRecord(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    forkId: ForkId
+): Promise<string | null> {
+    return h.execOnHost(
+        h.getPeer(peerIndex),
+        async (sm, args, modules) => {
+            const stored = sm.storage.storedProofs.get(args.forkId);
+            if (!stored) return null;
+            return String(
+                modules.Codec.encode(stored, modules.Type.StoredProof)
+            );
+        },
+        { forkId }
+    );
+}
+
+/**
+ * The heights of the final points in peer `peerIndex`'s stored proof of
+ * `forkId`, in hop order: each hop's first block. Empty when none is stored.
+ */
+export async function storedFinalPointHeights(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    forkId?: ForkId
+): Promise<number[]> {
+    const view = await storedProofView(h, peerIndex, forkId);
+    return (view?.hopHeights ?? []).map(([pointHeight]) => pointHeight);
+}
+
+/**
+ * The final block of peer `peerIndex`'s stored proof of `forkId`, the first
+ * block of its last hop's run, as the peer stores it: its hash and its
+ * confirmation signers. Null without a hop.
+ */
+export async function storedFinalBlock(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    forkId?: ForkId
+) {
+    const view = await storedProofView(h, peerIndex, forkId);
+    const final =
+        view && provenBy(view).hops.at(-1)?.milestone.blockConfirmations[0];
+    if (!final) return null;
+    const block = Block.fromBlockConfirmation(final);
+    return {
+        hash: String(block.hash),
+        signers: [...block.confirmationSignerAddresses].map(String)
+    };
+}
+
+/** What the stored proof of `view` proves: all of it but its tail and head. */
+function provenBy(view: StoredProofView): ProvenHistory {
+    return toProvenHistory(Codec.decode(view.encoded, Type.StoredProof));
+}
+
+/** The final point a sync payload proves: its last milestone's first block. */
+function servedFinalPoint(payload: SyncPayload): SnapshotPoint {
+    return {
+        hash: String(
+            StateSnapshot.from(payload.milestoneSnapshots.at(-1)!).hash
+        ),
+        height: proofHeights(payload).at(-1)![0]
+    };
+}
+
+/**
+ * The spectator stands below the served final point and syncs: the install
+ * writes the served final point, with its state, as its stored proof.
+ */
+export async function assertSyncAdvancesStoredProof(
+    h: MathPeerTestHarness
+): Promise<void> {
+    const { forkId, spectator, responder, tip } =
+        await stageSpectatorBehindUnfinalizedTail(h, {
+            finalBlocksWhileCutOff: 1
+        });
+    const served = servedFinalPoint(await servedPayload(h, responder, forkId));
+    const before = await storedProofView(h, spectator.index, forkId);
+    // premise - the spectator's own final point is below the served one
+    expect(before, "the spectator's stored proof").to.not.equal(null);
+    expect(before!.finalized.height).to.be.lessThan(served.height);
+
+    const sync = await syncFromResponder(h, spectator, responder, forkId, tip);
+    const after = await storedProofView(h, spectator.index, forkId);
+
+    expect(sync.synced).to.equal(true);
+    expect(after!.finalized).to.deep.equal(served);
+    expect(after!.isStateHeld).to.equal(true);
+}
+
+/**
+ * The spectator stands below the served final point and syncs from its own
+ * final point; no hop since the fork genesis changes membership. The served
+ * final point's run carries every signer of the direct hop to it, so it
+ * replaces the spectator's own hop: the stored proof holds one hop.
+ */
+export async function assertSyncFoldsNonChangeHop(
+    h: MathPeerTestHarness
+): Promise<void> {
+    const { forkId, spectator, responder, tip } =
+        await stageSpectatorBehindUnfinalizedTail(h, {
+            finalBlocksWhileCutOff: 1
+        });
+    const served = servedFinalPoint(await servedPayload(h, responder, forkId));
+    const before = await storedProofView(h, spectator.index, forkId);
+    // premise - one own hop, below the served final point
+    expect(before!.hopHeights).to.have.length(1);
+    expect(before!.finalized.height).to.be.lessThan(served.height);
+
+    const sync = await syncFromResponder(h, spectator, responder, forkId, tip);
+    const after = await storedProofView(h, spectator.index, forkId);
+
+    expect(sync.synced).to.equal(true);
+    expect(after!.anchor).to.deep.equal(before!.anchor);
+    expect(after!.hopHeights.map(([pointHeight]) => pointHeight)).to.deep.equal(
+        [served.height]
+    );
+    expect(after!.finalized).to.deep.equal(served);
+}
+
+/**
+ * Three participants finalize four blocks with no membership change: the
+ * run of each later final point covers the hop before it, so a participant's
+ * stored proof holds one hop, at its latest final point.
+ */
+export async function assertNonChangeAdvanceKeepsOneHop(
+    h: MathPeerTestHarness
+): Promise<void> {
+    await h.lifecycle.start(3, 3);
+    await h.transition.advanceState({ count: 4, waitForFinalization: true });
+    const finalized = (await localFinalizedView(h, 0))!;
+    // premise - several final points were proven since the genesis
+    expect(finalized.height).to.be.greaterThan(1);
+
+    const view = await storedProofView(h, 0);
+
+    expect(view!.hopHeights.map(([pointHeight]) => pointHeight)).to.deep.equal([
+        finalized.height
+    ]);
+    expect(view!.finalized.hash).to.equal(finalized.hash);
+}
+
+/**
+ * The spectator already holds the served final point as its own: the sync
+ * keeps the local state and the stored proof is not written.
+ */
+export async function assertSyncKeepsNotNewerStoredProof(
+    h: MathPeerTestHarness
+): Promise<void> {
+    const { forkId, spectator, responder, tip } =
+        await stageSpectatorBehindUnfinalizedTail(h, {
+            finalBlocksWhileCutOff: 0
+        });
+    const served = servedFinalPoint(await servedPayload(h, responder, forkId));
+    const before = await storedProofView(h, spectator.index, forkId);
+    // premise - the spectator's own final point is the served one
+    expect(before, "the spectator's stored proof").to.not.equal(null);
+    expect(before!.finalized).to.deep.equal(served);
+
+    const sync = await syncFromResponder(h, spectator, responder, forkId, tip);
+    const after = await storedProofView(h, spectator.index, forkId);
+
+    expect(sync.synced).to.equal(true);
+    // the sync replays the blocks above the final point: only the tail and
+    // the head move
+    expect(provenBy(after!)).to.deep.equal(provenBy(before!));
+}
+
+/**
+ * The spectator's sync stages the stored proof of the served final point,
+ * then its install is held before the VM write. In that window the stored
+ * proof is dropped, as another writer replacing it would. The install
+ * aborts: neither the state nor the stored proof the sync staged is
+ * published.
+ */
+export async function assertAbortedInstallPublishesNoStoredProof(
+    h: MathPeerTestHarness
+): Promise<void> {
+    const { sync, after, installBefore, installAfter } =
+        await syncWithInstallInterrupted(h);
+
+    expect(sync.synced).to.equal(false);
+    // the head is in the stored proof, which the window dropped
+    expect(installAfter).to.deep.equal({
+        ...installBefore,
+        stateHash: null,
+        latestHeight: null
+    });
+    expect(after, "the dropped stored proof").to.equal(null);
+}
+
+/**
+ * An install aborted because the stored proof changed after the sync staged
+ * its own is no fault of the responder: no rejection, it is not
+ * blacklisted.
+ */
+export async function assertStaleAbortKeepsResponder(
+    h: MathPeerTestHarness
+): Promise<void> {
+    const { sync } = await syncWithInstallInterrupted(h);
+
+    expect(sync).to.deep.include({
+        synced: false,
+        rejections: [],
+        blacklisted: false
+    });
+}
+
+async function syncWithInstallInterrupted(h: MathPeerTestHarness) {
+    const { forkId, spectator, responder, tip } =
+        await stageSpectatorBehindUnfinalizedTail(h, {
+            finalBlocksWhileCutOff: 1
+        });
+    const payload = await servedPayload(h, responder, forkId);
+    const served = servedFinalPoint(payload);
+    const before = await storedProofView(h, spectator.index, forkId);
+    // premise - the spectator holds its own, earlier final point
+    expect(before, "the spectator's stored proof").to.not.equal(null);
+    expect(before!.finalized.height).to.be.lessThan(served.height);
+    const installBefore = await installState(h, spectator, forkId);
+
+    const sync = await syncWithHeldInstall(
+        h,
+        { requester: spectator, responder, forkId, tip },
+        async () => {
+            // a proof stored for another fork replaces it
+            await h.execOnHost(
+                spectator,
+                (sm, args) => {
+                    const stored = sm.storage.storedProofs.get(args.forkId)!;
+                    sm.storage.storedProofs.set(args.otherForkId, stored);
+                },
+                { forkId, otherForkId: id("another writer's fork") }
+            );
+        }
+    );
+    return {
+        sync,
+        served,
+        after: await storedProofView(h, spectator.index, forkId),
+        installBefore,
+        installAfter: await installState(h, spectator, forkId)
+    };
+}
+
+/**
+ * A pending auditor below the head audits peer 0's dispute, its auditing
+ * data posted: the audit accepts the proof, whose final point is later than
+ * the auditor's own. The audit never changes the stored proof: the auditor's
+ * stored proof and view stay byte for byte, and the dispute's latest point
+ * (the head) is kept only as its audit result.
+ */
+export async function assertAuditKeepsStoredProofBelowLaterFinalPoint(
+    h: MathPeerTestHarness
+): Promise<void> {
+    await h.scenario.preDisputeSetup();
+    const forkId = h.activeForkId!;
+    const { auditorIndex, headHeight } = await stageBlindPendingAuditor(
+        h,
+        [0, 1, 2]
+    );
+    await h.control(h.getPeer(0)).dispute.setForceExit(true).request();
+    const { dispute, auditingData } =
+        await h.dispute.fetchConstructedDispute(0);
+    dispute.postedAuditingData = true;
+    const disputer = await storedProofView(h, 0, forkId);
+    const before = await storedProofView(h, auditorIndex, forkId);
+    const viewBefore = await activeView(h, auditorIndex);
+    // premise - the dispute's final point is later than the auditor's own
+    expect(before, "the auditor's stored proof").to.not.equal(null);
+    expect(before!.finalized.height).to.be.lessThan(disputer!.finalized.height);
+
+    const run = await h.dispute.auditDispute(
+        auditorIndex,
+        dispute,
+        auditingData
+    );
+
+    expect(run).to.include({ outcome: "returned", isValid: true });
+    expect(
+        (await storedProofView(h, auditorIndex, forkId))!.encoded,
+        "the auditor's stored proof"
+    ).to.equal(before!.encoded);
+    expect(
+        await activeView(h, auditorIndex),
+        "the auditor's view"
+    ).to.deep.equal(viewBefore);
+    expect(
+        await holdsAuditedSnapshot(
+            h,
+            auditorIndex,
+            String((await snapshotAt(h, 0, headHeight)).hash)
+        ),
+        "the head is the dispute's audit result"
+    ).to.equal(true);
+}
+
+/**
+ * A pending participant below the head audits peer 0's honest self-removal
+ * dispute, its auditing data posted, from the chain's event. Kills and the
+ * other peers' disputes are suppressed, so the window stays open. Returns
+ * once the audit has notified the dispute, with the auditor's stored proof
+ * and view before the dispute, peer 0's head snapshot and its final point.
+ */
+async function auditDisputeEventBelowLaterFinalPoint(h: MathPeerTestHarness) {
+    await h.scenario.preDisputeSetup({
+        timeConfig: { evidenceTime: 15 }
+    });
+    const forkId = h.activeForkId!;
+    const { auditorIndex, headHeight } = await stageBlindPendingAuditor(
+        h,
+        [0, 1, 2]
+    );
+    await Promise.all(
+        [0, 1, 2].map((index) => h.rpcStub.suppressDisputeKill(index))
+    );
+    await h.dispute.suppressDisputeInitiation([1, 2]);
+    const disputer = await storedProofView(h, 0, forkId);
+    const before = await storedProofView(h, auditorIndex, forkId);
+    const viewBefore = await activeView(h, auditorIndex);
+    // premise - the disputer's final point is later than the auditor's own
+    expect(before, "the auditor's stored proof").to.not.equal(null);
+    expect(before!.finalized.height).to.be.lessThan(disputer!.finalized.height);
+
+    await postSelfRemovalDispute(
+        h,
+        0,
+        (posted) => {
+            posted.postedAuditingData = true;
+        },
+        { malicious: false }
+    );
+    // the audit of a valid dispute notifies it once the audit has ended
+    await h.event.waitForPeers("onDisputeUpdate", [auditorIndex], 1, {
+        mode: "atLeast"
+    });
+    return {
+        forkId,
+        auditorIndex,
+        before: before!,
+        viewBefore,
+        headSnapshot: await snapshotAt(h, 0, headHeight)
+    };
+}
+
+/**
+ * {@link auditDisputeEventBelowLaterFinalPoint}: the accepted proof changes
+ * nothing of the auditor's own. Its stored proof and view stay byte for
+ * byte, and the head's state is kept only as the dispute's audit result.
+ */
+export async function assertEventAuditKeepsStoredProof(
+    h: MathPeerTestHarness
+): Promise<void> {
+    const { forkId, auditorIndex, before, viewBefore, headSnapshot } =
+        await auditDisputeEventBelowLaterFinalPoint(h);
+
+    expect(
+        (await storedProofView(h, auditorIndex, forkId))!.encoded,
+        "the auditor's stored proof"
+    ).to.equal(before.encoded);
+    expect(
+        await activeView(h, auditorIndex),
+        "the auditor's view"
+    ).to.deep.equal(viewBefore);
+    expect(
+        await holdsAuditedState(h, auditorIndex, headSnapshot),
+        "the head's state is the dispute's audit result"
+    ).to.equal(true);
+}
+
+/**
+ * {@link auditDisputeEventBelowLaterFinalPoint}: the window reduces to the
+ * disputer's head, which the auditor holds only as the audit result. Its
+ * reduce data is found from that result.
+ */
+export async function assertEventAuditReducesFromAuditResult(
+    h: MathPeerTestHarness
+): Promise<void> {
+    const { forkId, auditorIndex, headSnapshot } =
+        await auditDisputeEventBelowLaterFinalPoint(h);
+    // premise - the auditor holds no state of the head of its own
+    expect(
+        await holdsState(h, auditorIndex, headSnapshot),
+        "the auditor's own state of the head"
+    ).to.equal(false);
+
+    const reduce = await h.query.reduceData(forkId, auditorIndex);
+
+    expect(reduce.threw).to.equal("");
+    expect(reduce.reducedHeight).to.equal(headSnapshot.blockHeight);
+    expect(reduce.blockCount, "the reduce data").to.not.equal(null);
+}
+
+/**
+ * After a dispute moves the channel to a new fork, an advance of the old
+ * fork's stored proof (queued before the change) runs: it writes nothing,
+ * and the new fork's stored proof stays.
+ */
+export async function assertOldForkAdvanceKeepsActiveStoredProof(
+    h: MathPeerTestHarness
+): Promise<void> {
+    const { originalForkId, newForkId, honestPeerIndices } =
+        await h.scenario.fourPeersDisputeResolution();
+    const peerIndex = honestPeerIndices[0];
+    const before = await storedProofView(h, peerIndex, newForkId);
+    // premise - the new fork's stored proof is the only one
+    expect(before, "the new fork's stored proof").to.not.equal(null);
+    expect(await storedProofView(h, peerIndex, originalForkId)).to.equal(null);
+
+    await h
+        .control(h.getPeer(peerIndex))
+        .stub.advanceStoredProof(originalForkId)
+        .request();
+    const after = await storedProofView(h, peerIndex, newForkId);
+
+    expect(after, "the new fork's stored proof").to.not.equal(null);
+    expect(after!.anchor).to.deep.equal(before!.anchor);
+    expect(await storedProofView(h, peerIndex, originalForkId)).to.equal(null);
+}
+
+/**
+ * Peer 0 holds a re-root of its stored proof of the disputed source fork
+ * (`queueHeldReRoot`), then computes the reduced successor fork and installs
+ * its genesis, which starts the successor's stored proof; peer 0 is held at
+ * the reduction submit. The released re-root writes nothing: the
+ * successor's stored proof stays and the source fork has none.
+ */
+export async function assertHeldReRootKeepsSuccessorStoredProof(
+    h: MathPeerTestHarness
+): Promise<void> {
+    const { sourceForkId } = await h.scenario.stageReducibleDisputedFork({
+        transitionCount: 4
+    });
+    const peer = h.getPeer(0);
+    const reRoot = await queueHeldReRoot(h, peer.index);
+    const reduction = await h.rpcStub.holdReductionAttempt(
+        peer.index,
+        "submit"
+    );
+    try {
+        await h.control(peer).stub.startTryReduce(sourceForkId).request();
+        await waitFor(async () => (await reduction.entered()) === 1);
+        const successorForkId = (await h
+            .control(peer)
+            .query.getForkId()
+            .request()) as ForkId;
+        const successorBefore = await storedProofRecord(
+            h,
+            peer.index,
+            successorForkId
+        );
+        // premise - the successor's genesis install wrote its stored proof
+        // while the source fork's re-root is still held
+        expect(successorForkId).to.not.equal(sourceForkId);
+        expect(successorBefore, "the successor's stored proof").to.not.equal(
+            null
+        );
+        expect(
+            await storedProofRecord(h, peer.index, sourceForkId),
+            "the source fork's stored proof"
+        ).to.equal(null);
+        expect(
+            await h
+                .control(peer)
+                .stub.getStoredProofWalkHoldEntered()
+                .request(),
+            "the held re-root"
+        ).to.equal(1);
+
+        await reRoot.release();
+
+        expect(
+            (await storedProofView(h, peer.index, successorForkId))?.encoded,
+            "the successor's stored proof"
+        ).to.equal(successorBefore);
+        expect(
+            await storedProofRecord(h, peer.index, sourceForkId),
+            "the source fork's stored proof"
+        ).to.equal(null);
+    } finally {
+        await reRoot.release();
+        await reduction.release();
+    }
+}
+
+/**
+ * Three peers, blocks 0..1 final, then a snapshot update: every peer's
+ * stored proof is re-rooted at the posted snapshot. A later final block then
+ * advances it above that anchor.
+ */
+export async function assertSnapshotUpdateReRootsStoredProof(
+    h: MathPeerTestHarness
+): Promise<void> {
+    await h.lifecycle.start(3, 0);
+    const peerIndices = h.peers.map((peer) => peer.index);
+    await h.transition.advanceState({
+        count: 2,
+        waitForPeers: peerIndices,
+        waitForFinalization: true
+    });
+    await h.assert.sync.peersInSyncWait({ peerIndices });
+    h.event.resetEventSpies();
+
+    const posted = await h.transition.postSnapshot();
+    expect(posted, "the posted snapshot").to.not.equal(undefined);
+    // the event is published once the handler, and so the re-root's
+    // enqueue, is done
+    await h.event.waitForEventCounts(
+        "onStateSnapshotUpdated",
+        peerIndices.map((peerId) => ({ peerId, expectedCount: 1 })),
+        h.event.protocolEventTimeoutMs(),
+        { mode: "atLeast" }
+    );
+    for (const peerIndex of peerIndices) {
+        const view = await storedProofView(h, peerIndex);
+        expect(view, `peer ${peerIndex}'s stored proof`).to.not.equal(null);
+        expect(view!.anchor).to.deep.equal({
+            hash: String(posted!.hash),
+            height: Number(posted!.blockHeight)
+        });
+        expect(view!.isStateHeld).to.equal(true);
+    }
+
+    await h.transition.advanceState({
+        count: 1,
+        waitForPeers: peerIndices,
+        waitForFinalization: true
+    });
+    for (const peerIndex of peerIndices) {
+        const view = await storedProofView(h, peerIndex);
+        expect(view!.anchor.hash).to.equal(String(posted!.hash));
+        expect(view!.finalized.height).to.be.greaterThan(
+            Number(posted!.blockHeight)
+        );
+    }
+}
+
+/**
+ * Four peers; a dispute resolves onto a reduced fork. Each honest peer's
+ * stored proof is on the new fork, rooted at its installed genesis (or at
+ * the chain snapshot a later update posted), with the state; the old fork
+ * has none. A final block on the new fork then advances it.
+ */
+export async function assertForkChangeResetsStoredProof(
+    h: MathPeerTestHarness
+): Promise<void> {
+    const { originalForkId, newForkId, honestPeerIndices } =
+        await h.scenario.fourPeersDisputeResolution();
+    const anchorsBefore: SnapshotPoint[] = [];
+    for (const peerIndex of honestPeerIndices) {
+        const view = await storedProofView(h, peerIndex, newForkId);
+        const peer = h.getPeer(peerIndex);
+        const roots = [
+            await genesisHash(h, peer, newForkId),
+            String((await h.query.getLocalStateSnapshot(peer)).hash)
+        ];
+        expect(view, `peer ${peerIndex}'s stored proof`).to.not.equal(null);
+        expect(roots).to.include(view!.anchor.hash);
+        expect(view!.isStateHeld).to.equal(true);
+        expect(await storedProofView(h, peerIndex, originalForkId)).to.equal(
+            null
+        );
+        anchorsBefore.push(view!.anchor);
+    }
+
+    await h.transition.fromHonestPeersOnly((c) => c.add(1), {
+        waitForFinalization: true
+    });
+    for (const [i, peerIndex] of honestPeerIndices.entries()) {
+        const view = await storedProofView(h, peerIndex, newForkId);
+        // block 0 of the new fork is at the genesis height: compare hashes
+        expect(view!.hopHeights, "the proven hops").to.not.be.empty;
+        expect(view!.finalized.hash).to.not.equal(anchorsBefore[i].hash);
+    }
+}
+
+/**
+ * Three peers finalize blocks 0..2. Peer 0's stored proof, rooted at the
+ * fork genesis, is re-rooted at the snapshot of the block below its final
+ * point: the anchor moves there, and the hop above it and the final point
+ * with its state are kept, although the peer pruned what a restart at the
+ * new anchor needs (its state and the blocks below the final point).
+ */
+export async function assertReRootKeepsHopAboveAnchor(
+    h: MathPeerTestHarness
+): Promise<void> {
+    await h.lifecycle.start(3, 0);
+    const peerIndices = h.peers.map((peer) => peer.index);
+    await h.transition.advanceState({
+        count: 3,
+        waitForPeers: peerIndices,
+        waitForFinalization: true
+    });
+    await h.assert.sync.peersInSyncWait({ peerIndices });
+    const peer = h.getPeer(0);
+    const forkId = h.activeForkId!;
+    const before = await storedProofView(h, peer.index, forkId);
+    // premise - rooted at the genesis, one hop whose final point is above block 0
+    expect(before, "the stored proof").to.not.equal(null);
+    expect(before!.anchor.hash).to.equal(await genesisHash(h, peer, forkId));
+    expect(before!.hopHeights).to.have.lengthOf(1);
+    expect(before!.finalized.height).to.be.greaterThan(0);
+    const anchorHeight = before!.finalized.height - 1;
+    const anchorSnapshot = await snapshotAt(h, peer.index, anchorHeight);
+    const anchor = String(anchorSnapshot.hash);
+    // premise - a restart at the new anchor is impossible: its state is pruned
+    expect(
+        await h
+            .control(peer)
+            .query.getStateMachineState(anchorSnapshot.stateMachineStateHash)
+            .request()
+    ).to.equal(null);
+
+    await reRootStoredProofAt(h, peer.index, anchor);
+    const after = await storedProofView(h, peer.index, forkId);
+
+    expect(after!.anchor).to.deep.equal({ hash: anchor, height: anchorHeight });
+    expect(after!.hopHeights).to.deep.equal(before!.hopHeights);
+    expect(after!.finalized).to.deep.equal(before!.finalized);
+    expect(after!.isStateHeld).to.equal(true);
+}
+
+/**
+ * The genesis of a reduced fork (peer 0's block 1 state, as a reduction
+ * installs it) is stored, then its stored proof is reset: the new fork's
+ * stored proof is that genesis alone with its state, and the old fork's
+ * stored proof is gone.
+ */
+export async function assertGenesisResetStartsStoredProof(
+    h: MathPeerTestHarness
+): Promise<void> {
+    await h.lifecycle.start(3, 0);
+    const peerIndices = h.peers.map((peer) => peer.index);
+    await h.transition.advanceState({
+        count: 2,
+        waitForPeers: peerIndices,
+        waitForFinalization: true
+    });
+    await h.assert.sync.peersInSyncWait({ peerIndices });
+    const peer = h.getPeer(0);
+    const oldForkId = h.activeForkId!;
+    // premise - the old fork holds a stored proof
+    expect(await storedProofView(h, peer.index, oldForkId)).to.not.equal(null);
+
+    const newGenesis = await resetToReducedFork(h, peer.index, oldForkId, 1);
+    const after = await storedProofView(h, peer.index, newGenesis.forkId);
+
+    expect(after, "the new fork's stored proof").to.not.equal(null);
+    expect(after!.anchor).to.deep.equal({ hash: newGenesis.hash, height: 0 });
+    expect(after!.hopHeights).to.deep.equal([]);
+    expect(after!.finalized).to.deep.equal(after!.anchor);
+    expect(after!.isStateHeld).to.equal(true);
+    expect(await storedProofView(h, peer.index, oldForkId)).to.equal(null);
+}
+
+/**
+ * Peer `peerIndex` stores the genesis of a fork reduced to the state at
+ * `height` of `oldForkId` (as a reduction installs it) and resets its stored
+ * proof there. Returns that genesis.
+ */
+export async function resetToReducedFork(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    oldForkId: ForkId,
+    height: BlockHeight
+): Promise<{ forkId: ForkId; hash: Hash }> {
+    return h.execOnHost(
+        h.getPeer(peerIndex),
+        async (sm, args) => {
+            const reduced = sm.stateProofModule.snapshotAt({
+                forkId: args.oldForkId,
+                height: args.height
+            })!;
+            const encodedState =
+                sm.storage.stateMachineStates.getStateMachineState(
+                    reduced.stateMachineStateHash
+                )!;
+            const genesis = (reduced.constructor as typeof StateSnapshot).from({
+                ...reduced.toStruct(),
+                forkId: reduced.snapshotDataHash,
+                blockHeight: 0
+            });
+            // the install stores the genesis in the same step
+            sm.storage.stateSnapshots.storeStateSnapshot(genesis);
+            sm.stateProofModule.apply({
+                kind: "genesis",
+                genesis: { snapshot: genesis, encodedState }
+            });
+            return {
+                forkId: String(genesis.forkID),
+                hash: String(genesis.hash)
+            };
+        },
+        { oldForkId, height }
+    );
+}
+
+/** `peerIndex` re-roots its stored proof at its held snapshot `anchorHash`. */
+export async function reRootStoredProofAt(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    anchorHash: string
+): Promise<void> {
+    await h
+        .control(h.getPeer(peerIndex))
+        .stub.reRootStoredProof(anchorHash)
+        .request();
+}
+
+/**
+ * Peer `peerIndex` queues a re-root of its stored proof at the snapshot one
+ * below its final point, and the re-root's walk is held
+ * (`stub.holdStoredProofWalkFrom`), so the stored-proof write queue waits
+ * behind it. Returns the read record, the anchor, and `release`, which lets
+ * the re-root run on and resolves once it is done.
+ */
+export async function queueHeldReRoot(
+    h: MathPeerTestHarness,
+    peerIndex: number
+): Promise<{
+    before: StoredProofView;
+    anchor: SnapshotPoint;
+    release: () => Promise<void>;
+}> {
+    const peer = h.getPeer(peerIndex);
+    const stub = h.control(peer).stub;
+    const before = await storedProofView(h, peerIndex);
+    expect(before, "the stored proof").to.not.equal(null);
+    expect(before!.hopHeights, "a hop to re-root").to.not.be.empty;
+    const anchorHeight = before!.finalized.height - 1;
+    const anchorSnapshot = await snapshotAt(h, peerIndex, anchorHeight);
+    const anchor = { hash: String(anchorSnapshot.hash), height: anchorHeight };
+    await stub.holdStoredProofWalkFrom(anchor.hash).request();
+    // detached: the re-root waits at its walk until released
+    await stub.startReRootStoredProof(anchor.hash).request();
+    await waitFor(
+        async () => (await stub.getStoredProofWalkHoldEntered().request()) === 1
+    );
+    return {
+        before: before!,
+        anchor,
+        release: async () => {
+            await stub.releaseStoredProofWalk().request();
+            // the queue drains behind the released re-root
+            await storedProofView(h, peerIndex);
+        }
+    };
+}
+
+async function genesisHash(
+    h: MathPeerTestHarness,
+    peer: Peer,
+    forkId: ForkId
+): Promise<Hash> {
+    return (await h
+        .control(peer)
+        .query.getGenesisSnapshotHash(forkId)
+        .request())!;
+}
+
+/** The state proof peer `peerIndex` builds of its own head on `forkId`. */
+export async function ownStateProof(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    forkId: ForkId
+): Promise<StateProofStruct> {
+    const { encodedProof } = await h.execOnHost(
+        h.getPeer(peerIndex),
+        async (sm, args, modules) => {
+            const { stateProof } = await sm.stateProofModule.buildStateProof(
+                args.forkId
+            );
+            return {
+                encodedProof: String(
+                    modules.Codec.encode(stateProof, modules.Type.StateProof)
+                )
+            };
+        },
+        { forkId }
+    );
+    return Codec.decode(encodedProof, Type.StateProof);
+}

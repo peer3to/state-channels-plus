@@ -1,7 +1,7 @@
 // @spec-test-coverage-ignore: restorable timing controls exercised by mapped lobby and negotiation tests
 import type { P2pRuntimeHostRoot } from "@/rpc/internal/roots/P2pRuntimeHostRoot";
 import type { Status } from "@/types";
-import type { ForkId } from "@/types/types";
+import type { ForkId, Hash } from "@/types/types";
 import { Logger } from "@/utils";
 import type {
     HarnessControlRpc,
@@ -16,6 +16,7 @@ import type {
 import type {
     BlockWorkHoldPoint,
     DisputeSubmissionFailureSpec,
+    FraudProofsAloneHoldPoint,
     RecordedBestEffortEstimate,
     RecordedDisputeSubmission,
     RecordedFraudProofApply,
@@ -962,6 +963,23 @@ export class RpcStubActions<
         };
     }
 
+    /**
+     * Peer `peerIndex` cannot prove its final point at `blockHeight`. Each
+     * call adds one height; `restore` clears them all.
+     */
+    async makeFinalPointUnprovable(
+        peerIndex: number,
+        blockHeight: number
+    ): Promise<{ restore: () => Promise<void> }> {
+        const ctl = () => this.peerStub(peerIndex);
+        await ctl().stubUnprovableFinalPointAt(blockHeight).request();
+        return {
+            restore: async () => {
+                await ctl().restoreUnprovableFinalPoint().request();
+            }
+        };
+    }
+
     /** A peer's getLogs answer no logs, as a node that has not indexed them. */
     async hideChainLogs(peerIndex: number): Promise<{
         restore: () => Promise<void>;
@@ -1085,6 +1103,88 @@ export class RpcStubActions<
         };
     }
 
+    /**
+     * Fault injection: a peer loses the inbound block `messageBlockHash` from
+     * its inbound storage; `arrive` delivers it again through the peer's
+     * inbound-message handler.
+     */
+    async forgetInboundMessageBlock(
+        peerIndex: number,
+        messageBlockHash: string
+    ): Promise<{ arrive: () => Promise<void> }> {
+        const ctl = () => this.peerStub(peerIndex);
+        if (
+            !(await ctl()
+                .stubForgetInboundMessageBlock(messageBlockHash)
+                .request())
+        )
+            throw new Error(
+                `Peer ${peerIndex} holds no inbound block ${messageBlockHash}`
+            );
+        return {
+            arrive: async () => {
+                await ctl().restoreForgottenInboundMessageBlocks().request();
+            }
+        };
+    }
+
+    /**
+     * Record, at each of a peer's inbound-run loads (they can recover the run
+     * from the chain), the state-mutex task held then (null: none).
+     * `chainLoadMutexTasks` keeps only the loads whose run local storage
+     * lacked then: those read the chain.
+     */
+    async recordInboundRunLoads(peerIndex: number): Promise<{
+        mutexTasks: () => Promise<(string | null)[]>;
+        chainLoadMutexTasks: () => Promise<(string | null)[]>;
+        restore: () => Promise<void>;
+    }> {
+        const ctl = () => this.peerStub(peerIndex);
+        await ctl().stubRecordInboundRunLoads().request();
+        return {
+            mutexTasks: () => ctl().getInboundRunLoadMutexTasks().request(),
+            chainLoadMutexTasks: () =>
+                ctl().getInboundRunChainLoadMutexTasks().request(),
+            restore: async () => {
+                await ctl().restoreInboundRunLoads().request();
+            }
+        };
+    }
+
+    /**
+     * Park a peer's stored-proof write queue: every write and advance its
+     * blocks or signatures queue from now on waits until `release`.
+     */
+    async holdStoredProofWrites(
+        peerIndex: number
+    ): Promise<{ release: () => Promise<void> }> {
+        const ctl = () => this.peerStub(peerIndex);
+        await ctl().holdStoredProofWrites().request();
+        return {
+            release: async () => {
+                await ctl().releaseStoredProofWrites().request();
+            }
+        };
+    }
+
+    /**
+     * Record the block hash of each entry a peer holds for an inbound run
+     * from now on; the holds themselves run.
+     */
+    async recordInboundRunHolds(peerIndex: number): Promise<{
+        holds: () => Promise<Hash[]>;
+        restore: () => Promise<void>;
+    }> {
+        const ctl = () => this.peerStub(peerIndex);
+        await ctl().stubRecordInboundRunHolds().request();
+        return {
+            holds: () => ctl().getInboundRunHolds().request(),
+            restore: async () => {
+                await ctl().restoreInboundRunHolds().request();
+            }
+        };
+    }
+
     async dropSlashLogs(peerIndex: number) {
         return this.dropEventLogs(peerIndex, ["ChainSlashed", "DisputeKilled"]);
     }
@@ -1174,7 +1274,8 @@ export class RpcStubActions<
      * `hold: true` every recorded send parks until `release`, so a second
      * `dispute()` can be observed queueing behind the dispute mutex. With
      * `forward`, `refuseUpload` rewrites a best-effort multicall's upload so
-     * the chain refuses it (see RefusedUploadKind).
+     * the chain refuses it (see RefusedUploadKind), and `refuseKill` rewrites
+     * its leading kill so the chain refuses the whole multicall.
      */
     async recordDisputeSubmissions(
         peerIndex: number,
@@ -1183,6 +1284,7 @@ export class RpcStubActions<
             forward?: boolean;
             failWith?: DisputeSubmissionFailureSpec;
             refuseUpload?: RefusedUploadKind;
+            refuseKill?: boolean;
         } = {}
     ): Promise<DisputeSubmissionRecording> {
         const ctl = () => this.peerStub(peerIndex);
@@ -1191,7 +1293,8 @@ export class RpcStubActions<
                 options.hold ?? false,
                 options.failWith,
                 options.forward ?? false,
-                options.refuseUpload
+                options.refuseUpload,
+                options.refuseKill ?? false
             )
             .request();
         const recorded = () => ctl().getRecordedDisputeSubmissions().request();
@@ -1252,6 +1355,46 @@ export class RpcStubActions<
             },
             restore: async () => {
                 await ctl().restoreDisputeFraudProofApplies().request();
+            }
+        };
+    }
+
+    /**
+     * Fault on peer `peerIndex`: its stored dispute fraud proofs are read with
+     * an undecodable encoded proof, so the chain refuses every kill it sends,
+     * alone or in a multicall, for a reason that is not moot.
+     */
+    async undecodableDisputeFraudProofs(
+        peerIndex: number
+    ): Promise<{ restore: () => Promise<void> }> {
+        const ctl = () => this.peerStub(peerIndex);
+        await ctl().stubUndecodableDisputeFraudProofs().request();
+        return {
+            restore: async () => {
+                await ctl().restoreUndecodableDisputeFraudProofs().request();
+            }
+        };
+    }
+
+    /**
+     * Fail a peer's chain estimates of a lone kill as `failure` says: with
+     * its custom error (the chain refuses the kill) or its message (a
+     * transport failure); only the first `failure.times` when given.
+     * `count` is the number of lone-kill estimates seen.
+     */
+    async failKillEstimates(
+        peerIndex: number,
+        failure: Omit<DisputeSubmissionFailureSpec, "at">
+    ): Promise<{
+        count: () => Promise<number>;
+        restore: () => Promise<void>;
+    }> {
+        const ctl = () => this.peerStub(peerIndex);
+        await ctl().stubKillEstimateFailure(failure).request();
+        return {
+            count: () => ctl().getKillEstimateCount().request(),
+            restore: async () => {
+                await ctl().restoreKillEstimateFailure().request();
             }
         };
     }
@@ -1348,6 +1491,52 @@ export class RpcStubActions<
     }
 
     /**
+     * Record each `applyFraudProofs` a peer sends alone, ahead of a dispute
+     * upload that does not fit with it (the real transaction still runs).
+     * With `failWith` the send fails as that spec says instead. `holdAt`
+     * parks the first send before it is sent, or after it landed, until
+     * `release`. `limitToFirstProofs` sets the peer's calldata limit to the
+     * first `applyFraudProofs` calldata it builds, until `restore`.
+     */
+    async recordFraudProofsAlone(
+        peerIndex: number,
+        options: {
+            failWith?: DisputeSubmissionFailureSpec;
+            holdAt?: FraudProofsAloneHoldPoint;
+            limitToFirstProofs?: boolean;
+        } = {}
+    ): Promise<{
+        applies: () => Promise<RecordedFraudProofApply[]>;
+        waitUntilHeld: (timeoutMs?: number) => Promise<void>;
+        release: () => Promise<void>;
+        restore: () => Promise<void>;
+    }> {
+        const ctl = () => this.peerStub(peerIndex);
+        await ctl()
+            .stubRecordFraudProofsAlone(
+                options.failWith,
+                options.holdAt,
+                options.limitToFirstProofs
+            )
+            .request();
+        const recorded = () => ctl().getRecordedFraudProofsAlone().request();
+        return {
+            applies: async () => (await recorded()).applies,
+            waitUntilHeld: (
+                timeoutMs = this.harness.event.protocolEventTimeoutMs()
+            ) => waitFor(async () => (await recorded()).held > 0, timeoutMs),
+            release: async () => {
+                await ctl().releaseFraudProofsAlone().request();
+            },
+            restore: async () => {
+                await ctl().restoreFraudProofsAlone().request();
+                if (options.limitToFirstProofs)
+                    await ctl().restoreMaxTransactionBytes().request();
+            }
+        };
+    }
+
+    /**
      * Record a peer's reads of the manager's replay requirement (still
      * forwarded to the chain); the first `failFirst` reads reject instead.
      * `hold` parks each read, recorded as pending, until `release`.
@@ -1394,15 +1583,25 @@ export class RpcStubActions<
      * before the walk, its replay and persistence). `waitUntilHeld` resolves
      * once walks of proofs ending at every given block hash are parked (a
      * hash listed twice needs two parked walks); `release` lets one of them
-     * continue; `restore` releases the rest.
+     * continue; `restore` releases the rest. With `firstOnly` the walks
+     * after the first one run unheld. With `afterWalkStart` a walk is parked
+     * after its first tier is walked, before that tier's replay.
      */
-    async holdProofWalks(peerIndex: number): Promise<{
+    async holdProofWalks(
+        peerIndex: number,
+        options: { firstOnly?: boolean; afterWalkStart?: boolean } = {}
+    ): Promise<{
         waitUntilHeld: (latestBlockHashes: string[]) => Promise<void>;
         release: (latestBlockHash: string) => Promise<void>;
         restore: () => Promise<void>;
     }> {
         const ctl = () => this.peerStub(peerIndex);
-        await ctl().stubHoldProofWalks().request();
+        await ctl()
+            .stubHoldProofWalks(
+                options.firstOnly ?? false,
+                options.afterWalkStart ?? false
+            )
+            .request();
         return {
             waitUntilHeld: (latestBlockHashes) =>
                 waitFor(async () => {
@@ -1804,6 +2003,37 @@ export class RpcStubActions<
             await ctl().releaseContractLogs(keptEvents).request({
                 timeoutMs: this.harness.event.protocolEventTimeoutMs()
             });
+    }
+
+    /**
+     * Lower peer `peerIndex`'s per-transaction calldata limit to
+     * `maxTransactionBytes`. Returns the restore.
+     */
+    async limitTransactionBytes(
+        peerIndex: number,
+        maxTransactionBytes: number
+    ): Promise<() => Promise<void>> {
+        const ctl = () => this.peerStub(peerIndex);
+        await ctl().limitTransactionBytes(maxTransactionBytes).request();
+        return async () => {
+            await ctl().restoreMaxTransactionBytes().request();
+        };
+    }
+
+    /**
+     * Raise the upload cap peer `peerIndex`'s dispute builder fits its
+     * disputes against to `maxDisputeUploadBytes`; the chain keeps its own.
+     * Returns the restore.
+     */
+    async raiseDisputeUploadCap(
+        peerIndex: number,
+        maxDisputeUploadBytes: number
+    ): Promise<() => Promise<void>> {
+        const ctl = () => this.peerStub(peerIndex);
+        await ctl().raiseDisputeUploadCap(maxDisputeUploadBytes).request();
+        return async () => {
+            await ctl().restoreDisputeUploadCap().request();
+        };
     }
 
     /**

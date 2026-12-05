@@ -2,6 +2,7 @@
 import { BlockOrigin } from "@/storage/QueueStorage";
 import { sleep } from "@/utils";
 import { keepOnlyAuthorSignatures } from "@test/fixtures/MilestoneSyncStaging";
+import { keepFinalPointThrough } from "@test/fixtures/ProofOwnerStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -26,6 +27,7 @@ describe("keepOnlyAuthorSignatures", function () {
             .query.getLatestBlockBundle(forkId)
             .request())!;
         expect(stored.confirmationSignerAddresses).to.have.length(2);
+        await keepFinalPointThrough(h, 0, stored.height - 1);
 
         // admit a merge of the stored block's full confirmation and hold it
         await stub.stubHoldScheduledTasks(MERGE_TASK).request();

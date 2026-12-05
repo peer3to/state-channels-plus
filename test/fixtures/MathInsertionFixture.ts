@@ -95,12 +95,10 @@ export async function probeMathInsertion(
                         await machine.setState(args.encodedInitialState);
                         const beforeBalance =
                             await machine.getTotalStateBalance();
-                        const snapshot = sm.storage.getStateSnapshot({
+                        const snapshot = sm.stateProofModule.snapshotAt({
                             forkId: sm.forkId,
                             height:
-                                sm.storage.blocks.getNextBlockHeight(
-                                    sm.forkId
-                                ) - 1
+                                sm.stateProofModule.nextHeight(sm.forkId) - 1
                         });
                         const inboundBefore =
                             snapshot?.snapshotData
@@ -137,10 +135,10 @@ export async function probeMathInsertion(
                             nextToWrite: String(await machine.getNextToWrite()),
                             inboundBefore: String(inboundBefore),
                             inboundAfter: String(
-                                sm.storage.getStateSnapshot({
+                                sm.stateProofModule.snapshotAt({
                                     forkId: sm.forkId,
                                     height:
-                                        sm.storage.blocks.getNextBlockHeight(
+                                        sm.stateProofModule.nextHeight(
                                             sm.forkId
                                         ) - 1
                                 })?.snapshotData.latestInboundMessageBlockHash
@@ -181,7 +179,7 @@ export async function assertInsertionWrongAuthor(h: MathPeerTestHarness) {
         wrong,
         async (sm, args) => ({
             encodedState: String(await sm.diamondStateMachine.getState()),
-            height: sm.storage.blocks.getNextBlockHeight(sm.forkId),
+            height: sm.stateProofModule.nextHeight(sm.forkId),
             eligibility: sm.membershipService.getCachedSourceEligibility(
                 args.target
             )
@@ -201,7 +199,7 @@ export async function assertInsertionWrongAuthor(h: MathPeerTestHarness) {
         wrong,
         async (sm, args) => ({
             encodedState: String(await sm.diamondStateMachine.getState()),
-            height: sm.storage.blocks.getNextBlockHeight(sm.forkId),
+            height: sm.stateProofModule.nextHeight(sm.forkId),
             eligibility: sm.membershipService.getCachedSourceEligibility(
                 args.target
             )
@@ -244,7 +242,7 @@ export async function probeWrongLeaderInsertion(h: MathPeerTestHarness) {
             observer,
             async (sm, args) => ({
                 encodedState: String(await sm.diamondStateMachine.getState()),
-                height: sm.storage.blocks.getNextBlockHeight(sm.forkId),
+                height: sm.stateProofModule.nextHeight(sm.forkId),
                 eligibility: sm.membershipService.getCachedSourceEligibility(
                     args.target
                 )

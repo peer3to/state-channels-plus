@@ -91,10 +91,11 @@ export default class ParticipantTimeoutService {
         // a sync that installed a later state skipped it
         if (!(await this.isNextHeight(forkId, blockHeight))) return;
 
-        const previousBlockOrSnapshot = sm.storage.getPreviousBlockOrSnapshot({
-            forkId,
-            height: blockHeight
-        });
+        const previousBlockOrSnapshot =
+            sm.stateProofModule.getPreviousBlockOrSnapshot({
+                forkId,
+                height: blockHeight
+            });
         // previous height not stored yet -> the check armed at that turn judges this one
         if (
             !previousBlockOrSnapshot.block &&
@@ -285,7 +286,10 @@ export default class ParticipantTimeoutService {
             return;
         }
 
-        const updatedBlock = sm.storage.blocks.getBlock(forkId, blockHeight);
+        const updatedBlock = sm.stateProofModule.executedBlock(
+            forkId,
+            blockHeight
+        );
         if (updatedBlock?.onChainTimestamp) {
             return; // block found and accepted
         }
@@ -340,7 +344,7 @@ export default class ParticipantTimeoutService {
         const sm = this.stateManager;
         return (
             sm.isActiveFork(forkId) &&
-            sm.storage.blocks.getNextBlockHeight(forkId) === blockHeight
+            sm.stateProofModule.nextHeight(forkId) === blockHeight
         );
     }
 
@@ -412,10 +416,11 @@ export default class ParticipantTimeoutService {
         isForced: boolean = false
     ): Promise<void> {
         const sm = this.stateManager;
-        const previousBlockOrSnapshot = sm.storage.getPreviousBlockOrSnapshot({
-            forkId,
-            height: blockHeight
-        });
+        const previousBlockOrSnapshot =
+            sm.stateProofModule.getPreviousBlockOrSnapshot({
+                forkId,
+                height: blockHeight
+            });
 
         const previousBlock = previousBlockOrSnapshot.block;
         let previousBlockProducerPostedCalldata = false;

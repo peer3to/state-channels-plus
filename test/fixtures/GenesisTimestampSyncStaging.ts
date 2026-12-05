@@ -7,6 +7,7 @@ import { Codec, Type } from "@/utils";
 import type { HarnessControlRpc } from "@test/fixtures/customRpc/harnessControl/HarnessControlRpc";
 import {
     applyPinnedSyncPayload,
+    applyPinnedSyncResponse,
     postAnchorAndServePayload
 } from "@test/fixtures/HistoricSyncStaging";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
@@ -20,6 +21,7 @@ import { decodeMathState } from "@test/utils/mathHarnessAbi";
 import { waitFor } from "@test/utils/waitFor";
 import type { MathStateMachine } from "@typechain-types";
 import { expect } from "chai";
+import { ethers } from "ethers";
 
 /**
  * Channel open with no block on chain or in storage; peer 0 serves a
@@ -77,6 +79,95 @@ export async function applyGenesisOnlySyncPayload(
         storedGenesisHash: stored
             ? StateSnapshot.decode(stored.encodedSnapshot).hash
             : undefined
+    };
+}
+
+/** Drop the genesis's last participant and keep its fork id. */
+export function forgeGenesisParticipants(payload: SyncPayload): void {
+    const genesis = payload.latestForkGenesisSnapshot;
+    genesis.snapshotData = {
+        ...genesis.snapshotData,
+        participants: genesis.snapshotData.participants.slice(0, -1)
+    };
+}
+
+/**
+ * Channel open with no block on chain or in storage; peer 0 serves its
+ * genesis-only payload and peer 2 applies the first half of its encoded
+ * bytes as peer 0's answer. Returns the verdict, rejection reasons and
+ * whether peer 2 blacklisted peer 0.
+ */
+export async function applyTruncatedGenesisOnlySyncPayload(
+    h: MathPeerTestHarness
+) {
+    await h.lifecycle.start(3, 0);
+    const forkId = h.activeForkId!;
+    const responder = h.getPeer(0);
+    const requester = h.getPeer(2);
+    const encodedSyncPayload = Codec.encode(
+        await fetchServedSyncPayload(h, requester, responder, forkId),
+        Type.SyncPayload
+    ) as string;
+    const { accepted, rejections } = await applyPinnedSyncResponse(
+        h,
+        requester,
+        responder,
+        forkId,
+        0,
+        ethers.dataSlice(
+            encodedSyncPayload,
+            0,
+            Math.floor(ethers.dataLength(encodedSyncPayload) / 2)
+        )
+    );
+    return {
+        accepted,
+        rejections,
+        responderBlacklisted: await h
+            .control(requester)
+            .query.isBlacklisted(responder.address)
+            .request()
+    };
+}
+
+/**
+ * Channel open with no block on chain or in storage; peer 0 serves its
+ * genesis-only payload for the active fork and peer 2 applies it unaltered
+ * as the answer to a pinned request for `requestedForkId` (the served fork
+ * when omitted) at `blockHeight`. Returns the verdict, rejection reasons and
+ * whether peer 2 blacklisted peer 0.
+ */
+export async function applyGenesisOnlySyncPayloadToPinnedRequest(
+    h: MathPeerTestHarness,
+    request: { requestedForkId?: ForkId; blockHeight: number }
+) {
+    await h.lifecycle.start(3, 0);
+    const forkId = h.activeForkId!;
+    const responder = h.getPeer(0);
+    const requester = h.getPeer(2);
+    const payload = await fetchServedSyncPayload(
+        h,
+        requester,
+        responder,
+        forkId
+    );
+    expect(payload.milestoneSnapshots.length).to.equal(0);
+    expect(payload.disputeWindows.length).to.equal(0);
+    const { accepted, rejections } = await applyPinnedSyncPayload(
+        h,
+        requester,
+        responder,
+        request.requestedForkId ?? forkId,
+        request.blockHeight,
+        payload
+    );
+    return {
+        accepted,
+        rejections,
+        responderBlacklisted: await h
+            .control(requester)
+            .query.isBlacklisted(responder.address)
+            .request()
     };
 }
 
@@ -175,8 +266,10 @@ export async function syncForgedSuccessorGenesisBeforeFirstBlock(
     const successorGenesisHash = StateSnapshot.from(
         served.latestForkGenesisSnapshot
     ).hash;
+    // premise - no block on the successor: its final point is its genesis
+    expect(served.stateProof.milestones).to.deep.equal([]);
     const successorState = decodeMathState(
-        String(served.latestForkGenesisEncodedState)
+        String(served.latestFinalizedEncodedState)
     );
     const writer =
         successorState.participants[

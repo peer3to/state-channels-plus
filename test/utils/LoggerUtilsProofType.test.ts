@@ -22,6 +22,7 @@ describe("LoggerUtils proof-type names", function () {
         expect(killReason(1)).to.not.equal(FraudProofType[101]);
         expect(killReason(19)).to.equal("TimeoutSupersededByFinalState");
         expect(killReason(20)).to.equal("DisputeConflictsWithFinalState");
+        expect(killReason(22)).to.equal("DisputeFinalPointRegression");
         expect(
             killReason(
                 DisputeFraudProofType.DisputeConflictsWithFinalState - 200
@@ -33,13 +34,15 @@ describe("LoggerUtils proof-type names", function () {
         const proofTypes = LoggerUtils.getFraudProofMetadata([
             factory.fraudProof({ proofType: 0 }),
             factory.fraudProof({ proofType: 1 }),
-            factory.fraudProof({ proofType: 4 })
+            factory.fraudProof({ proofType: 4 }),
+            factory.fraudProof({ proofType: 5 })
         ]).map((meta) => meta.proofType);
 
         expect(proofTypes).to.deep.equal([
             "BlockDoubleSign",
             "BlockInvalidStateTransition",
-            "ForgedInboundMessageBlock"
+            "ForgedInboundMessageBlock",
+            "ConflictingFinalHistories"
         ]);
     });
 
@@ -53,8 +56,8 @@ describe("LoggerUtils proof-type names", function () {
         ).to.equal("UNKNOWN(99)");
         expect(
             LoggerUtils.getFraudProofMetadata([
-                factory.fraudProof({ proofType: 5 })
+                factory.fraudProof({ proofType: 99 })
             ])[0].proofType
-        ).to.equal("UNKNOWN(5)");
+        ).to.equal("UNKNOWN(99)");
     });
 });

@@ -50,5 +50,5 @@ Same-block copy merge
 - Setup: Merge factory-built copies through Block.mergeFrom and inspect the confirmation signature set and defined/undefined timestamp policy.
 - Oracle: Each variation below states its observable result; preserve all unrelated stored state and lifecycle policy.
 
-- [x] `UNIT-TEST-BLOCK-COPY-MERGE-32-8JDDQR.P1` — mergeFrom preserves a defined timestamp when the incoming copy has none
-- [x] `UNIT-TEST-BLOCK-COPY-MERGE-32-8JDDQR.P2` — mergeFrom accepts a zero timestamp from the incoming copy
+- [ ] `UNIT-TEST-BLOCK-COPY-MERGE-32-8JDDQR.P1` — mergeFrom preserves a defined timestamp when the incoming copy has none
+- [ ] `UNIT-TEST-BLOCK-COPY-MERGE-32-8JDDQR.P2` — mergeFrom accepts a zero timestamp from the incoming copy

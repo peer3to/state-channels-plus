@@ -58,9 +58,9 @@ describe("E2E: Participant Lifecycle", function () {
                 const result = await h.execOnHost(
                     observer,
                     async (sm, args, { ethers }) => {
-                        const block = sm.storage.blocks.getLatestBlock(
+                        const block = sm.stateProofModule.latest(
                             sm.forkId
-                        );
+                        )?.block;
                         if (!block) throw new Error("Missing leave block");
                         const snapshot =
                             sm.storage.stateSnapshots.getStateSnapshotByHash(

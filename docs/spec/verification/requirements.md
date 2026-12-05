@@ -11,9 +11,6 @@ Specification cases tested: 1/5. Untested: T1.P2, T1.P3, T1.P4, T1.P5.
 [`INV-AUTH-3-0QP5E9` (Objective facts only)](../specification/peer-communication/handshake.md#inv-auth-3-0qp5e9)
 Specification cases tested: 0/2.
 
-[`INV-BLKSTORE-1-MK4W8D` (Index consistency)](../specification/storage/blocks.md#inv-blkstore-1-mk4w8d)
-Specification cases tested: 4/4.
-
 [`INV-BLOCK-PIPE-1-1AB2ME` (Atomic ordered commit)](../specification/block-progression/block-processing.md#inv-block-pipe-1-1ab2me)
 Specification cases tested: 7/14. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P8.
 
@@ -36,10 +33,10 @@ Specification cases tested: 0/21.
 Specification cases tested: 0/21.
 
 [`INV-DIS-7-9GGZSD` (In a fork whose reduction applies an on-chain slash of a participant of the…)](../specification/disputes/disputes.md#inv-dis-7-9ggzsd)
-Specification cases tested: 1/18. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P7, T1.P8, T1.P9, T1.P10, T1.P11, T1.P12, T1.P13, T1.P14, T1.P15, T1.P16, T1.P17.
+Specification cases tested: 2/18. Untested: T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P7, T1.P8, T1.P9, T1.P10, T1.P11, T1.P12, T1.P13, T1.P14, T1.P15, T1.P16, T1.P17.
 
 [`INV-DIS-8-1GY6Q5` (A fork applies at most one timeout, targeting the participant at the lowest…)](../specification/disputes/disputes.md#inv-dis-8-1gy6q5)
-Specification cases tested: 0/19.
+Specification cases tested: 15/33. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P7, T1.P8, T1.P9, T1.P10, T1.P11, T1.P12, T1.P13, T1.P14, T1.P15, T1.P16, T1.P17, T1.P18.
 
 [`INV-DISPUTE-PIPE-1-BN0K81` (Equivalent audit)](../specification/disputes/dispute-processing.md#inv-dispute-pipe-1-bn0k81)
 Specification cases tested: 4/5. Untested: T1.P4.
@@ -63,7 +60,7 @@ Specification cases tested: 0/3.
 Specification cases tested: 14/19. Untested: T1.P2, T1.P3, T1.P4, T1.P5, T1.P6.
 
 [`INV-FIN-2-MK27J6` (Signing a block is a binding, non-equivocating vote for that block and the…)](../specification/protocol-model/finality.md#inv-fin-2-mk27j6)
-Specification cases tested: 2/13. Untested: T1.P1, T1.P2, T1.P3, T1.P5, T1.P6, T1.P8, T1.P9, T1.P10, T1.P11, T1.P12, T1.P13.
+Specification cases tested: 3/14. Untested: T1.P1, T1.P2, T1.P3, T1.P5, T1.P6, T1.P8, T1.P9, T1.P10, T1.P11, T1.P12, T1.P13.
 
 [`INV-FIN-8-G6V1M1` (Valid transitions that lacked finality when a dispute began are not reverted)](../specification/protocol-model/finality.md#inv-fin-8-g6v1m1)
 Specification cases tested: 0/8.
@@ -128,6 +125,18 @@ Specification cases tested: 1/7. Untested: T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1
 [`INV-NEG-1-6FW90P` (Negotiated-terms-only signing)](../specification/peer-communication/channel-negotiation.md#inv-neg-1-6fw90p)
 Specification cases tested: 3/11. Untested: T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P7, T1.P8, T1.P9.
 
+[`INV-PROOFSTORE-1-0N80S6` (The proof write and the state install are one step)](../specification/storage/proof-store.md#inv-proofstore-1-0n80s6)
+Specification cases tested: 5/5.
+
+[`INV-PROOFSTORE-2-4K6815` (The record may lag history but never lead it)](../specification/storage/proof-store.md#inv-proofstore-2-4k6815)
+Specification cases tested: 4/4.
+
+[`INV-PROOFSTORE-3-VTD51G` (The final point never moves down and never changes at one height)](../specification/storage/proof-store.md#inv-proofstore-3-vtd51g)
+Specification cases tested: 2/2.
+
+[`INV-PROOFSTORE-4-H3SWXY` (No write drops a tail block the node signed)](../specification/storage/proof-store.md#inv-proofstore-4-h3swxy)
+Specification cases tested: 1/1.
+
 [`INV-RPC-1-SJS2T6` (Identity-bound dispatch)](../specification/peer-communication/rpc.md#inv-rpc-1-sjs2t6)
 Specification cases tested: 3/6. Untested: T1.P2, T1.P4, T1.P5.
 
@@ -156,13 +165,13 @@ Specification cases tested: 0/19.
 Specification cases tested: 1/1.
 
 [`INV-SYNC-1-XCQZ28` (Nothing trusted on receipt)](../specification/peer-communication/synchronization.md#inv-sync-1-xcqz28)
-Specification cases tested: 17/23. Untested: T1.P1, T1.P3, T1.P4, T1.P5, T1.P6, T1.P17.
+Specification cases tested: 21/27. Untested: T1.P1, T1.P3, T1.P4, T1.P5, T1.P6, T1.P17.
 
 [`INV-SYNC-2-AT3RXE` (Requester-anchored validation)](../specification/peer-communication/synchronization.md#inv-sync-2-at3rxe)
 Specification cases tested: 6/7. Untested: T1.P2.
 
 [`INV-SYNC-3-A7A2ED` (Fail-closed with caller-owned consequence)](../specification/peer-communication/synchronization.md#inv-sync-3-a7a2ed)
-Specification cases tested: 12/32. Untested: T1.P5, T1.P6, T1.P7, T1.P8, T1.P9, T1.P10, T1.P11, T1.P12, T1.P15, T1.P16, T1.P17, T1.P18, T1.P19, T1.P20, T1.P21, T1.P22, T1.P25, T1.P26, T1.P27, T1.P28.
+Specification cases tested: 14/32. Untested: T1.P5, T1.P6, T1.P7, T1.P8, T1.P9, T1.P10, T1.P11, T1.P12, T1.P15, T1.P16, T1.P17, T1.P18, T1.P19, T1.P20, T1.P22, T1.P26, T1.P27, T1.P28.
 
 [`INV-SYNC-4-Z6HER7` (Read-only trust establishment)](../specification/peer-communication/synchronization.md#inv-sync-4-z6her7)
 Specification cases tested: 0/5.
@@ -209,20 +218,11 @@ Specification cases tested: 0/14.
 [`REQ-BAL-3-P7Q83F` (addBalance and aggregations reject overflow)](../specification/protocol-model/state-machines.md#req-bal-3-p7q83f)
 Specification cases tested: 0/6.
 
-[`REQ-BLKSTORE-1-KYHTWT` (Same-coordinate conflict is not resolved here)](../specification/storage/blocks.md#req-blkstore-1-kyhtwt)
-Specification cases tested: 3/3.
-
-[`REQ-BLKSTORE-2-VWXP2C` (Monotone signature merge)](../specification/storage/blocks.md#req-blkstore-2-vwxp2c)
-Specification cases tested: 1/3. Untested: T1.P2, T1.P3.
-
-[`REQ-BLKSTORE-3-S9V2KC` (Tip tracking and bounded traversal)](../specification/storage/blocks.md#req-blkstore-3-s9v2kc)
-Specification cases tested: 2/3. Untested: T1.P2.
-
 [`REQ-BLOCK-PIPE-1-SS24D1` (Unified work item)](../specification/block-progression/block-processing.md#req-block-pipe-1-ss24d1)
 Specification cases tested: 9/12. Untested: T1.P1, T1.P3, T1.P4.
 
 [`REQ-BLOCK-PIPE-2-PCXNT6` (Complete pre-execution validation)](../specification/block-progression/block-processing.md#req-block-pipe-2-pcxnt6)
-Specification cases tested: 4/13. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P7, T1.P8, T1.P9.
+Specification cases tested: 14/23. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P7, T1.P8, T1.P9.
 
 [`REQ-BLOCK-PIPE-3-WW2SB7` (Strategy-complete deviations)](../specification/block-progression/block-processing.md#req-block-pipe-3-ww2sb7)
 Specification cases tested: 16/20. Untested: T1.P2, T1.P3, T1.P8, T1.P9.
@@ -249,7 +249,7 @@ Specification cases tested: 1/6. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P6.
 Specification cases tested: 1/5. Untested: T1.P1, T1.P2, T1.P4, T1.P5.
 
 [`REQ-BLOCK-PIPE-11-DCHAJ2` (Signature admission by participant union)](../specification/block-progression/block-processing.md#req-block-pipe-11-dchaj2)
-Specification cases tested: 4/7. Untested: T1.P1, T1.P5, T1.P6.
+Specification cases tested: 19/23. Untested: T1.P1, T1.P5, T1.P6, T1.P12.
 
 [`REQ-CDSTORE-1-ECWBNY` (Coordinate-keyed calldata with exact matching)](../specification/storage/calldata-and-timeouts.md#req-cdstore-1-ecwbny)
 Specification cases tested: 2/5. Untested: T1.P1, T1.P4, T1.P5.
@@ -312,7 +312,7 @@ Specification cases tested: 0/6.
 Specification cases tested: 11/12. Untested: T1.P12.
 
 [`REQ-DA-1-NVV85Z` (Block data whose calldata commitment is posted MUST be recoverable from the…)](../specification/security/data-availability.md#req-da-1-nvv85z)
-Specification cases tested: 1/6. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5.
+Specification cases tested: 15/20. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5.
 
 [`REQ-DA-2-KYZ70M` (The specification of any timing-sensitive rule MUST state which of these…)](../specification/security/data-availability.md#req-da-2-kyz70m)
 Specification cases tested: 0/6.
@@ -348,28 +348,31 @@ Specification cases tested: 0/9.
 Specification cases tested: 4/15. Untested: T1.P2, T1.P4, T1.P6, T1.P7, T1.P8, T1.P10, T1.P11, T1.P12, T1.P13, T1.P14, T1.P15.
 
 [`REQ-DIS-2-PKVZ7E` (Upload is limited to eligible disputers)](../specification/disputes/disputes.md#req-dis-2-pkvz7e)
-Specification cases tested: 18/33. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1.P7, T1.P8, T1.P9, T1.P10, T1.P11, T1.P12, T1.P13, T1.P14, T1.P15, T1.P16.
+Specification cases tested: 27/42. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1.P7, T1.P8, T1.P9, T1.P10, T1.P11, T1.P12, T1.P13, T1.P14, T1.P15, T1.P16.
 
 [`REQ-DIS-3-C4KYSF` (An uploaded dispute records its commitment immediately)](../specification/disputes/disputes.md#req-dis-3-c4kysf)
-Specification cases tested: 5/22. Untested: T1.P2, T1.P3, T1.P4, T1.P5, T1.P7, T1.P8, T1.P9, T1.P10, T1.P11, T1.P12, T1.P13, T1.P14, T1.P15, T1.P17, T1.P18, T1.P20, T1.P21.
+Specification cases tested: 7/24. Untested: T1.P2, T1.P3, T1.P4, T1.P5, T1.P7, T1.P8, T1.P9, T1.P10, T1.P11, T1.P12, T1.P13, T1.P14, T1.P15, T1.P17, T1.P18, T1.P20, T1.P21.
 
 [`REQ-DIS-4-6J6YYG` (Reduction runs only after the kill period expires and consumes exactly the…)](../specification/disputes/disputes.md#req-dis-4-6j6yyg)
 Specification cases tested: 2/16. Untested: T1.P1, T1.P2, T1.P4, T1.P5, T1.P6, T1.P7, T1.P8, T1.P9, T1.P10, T1.P11, T1.P12, T1.P13, T1.P14, T1.P15.
 
 [`REQ-DIS-6-Y92H1M` (Every initiated dispute window MUST end in a canonical successor fork, genesis…)](../specification/disputes/disputes.md#req-dis-6-y92h1m)
-Specification cases tested: 5/17. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P9, T1.P10, T1.P11, T1.P12, T1.P13, T1.P14.
+Specification cases tested: 7/19. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P9, T1.P10, T1.P11, T1.P12, T1.P13, T1.P14.
 
 [`REQ-DIS-9-64WHCD` (The on-chain snapshot advances to a successor fork only along committed…)](../specification/disputes/disputes.md#req-dis-9-64whcd)
 Specification cases tested: 1/22. Untested: T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P7, T1.P8, T1.P9, T1.P10, T1.P11, T1.P12, T1.P13, T1.P14, T1.P15, T1.P16, T1.P17, T1.P18, T1.P19, T1.P20, T1.P21, T1.P22.
 
 [`REQ-DIS-10-SAHJBN` (Timeout claims MUST satisfy the deadline, linkage, schedule, and existence…)](../specification/disputes/disputes.md#req-dis-10-sahjbn)
-Specification cases tested: 14/27. Untested: T1.P2, T1.P3, T1.P4, T1.P6, T1.P7, T1.P8, T1.P9, T1.P10, T1.P11, T1.P12, T1.P13, T1.P15, T1.P16.
+Specification cases tested: 15/28. Untested: T1.P2, T1.P3, T1.P4, T1.P6, T1.P7, T1.P8, T1.P9, T1.P10, T1.P11, T1.P12, T1.P13, T1.P15, T1.P16.
 
 [`REQ-DIS-11-WQK8P2` (A dispute MUST list on-chain slashes only of participants of its latest state…)](../specification/disputes/disputes.md#req-dis-11-wqk8p2)
 Specification cases tested: 6/6.
 
 [`REQ-DIS-12-AXY60R` (Posted auditing data MUST carry an outbound run that, cut at the current…)](../specification/disputes/disputes.md#req-dis-12-axy60r)
 Specification cases tested: 24/24.
+
+[`REQ-DIS-13-SNWKMF` (A dispute confirmed by the full on-chain threshold set MUST finalize at upload…)](../specification/disputes/disputes.md#req-dis-13-snwkmf)
+Specification cases tested: 5/5.
 
 [`REQ-DISPUTE-PIPE-1-HRBFP7` (Bound intake)](../specification/disputes/dispute-processing.md#req-dispute-pipe-1-hrbfp7)
 Specification cases tested: 3/8. Untested: T1.P1, T1.P2, T1.P3, T1.P7, T1.P8.
@@ -384,10 +387,10 @@ Specification cases tested: 7/17. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T
 Specification cases tested: 6/16. Untested: T1.P1, T1.P3, T1.P4, T1.P6, T1.P7, T1.P8, T1.P9, T1.P13, T1.P14, T1.P15.
 
 [`REQ-DISPUTE-PIPE-5-RZZB48` (Mirrored canonical audit)](../specification/disputes/dispute-processing.md#req-dispute-pipe-5-rzzb48)
-Specification cases tested: 26/36. Untested: T1.P2, T1.P3, T1.P6, T1.P7, T1.P9, T1.P17, T1.P18, T1.P19, T1.P20, T1.P21.
+Specification cases tested: 23/33. Untested: T1.P2, T1.P3, T1.P6, T1.P7, T1.P9, T1.P17, T1.P18, T1.P19, T1.P20, T1.P21.
 
 [`REQ-DISPUTE-PIPE-6-6FZB9M` (Minimal intervention and convergence)](../specification/disputes/dispute-processing.md#req-dispute-pipe-6-6fzb9m)
-Specification cases tested: 17/22. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P9.
+Specification cases tested: 26/31. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P9.
 
 [`REQ-DISPUTE-PIPE-7-76N72X` (Combined membership intent)](../specification/disputes/dispute-processing.md#req-dispute-pipe-7-76n72x)
 Specification cases tested: 3/3.
@@ -396,7 +399,7 @@ Specification cases tested: 3/3.
 Specification cases tested: 9/9.
 
 [`REQ-DISPUTE-PIPE-9-TDWQPV` (Existing-window state contributions)](../specification/disputes/dispute-processing.md#req-dispute-pipe-9-tdwqpv)
-Specification cases tested: 38/40. Untested: T1.P37, T1.P39.
+Specification cases tested: 39/41. Untested: T1.P37, T1.P39.
 
 [`REQ-DISPUTE-PIPE-10-BT8YAR` (Recheck an early timeout submission)](../specification/disputes/dispute-processing.md#req-dispute-pipe-10-bt8yar)
 Specification cases tested: 23/23.
@@ -498,7 +501,10 @@ Specification cases tested: 1/12. Untested: T1.P1, T1.P2, T1.P3, T1.P5, T1.P6, T
 Specification cases tested: 2/8. Untested: T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P8.
 
 [`REQ-FIN-7-RTZWQZ` (The threshold is unanimous over the _relevant participant set_)](../specification/protocol-model/finality.md#req-fin-7-rtzwqz)
-Specification cases tested: 5/20. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P7, T1.P8, T1.P9, T1.P10, T1.P11, T1.P14, T1.P15, T1.P16, T1.P17.
+Specification cases tested: 6/21. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P7, T1.P8, T1.P9, T1.P10, T1.P11, T1.P14, T1.P15, T1.P16, T1.P17.
+
+[`REQ-FIN-9-B09SWY` (A JOIN that no final point consumed gives no kill)](../specification/protocol-model/finality.md#req-fin-9-b09swy)
+Specification cases tested: 2/2.
 
 [`REQ-FP-1-9PD823` (Fraud-proof enforcement is separate from the dispute game)](../specification/disputes/fraud-proofs.md#req-fp-1-9pd823)
 Specification cases tested: 1/12. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P7, T1.P8, T1.P9, T1.P10, T1.P11.
@@ -513,16 +519,19 @@ Specification cases tested: 0/21.
 Specification cases tested: 0/17.
 
 [`REQ-FP-5-ZXW0J5` (A dispute may list any subset of recorded slashes)](../specification/disputes/fraud-proofs.md#req-fp-5-zxw0j5)
-Specification cases tested: 0/15.
+Specification cases tested: 13/28. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P7, T1.P8, T1.P9, T1.P10, T1.P11, T1.P12, T1.P13, T1.P14, T1.P15.
 
 [`REQ-FP-6-TS1QAV` (An invalid fraud-proof submission slashes its submitter when the submitter is…)](../specification/disputes/fraud-proofs.md#req-fp-6-ts1qav)
 Specification cases tested: 0/11.
 
 [`REQ-FP-7-4DD0D7` (A valid dispute fraud proof applied within the kill period kills the committed…)](../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7)
-Specification cases tested: 216/237. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P7, T1.P8, T1.P9, T1.P10, T1.P11, T1.P12, T1.P13, T1.P14, T1.P15, T1.P16, T1.P17, T1.P18, T1.P19, T1.P20, T1.P21.
+Specification cases tested: 329/351. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P7, T1.P8, T1.P9, T1.P10, T1.P11, T1.P12, T1.P13, T1.P14, T1.P15, T1.P16, T1.P17, T1.P18, T1.P19, T1.P20, T1.P21, T11.P27.
 
 [`REQ-FP-9-QG4PW5` (The fraud-proof taxonomy MUST NOT be treated as complete)](../specification/disputes/fraud-proofs.md#req-fp-9-qg4pw5)
 Specification cases tested: 0/9.
+
+[`REQ-FP-10-2FZ8GT` (Two conflicting final histories)](../specification/disputes/fraud-proofs.md#req-fp-10-2fz8gt)
+Specification cases tested: 25/25.
 
 [`REQ-GOSSIP-1-HTK3NX` (Thin attributed ingress)](../specification/peer-communication/block-gossip.md#req-gossip-1-htk3nx)
 Specification cases tested: 0/4.
@@ -743,8 +752,38 @@ Specification cases tested: 3/7. Untested: T1.P1, T1.P2, T1.P3, T1.P4.
 [`REQ-NEG-4-ZQ0985` (Committed-attempt admission and recovery)](../specification/peer-communication/channel-negotiation.md#req-neg-4-zq0985)
 Specification cases tested: 17/18. Untested: T1.P6.
 
-[`REQ-PSCSTORE-1-7BDTEV` (Complete ordered change points)](../specification/storage/participant-changes.md#req-pscstore-1-7bdtev)
+[`REQ-PROOFSTORE-1-V5KEYP` (One stored proof, for the active fork)](../specification/storage/proof-store.md#req-proofstore-1-v5keyp)
+Specification cases tested: 2/2.
+
+[`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](../specification/storage/proof-store.md#req-proofstore-2-dbn7sy)
+Specification cases tested: 21/21.
+
+[`REQ-PROOFSTORE-3-FDNJYN` (Seeding from a verified synchronization)](../specification/storage/proof-store.md#req-proofstore-3-fdnjyn)
+Specification cases tested: 9/9.
+
+[`REQ-PROOFSTORE-4-XB8Z9W` (Re-rooting on a chain anchor advance)](../specification/storage/proof-store.md#req-proofstore-4-xb8z9w)
+Specification cases tested: 13/13.
+
+[`REQ-PROOFSTORE-5-ZH56D4` (Reset on a fork change)](../specification/storage/proof-store.md#req-proofstore-5-zh56d4)
+Specification cases tested: 2/2.
+
+[`REQ-PROOFSTORE-6-X7FT2K` (Readers use the stored proof)](../specification/storage/proof-store.md#req-proofstore-6-x7ft2k)
 Specification cases tested: 7/7.
+
+[`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../specification/storage/proof-store.md#req-proofstore-8-r38ky5)
+Specification cases tested: 28/28.
+
+[`REQ-PROOFSTORE-9-H50Z18` (The tail and the head)](../specification/storage/proof-store.md#req-proofstore-9-h50z18)
+Specification cases tested: 31/31.
+
+[`REQ-PROOFSTORE-10-0TA996` (The verdict on a received proof)](../specification/storage/proof-store.md#req-proofstore-10-0ta996)
+Specification cases tested: 22/22.
+
+[`REQ-PROOFSTORE-11-JKK01Y` (A snapshot update when the stored proof grows)](../specification/storage/proof-store.md#req-proofstore-11-jkk01y)
+Specification cases tested: 7/7.
+
+[`REQ-PSCSTORE-1-7BDTEV` (Change points from the tail snapshots)](../specification/disputes/state-proofs.md#req-pscstore-1-7bdtev)
+Specification cases tested: 2/2.
 
 [`REQ-QSTORE-1-PS769J`](../specification/peer-communication/block-gossip.md#req-qstore-1-ps769j)
 Specification cases tested: 6/6.
@@ -900,7 +939,7 @@ Specification cases tested: 1/7. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1
 Specification cases tested: 1/3. Untested: T1.P2, T1.P3.
 
 [`REQ-SNAPSTORE-2-Q7E6TQ` (Derived reads fail explicitly)](../specification/storage/snapshots-and-states.md#req-snapstore-2-q7e6tq)
-Specification cases tested: 4/6. Untested: T1.P4, T1.P5.
+Specification cases tested: 5/6. Untested: T1.P5.
 
 [`REQ-SP-1-9YABY1` (A milestone normally proves its first block final, directly or through…)](../specification/disputes/state-proofs.md#req-sp-1-9yaby1)
 Specification cases tested: 18/25. Untested: T1.P1, T1.P2, T1.P4, T1.P5, T1.P6, T1.P7, T1.P8.
@@ -918,16 +957,16 @@ Specification cases tested: 14/28. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, 
 Specification cases tested: 0/12.
 
 [`REQ-SP-7-70EMAT` (In the retained region, verification checks consecutive heights, hash links,…)](../specification/disputes/state-proofs.md#req-sp-7-70emat)
-Specification cases tested: 26/40. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P7, T1.P8, T1.P9, T1.P10, T1.P11, T1.P12, T1.P13, T1.P14.
+Specification cases tested: 34/48. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P7, T1.P8, T1.P9, T1.P10, T1.P11, T1.P12, T1.P13, T1.P14.
 
 [`REQ-SP-8-9ZCCEJ` (Construct proofs from the mirrored chain anchor, which may lag the chain but…)](../specification/disputes/state-proofs.md#req-sp-8-9zccej)
 Specification cases tested: 32/32.
 
 [`REQ-SP-9-RNXP56` (Both synchronization and dispute audit try the peer's latest finalized state,…)](../specification/disputes/state-proofs.md#req-sp-9-rnxp56)
-Specification cases tested: 79/79.
+Specification cases tested: 86/86.
 
 [`REQ-SP-10-JMVHTB` (After successful synchronization, persist the verified start and retained…)](../specification/disputes/state-proofs.md#req-sp-10-jmvhtb)
-Specification cases tested: 45/45.
+Specification cases tested: 58/58.
 
 [`REQ-SPC-3-AZBKR1` (No permanent exclusion for can't-prove-yet)](../specification/peer-communication/synchronization.md#req-spc-3-azbkr1)
 Specification cases tested: 7/8. Untested: T1.P1.
@@ -942,7 +981,7 @@ Specification cases tested: 0/19.
 Specification cases tested: 0/4.
 
 [`REQ-STOR-4-MF6FT6` (Obligation-bounded retention)](../specification/storage/durability.md#req-stor-4-mf6ft6)
-Specification cases tested: 0/5.
+Specification cases tested: 5/5.
 
 [`REQ-STOR-5-T6EQSA` (Isolation, integrity, and versioned encoding)](../specification/storage/durability.md#req-stor-5-t6eqsa)
 Specification cases tested: 0/6.
@@ -961,6 +1000,9 @@ Specification cases tested: 0/3.
 
 [`REQ-SYNC-4-AWHFPA` (No verdict for a dispute window the chain has not reduced)](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa)
 Specification cases tested: 22/22.
+
+[`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](../specification/peer-communication/synchronization.md#req-sync-5-m7w6jx)
+Specification cases tested: 34/34.
 
 [`REQ-TIME-1-FM4651` (Chain time is authoritative)](../specification/protocol-model/time.md#req-time-1-fm4651)
 Specification cases tested: 0/12.

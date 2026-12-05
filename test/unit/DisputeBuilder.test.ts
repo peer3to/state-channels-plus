@@ -1,12 +1,35 @@
+import Block from "@/models/Block";
+import StateSnapshot from "@/models/StateSnapshot";
 import type { Hash } from "@/types/types";
 import { Codec, Type } from "@/utils";
 import { chainAcceptsDisputeProof } from "@test/fixtures/ChainProofVerdict";
+import { storedStateHashAt } from "@test/fixtures/DisputeWindowWorkflowStaging";
 import { stageMissingParticipantSignature } from "@test/fixtures/LateSignatureStaging";
 import { stageMirrorMissingJoin } from "@test/fixtures/MirrorDivergenceStaging";
+import {
+    commitBlockUnsignedByDisputer,
+    commitHopAboveDisputerSignature,
+    stageFinalThenUnfinalizedTail,
+    stageTwoExits,
+    stageTwoExitsThenAnchor
+} from "@test/fixtures/ProofOwnerStaging";
+import { stageStoredProofWithEarlierHop } from "@test/fixtures/StateProofModuleStaging";
+import { storedProofView } from "@test/fixtures/StoredProofStaging";
+import {
+    compareEvidence,
+    stageStoredTimeoutClaim
+} from "@test/fixtures/TimeoutSelfRemovalOrderStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { ethers, ZeroAddress } from "ethers";
+
+// below the fixed part of any encoded dispute
+const BELOW_ANY_DISPUTE_UPLOAD_CAP = 512;
+// halfway between the encoded sizes, in a three-peer channel after blocks
+// 0..1, of the dispute at block 1 (2,144 bytes, signed by all) and at block 2
+// (3,168 bytes, unsigned by the disputer): see the premises of the cut test
+const CUT_DISPUTE_UPLOAD_CAP = 2_656;
 
 describe("Unit: DisputeBuilder", function () {
     describe("constructDispute → reuse", function () {
@@ -51,7 +74,7 @@ describe("Unit: DisputeBuilder", function () {
                     const result = (await sm.disputeManager.constructDispute(
                         args.forkId
                     ))!;
-                    const stored = sm.storage.blocks.getBlock(
+                    const stored = sm.stateProofModule.executedBlock(
                         args.forkId,
                         args.height
                     );
@@ -101,8 +124,7 @@ describe("Unit: DisputeBuilder", function () {
                         // a build returns new objects: identity is reuse
                         isSameResult: result === cached,
                         latestHeight:
-                            sm.storage.blocks.getNextBlockHeight(args.forkId) -
-                            1,
+                            sm.stateProofModule.nextHeight(args.forkId) - 1,
                         // does our dispute now add to the one built before?
                         isEvidenceAdded: await builder["hasMoreEvidence"](
                             args.forkId,
@@ -392,6 +414,210 @@ describe("Unit: DisputeBuilder", function () {
         });
     });
 
+    describe("constructDispute → upload cap", function () {
+        it("a dispute above the deployed upload cap at every height this peer may dispute → no dispute is built", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 2, {
+                maxDisputeUploadBytes: BELOW_ANY_DISPUTE_UPLOAD_CAP
+            }); // blocks 0..1
+            const forkId = h.activeForkId!;
+
+            const r = await h.execOnHost(
+                h.getPeer(0),
+                async (sm, args) => {
+                    const result = await sm.disputeManager.constructDispute(
+                        args.forkId
+                    );
+                    return {
+                        isBuilt: result !== undefined,
+                        latestHeight:
+                            sm.stateProofModule.nextHeight(args.forkId) - 1,
+                        signedHeight:
+                            sm.agreementManager.getLatestSignedBlockByParticipant(
+                                args.forkId,
+                                sm.signerAddress
+                            )?.block.height
+                    };
+                },
+                { forkId }
+            );
+
+            // premise: a lower height is below this peer's own signature
+            expect(r.signedHeight).to.equal(r.latestHeight);
+            expect(r.isBuilt).to.equal(false);
+        });
+
+        it("the final point passes the cut height while its proof is built → no dispute is built", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 2, {
+                maxDisputeUploadBytes: CUT_DISPUTE_UPLOAD_CAP
+            }); // blocks 0..1
+            const forkId = h.activeForkId!;
+            for (const peer of h.peers)
+                await h.rpcStub.suppressTimeoutCheck(peer.index);
+            const writer = await h.query.getNextPeerToWrite();
+            const disputer = h.peers.find(
+                (peer) => peer.index !== writer.index
+            )!;
+            const latestHeight = await commitBlockUnsignedByDisputer(
+                h,
+                writer,
+                disputer.index
+            );
+
+            const r = await h.execOnHost(
+                disputer,
+                async (sm, args) => {
+                    const { stateProofModule: proofs } = sm;
+                    const finalBefore = (await proofs.getLocalFinalizedSnapshot(
+                        args.forkId
+                    ))!.blockHeight;
+                    // Stage the missing signature at the cut proof's build;
+                    // the advance and the construction remain real.
+                    const tryBuild = proofs.tryBuildStateProof;
+                    const cutHeights: number[] = [];
+                    proofs.tryBuildStateProof = async (...buildArgs) => {
+                        const height = buildArgs[1];
+                        if (height !== undefined) {
+                            cutHeights.push(height);
+                            const head = proofs.tailBlock(
+                                args.forkId,
+                                args.latestHeight
+                            )!;
+                            proofs.apply({
+                                kind: "signatures",
+                                forkId: args.forkId,
+                                blockHash: head.hash,
+                                signatures: [await head.sign(sm.signer)]
+                            });
+                            // the signatures queued an advance: its read waits for it
+                            await proofs.getLocalFinalizedSnapshot(args.forkId);
+                        }
+                        return tryBuild.apply(proofs, buildArgs);
+                    };
+                    try {
+                        const built = await sm.disputeManager.constructDispute(
+                            args.forkId
+                        );
+                        return {
+                            finalBefore,
+                            finalAfter: (await proofs.getLocalFinalizedSnapshot(
+                                args.forkId
+                            ))!.blockHeight,
+                            cutHeights,
+                            isBuilt: built !== undefined
+                        };
+                    } finally {
+                        proofs.tryBuildStateProof = tryBuild;
+                    }
+                },
+                { forkId, latestHeight }
+            );
+
+            // premise: the cut height was the final point and is below it now
+            expect(r).to.deep.equal({
+                finalBefore: latestHeight - 1,
+                finalAfter: latestHeight,
+                cutHeights: [latestHeight - 1],
+                isBuilt: false
+            });
+        });
+
+        it("a dispute above the upload cap whose cut height is held by its block alone, below the final point → no dispute is built", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 2, {
+                maxDisputeUploadBytes: BELOW_ANY_DISPUTE_UPLOAD_CAP
+            }); // blocks 0..1
+            const forkId = h.activeForkId!;
+            for (const peer of h.peers)
+                await h.rpcStub.suppressTimeoutCheck(peer.index);
+            const { disputer, latestHeight } =
+                await commitHopAboveDisputerSignature(h); // blocks 2..3
+            const cutHeight = latestHeight - 1;
+            const stored = await storedProofView(h, disputer.index);
+            const control = h.control(disputer);
+            const isBuilt = await control.dispute
+                .isDisputeBuilt(forkId)
+                .request();
+            const cutBlock = await control.query
+                .getBlockHashAt(forkId, cutHeight)
+                .request();
+            const signed = await control.query
+                .getLatestSignedBlockByParticipant(forkId, disputer.address)
+                .request();
+
+            // premise: the cut search reaches only the cut height, whose
+            // block the hop above it holds; its points are pruned
+            const hopHeights = JSON.stringify(stored?.hopHeights);
+            expect(signed?.height).to.equal(cutHeight);
+            expect(cutBlock).to.not.equal(null);
+            expect(
+                stored?.hopHeights.every((hop) => Math.max(...hop) > cutHeight),
+                hopHeights
+            ).to.equal(true);
+            expect(isBuilt).to.equal(false);
+        });
+
+        it("the latest dispute above the upload cap while the height this peer last signed fits → the dispute is cut to that height and the chain walks its proof", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 2, {
+                maxDisputeUploadBytes: CUT_DISPUTE_UPLOAD_CAP
+            }); // blocks 0..1
+            const forkId = h.activeForkId!;
+            for (const peer of h.peers)
+                await h.rpcStub.suppressTimeoutCheck(peer.index);
+            const writer = await h.query.getNextPeerToWrite();
+            const disputer = h.peers.find(
+                (peer) => peer.index !== writer.index
+            )!;
+            const signedHeightDispute = await h.dispute.fetchConstructedDispute(
+                disputer.index,
+                forkId
+            );
+            const signedHeightBytes = ethers.dataLength(
+                signedHeightDispute.disputeConfirmation.signedDispute
+                    .encodedDispute
+            );
+            expect(
+                await commitBlockUnsignedByDisputer(h, writer, disputer.index)
+            ).to.equal(2);
+
+            const cut = await h.dispute.fetchConstructedDispute(
+                disputer.index,
+                forkId
+            );
+            const signed = await h
+                .control(disputer)
+                .query.getLatestSignedBlockByParticipant(
+                    forkId,
+                    disputer.address
+                )
+                .request();
+            const cutBytes = ethers.dataLength(
+                cut.disputeConfirmation.signedDispute.encodedDispute
+            );
+
+            // premise: block 2 is stored unsigned, block 1's dispute fits
+            const sizes = `built ${cutBytes} bytes, block 1's dispute ${signedHeightBytes} bytes`;
+            expect(signed?.height, sizes).to.equal(1);
+            expect(signedHeightBytes, sizes).to.be.at.most(
+                CUT_DISPUTE_UPLOAD_CAP
+            );
+            expect(
+                Number(cut.auditingData.latestStateSnapshot.blockHeight),
+                sizes
+            ).to.equal(1);
+            expect(cutBytes).to.be.at.most(CUT_DISPUTE_UPLOAD_CAP);
+            expect(
+                await chainAcceptsDisputeProof(
+                    h.channelManager,
+                    cut.dispute,
+                    cut.auditingData
+                )
+            ).to.equal(true);
+        });
+    });
+
     describe("constructDispute → restart", function () {
         it("a newer block committed while construction is held at its state proof → the dispute proves the later block throughout", async function () {
             const h = TestSession.getHarness();
@@ -438,6 +664,202 @@ describe("Unit: DisputeBuilder", function () {
                     auditingData
                 )
             ).to.equal(true);
+        });
+    });
+
+    describe("hasMoreEvidence → timeout claims", function () {
+        it("our dispute with a timeout claim compared to a self-removal dispute without one → evidence added", async function () {
+            const h = TestSession.getHarness();
+            const forkId = await stageStoredTimeoutClaim(h);
+            const ours = await h.dispute.fetchConstructedDispute(0, forkId);
+            await h.control(h.getPeer(1)).dispute.setForceExit(true).request();
+            const theirs = await h.dispute.fetchConstructedDispute(1, forkId);
+            // premise: same latest state; only ours claims the timeout
+            expect(ours.dispute.input.timeout.participant).to.equal(
+                h.getPeer(2).address
+            );
+            expect(theirs.dispute.input.selfRemoval).to.equal(true);
+            expect(theirs.dispute.input.timeout.participant).to.equal(
+                ZeroAddress
+            );
+            expect(theirs.dispute.input.latestStateSnapshotHash).to.equal(
+                ours.dispute.input.latestStateSnapshotHash
+            );
+
+            expect(
+                await compareEvidence(h, 0, forkId, theirs.dispute)
+            ).to.equal(true);
+        });
+
+        it("our dispute without a timeout claim compared to a timeout dispute → no evidence added", async function () {
+            const h = TestSession.getHarness();
+            const forkId = await stageStoredTimeoutClaim(h);
+            const theirs = await h.dispute.fetchConstructedDispute(0, forkId);
+            const ours = await h.dispute.fetchConstructedDispute(1, forkId);
+            // premise: same latest state; ours has no timeout claim and no other reason
+            expect(theirs.dispute.input.timeout.participant).to.equal(
+                h.getPeer(2).address
+            );
+            expect(ours.dispute.input.timeout.participant).to.equal(
+                ZeroAddress
+            );
+            expect(ours.dispute.input.selfRemoval).to.equal(false);
+            expect(ours.dispute.input.onChainSlashes).to.deep.equal([]);
+            expect(ours.dispute.input.latestStateSnapshotHash).to.equal(
+                theirs.dispute.input.latestStateSnapshotHash
+            );
+
+            expect(
+                await compareEvidence(h, 1, forkId, theirs.dispute)
+            ).to.equal(false);
+        });
+    });
+
+    describe("constructDispute → omitted auditing data", function () {
+        it("an own proof of two milestones whose last one every participant signed → the dispute omits its auditing data and uploads only that milestone and its snapshot, which the chain walks", async function () {
+            const h = TestSession.getHarness();
+            const { forkId, hopHeights } =
+                await stageStoredProofWithEarlierHop(h);
+            // premise: the proof the dispute is built from has two milestones
+            expect(hopHeights.map((heights) => heights[0])).to.deep.equal([
+                1, 4
+            ]);
+
+            const { dispute, disputeConfirmation, auditingData } =
+                await h.dispute.fetchConstructedDispute(0, forkId);
+
+            const uploaded = Codec.decode(
+                disputeConfirmation.signedDispute.encodedDispute,
+                Type.Dispute
+            );
+            expect(uploaded.postedAuditingData).to.equal(false);
+            const milestones = uploaded.input.stateProof.milestones;
+            expect(milestones).to.have.length(1);
+            const first = Block.fromBlockConfirmation(
+                milestones[0].blockConfirmations[0]
+            );
+            expect(first.height).to.equal(4);
+            expect(
+                auditingData.milestoneSnapshots.map(
+                    (snapshot) => StateSnapshot.from(snapshot).hash
+                )
+            ).to.deep.equal([first.stateSnapshotHash]);
+            expect(
+                await chainAcceptsDisputeProof(
+                    h.channelManager,
+                    dispute,
+                    auditingData
+                )
+            ).to.equal(true);
+        });
+
+        it("an own proof of two exit milestones and the latest block, which the departed participants did not sign → the dispute posts its auditing data and uploads every milestone, which the chain walks", async function () {
+            const h = TestSession.getHarness();
+            const { forkId, changeHeights, latestHeight } =
+                await stageTwoExits(h);
+
+            const { dispute, disputeConfirmation, auditingData } =
+                await h.dispute.fetchConstructedDispute(0, forkId);
+
+            const uploaded = Codec.decode(
+                disputeConfirmation.signedDispute.encodedDispute,
+                Type.Dispute
+            );
+            expect(uploaded.postedAuditingData).to.equal(true);
+            expect(
+                uploaded.input.stateProof.milestones.map(
+                    (milestone) =>
+                        Block.fromBlockConfirmation(
+                            milestone.blockConfirmations[0]
+                        ).height
+                )
+            ).to.deep.equal([...changeHeights, latestHeight]);
+            expect(auditingData.milestoneSnapshots).to.have.length(3);
+            expect(
+                await chainAcceptsDisputeProof(
+                    h.channelManager,
+                    dispute,
+                    auditingData
+                )
+            ).to.equal(true);
+        });
+        it("an own proof past two exits whose last milestone holds the chain anchor → the dispute omits its auditing data and uploads only that milestone, which the chain walks from the anchor", async function () {
+            const h = TestSession.getHarness();
+            const { forkId } = await stageTwoExitsThenAnchor(h);
+
+            const { dispute, disputeConfirmation, auditingData } =
+                await h.dispute.fetchConstructedDispute(0, forkId);
+
+            const uploaded = Codec.decode(
+                disputeConfirmation.signedDispute.encodedDispute,
+                Type.Dispute
+            );
+            expect(uploaded.postedAuditingData).to.equal(false);
+            expect(uploaded.input.stateProof.milestones).to.have.length(1);
+            expect(
+                await chainAcceptsDisputeProof(
+                    h.channelManager,
+                    dispute,
+                    auditingData
+                )
+            ).to.equal(true);
+        });
+    });
+
+    describe("constructDispute → final-point state", function () {
+        it("the final point's state held only in the stored proof → the dispute is built and its auditing data carries that state", async function () {
+            const h = TestSession.getHarness();
+            const { forkId, observerIndex } =
+                await stageFinalThenUnfinalizedTail(h, { postAnchor: false });
+            const observer = h.getPeer(observerIndex);
+            const finalized = (await storedProofView(h, observerIndex))!
+                .finalized;
+            const finalizedStateHash = await storedStateHashAt(
+                h,
+                observerIndex,
+                forkId,
+                finalized.height
+            );
+            // premise - the tail is above the final point, so the latest
+            // state is another one and stays held
+            expect(
+                await h
+                    .control(observer)
+                    .query.getNextBlockHeight(forkId)
+                    .request()
+            ).to.be.greaterThan(finalized.height + 1);
+            expect(
+                await h
+                    .control(observer)
+                    .stub.deleteStoredState(finalizedStateHash)
+                    .request(),
+                "the final point's state leaves state storage"
+            ).to.equal(true);
+
+            const r = await h.execOnHost(
+                observer,
+                async (sm, args, modules) => {
+                    const built = await sm.disputeManager.constructDispute(
+                        args.forkId
+                    );
+                    const state =
+                        built?.auditingData
+                            .latestFinalizedStateStateMachineState;
+                    return {
+                        stateHash: state ? modules.ethers.keccak256(state) : "",
+                        isStateStored:
+                            sm.storage.stateMachineStates.getStateMachineState(
+                                args.finalizedStateHash
+                            ) !== undefined
+                    };
+                },
+                { forkId, finalizedStateHash }
+            );
+
+            expect(r.isStateStored, "still not in state storage").to.equal(
+                false
+            );
+            expect(r.stateHash).to.equal(finalizedStateHash);
         });
     });
 

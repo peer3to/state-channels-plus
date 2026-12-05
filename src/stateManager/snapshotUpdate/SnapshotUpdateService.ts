@@ -1,6 +1,8 @@
 import type StateManager from "../StateManager";
+import { isSnapshotPostDue } from "./sizeTrigger";
 import { StateSnapshot } from "@/models";
 
+import { isCommittedParticipantStatus } from "@/types/flags";
 import type { ForkId } from "@/types/types";
 import { Logger } from "@/utils";
 import { errorMessage } from "@/utils/errorMessage";
@@ -31,8 +33,27 @@ export type SameForkSnapshotUpdatePreparation = {
     outboundMessageBlocks: MessageBlockStruct[];
 };
 
+/** What one size-triggered post check did (`postWhenStoredProofGrown`). */
+export enum SizeTriggeredPost {
+    /** the stored proof is not above the bound (`isSnapshotPostDue`) */
+    NotDue = "not due",
+    /** `forkId` is not the active fork, or this node is no committed participant of it */
+    NotMember = "not member",
+    /** a dispute window exists on the fork: the chain takes no same-fork update */
+    DisputedFork = "disputed fork",
+    /** the chain holds an inbound block the final point has not consumed */
+    PendingInbound = "pending inbound",
+    /** the final point was posted and mined */
+    Posted = "posted",
+    /** the chain refused the post or nothing could be posted; the next advance asks again */
+    Refused = "refused"
+}
+
 export default class SnapshotUpdateService {
     private readonly logger: Logger;
+    // a size-triggered post is scheduled or running: a request meanwhile
+    // is dropped, the next advance asks again
+    private isSizeTriggeredPostRunning = false;
 
     constructor(
         private readonly stateManager: StateManager,
@@ -54,6 +75,92 @@ export default class SnapshotUpdateService {
         if (!submission) return undefined;
         await submission.completion;
         return submission.expectedSnapshot;
+    }
+
+    /**
+     * Schedules one `postWhenStoredProofGrown` of `forkId` after an advance
+     * of its stored proof, unless one is scheduled or runs. A failure is
+     * logged: the post is best effort, and the next advance asks again.
+     */
+    public requestSizeTriggeredPost(forkId: ForkId): void {
+        if (this.isSizeTriggeredPostRunning) return;
+        this.isSizeTriggeredPostRunning = true;
+        this.stateManager.timeoutManager.scheduleTask(
+            async () => {
+                try {
+                    await this.postWhenStoredProofGrown(forkId);
+                } catch (error) {
+                    this.logger.warn("Size-triggered snapshot post failed", {
+                        forkId,
+                        error: errorMessage(error)
+                    });
+                } finally {
+                    this.isSizeTriggeredPostRunning = false;
+                }
+            },
+            0,
+            "size-triggered snapshot post"
+        );
+    }
+
+    /**
+     * Posts the final point of `forkId` as the chain anchor when its stored
+     * proof has grown past the bound (`isSnapshotPostDue`) and this node is a
+     * committed participant of the active fork. Every such member posts:
+     * one post lands, and the chain refuses the others, which end as
+     * `Refused`. Nothing is sent on a fork with a dispute window, or while
+     * the chain holds an inbound block the final point has not consumed: the
+     * chain refuses both. Every peer re-roots on the posted anchor through
+     * its anchor event.
+     */
+    public async postWhenStoredProofGrown(
+        forkId: ForkId
+    ): Promise<SizeTriggeredPost> {
+        const sm = this.stateManager;
+        const size = await sm.stateProofModule.getStoredProofSize(forkId);
+        if (
+            !size ||
+            !isSnapshotPostDue(
+                size,
+                await sm.disputeManager.getMaxDisputeUploadBytes()
+            )
+        )
+            return SizeTriggeredPost.NotDue;
+        const { finalizedSnapshot } = size;
+        if (forkId !== sm.forkId || !isCommittedParticipantStatus(sm.status))
+            return SizeTriggeredPost.NotMember;
+        const contract = sm.stateChannelManagerContract;
+        if (await contract.isForkDisputed(sm.channelId, forkId))
+            return SizeTriggeredPost.DisputedFork;
+        const { latestInboundMessageBlockHash } =
+            await contract.getChannelBalance(sm.channelId);
+        if (
+            latestInboundMessageBlockHash !==
+            finalizedSnapshot.snapshotData.latestInboundMessageBlockHash
+        )
+            return SizeTriggeredPost.PendingInbound;
+        this.logger.info(
+            "Stored proof above the bound: posting its final point",
+            {
+                forkId,
+                hopCount: size.hopCount,
+                encodedHopBytes: size.encodedHopBytes,
+                finalized: LoggerUtils.getSnapshotMetadata(finalizedSnapshot)
+            }
+        );
+        try {
+            const posted = await this.postStateSnapshotWait(forkId);
+            return posted
+                ? SizeTriggeredPost.Posted
+                : SizeTriggeredPost.Refused;
+        } catch (error) {
+            const refusal = tryDecodeCustomError(error)?.name;
+            if (!refusal) throw error;
+            this.logger.info("The chain refused the size-triggered post", {
+                refusal
+            });
+            return SizeTriggeredPost.Refused;
+        }
     }
 
     public buildForkSnapshotCalldata(
@@ -437,7 +544,7 @@ export default class SnapshotUpdateService {
             }
 
             const latestBlockHeight =
-                this.stateManager.storage.blocks.getLatestBlockHeight(forkId);
+                this.stateManager.stateProofModule.nextHeight(forkId) - 1;
             // nothing at or above the base: no newer final point to post
             if (
                 latestBlockHeight < 0 ||
@@ -445,7 +552,8 @@ export default class SnapshotUpdateService {
                     latestBlockHeight < preparationBaseSnapshot.blockHeight)
             ) {
                 return {
-                    canPost,
+                    // a fork this node left has nothing to send
+                    canPost: canPost && forkId === this.stateManager.forkId,
                     callData: [],
                     milestoneProofs: [],
                     milestoneSnapshots: [],
@@ -456,12 +564,37 @@ export default class SnapshotUpdateService {
             // diamond's anchor (a lagging mirror only lengthens it). Its target
             // is the snapshot the last milestone's first block commits to;
             // the unfinalized tail is never the target.
-            const built =
-                await this.stateManager.agreementManager.buildStateProof(
-                    forkId,
-                    latestBlockHeight,
-                    { finalizedOnly: true }
+            const stateProofModule = this.stateManager.stateProofModule;
+            const tried = await stateProofModule.tryBuildStateProof(
+                forkId,
+                undefined,
+                { finalizedOnly: true }
+            );
+            // The node keeps one stored proof, for its active fork: a fork
+            // change during this preparation resets it, and a fork this node
+            // left has nothing to send.
+            if (!tried && forkId !== this.stateManager.forkId) {
+                this.logger.debug(
+                    "prepareUpdateSnapshotSameFork - the fork was left during the preparation, nothing to post",
+                    {
+                        requestedForkId: forkId,
+                        activeForkId: this.stateManager.forkId
+                    }
                 );
+                return {
+                    canPost: false,
+                    callData: [],
+                    milestoneProofs: [],
+                    milestoneSnapshots: [],
+                    outboundMessageBlocks: []
+                };
+            }
+            // on the active fork a failed build throws why
+            const built =
+                tried ??
+                (await stateProofModule.buildStateProof(forkId, undefined, {
+                    finalizedOnly: true
+                }));
             const latestSnapshot = built.finalizedSnapshot;
             const milestoneProofs = built.stateProof.milestones;
             const milestoneSnapshots = built.evidence.milestoneSnapshots.map(

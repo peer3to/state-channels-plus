@@ -1,6 +1,7 @@
 import type StateManager from "../StateManager";
 import type AValidationStrategy from "../validationStrategy/AValidationStrategy";
 import DisputeValidationStrategy from "../validationStrategy/DisputeValidationStrategy";
+import { hasStraySignatures } from "@/agreementManager/SignerAdmissionService";
 import { Block } from "@/models";
 import {
     BlockOrigin,
@@ -8,8 +9,8 @@ import {
     type QueuedBlockEntry
 } from "@/storage/QueueStorage";
 import { BlockValidationResult } from "@/types";
-import { Address, Bytes } from "@/types/types";
-import { difference, Logger } from "@/utils";
+import { Bytes } from "@/types/types";
+import { Logger } from "@/utils";
 import { errorMessage } from "@/utils/errorMessage";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import P2pEventHooksUtils from "@/utils/P2pEventHooksUtils";
@@ -90,6 +91,19 @@ export default class BlockIngestService {
         // state the channel never agreed on (e.g. a rotated-past turn index).
         let stateBeforeTransitionValidation: Bytes | undefined;
         let restoreReason = "aborted before success";
+
+        // the signer admission reads under the mutex only the inbound runs
+        // held then: their chain recovery runs here. A block executed
+        // meanwhile can move the previous snapshot; a run the admission then
+        // lacks leaves the signer unresolved
+        const previousBeforeLock =
+            entry.predecessor?.snapshot ??
+            sm.stateProofModule.previous(entry.block.coordinates).snapshot;
+        if (previousBeforeLock)
+            await sm.signerAdmissionService.loadAdmissionRuns(
+                entry.block,
+                previousBeforeLock
+            );
 
         try {
             await sm.mutex.lock({ taskName: "onBlockConfirmation" });
@@ -285,33 +299,21 @@ export default class BlockIngestService {
                 return keepConnection;
             }
 
-            // Union on the participant set -> check signers
-            const allowedSigners = new Set<Address>(
-                sm.storage.getParticipantsUnionFromSnapshots(
+            // Signer admission: the signers the chain counts for finality
+            const admission =
+                await sm.signerAdmissionService.getSignerAdmission(
+                    block,
+                    block.allSignatures,
                     previousStateSnapshot,
-                    stateSnapshot
-                )
-            );
-            const unexpectedSigners = difference(
-                block.allSignerAddresses,
-                allowedSigners
-            );
-
-            if (unexpectedSigners.size > 0) {
-                const blockForSignatureRecovery = block;
-                const unexpectedSignatures = new Set(
-                    Array.from(block.allSignatures).filter((signature) =>
-                        unexpectedSigners.has(
-                            blockForSignatureRecovery.signatureToAddress(
-                                signature
-                            )
-                        )
-                    )
+                    stateSnapshot,
+                    { heldRunsOnly: true }
                 );
+
+            if (hasStraySignatures(admission)) {
                 restoreReason = "signers not in participant union";
                 validationResult = await strategy.notAllSingersAreParticipants(
                     entry,
-                    unexpectedSignatures,
+                    admission,
                     {
                         previous: previousStateSnapshot,
                         resulting: stateSnapshot
@@ -324,9 +326,10 @@ export default class BlockIngestService {
                         validationResult:
                             BlockValidationResult[validationResult],
                         block: LoggerUtils.getBlockMetadata(block, sm.storage),
-                        author: block.signerAddress,
-                        unexpectedSigners: Array.from(unexpectedSigners),
-                        allowedSigners: Array.from(allowedSigners)
+                        ...LoggerUtils.getSignerAdmissionMetadata(
+                            block,
+                            admission
+                        )
                     }
                 );
                 if (validationResult !== BlockValidationResult.SUCCESS) {
@@ -351,6 +354,7 @@ export default class BlockIngestService {
                 {
                     outboundMessageBlock,
                     strategy,
+                    predecessor: entry.predecessor,
                     onBlockCommitted: () => {
                         // The VM keeps the advanced state once the block is
                         // stored - post-commit side-effect failures must not
@@ -365,6 +369,8 @@ export default class BlockIngestService {
                 inboundMessageBlocks,
                 previousStateSnapshot.latestInboundMessageBlockHash
             );
+            if (inboundMessageBlocks.length > 0)
+                sm.blockQueueManager.onInboundRunStored();
 
             const blockMeta = LoggerUtils.getBlockMetadata(block, sm.storage);
             this.logger.info(

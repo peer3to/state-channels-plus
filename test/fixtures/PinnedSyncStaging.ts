@@ -345,8 +345,9 @@ export async function assertPinnedHeight(
     });
     const source = h.getPeer(0),
         requester = h.getPeer(2);
-    const height = await h.execOnHost(source, async (sm) =>
-        sm.storage.blocks.getLatestBlockHeight(sm.forkId)
+    const height = await h.execOnHost(
+        source,
+        async (sm) => sm.stateProofModule.nextHeight(sm.forkId) - 1
     );
     if (offset <= 0) {
         const provedHeight = await h.execOnHost(
@@ -908,7 +909,7 @@ export async function assertTimeoutCheckWaitsForSyncInstall(
             sourceForkId
     );
     const { height, writer } = await h.execOnHost(followers[0], async (sm) => ({
-        height: sm.storage.blocks.getNextBlockHeight(sm.forkId),
+        height: sm.stateProofModule.nextHeight(sm.forkId),
         writer: await sm.diamondStateMachine.getNextToWrite()
     }));
     // the check judges another participant

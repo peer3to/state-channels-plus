@@ -4,17 +4,23 @@ import Block from "@/models/Block";
 import StateSnapshot from "@/models/StateSnapshot";
 import { BlockOrigin } from "@/storage/QueueStorage";
 import { DisputeFraudProofType } from "@/types/sol-enums";
-import type { ForkId, Hash } from "@/types/types";
+import type { Address, ForkId, Hash } from "@/types/types";
 import { Codec, hash, Type } from "@/utils";
 import { hash as randomHash, hexString } from "@test/factory";
-import { stageBlindPendingAuditor } from "@test/fixtures/DisputeAuditStaging";
+import {
+    snapshotAt,
+    stageBlindPendingAuditor,
+    stageLaggingParticipantBehindTail
+} from "@test/fixtures/DisputeAuditStaging";
 import { readLocalFinalizedHeight } from "@test/fixtures/OlderDisputeStaging";
 import { readDisputeKill } from "@test/fixtures/OmittedInboundJoinerStaging";
 import type { DisputeTamper } from "@test/harness/actions/DisputeTamperingActions";
+import { expectDecodedError } from "@test/test_utils/customErrorAssertions";
 import {
     encodeExitChannelData,
     MESSAGE_TYPE_EXIT
 } from "@test/utils/mathHarnessAbi";
+import { waitFor } from "@test/utils/waitFor";
 import type {
     MessageBlockStruct,
     SnapshotDataStruct
@@ -29,6 +35,7 @@ import type {
     StateProofStruct
 } from "@typechain-types/contracts/V1/types/ProofTypes";
 import { expect } from "chai";
+import { hexlify } from "ethers";
 
 /** Four peers, a posted chain anchor and `blocksAboveAnchor` final blocks above it. */
 export type ChainAnchorStaging = {
@@ -378,6 +385,81 @@ export async function assertKilledOnChain(
     ).to.equal(false);
 }
 
+/** The addresses the chain slashed in the transaction that killed `disputer`'s dispute. */
+export async function readKillSlashes(
+    h: MathPeerTestHarness,
+    disputer: Address
+): Promise<Address[]> {
+    const kills = (
+        await h.channelManager.queryFilter(
+            h.channelManager.filters.DisputeKilled(h.channelId)
+        )
+    ).filter((log) => log.args.disputer === disputer);
+    expect(kills.length, `one kill of ${disputer}'s dispute`).to.equal(1);
+    const slashes = await h.channelManager.queryFilter(
+        h.channelManager.filters.ChainSlashed(h.channelId)
+    );
+    return slashes
+        .filter((log) => log.transactionHash === kills[0].transactionHash)
+        .map((log) => log.args.participant as Address);
+}
+
+/**
+ * `upload` posts an omitted-data dispute that carries `milestoneCount`
+ * milestones. The chain refuses it with
+ * ErrorOmittedAuditingDataMilestoneCount (an omitted-data dispute carries at
+ * most one milestone), so the fork's window gains no commitment and nobody
+ * is slashed.
+ */
+export async function expectOmittedDataUploadRefused(
+    h: MathPeerTestHarness,
+    expected: { forkId: ForkId; milestoneCount: number },
+    upload: () => Promise<unknown>
+): Promise<void> {
+    const commitmentsBefore = [
+        ...(await h.channelManager.getWindowCommitments(
+            h.channelId,
+            expected.forkId
+        ))
+    ];
+    const slashedBefore = [
+        ...(await h.channelManager.getOnChainSlashedParticipants(h.channelId))
+    ];
+
+    const uploadError = await upload().then(
+        () => undefined,
+        (error: unknown) => error
+    );
+
+    const refusal = expectDecodedError(
+        uploadError,
+        "ErrorOmittedAuditingDataMilestoneCount",
+        "the chain refuses an omitted-data dispute with more than one milestone"
+    );
+    const [forkId, milestoneCount, maxMilestoneCount] =
+        refusal.errorDescription.args;
+    expect(forkId).to.equal(hexlify(expected.forkId));
+    expect(milestoneCount).to.equal(BigInt(expected.milestoneCount));
+    expect(maxMilestoneCount).to.equal(1n);
+    expect(
+        [
+            ...(await h.channelManager.getWindowCommitments(
+                h.channelId,
+                expected.forkId
+            ))
+        ],
+        "the refused dispute is not committed"
+    ).to.deep.equal(commitmentsBefore);
+    expect(
+        [
+            ...(await h.channelManager.getOnChainSlashedParticipants(
+                h.channelId
+            ))
+        ],
+        "the refusal slashes nobody"
+    ).to.deep.equal(slashedBefore);
+}
+
 /**
  * Every listed auditor stores `counter` against the dispute, the kill
  * slashes the submitter, the chain's kill transaction is an auditor's
@@ -482,19 +564,24 @@ export function undecodableConfirmation(
     };
 }
 
-/** `peerIndex`'s own proof through `height` and the auditing data DisputeManager builds for it. */
+/**
+ * `peerIndex`'s own proof through `height` and the auditing data
+ * DisputeManager builds for it. With `finalizeThrough` the peer has not
+ * advanced over the blocks above that height yet.
+ */
 export async function buildOwnProof(
     h: MathPeerTestHarness,
     peerIndex: number,
     forkId: ForkId,
-    height: number
+    height: number,
+    finalizeThrough?: number
 ): Promise<{
     stateProof: StateProofStruct;
     auditingData: DisputeAuditingDataStruct;
 }> {
     const { encodedStateProof, encodedAuditingData } = await h
         .control(h.getPeer(peerIndex))
-        .dispute.buildOwnAuditingData(forkId, height)
+        .dispute.buildOwnAuditingData(forkId, height, { finalizeThrough })
         .request();
     return {
         stateProof: Codec.decode(encodedStateProof, Type.StateProof),
@@ -762,4 +849,99 @@ function blockHeightOf(confirmation: BlockConfirmationStruct): number {
             Type.Block
         ).transaction.header.transactionCnt
     );
+}
+
+/**
+ * A participant lags two unfinalized blocks behind the live peers
+ * (`stageLaggingParticipantBehindTail`). The first live peer uploads its
+ * honest self-removal dispute of the head, with its auditing data posted
+ * or omitted as `postedAuditingData` says, and the second live peer's
+ * self-removal dispute of the same head is built, not uploaded. Kills,
+ * reductions and other disputes are held, so the window stays open. The
+ * lagging peer's own audit of the upload is recorded, not run: the test
+ * audits on it.
+ */
+export async function stageLaggingAuditorWindow(
+    h: MathPeerTestHarness,
+    options: { postedAuditingData: boolean }
+) {
+    const { forkId, laggingIndex, live } =
+        await stageLaggingParticipantBehindTail(h);
+    for (const peer of h.peers) {
+        await h.rpcStub.suppressDisputeKill(peer.index);
+        await h.rpcStub.holdReductionRace(peer.index);
+    }
+    await h.dispute.suppressDisputeInitiation(
+        h.peers.map((peer) => peer.index)
+    );
+    const [disputerIndex, secondDisputerIndex] = live as [number, number];
+    const head = (await h
+        .control(h.getPeer(disputerIndex))
+        .query.getLatestBlockInfo(forkId)
+        .request())!;
+    const headBlock = Codec.decode(head.encodedBlock, Type.Block);
+    const headSnapshot = await snapshotAt(
+        h,
+        disputerIndex,
+        Number(headBlock.transaction.header.transactionCnt)
+    );
+    await h
+        .control(h.getPeer(secondDisputerIndex))
+        .dispute.setForceExit(true)
+        .request();
+    const second = await h.dispute.fetchConstructedDispute(secondDisputerIndex);
+    const audits = await h.rpcStub.recordDisputeAudits(laggingIndex);
+    let auditingData: DisputeAuditingDataStruct | undefined;
+    const { dispute } = await postSelfRemovalDispute(
+        h,
+        disputerIndex,
+        (posted, _confirmation, data) => {
+            posted.postedAuditingData = options.postedAuditingData;
+            auditingData = data;
+        },
+        { malicious: false }
+    );
+    // the lagging peer has read the window once it audits the upload
+    await waitFor(
+        async () => (await audits.auditCount()) > 0,
+        h.event.protocolEventTimeoutMs()
+    );
+    await audits.restore();
+    return {
+        forkId,
+        laggingIndex,
+        head,
+        headSnapshot,
+        dispute,
+        auditingData: options.postedAuditingData ? auditingData : undefined,
+        second
+    };
+}
+
+/**
+ * A lagging participant (`stageLaggingAuditorWindow`) audits the window's
+ * honest dispute, its auditing data posted. The dispute's final point is the
+ * auditor's own, so its proof merges nothing; the head above that point is
+ * replayed and kept only as the audit result. Kills, reductions and the
+ * other disputes are held, so the window stays open on `forkId`, which the
+ * auditor still executes.
+ */
+export async function stageHeadKeptOnlyAsAuditResult(h: MathPeerTestHarness) {
+    const staged = await stageLaggingAuditorWindow(h, {
+        postedAuditingData: true
+    });
+    const run = await h.dispute.auditDispute(
+        staged.laggingIndex,
+        staged.dispute,
+        staged.auditingData
+    );
+    expect(run, "premise: the audit accepts the dispute").to.include({
+        outcome: "returned",
+        isValid: true
+    });
+    return {
+        forkId: staged.forkId,
+        auditorIndex: staged.laggingIndex,
+        head: staged.head
+    };
 }

@@ -124,7 +124,7 @@ export async function readLocalFinalizedHeight(
         h.getPeer(peerIndex),
         async (sm, args) => {
             const snapshot =
-                await sm.agreementManager.getLocalFinalizedSnapshot(
+                await sm.stateProofModule.getLocalFinalizedSnapshot(
                     args.forkId
                 );
             return snapshot ? snapshot.blockHeight : null;
@@ -236,7 +236,7 @@ export async function buildFinalStateCounter(
         h.getPeer(observerIndex),
         async (sm, args, { ethers }) => {
             const { finalProof, finalizedSnapshot } =
-                await sm.agreementManager.buildFinalProof(
+                await sm.stateProofModule.buildFinalProof(
                     args.forkId,
                     args.height ?? undefined
                 );
@@ -270,12 +270,11 @@ export async function readAccusedBlock(
     const accused = await h.execOnHost(
         h.getPeer(observerIndex),
         (sm, args) => {
-            const block = sm.storage.blocks.getBlock(args.forkId, args.height);
+            // the peer's own final point can be past the block
+            const { query } = sm.p2pManager.localRpc;
+            const block = query.getBlockAt(args.forkId, args.height);
             if (!block) return null;
-            const requiredSigners = sm.storage.getParticipantsUnion(
-                { forkId: args.forkId, height: args.height },
-                block.stateSnapshotHash
-            );
+            const requiredSigners = query.getExecutedParticipantsUnion(block);
             return {
                 author: String(block.author),
                 requiredSigners: requiredSigners.map((signer) =>

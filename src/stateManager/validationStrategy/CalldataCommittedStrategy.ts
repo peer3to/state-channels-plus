@@ -1,11 +1,14 @@
 import AValidationStrategy, {
-    ParticipantSnapshots
+    ParticipantSnapshots,
+    type SyncedProofConflict
 } from "./AValidationStrategy";
 import BlockValidationStrategy from "./BlockValidationStrategy";
+import type { SignerAdmission } from "@/agreementManager/SignerAdmissionService";
 import { Block } from "@/models";
 import type ParticipantTimeoutService from "@/stateManager/chainFallback/ParticipantTimeoutService";
 import type { QueuedBlockEntry } from "@/storage/QueueStorage";
 import { BlockValidationResult, Signature } from "@/types";
+import type { Address } from "@/types/types";
 import {
     BlockConfirmationStruct,
     MessageBlockStruct
@@ -58,13 +61,13 @@ export default class CalldataCommittedStrategy extends AValidationStrategy {
 
     public async notAllSingersAreParticipants(
         entry: QueuedBlockEntry,
-        unexpectedSignatures: Set<Signature>,
+        admission: SignerAdmission,
         participantSnapshots?: ParticipantSnapshots
     ): Promise<BlockValidationResult> {
         // a queued calldata copy merges gossip copies' signatures -> judged as gossip
         return this.blockValidationStrategy.notAllSingersAreParticipants(
             entry,
-            unexpectedSignatures,
+            admission,
             participantSnapshots
         );
     }
@@ -90,12 +93,22 @@ export default class CalldataCommittedStrategy extends AValidationStrategy {
     }
     public async doubleSignDetected(
         conflictingBlock: Block,
-        block: Block
+        block: Block,
+        doubleSigners: Set<Address>
     ): Promise<BlockValidationResult> {
         // DOUBLE SIGN
         return this.blockValidationStrategy.doubleSignDetected(
             conflictingBlock,
-            block
+            block,
+            doubleSigners
+        );
+    }
+    public async syncedProofConflictDetected(
+        _conflict: SyncedProofConflict
+    ): Promise<BlockValidationResult> {
+        // a chain-committed block is judged alone, never a synced proof
+        throw new Error(
+            "CalldataCommittedStrategy - syncedProofConflictDetected should not be called"
         );
     }
     public async invalidStateTransitionDetected(

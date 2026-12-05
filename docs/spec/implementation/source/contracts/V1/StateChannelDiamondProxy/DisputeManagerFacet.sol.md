@@ -10,10 +10,12 @@
 - [`REQ-DIS-2-PKVZ7E` (Upload is limited to eligible disputers)](../../../../../specification/disputes/disputes.md#req-dis-2-pkvz7e)
 - [`REQ-DIS-3-C4KYSF` (An uploaded dispute records its commitment immediately)](../../../../../specification/disputes/disputes.md#req-dis-3-c4kysf)
 - [`REQ-DIS-10-SAHJBN` (Timeout claims MUST satisfy the deadline, linkage, schedule, and existence…)](../../../../../specification/disputes/disputes.md#req-dis-10-sahjbn)
+- [`REQ-DIS-13-SNWKMF` (A dispute confirmed by the full on-chain threshold set MUST finalize at upload…)](../../../../../specification/disputes/disputes.md#req-dis-13-snwkmf)
 - [`REQ-LIF-4-SW8GVY` (Every initiated dispute runs through the dispute game and produces a canonical…)](../../../../../specification/settlement/lifecycle.md#req-lif-4-sw8gvy)
 - [`INV-TRUST-1-6TYWDH` (Every safety-relevant disagreement MUST be resolvable by the chain from…)](../../../../../specification/security/trust-model.md#inv-trust-1-6tywdh)
 - [`REQ-TRUST-1-K5PS99` (Version one uses only objective, deterministic, mathematically verifiable…)](../../../../../specification/security/trust-model.md#req-trust-1-k5ps99)
 - [`REQ-DATA-1-1KNRQS` (Decoders reject malformed, truncated, trailing, out-of-range, wrong-tag, and…)](../../../../../specification/protocol-model/data-types.md#req-data-1-1knrqs)
+- [`REQ-DA-1-NVV85Z` (Block data whose calldata commitment is posted MUST be recoverable from the…)](../../../../../specification/security/data-availability.md#req-da-1-nvv85z)
 
 ## UNIT-TEST-DISPUTE-WINDOW-ADMISSION-1-B7XWZB
 
@@ -61,3 +63,19 @@ Upload bookkeeping
 - [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P21` — a noncanonical encoded dispute reverts with `ErrorNonCanonicalEncoding` on the upload with calldata, without mutation
 - [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P22` — an offset-gap encoded dispute reverts with `ErrorNonCanonicalEncoding` on the plain upload, without mutation
 - [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P23` — routed through the deployed diamond, a noncanonical encoded dispute reverts with `ErrorNonCanonicalEncoding` and creates no window
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P24` — an encoded dispute above `maxDisputeUploadBytes` reverts with `ErrorDisputeUploadTooLarge` in both upload modes
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P25` — an encoded dispute at `maxDisputeUploadBytes` uploads in both upload modes
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P26` — a threshold-confirmed dispute that lists every chain-slashed member finalizes at upload: its output is the reduced result and both periods are back-dated
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P27` — a threshold-confirmed dispute that omits one chain-slashed member opens a normal window with no reduced result; `reduce` over it at window end lists every chain-slashed member
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P28` — an unlisted chain slash of a non-member does not keep a threshold-confirmed dispute from finalizing at upload
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P29` — a threshold-confirmed dispute that omits a chain-slashed pending joiner opens a normal window
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P30` — an omitted-data upload with two milestones reverts with `ErrorOmittedAuditingDataMilestoneCount` carrying the fork, the count and the bound of one, without mutation
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P31` — an omitted-data upload with one milestone is accepted
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P32` — an omitted-data upload with an empty proof is accepted
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P33` — a posted-data upload with two milestones is accepted
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P34` — routed through the deployed diamond, an omitted-data upload whose earlier milestone is an inserted hop above the chain anchor without the required signatures reverts with `ErrorOmittedAuditingDataMilestoneCount`; no commitment, nobody slashed
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P35` — routed through the deployed diamond, an omitted-data upload whose earlier milestone repeats an auditor's final block reverts with `ErrorOmittedAuditingDataMilestoneCount`; no commitment, nobody slashed
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P36` — routed through the deployed diamond, an omitted-data upload whose earlier milestone is malformed and wholly below the chain anchor reverts with `ErrorOmittedAuditingDataMilestoneCount`; no commitment, nobody slashed
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P37` — routed through the deployed diamond, an omitted-data upload whose earlier milestone has an undecodable middle block reverts with `ErrorOmittedAuditingDataMilestoneCount`; no commitment, nobody slashed
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P38` — routed through the deployed diamond, an omitted-data upload of an older state with a malformed earlier milestone below the chain anchor reverts with `ErrorOmittedAuditingDataMilestoneCount`; no commitment, nobody slashed
+- [x] `UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P39` — routed through the deployed diamond, an omitted-data upload whose earlier milestone is a forged final point signed by two colluders reverts with `ErrorOmittedAuditingDataMilestoneCount`; no commitment, nobody slashed

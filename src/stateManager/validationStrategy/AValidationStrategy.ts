@@ -1,14 +1,37 @@
+import type { SignerAdmission } from "@/agreementManager/SignerAdmissionService";
 import { Block, StateSnapshot } from "@/models";
+import type { DoubleSignedPair } from "@/stateProof/types";
 import type { QueuedBlockEntry } from "@/storage/QueueStorage";
 import { BlockValidationResult, Signature } from "@/types";
+import type { Address, ForkId } from "@/types/types";
 import {
     BlockConfirmationStruct,
     MessageBlockStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
+import type { ConflictingFinalHistoriesProofStruct } from "@typechain-types/contracts/V1/types/FraudProofTypes";
 
 export type ParticipantSnapshots = {
     previous: StateSnapshot;
     resulting: StateSnapshot;
+};
+
+/**
+ * A proof served in sync that conflicts with this node's record
+ * (the verdict of `StateProofModule.apply`): two signed histories of one fork.
+ */
+export type SyncedProofConflict = {
+    forkId: ForkId;
+    /** each pair of different blocks at one height with every signer of both but this peer (`findDoubleSigners`) */
+    doubleSignedPairs: DoubleSignedPair[];
+    /** the served final history kills this node's own proof: its own history is the side chain */
+    isOwnHistoryKilled: boolean;
+    /**
+     * the fraud proof that the served history conflicts with this node's
+     * final history, which slashes every signer proven to support both
+     * (virtual voting included); undefined when no kill holds against the
+     * served history or the chain accepts no such proof
+     */
+    finalHistoriesProof?: ConflictingFinalHistoriesProofStruct;
 };
 
 export default abstract class AValidationStrategy {
@@ -50,8 +73,9 @@ export default abstract class AValidationStrategy {
 
     /**
      * Signatures on the block recover to addresses outside the block's
-     * previous/resulting participant union. The strategy owns the side effects
-     * (filtering, disconnecting the byzantine senders, fraud proofs); SUCCESS
+     * admission union (`SignerAdmissionService.getSignerAdmission`), by kind. The
+     * strategy owns the side effects (filtering, disconnecting the byzantine
+     * senders, fraud proofs, waiting for a missing inbound run); SUCCESS
      * means the block should continue through the pipeline with the stray
      * signatures removed. The suppliers of the stray signatures resolve from
      * the entry's per-source contribution map. Signers are derivable O(1) via
@@ -59,7 +83,7 @@ export default abstract class AValidationStrategy {
      */
     public abstract notAllSingersAreParticipants(
         entry: QueuedBlockEntry,
-        unexpectedSignatures: Set<Signature>,
+        admission: SignerAdmission,
         participantSnapshots?: ParticipantSnapshots
     ): Promise<BlockValidationResult>;
 
@@ -75,9 +99,26 @@ export default abstract class AValidationStrategy {
         entry: QueuedBlockEntry
     ): Promise<BlockValidationResult>;
 
+    /**
+     * `block` and the stored `conflictingBlock` are two different blocks at
+     * one coordinate, and each of `doubleSigners` (never this peer) signed
+     * both (`findDoubleSigners`): one double-sign proof per signer.
+     */
     public abstract doubleSignDetected(
         conflictingBlock: Block,
-        block: Block
+        block: Block,
+        doubleSigners: Set<Address>
+    ): Promise<BlockValidationResult>;
+
+    /**
+     * A synced proof conflicts with this node's record. Each double signer
+     * of a pair gets one double-sign proof, and the final histories' fraud
+     * proof, when given, is kept; a double signer, that proof or a killed
+     * own history is a dispute reason, so the proofs and the dispute go in
+     * one transaction. Nothing is installed or kept of the synced proof.
+     */
+    public abstract syncedProofConflictDetected(
+        conflict: SyncedProofConflict
     ): Promise<BlockValidationResult>;
 
     public abstract invalidStateTransitionDetected(

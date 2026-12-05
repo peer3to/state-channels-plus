@@ -25,6 +25,7 @@
 - [`REQ-DA-2-KYZ70M` (The specification of any timing-sensitive rule MUST state which of these…)](../../../../../specification/security/data-availability.md#req-da-2-kyz70m)
 - [`INV-TRUST-1-6TYWDH` (Every safety-relevant disagreement MUST be resolvable by the chain from…)](../../../../../specification/security/trust-model.md#inv-trust-1-6tywdh)
 - [`REQ-TRUST-1-K5PS99` (Version one uses only objective, deterministic, mathematically verifiable…)](../../../../../specification/security/trust-model.md#req-trust-1-k5ps99)
+- [`REQ-FP-10-2FZ8GT` (Two conflicting final histories)](../../../../../specification/disputes/fraud-proofs.md#req-fp-10-2fz8gt)
 
 ## UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG
 
@@ -73,6 +74,7 @@ Proof application
 - [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P38` — WrongGenesis citing an unlinked block 0 after block 0's own height-0 snapshot (other data than the genesis) was adopted reverts `RaceConditionBlockHeightTooOld(0, 0)`; nobody is slashed
 - [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P39` — WrongGenesis citing another channel's block 0 is invalid in the context channel: the author is not slashed there, the eligible prover is
 - [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P40` — after a genesis look-alike block-0 snapshot was refused, WrongGenesis citing the honest linked block 0 is still judged at genesis and reverts `RaceConditionDisputeWindowNotOpen`; nobody is slashed
+- [x] `UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG.P41` — BlockDoubleSign over two different blocks at one `(forkId, transactionCnt)` that one author wrote and a co-signer signed both slashes the co-signer, not the author or the participant submitter
 
 ## UNIT-TEST-FRAUD-PROOF-FACET-2-RVFP04
 

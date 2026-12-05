@@ -1,11 +1,29 @@
-import { hash as randomHash, randomAddress } from "../factory";
+import { hash as randomHash, randomAddress, randomWallet } from "../factory";
+import type StateSnapshot from "@/models/StateSnapshot";
 import { BlockOrigin } from "@/storage/QueueStorage";
-import type { BlockHeight } from "@/types/types";
+import type { BlockHeight, Hash } from "@/types/types";
 import { Codec, Type } from "@/utils";
+import { stageHeadKeptOnlyAsAuditResult } from "@test/fixtures/MilestoneProofStartStaging";
+import {
+    blockSnapshotHashAt,
+    keepFinalPointThrough,
+    localFinalizedView,
+    stageTwoExits
+} from "@test/fixtures/ProofOwnerStaging";
+import {
+    holdsForkGenesis,
+    postNextForkAnchor,
+    stagePrunedChannelPastAnchor
+} from "@test/fixtures/PruningStaging";
+import {
+    signerAdmissionView,
+    signStoredBlockAs,
+    stageDepartureHopNotFinal
+} from "@test/fixtures/SignerAdmissionStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
-import { ZeroHash } from "ethers";
+import { getBytes, ZeroHash } from "ethers";
 
 describe("Unit: AgreementManager", function () {
     describe("getLatestSignedBlockByParticipant", function () {
@@ -217,7 +235,7 @@ describe("Unit: AgreementManager", function () {
                 async (sm, args) => {
                     let thrownMessage = "";
                     try {
-                        await sm.agreementManager.buildStateProof(
+                        await sm.stateProofModule.buildStateProof(
                             args.bogusForkId,
                             0
                         );
@@ -254,7 +272,7 @@ describe("Unit: AgreementManager", function () {
                 async (sm, args) => {
                     let thrownMessage = "";
                     try {
-                        await sm.agreementManager.buildStateProof(
+                        await sm.stateProofModule.buildStateProof(
                             args.forkId,
                             args.requestedHeight
                         );
@@ -293,7 +311,7 @@ describe("Unit: AgreementManager", function () {
                 h.getPeer(0),
                 async (sm, args) => ({
                     isBuilt:
-                        (await sm.agreementManager.tryBuildStateProof(
+                        (await sm.stateProofModule.tryBuildStateProof(
                             args.forkId,
                             args.requestedHeight
                         )) !== undefined
@@ -558,43 +576,19 @@ describe("Unit: AgreementManager", function () {
         // on-chain first
         it.skip("empty milestone throws", function () {});
 
-        // two participant joins -> a change point per join -> >=2 milestones.
-        // (leaves post their exit snapshot, an anchor above both changes.)
+        // two unposted exits -> a change point per exit -> >=2 milestones.
+        // (a posted exit snapshot is an anchor above the change.)
         it("multi-milestone proof → snapshot per milestone tracks its first block; finalized + latest select the LAST", async function () {
             const h = TestSession.getHarness();
-            await h.lifecycle.start(2, 0);
-            for (const authors of [
-                [0, 1],
-                [0, 1, 2]
-            ]) {
-                const { peer: joiner } = await h.join.addSpectatorAuthoring({
-                    authoringPeerIndices: authors,
-                    minimumBlocks: 2,
-                    maximumBlocks: 20
-                });
-                const members = [...authors, joiner.index];
-                await h.assert.sync.peersInSyncWait({ peerIndices: members });
-                await h.join.joinChannelWait({ joiner });
-                await h.assert.storage.honestPeersObserveInboundMessageWait();
-                // the join's block, then enough for the raised set to prove it
-                await h.transition.advanceState({
-                    count: members.length + 1,
-                    waitForPeers: members
-                });
-            }
-            expect(
-                await h
-                    .control(h.getPeer(0))
-                    .query.getParticipantChangeHeights(h.activeForkId!)
-                    .request()
-            ).to.have.length(2);
+            const { changeHeights } = await stageTwoExits(h);
+            expect(changeHeights).to.have.length(2);
 
             const v = await h
                 .control(h.getPeer(0))
                 .query.getStateProofVerification(h.activeForkId!)
                 .request();
 
-            // 2 joins = 2 change-point milestones + the latest milestone = 3
+            // 2 exits = 2 change-point milestones + the latest milestone = 3
             expect(v!.milestoneCount).to.equal(3);
             // getSnapshotFromMilestone reads the milestone's FIRST confirmation,
             // so milestones sharing a first block share a snapshot. the latest
@@ -848,6 +842,13 @@ describe("Unit: AgreementManager", function () {
                     (await qd.getNextBlockHeight(forkId).request()) === 4,
                 h.event.protocolEventTimeoutMs()
             );
+            // the stored proof advances after the commit, in passes: block
+            // 1's state is replayed between them
+            await waitFor(
+                async () =>
+                    (await localFinalizedView(h, 3, forkId))?.height === 1,
+                h.event.protocolEventTimeoutMs()
+            );
 
             const [a, b, c, d] = h.peers.map((peer) => peer.address);
             const s1 = await signersAt(1);
@@ -1078,6 +1079,148 @@ describe("Unit: AgreementManager", function () {
             expect(r.reducedForkId).to.equal(ZeroHash);
             expect(r.resolvedStateHash).to.equal(r.genesisStateHash);
             expect(r.reduceForkId).to.equal(r.forkId);
+        });
+    });
+
+    describe("getSignerAdmission", function () {
+        it("a stored block above an exit, every run it needs stored → the leaver is admitted at the peer whose departure hop is not final and view-dependent at the peer past the exit; a never-member key is foreign at both", async function () {
+            const h = TestSession.getHarness();
+            const { leaveHeight, joinerIndex } =
+                await stageDepartureHopNotFinal(h);
+            const height = leaveHeight + 2;
+            // premise - peer 1's final point is past the exit and below the
+            // block, which is in its tail
+            await keepFinalPointThrough(h, 1, height - 1);
+            expect((await localFinalizedView(h, 1))!.height).to.be.at.least(
+                leaveHeight
+            );
+            const { blockHash, signature: leaverSignature } =
+                await signStoredBlockAs(h, 0, height, joinerIndex);
+            const straySignature = await randomWallet().signMessage(
+                getBytes(blockHash)
+            );
+            const previousSnapshotHash = await blockSnapshotHashAt(
+                h,
+                1,
+                height - 1
+            );
+            const options = {
+                height,
+                previousSnapshotHash,
+                signatures: [leaverSignature, straySignature]
+            };
+
+            const atHopNotFinal = await signerAdmissionView(h, 0, options);
+            const atPastExit = await signerAdmissionView(h, 1, options);
+
+            expect(atHopNotFinal).to.deep.equal({
+                foreign: [straySignature],
+                viewDependent: [],
+                unresolved: []
+            });
+            expect(atPastExit).to.deep.equal({
+                foreign: [straySignature],
+                viewDependent: [leaverSignature],
+                unresolved: []
+            });
+        });
+    });
+
+    describe("releaseLeftForks", function () {
+        it("the chain anchor leaves the fork while the auditor still executes it → the head it kept only as its audit result stays: its reduce data is found", async function () {
+            const h = TestSession.getHarness();
+            const { forkId, auditorIndex, head } =
+                await stageHeadKeptOnlyAsAuditResult(h);
+
+            const activeForkId = await h.execOnHost(
+                h.getPeer(auditorIndex),
+                async (sm, args) => {
+                    const genesis =
+                        sm.storage.stateSnapshots.getGenesisSnapshotByForkId(
+                            args.forkId
+                        )!;
+                    const snapshotType =
+                        genesis.constructor as typeof StateSnapshot;
+                    // an anchor on the fork, then one on another fork
+                    sm.stateProofModule.releaseLeftForks(genesis);
+                    sm.stateProofModule.releaseLeftForks(
+                        snapshotType.from({
+                            ...genesis.toStruct(),
+                            forkId: args.otherForkId
+                        })
+                    );
+                    return String(sm.forkId);
+                },
+                { forkId, otherForkId: randomHash() }
+            );
+            const reduce = await h.query.reduceData(forkId, auditorIndex);
+
+            expect(activeForkId, "the auditor's fork").to.equal(forkId);
+            expect(
+                await h
+                    .control(h.getPeer(auditorIndex))
+                    .query.getStateSnapshotStructByHash(
+                        head.stateSnapshotHash as Hash
+                    )
+                    .request(),
+                "the head's snapshot in block history"
+            ).to.equal(null);
+            expect(reduce.threw).to.equal("");
+            expect(reduce.blockCount).to.not.equal(null);
+        });
+
+        it("a dispute moves the chain anchor to the reduced fork while an honest peer's reduction is held → that peer keeps the left fork's data; once it follows the reduced fork, the next anchor event prunes it", async function () {
+            const h = TestSession.getHarness();
+            const { forkId: leftForkId } = await stagePrunedChannelPastAnchor(
+                h,
+                { peerCount: 4, blocksBefore: 2, blocksAfter: 1 }
+            );
+            const maliciousPeerIndex = (await h.query.getNextPeerToWrite())
+                .index;
+            const [heldIndex, ...otherIndices] = h.peers
+                .map((peer) => peer.index)
+                .filter((index) => index !== maliciousPeerIndex);
+            const heldReduction = await h.rpcStub.holdReductionAttempt(
+                heldIndex,
+                "attempt"
+            );
+            const { newForkId } = await h.scenario.disputeWithReduction({
+                maliciousPeerIndex,
+                honestPeerIndices: otherIndices
+            });
+            // its mirror holds the adoption: the anchor left the fork while
+            // its held reduction keeps it on that fork. The anchor event's
+            // handler waits for that reduction, so its spy fires only after
+            // the release
+            await h.assert.snapshot.localSnapshotsChangedWait({
+                expectedForkId: newForkId
+            });
+            const activeForkId = await h
+                .control(h.getPeer(heldIndex))
+                .query.getForkId()
+                .request();
+            const keptGenesis = await holdsForkGenesis(
+                h,
+                heldIndex,
+                leftForkId
+            );
+            await heldReduction.release();
+            await h.assert.dispute.reductionCompletedWait({
+                sourceForkId: leftForkId,
+                reducedForkId: newForkId,
+                peerIndices: [heldIndex]
+            });
+            await postNextForkAnchor(h, newForkId, [
+                heldIndex,
+                ...otherIndices
+            ]);
+
+            expect(activeForkId, "the held peer's fork").to.equal(leftForkId);
+            expect(keptGenesis, "kept after the anchor left").to.equal(true);
+            expect(
+                await holdsForkGenesis(h, heldIndex, leftForkId),
+                "after the next anchor event"
+            ).to.equal(false);
         });
     });
 });

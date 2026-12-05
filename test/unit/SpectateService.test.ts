@@ -6,24 +6,36 @@ import {
 } from "@/rpc/network/services/spectate/SpectateService";
 import { Status } from "@/types";
 import { Codec, Type } from "@/utils";
+import { hash, messageBlock } from "@test/factory";
 import {
     appendForgedInboundSuccessor,
     applyDisputeWindowInboundSyncPayload,
+    applySyncPayloadWithTwoUnreducedWindows,
     forgeWindowConfirmationSignatures,
+    forgeWindowReducedFork,
     forgeWindowReductionInputs,
     recoverWindowDisputesAfterSyncPastFork,
     redirectDisputesToChannelWithoutWindow,
-    redirectDisputesToForkWithoutWindow
+    redirectDisputesToForkWithoutWindow,
+    truncateWindowDispute
 } from "@test/fixtures/DisputeWindowInboundSyncStaging";
 import {
     applyForgedGenesisPastChainGenesis,
     applyGenesisCaseWindowSyncPayload,
     applyGenesisOnlySyncPayload,
+    applyGenesisOnlySyncPayloadToPinnedRequest,
     applySyncPayloadOverBlockZeroSnapshot,
+    applyTruncatedGenesisOnlySyncPayload,
+    forgeGenesisParticipants,
     forgeWindowGenesisTimestamp
 } from "@test/fixtures/GenesisTimestampSyncStaging";
 import {
     applyAnchoredSyncPayload,
+    applyAnchoredSyncPayloadOverTopUp,
+    applyAnchoredSyncPayloadOverTopUpRecordingRunLoads,
+    applyConflictingFinalBlockAfterHonestSync,
+    applyOverDepositedFinalPointToBlindSpectator,
+    applyTailWithNonParticipantBlockToBlindSpectator,
     forgedOutboundBlock,
     stageAnchoredSyncPayload
 } from "@test/fixtures/HistoricSyncStaging";
@@ -125,9 +137,7 @@ describe("Unit: SpectateService", function () {
                         {
                             ...request,
                             blockHeight:
-                                sm.storage.blocks.getNextBlockHeight(
-                                    sm.forkId
-                                ) + 1
+                                sm.stateProofModule.nextHeight(sm.forkId) + 1
                         },
                         response.encodedSyncPayload
                     )
@@ -492,6 +502,78 @@ describe("Unit: SpectateService", function () {
                 await stub.restoreRecordedSyncRejections().request();
             }
         });
+
+        it("bytes that do not decode as a sync payload → rejected, payload undecodable, responder blacklisted", async function () {
+            const result = await applyTruncatedGenesisOnlySyncPayload(
+                TestSession.getHarness()
+            );
+            expect(result.accepted).to.equal(false);
+            expect(result.rejections).to.deep.equal(["payload undecodable"]);
+            expect(result.responderBlacklisted).to.equal(true);
+        });
+
+        it("genesis-only payload whose genesis data is altered, its fork id kept → rejected, genesis snapshot invalid, responder blacklisted, altered genesis not stored", async function () {
+            const result = await applyGenesisOnlySyncPayload(
+                TestSession.getHarness(),
+                forgeGenesisParticipants
+            );
+            expect(result.servedGenesisHash).to.not.equal(
+                result.onChainGenesisHash
+            );
+            expect(result.accepted).to.equal(false);
+            expect(result.rejections).to.deep.equal([
+                "genesis snapshot invalid"
+            ]);
+            expect(result.responderBlacklisted).to.equal(true);
+            expect(result.storedGenesisHash).to.equal(
+                result.onChainGenesisHash
+            );
+        });
+
+        it("same-fork payload carrying a pre-genesis outbound block → rejected, pre-genesis outbound blocks invalid, responder blacklisted", async function () {
+            const result = await applyGenesisOnlySyncPayload(
+                TestSession.getHarness(),
+                (payload) => {
+                    payload.outboundMessageBlocksUpToLatestGenesis.push(
+                        forgedOutboundBlock(payload)
+                    );
+                }
+            );
+            expect(result.accepted).to.equal(false);
+            expect(result.rejections).to.deep.equal([
+                "pre-genesis outbound blocks invalid"
+            ]);
+            expect(result.responderBlacklisted).to.equal(true);
+        });
+
+        it("honest payload applied to a request for a fork it does not prove → rejected, requested fork is not the latest", async function () {
+            const result = await applyGenesisOnlySyncPayloadToPinnedRequest(
+                TestSession.getHarness(),
+                {
+                    requestedForkId: ethers.id(
+                        "a fork the payload does not prove"
+                    ),
+                    blockHeight: 0
+                }
+            );
+            expect(result.accepted).to.equal(false);
+            expect(result.rejections).to.deep.equal([
+                "requested fork is not the latest"
+            ]);
+            expect(result.responderBlacklisted).to.equal(true);
+        });
+
+        it("genesis-only payload applied to a request for height 0 of its fork → rejected, state proof has no block", async function () {
+            const result = await applyGenesisOnlySyncPayloadToPinnedRequest(
+                TestSession.getHarness(),
+                { blockHeight: 0 }
+            );
+            expect(result.accepted).to.equal(false);
+            expect(result.rejections).to.deep.equal([
+                "state proof has no block"
+            ]);
+            expect(result.responderBlacklisted).to.equal(true);
+        });
     });
 
     describe("historic verification", function () {
@@ -661,12 +743,18 @@ describe("Unit: SpectateService", function () {
                             (_, height) => height
                         ).filter(
                             (height) =>
-                                !!sm.storage.blocks.getBlock(a.forkId, height)
+                                !!sm.stateProofModule.executedBlock(
+                                    a.forkId,
+                                    height
+                                )
                         ),
                         firstVerifiedBlockHash:
-                            sm.storage.blocks.getBlock(a.forkId, a.firstHeight)
-                                ?.hash ?? null,
-                        plantedStored: !!sm.storage.blocks.getBlock(
+                            sm.stateProofModule.executedBlock(
+                                a.forkId,
+                                a.firstHeight
+                            )?.hash ?? null,
+                        plantedStored: !!sm.stateProofModule.executedBlock(
+                            a.forkId,
                             a.plantedHash
                         ),
                         plantedSnapshotStored:
@@ -806,6 +894,141 @@ describe("Unit: SpectateService", function () {
                 "latest-fork outbound blocks invalid"
             ]);
         });
+
+        it("the fork's inbound run served as is over a consumed top-up → accepted", async function () {
+            const { accepted, rejections, servedRunLength } =
+                await applyAnchoredSyncPayloadOverTopUp(
+                    TestSession.getHarness(),
+                    (run) => run
+                );
+            expect(
+                servedRunLength,
+                "premise: a run is served"
+            ).to.be.greaterThan(0);
+            expect(rejections).to.deep.equal([]);
+            expect(accepted).to.equal(true);
+        });
+
+        it("a synced proof whose hops consume a top-up → the inbound runs its staging reads are loaded before the state mutex, never under it, and the payload is accepted", async function () {
+            const { accepted, rejections, mutexTasks } =
+                await applyAnchoredSyncPayloadOverTopUpRecordingRunLoads(
+                    TestSession.getHarness()
+                );
+            expect(rejections).to.deep.equal([]);
+            expect(accepted).to.equal(true);
+            expect(
+                mutexTasks,
+                "premise: the staging loads a run"
+            ).to.not.deep.equal([]);
+            expect(mutexTasks).to.not.include("persistSyncPayload");
+        });
+
+        it("the fork's inbound run with a block below its first that the fork genesis does not name → unlinked at the lower end, rejected, latest-fork inbound blocks invalid", async function () {
+            const { accepted, rejections, servedRunLength } =
+                await applyAnchoredSyncPayloadOverTopUp(
+                    TestSession.getHarness(),
+                    (run) => [
+                        messageBlock({ previousBlockHash: hash() }),
+                        ...run
+                    ]
+                );
+            expect(
+                servedRunLength,
+                "premise: a run is served"
+            ).to.be.greaterThan(0);
+            expect(accepted).to.equal(false);
+            expect(rejections).to.deep.equal([
+                "latest-fork inbound blocks invalid"
+            ]);
+        });
+
+        it("the fork's inbound run with its last block changed → unlinked at the upper end, rejected, latest-fork inbound blocks invalid", async function () {
+            const { accepted, rejections, servedRunLength } =
+                await applyAnchoredSyncPayloadOverTopUp(
+                    TestSession.getHarness(),
+                    (run) => [
+                        ...run.slice(0, -1),
+                        {
+                            ...run.at(-1)!,
+                            timestamp: BigInt(run.at(-1)!.timestamp) + 1n
+                        }
+                    ]
+                );
+            expect(
+                servedRunLength,
+                "premise: a run is served"
+            ).to.be.greaterThan(0);
+            expect(accepted).to.equal(false);
+            expect(rejections).to.deep.equal([
+                "latest-fork inbound blocks invalid"
+            ]);
+        });
+
+        it("the fork's inbound run left out over a consumed top-up → missing, rejected, latest-fork inbound blocks invalid", async function () {
+            const { accepted, rejections, servedRunLength } =
+                await applyAnchoredSyncPayloadOverTopUp(
+                    TestSession.getHarness(),
+                    () => []
+                );
+            expect(
+                servedRunLength,
+                "premise: a run is served"
+            ).to.be.greaterThan(0);
+            expect(accepted).to.equal(false);
+            expect(rejections).to.deep.equal([
+                "latest-fork inbound blocks invalid"
+            ]);
+        });
+
+        it("a blind spectator served a final snapshot every participant signed whose total deposits are one above the chain's → rejected, balance invariant failed, responder blacklisted, its height kept and the snapshot not stored", async function () {
+            const outcome = await applyOverDepositedFinalPointToBlindSpectator(
+                TestSession.getHarness()
+            );
+            expect(outcome.accepted).to.equal(false);
+            expect(outcome.rejections).to.deep.equal([
+                "balance invariant failed"
+            ]);
+            expect(outcome.responderBlacklisted).to.equal(true);
+            expect({
+                height: outcome.heightAfter,
+                holdsForgedSnapshot: outcome.holdsForgedSnapshot
+            }).to.deep.equal({
+                height: outcome.heightBefore,
+                holdsForgedSnapshot: false
+            });
+        });
+
+        it("a blind spectator served a tail whose second block's author is not a participant → the first tail block executes and stays, the second does not: rejected, block confirmation rejected, responder blacklisted", async function () {
+            const outcome =
+                await applyTailWithNonParticipantBlockToBlindSpectator(
+                    TestSession.getHarness()
+                );
+            expect(outcome.accepted).to.equal(false);
+            expect(outcome.rejections).to.deep.equal([
+                "block confirmation rejected"
+            ]);
+            expect(outcome.responderBlacklisted).to.equal(true);
+            expect(outcome.latestAfter?.hash).to.equal(outcome.nextHash);
+        });
+
+        it("a payload whose final block differs from the one an honest sync installed while its persistence was held → rejected, payload persistence aborted, its responder blacklisted and the honest one not, the installed block kept", async function () {
+            const outcome = await applyConflictingFinalBlockAfterHonestSync(
+                TestSession.getHarness()
+            );
+            expect(outcome.honestAccepted, "premise").to.equal(true);
+            expect(outcome.conflictingAccepted).to.equal(false);
+            expect(outcome.rejections).to.deep.equal([
+                "payload persistence aborted"
+            ]);
+            expect({
+                relayBlacklisted: outcome.relayBlacklisted,
+                responderBlacklisted: outcome.responderBlacklisted
+            }).to.deep.equal({
+                relayBlacklisted: true,
+                responderBlacklisted: false
+            });
+            expect(outcome.heldAtFinalHeight?.hash).to.equal(outcome.finalHash);
+        });
     });
 
     describe("dispute window not yet reduced", function () {
@@ -898,7 +1121,7 @@ describe("Unit: SpectateService", function () {
                         forkId,
                         latestStateSnapshot: payload.latestForkGenesisSnapshot,
                         latestEncodedStateMachineState:
-                            payload.latestForkGenesisEncodedState,
+                            payload.latestFinalizedEncodedState,
                         inboundMessageBlocksAppliedInReduce: [],
                         reducedForkId: ethers.hexlify(ethers.randomBytes(32))
                     });
@@ -1364,6 +1587,31 @@ describe("Unit: SpectateService", function () {
             expect(r.localReducedForkId).to.equal(ethers.ZeroHash);
         });
 
+        it("unreduced window with a dispute whose bytes do not decode → rejected, dispute undecodable, responder blacklisted, nothing persisted", async function () {
+            const r = await applyDisputeWindowInboundSyncPayload(
+                TestSession.getHarness(),
+                { reduction: "local", mutate: truncateWindowDispute }
+            );
+            expect(r.accepted).to.equal(false);
+            expect(r.rejections).to.deep.equal(["dispute undecodable"]);
+            expect(r.responderBlacklisted).to.equal(true);
+            expect(r.requesterForkId).to.equal(r.sourceForkId);
+            expect(r.localReducedForkId).to.equal(ethers.ZeroHash);
+            expect(r.storedInboundHashes).to.deep.equal([]);
+            expect(r.inboundHeadAfter).to.equal(r.inboundHeadBefore);
+        });
+
+        it("chain-final unadopted window claiming another reduced fork → rejected, reduced fork mismatch, responder blacklisted", async function () {
+            const r = await applyDisputeWindowInboundSyncPayload(
+                TestSession.getHarness(),
+                { reduction: "chainBeforeSync", mutate: forgeWindowReducedFork }
+            );
+            expect(r.accepted).to.equal(false);
+            expect(r.rejections).to.deep.equal(["reduced fork mismatch"]);
+            expect(r.responderBlacklisted).to.equal(true);
+            expect(r.requesterForkId).to.equal(r.sourceForkId);
+        });
+
         it("unreduced window whose disputes name a fork without a window, claiming a fabricated self-consistent reduced fork → rejected as a dispute window mismatch, responder blacklisted, nothing persisted", async function () {
             const r = await applyDisputeWindowInboundSyncPayload(
                 TestSession.getHarness(),
@@ -1396,6 +1644,38 @@ describe("Unit: SpectateService", function () {
             expect(r.localReducedForkId).to.equal(ethers.ZeroHash);
             expect(r.storedInboundHashes).to.deep.equal([]);
             expect(r.inboundHeadAfter).to.equal(r.inboundHeadBefore);
+        });
+
+        it("two linked windows neither reduced nor final on chain → rejected, more than one unreduced window, responder blacklisted, nothing persisted", async function () {
+            const r = await applySyncPayloadWithTwoUnreducedWindows(
+                TestSession.getHarness()
+            );
+            const [forkE, forkF, forkG] = r.forkIds;
+            // premise: the payload walks E -> F -> G, the chain stays on E
+            // and has reduced neither window
+            expect(r.servedWindows).to.deep.equal([
+                { forkId: forkE, reducedForkId: forkF },
+                { forkId: forkF, reducedForkId: forkG }
+            ]);
+            expect(r.chainForkIdAfterSync).to.equal(forkE);
+            expect(r.chainReducedForkIdsBeforeSync).to.deep.equal([
+                ethers.ZeroHash,
+                ethers.ZeroHash
+            ]);
+            expect(r.accepted).to.equal(false);
+            expect(r.rejections).to.deep.equal([
+                "more than one unreduced window"
+            ]);
+            expect(r.responderBlacklisted).to.equal(true);
+            expect({
+                forkId: r.requesterForkId,
+                nextHeight: r.nextHeightAfter,
+                inboundHead: r.inboundHeadAfter
+            }).to.deep.equal({
+                forkId: forkG,
+                nextHeight: r.nextHeightBefore,
+                inboundHead: r.inboundHeadBefore
+            });
         });
 
         it("reduction lands on chain after the finality read and before the window fetch, with a fabricated inbound successor → accepted, no window inbound block stored, inbound head unchanged", async function () {

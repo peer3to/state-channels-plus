@@ -28,7 +28,7 @@ type NotifyDisputeUpdateOptions = {
 
 type MaybeNotifyBlockFinalizedOptions = {
     block: Block;
-    storage: Storage;
+    participantsUnion: Address[];
     p2pEventHooks: P2pEventHooks;
     logger: Logger;
 };
@@ -134,15 +134,11 @@ export default class P2pEventHooksUtils {
 
     static maybeNotifyBlockFinalized({
         block,
-        storage,
+        participantsUnion,
         p2pEventHooks,
         logger
     }: MaybeNotifyBlockFinalizedOptions): void {
         try {
-            const participantsUnion = storage.getParticipantsUnion(
-                block.coordinates,
-                block.stateSnapshotHash
-            );
             if (block.didEveryoneSign(participantsUnion)) {
                 p2pEventHooks.onBlockFinalized?.();
             }

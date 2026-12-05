@@ -116,7 +116,7 @@ export async function receiveWithExplicitStrategy(stored: boolean) {
             f.h.getPeer(0),
             async (sm, args, { ethers }) => {
                 const block = args.stored
-                    ? sm.storage.blocks.getLatestBlock(sm.forkId)!
+                    ? sm.stateProofModule.latest(sm.forkId)!.block!
                           .blockConfirmationStruct
                     : ethers.AbiCoder.defaultAbiCoder().decode(
                           [args.blockType],
@@ -130,9 +130,7 @@ export async function receiveWithExplicitStrategy(stored: boolean) {
                     });
                 return {
                     accepted,
-                    storedHeight: sm.storage.blocks.getNextBlockHeight(
-                        sm.forkId
-                    )
+                    storedHeight: sm.stateProofModule.nextHeight(sm.forkId)
                 };
             },
             {

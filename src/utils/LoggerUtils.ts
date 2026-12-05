@@ -1,3 +1,4 @@
+import { getChecksumAddress } from "./address";
 import { Codec, Type } from "./Codec";
 import { isEthersResult } from "./EthersResultProxy";
 import type { CustomEvmError } from "./evmErrorHandler";
@@ -5,6 +6,7 @@ import { hash } from "./hash";
 import { localDiamondAbi } from "./localDiamond";
 import type { Logger, LogLevel } from "./logging/Logger";
 import { difference } from "./set";
+import type { SignerAdmission } from "@/agreementManager/SignerAdmissionService";
 import type { DoubleSignatureReport } from "@/cache";
 import Clock from "@/Clock";
 import type { GasUsageRow } from "@/evm/gasUsage/GasUsageTable";
@@ -29,6 +31,7 @@ import {
     ForkId,
     FunctionSelector,
     Hash,
+    Signature,
     Timestamp
 } from "@/types/types";
 import {
@@ -559,6 +562,23 @@ export class LoggerUtils {
         };
     }
 
+    /** A block's signers outside its admission union, by kind. */
+    static getSignerAdmissionMetadata(
+        block: Block,
+        admission: SignerAdmission
+    ) {
+        const signers = (signatures: Set<Signature>) =>
+            [...signatures].map((signature) =>
+                String(block.signatureToAddress(signature))
+            );
+        return {
+            author: block.signerAddress,
+            foreignSigners: signers(admission.foreign),
+            viewDependentSigners: signers(admission.viewDependent),
+            unresolvedSigners: signers(admission.unresolved)
+        };
+    }
+
     static getTransportMetadata(transport: NetworkTransport) {
         const peerAddress = transport.peerAddress || "unknown";
         const stateManager = transport.p2pManager.stateManager;
@@ -573,7 +593,9 @@ export class LoggerUtils {
     }
     static getBlockMetadata(block: Block, storage?: Storage) {
         const thresholdAddresses = new Set<Address>(
-            storage?.getParticipantsUnion(block.coordinates) || []
+            storage?.stateSnapshots
+                .getStateSnapshotByHash(block.stateSnapshotHash)
+                ?.snapshotData.participants.map(getChecksumAddress)
         );
         const allSignersSet = block.acceptedSignerAddresses;
         const didntSign = difference(thresholdAddresses, allSignersSet);
@@ -756,6 +778,50 @@ export class LoggerUtils {
                     ? undefined
                     : evidencePeriodEnd - now
         };
+    }
+
+    /**
+     * A dispute measured against the chain's upload cap: the built dispute at
+     * the latest block, and the cut dispute that fits, or the lowest height
+     * the cut may reach when none fits.
+     */
+    static getDisputeUploadCapMetadata(fit: {
+        forkId: ForkId;
+        maxDisputeUploadBytes: bigint;
+        latestBlockHeight: number;
+        encodedDisputeBytes: bigint;
+        cutBlockHeight?: number;
+        cutEncodedDisputeBytes?: bigint;
+        lowestHeight?: number;
+    }) {
+        return {
+            forkId: fit.forkId,
+            maxDisputeUploadBytes: Number(fit.maxDisputeUploadBytes),
+            latestBlockHeight: fit.latestBlockHeight,
+            encodedDisputeBytes: Number(fit.encodedDisputeBytes),
+            cutBlockHeight: fit.cutBlockHeight,
+            cutEncodedDisputeBytes:
+                fit.cutEncodedDisputeBytes === undefined
+                    ? undefined
+                    : Number(fit.cutEncodedDisputeBytes),
+            lowestHeight: fit.lowestHeight
+        };
+    }
+
+    /**
+     * A final-history kill's slash set: the addresses that signed both
+     * conflicting final points.
+     */
+    static getSlashSetMetadata(slashes: Address[]) {
+        return { slashes: slashes.map(String), slashCount: slashes.length };
+    }
+
+    /** A transaction's calldata bytes against the chain's per-transaction limit. */
+    static getTransactionSizeMetadata(
+        transactionBytes: number,
+        maxTransactionBytes: number
+    ) {
+        return { transactionBytes, maxTransactionBytes };
     }
 
     static getMessageStructMeta(message: MessageStruct) {

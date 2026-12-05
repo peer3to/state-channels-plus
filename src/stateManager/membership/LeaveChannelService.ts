@@ -195,8 +195,8 @@ export default class LeaveChannelService {
             sm.channelJoinService.isJoinInProgress()
         )
             return;
-        const hash = StateSnapshot.from(snapshot).hash;
-        if (sm.storage.stateSnapshots.getStateSnapshotByHash(hash)) return;
+        const announced = StateSnapshot.from(snapshot);
+        if (sm.stateProofModule.knowsPoint(announced)) return;
         // an older snapshot the mirror already replaced decides nothing: a
         // local read spares the chain reads below
         const mirrored = StateSnapshot.from(
@@ -204,7 +204,7 @@ export default class LeaveChannelService {
                 sm.channelId
             )
         );
-        if (mirrored.hash !== hash) return;
+        if (mirrored.hash !== announced.hash) return;
         if (await sm.membershipService.isSignerOnChain()) return;
         this.logger.warn(
             "Removed by a snapshot this peer never installed: leaving",

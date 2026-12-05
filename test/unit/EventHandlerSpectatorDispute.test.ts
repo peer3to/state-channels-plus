@@ -71,10 +71,6 @@ describe("Unit: EventHandler committed dispute on a spectator", function () {
             timeConfig: { evidenceTime: 3 }
         });
         const participants = h.peers.map((peer) => peer.index);
-        const maliciousPeerIndex = 1;
-        const honest = participants.filter(
-            (index) => index !== maliciousPeerIndex
-        );
         const spectatorIndex = (
             await h.join.addSpectatorAuthoring({
                 authoringPeerIndices: participants,
@@ -92,6 +88,18 @@ describe("Unit: EventHandler committed dispute on a spectator", function () {
             waitForFinalization: true
         });
         const forkId = h.activeForkId!;
+        // the head's author: the participants hold its block, so they see
+        // its second block there
+        const head = await h
+            .control(h.getPeer(0))
+            .query.getLatestBlockBundle(forkId)
+            .request();
+        const maliciousPeerIndex = h.peers.find(
+            (peer) => peer.address === head!.author
+        )!.index;
+        const honest = participants.filter(
+            (index) => index !== maliciousPeerIndex
+        );
         const heightOn = async (index: number) =>
             Number(
                 (await h

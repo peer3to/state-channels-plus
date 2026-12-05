@@ -1,4 +1,4 @@
-import { stageBlindPendingAuditor } from "@test/fixtures/DisputeAuditStaging";
+import { stageAuditedHeadAboveView } from "@test/fixtures/DisputeAuditStaging";
 import {
     chainSnapshot,
     freshSpectatorSyncedFrom,
@@ -10,23 +10,24 @@ import {
     exactFinalProofView,
     stageExactJoinWithLaterVote,
     stageExactExitWithLaterVote,
-    stageExactJoinAboveView,
     blockSnapshotHashAt,
     buildProofView,
     coversAll,
     dropStoredBlock,
     heightRange,
     hopUnion,
+    keepFinalPointThrough,
     localFinalizedView,
-    restoreStoredBlocks,
+    restoreTailBlocks,
     stageFinalBlocks,
     stageFinalJoinThenUnfinalizedTail,
     stageFinalThenUnfinalizedTail,
     stageFinalityFromNextBlock,
     stageJoinThenLeave,
+    stageExitHopWithLaterFinalPoint,
     stageJoinHopWithLaterFinalPoint,
     stageMirrorMissingTopUp,
-    stageTwoJoins,
+    stageTwoExits,
     stageSuccessorBlockZero,
     stageUnpostedSuccessorFork,
     storedConfirmations,
@@ -37,6 +38,11 @@ import {
     postSnapshotFrom,
     prepareSameForkView
 } from "@test/fixtures/ProofOwnerStaging";
+import { waitForPrunedBlock } from "@test/fixtures/PruningStaging";
+import {
+    storedFinalPointHeights,
+    storedProofView
+} from "@test/fixtures/StoredProofStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -50,8 +56,11 @@ describe("Unit: AgreementManager proof construction", function () {
             h.getPeer(observerIndex),
             async (sm) => {
                 const am = sm.agreementManager;
-                const before = sm.storage.blocks.getNextBlockHeight(sm.forkId);
-                const proof = await am.tryBuildFinalProofAt(sm.forkId, 2);
+                const before = sm.stateProofModule.nextHeight(sm.forkId);
+                const history = await sm.stateProofModule.getOwnFinalHistory(
+                    sm.forkId
+                );
+                const proof = await history.proveAt(2);
                 if (!proof)
                     throw new Error("The virtual final point was not proved");
                 const walk =
@@ -62,14 +71,11 @@ describe("Unit: AgreementManager proof construction", function () {
                     valid: walk.valid,
                     final: Number(walk.finalizedSnapshot.blockHeight),
                     direct: am.didEveryoneSignBlock(
-                        sm.storage.blocks.getBlock(sm.forkId, 2)!
+                        sm.stateProofModule.executedBlock(sm.forkId, 2)!
                     ),
-                    unfinalized:
-                        (await am.tryBuildFinalProofAt(sm.forkId, 3)) ===
-                        undefined,
+                    unfinalized: (await history.proveAt(3)) === undefined,
                     unchanged:
-                        sm.storage.blocks.getNextBlockHeight(sm.forkId) ===
-                        before
+                        sm.stateProofModule.nextHeight(sm.forkId) === before
                 };
             }
         );
@@ -82,16 +88,21 @@ describe("Unit: AgreementManager proof construction", function () {
         });
     });
 
-    it("TO1: exact join finality retains the later union vote and disappears when that sole vote is removed", async function () {
+    it("TO1: the exact final proof at a join height is the stored proof's prefix to its join hop: it verifies on chain at exactly that height without moving the view", async function () {
         const h = TestSession.getHarness();
-        const {
-            observerIndex,
-            offlineIndex,
-            forkId,
-            joinHeight,
-            latestHeight
-        } = await stageExactJoinWithLaterVote(h);
+        const { observerIndex, forkId, joinHeight } =
+            await stageFinalJoinThenUnfinalizedTail(h, {
+                offlineConfirmsJoin: true
+            });
+        const points = await storedFinalPointHeights(h, observerIndex, forkId);
+        expect(
+            points,
+            "the join is a final point of the stored proof"
+        ).to.include(joinHeight);
+        const stored = await storedProofView(h, observerIndex, forkId);
+
         const result = await exactFinalProofView(h, observerIndex, joinHeight);
+
         expect(result.after).to.equal(result.before);
         expect(result.proof?.valid).to.equal(true);
         expect(result.proof?.usedNonGenesisStart).to.equal(false);
@@ -100,30 +111,49 @@ describe("Unit: AgreementManager proof construction", function () {
             result.proof?.milestones.map((run) =>
                 run.map((block) => block.height)
             )
-        ).to.deep.equal([heightRange(joinHeight, latestHeight)]);
-        expect(
-            new Set(
-                result.proof!.milestones[0].flatMap((block) => block.signers)
-            )
-        ).to.deep.equal(new Set(h.peers.map((peer) => peer.address)));
-        const voter = h.getPeer(offlineIndex).address;
-        expect(
-            result
-                .proof!.milestones[0].filter((block) =>
-                    block.signers.includes(voter)
-                )
-                .map((block) => block.height)
-        ).to.deep.equal([latestHeight]);
-        await h
-            .control(h.getPeer(observerIndex))
-            .stub.stripStoredBlockSignature(forkId, latestHeight, voter)
-            .request();
-        const missing = await exactFinalProofView(h, observerIndex, joinHeight);
-        expect(missing.proof).to.equal(null);
-        expect(missing.after).to.equal(missing.before);
+        ).to.deep.equal(
+            stored!.hopHeights.slice(0, points.indexOf(joinHeight) + 1)
+        );
     });
 
-    it("TO1: exact exit finality retains the old and new union and needs its sole later confirmation", async function () {
+    it("TO1: a member's sole vote on the join block is a later one that completes no run → the exact final proof at the join height stays the stored proof's prefix, and removing that later vote leaves it unchanged", async function () {
+        const h = TestSession.getHarness();
+        const {
+            observerIndex,
+            offlineIndex,
+            forkId,
+            joinHeight,
+            latestHeight
+        } = await stageExactJoinWithLaterVote(h);
+        const points = await storedFinalPointHeights(h, observerIndex, forkId);
+        expect(
+            points.at(-1),
+            "premise: the later vote completes no run, the join stays the final point"
+        ).to.equal(joinHeight);
+        const stored = await storedProofView(h, observerIndex, forkId);
+        const result = await exactFinalProofView(h, observerIndex, joinHeight);
+        expect(result.proof?.valid).to.equal(true);
+        expect(
+            result.proof?.milestones.map((run) =>
+                run.map((block) => block.height)
+            )
+        ).to.deep.equal(
+            stored!.hopHeights.slice(0, points.indexOf(joinHeight) + 1)
+        );
+
+        await h
+            .control(h.getPeer(observerIndex))
+            .stub.stripStoredBlockSignature(
+                forkId,
+                latestHeight,
+                h.getPeer(offlineIndex).address
+            )
+            .request();
+        const again = await exactFinalProofView(h, observerIndex, joinHeight);
+        expect(again.proof).to.deep.equal(result.proof);
+    });
+
+    it("TO1: the exact final proof at an exit height is the stored proof's prefix to its exit hop: it verifies on chain at exactly that height without the leaver, and removing a stored block's sole later confirmation leaves it unchanged", async function () {
         const h = TestSession.getHarness();
         const {
             observerIndex,
@@ -135,6 +165,16 @@ describe("Unit: AgreementManager proof construction", function () {
             releaseExitPost
         } = await stageExactExitWithLaterVote(h);
         try {
+            const points = await storedFinalPointHeights(
+                h,
+                observerIndex,
+                forkId
+            );
+            expect(
+                points,
+                "the exit is a final point of the stored proof"
+            ).to.include(finalHeight);
+            const stored = await storedProofView(h, observerIndex, forkId);
             const result = await exactFinalProofView(
                 h,
                 observerIndex,
@@ -148,91 +188,29 @@ describe("Unit: AgreementManager proof construction", function () {
                 result.proof?.milestones.map((run) =>
                     run.map((block) => block.height)
                 )
-            ).to.deep.equal([[finalHeight, supportHeight]]);
-            expect(result.proof!.participants[0]).not.to.include(
+            ).to.deep.equal(
+                stored!.hopHeights.slice(0, points.indexOf(finalHeight) + 1)
+            );
+            expect(result.proof!.participants.at(-1)).not.to.include(
                 h.getPeer(leaverIndex).address
             );
-            expect(
-                new Set(
-                    result.proof!.milestones[0].flatMap(
-                        (block) => block.signers
-                    )
-                )
-            ).to.deep.equal(new Set(h.peers.map((peer) => peer.address)));
-            const voter = h.getPeer(voterIndex).address;
-            expect(
-                result
-                    .proof!.milestones[0].filter((block) =>
-                        block.signers.includes(voter)
-                    )
-                    .map((block) => block.height)
-            ).to.deep.equal([supportHeight]);
             await h
                 .control(h.getPeer(observerIndex))
-                .stub.stripStoredBlockSignature(forkId, supportHeight, voter)
+                .stub.stripStoredBlockSignature(
+                    forkId,
+                    supportHeight,
+                    h.getPeer(voterIndex).address
+                )
                 .request();
-            const missing = await exactFinalProofView(
+            const again = await exactFinalProofView(
                 h,
                 observerIndex,
                 finalHeight
             );
-            expect(missing.proof).to.equal(null);
-            expect(missing.after).to.equal(missing.before);
+            expect(again.proof).to.deep.equal(result.proof);
         } finally {
             await releaseExitPost();
         }
-    });
-
-    it("TO1: an exact join point above the frozen view keeps later audit votes without advancing the view", async function () {
-        const h = TestSession.getHarness();
-        const { auditorIndex, joinHeight, latestHeight, frozenNextHeight } =
-            await stageExactJoinAboveView(h);
-        const result = await exactFinalProofView(h, auditorIndex, joinHeight);
-        expect(result.before).to.equal(frozenNextHeight);
-        expect(result.after).to.equal(frozenNextHeight);
-        expect(result.proof?.valid).to.equal(true);
-        expect(result.proof?.usedNonGenesisStart).to.equal(false);
-        expect(result.proof?.finalHeight).to.equal(joinHeight);
-        expect(
-            result.proof?.milestones.map((run) =>
-                run.map((block) => block.height)
-            )
-        ).to.deep.equal([heightRange(joinHeight, latestHeight)]);
-        expect(
-            new Set(
-                result.proof!.milestones[0].flatMap((block) => block.signers)
-            )
-        ).to.deep.equal(
-            new Set([0, 1, 2].map((index) => h.getPeer(index).address))
-        );
-    });
-
-    it("TO1: an exact point after an earlier join builds both overlapping hops above the frozen view", async function () {
-        const h = TestSession.getHarness();
-        const { auditorIndex, joinHeight, latestHeight, frozenNextHeight } =
-            await stageExactJoinAboveView(h);
-        const target = latestHeight - 1;
-        expect(target).to.be.greaterThan(joinHeight);
-        const result = await exactFinalProofView(h, auditorIndex, target);
-        expect(result.before).to.equal(frozenNextHeight);
-        expect(result.after).to.equal(frozenNextHeight);
-        expect(result.proof?.valid).to.equal(true);
-        expect(result.proof?.usedNonGenesisStart).to.equal(false);
-        expect(result.proof?.finalHeight).to.equal(target);
-        expect(
-            result.proof?.milestones.map((run) =>
-                run.map((block) => block.height)
-            )
-        ).to.deep.equal([
-            heightRange(joinHeight, latestHeight),
-            [target, latestHeight]
-        ]);
-        for (const run of result.proof!.milestones)
-            expect(
-                new Set(run.flatMap((block) => block.signers))
-            ).to.deep.equal(
-                new Set([0, 1, 2].map((index) => h.getPeer(index).address))
-            );
     });
 
     describe("backward search and milestone shape", function () {
@@ -240,65 +218,33 @@ describe("Unit: AgreementManager proof construction", function () {
         // "latest block missing a signature → one unfinalized genesis-linked
         // milestone, the chain walk accepts it" in AgreementManager.test.ts
 
-        it("a threshold-final block an audit verified above the view → the final proof at its height proves it on chain; the view-bounded construction still ends at the view's final point", async function () {
+        it("a threshold-final block an audit verified above the view, its state posted → no exact final proof at its height is built, and the view-bounded construction ends below it", async function () {
             const h = TestSession.getHarness();
-            await h.scenario.preDisputeSetup();
-            const forkId = h.activeForkId!;
-            // the pending auditor never finalized the head
-            const { auditorIndex, headHeight } = await stageBlindPendingAuditor(
-                h,
-                [0, 1, 2]
-            );
-            await h.control(h.getPeer(0)).dispute.setForceExit(true).request();
-            const { dispute, auditingData } =
-                await h.dispute.fetchConstructedDispute(0);
-            // its audit verifies the head and stores it without moving the view
-            await h.dispute.auditDispute(
-                auditorIndex,
-                dispute,
-                dispute.postedAuditingData ? auditingData : undefined
-            );
-            expect(
-                await h
-                    .control(h.getPeer(auditorIndex))
-                    .query.getBlockHashAt(forkId, headHeight)
-                    .request(),
-                "the audit stored the verified head"
-            ).to.not.equal(null);
+            const { forkId, auditorIndex, headHeight, run } =
+                await stageAuditedHeadAboveView(h);
+            expect(run).to.include({ outcome: "returned", isValid: true });
 
             const built = await h.execOnHost(
                 h.getPeer(auditorIndex),
                 async (sm, args) => {
-                    const am = sm.agreementManager;
-                    const above = await am.buildFinalProof(
-                        args.forkId,
-                        args.headHeight
-                    );
-                    const view = await am.buildFinalProof(args.forkId);
-                    const chainWalk =
-                        await sm.stateChannelManagerContract.verifyMilestones.staticCall(
-                            above.finalProof
-                        );
-                    return {
-                        viewHeight:
-                            sm.storage.blocks.getNextBlockHeight(args.forkId) -
-                            1,
-                        aboveFinal: above.finalizedSnapshot.blockHeight,
-                        viewFinal: view.finalizedSnapshot.blockHeight,
-                        chainValid: chainWalk.valid,
-                        chainFinal: Number(
-                            chainWalk.finalizedSnapshot.blockHeight
+                    const above = await (
+                        await sm.stateProofModule.getOwnFinalHistory(
+                            args.forkId
                         )
+                    ).proveAt(args.headHeight);
+                    const view = await sm.stateProofModule.buildFinalProof(
+                        args.forkId
+                    );
+                    return {
+                        viewFinal: view.finalizedSnapshot.blockHeight,
+                        hasProofAtHead: above !== undefined
                     };
                 },
                 { forkId, headHeight }
             );
 
-            expect(built.viewHeight).to.be.lessThan(headHeight);
-            expect(built.aboveFinal).to.equal(headHeight);
-            expect(built.chainValid).to.equal(true);
-            expect(built.chainFinal).to.equal(headHeight);
-            expect(built.viewFinal).to.be.at.most(built.viewHeight);
+            expect(built.hasProofAtHead).to.equal(false);
+            expect(built.viewFinal).to.be.lessThan(headHeight);
         });
 
         it("U22: backward construction finds the latest final point and appends the unfinalized tail to its milestone", async function () {
@@ -319,21 +265,21 @@ describe("Unit: AgreementManager proof construction", function () {
             expect(view.chainWalk.replayBlockIndex).to.equal(1);
         });
 
-        it("U23: a later final starting block whose run overlaps the join milestone stays a separate last milestone", async function () {
+        it("U23: a later final starting block whose run overlaps the exit milestone stays a separate last milestone", async function () {
             const h = TestSession.getHarness();
             const {
-                joinHeight: j,
+                exitHeight: k,
                 observerIndex,
                 latestHeight: t
-            } = await stageJoinHopWithLaterFinalPoint(h, { postAnchor: false });
+            } = await stageExitHopWithLaterFinalPoint(h, { postAnchor: false });
 
             const view = await buildProofView(h, observerIndex);
 
-            // the join hop needs j..t (the late signer signs only t); the
+            // the exit hop needs k..t (the late signer signs only t); the
             // backward search proves t - 1 final with t - 1 and t
-            expect(t - 1).to.be.greaterThan(j);
+            expect(t - 1).to.be.greaterThan(k);
             expect(view.milestoneHeights).to.deep.equal([
-                heightRange(j, t),
+                heightRange(k, t),
                 [t - 1, t]
             ]);
             expect(view.finalized.hash).to.equal(
@@ -344,30 +290,19 @@ describe("Unit: AgreementManager proof construction", function () {
             expect(view.chainWalk.finalized.hash).to.equal(view.finalized.hash);
         });
 
-        it("D6: a hop whose JOIN is consumed and whose joiner exits within it, to the block after the exit → without the joiner's signature neither the SDK nor the walk proves it final; with it both do, and the SDK's set keeps that signature", async function () {
+        it("D6: a hop whose JOIN is consumed and whose joiner exits within it, to the latest block above the exit → without the joiner's signature neither the SDK nor the walk proves that hop final; with it both do, and the SDK's set keeps that signature", async function () {
             const h = TestSession.getHarness();
             const {
-                joinHeight: j,
                 leaveHeight: k,
                 joinerIndex,
                 latestHeight
             } = await stageJoinThenLeave(h);
             const joiner = h.getPeer(joinerIndex).address;
-            // peer 0 lost the joiner's signature on the join block and the
-            // block after it: the join block's own hop cannot be proven from
-            // its storage, so its one hop spans the join and the exit
-            await h
-                .control(h.getPeer(0))
-                .stub.stripStoredBlockSignature(h.activeForkId!, j, joiner)
-                .request();
-            await dropStoredBlock(h, 0, j + 1);
-            // the local diamond's walk of peer 0's stored run k + 1.. as one hop
+            // the local diamond's walk of peer 0's head as one hop
             const localDiamondWalk = async () => {
-                const blockConfirmations = await storedConfirmations(
-                    h,
-                    0,
-                    heightRange(k + 1, latestHeight)
-                );
+                const blockConfirmations = await storedConfirmations(h, 0, [
+                    latestHeight
+                ]);
                 const tiers = await walkAllTiersView(h, 0, {
                     milestones: [{ blockConfirmations }]
                 });
@@ -376,7 +311,12 @@ describe("Unit: AgreementManager proof construction", function () {
 
             const without = await buildProofView(h, 0, { finalizedOnly: true });
             const walkWithout = await localDiamondWalk();
-            await addStoredSignature(h, 0, k + 1, joinerIndex);
+            await keepFinalPointThrough(h, 0, k);
+            await addStoredSignature(h, 0, latestHeight, joinerIndex);
+            await h
+                .control(h.getPeer(0))
+                .stub.rebuildStoredProof(h.activeForkId!)
+                .request();
             const withJoiner = await buildProofView(h, 0, {
                 finalizedOnly: true
             });
@@ -387,13 +327,17 @@ describe("Unit: AgreementManager proof construction", function () {
             expect(walkWithout.start).to.equal(null);
             expect(without.startParticipants).to.not.include(joiner);
             expect(withJoiner.milestoneParticipants[0]).to.not.include(joiner);
-            // without its signature: no final point above the exit, and the
-            // walk of the hop to k + 1 rejects it
-            expect(without.milestoneHeights).to.deep.equal([[k]]);
+            // without its signature: the exit block, which the joiner signed,
+            // keeps its own hop, and the walk of one hop rejects it
+            expect(without.milestoneHeights).to.deep.equal([
+                [k],
+                [latestHeight]
+            ]);
             expect(walkWithout.valid).to.equal(false);
-            // with it: the same hop is a final point, the SDK kept the
-            // joiner's signature as required, and the walk accepts it
-            expect(withJoiner.milestoneHeights).to.deep.equal([[k + 1]]);
+            // with it: one hop from the genesis spans the join and the exit,
+            // the SDK kept the joiner's signature as required, and the walk
+            // accepts it
+            expect(withJoiner.milestoneHeights).to.deep.equal([[latestHeight]]);
             expect(withJoiner.milestoneSigners[0][0]).to.include(joiner);
             expect(walkWith.valid).to.equal(true);
         });
@@ -421,9 +365,9 @@ describe("Unit: AgreementManager proof construction", function () {
             expect(view.chainWalk.valid).to.equal(true);
         });
 
-        it("U104: two joins → each join milestone is the minimum forward run proving its hop, the last milestone is found backward from the latest block", async function () {
+        it("U104: two exits → each exit milestone is the minimum forward run proving its hop, the last milestone is found backward from the latest block", async function () {
             const h = TestSession.getHarness();
-            const { changeHeights, latestHeight } = await stageTwoJoins(h);
+            const { changeHeights, latestHeight } = await stageTwoExits(h);
             expect(changeHeights).to.have.length(2);
 
             const view = await buildProofView(h, 0);
@@ -719,20 +663,16 @@ describe("Unit: AgreementManager proof construction", function () {
     });
 
     describe("reconstruction", function () {
-        it("U97: a pruned required anchor-run block → construction throws; after the genuine blocks are restored a new attempt builds the proof", async function () {
+        it("U97: a dropped required anchor-run block → construction throws; after the genuine blocks are restored a new attempt builds the proof", async function () {
             const h = TestSession.getHarness();
-            const { forkId, anchor, observerIndex, latestHeight } =
+            const { anchor, observerIndex, latestHeight } =
                 await stageFinalThenUnfinalizedTail(h, { postAnchor: true });
             const a = anchor!.height;
             const genuine = await storedConfirmations(h, observerIndex, [
                 a,
                 a + 1
             ]);
-            const pruned = await h
-                .control(h.getPeer(observerIndex))
-                .stub.pruneStoredBlocksBelowAnchor(forkId, latestHeight)
-                .request();
-            expect(pruned.prunedHeights).to.include.members([a, a + 1]);
+            await dropStoredBlock(h, observerIndex, latestHeight - 1);
 
             const failed = await tryBuildProofView(h, observerIndex);
 
@@ -741,9 +681,9 @@ describe("Unit: AgreementManager proof construction", function () {
                 new RegExp(`missing the required block at height ${a}`)
             );
 
-            expect(
-                await restoreStoredBlocks(h, observerIndex, genuine)
-            ).to.equal(2);
+            expect(await restoreTailBlocks(h, observerIndex, genuine)).to.equal(
+                2
+            );
             const rebuilt = await buildProofView(h, observerIndex);
 
             expect(rebuilt.start.hash).to.equal(anchor!.hash);
@@ -753,21 +693,45 @@ describe("Unit: AgreementManager proof construction", function () {
             expect(rebuilt.chainWalk.valid).to.equal(true);
         });
 
-        it("U97: a pruned participant-change block above the anchor → construction throws instead of skipping the hop", async function () {
+        it("U97: the block below a participant change, above the anchor, is pruned → construction still builds the stored hops", async function () {
             const h = TestSession.getHarness();
-            const { forkId, joinHeight, observerIndex } =
-                await stageJoinHopWithLaterFinalPoint(h, { postAnchor: true });
-            await h
-                .control(h.getPeer(observerIndex))
-                .stub.pruneStoredBlocksBelowAnchor(forkId, joinHeight + 1)
-                .request();
+            const { forkId, anchor, exitHeight, observerIndex } =
+                await stageExitHopWithLaterFinalPoint(h, { postAnchor: true });
+            const before = await buildProofView(h, observerIndex);
+            // premise - the exit hop is stored above the anchor
+            expect(before.start.hash).to.equal(anchor!.hash);
+            expect(before.milestoneHeights[0][0]).to.equal(exitHeight);
+            await waitForPrunedBlock(h, observerIndex, forkId, exitHeight - 1);
 
-            const failed = await tryBuildProofView(h, observerIndex);
+            const view = await buildProofView(h, observerIndex);
+
+            expect(view.milestoneHeights).to.deep.equal(
+                before.milestoneHeights
+            );
+            expect(view.finalized.hash).to.equal(before.finalized.hash);
+            expect(view.chainWalk.valid).to.equal(true);
+            expect(view.chainWalk.finalized.hash).to.equal(view.finalized.hash);
+        });
+
+        it("U97: a dropped tail block above the stored final point → construction throws with the missing-block error", async function () {
+            const h = TestSession.getHarness();
+            const { observerIndex, latestHeight } =
+                await stageFinalThenUnfinalizedTail(h, { postAnchor: false });
+            const finalized = await buildProofView(h, observerIndex, {
+                finalizedOnly: true
+            });
+            // premise - block 1 is the stored final point; 2.. is the tail
+            expect(finalized.milestoneHeights).to.deep.equal([[1]]);
+            await dropStoredBlock(h, observerIndex, latestHeight - 1);
+
+            const failed = await tryBuildProofView(h, observerIndex, {
+                height: latestHeight
+            });
 
             expect(failed.view).to.equal(null);
             expect(failed.thrown).to.match(
                 new RegExp(
-                    `missing the participant-change block at height ${joinHeight}`
+                    `missing the required block at height ${latestHeight - 1}`
                 )
             );
         });
@@ -798,6 +762,10 @@ describe("Unit: AgreementManager proof construction", function () {
                     h.getPeer(offlineIndex).address
                 )
                 .request();
+            await h
+                .control(h.getPeer(observerIndex))
+                .stub.rebuildStoredProof(forkId)
+                .request();
 
             const view = await buildProofView(h, observerIndex);
 
@@ -814,58 +782,53 @@ describe("Unit: AgreementManager proof construction", function () {
             expect(view.chainWalk.replayBlockIndex).to.equal(1);
         });
 
-        it("U97: the pruned snapshot of a join block above the anchor → construction throws instead of skipping the hop", async function () {
+        it("U97: the pruned snapshot of an exit block above the anchor, below the stored final point → construction still builds the stored hops", async function () {
             const h = TestSession.getHarness();
             const {
                 anchor,
-                joinHeight: j,
+                exitHeight: k,
                 observerIndex
-            } = await stageJoinHopWithLaterFinalPoint(h, { postAnchor: true });
+            } = await stageExitHopWithLaterFinalPoint(h, { postAnchor: true });
             const control = await buildProofView(h, observerIndex);
             expect(control.start.hash).to.equal(anchor!.hash);
-            expect(control.milestoneHeights[0][0]).to.equal(j);
+            expect(control.milestoneHeights[0][0]).to.equal(k);
             await h
                 .control(h.getPeer(observerIndex))
                 .stub.deleteStoredSnapshot(
-                    await blockSnapshotHashAt(h, observerIndex, j)
+                    await blockSnapshotHashAt(h, observerIndex, k)
                 )
                 .request();
 
-            const failed = await tryBuildProofView(h, observerIndex);
+            const view = await buildProofView(h, observerIndex);
 
-            expect(failed.view).to.equal(null);
-            expect(failed.thrown).to.match(
-                /Milestone built but corresponding snapshot not found/
+            expect(view.milestoneHeights).to.deep.equal(
+                control.milestoneHeights
             );
+            expect(view.finalized.hash).to.equal(control.finalized.hash);
+            expect(view.chainWalk.valid).to.equal(true);
         });
 
-        it("U117: history pruned below the observed anchor, a join hop and virtual-voting evidence above it → the latest proof, the anchor proof and the replay state all remain", async function () {
+        it("U117: history pruned below the observed anchor, an exit hop and virtual-voting evidence above it → the latest proof and the replay state remain, and no proof at the anchor below the final point is built", async function () {
             const h = TestSession.getHarness();
             const {
                 forkId,
                 anchor,
-                joinHeight: j,
+                exitHeight: k,
                 observerIndex,
                 latestHeight: t
-            } = await stageJoinHopWithLaterFinalPoint(h, { postAnchor: true });
+            } = await stageExitHopWithLaterFinalPoint(h, { postAnchor: true });
             const before = await buildProofView(h, observerIndex);
             const belowAnchor = await blockSnapshotHashAt(
                 h,
                 observerIndex,
                 anchor!.height - 1
             );
-            const stub = h.control(h.getPeer(observerIndex)).stub;
-            // snapshots and states first: they are found through the blocks
-            const prunedSnapshots = await stub
-                .pruneStoredSnapshotsBelowAnchor(forkId, anchor!.height)
-                .request();
-            const pruned = await stub
-                .pruneStoredBlocksBelowAnchor(forkId, anchor!.height)
-                .request();
-            expect(prunedSnapshots.prunedSnapshotHashes).to.include(
-                belowAnchor
+            await waitForPrunedBlock(
+                h,
+                observerIndex,
+                forkId,
+                anchor!.height - 1
             );
-            expect(pruned.prunedHeights.length).to.be.greaterThan(0);
             expect(
                 await h
                     .control(h.getPeer(observerIndex))
@@ -875,7 +838,7 @@ describe("Unit: AgreementManager proof construction", function () {
             ).to.equal(null);
 
             const latest = await buildProofView(h, observerIndex);
-            const atAnchor = await buildProofView(h, observerIndex, {
+            const atAnchor = await tryBuildProofView(h, observerIndex, {
                 height: anchor!.height
             });
             const verified = await verifyProofView(
@@ -890,14 +853,12 @@ describe("Unit: AgreementManager proof construction", function () {
                 before.milestoneHeights
             );
             expect(latest.milestoneHeights).to.deep.equal([
-                heightRange(j, t),
+                heightRange(k, t),
                 [t - 1, t]
             ]);
             expect(latest.chainWalk.valid).to.equal(true);
-            // the anchor state itself stays representable
-            expect(atAnchor.milestoneHeights).to.deep.equal([[anchor!.height]]);
-            expect(atAnchor.chainWalk.valid).to.equal(true);
-            expect(atAnchor.finalized.hash).to.equal(anchor!.hash);
+            // a proof never ends below the own final point
+            expect(atAnchor.thrown).to.include("Cannot build a state proof");
             // the latest final state is verified and its full state is held
             expect(verified.walk!.valid).to.equal(true);
             expect(
@@ -949,15 +910,16 @@ describe("Unit: AgreementManager proof construction", function () {
             ).to.equal(payload.latestFinalizedEncodedState);
         });
 
-        it("U117: a spectator synced from a proof with a join hop and virtual-voting evidence above the anchor holds no history below the join → its latest proof rebuilds from the anchor, verifies, and its replay state is held", async function () {
+        it("U117: a spectator synced from a proof with an exit hop and virtual-voting evidence above the anchor holds no history below the exit → its latest proof rebuilds from the anchor, verifies, and its replay state is held", async function () {
             const h = TestSession.getHarness();
             const {
                 forkId,
                 anchor,
-                joinHeight: j,
+                exitHeight: k,
                 observerIndex,
+                leaverIndex,
                 latestHeight: t
-            } = await stageJoinHopWithLaterFinalPoint(h, { postAnchor: true });
+            } = await stageExitHopWithLaterFinalPoint(h, { postAnchor: true });
             const served = await buildProofView(h, observerIndex);
             const payload = await servedPayload(
                 h,
@@ -967,7 +929,7 @@ describe("Unit: AgreementManager proof construction", function () {
             expect(proofHeights(payload)).to.deep.equal(
                 served.milestoneHeights
             );
-            expect(j).to.be.greaterThan(anchor!.height);
+            expect(k).to.be.greaterThan(anchor!.height);
             expect(served.finalized.height).to.equal(t - 1);
             expect(served.finalized.height).to.be.greaterThan(anchor!.height);
             expect(
@@ -976,7 +938,7 @@ describe("Unit: AgreementManager proof construction", function () {
             const spectator = await freshSpectatorSyncedFrom(
                 h,
                 h.getPeer(observerIndex),
-                [0, 1, 2],
+                [0, 1, 2, leaverIndex],
                 [0, 1, 2],
                 forkId
             );
@@ -995,14 +957,14 @@ describe("Unit: AgreementManager proof construction", function () {
                 latest.stateProof
             );
 
-            // the sync stored nothing below the join: no older history to keep
-            for (const height of heightRange(0, j - 1))
+            // the sync stored nothing below the exit: no older history to keep
+            for (const height of heightRange(0, k - 1))
                 expect(
                     await query.getBlockByHeight(forkId, height).request(),
                     `no block at height ${height}`
                 ).to.equal(null);
             expect(served.milestoneHeights).to.deep.equal([
-                heightRange(j, t),
+                heightRange(k, t),
                 [t - 1, t]
             ]);
             // the synced evidence rebuilds the served proof from the anchor
@@ -1022,14 +984,11 @@ describe("Unit: AgreementManager proof construction", function () {
     });
 
     describe("consumers of a failed construction", function () {
-        it("U98: dispute construction over a pruned required block → dispute() rejects and no dispute reaches the chain", async function () {
+        it("U98: dispute construction over a dropped required block → dispute() rejects and no dispute reaches the chain", async function () {
             const h = TestSession.getHarness();
             const { forkId, observerIndex, latestHeight } =
                 await stageFinalThenUnfinalizedTail(h, { postAnchor: true });
-            await h
-                .control(h.getPeer(observerIndex))
-                .stub.pruneStoredBlocksBelowAnchor(forkId, latestHeight)
-                .request();
+            await dropStoredBlock(h, observerIndex, latestHeight - 1);
 
             const r = await h.execOnHost(
                 h.getPeer(observerIndex),
@@ -1054,14 +1013,11 @@ describe("Unit: AgreementManager proof construction", function () {
             ).to.have.length(0);
         });
 
-        it("U98: sync serving over a pruned required block → generateSyncPayload rejects instead of serving a shorter proof", async function () {
+        it("U98: sync serving over a dropped required block → generateSyncPayload rejects instead of serving a shorter proof", async function () {
             const h = TestSession.getHarness();
-            const { forkId, observerIndex, latestHeight } =
+            const { observerIndex, latestHeight } =
                 await stageFinalThenUnfinalizedTail(h, { postAnchor: true });
-            await h
-                .control(h.getPeer(observerIndex))
-                .stub.pruneStoredBlocksBelowAnchor(forkId, latestHeight)
-                .request();
+            await dropStoredBlock(h, observerIndex, latestHeight - 1);
 
             const r = await h.execOnHost(
                 h.getPeer(observerIndex),
@@ -1087,46 +1043,32 @@ describe("Unit: AgreementManager proof construction", function () {
             expect(r.thrown).to.match(/missing the required block/);
         });
 
-        it("U98: snapshot posting over a pruned participant-change block above the anchor → the post rejects with the missing-block error, no transaction is sent and the chain snapshot stays", async function () {
+        it("U98: snapshot posting with the block below a participant change, above the anchor, pruned → the update is still sent and the chain adopts the stored final point", async function () {
             const h = TestSession.getHarness();
-            const { forkId, anchor, joinHeight, observerIndex } =
-                await stageJoinHopWithLaterFinalPoint(h, { postAnchor: true });
-            await h
-                .control(h.getPeer(observerIndex))
-                .stub.pruneStoredBlocksBelowAnchor(forkId, joinHeight + 1)
-                .request();
+            const {
+                forkId,
+                joinHeight,
+                observerIndex,
+                latestHeight: t
+            } = await stageJoinHopWithLaterFinalPoint(h, { postAnchor: true });
+            const finalPoint = await blockSnapshotHashAt(
+                h,
+                observerIndex,
+                t - 1
+            );
+            await waitForPrunedBlock(h, observerIndex, forkId, joinHeight - 1);
             // records every multicall the peer sends; fails none
             const sends = await h.rpcStub.failFirstAdoptionPost(
                 observerIndex,
                 0
             );
 
-            const r = await h.execOnHost(
-                h.getPeer(observerIndex),
-                async (sm) => {
-                    let thrown = "";
-                    try {
-                        await sm.snapshotUpdateService.postStateSnapshotWait(
-                            sm.forkId
-                        );
-                    } catch (error) {
-                        thrown =
-                            error instanceof Error
-                                ? error.message
-                                : String(error);
-                    }
-                    return { thrown };
-                }
-            );
+            const posted = await postSnapshotFrom(h, observerIndex);
             const sent = await sends.restore();
 
-            expect(r.thrown).to.match(
-                new RegExp(
-                    `missing the participant-change block at height ${joinHeight}`
-                )
-            );
-            expect(sent).to.deep.equal([]);
-            expect((await chainSnapshot(h)).hash).to.equal(anchor!.hash);
+            expect(posted).to.equal("posted");
+            expect(sent.flat()).to.include("updateStateSnapshotSameFork");
+            expect((await chainSnapshot(h)).hash).to.equal(finalPoint);
         });
 
         it("U98 (control): snapshot posting with every required block held → the update is sent and the chain adopts the last milestone's first block", async function () {

@@ -7,13 +7,15 @@ import {
     DisputeAuditingDataEthersType,
     MessageBlockEthersType
 } from "./ethers";
-import { Bytes, ForkId } from "./types";
+import { Address, Bytes, ForkId } from "./types";
 
 import {
+    BlockConfirmationStruct,
     MessageBlockStruct,
     StateSnapshotStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
 import { ReduceOutputStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
+import { MilestoneProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
 
 export const MilestoneProofEthersType = `tuple(
     ${BlockConfirmationEthersType}[] blockConfirmations
@@ -21,6 +23,22 @@ export const MilestoneProofEthersType = `tuple(
 
 export const StateProofEthersType = `tuple(
     ${MilestoneProofEthersType}[] milestones
+)`;
+
+export const StoredProofHopEthersType = `tuple(
+    ${MilestoneProofEthersType} milestone,
+    ${StateSnapshotEthersType} snapshot
+)`;
+
+export const StoredProofEthersType = `tuple(
+    ${StateSnapshotEthersType} anchorSnapshot,
+    ${StoredProofHopEthersType}[] hops,
+    ${StateSnapshotEthersType} finalizedSnapshot,
+    bytes encodedFinalizedState,
+    address[] lastRunSigners,
+    ${BlockConfirmationEthersType}[] tail,
+    ${StateSnapshotEthersType} latestSnapshot,
+    bytes encodedLatestState
 )`;
 
 export const FraudProofEthersType = `tuple(
@@ -76,12 +94,12 @@ export const DisputeWindowVerificationEthersType = `tuple(
 export const SyncPayloadEthersType = `tuple(
     ${DisputeWindowVerificationEthersType}[] disputeWindows,
     ${StateSnapshotEthersType} latestForkGenesisSnapshot,
-    bytes latestForkGenesisEncodedState,
     ${StateProofEthersType} stateProof,
     ${StateSnapshotEthersType}[] milestoneSnapshots,
     bytes latestFinalizedEncodedState,
     ${MessageBlockEthersType}[] outboundMessageBlocksUpToLatestGenesis,
     ${MessageBlockEthersType}[] outboundMessageBlocksOfTheLatestFork,
+    ${MessageBlockEthersType}[] inboundMessageBlocksOfTheLatestFork,
     uint256 chainBlock
 )`;
 
@@ -137,6 +155,53 @@ export type ReduceData = {
     encodedStateMachineState: Bytes;
     inboundMessageBlocks: MessageBlockStruct[];
 };
+
+/** One hop of a stored proof: its milestone run and the snapshot the run's first block commits to. */
+export type StoredProofHop = {
+    milestone: MilestoneProofStruct;
+    snapshot: StateSnapshotStruct;
+};
+
+/**
+ * What a state proof proves: the anchor it starts from, its hops in order,
+ * and the final point they prove with the full state there. The tail above
+ * the final point is not part of it.
+ */
+export type ProvenHistory = {
+    /** the same-fork chain anchor, else the fork genesis */
+    anchorSnapshot: StateSnapshotStruct;
+    hops: StoredProofHop[];
+    /** the anchor, or the snapshot of the last proven hop */
+    finalizedSnapshot: StateSnapshotStruct;
+    /** the state machine state at `finalizedSnapshot` */
+    encodedFinalizedState: Bytes;
+};
+
+/** The executed history above a final point, and where it ends. */
+export type ProofHead = {
+    /**
+     * the hash-linked blocks that end at the head, each with every admitted
+     * signature; they start right above the final block. Without a hop the
+     * first one is the block at the final point itself (none at the genesis)
+     */
+    tail: BlockConfirmationStruct[];
+    /** the snapshot after the last tail block (the final point without one) */
+    latestSnapshot: StateSnapshotStruct;
+    /** the state machine state at `latestSnapshot` */
+    encodedLatestState: Bytes;
+};
+
+/**
+ * The state proof a node keeps for its active fork: what it proves and the
+ * head above its final point. The run of the last hop is stored once: its
+ * milestone holds the final block and only the run blocks that the tail does
+ * not hold (blocks of a synced proof that are not executed yet).
+ */
+export type StoredProof = ProvenHistory &
+    ProofHead & {
+        /** the signers whose signatures the run of the last hop carries; a read cuts the run to them */
+        lastRunSigners: Address[];
+    };
 
 // DisputeFraudProofs etheres types
 
@@ -251,7 +316,25 @@ export const TimeoutSupersededByFinalStateProofEthersType = `tuple(
 export const DisputeConflictsWithFinalStateProofEthersType = `tuple(
     ${ProofWalkInputEthersType} finalProof,
     uint256 milestoneIndex,
-    uint256 blockIndex
+    uint256 blockIndex,
+    uint256 agreedBlockIndex,
+    ${StateSnapshotEthersType} agreedSnapshot
+)`;
+
+export const DisputeFinalPointRegressionProofEthersType = `tuple(
+    ${ProofWalkInputEthersType} finalProof,
+    uint256 agreedBlockIndex,
+    ${StateSnapshotEthersType} agreedSnapshot,
+    ${StateSnapshotEthersType} previousSnapshot
+)`;
+
+/** The conflicting-final-histories fraud proof: the history H, the final-history kill that holds against it, the chain snapshot both walks start from and the addresses it slashes. */
+export const ConflictingFinalHistoriesProofEthersType = `tuple(
+    ${ProofWalkInputEthersType} history,
+    uint8 killType,
+    bytes encodedKill,
+    bytes32 anchorSnapshotHash,
+    address[] slashes
 )`;
 
 export const DisputeInvalidOutboundRunProofEthersType = `tuple(

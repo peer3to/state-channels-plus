@@ -4,7 +4,7 @@
 > **Engineer verification:** Pending.
 > **Status:** Draft.
 > **Scope:** The modules holding state snapshots and encoded state-machine states, and the derived
-> read paths that join them with the block store. Shared storage rules:
+> read paths that join them with the stored proof. Shared storage rules:
 > [durability.md](./durability.md).
 
 ## Contents
@@ -25,8 +25,8 @@ Two content-addressed stores and the joins over them:
   [history-and-commitments.md](../protocol-model/history-and-commitments.md)).
 - **State-machine-state store.** Encoded application states keyed by their hash
   (`stateMachineStateHash`).
-- **Derived reads.** Coordinate lookups resolve through the block store: the snapshot at (fork,
-  height) is the snapshot whose hash the stored block commits to; negative height resolves to the
+- **Derived reads.** Coordinate lookups resolve through the stored proof: the snapshot at (fork,
+  height) is the one at its final point, after a tail block or at its head; negative height resolves to the
   fork's genesis snapshot; a fork's genesis application state resolves through the genesis
   snapshot's state hash. The participant union at a coordinate is the union of the previous
   snapshot's and the resulting snapshot's participant sets.
@@ -46,9 +46,9 @@ conflicting registration for an existing fork id MUST be refused.
 link of the join is absent (no block, no committed snapshot, no stored state). Negative heights
 resolve to fork genesis; the store never fabricates intermediate results to satisfy a join. The
 participant-union read and the previous-timestamp read presume their join links exist — an invariant the pipeline maintains, not
-this store: participants commit history contiguously, and a synced peer persists the state proof's
-finalized anchor blocks before suffix replay, so an absent link is unreachable through any
-designed flow.
+this store: the stored proof has no gap above its final point. For the final block, whose block below is
+pruned, the signers of the hop that proves it stand in for the participants before it, and it has no
+previous timestamp ([`REQ-PROOFSTORE-9-H50Z18` (The tail and the head)](proof-store.md#req-proofstore-9-h50z18)).
 
 ## Assumptions and constraints
 
@@ -56,9 +56,8 @@ designed flow.
   this module stores each level and performs the joins, proving nothing about them.
 - Encoded states can be large; retention follows the shared obligation rules
   ([durability.md](./durability.md), [`REQ-STOR-4-MF6FT6` (Obligation-bounded retention)](durability.md#req-stor-4-mf6ft6)).
-- The participant-union and previous-timestamp reads hold only while their join links exist:
-  participants commit history contiguously, and a synced peer persists the state proof's finalized
-  anchor blocks before suffix replay.
+- The participant-union and previous-timestamp reads hold only while their join links exist: the
+  stored proof has no gap above its final point.
 
 ## Security considerations
 

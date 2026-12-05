@@ -19,12 +19,13 @@ export interface DisputeWindowVerification {
 export interface SyncPayload {
     disputeWindows: DisputeWindowVerification[];
     latestForkGenesisSnapshot: StateSnapshotStruct;
-    latestForkGenesisEncodedState: Bytes;
     stateProof: StateProofStruct;
     milestoneSnapshots: StateSnapshotStruct[];
     latestFinalizedEncodedState: Bytes;
     outboundMessageBlocksUpToLatestGenesis: MessageBlockStruct[];
     outboundMessageBlocksOfTheLatestFork: MessageBlockStruct[];
+    /** the fork's inbound run (fork genesis inbound head, final point inbound head]: its joiners */
+    inboundMessageBlocksOfTheLatestFork: MessageBlockStruct[];
     /** the server's chain head after its last chain read: the requester judges once its own head reaches it */
     chainBlock: BigNumberish;
 }

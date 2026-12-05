@@ -327,8 +327,8 @@ Hardhat chain has no size limit, so no test reaches this.
 
 ### FIND-PROOF-SIZE-1-HMVK6N
 
-**Current defect:** Nothing bounds the size of a state proof. `AgreementManager.tryBuildStateProof`
-([AgreementManager.ts](../implementation/source/src/agreementManager/AgreementManager.ts.md)) falls
+**Current defect:** Nothing bounds the size of a state proof. `StateProofModule.tryBuildStateProof`
+([StateProofModule.ts](../implementation/source/src/stateProof/StateProofModule.ts.md)) falls
 back to one run of every block from the anchor (block 0 at the fork genesis) when it finds no later
 final point. The run grows with each block. No rule posts a snapshot to move the anchor up when the
 proof gets too big. The local check `verifyMilestonesFromTrustedStart` then runs out of gas, and no
@@ -437,7 +437,36 @@ A first observed failure is
 reachable protocol state, by design and not by chance: each submission path needs a stated bound
 that holds for the worst case it can reach, and a test chain that enforces the limit.
 
-**Status:** Open; high. Engineer decision pending on the direction.
+**Dispute uploads (2026-11-26):** the chain refuses a dispute upload whose encoded dispute is above
+`maxDisputeUploadBytes` (`ErrorDisputeUploadTooLarge`). The cap is a deploy parameter of the
+manager, read like the dispute gas limit, so a new value needs no ABI change; 0 at deploy selects
+the default of 30,720 bytes. The default is derived from measured sizes at 32 participants: an
+encoded dispute grows by 5,696 bytes per hop, a final proof by 7,552 bytes per hop on about 864
+fixed bytes, and the kill's fixed part is 1,956 bytes, so a dispute at the cap plus a final proof
+of 4 hops fits one 64 KiB kill (about 1.8 KB to spare). An honest dispute at the cap holds 5 hops of
+31 signers. `DisputeBuilder` reads the cap and builds no dispute above it: when the latest dispute
+does not fit, it uploads the highest lower dispute that fits, never one below this peer's own
+latest signed block (that one is killable as not latest), and none when no such height fits.
+The stored proof is bounded by a snapshot update: once its hops encode to more than half of the cap,
+each participant whose record is due posts the final point, one post lands, and every peer
+re-roots there ([`REQ-PROOFSTORE-11-JKK01Y` (A snapshot update when the stored proof grows)](../specification/storage/proof-store.md#req-proofstore-11-jkk01y); the posting rule decided by the design owner on 2026-12-04, the bound an implementation choice). An honest
+dispute is then built from a record near half of the cap, not from one that grew without limit.
+Residual: the update is not sent while the fork has a dispute window or while an inbound block
+waits on chain. Colluders who keep a window open or an
+inbound block pending can still grow F past 4 hops, and then the kill exceeds
+64 KiB. The auditor then sends no kill: its audit goes on, and it stores the unsendable counter only
+when no other counter applies, while its own dispute still lands
+([`REQ-FP-7-4DD0D7.T11.P23`](../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7.t11.p23),
+[`REQ-FP-7-4DD0D7.T11.P24`](../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7.t11.p24)). An honest history that refuses snapshot updates can also grow its own dispute past the
+cap.
+
+**Accepted residual (decided 2026-11-26):** with the 30,720-byte cap, an honest dispute above the
+cap (more than 5 hops at 32 participants) builds no dispute. This is accepted: channels are not
+expected to reach 32 participants, and the size-triggered snapshot update keeps an honest history
+near half of the cap.
+
+**Status:** Open; high. The dispute-upload residual above is accepted; the other submission paths
+still need their bounds.
 
 ## Membership-read ownership consolidation
 
@@ -537,11 +566,55 @@ remains subject to this finding; the gas/liveness evidence is outstanding.
 
 ### FIND-PROOF-PERSISTENCE-1-HYC9DS
 
-**Current defect:** Unexecuted retained support can contaminate installed history and produce
-unsupported replay accusations.
+**Current defect:** _Audit path resolved (2026-11-27); sync path open for installed proofs only._
+Unexecuted retained support can still contaminate installed history through the persistence of a
+sync that installs and produce unsupported replay accusations. An audit no longer writes it, and
+neither does a sync that keeps a proof out.
 
-**Disposition:** Open; high. Deferred by Luka to a follow-up PR; details and missing regressions
-below.
+**Disposition:** Audit path resolved by the proof-evidence store (2026-11-25, evidence-store
+details 2026-11-27). Since 2026-12-02 the evidence store is deleted, and `DisputeStorage` keeps only
+each audit's audit result (Decided (2026-12-04): implementation choice under the design owner's §3
+of 2026-12-02: "we keep the blocks of a dispute audit replay for one reason only: if that reality
+wins, we can reduce to it"). Sync path narrowed (2026-11-27): a proof that verifies only from
+a start below the requester's own final point is not installed
+([`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](../specification/peer-communication/synchronization.md#req-sync-5-m7w6jx)); it writes nothing to
+block history or the stored proof, and nothing of it is kept (changed 2026-12-02: a side chain is no
+longer kept as sync evidence). A proof that installs seeds the stored proof alone, with no block outside it. Details, the resolution and the remaining regressions below.
+
+**Resolution (audit path, 2026-11-27).** Block history holds only executed or proven blocks.
+"Executed" includes the blocks an audit replays from a dispute's last-milestone tail: they are
+judged from the block before them and stored by coordinate, first write wins, without moving the
+view. What the walk verifies but does not execute is not written to block history and not as change
+points. Hash-keyed inbound and outbound runs stay in their stores.
+
+**Update (2026-12-02), from the design owner's decisions** (review of 2026-11-30: "persisting
+evidence because I may see something later is not needed"; review of 2026-12-02: "Drop the
+evidence store"). The proof-evidence store is deleted. An audit keeps
+only its audit result in the dispute store: the dispute's fork, its latest snapshot and, when held,
+its encoded latest state; a hop that conflicts with a held block keeps nothing
+([`REQ-SP-10-JMVHTB` (After successful synchronization, persist the verified start and retained…)](../specification/disputes/state-proofs.md#req-sp-10-jmvhtb)). Reduce data and the final-dispute genesis read
+held data first, else the audit result. The tail replay base is the held state, else the posted
+state. The final-history conflict search uses the stored proof only. A sync keeps nothing of a
+proof it does not install. A fork's audit results are dropped when the fork is released
+([`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../specification/storage/proof-store.md#req-proofstore-8-r38ky5)). Evidence:
+[unexecuted support and readers](../verification/tests/test/unit/DisputeReplayPersistence.test.ts.md) and
+[sync replay base](../verification/tests/test/unit/SpectateServiceReplayBase.test.ts.md).
+
+**Update (2026-12-01).** A node's own executed blocks are in its stored proof only. The block store
+holds only the blocks that a dispute replay executed, until their fork is left; nothing there is
+agreed history or says what the next block is ([`REQ-PROOFSTORE-9-H50Z18` (The tail and the head)](../specification/storage/proof-store.md#req-proofstore-9-h50z18)). Since 2026-12-02 the block store is deleted: a dispute replay stores nothing.
+
+**Residual (audit path).** Resolved (2026-12-02). Decided (2026-12-04): implementation choice under
+the design owner's rules. A
+dispute replay stores no block, snapshot or state: it keeps each replayed point in memory for the
+next block's predecessor and passes the latest one to the audit's further checks and its audit
+result. A side dispute's replay therefore leaves nothing a later replay or a live block meets at its
+height, and live validation compares an incoming block only with the stored proof's blocks. The design
+owner on the exception it needed: "live validation should compare an incoming block only with canonical
+blocks (the stored proof), never with replayed blocks… Remove it". Accepted loss: a double signature
+visible only across two audits (a side copy in one, the honest block in the other) is no longer
+proven by the auditor. Evidence:
+[replayed tail of another dispute](../verification/tests/test/unit/DisputeReplayPersistence.test.ts.md).
 
 **Open; high, with a potential honest-auditor slash. Engineer disposition (2026-10-06): defer the
 implementation and regression tests to a follow-up PR.** Luka requested that PR #519's SR1
@@ -572,8 +645,8 @@ Both identities can therefore occur in a proof accepted by the current walk.
 [AgreementManager persistence](../../../src/agreementManager/AgreementManager.ts#L422) puts
 retained support into the coordinate block store. It compares candidates with existing storage,
 not with each other. Tail exclusion is by hash, so it covers identical repeated blocks only.
-[BlockStorage](../../../src/storage/BlockStorage.ts#L59) keeps the first different block at a
-coordinate and refuses the second. This can preserve 71′ while losing the real final 71.
+The block store (deleted 2026-12-02) kept the first different block at a
+coordinate and refused the second. This could preserve 71′ while losing the real final 71.
 
 **Audit path.** Auditor A's view ends at v. Dispute X carries an earlier retained run with
 v+1′, signed by participant E rather than submitter D, and a later final point at or below v.
@@ -630,8 +703,227 @@ against incremental replay and existing evidence retention before choosing the i
 [U63](../../../test/unit/DisputeReplayPersistence.test.ts#L323) repeats an identical failing tail;
 [U123](../../../test/unit/SyncReconstruction.test.ts#L573) tampers bytes under the same author's
 signature; [FR1](../../../test/unit/DisputeAuditTiers.test.ts#L47) tests conflicting final points.
-These do not cover the distinct authenticated, unexecuted-support cases above. Closing this
-finding requires the source fix, exact unit/E2E evidence, and updated specification and mappings.
+These do not cover the distinct authenticated, unexecuted-support cases above. The first
+regression above is covered by U135 (both orders) and U143; the others stay open. Closing the sync path requires the source fix, exact unit/E2E evidence, and
+updated specification and mappings.
+
+<a id="find-block-pipe-2-3pn059"></a>
+
+### FIND-BLOCK-PIPE-2-3PN059 — A side block in a gap below the head is treated as agreed history
+
+**Current defect:** _Resolved (2026-11-28)._ The conflict check now treats as agreed history only a
+stored block on the hash-linked run that ends at the executed head, found by walking down from the
+head on the conflict path only (since 2026-12-01 the executed blocks of the stored proof; Decided (2026-12-04): implementation choice under the design owner's §3 live-validation rule;
+[`REQ-BLOCK-PIPE-2-PCXNT6` (Complete pre-execution validation)](../specification/block-progression/block-processing.md#req-block-pipe-2-pcxnt6), test
+[`REQ-BLOCK-PIPE-2-PCXNT6.T2.P15`](../specification/block-progression/block-processing.md#req-block-pipe-2-pcxnt6.t2.p15) control; its gap test is deleted with the side block it staged). A side block a replay stored in a
+gap below the head is off that run and gets no linked-conflict verdict. Residual, accepted: a
+conflict inside a real gap, where no block of the run is held, is not detected. The record below
+describes the defect as found.
+
+A dispute replay stores each block it executes by coordinate without moving the head (first write
+wins). The conflict check treats a stored block as agreed history when it is at or below the
+executed head ([`REQ-BLOCK-PIPE-2-PCXNT6` (Complete pre-execution validation)](../specification/block-progression/block-processing.md#req-block-pipe-2-pcxnt6)). A head does not prove that every height below it
+holds an executed block: after a compact sync the node holds no blocks below its installed point,
+and history pruning removes blocks below the anchor. A side dispute's replay can
+then store another author's valid block in such a gap. An honest block at that height linked to
+the stored block before it then yields invalid-transition evidence against its honest author
+(`ValidationService.checkConflictingBlock` → `strategy.invalidStateTransitionDetected`): the chain
+rejects that proof and slashes the submitter. Code-traced, not executed.
+
+Above the head there is no live defect. The conflict check raises no conflict there, and the
+disputed-fork gate that follows it (`ValidationService.validateBlockConfirmation`, every live
+strategy) discards the honest block: a side block exists only after a dispute on that fork was
+mirrored, and the fork stays disputed until the dispute's resolution ends it. The block is not
+executed and the head does not move on that fork, by design. A dispute replay's refused store is
+harmless: replay chains by block object and snapshot hash, not by the stored coordinate.
+
+**Update (2026-12-01).** No height of the stored proof above its final point can be missing: an append
+takes the next height only, and a synchronization installs its tail without a gap. Tested
+([`REQ-PROOFSTORE-8-R38KY5.T1.P23`](../specification/storage/proof-store.md#req-proofstore-8-r38ky5.t1.p23)). Below the final point only the blocks of the hop runs are compared.
+
+**Update (2026-12-02). Decided (2026-12-04): implementation choice under the design owner's §3
+live-validation rule.** A dispute replay stores no block, so
+no side block can sit in a gap or above the head, and live validation compares an incoming block only
+with the stored proof's blocks ([`REQ-BLOCK-PIPE-2-PCXNT6` (Complete pre-execution validation)](../specification/block-progression/block-processing.md#req-block-pipe-2-pcxnt6)). The tests that stored a
+side block by hand are deleted with the cases they staged.
+
+**Status:** _Resolved (2026-11-28)._
+
+## Stored proof re-root without the restart state
+
+<a id="find-store-reroot-1-cr2qvd"></a>
+
+### FIND-STORE-REROOT-1-CR2QVD — A re-root that cannot restart keeps an anchor below the chain's
+
+`StateProofModule.tryReRootStoredProof` first re-roots the record's own hops above the new chain
+anchor, in their minimal form and else as they are; that path needs no state at the anchor, and it passes for own hops
+(test [`REQ-PROOFSTORE-4-XB8Z9W.T1.P3`](../specification/storage/proof-store.md#req-proofstore-4-xb8z9w.t1.p3)). When those hops do not verify from the new
+anchor, the fallback restarts the record at the anchor and needs the state there, which only the
+final point and the points above it have. When that state
+is not held, the record is kept unchanged with its older anchor
+below the chain's ([`REQ-PROOFSTORE-4-XB8Z9W` (Re-rooting on a chain anchor advance)](../specification/storage/proof-store.md#req-proofstore-4-xb8z9w)). A synchronization to a final point
+equal to the record's does not replace it, so a node with no later final point can keep that
+older anchor. The kept record is unit-tested
+([`REQ-PROOFSTORE-4-XB8Z9W.T1.P4`](../specification/storage/proof-store.md#req-proofstore-4-xb8z9w.t1.p4)); the sync case is code-traced, not executed.
+
+**Status:** Open (2026-11-28); low. Decided (2026-12-04): implementation choice under the design
+owner's rule: no extra retention for the fallback; keep the record. Later fix, not selected for scheduling: a synchronization installs
+an equal final point when the record's anchor is below the chain anchor.
+
+## Block 0 that keeps the genesis snapshot data
+
+<a id="find-genesis-like-1-cp58jb"></a>
+
+### FIND-GENESIS-LIKE-1-CP58JB — Places that still read a block 0 with the genesis data as the genesis
+
+`StateSnapshot.isGenesis` (`src/models/StateSnapshot.ts:106`) is true when `forkID ===
+snapshotDataHash`. A block 0 that leaves the state unchanged keeps the genesis snapshot data, so
+the check is also true for that block's snapshot. Commit `b9cfadd50` fixed the stored proof's view
+for that case (`StateProofModule.toView` now reads the next height from the stored record, and
+`isLinkedToHead` no longer asks `isGenesis`), with unit tests ("block 0 keeps the genesis snapshot
+data …", [`REQ-PROOFSTORE-9-H50Z18.T1.P33`](../specification/storage/proof-store.md#req-proofstore-9-h50z18.t1.p33) and
+[`REQ-PROOFSTORE-9-H50Z18.T1.P34`](../specification/storage/proof-store.md#req-proofstore-9-h50z18.t1.p34)).
+
+The same check still decides in these places, and none has a test with such a block 0, so their
+behaviour there is unverified:
+
+- `StateProofModule.knowsPoint` (`src/stateProof/StateProofModule.ts:852`).
+- `StateProofModule.getHeldHopStartBelow` (`src/stateProof/StateProofModule.ts:944`).
+- The final height of a received final point, `finalized.isGenesis ? -1 : …`, in
+  `StateProofModule.unsafeMergeReceived` (`src/stateProof/StateProofModule.ts:1500`).
+- The prune keep-set, `StateSnapshot.from(stored.anchorSnapshot).isGenesis`, in
+  `StateProofModule.prune` (`src/stateProof/StateProofModule.ts:2644`).
+- `StateProofModule.getHeadAbove` (`src/stateProof/StateProofModule.ts:2738`).
+- `StateProofModule.isLaterSnapshot` (`src/stateProof/StateProofModule.ts:3060-3061`).
+- `selectReceivedHops` (`src/stateProof/proofHelpers.ts:63`).
+- Also: `StateProofModule.resetStoredProof` (`src/stateProof/StateProofModule.ts:1319`) and
+  `StateProofModule.stageReceivedProof` (`src/stateProof/StateProofModule.ts:1585` and `:1595`).
+
+The affected requirements are [`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../specification/storage/proof-store.md#req-proofstore-8-r38ky5),
+[`REQ-PROOFSTORE-9-H50Z18` (The tail and the head)](../specification/storage/proof-store.md#req-proofstore-9-h50z18) and
+[`REQ-PROOFSTORE-10-0TA996` (The verdict on a received proof)](../specification/storage/proof-store.md#req-proofstore-10-0ta996). Not proven wrong, not proven right.
+
+**Open for the design owner:** separately, `StateSnapshotStorage.storeStateSnapshot`
+(`src/storage/StateSnapshotStorage.ts:32-33`) indexes any snapshot whose `isGenesis` is true as
+the fork's genesis, so such a block 0's snapshot replaces the genesis snapshot under its fork. This
+is unchanged from the base branch.
+
+**Status:** Open (2026-12-05); known limit. To be closed outside this change, with a failing test
+per place first.
+
+## Wrong posted finalized-state bytes
+
+<a id="find-audit-posted-state-1-0j61v1"></a>
+
+### FIND-AUDIT-POSTED-STATE-1-0J61V1 — Wrong posted finalized-state bytes blind an auditor without that state
+
+A dispute that posts its auditing data carries `latestFinalizedStateStateMachineState`, the full
+state of the proof's final point, for auditors that do not hold it. The chain never checks those
+bytes against the final point's state hash: the field is committed only through
+`disputeAuditingDataHash` (`DisputeTypes.sol` `DisputeAuditingData`), and no contract reads it. The
+auditor uses the bytes only when they hash to that state (`DisputeValidationService.getReplayBase`).
+Other bytes are no evidence, so an auditor that does not hold the state, for example a pending
+joiner, does not judge the tail ([`REQ-SP-9-RNXP56` (Both synchronization and dispute audit try the peer's latest finalized state,…)](../specification/disputes/state-proofs.md#req-sp-9-rnxp56); test
+[`REQ-SP-9-RNXP56.T7.P9`](../specification/disputes/state-proofs.md#req-sp-9-rnxp56.t7.p9)). A disputer can therefore post other bytes and keep such an auditor from
+countering a forged tail. This is no regression: the audit used to throw for such a dispute,
+and no counter for wrong posted bytes exists. An auditor that holds the state uses its own, and a final-history
+counter runs before any replay. Pre-existing; code-traced.
+
+**Status:** Open (2026-11-28); a fix is a design change (an on-chain check of the posted bytes, or
+a counter for them), not selected.
+
+## Pruned history and the persisted head fork
+
+<a id="find-store-prune-1-c47mrr"></a>
+
+### FIND-STORE-PRUNE-1-C47MRR — A reopen refuses the gaps that pruning between hops leaves
+
+Pruning is always on (2026-12-01): after every write of the stored proof the node holds, of the
+executed history of its fork, only what that proof and its tail hold
+([`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../specification/storage/proof-store.md#req-proofstore-8-r38ky5)). Below the final point that is the anchor, the hops and their runs; the block
+store holds no executed block at all. The persistence layer under review (not on this branch) checks the
+head fork on reopen with `Storage.verifyHeadFork`, which throws "misses block" for any gap above
+the lowest stored block (its test "refuses a gap in the head fork's stored blocks"). That check fails
+closed on every reopen now. The persistence work must handle the missing history: persist the stored
+proof, rebuild the points of the tail by replay from the final state, and drop the gap check. Reported
+from the review of that persistence layer; not traced in this tree.
+
+**Status:** Open (2026-11-28); for the persistence owner. Direction: the reopen check
+accepts the gaps below the stored proof's final point, since their absence is never evidence.
+
+## Pruned milestone snapshots of an omitted-data dispute
+
+<a id="find-prune-milestone-1-5e7x27"></a>
+
+### FIND-PRUNE-MILESTONE-1-5E7X27 — The omitted-data counter needs a snapshot only the disputer may hold
+
+A dispute that omits its auditing data is countered with the snapshot that the first block of each of
+its milestones commits. When such a milestone starts below an auditor's own final point, that snapshot
+is pruned at the auditor, so the final-point regression counter cannot be built there
+([`REQ-SP-9-RNXP56` (Both synchronization and dispute audit try the peer's latest finalized state,…)](../specification/disputes/state-proofs.md#req-sp-9-rnxp56)).
+The design owner rejected posting milestone snapshots with an omitting dispute (2026-12-02). A dispute
+that omits its auditing data now carries only its last milestone
+([`REQ-DA-1-NVV85Z` (Block data whose calldata commitment is posted MUST be recoverable from the…)](../specification/security/data-availability.md#req-da-1-nvv85z)). An auditor that
+holds no block of that milestone it kept and agreed on cannot judge the proof; when the disputer signed
+a later block, the auditor kills the dispute as `DisputeNotLatestState`. Decided (2026-12-04):
+implementation choice under the design owner's rule: the replay from the own final point may store the
+invalid-block counter, since the chain checks that counter itself; done. A disputer that signed no
+later block is accepted and the auditor uploads its newer view for reduction to choose, decided by
+the design owner on 2026-12-04
+([`OQ-SPEC-NOTLATEST-1-HFXNSJ` (A disputer that signed no block above its dispute)](../specification/open-questions.md#oq-spec-notlatest-1-hfxnsj)).
+A last milestone that spans the auditor's final point Y's height is compared at Y: a match is audited
+forward from Y, and a block X at Y's height that commits another snapshot is killed by
+`DisputeConflictsWithFinalState` at Y (design owner, review of 2026-12-04, point 2)
+([`OQ-SPEC-OMIT-1-78TWZY` (The one-milestone omitted-data dispute)](../specification/open-questions.md#oq-spec-omit-1-78twzy)).
+That conflict also names an agreed block B of the last milestone with its snapshot, and the chain
+refuses it when the inbound B consumed above Y's inbound head holds a JOIN of an address outside Y's
+participants ([fraud-proofs.md §3](../specification/disputes/fraud-proofs.md)).
+
+Decided (design owner, 2026-12-02), review §3 point 5: "That block and its snapshot are known to us,
+so we know its inbound height. G is at or below that block, so G's inbound height is ≤ that
+snapshot's inbound height. We use that snapshot for the inbound comparison of the kill." The
+design owner's review of 2026-12-04, point 2, supersedes that upper bound: "Prove B itself final
+using the threshold and virtual voting, then use that final point in the comparison with F. A
+matching snapshot alone is not enough." Built 2026-12-04: the regression names an agreed block B of
+the last milestone by its index, with its snapshot, and the chain proves B final by the walk of that
+milestone cut to start at B ([fraud-proofs.md §3](../specification/disputes/fraud-proofs.md)). The
+`uploadDispute` and `DisputeCommitted` ABIs are unchanged. A B the chain cannot prove final is
+refused; the auditor pairs each final point with the lowest agreed block above it.
+
+Built 2026-12-04, conflict: the conflict names its block X by milestone and block index and names
+B, the lowest agreed block of the last milestone, with its snapshot. The check reads B's snapshot,
+not X's. The sender may not hold X's snapshot, since X is on the other history. Only a check from G
+or B refuses the case where the conflict is at an early hop while G consumed a later JOIN
+(`test_FR2_sideChainFinalPointBelowTheJoinCannotKillTheHonestDisputeThroughAConflict`).
+
+Residual of point 2. An auditor that keeps no snapshot of any block of the dispute's last milestone
+(it keeps its anchor, hops, final point, head and tail) still offers one conflict at Y. Its stored
+evidence fills the missing first-block snapshot with the fork genesis, so `selectAgreedBlock` falls
+back to index 0 with that snapshot. Block 1 does not commit it, so the chain refuses the conflict
+(unknown B). Measured: an omitted-data dispute whose one milestone starts at block 1, below Y, and
+ends in a forged block at Y's height is accepted by that auditor (true, no counter), and the forged
+block at Y's height is not replayed. So the same-height conflict of point 2 is not built for that
+auditor. A JOIN consumed between G and X is not covered either: the lowest B is named, so a JOIN
+after B and at or below X does not refuse the conflict. Evidence: the `DisputeAuditTiers` case "an
+omitted-data dispute whose one milestone starts at block 1, below the auditor's final point Y, and
+ends in a forged block at Y's height, while the auditor holds the snapshot of no block of that
+milestone".
+
+**Status:** Open (2026-12-04), for the design owner.
+
+## Forks left without an anchor
+
+<a id="find-left-fork-1-5kn298"></a>
+
+### FIND-LEFT-FORK-1-5KN298 — A fork that never held the chain anchor is not released
+
+A left fork is released when the chain anchor leaves it and the node no longer executes it
+([`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../specification/storage/proof-store.md#req-proofstore-8-r38ky5)). A fork between two reductions that never held the chain anchor gets no such event, so
+its genesis, the blocks and snapshots it executed, and the audit results of its disputes stay until
+the node stops. A dispute replay stores no block (since 2026-12-02), so no replayed block stays. Its
+stored proof is gone with the next fork's. Memory only; no verdict reads them. Code-traced.
+
+**Status:** Open (2026-12-01); known limit.
 
 ## Atomic state updates across the VM and storage
 
@@ -1490,7 +1782,7 @@ a live chain.
 participants' snapshot with the exit landed, but before the leaver's membership check observed it,
 started the self-removal dispute anyway. The snapshot event moves the local diamond's anchor first;
 the check that drops the leaver runs after the handler and reads the chain. A leaver behind that
-snapshot then failed to build its proof (`AgreementManager.buildStateProof`: below its anchor), and
+snapshot then failed to build its proof (`StateProofModule.buildStateProof`: below its anchor), and
 the dispute error was fatal for the runtime although the leave settled, against the watchdog bound
 of [`REQ-TJOIN-7-NNGTAY` (Terminal channel leave)](../specification/peer-communication/targeted-channel-join.md#req-tjoin-7-nngtay).
 `LeaveChannelService.onWatchdog` now runs the membership check before it disputes: a settled exit
@@ -1498,13 +1790,13 @@ ends there and starts no dispute
 ([`REQ-LIF-10-QR8NQ9.T1.P37`](../specification/settlement/lifecycle.md#req-lif-10-qr8nq9.t1.p37),
 [`UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P53`](../implementation/source/src/stateManager/membership/LeaveChannelService.ts.md#unit-test-leave-channel-service-1-cx6qh9)).
 An exit snapshot that lands after that check, while the dispute is built, leaves the leaver's latest
-block below its anchor: `AgreementManager.tryBuildStateProof`, which only dispute construction uses,
+block below its anchor: `StateProofModule.tryBuildStateProof`, which only dispute construction uses,
 returns no proof for a view behind the chain, and `DisputeManager.dispute` treats that as it treats `ErrorCantParticipateInDispute` (marker
 rolled back, no upload), while the check the snapshot requested settles the leave
 ([`REQ-LIF-10-QR8NQ9.T1.P38`](../specification/settlement/lifecycle.md#req-lif-10-qr8nq9.t1.p38),
 [`UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P56`](../implementation/source/src/stateManager/membership/LeaveChannelService.ts.md#unit-test-leave-channel-service-1-cx6qh9),
 [`UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P55`](../implementation/source/src/disputeManager/DisputeManager.ts.md#unit-test-dispute-manager-1-sqv6zd),
-[`UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P66`](../implementation/source/src/agreementManager/AgreementManager.ts.md#unit-test-agreement-manager-1-kj6q9d)).
+[`UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P66`](../implementation/source/src/stateProof/StateProofModule.ts.md#unit-test-agreement-manager-1-kj6q9d)).
 
 **Proposed direction:** None — fixed. With dispute construction switched back to the throwing
 `buildStateProof`, the build-race and behind-view cases fail with "below its anchor".
@@ -1540,7 +1832,7 @@ the exit snapshot (it drops the leaver) at about the time the watchdog fires,
 `LeaveChannelService.onWatchdog` (src/stateManager/membership/LeaveChannelService.ts) starts the
 dispute before the membership check queued by that snapshot finished. The dispute builds a proof at
 the leaver's tip, which is now below the local diamond anchor the snapshot moved, so
-`AgreementManager.buildStateProof` throws "Cannot build a state proof … below its anchor". The
+`StateProofModule.buildStateProof` throws "Cannot build a state proof … below its anchor". The
 watchdog's detached promise makes that a fatal error, although the leave then settles normally
 ("Left the channel"). Seen twice in the unit test "U72: a leaver whose exit the remaining
 participants post while it sees no further block settles the leave, and the leave watchdog starts
@@ -1774,14 +2066,17 @@ its non-null assertions are compile-time only, so an absent predecessor comes ba
 `block` nor `stateSnapshot` set, and its timeout and dispute-audit callers check for that
 ([`ParticipantTimeoutService`](../implementation/source/src/stateManager/chainFallback/ParticipantTimeoutService.ts.md),
 [`DisputeValidationService`](../implementation/source/src/stateManager/dispute/DisputeValidationService.ts.md)).
-`getPreviousRelevantTimestamp` and
-[`BlockProductionService.createBlock`](../implementation/source/src/stateManager/block/BlockProductionService.ts.md)
-presume the predecessor exists, as
-[`REQ-SNAPSTORE-2-Q7E6TQ` (Derived reads fail explicitly)](../specification/storage/snapshots-and-states.md#req-snapstore-2-q7e6tq)
-allows for a read whose join links the pipeline maintains: the timestamp read's one caller,
+`getPreviousRelevantTimestamp` returns undefined when the block below is not held (history
+pruning deletes it below the final-point and anchor blocks,
+[`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../specification/storage/proof-store.md#req-proofstore-8-r38ky5)),
+and its one caller,
 [`CalldataPostingService`](../implementation/source/src/stateManager/chainFallback/CalldataPostingService.ts.md),
-reads it for a stored block, the producer builds on its own stored head, and participants commit
-history contiguously. Was: both reads were
+then posts nothing (2026-11-28; before, that read threw on a pruned block below).
+[`BlockProductionService.createBlock`](../implementation/source/src/stateManager/block/BlockProductionService.ts.md)
+presumes the predecessor exists, as
+[`REQ-SNAPSTORE-2-Q7E6TQ` (Derived reads fail explicitly)](../specification/storage/snapshots-and-states.md#req-snapstore-2-q7e6tq)
+allows for a read whose join links the pipeline maintains: the producer builds on its own stored
+head, which the stored proof holds. Was: both reads were
 taken to throw an unclassified error on an absent predecessor
 ([Storage.ts.md](../implementation/source/src/storage/Storage.ts.md)).
 
@@ -1835,7 +2130,8 @@ wrapped generator when the caller stops early, satisfying
 `MessageBlockStorage` no longer has a generator read; `BlockStorage.getIterator` was the only
 generator behind the proxy. No consumer mutated a yielded block or compared it by identity with
 stored state (`AgreementManager.getLatestSignedBlockByParticipant` and test fixtures only read it),
-so no consumer needed repointing. Was: the proxy returned generator results unwrapped, so a caller
+so no consumer needed repointing. Since 2026-12-01 `getIterator` is gone with the block history; no store
+yields its results now, and the proxy keeps the behavior. Was: the proxy returned generator results unwrapped, so a caller
 that mutated a block yielded by `blocks.getIterator` changed what `blocks.getBlock` read back.
 
 **Proposed direction:** Covered by
@@ -1860,7 +2156,7 @@ the explicit incomplete result of
 ([`REQ-MSGSTORE-1-6ME9D7` (Content-addressed store with tip tracking)](../specification/storage/message-blocks.md#req-msgstore-1-6me9d7)),
 a future production caller would have read a silently truncated run.
 
-**Proposed direction:** Decided (Ljuba, 2026-10-14): remove the method. `getLatestMessageBlocks` is
+**Proposed direction:** Proposed, for the design owner's decision (2026-10-14): remove the method. `getLatestMessageBlocks` is
 deleted; its only test caller that observed a stored run now reads `tryGetMessageBlocksInRange`,
 which reports `missingBlockHash`, and the tests of the method itself are deleted. Rejected: changing
 it to return a `MessageBlockRun`, which would keep a second walk-from-tip read with no production
@@ -2385,6 +2681,13 @@ Code-traced, not executed.
 
 **Disposition:** Recorded as an open finding; not addressed now. No fix is selected.
 
+**Update (2026-12-02; decided 2026-12-04):** under the rule in
+[`OQ-SPEC-SYNC-STALE-1-CJTJ6S` (Too-old sync and fork-adoption blacklist policy)](../specification/open-questions.md#oq-spec-sync-stale-1-cjtj6s), a valid proof that ends below the requester's own final point
+and shows no conflict is not installed and costs the responder nothing: no rejection, no blacklist
+([`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](../specification/peer-communication/synchronization.md#req-sync-5-m7w6jx)). The code does this now, so the race above no longer cuts the
+honest responder. Decided (2026-12-04): implementation choice under the design owner's rule. The
+finding stays open for the fork-adoption race, which that rule does not cover.
+
 <a id="find-sync-8-e9k3yp"></a>
 
 ### FIND-SYNC-8-E9K3YP
@@ -2398,7 +2701,10 @@ reads the on-chain snapshot in step 1 (`fetchAndPersistOnChainSnapshot`), and it
 reads. When it closes the channel (`StateSnapshotFacet._updateStateSnapshot` deletes the snapshot
 and the inbound blocks once no participant is left) or posts a newer exit snapshot, an honest
 payload fails "balance invariant failed", or "proof ends below the finalized state" through the
-local-mirror tiers, and `rejectSync` blacklists the sender. Seen in poker bot E2E runs when
+local-mirror tiers, and `rejectSync` blacklists the sender. (Since 2026-12-02 a valid proof that ends
+below the local final point and shows no conflict costs nothing, under the rule decided on
+2026-12-04 as an implementation choice under the design owner's rule; the balance-invariant case is
+unchanged.) Seen in poker bot E2E runs when
 background spectators sync while the seated members' exit posts close the channel. Block intake adds
 to this: `queueBlock` in
 [BlockQueueManager.ts](../implementation/source/src/stateManager/ingest/BlockQueueManager.ts.md)
@@ -2470,8 +2776,17 @@ on an unknown snapshot in `processStateSnapshotUpdated` (the TODO there) was tri
 (2026-10-28): healthy spectators that are up to date receive such snapshots, and six gate tests
 aborted a healthy spectator or sync-only observer (E2E-Spectate, E2E-MilestoneSyncReconstruction
 E09, E2E-JoinChannelRaceConditions U115, E2E-DisputeConflictsWithFinalState control,
-SpectateService same-fork target, SpectateSyncProofStart U28). The handler still only logs a
-warning, so the observed failure is unchanged.
+SpectateService same-fork target, SpectateSyncProofStart U28). Since 2026-12-04 a spectator aborts
+the channel on a conflict re-root verdict, as the design owner's rule (2026-11-30) requires ("in the
+cases where you are spectating, the system should know to abort the channel")
+([`REQ-PROOFSTORE-4-XB8Z9W` (Re-rooting on a chain anchor advance)](../specification/storage/proof-store.md#req-proofstore-4-xb8z9w)).
+That condition is narrower than the reverted stopgap: a snapshot the re-root knows, or one it is
+behind, does not abort, and neither does a snapshot of another fork, or one whose fork the
+spectator left or reached after the snapshot arrived. In the full gate of 2026-12-04,
+only E2E-JoinChannelRaceConditions U115 of the six failed on a spectator abort: its byzantine peers
+post a forged snapshot on the spectator's own fork, so the abort is the A4 action there, and the
+test now expects it.
+The failure observed here is unchanged: it needs the resync or the typed staleness error below.
 
 **Proposed direction:**
 
@@ -2760,7 +3075,7 @@ estimation and inclusion latency under the expected load.
 
 ### FIND-DISPUTE-6-E2YJ9X
 
-**Defect:** _Open (2026-10-20)._ A competing history can bypass a later joiner, and no kill removes it.
+**Defect:** _Resolved (2026-11-23)._ A competing history could bypass a later joiner, and no kill removed it.
 The chain anchor is 50 with participants A to E. A later joiner L posts a JOIN on chain. The honest
 history X consumes that JOIN in the join hop at 60, signed by A to E and L, and reaches the
 threshold-final point F = 100, where L has won 30 from A. A to E build a side chain Y from the
@@ -2773,33 +3088,289 @@ holds no block at F's height, so `DisputeConflictsWithFinalState` cannot be buil
 longest chain and rolls back L's final outcomes on X. L's deposit is carried, because the reduction
 consumes the pending JOIN.
 
-**Proposed direction:** A `DisputeFinalPointRegression` kill, proposed in the review of
-[PR #560](https://github.com/peer3to/state-channels-plus/pull/560). F = 100 is final with inbound
-height 2, while Y's final point G = 1000' is above F with inbound height 1, so Y's final point
-regresses the inbound height of a proved final point. The kill does not exist in the contracts yet.
-Its proof carries three fields, and it kills dispute D when all of these hold:
+**Fix:** a `DisputeFinalPointRegression` kill, first proposed in the review of
+[PR #560](https://github.com/peer3to/state-channels-plus/pull/560), in the shape the engineer
+approved (2026-11-23). F = 100 is final with inbound height 2, while Y's final block 1000' is
+above F with inbound height 1, so Y regresses the inbound height of a proved final point. Its proof
+carries `finalProof`, which walks F from the chain's start and proves it threshold-final as
+`DisputeConflictsWithFinalState` does, and `agreedBlockIndex` with `agreedSnapshot`: an agreed block
+B of D's last milestone and the preimage of B's `stateSnapshotHash`. Since 2026-12-04 the chain
+proves B final itself, by the walk of D's last milestone cut to start at B (design owner, review of
+2026-12-04, point 2: "A matching snapshot alone is not enough."); when that milestone follows
+another, the proof also carries `previousSnapshot`, the snapshot the milestone before commits. The
+kill holds when F is final, B is proven final and strictly above F, the snapshot hashes to B's
+commitment, the inbound height of F is greater than that of B, and the slash set is not empty. Any
+consumed inbound block counts, a top-up as much as a JOIN.
 
-- `finalProof` walks F from the chain's start and proves it threshold-final, as
-  `DisputeConflictsWithFinalState` does. F may be the on-chain anchor.
-- `milestoneIndex` selects one of D's milestones whose first block G lies strictly above the
-  on-chain anchor, so G is final in a valid walk. A milestone that holds the anchor, a block below
-  the anchor and a tail block are never accepted.
-- `gSnapshot` is the preimage of G's `stateSnapshotHash`, checked by `keccak256`.
-- `F.blockHeight < G.transactionCnt`, and the stored inbound height of F is greater than that of G.
-  Each height is read from `inboundMessageBlockMap` for the snapshot's
-  `latestInboundMessageBlockHash`, never from the snapshot's own height field: a colluding side can
-  sign a real hash next to a false, larger height.
+Each height is the chain's, never a snapshot's own height field: a stored inbound block reads its
+stored height, and the anchor's inbound head reads the anchor's inbound height. Any other head of B
+is below the anchor's head (since 2026-12-03); any other head of F reverts the check, so it neither
+kills nor slashes. `DisputeConflictsWithFinalState` names the same agreed-block fields: B is the
+lowest agreed block of D's last milestone, with its snapshot, and the conflict is refused when the
+inbound blocks B consumed above F's inbound head hold a JOIN of an address outside F's participants
+(restored 2026-12-04). An honest auditor
+builds the kill next to the conflict kill, from its own final point and an agreed block of the
+dispute's last milestone whose snapshot it holds, and stores it only when the chain's check agrees
+([`REQ-FP-7-4DD0D7.T10`](../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7.t10)).
 
-On one history the inbound height never goes down, so the kill never fires there.
+An auditor whose latest final point is not below B uses the final points of its stored proof below B
+instead, the one with the fewest hops first; it never rebuilds a final proof from block history. The
+stored proof keeps only its minimal form
+([`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](../specification/storage/proof-store.md#req-proofstore-2-dbn7sy)), so a point that a later hop covers is no such point. A genesis block zero that is not final is not
+proven final, so it is no B of the regression; for the conflict, the latest finalized point is then
+the fork's start state, so an unfinalized block zero never raises the conflict's inbound check.
 
-**Evidence:** `test_K1_sideChainBypassingALaterJoinerLosesTheReductionToTheJoinersFinalHistory` in
+**Residual:** when the dispute omits its auditing data, the auditor reads B's snapshot from its
+own store, and a node that holds no snapshot of a block of the last milestone builds no regression
+kill. Y's upload names the chain's
+inbound head, so L is in Y's historic threshold set. A Y whose `onChainSlashes` is a subset of the
+chain's slashes therefore gains nothing by omitting its data: its hop is not final over that set,
+and omission is killed by `DisputeLastMilestoneNotFinalAndNoAuditingData`. Y can drop L from that
+set only by listing L in `onChainSlashes` although the chain never slashed L. The auditor checks
+that list against the chain before any walk or snapshot lookup, so such a Y is killed by
+`DisputeOnChainSlashesNotSubset` whether or not the auditor holds B's snapshot
+([`REQ-FP-7-4DD0D7.T10`](../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7.t10)).
+
+Conflict JOIN check (restored 2026-12-04). The conflict counts only a JOIN of an address outside
+F's participants that B consumed above F's inbound head, in the stored inbound run above F's head up
+to B's; a run the chain does not store reverts with `ErrorInboundMessageBlockNotStored`. When G, the
+first block of D's last milestone, is at or below the same-fork anchor, the anchor is the latest
+finalized point and B is not read. Under a genesis start, block zero counts only when the last
+milestone finalizes it. A B snapshot that is unknown or that B does not commit refuses the conflict.
+A B head that the chain neither stores nor holds as the anchor's head counts as no extra inbound.
+
+Why the check is needed. Alice and Bob post the anchor. Charlie joins and is seated. The first block
+B of his last milestone consumed his JOIN. Alice and Bob sign a side chain from the anchor that never
+consumes the JOIN. Its point F, at the height of a block X of Charlie's last milestone, is
+threshold-final over F's participants, which do not include Charlie. Without the check, any node
+whose final history is that side chain (for example a spectator that synced it) kills Charlie's
+honest dispute with the conflict. The fork does not reduce to Charlie's history
+([E2E-SyncInstallDecision.test.ts](../verification/tests/test/e2e/E2E-SyncInstallDecision.test.ts.md),
+the joiner case). The check refuses that conflict, because B consumed a JOIN of an address outside
+F's participants above F's inbound head.
+
+**Proposed, for the design owner (2026-12-04): keeping the conflict's JOIN refusal.** Who is
+slashed: a refused conflict slashes only its sender, and only when the sender can take part in
+disputes; Charlie's dispute stands and nobody else is slashed. A conflict that holds slashes S, the
+signers of F that also signed X or a block linked after it. The sender chooses B: an honest auditor
+names the lowest agreed block of the last milestone whose snapshot it holds, and the chain checks
+only that B is a block of that milestone and that the snapshot is the one B commits. In the case
+above every block of the last milestone is at or above its first block, which consumed the JOIN, so
+no choice of B avoids the refusal. Why the regression's mirror case is accepted while the conflict
+is refused: in the regression case below (a colluder's JOIN before a pending joiner L's) the kill of
+L's honest dispute does not cost L its seat, since the winning dispute still applies L's pending
+inbound and the kill slashes only the signers of both histories. In the conflict case the kill
+would end Charlie's seated history: the fork would not reduce to it. The design owner's point 2
+keeps such a check only when a concrete case requires it; this record is that case, and the
+decision to keep the check is his.
+
+The regression needs no such check. A JOIN outside F's participants that B consumed lies above F's
+inbound head on one linear inbound chain, so B's inbound height is above F's; the regression requires
+B's to be below F's.
+
+Residual, accepted and documented as before: a colluder can post its own JOIN from a fresh address
+and consume it in a divergent history above F; the conflict counter against that history is then
+refused ([`REQ-FP-7-4DD0D7.T9`](../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7.t9)).
+The check reads B's snapshot, not X's, and B is the lowest agreed block; its limits for an auditor
+that holds no snapshot of the last milestone are
+[`FIND-PRUNE-MILESTONE-1-5E7X27`](open-findings.md#find-prune-milestone-1-5e7x27).
+
+A colluder C whose JOIN comes before a pending joiner L's can build a side final point F' that
+consumes C's JOIN but not L's. B of L's honest forced-inclusion dispute consumed less inbound than F',
+so `DisputeFinalPointRegression` kills it. No JOIN is needed (a top-up counts too), and there is no
+minimum deposit. A
+JOIN consumed in a final block still needs its joiner's signature, so a finalized joiner stays
+protected. The harm to L is the submitter's slash (`_killDispute` adds it with
+`addOnChainSlashedParticipant`), not the kill: `_generateDisputeOutputState` applies pending inbound
+before slashes, so the winning dispute still admits L. Change of 2026-11-23: the kill
+spares the submitter and slashes only the addresses that signed both conflicting final points.
+The design owner decided (review of 2026-12-04) that the first valid kill wins and its slash set
+must not be empty; it need not slash more
+([`OQ-SPEC-KILL-SLASH-1-SKT6EY`](../specification/open-questions.md#oq-spec-kill-slash-1-skt6ey)).
+Landed (2026-11-26): both final-history kills slash their set S
+([fraud-proofs.md §3](../specification/disputes/fraud-proofs.md)), so L's honest dispute killed by
+C's side final point slashes only the addresses that signed both F' and B, never L by its
+submission alone. The remaining limits of S are
+[`FIND-DISPUTE-9-2T8SPQ`](open-findings.md#find-dispute-9-2t8spq),
+[`FIND-DISPUTE-10-HS949A`](open-findings.md#find-dispute-10-hs949a) and
+[`FIND-DISPUTE-11-2VZK00`](open-findings.md#find-dispute-11-2vzk00)
+([`REQ-FP-7-4DD0D7.T10`](../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7.t10)).
+
+Kill robustness (2026-11-26): a missing inbound block inside the sender's own final proof F, in
+either kill, reverts with `ErrorInboundMessageBlockNotStored` and slashes nobody; the dispute's own
+walk still answers "not linked". The regression proof names no inbound block between the two heads
+and walks no run between them; a hop of B whose consumed inbound run the chain does not store does
+not prove B final, so the regression is refused. The conflict walks the stored run above F's head
+up to B's. The remaining gas limits are
+[`FIND-DISPUTE-7-5XSA8H`](open-findings.md#find-dispute-7-5xsa8h) and
+[`FIND-DISPUTE-8-QQK4MA`](open-findings.md#find-dispute-8-qqk4ma).
+
+A padding attacker cannot push the kill past one transaction's calldata: dispute uploads are capped
+at `maxDisputeUploadBytes` (a deploy parameter, default 30,720 bytes of encoded dispute), so a D at
+the cap plus an F of 4 hops signed by 32 participants fits 64 KiB. The finding is resolved for a
+padding attacker only while that cap holds; an F above 4 hops is the residual of
+[`FIND-CALLDATA-1-SZ02TK`](open-findings.md#find-calldata-1-sz02tk).
+
+**Evidence:**
 [DisputeFinalPointRegression.t.sol](../verification/tests/test/V1/StateChannelDiamondProxy/DisputeFinalPointRegression.t.sol.md)
-builds the case with a proposed proof struct and fails on its last assertion today. It is skipped
-(`vm.skip(true)`) until the kill lands.
+kills the finding's side chain and keeps L's final history in the reduction, with kill, control,
+lookup and cost cases;
+[DisputeValidationService.test.ts](../verification/tests/test/unit/DisputeValidationService.test.ts.md)
+and
+[E2E-DisputeFinalPointRegression.test.ts](../verification/tests/test/e2e/disputeValidation/E2E-DisputeFinalPointRegression.test.ts.md)
+cover the auditor and the on-chain kill by the seated joiner's node.
+[DisputeWindowAdmission.t.sol](../verification/tests/test/V1/StateChannelDiamondProxy/DisputeWindowAdmission.t.sol.md)
+refuses an upload above the cap, and
+[uploadSizeCap.test.ts](../verification/tests/test/e2e/disputeValidation/uploadRevert/uploadSizeCap.test.ts.md)
+commits an honest dispute at the cap.
 
-**Exit:** Implement the `DisputeFinalPointRegression` kill, replace the test's proposed struct and
-proof-type slot with the real ones, remove the skip, and the test passes. Then add its requirement
-and test mapping in the specification and verification layers.
+<a id="find-dispute-7-5xsa8h"></a>
+
+### FIND-DISPUTE-7-5XSA8H
+
+**Limit:** the `DisputeFinalPointRegression` kill's gas is linear in F's own walk plus the walk of
+the dispute's last milestone cut to start at B. Since 2026-12-04 it walks no run between B's and F's
+inbound heads. Measured on the forge cost cases (2026-11-26): F's walk costs about 13,051 gas per
+inbound block it consumes. A long F still costs its own walk.
+
+**Status:** Open; low. Known limit, recorded with its measured numbers above.
+
+**Evidence:**
+[DisputeFinalPointRegression.t.sol](../verification/tests/test/V1/StateChannelDiamondProxy/DisputeFinalPointRegression.t.sol.md)
+(`test_regression_largestKillOfOneParticipantSetWithinTheCalldataLimitFitsTheGasLimit`).
+
+<a id="find-dispute-8-qqk4ma"></a>
+
+### FIND-DISPUTE-8-QQK4MA
+
+**Limit:** the `DisputeConflictsWithFinalState` kill keeps its walk of the inbound blocks above F's
+inbound head up to B's (the conflict direction has no hint). Measured (2026-11-26):
+about 11,751 gas per top-up block, 1,271,558 gas for a full kill over 64 top-ups in a five-party
+channel, so about 1,480 top-ups exhaust a 17,916,000-gas transaction. Colluders who consume more
+top-ups than that above an honest final point make the conflict kill unsendable.
+
+**Status:** Open; medium. Decided (2026-12-04): implementation choice; no design-owner rule covers
+kill gas. No hint, no refusal past a bound and no per-block counter: the conflict kill must prove
+that no new joiner's JOIN lies in the walked interval, and a hint can prove only that one exists, so
+the walk stays. The measured count is above.
+
+**Evidence:**
+[DisputeFinalPointRegression.t.sol](../verification/tests/test/V1/StateChannelDiamondProxy/DisputeFinalPointRegression.t.sol.md)
+(`test_conflict_killWalksEveryTopUpAboveTheFinalPointsInbound`).
+
+<a id="find-dispute-9-2t8spq"></a>
+
+### FIND-DISPUTE-9-2T8SPQ
+
+**Limit:** the regression kill's set S is U_F intersected with the signers that the threshold walk
+of the dispute counts from its agreed block B (B and the blocks linked after it in B's milestone). U_F
+counts the joiners whose JOIN F consumed. A joiner that signed F and also signed a block of that
+milestone (for example because it followed the side history before F became visible to it) is in S
+and is slashed with the colluders, although it never proposed either history. The rule is the
+decided one ([`OQ-SPEC-KILL-SLASH-1-SKT6EY`](../specification/open-questions.md#oq-spec-kill-slash-1-skt6ey)):
+signing both conflicting histories is the offense.
+
+**Status:** Open; low. Documented, not fixed: signing both final points is objective
+equivocation, and a node that persists its head never signs both.
+
+**Evidence:**
+[DisputeFinalPointRegression.t.sol](../verification/tests/test/V1/StateChannelDiamondProxy/DisputeFinalPointRegression.t.sol.md)
+(`test_K16_victimsDisputeWithTheSideChainItSyncedIsKilledAndOnlyTheDoubleSignersAreSlashed`),
+[DisputeConflictsWithFinalState.t.sol](../verification/tests/test/V1/StateChannelDiamondProxy/DisputeConflictsWithFinalState.t.sol.md)
+(`test_case1_honestJoinersDisputeKilledByASideFinalPointSlashesOnlyTheDoubleSigners`).
+
+<a id="find-dispute-10-hs949a"></a>
+
+### FIND-DISPUTE-10-HS949A
+
+**Limit:** a final-history kill slashes only S, and holds only when S is not empty. S has one
+rule: F's signers among the signers of the conflicting block X (B for a regression) and of the
+blocks linked after it in X's milestone. The kill spares its submitter, anyone can send it, and a later kill of the same dispute is
+a no-op. A colluder can therefore send the first kill with a conflicting block of its choice whose S
+is small, and the disputer and the other colluders leave the window without a slash, where any other
+dispute counter would slash the disputer. The kill still removes the dispute, so it gains no
+reduction outcome; it only avoids the slash. A kill whose S is empty is refused and costs its sender.
+
+**Status:** Accepted by the design owner (review of 2026-12-04): "I accept that some other
+responsible signers may not be slashed by that first kill, but at least one proven responsible
+signer must be slashed: an empty slash set is not sufficient."
+([`OQ-SPEC-KILL-SLASH-1-SKT6EY`](../specification/open-questions.md#oq-spec-kill-slash-1-skt6ey)).
+
+**Evidence:**
+[DisputeConflictsWithFinalState.t.sol](../verification/tests/test/V1/StateChannelDiamondProxy/DisputeConflictsWithFinalState.t.sol.md)
+(`test_slashSet_disputeHopBelowItsThresholdSlashesItsSignersInFinalsSet`,
+`test_slashSet_hopSignedOnlyByNewMembersGivesAnEmptySetAndDoesNotKill`,
+`test_slashSet_killThatSlashesAfterARefusedEmptySetKillLands`,
+`test_slashSet_firstAcceptedCounterSlashesItsSetAndALargerSecondIsANoOp`).
+
+<a id="find-dispute-11-2vzk00"></a>
+
+### FIND-DISPUTE-11-2VZK00
+
+**Limit:** a node that restarts without persistence, synchronizes another branch and signs on it
+can sign two conflicting histories without intent. It is then in the set S of a final-history kill
+and is slashed.
+
+**Status:** Resolved: out of scope by the design owner's decision (2026-12-02). Restart and
+persistence cases are not part of this card's design and do not justify it. The slash set itself
+was decided in
+[`OQ-SPEC-KILL-SLASH-1-SKT6EY`](../specification/open-questions.md#oq-spec-kill-slash-1-skt6ey).
+
+**Evidence:** S is F's signers among the signers of the conflicting block and of the blocks linked
+after it in its milestone ([fraud-proofs.md §3](../specification/disputes/fraud-proofs.md)). A
+conflicting block that only one node signed puts that node in S only with the others who built on
+that block. A tail block that only one node
+signed, with no linked block after it, still puts that node in S alone. `BlockDoubleSign` already
+reaches a node that signs a second block at one height, without this kill.
+
+<a id="find-dispute-12-v556w3"></a>
+
+### FIND-DISPUTE-12-V556W3
+
+**Limit:** the chain's `BlockDoubleSign` proof slashes any signer whose two signatures cover two
+different blocks at one `(forkId, height)`, author or co-signer. The node detected a double sign only
+when both blocks had the same author, so a co-signer of two different blocks at one height (card
+case 2, a tail-block conflict) was never reported, although the chain would slash it.
+
+**Status:** Resolved (2026-11-26 and 2026-11-28; off-chain only). Decided (2026-12-04):
+implementation choice under the design owner's rule. The block
+pipeline proves every signer of both blocks at one coordinate except the node itself
+([`REQ-BLOCK-PIPE-2-PCXNT6` (Complete pre-execution validation)](../specification/block-progression/block-processing.md#req-block-pipe-2-pcxnt6)), and a sync proof kept out does the same against the node's own blocks
+([`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](../specification/peer-communication/synchronization.md#req-sync-5-m7w6jx)): live and forward sync dispute at once, dispute replay's proofs ride
+with the auditor's own upload, only-reverse sync only keeps them. Residual: only the node's own
+held blocks are compared: below its final point only those of the hop runs are held, so another height
+there shows no double sign, and a non-participant only keeps the proofs.
+
+**Evidence:**
+[FraudProofFacet.t.sol](../verification/tests/test/V1/StateChannelDiamondProxy/FraudProofFacet.t.sol.md)
+(`test_applyFraudProofs_blockDoubleSignByACoSignerSlashesTheCoSignerNotTheAuthor`) shows the chain
+side; [ValidationService.test.ts](../verification/tests/test/unit/ValidationService.test.ts.md),
+[SpectateSyncProofStart.test.ts](../verification/tests/test/unit/SpectateSyncProofStart.test.ts.md) and
+[E2E-FraudProofsBlockConfirmation.test.ts](../verification/tests/test/e2e/E2E-FraudProofsBlockConfirmation.test.ts.md)
+show the node side.
+
+<a id="find-dispute-13-1bw4sw"></a>
+
+### FIND-DISPUTE-13-1BW4SW
+
+**Limit:** a `DisputeFinalPointRegression` kill whose final hop's union U_F holds 64 participants
+can exceed one transaction's gas. Measured (2026-11-27): two disjoint sets of 32 participants swap
+at every hop of F, each hop consumes 32 single-JOIN inbound blocks, so U_F holds 64 addresses; B
+skipped every inbound block F consumed, and all 64 sign B. With the most such hops that fit the
+64 KiB calldata limit next to the side dispute, the kill records 64 slashes and costs 18,315,525
+gas, above the peer3 parachain's 17,916,000. The 32-participant case of
+[`REQ-FP-7-4DD0D7.T11.P12`](../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7.t11.p12)
+still fits. The node checks a kill's calldata size, not its gas, before the send
+(`DisputeManager.encodeKill`), so such a kill reaches its send and cannot land.
+
+**Status:** Open; low. Known limit (2026-12-04), not a decision: it holds on the expectation that a
+channel does not reach 32 participants or more than 3–4 hops in one final proof; no design-owner
+rule covers that expectation. No design change; the measuring case is not kept in the suite.
+
+**Evidence:** none in the suite. The kept cost case,
+[DisputeFinalPointRegression.t.sol](../verification/tests/test/V1/StateChannelDiamondProxy/DisputeFinalPointRegression.t.sol.md)
+(`test_regression_largestKillOfOneParticipantSetWithinTheCalldataLimitFitsTheGasLimit`), covers 32
+participants only.
 
 <a id="find-events-1-3jf8fm"></a>
 
@@ -3062,18 +3633,22 @@ with a forge case that joins an unopened channel ID.
 
 ### FIND-MIRROR-DISPUTE-CLEAR-1-SEWPKN
 
-**Defect:** Open (2026-11-23), found by reading only. `_clearDisputeData` deletes the dispute
-windows of the forks listed in `disputedForks`, and only `DisputeManagerFacet` pushes to that list.
+**Defect (2026-11-23):** `_clearDisputeData` deletes the dispute windows of the forks listed in
+`disputedForks`, and only `DisputeManagerFacet` pushed to that list.
 [`LocalDiamond`](../implementation/source/contracts/V1/StateChannelDiamondProxy/LocalDiamond.sol.md)
-`onDisputeCommitted` and `persistDisputeWindow` write windows but never record the fork, so on
-`ChannelStorageCleared` the mirror deletes its on-chain slashes but keeps every dispute window the
-chain deleted. Mirror reads keyed by an old fork (`_isForkDisputed`, `_getGenesisTimestamp`) can then
-differ from the chain, against
-[`REQ-MIRROR-1-XCY9CB` (Constrained equivalence)](../specification/enforcement/local-mirror.md#req-mirror-1-xcy9cb). No
-peer-visible verdict change has been shown.
+`onDisputeCommitted` and `persistDisputeWindow` wrote windows but never recorded the fork, so on
+`ChannelStorageCleared` the mirror kept every dispute window the chain deleted, against
+[`REQ-MIRROR-1-XCY9CB` (Constrained equivalence)](../specification/enforcement/local-mirror.md#req-mirror-1-xcy9cb).
+A fork the chain anchor left then stayed disputed in the mirror and, while the release waited for that, was never
+deleted (since 2026-12-01 the release does not wait; [`REQ-PROOFSTORE-8-R38KY5` (History pruning)](../specification/storage/proof-store.md#req-proofstore-8-r38ky5); a four-peer pool run, 2026-11-28).
 
-**Proposed direction:** Record the fork in `disputedForks` when the mirror first creates its window,
-with a forge case that clears storage after a mirrored dispute.
+**Fix (2026-11-29, commit `9d46648bf`):** both mirror writers list the fork in `disputedForks` when
+they first create its window, as the facet does. The forge cases
+[`UNIT-TEST-LOCAL-DIAMOND-1-PJE47M`](../implementation/source/contracts/V1/StateChannelDiamondProxy/LocalDiamond.sol.md#unit-test-local-diamond-1-pje47m)
+P10–P12 clear storage after a mirrored window and find it deleted, and
+[`REQ-PROOFSTORE-8-R38KY5.T1.P11`](../specification/storage/proof-store.md#req-proofstore-8-r38ky5.t1.p11) now has its test.
+
+**Status:** _Resolved (2026-11-29)._
 
 <a id="find-deploy-1-t2xfrk"></a>
 
@@ -3210,3 +3785,208 @@ Required evidence: [`REQ-SYNC-1-T2589H.T1.P16`](../specification/peer-communicat
 outcomes and best-effort gossip.
 
 The old queued-exclusion implementation and its unsupported whole-tree coverage credit have been removed. The current [service contract](../implementation/source/src/rpc/internal/services/logger/LoggerService.ts.md) has no per-origin summary. Its [exact tests](../verification/tests/test/utils/logging/LoggerService.test.ts.md) observe local outcomes, generation behavior and receiver arrivals. This disposition does not claim that the former algorithm was correct.
+
+<a id="find-block-pipe-1-papn2b"></a>
+
+### FIND-BLOCK-PIPE-1-PAPN2B — A block deferred for a missing inbound run is retried without a pause
+
+When a counter-signature can be judged only with an earlier consumed inbound run on this node's
+own hop that the node lacks after event recovery, the block returns to the queue with no verdict
+([`REQ-BLOCK-PIPE-11-DCHAJ2` (Signature admission by participant union)](../specification/block-progression/block-processing.md#req-block-pipe-11-dchaj2)).
+The queue drain then takes the same next-height entry again at once. Every retry repeats the chain
+log search for the run; a live retry also re-executes the transition. Neither path has a time
+limit: the live entry's queue deadline is re-armed on every restore, and a next-height entry is
+executed again at its deadline instead of evicted; the stored-block merge settles the restored entry
+as a past block, which schedules the merge again. Both retry until the run is stored. A failed
+chain read during the retry throws, and the dequeued entry is lost. One stray signature merged
+into the next-height entry can therefore stall a node that lacks the run at that height and flood
+its RPC provider with log searches.
+
+The honest trigger is removed: both hops end at the block's previous snapshot, so the run a block
+carries is never needed, and a run missing only on the hop from the fork genesis strips the
+signature without a retry. What remains is a run genuinely missing on the node's own hop. Every
+block a node executed stored its run, and a synced node's final point is at or above its installed
+point, so an honest node reaches it only when it proves no local final point and its hop from the
+chain anchor crosses runs below its installed point.
+
+**Status:** Open. Residual accepted by an engineer decision: no event wake (no existing wait
+mechanism fits, and a wake needs a new entry marker). Remaining directions, none chosen: (1) back
+off the retry for a deferred entry; (2) bound both retry paths by a fixed queue lifetime; (3) keep
+the entry when the chain read fails.
+
+<a id="find-sync-reverse-join-1-rmcaqe"></a>
+
+### FIND-SYNC-REVERSE-JOIN-1-RMCAQE — The reverse regression kill misses a JOIN the requester never stored
+
+A served proof is judged in the reverse direction against the requester's own proof
+([`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](../specification/peer-communication/synchronization.md#req-sync-5-m7w6jx)).
+The regression kill there names the skipped JOIN from the requester's own stored inbound blocks
+only. Those blocks come only from the chain events the requester observed; a sync adds only the
+inbound blocks of the history it installs. A requester that adopted a side chain by sync, and so
+never stored the JOIN that side chain skipped, sees no regression kill. It does not dispute that
+fork, and so keeps signing on it, until its inbound store holds the JOIN; the next sync request asks again. The planned test
+[`REQ-SYNC-5-M7W6JX.T2.P7`](../specification/peer-communication/synchronization.md#req-sync-5-m7w6jx.t2.p7)
+covers only a requester that holds the JOIN. The case without it has no test.
+
+**Status:** Open; narrowed (2026-12-04). The kill is fixed: the regression kill no longer names a
+JOIN, the chain proves the agreed block final and compares the inbound heights it stores itself.
+The requester looks both inbound heads up in its own store only to skip a chain check it can rule
+out, and a head it does not hold goes to the chain. A requester that never stored the JOIN therefore
+still sees the kill and asks to dispute; the planned test
+[`REQ-SYNC-5-M7W6JX.T2.P11`](../specification/peer-communication/synchronization.md#req-sync-5-m7w6jx.t2.p11)
+covers it. Residual, not fixed: the requester's own dispute carries the inbound run up to the
+chain's head, which holds the JOIN, and its event recovery searches logs only from its latest
+state's timestamp. A side chain built after the JOIN was posted puts the JOIN's log before that
+timestamp, so the dispute build throws until the requester holds the JOIN. The test lets the JOIN
+arrive before it releases the build.
+
+<a id="find-sync-sidechain-2-c50pxj"></a>
+
+### FIND-SYNC-SIDECHAIN-2-C50PXJ — Divergences the conflicting-final-histories proof does not cover
+
+A participant that detects by sync that a served threshold-final history conflicts with its own
+final history sends the proof of the two conflicting final histories with its dispute upload in one
+transaction, or the proof alone first when the two do not fit one ([`REQ-FP-10-2FZ8GT` (Two conflicting final histories)](../specification/disputes/fraud-proofs.md#req-fp-10-2fz8gt),
+[`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](../specification/peer-communication/synchronization.md#req-sync-5-m7w6jx)).
+These divergences get no such proof:
+
+- **Re-root conflict.** A conflict found against a history rooted at an earlier chain anchor has
+  no chain path: the chain stores only the current anchor, and both walks start from it.
+- **Signature-level double signature.** Two signatures by one signer over one message have no
+  on-chain proof type; they are punished off chain only (`SignerRecoveryCache`, `P2PManager`).
+- **Own history loses only.** When only the reverse kill holds, the node disputes without the
+  proof: the reverse kill's set comes from the node's own history, so the received proof is not
+  the history H the chain would judge.
+- **Pruned inbound head.** A history whose inbound head the chain pruned cannot be proven: the
+  judgement reverts with `ErrorInboundMessageBlockNotStored` and the node sends no proof.
+
+Known limits of the built path (2026-12-04, updated 2026-12-05), not decisions: a proof built on a
+chain snapshot that then moves reverts the call with `RaceConditionAnchorSnapshotMoved`. Built
+(2026-12-05): each dispute build that reads a stored proof whose anchor is no longer the chain's
+builds it again on the current snapshot from H, its evidence and its kill
+(`DisputeBuilder.rebuildFinalHistoriesProof` calls `proveConflictingFinalHistories`). The rebuilt
+proof holds only when the new anchor block lies on H's run and on the run of the kill's final
+history, and the kill still holds above it; it is left out, with a warning, when the anchor moved to
+or past the divergence, past H's latest block, or onto a block H or the final history does not
+hold, or when the kill no longer holds there. A rebuilt proof then follows the delivery rule of the
+fraud proofs, so one too large to send alone is not sent. **Proposed, for the design owner (2026-12-05):**
+every dispute build rebuilds a stale proof, not only the retry after the refusal, and the rebuilt
+proof is not stored; the stored proof stays as received. Each stored proof is judged once per chain
+snapshot. A slash set that holds the sending node's own address, which arises only when the
+node's own key signed both histories, slashes the sender in the same call and its own upload then
+fails.
+
+Checked (2026-12-04):
+
+- **Exit-hop conflict in the unit case.** The unit case where a relay serves a proof that ends below
+  the participant's own final point (an exit-hop conflict) never uploaded its dispute. The
+  seated-joiner staging suppresses the requester's dispute initiation. This is not a defect. The
+  test now restores initiation and asserts the committed dispute, sent as `applyFraudProofs` with
+  `uploadDisputeWithCalldata` in one multicall.
+- **Oversized fraud proofs with the upload.** Built (2026-12-05) as the kill's delivery rule applied
+  to the fraud proofs ([dispute processing](../specification/disputes/dispute-processing.md#stage-2--construction-and-submission-disputer-role)):
+  `DisputeManager.planDelivery` measures `[applyFraudProofs, upload]` with `planKillDelivery`. At 32
+  participants the proof alone is 40,868 bytes (conflict form) or 43,172 bytes (regression form), so
+  with an upload at its 30,720-byte cap the pair passes the 65,536-byte calldata bound; the proof
+  then goes alone first and is mined, and the upload lists its slashes. Fraud proofs too large alone
+  are not sent, and the upload is built again without them and their slashes. **Proposed, for the
+  design owner (2026-12-05):** a lone send refused with `RaceConditionBlockHeightTooOld` or
+  `RaceConditionAnchorSnapshotMoved` is handled as the upload's refusal, so the dispute is built
+  again; any other failure lets the upload go without the proofs' slashes and is rethrown after the
+  upload, its retry and a lone kill's failure. An upload left without the proofs that were its
+  only reason asks for an open dispute window, so the chain refuses it while none is open. The
+  known limits of this delivery are stated once, in
+  [dispute processing](../specification/disputes/dispute-processing.md#stage-2--construction-and-submission-disputer-role) step 6.
+
+**Status:** Open (2026-12-04), for the design owner; known limit, no chain path today.
+
+## Follow-ups from the design owner's review of 2026-12-04
+
+These follow-ups are tracked outside this change. Each record states the current behaviour and what
+the follow-up must settle.
+
+<a id="find-sign-marker-1-dz7169"></a>
+
+### FIND-SIGN-MARKER-1-DZ7169 — Signing on a disputed fork after a successful upload retry
+
+**Defect:** the design owner accepts this as a bug (review of 2026-12-04, point 7): when an upload
+retry succeeds, the dispute marker of the fork must stay set, so the node neither produces nor
+co-signs newer blocks on that fork. The path is traced but not reproduced.
+
+**Status:** Open (2026-12-04), follow-up; needs a reproduction and a fix.
+
+<a id="find-audit-release-1-bp6r9n"></a>
+
+### FIND-AUDIT-RELEASE-1-BP6R9N — Release of audit results
+
+**Limit:** a fork's audit results are dropped only when the fork is released. The design owner asks
+that audit results be released once the audit and the reduction are complete (review of 2026-12-04,
+point 9).
+
+**Status:** Open (2026-12-04), follow-up.
+
+<a id="find-exited-final-1-189ka1"></a>
+
+### FIND-EXITED-FINAL-1-189KA1 — The finalized-block argument with an exited participant
+
+**Limit:** an exited author that submits an older view and signed nothing later is not killed for
+being behind (review of 2026-12-04, point 3). The argument that blocks after the exit become final
+without the exited participant's signature, and that no kill follows from that, is not yet verified
+against the kills and the omission rule.
+
+**Status:** Open (2026-12-04), follow-up; verification of the argument.
+
+<a id="find-prune-coverage-1-sgpxxp"></a>
+
+### FIND-PRUNE-COVERAGE-1-SGPXXP — Pruning coverage for blocks, snapshots and full states
+
+**Limit:** pruning runs with every write of the stored proof, but no review has checked that every
+store of blocks, snapshots and full states is pruned by it, and that the active unfinalized tail is
+kept (review of 2026-12-04, point 9).
+
+**Status:** Open (2026-12-04), follow-up; review.
+
+<a id="find-old-fork-prune-1-fe7gs3"></a>
+
+### FIND-OLD-FORK-PRUNE-1-FE7GS3 — Pruning old-fork history at the reduction
+
+**Limit:** the history of a left fork is released only when the chain anchor leaves it, so a fork
+that never held the anchor is kept
+([`FIND-LEFT-FORK-1-5KN298`](open-findings.md#find-left-fork-1-5kn298)). The design owner asks that
+old-fork history be pruned at the reduction transition, also for forks that never became the
+anchor, while the active tail needed to continue building is kept (review of 2026-12-04, point 9).
+
+**Status:** Open (2026-12-04), follow-up.
+
+<a id="find-snapshot-post-coord-1-0m4rf9"></a>
+
+### FIND-SNAPSHOT-POST-COORD-1-0M4RF9 — Coordinated size-triggered snapshot posting
+
+**Limit:** every due participant posts the size-triggered snapshot; the chain takes one post and
+refuses the others, which costs their gas (review of 2026-12-04, point 6). Coordinating who posts is
+future work.
+
+**Status:** Open (2026-12-04), follow-up.
+
+<a id="find-sync-blacklist-1-dttsqs"></a>
+
+### FIND-SYNC-BLACKLIST-1-DTTSQS — Blacklisting an honest responder during unsettled reductions
+
+**Limit:** a requester can reject and blacklist an honest responder whose verifiable proof and data
+follow a local reduction that is ahead of the settlement on chain. The design owner accepts the current behaviour for
+now (review of 2026-12-04, point 9): the requester should verify the proof and reach the same local
+result. The general rejection policy is
+[`FIND-SYNC-BLACKLIST-1-63NAMV`](open-findings.md#find-sync-blacklist-1-63namv).
+
+**Status:** Accepted for now by the design owner (2026-12-04); high-priority follow-up.
+
+<a id="find-reduce-data-1-a5dffy"></a>
+
+### FIND-REDUCE-DATA-1-A5DFFY — Reduce data that is not held
+
+**Limit:** reduce data that is not held is no result and is asked again. This is current behaviour
+only; it is not accepted. The design owner asks that an honest participant keep what the reduction
+needs, and that a missing required winning state be an invariant error, not ordinary deferral
+(review of 2026-12-04, point 9).
+
+**Status:** Open (2026-12-04), follow-up; not accepted.

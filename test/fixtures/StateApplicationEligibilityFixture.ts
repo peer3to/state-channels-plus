@@ -1,10 +1,36 @@
 import { buildAndEncodeBlock } from "../factory";
+import StateSnapshot from "@/models/StateSnapshot";
 import { SourceEligibility } from "@/stateManager/membership/MembershipService";
 import { BlockOrigin } from "@/storage/QueueStorage";
+import type { BlockHeight } from "@/types/types";
+import { Codec, Type } from "@/utils";
 // @spec-test-coverage-ignore: shared fixture triggers production behavior; executable evidence belongs to its calling test declarations
+import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import { MathTestSession } from "@test/harness";
 import { expect } from "chai";
 import { ethers } from "ethers";
+
+/**
+ * Peer `peerIndex`'s block at `height` and the snapshot after it with its
+ * state, encoded: what the peer executed there, also once its final point
+ * passed the block and pruning dropped them. Read before the history moves on.
+ */
+export async function readExecutedBlockPoint(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    height: BlockHeight
+) {
+    const query = h.control(h.getPeer(peerIndex)).query;
+    const block = await query
+        .getBlockByHeight(h.activeForkId!, height)
+        .request();
+    expect(block, `peer ${peerIndex} executed a block at ${height}`).to.exist;
+    const point = await query
+        .getExecutedPoint(block!.stateSnapshotHash)
+        .request();
+    expect(point, `peer ${peerIndex} had the snapshot after it`).to.exist;
+    return { block: block!, point: point! };
+}
 
 export async function assertStateApplicationCache(
     mode: "success" | "failed-read" | "failed-chain-read"
@@ -27,31 +53,31 @@ export async function assertStateApplicationCache(
             : ethers.Wallet.createRandom().address;
     const historicalHeight =
         mode === "failed-chain-read"
-            ? await h.execOnHost(h.getPeer(observer.index), (sm) =>
-                  sm.storage.blocks.getLatestBlockHeight(sm.forkId)
+            ? await h.execOnHost(
+                  h.getPeer(observer.index),
+                  (sm) => sm.stateProofModule.nextHeight(sm.forkId) - 1
               )
             : 0;
+    // the state before the insert, held until the read below
+    const { point } = await readExecutedBlockPoint(
+        h,
+        observer.index,
+        historicalHeight
+    );
     await h.transition.insertParticipantOffChain(newcomer, 0n, {
         waitForPeers: [...new Set([0, 1, observer.index])],
         waitForFinalization: false
     });
     const result = await h.execOnHost(
         h.getPeer(observer.index),
-        async (sm, args) =>
+        async (sm, args, { Codec, Type }) =>
             sm.withMutex(
                 async () => {
-                    const historical = sm.storage.blocks.getBlock(
-                        sm.forkId,
-                        args.historicalHeight
-                    )!;
-                    const model =
-                        sm.storage.stateSnapshots.getStateSnapshotByHash(
-                            historical.stateSnapshotHash
-                        )!;
-                    const encodedState =
-                        sm.storage.stateMachineStates.getStateMachineState(
-                            model.stateMachineStateHash
-                        )!;
+                    const historical = Codec.decode(
+                        args.encodedSnapshot,
+                        Type.StateSnapshot
+                    );
+                    const encodedState = args.encodedState;
                     const machine = sm.diamondStateMachine;
                     const before = {
                         encodedState: String(await machine.getState()),
@@ -107,7 +133,7 @@ export async function assertStateApplicationCache(
                     };
                     try {
                         await sm.stateApplicationService.unsafeSetLatestState(
-                            model.toStruct(),
+                            historical,
                             encodedState
                         );
                     } catch {
@@ -138,7 +164,7 @@ export async function assertStateApplicationCache(
                 },
                 { taskName: "StateApplicationEligibilityFixture" }
             ),
-        { newcomer, mode, historicalHeight }
+        { newcomer, mode, ...point }
     );
     expect(result.before.eligibility).to.equal(SourceEligibility.ELIGIBLE);
     if (mode === "success") {
@@ -164,6 +190,8 @@ export async function assertCacheDuringSnapshotPreparation() {
         waitForPeers: [0, 1],
         waitForFinalization: false
     });
+    // the state after the first insert, held until it is applied below
+    const { point } = await readExecutedBlockPoint(h, 0, 0);
     await h.transition.insertParticipantOffChain(removed, 0n, {
         waitForPeers: [0, 1],
         waitForFinalization: false
@@ -175,25 +203,19 @@ export async function assertCacheDuringSnapshotPreparation() {
         "stateApplicationInspection"
     );
     await control.stub.observeAdmission().request();
-    const application = h.execOnHost(observer, (sm) =>
-        sm.withMutex(
-            async () => {
-                const block = sm.storage.blocks.getBlock(sm.forkId, 0)!;
-                const snapshot =
-                    sm.storage.stateSnapshots.getStateSnapshotByHash(
-                        block.stateSnapshotHash
-                    )!;
-                const encodedState =
-                    sm.storage.stateMachineStates.getStateMachineState(
-                        snapshot.stateMachineStateHash
-                    )!;
-                await sm.stateApplicationService.unsafeSetLatestState(
-                    snapshot.toStruct(),
-                    encodedState
-                );
-            },
-            { taskName: "heldSnapshotPreparation" }
-        )
+    const application = h.execOnHost(
+        observer,
+        (sm, args, { Codec, Type }) =>
+            sm.withMutex(
+                async () => {
+                    await sm.stateApplicationService.unsafeSetLatestState(
+                        Codec.decode(args.encodedSnapshot, Type.StateSnapshot),
+                        args.encodedState
+                    );
+                },
+                { taskName: "heldSnapshotPreparation" }
+            ),
+        point
     );
     try {
         await hold.waitUntilEntered();
@@ -254,27 +276,22 @@ export async function assertReductionCache() {
     const h = MathTestSession.getHarness();
     await h.lifecycle.start(2, 1, { maxChannelParticipants: 3 });
     const newcomer = ethers.Wallet.createRandom().address;
+    // the state before the insert, held until the read below
+    const { point } = await readExecutedBlockPoint(h, 0, 0);
     await h.transition.insertParticipantOffChain(newcomer, 0n, {
         waitForPeers: [0, 1],
         waitForFinalization: false
     });
     const result = await h.execOnHost(
         h.getPeer(0),
-        (sm, args) =>
+        (sm, args, { Codec, Type }) =>
             sm.withMutex(
                 async () => {
-                    const historical = sm.storage.blocks.getBlock(
-                        sm.forkId,
-                        0
-                    )!;
-                    const snapshot =
-                        sm.storage.stateSnapshots.getStateSnapshotByHash(
-                            historical.stateSnapshotHash
-                        )!;
-                    const encodedState =
-                        sm.storage.stateMachineStates.getStateMachineState(
-                            snapshot.stateMachineStateHash
-                        )!;
+                    const snapshot = Codec.decode(
+                        args.encodedSnapshot,
+                        Type.StateSnapshot
+                    );
+                    const encodedState = args.encodedState;
                     const before =
                         sm.membershipService.getCachedSourceEligibility(
                             args.newcomer
@@ -283,8 +300,8 @@ export async function assertReductionCache() {
                     const applied =
                         await sm.stateApplicationService.unsafeApplyReductionGenesis(
                             {
-                                ...snapshot.toStruct(),
-                                forkId: snapshot.snapshotDataHash,
+                                ...snapshot,
+                                forkId: args.snapshotDataHash,
                                 blockHeight: 0
                             },
                             encodedState,
@@ -300,13 +317,19 @@ export async function assertReductionCache() {
                         forkAfter: sm.forkId,
                         published:
                             !!sm.storage.stateSnapshots.getGenesisSnapshotByForkId(
-                                snapshot.snapshotDataHash
+                                args.snapshotDataHash
                             )
                     };
                 },
                 { taskName: "reductionCache" }
             ),
-        { newcomer }
+        {
+            newcomer,
+            ...point,
+            snapshotDataHash: StateSnapshot.from(
+                Codec.decode(point.encodedSnapshot, Type.StateSnapshot)
+            ).snapshotDataHash
+        }
     );
     expect(result.applied).to.equal(true);
     expect(result.before).to.equal(SourceEligibility.ELIGIBLE);

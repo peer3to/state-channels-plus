@@ -262,6 +262,40 @@ export class AssertDisputeActions<
         ).to.equal(true);
     }
 
+    /** Each peer's local diamond mirrors exactly `addresses` as slashed on chain. */
+    async mirroredSlashesExactly(
+        peerIndices: number[],
+        addresses: string[]
+    ): Promise<void> {
+        for (const peerIndex of peerIndices) {
+            const mirrored = await this.harness
+                .control(this.harness.getPeer(peerIndex))
+                .query.getOnChainSlashedParticipants()
+                .request();
+            expect(
+                mirrored.map((address) => address.toLowerCase()),
+                `peer ${peerIndex}'s mirrored slashes`
+            ).to.have.members(
+                addresses.map((address) => address.toLowerCase())
+            );
+        }
+    }
+
+    /** No peer of `peerIndices` has blacklisted `address`. */
+    async notBlacklistedBy(
+        peerIndices: number[],
+        address: string
+    ): Promise<void> {
+        for (const peerIndex of peerIndices)
+            expect(
+                await this.harness
+                    .control(this.harness.getPeer(peerIndex))
+                    .query.isBlacklisted(address)
+                    .request(),
+                `peer ${peerIndex} blacklisted ${address}`
+            ).to.equal(false);
+    }
+
     async slashedOnChainExactly(addresses: string[]): Promise<void> {
         const slashed =
             await this.harness.channelManager.getOnChainSlashedParticipants(

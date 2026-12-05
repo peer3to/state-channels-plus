@@ -45,25 +45,14 @@ async function invalidTransitionProof(
         ? (previous.stateSnapshotHash as Hash)
         : await observer.query.getGenesisSnapshotHash(forkId).request();
     const stored = await observer.query
-        .getStateSnapshotStructByHash(previousSnapshotHash!)
+        .getExecutedPoint(previousSnapshotHash!)
         .request();
-    expect(
-        stored,
-        `predecessor snapshot of block ${height} stored`
-    ).to.not.equal(null);
+    expect(stored, `predecessor point of block ${height}`).to.not.equal(null);
     const previousSnapshot = Codec.decode(
         stored!.encodedSnapshot,
         Type.StateSnapshot
     );
-    const previousState = await observer.query
-        .getStateMachineState(
-            previousSnapshot.snapshotData.stateMachineStateHash as Hash
-        )
-        .request();
-    expect(
-        previousState,
-        `predecessor state of block ${height} stored`
-    ).to.not.equal(null);
+    const previousState = stored!.encodedState;
     if (forged) previousSnapshot.forkId = hash();
 
     return {
@@ -188,7 +177,7 @@ async function messageBlockHeights(h: MathPeerTestHarness) {
         );
         if (block.messageBlocks.length > 0) inbound.push(height);
         const stored = await query
-            .getStateSnapshotStructByHash(bundle!.stateSnapshotHash as Hash)
+            .getExecutedPoint(bundle!.stateSnapshotHash as Hash)
             .request();
         const outboundHeight = BigInt(
             Codec.decode(stored!.encodedSnapshot, Type.StateSnapshot)

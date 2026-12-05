@@ -13,8 +13,8 @@
 
 Classification
 
-- Setup: Decode each named error; unknown errors; non-revert failures; a mined revert without revert data retried with and without a caller `gasLimit`
-- Oracle: Named handlers fire exactly; unknowns report unhandled; decode robust; a retry with a caller `gasLimit` preflights and resends at that limit, one without preflights unlimited and resends at a fresh estimate
+- Setup: Decode each named error; unknown errors; non-revert failures; a mined revert without revert data retried with and without a caller `gasLimit`; a mined transaction re-executed with `reExecuteTransaction` with and without its capped limit, and one whose call still passes
+- Oracle: Named handlers fire exactly; unknowns report unhandled; decode robust; a retry with a caller `gasLimit` preflights and resends at that limit, one without preflights unlimited and resends at a fresh estimate; a re-execution returns the call's error (or undefined when it passes) and sends nothing
 
 - [ ] `UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P1` — RaceConditionChannelAlreadyOpen
 - [ ] `UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P2` — unknown error
@@ -58,6 +58,9 @@ Classification
 - [x] `UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P42` — a mined revert retried with the caller's `gasLimit` preflights at that limit; a preflight that reverts at that limit sends no second transaction and reports unhandled
 - [x] `UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P43` — a mined revert retried with the caller's `gasLimit` whose preflight passes is resent at that `gasLimit`
 - [x] `UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P44` — a mined revert retried without a caller `gasLimit` preflights without a limit and is resent at a fresh estimate
+- [x] `UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P45` — `reExecuteTransaction` of a mined transaction that failed with no revert data, without a limit, returns the call's error that decodes as the chain's custom error
+- [x] `UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P46` — `reExecuteTransaction` with the capped limit the transaction was sent with runs out of gas at that limit: no reason decodes
+- [x] `UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P47` — `reExecuteTransaction` of a transaction whose call still passes returns undefined and sends nothing (the sender's nonce stays)
 
 ## UNIT-TEST-EVM-ERROR-HANDLER-2-9FDW1W
 

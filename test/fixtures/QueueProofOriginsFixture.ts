@@ -56,7 +56,7 @@ export async function assertHistoricalProofAfterSlash() {
                             hash: String(entry.block.hash),
                             origin: entry.origin,
                             sources: entry.sourcesToSignatures.size,
-                            participants: sm.storage
+                            participants: sm.stateProofModule
                                 .getParticipantsUnion(
                                     entry.block.coordinates,
                                     entry.block.stateSnapshotHash

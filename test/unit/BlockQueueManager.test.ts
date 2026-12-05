@@ -10,6 +10,7 @@ import {
     stagePrunedObserver,
     withQueuedBlockMadePast
 } from "@test/fixtures/PastBlockStaging";
+import { localFinalizedView } from "@test/fixtures/ProofOwnerStaging";
 import { assertDeployedMaximum } from "@test/fixtures/QueueDeploymentFixture";
 import {
     assertStoredTipCopyDrainsNextBlock,
@@ -24,6 +25,7 @@ import {
     assertSyncingAbsentSenderTakesOneStrike,
     stageAbsentGossipAcrossUnreducedWindow
 } from "@test/fixtures/QueueNetworkRetentionFixture";
+import { storedFinalBlock } from "@test/fixtures/StoredProofStaging";
 import { MathTestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -497,11 +499,10 @@ describe("Unit: BlockQueueManager", () => {
     describe("past blocks", function () {
         it("gossip: a genuine block at a free height below the next height → dropped: not queued, stored or executed, no sync probe, no source cut, no fraud proof", async function () {
             const h = MathTestSession.getHarness();
-            const { observer, source, forkId, pruned, prunedHeights } =
+            const { observer, source, forkId, pruned } =
                 await stagePrunedObserver(h, { stripStoredHead: false });
             const control = h.control(observer);
             // premise - height 1 is free below the next height
-            expect(prunedHeights).to.deep.equal([0, 1]);
             expect(
                 await control.query.getNextBlockHeight(forkId).request()
             ).to.equal(3);
@@ -525,8 +526,8 @@ describe("Unit: BlockQueueManager", () => {
                     await control.query.isBlockQueued(pruned.hash).request()
                 ).to.equal(false);
                 expect(
-                    await control.query.getBlockHashAt(forkId, 1).request()
-                ).to.equal(null);
+                    await control.query.isBlockHeld(forkId, 1).request()
+                ).to.equal(false);
                 expect(
                     await control.query.getNextBlockHeight(forkId).request()
                 ).to.equal(3);
@@ -572,13 +573,17 @@ describe("Unit: BlockQueueManager", () => {
                     })
                     .request()
             ).to.equal(true);
+            // the merged signatures make the head final. Its stored copy is
+            // read: the query keeps showing a block this test stripped as
+            // stripped once it leaves the tail
             await waitFor(
                 async () =>
-                    (await signers()).length ===
-                    head.confirmationSignerAddresses.length,
+                    (await localFinalizedView(h, observer.index))?.height === 2,
                 h.event.protocolEventTimeoutMs()
             );
-            expect(await signers()).to.have.members(
+            const final = (await storedFinalBlock(h, observer.index, forkId))!;
+            expect(final.hash).to.equal(head.hash);
+            expect(final.signers).to.have.members(
                 head.confirmationSignerAddresses
             );
             expect(
@@ -615,11 +620,8 @@ describe("Unit: BlockQueueManager", () => {
             expect(r.disputedForkIds).to.deep.equal([]);
             expect(r.restoreQueuedEntryCalled).to.equal(false);
             expect(
-                await h
-                    .control(observer)
-                    .query.getBlockHashAt(forkId, 1)
-                    .request()
-            ).to.equal(null);
+                await h.control(observer).query.isBlockHeld(forkId, 1).request()
+            ).to.equal(false);
         });
 
         it("queue expiry: a queued block whose height became free below the next height → dropped: no sync probe, no queue entry or stored block, no source cut, no fraud proof", async function () {

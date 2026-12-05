@@ -69,7 +69,13 @@ contract DisputeVerificationFacet is StateChannelCommon {
     /// Folds the committed disputes of one fork. `slashedParticipants` holds the slash candidates: the on-chain
     /// slashes up to the dispute window end and the disputes' listed slashes, deduplicated. The fold reads no
     /// participant set, so early, late, local and on-chain reducers fold the same candidates; only candidates that
-    /// are participants of the reduced latest state take effect (_generateDisputeOutputState).
+    /// are participants of the reduced latest state take effect (_generateDisputeOutputState). The timeout is the
+    /// lowest-height real timeout (participant set); disputes without a timeout claim take no part.
+    /// @dev Assumptions (disputes.md, "Assumptions of reduce"): every dispute that survives the kill period lies on
+    /// one history and its latest block is a valid transition, because a conflicting, stale (`NotLatestState`) or
+    /// invalid dispute is killed in the kill period. The ranking by `transactionCnt` then picks the latest state of
+    /// that history; the hash tie-break only keeps the result deterministic when the assumption fails. The kills are
+    /// transactions: when nobody sends one, a final history that consumed fewer inbound blocks can win by height.
     function reduce(Dispute[] memory disputes) public view returns (ReduceOutput memory reducedOutput) {
         require(disputes.length > 0, ErrorNoDisputesProvided());
         bytes32 channelId = disputes[0].input.channelId;
@@ -97,11 +103,11 @@ contract DisputeVerificationFacet is StateChannelCommon {
             inboundBlock = inboundMessageBlockMap[channelId][inboundHash];
         }
         reducedOutput.latestInboundMessageBlockHash = inboundHash;
-        // the snapshot's own inbound head -> take its height from the snapshot
-        SnapshotData storage snapshotData = stateSnapshots[channelId].snapshotData;
-        reducedOutput.latestInboundMessageBlockHeight = inboundHash == snapshotData.latestInboundMessageBlockHash
-            ? snapshotData.latestInboundMessageBlockHeight
-            : inboundBlock.blockHeight;
+        // A committed window's cut never passes the on-chain snapshot's inbound head: the prune below that head
+        // clears every dispute window, and a later window cuts at or after the head's time. The public `reduce` view
+        // without an expired window (an off-chain comparison) cuts before every block and walks to the zero hash or
+        // a pruned block, so a missing block reads height zero here instead of reverting.
+        (, reducedOutput.latestInboundMessageBlockHeight) = _resolveInboundHeight(channelId, inboundHash);
 
         uint256 selfRemovalCount;
         bool latestBlockInitialized;
@@ -150,9 +156,11 @@ contract DisputeVerificationFacet is StateChannelCommon {
             }
 
             // ***** reducedOutput.timeout *****
+            // a dispute without a timeout claim (participant 0) takes no part, so it never cancels a real timeout
             if (
-                reducedOutput.timeout.participant == address(0)
-                    || dispute.input.timeout.blockHeight < reducedOutput.timeout.blockHeight
+                dispute.input.timeout.participant != address(0)
+                    && (reducedOutput.timeout.participant == address(0)
+                        || dispute.input.timeout.blockHeight < reducedOutput.timeout.blockHeight)
             ) {
                 reducedOutput.timeout = dispute.input.timeout;
             }
@@ -279,8 +287,9 @@ contract DisputeVerificationFacet is StateChannelCommon {
         _commitToDisputeReducedResult(channelId, disputeWindow, winningForkId, block.timestamp - _getEvidenceTime());
     }
 
-    function killDispute(Dispute memory dispute) public {
-        _killDispute(dispute);
+    /// `slashDisputer` is false only for the final-history conflict kills, whose slashes are the dispatcher's set.
+    function killDispute(Dispute memory dispute, bool slashDisputer) public {
+        _killDispute(dispute, slashDisputer);
     }
 
     function reduceOutputToSnapshotData(
@@ -471,7 +480,11 @@ contract DisputeVerificationFacet is StateChannelCommon {
     ) public returns (bool) {
         ChannelBalance storage channelBalance = channelBalances[channelId];
         console.log("BALANCE 1");
-        Balance memory onChainDeposits = _resolveTotalDeposits(channelId, snapshotData.latestInboundMessageBlockHash);
+        // a dispute's latest state can name an inbound head that is not on chain: the check answers false then, so
+        // a missing block reads as zero deposits here instead of reverting
+        (bool hasDeposits, Balance memory onChainDeposits) =
+            _resolveTotalDeposits(channelId, snapshotData.latestInboundMessageBlockHash);
+        if (!hasDeposits) onChainDeposits = stateMachineImplementation.getZeroBalance();
         Balance memory onChainWithdrawals = channelBalance.totalWithdrawals;
         if (snapshotData.stateMachineStateHash != keccak256(encodedStateMachineState)) return false;
         console.log("BALANCE 2");
@@ -497,7 +510,7 @@ contract DisputeVerificationFacet is StateChannelCommon {
         return true;
     }
 
-    function _killDispute(Dispute memory dispute) internal {
+    function _killDispute(Dispute memory dispute, bool slashDisputer) internal {
         DisputeData storage disputeData = disputeData[dispute.input.channelId];
         bytes32 forkId = _getDisputeFork(dispute);
         DisputeWindow storage disputeWindow = disputeData.disputeWindowMap[forkId];
@@ -519,7 +532,7 @@ contract DisputeVerificationFacet is StateChannelCommon {
         require(isFound, ErrorDisputeCommitmentNotFound(dispute.input.channelId, forkId, commitment));
 
         // add the disputer to on-chain slashes
-        addOnChainSlashedParticipant(dispute.input.channelId, dispute.input.disputer);
+        if (slashDisputer) addOnChainSlashedParticipant(dispute.input.channelId, dispute.input.disputer);
 
         // remove the dispute commitment
         disputeWindow.evidence.disputeCommitments[foundIndex] =

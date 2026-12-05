@@ -28,9 +28,22 @@ import type EventSyncService from "@/stateManager/eventSync/EventSyncService";
 import type MembershipService from "@/stateManager/membership/MembershipService";
 import type StateManager from "@/stateManager/StateManager";
 import type AValidationStrategy from "@/stateManager/validationStrategy/AValidationStrategy";
+import { toProvenHistory, toStoredProof } from "@/stateProof/storedTail";
+import {
+    type AnchorInput,
+    type ProofInput,
+    ReRootVerdict,
+    type WithStateMutex
+} from "@/stateProof/types";
 import type { JoinRecord } from "@/storage/ForceJoinStorage";
 import { BlockOrigin, type QueuedBlockEntry } from "@/storage/QueueStorage";
 import type NetworkTransport from "@/transport/NetworkTransport";
+import type { ProvenHistory } from "@/types/disputes";
+import { Status } from "@/types/flags";
+import {
+    DisputeFraudProofType,
+    toSolidityDisputeFraudProofType
+} from "@/types/sol-enums";
 import type {
     Address,
     BlockHeight,
@@ -55,14 +68,22 @@ import { Mutex } from "@/utils/Mutex";
 import type { TimeoutManager } from "@/utils/TimeoutManager";
 import * as factory from "@test/factory";
 import { signBlockVariant } from "@test/fixtures/QueueAdmissionFixture";
+import { deferred } from "@test/utils/deferred";
 import type { StateChannelManagerInterface } from "@typechain-types";
+import type { StateSnapshotStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 import type {
     DisputeAuditingDataStruct,
     DisputeConfirmationStruct
 } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import type { DisputeFraudProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
 import {
+    AbiCoder,
+    type AddressLike,
+    type BigNumberish,
+    type CallExceptionAction,
     type ContractTransactionResponse,
+    type FunctionFragment,
+    dataLength,
     getBytes,
     hexlify,
     id,
@@ -82,6 +103,7 @@ import WebSocket, { WebSocketServer } from "ws";
 
 export type BlockWorkHoldPoint =
     | "queueDequeue"
+    | "queue"
     | "authoring"
     | "authoringStart"
     | "commit"
@@ -119,6 +141,7 @@ export type StubKey =
     | "chainViewStream"
     | "chainViewWait"
     | "proofWalkHold"
+    | "reRootVerdict"
     | "auditingDataBuild"
     | "disputeKillMulticall"
     | "stateProofBuilds"
@@ -142,6 +165,7 @@ export type StubKey =
     | "joinSignatureCreateRpcMethods"
     | "disputeAckCreateRpcMethods"
     | "postStateSnapshotWait"
+    | "requestSizeTriggeredPost"
     | "unsafeSetLatestState"
     | "blockedInitHandshake"
     | "captureInitHandshake"
@@ -149,8 +173,11 @@ export type StubKey =
     | "maybePostBlockOnChain"
     | "stateManagerAbort"
     | "snapshotUpdatedEvents"
+    | "channelStorageClearedEvents"
     | "inboundMessageEvents"
     | "inboundMessageStorage"
+    | "inboundRunLoads"
+    | "inboundRunHolds"
     | "disputeCommittedEvents"
     | "calldataPostedEvents"
     | "contractLogs"
@@ -169,6 +196,12 @@ export type StubKey =
     | "constructDisputeEntry"
     | "disputeSubmissions"
     | "disputeFraudProofApplies"
+    | "fraudProofsAlone"
+    | "undecodableDisputeFraudProofs"
+    | "killEstimateFailures"
+    | "reRootVerdictHold"
+    | "reRootArrival"
+    | "removalSnapshotHold"
     | "replayGasEstimates"
     | "bestEffortEstimates"
     | "outboundRunVerification"
@@ -198,6 +231,7 @@ export type StubKey =
     | "disputeCommittedHandler"
     | "disputeCommittedHandling"
     | "disputeLogQueries"
+    | "unprovableFinalPoint"
     | "lobbyCreateRpcMethods"
     | "negotiationCreateRpcMethods"
     | "matchedNegotiation"
@@ -220,6 +254,24 @@ export type HeldNegotiationReplyKind = "exchangeTerms" | "openProposal";
 export type HeldMembershipReceiptKind = "joinChannel" | "topUpBalance";
 /** Which of a connect's opened-status reads a hold parks. */
 export type HeldOpenedStatusRead = "first" | "second";
+
+/**
+ * The anchor whose re-root verdict `holdReRootVerdict` holds: the first of
+ * the fork the node follows when it arrives, the first of another fork, or
+ * the first that does not list this signer.
+ */
+export type ReRootHoldTarget = "ownFork" | "otherFork" | "withoutSigner";
+
+/** What the node had when the held anchor arrived, and whether its re-root is held. */
+export type HeldReRootVerdict = {
+    /** The re-root itself ran; only its verdict waits for the release. */
+    isHeld: boolean;
+    anchorForkId: ForkId;
+    forkIdAtAnchor: ForkId;
+    statusAtAnchor: Status;
+    /** The node's status when the anchor's re-root started. */
+    statusAtReRoot: Status;
+};
 
 /**
  * Where the reduction genesis application is paused (`hold`) or made to fail
@@ -436,7 +488,15 @@ export type DisputeSubmissionFailureSpec = {
     message?: string;
     /** Whether the failure surfaces from the send or from `tx.wait()`. */
     at: "send" | "wait";
+    /**
+     * A `wait` failure of a lone fraud-proof send whose replay of the same
+     * call passes on the real chain, so the sender sends it again for real.
+     */
+    isReplayPassing?: boolean;
 };
+
+/** Where the lone fraud-proof probe parks a send until released. */
+export type FraudProofsAloneHoldPoint = "beforeSend" | "afterLanding";
 
 export type DisputeSubmissionOriginals = {
     multicallBestEffortLast: StateChannelManagerInterface["multicallBestEffortLast"];
@@ -476,8 +536,10 @@ export type HeldOnChainSlashesQueryState = {
 };
 
 export type RecordedFraudProofApply = {
-    /** Participants named by the applied dispute fraud proofs. */
+    /** Participants named by the applied (dispute) fraud proofs. */
     participants: string[];
+    /** Solidity proof type of each applied proof, in call order. */
+    proofTypes: number[];
     /** `gasLimit` override sent with the transaction, or null. */
     gasLimit: string | null;
     /** Failure message from the send or from `wait()`, or null when it landed. */
@@ -487,7 +549,7 @@ export type RecordedFraudProofApply = {
      * mined revert, from the replay of the same call.
      */
     customError: string | null;
-    /** Set once `killDispute` awaited the returned transaction. */
+    /** Set once the sender (`killDispute`, or `dispute` for lone fraud proofs) awaited the returned transaction. */
     waited: boolean;
 };
 
@@ -540,8 +602,9 @@ export type PausedConstructDisputeStatus = {
     entered: number;
     /**
      * Constructions for the target fork that `dispute()` started, held or
-     * not. It is the only caller that passes `expectedSlashes`, so an
-     * evidence comparison is not counted.
+     * not. It is the only caller of the manager's `constructDispute` (the
+     * evidence comparison calls the builder), so an evidence comparison is
+     * not counted.
      */
     uploadConstructions: number;
     released: boolean;
@@ -568,6 +631,9 @@ export type DoubleSignatureLogEntry = {
     metadata: Record<string, string>;
 };
 
+/** One recorded failed stored-proof update: the error message it logged. */
+export type StoredProofUpdateFailure = { error: string };
+
 // the unpatched clock read, captured once so a held offset never restores another patch
 const realClockTimeInSeconds = Clock.getTimeInSeconds;
 
@@ -593,8 +659,13 @@ export class StubService extends ANetworkRpcService<
     private restoreFinalityReads?: () => void;
     private restoreSyncRejections?: () => void;
     private restoreClockOffset?: () => void;
+    private restoreTransactionBytes?: () => void;
+    private restoreUploadCap?: () => void;
     /** Reasons passed to the real sync rejection handler. */
     private syncRejectionReasons: string[] = [];
+    private restoreDisputeRequests?: () => void;
+    /** The fork id of each `disputeManager.requestDispute` call since `recordDisputeRequests`. */
+    private disputeRequestForkIds: ForkId[] = [];
     /** Record of `stubFailNextRestoreAndHoldAbort`, once installed. */
     public failedRestore?: FailedRestoreRecord;
     /** The real runtime abort that `stubFailNextRestoreAndHoldAbort` held. */
@@ -621,6 +692,21 @@ export class StubService extends ANetworkRpcService<
     private syncWindowHold?: HeldRpcReply;
     private restoreSyncWindow?: () => void;
     private syncInstallHold?: HeldRpcReply;
+    // the sync persistence parked at its entry (`holdSyncPersist`)
+    private syncPersistHold?: HeldRpcReply;
+    // the received proof's merge parked after its staging, before the state
+    // mutex (`holdReceivedProofMerge`)
+    private receivedProofMergeHold?: HeldRpcReply;
+    // the held stored-proof walk (`holdStoredProofWalkFrom`): calls that
+    // entered it, and the release of the parked one
+    private storedProofWalkHold?: {
+        entered: number;
+        release: () => void;
+        restore: () => void;
+    };
+    // the release of the write parked at the front of the stored-proof
+    // write queue (`holdStoredProofWrites`)
+    private storedProofWritesRelease?: () => void;
     // accepted discovery sockets this realm's listeners stopped reading
     private heldAcceptedSockets: WebSocket[] = [];
     // listener port -> the listener read at that port; a closed listener
@@ -629,6 +715,8 @@ export class StubService extends ANetworkRpcService<
     // listener ports one peer's registry announcements carried while observed
     private discoveryAnnouncements?: { ports: number[]; restore: () => void };
     private restoreSyncInstall?: () => void;
+    private restoreSyncPersist?: () => void;
+    private restoreReceivedProofMerge?: () => void;
     private restoreSyncReductionRecorder?: () => void;
     private syncReductionWindows: {
         responder: string;
@@ -643,6 +731,16 @@ export class StubService extends ANetworkRpcService<
     // Double-signature handler log entries recorded while forwarding them.
     private doubleSignatureLogObservation?: {
         entries: DoubleSignatureLogEntry[];
+        restore: () => void;
+    };
+    // Failed stored-proof updates the state proof module logged, recorded while forwarding them.
+    private storedProofUpdateFailureObservation?: {
+        failures: StoredProofUpdateFailure[];
+        restore: () => void;
+    };
+    // Warnings of conflicting-final-histories proofs the dispute builder did not build again, counted while forwarding them.
+    private finalHistoryRebuildWarningObservation?: {
+        count: number;
         restore: () => void;
     };
     // Restores the real blacklist write after an injected failure.
@@ -680,6 +778,8 @@ export class StubService extends ANetworkRpcService<
     private slashRecoveryCount = 0;
     private restoreSlashRecovery?: () => void;
     readonly stubOriginals = new Map<StubKey, unknown>();
+    /** Heights the unprovable-final-point stub refuses to prove. */
+    private readonly unprovableFinalHeights = new Set<BlockHeight>();
     /** Set by the record-dispute-ack stub when its method fires. */
     disputeAckRequestCalled = false;
     /** Set by the record-unsafe-set-latest-state stub when it fires. */
@@ -701,6 +801,11 @@ export class StubService extends ANetworkRpcService<
     };
     private originalQueueProbe?: SpectateService["syncBlockSource"];
     private timeoutBuildHold?: HeldRpcReply;
+    // resolve on the held timeout build's first entry and first stored claim
+    private timeoutBuildSignals?: {
+        entered: Promise<void>;
+        stored: Promise<void>;
+    };
     private restoreTimeoutBuild?: () => void;
     private restoreChainReads?: () => void;
     private restoreDisputedForkChecks?: () => void;
@@ -799,12 +904,31 @@ export class StubService extends ANetworkRpcService<
     }[] = [];
     /** Event arg-tuples captured by the hold-event stubs. */
     readonly heldSnapshotUpdatedArgs: unknown[][] = [];
+    readonly heldChannelStorageClearedArgs: unknown[][] = [];
     readonly heldDisputeCommittedArgs: unknown[][] = [];
     readonly heldInboundMessageArgs: unknown[][] = [];
     /** onInboundMessage arg-tuples held by the inbound-storage hold stub. */
     readonly heldInboundStorageArgs: Parameters<
         StateManager["onInboundMessage"]
     >[] = [];
+    /** Inbound blocks the forget stub dropped from inbound storage, by block hash. */
+    readonly forgottenInboundMessageBlocks = new Map<
+        Hash,
+        Parameters<StateManager["onInboundMessage"]>[0]
+    >();
+    /**
+     * The state-mutex task held at each inbound-run load the recording stub
+     * saw (null: the mutex was free).
+     */
+    readonly inboundRunLoadMutexTasks: (string | null)[] = [];
+    /**
+     * The state-mutex task held at each inbound-run load the recording stub
+     * saw whose run local storage lacked, so the load read the chain (null:
+     * the mutex was free).
+     */
+    readonly inboundRunChainLoadMutexTasks: (string | null)[] = [];
+    /** Hash of the block of each entry the recording stub saw held for an inbound run. */
+    readonly inboundRunHolds: Hash[] = [];
     readonly passedDisputeCommittedEventKeys =
         new Set<DisputeCommittedEventKey>();
     /** Subscribed inbound logs the drop stub has already lost once. */
@@ -907,6 +1031,19 @@ export class StubService extends ANetworkRpcService<
     fraudProofApplyHold?: DisputeSubmissionHold;
     /** Failure the apply probe injects, when installed. */
     fraudProofApplyFailure?: DisputeSubmissionFailureSpec;
+    /** Lone `applyFraudProofs` sends seen by their probe (newest last). */
+    readonly recordedFraudProofsAlone: RecordedFraudProofApply[] = [];
+    /** Gate the lone fraud-proof probe parks a send on, and where, when installed. */
+    fraudProofsAloneHold?: {
+        point: FraudProofsAloneHoldPoint;
+        hold: DisputeSubmissionHold;
+    };
+    /** Kill estimates seen by the kill-estimate failure stub. */
+    killEstimateCount = 0;
+    /** The anchor `holdReRootVerdict` holds, from its arrival to the release. */
+    heldReRootVerdict?: HeldReRootVerdict;
+    /** Releases the held re-root verdict. */
+    releaseHeldReRootVerdict?: () => void;
     /** Estimates seen by the replay-gas estimate probe (newest last). */
     readonly recordedGasEstimates: RecordedGasEstimate[] = [];
     /** Estimates seen by the minimum best-effort estimate probe (newest last). */
@@ -1152,6 +1289,75 @@ export class StubService extends ANetworkRpcService<
         this.doubleSignatureLogObservation = undefined;
     }
 
+    /** Record each failed stored-proof update the state proof module logs, forwarding each. */
+    public observeStoredProofUpdateFailures(): void {
+        this.restoreStoredProofUpdateFailures();
+        // Observe the private logger while forwarding every real message.
+        const logger = this.sm.stateProofModule["logger"];
+        const warn = logger.warn;
+        const failures: StoredProofUpdateFailure[] = [];
+        logger.warn = (message, ...rest) => {
+            if (message === "Stored proof update failed; it is kept")
+                failures.push({
+                    error: String((rest[0] as StoredProofUpdateFailure).error)
+                });
+            return warn.call(logger, message, ...rest);
+        };
+        this.storedProofUpdateFailureObservation = {
+            failures,
+            restore: () => {
+                logger.warn = warn;
+            }
+        };
+    }
+
+    public getStoredProofUpdateFailures(): StoredProofUpdateFailure[] {
+        return this.storedProofUpdateFailureObservation?.failures ?? [];
+    }
+
+    public restoreStoredProofUpdateFailures(): void {
+        this.storedProofUpdateFailureObservation?.restore();
+        this.storedProofUpdateFailureObservation = undefined;
+    }
+
+    /**
+     * Count each warning the dispute builder logs for a stored
+     * conflicting-final-histories proof it does not build again on the
+     * current chain snapshot, forwarding each.
+     */
+    public observeFinalHistoryRebuildWarnings(): void {
+        this.restoreFinalHistoryRebuildWarnings();
+        // Observe the private logger while forwarding every real message.
+        const logger = this.sm.disputeManager["disputeBuilder"]["logger"];
+        const warn = logger.warn;
+        const observation = {
+            count: 0,
+            restore: () => {
+                logger.warn = warn;
+            }
+        };
+        logger.warn = (message, ...rest) => {
+            if (
+                typeof message === "string" &&
+                message.startsWith(
+                    "dispute: a conflicting-final-histories proof built on an earlier chain snapshot is not accepted"
+                )
+            )
+                observation.count += 1;
+            return warn.call(logger, message, ...rest);
+        };
+        this.finalHistoryRebuildWarningObservation = observation;
+    }
+
+    public getFinalHistoryRebuildWarningCount(): number {
+        return this.finalHistoryRebuildWarningObservation?.count ?? 0;
+    }
+
+    public restoreFinalHistoryRebuildWarnings(): void {
+        this.finalHistoryRebuildWarningObservation?.restore();
+        this.finalHistoryRebuildWarningObservation = undefined;
+    }
+
     /** Make every blacklist write fail until restored. */
     public stubBlacklistWriteFailure(): void {
         this.restoreBlacklistWriteFailure();
@@ -1371,6 +1577,57 @@ export class StubService extends ANetworkRpcService<
         this.restoreClockOffset = undefined;
     }
 
+    /**
+     * Lower the per-transaction calldata limit this host's dispute manager
+     * sends against to `maxTransactionBytes`, until
+     * `restoreMaxTransactionBytes`.
+     */
+    public limitTransactionBytes(maxTransactionBytes: number): void {
+        if (this.restoreTransactionBytes)
+            throw new Error("limitTransactionBytes - a limit is already set");
+        const disputeManager = this.sm.disputeManager;
+        const original = disputeManager.maxTransactionBytes;
+        disputeManager.maxTransactionBytes = maxTransactionBytes;
+        this.restoreTransactionBytes = () => {
+            disputeManager.maxTransactionBytes = original;
+        };
+    }
+
+    public restoreMaxTransactionBytes(): void {
+        this.restoreTransactionBytes?.();
+        this.restoreTransactionBytes = undefined;
+    }
+
+    /**
+     * Raise the upload cap this host's dispute builder fits its disputes
+     * against to `maxDisputeUploadBytes`, until `restoreDisputeUploadCap`.
+     * The chain keeps its own cap: an upload above it is still refused.
+     */
+    public raiseDisputeUploadCap(maxDisputeUploadBytes: number): void {
+        if (this.restoreUploadCap)
+            throw new Error("raiseDisputeUploadCap - a cap is already raised");
+        // the builder and its memoized cap read are private SDK members
+        const builder: object = Reflect.get(
+            this.sm.disputeManager,
+            "disputeBuilder"
+        );
+        const original: unknown = Reflect.get(
+            builder,
+            "readMaxDisputeUploadBytes"
+        );
+        Reflect.set(builder, "readMaxDisputeUploadBytes", async () =>
+            BigInt(maxDisputeUploadBytes)
+        );
+        this.restoreUploadCap = () => {
+            Reflect.set(builder, "readMaxDisputeUploadBytes", original);
+        };
+    }
+
+    public restoreDisputeUploadCap(): void {
+        this.restoreUploadCap?.();
+        this.restoreUploadCap = undefined;
+    }
+
     /** Scoped clock read for deadline tests; the action must be synchronous. */
     public withQueueClockOffset<T>(seconds: number, action: () => T): T {
         const original = Clock.getTimeInSeconds;
@@ -1399,6 +1656,9 @@ export class StubService extends ANetworkRpcService<
 
     get sm() {
         return this.p2pManager.stateManager;
+    }
+    get executedHistory() {
+        return this.p2pManager.localRpc.query.executedHistory;
     }
 
     /** Record one `spectateService.requestSync` call and release anyone waiting on it. */
@@ -2350,6 +2610,31 @@ export class StubService extends ANetworkRpcService<
         return [...this.syncRejectionReasons];
     }
 
+    /**
+     * Record each `disputeManager.requestDispute` call and forward it:
+     * record-only, the real dispute still runs.
+     */
+    public recordDisputeRequests(): void {
+        this.restoreDisputeRequests?.();
+        const disputeManager = this.sm.disputeManager;
+        const original = disputeManager.requestDispute;
+        this.disputeRequestForkIds = [];
+        this.restoreDisputeRequests = () => {
+            disputeManager.requestDispute = original;
+        };
+        disputeManager.requestDispute = (forkId) => {
+            this.disputeRequestForkIds.push(forkId);
+            original.call(disputeManager, forkId);
+        };
+    }
+
+    /** Undo {@link recordDisputeRequests}; returns the recorded fork ids. */
+    public restoreRecordedDisputeRequests(): ForkId[] {
+        this.restoreDisputeRequests?.();
+        this.restoreDisputeRequests = undefined;
+        return [...this.disputeRequestForkIds];
+    }
+
     public recordSyncFinalityReads(): void {
         const contract = this.sm.stateChannelManagerContract;
         const provider = contract.runner!.provider!;
@@ -2417,6 +2702,44 @@ export class StubService extends ANetworkRpcService<
 
     public getRecordedChainCalls(): string[] {
         return [...this.chainCallNames];
+    }
+
+    /**
+     * Fault: this peer cannot prove the final point at `blockHeight` (the
+     * `proveAt` of `StateProofModule.getOwnFinalHistory` answers undefined
+     * there), as when the stored proof's prefix to that point does not
+     * verify. Each call adds one height; other heights build as usual.
+     */
+    public stubUnprovableFinalPointAt(blockHeight: BlockHeight): void {
+        const stateProofModule = this.sm.stateProofModule;
+        this.unprovableFinalHeights.add(blockHeight);
+        if (this.stubOriginals.has("unprovableFinalPoint")) return;
+        const getHistory =
+            stateProofModule.getOwnFinalHistory.bind(stateProofModule);
+        this.stubOriginals.set(
+            "unprovableFinalPoint",
+            stateProofModule.getOwnFinalHistory
+        );
+        stateProofModule.getOwnFinalHistory = async (forkId) => {
+            const history = await getHistory(forkId);
+            return {
+                ...history,
+                proveAt: async (finalHeight) =>
+                    this.unprovableFinalHeights.has(finalHeight)
+                        ? undefined
+                        : history.proveAt(finalHeight)
+            };
+        };
+    }
+
+    public restoreUnprovableFinalPoint(): boolean {
+        const original = this.stubOriginals.get("unprovableFinalPoint");
+        if (original === undefined) return false;
+        this.sm.stateProofModule.getOwnFinalHistory =
+            original as typeof this.sm.stateProofModule.getOwnFinalHistory;
+        this.stubOriginals.delete("unprovableFinalPoint");
+        this.unprovableFinalHeights.clear();
+        return true;
     }
 
     public restoreChainCalls(): void {
@@ -2602,6 +2925,71 @@ export class StubService extends ANetworkRpcService<
         this.syncInstallHold?.release();
     }
 
+    /**
+     * Hold the next sync persistence (`persistSyncPayload`) at its entry,
+     * after its payload was verified and before its proof is staged or
+     * merged; later calls run unheld.
+     */
+    public holdSyncPersist(): void {
+        const service = this.p2pManager.localRpc.spectateService;
+        const original = service.persistSyncPayload;
+        const hold = this.createRpcHold("spectate");
+        this.syncPersistHold = hold;
+        this.restoreSyncPersist = () => {
+            service.persistSyncPayload = original;
+        };
+        service.persistSyncPayload = async (...args) => {
+            this.restoreSyncPersist?.();
+            hold.entered += 1;
+            await hold.gate;
+            return original.apply(service, args);
+        };
+    }
+
+    public getSyncPersistEntered(): number {
+        return this.syncPersistHold?.entered ?? 0;
+    }
+
+    public releaseSyncPersist(): void {
+        this.restoreSyncPersist?.();
+        this.restoreSyncPersist = undefined;
+        this.syncPersistHold?.release();
+    }
+
+    /**
+     * Hold the next received proof's merge after it staged its stored proof
+     * from the record it read, before it takes the state mutex; later
+     * merges run unheld.
+     */
+    public holdReceivedProofMerge(): void {
+        const module = this.sm.stateProofModule;
+        const original = module["withStateMutex"];
+        const hold = this.createRpcHold("spectate");
+        this.receivedProofMergeHold = hold;
+        this.restoreReceivedProofMerge = () => {
+            Reflect.set(module, "withStateMutex", original);
+        };
+        const held: WithStateMutex = async (run, taskName) => {
+            if (taskName === "persistSyncPayload") {
+                this.restoreReceivedProofMerge?.();
+                hold.entered += 1;
+                await hold.gate;
+            }
+            return await original(run, taskName);
+        };
+        Reflect.set(module, "withStateMutex", held);
+    }
+
+    public getReceivedProofMergeEntered(): number {
+        return this.receivedProofMergeHold?.entered ?? 0;
+    }
+
+    public releaseReceivedProofMerge(): void {
+        this.restoreReceivedProofMerge?.();
+        this.restoreReceivedProofMerge = undefined;
+        this.receivedProofMergeHold?.release();
+    }
+
     // records each sync's supplied windows and those the chain had not finalized, which the sync must reduce
     public recordSyncReductionWindows(): void {
         const service = this.p2pManager.localRpc.spectateService;
@@ -2726,6 +3114,12 @@ export class StubService extends ANetworkRpcService<
         const hold = this.createRpcHold("timeoutBuild");
         this.timeoutBuildHold = hold;
         this.timeoutStoreCalls = 0;
+        const entered = deferred();
+        const stored = deferred();
+        this.timeoutBuildSignals = {
+            entered: entered.promise,
+            stored: stored.promise
+        };
         Reflect.set(
             contract,
             "getBlockCallDataCommitment",
@@ -2733,13 +3127,16 @@ export class StubService extends ANetworkRpcService<
                 const result = await original(...args);
                 if (hold.entered > 0) return result;
                 hold.entered += 1;
+                entered.resolve();
                 await hold.gate;
                 return result;
             }
         );
         sm.storage.timeout.storeTimeout = (...args) => {
             this.timeoutStoreCalls += 1;
-            return store(...args);
+            const storedTimeout = store(...args);
+            stored.resolve();
+            return storedTimeout;
         };
         this.restoreTimeoutBuild = () => {
             hold.release();
@@ -2753,6 +3150,20 @@ export class StubService extends ANetworkRpcService<
             entered: this.timeoutBuildHold?.entered ?? 0,
             stored: this.timeoutStoreCalls
         };
+    }
+
+    /** Resolves once the held timeout build has entered its hold. */
+    public async awaitTimeoutBuildEntered(): Promise<void> {
+        if (!this.timeoutBuildSignals)
+            throw new Error("holdTimeoutBuild was not installed");
+        await this.timeoutBuildSignals.entered;
+    }
+
+    /** Resolves once the held timeout build has stored its claim. */
+    public async awaitTimeoutStored(): Promise<void> {
+        if (!this.timeoutBuildSignals)
+            throw new Error("holdTimeoutBuild was not installed");
+        await this.timeoutBuildSignals.stored;
     }
 
     public releaseTimeoutBuild(): void {
@@ -3532,6 +3943,26 @@ export class StubService extends ANetworkRpcService<
                 await gate;
                 return original.apply(owner, args);
             };
+        } else if (point === "queue") {
+            // parks the queue's drain and its timeouts: a queued block stays
+            // queued and nothing executes from the queue until release
+            const owner = this.sm.blockQueueManager;
+            const drain = owner.tryExecuteFromQueue;
+            const timeout = owner["queueTimeout"];
+            this.blockWorkRestore = () => {
+                owner.tryExecuteFromQueue = drain;
+                owner["queueTimeout"] = timeout;
+            };
+            owner.tryExecuteFromQueue = async (...args) => {
+                this.blockWorkEntered += 1;
+                await gate;
+                return drain.apply(owner, args);
+            };
+            owner["queueTimeout"] = async (...args) => {
+                this.blockWorkEntered += 1;
+                await gate;
+                return timeout.apply(owner, args);
+            };
         } else if (point === "stateApplicationInspection") {
             const owner = this.sm.diamondStateMachine;
             const original = owner.getNextToWrite;
@@ -4041,15 +4472,15 @@ export class StubService extends ANetworkRpcService<
     public holdStateMutexOnState(height: BlockHeight): void {
         const sm = this.sm;
         const machine = sm.diamondStateMachine;
-        const snapshot = sm.storage.getStateSnapshot({
-            forkId: sm.forkId,
-            height
-        });
-        const heldState = snapshot
-            ? sm.storage.stateMachineStates.getStateMachineState(
-                  snapshot.stateMachineStateHash as Hash
-              )
-            : undefined;
+        // this peer's own final point can be past the height
+        const block = this.executedHistory.getBlock(sm.forkId, height);
+        const heldState = block
+            ? this.executedHistory.getPointOf(block)?.encodedState
+            : this.executedHistory.getState(
+                  sm.storage.stateSnapshots.getGenesisSnapshotByForkId(
+                      sm.forkId
+                  )!.stateMachineStateHash
+              );
         if (!heldState)
             throw new Error(`No state machine state at height ${height}`);
         this.releaseStateMutex();
@@ -4128,28 +4559,6 @@ export class StubService extends ANetworkRpcService<
     }
 
     /**
-     * Test-harness pruning of history below an anchor: deletes this peer's
-     * stored blocks of `forkId` below `anchorHeight` through the real
-     * `BlockStorage.deleteBlock`, keeping the anchor block and everything
-     * above it. Snapshots and state-machine states stay: their storage has no
-     * delete API. Returns the pruned heights.
-     */
-    public pruneStoredBlocksBelowAnchor(
-        forkId: ForkId,
-        anchorHeight: BlockHeight
-    ): BlockHeight[] {
-        const blocks = this.sm.storage.blocks;
-        if (!blocks.getBlock(forkId, anchorHeight))
-            throw new Error(
-                `pruneStoredBlocksBelowAnchor: no stored anchor block at height ${anchorHeight} of ${forkId}`
-            );
-        const pruned: BlockHeight[] = [];
-        for (let height = 0; height < anchorHeight; height++)
-            if (blocks.deleteBlock(forkId, height)) pruned.push(height);
-        return pruned;
-    }
-
-    /**
      * Fault injection: the next execution of the block at `forkId:height`
      * (`SnapshotAssemblyService.assembleFromTransaction`, the state
      * transition step of every replay) throws a genuine internal error
@@ -4219,22 +4628,199 @@ export class StubService extends ANetworkRpcService<
     }
 
     /**
+     * `rewindStoredProof`, and the blocks above `options.throughHeight` are
+     * forgotten, as if this peer never got them.
+     */
+    public async rebuildStoredProof(
+        forkId: ForkId,
+        options: {
+            throughHeight?: BlockHeight;
+            finalizeThrough?: BlockHeight;
+        } = {}
+    ): Promise<void> {
+        await this.advanceStoredProof(forkId);
+        if (options.throughHeight !== undefined)
+            this.executedHistory.forgetAbove(forkId, options.throughHeight);
+        await this.rewindStoredProof(forkId, options);
+    }
+
+    /**
+     * `run` with this peer's stored proof of `forkId` as with its head at
+     * `height`; `finalizeThrough` as in `rewindStoredProof`.
+     */
+    public async withHeadAt<T>(
+        forkId: ForkId,
+        height: BlockHeight,
+        run: () => Promise<T>,
+        finalizeThrough?: BlockHeight
+    ): Promise<T> {
+        const { storedProofs } = this.sm.storage;
+        const stored = storedProofs.get(forkId);
+        if (!stored || height >= Number(stored.latestSnapshot.blockHeight))
+            return run();
+        await this.rewindStoredProof(forkId, {
+            throughHeight: height,
+            finalizeThrough
+        });
+        try {
+            return await run();
+        } finally {
+            storedProofs.set(forkId, stored);
+            // the write of the lower head pruned the points above `height`
+            const { stateSnapshots, stateMachineStates } = this.sm.storage;
+            for (const struct of [
+                stored.anchorSnapshot,
+                ...stored.hops.map(({ snapshot }) => snapshot)
+            ])
+                stateSnapshots.storeStateSnapshot(StateSnapshot.from(struct));
+            const finalized = StateSnapshot.from(stored.finalizedSnapshot);
+            const { points } = this.executedHistory.getHistoryFrom(forkId, 0);
+            for (const { snapshot, encodedState } of points) {
+                if (
+                    !finalized.isGenesis &&
+                    snapshot.blockHeight < finalized.blockHeight
+                )
+                    continue;
+                stateSnapshots.storeStateSnapshot(snapshot);
+                stateMachineStates.storeStateMachineState(encodedState);
+            }
+        }
+    }
+
+    /**
+     * Test-harness rewind: drops this peer's stored proof of `forkId` and
+     * builds it again over the blocks it executed, up to
+     * `options.throughHeight` when given. With `options.finalizeThrough`
+     * only the blocks up to that height are advanced over; those above it
+     * are its tail, not advanced yet (as right after their commit).
+     */
+    public async rewindStoredProof(
+        forkId: ForkId,
+        options: {
+            throughHeight?: BlockHeight;
+            finalizeThrough?: BlockHeight;
+        } = {}
+    ): Promise<void> {
+        const { stateProofModule, storage } = this.sm;
+        await this.advanceStoredProof(forkId);
+        const stored = storage.storedProofs.get(forkId)!;
+        const throughHeight = options.throughHeight ?? Infinity;
+        const { blocks, points } = this.executedHistory.getHistoryFrom(
+            forkId,
+            0
+        );
+        const storedAnchor = StateSnapshot.from(stored.anchorSnapshot);
+        const isAnchorKept =
+            storedAnchor.isGenesis || storedAnchor.blockHeight <= throughHeight;
+        const anchor = isAnchorKept
+            ? storedAnchor
+            : storage.stateSnapshots.getGenesisSnapshotByForkId(forkId)!;
+        const anchorHeight = anchor.isGenesis ? -1 : anchor.blockHeight;
+        // the advance prunes the points below its final point
+        const holdPoints = () => {
+            for (const { snapshot, encodedState } of points) {
+                storage.stateSnapshots.storeStateSnapshot(snapshot);
+                storage.stateMachineStates.storeStateMachineState(encodedState);
+            }
+        };
+        holdPoints();
+        const encodedAnchorState =
+            storage.stateMachineStates.getStateMachineState(
+                anchor.stateMachineStateHash
+            );
+        if (encodedAnchorState === undefined)
+            throw new Error("rebuildStoredProof: no state at the anchor");
+        const setTail = (
+            proven: ProvenHistory,
+            fromHeight: BlockHeight,
+            toHeight: BlockHeight
+        ) => {
+            const tail = blocks.filter(
+                (block) =>
+                    block.height >= fromHeight &&
+                    block.height <= Math.min(toHeight, throughHeight)
+            );
+            const last = tail.at(-1);
+            const head = (last && this.executedHistory.getPointOf(last)) ?? {
+                snapshot: anchor,
+                encodedState: encodedAnchorState
+            };
+            storage.storedProofs.set(
+                forkId,
+                toStoredProof(proven, {
+                    tail: tail.map((block) => block.blockConfirmationStruct),
+                    latestSnapshot: head.snapshot.toStruct(),
+                    encodedLatestState: head.encodedState
+                })
+            );
+        };
+        const topHeight = blocks.at(-1)?.height ?? -1;
+        setTail(
+            {
+                anchorSnapshot: anchor.toStruct(),
+                hops: [],
+                finalizedSnapshot: anchor.toStruct(),
+                encodedFinalizedState: encodedAnchorState
+            },
+            Math.max(anchorHeight, 0),
+            options.finalizeThrough ?? topHeight
+        );
+        await this.advanceStoredProof(forkId);
+        if (options.finalizeThrough === undefined) return;
+        const finalized = storage.storedProofs.get(forkId)!;
+        setTail(
+            toProvenHistory(finalized),
+            finalized.hops.length > 0
+                ? Number(finalized.finalizedSnapshot.blockHeight) + 1
+                : Math.max(anchorHeight, 0),
+            topHeight
+        );
+        // the advance pruned the points above `finalizeThrough`: hold their
+        // snapshots again, and of their states only the new head's (only the
+        // final point and the head keep a state; the final point's is held)
+        for (const { snapshot } of points)
+            storage.stateSnapshots.storeStateSnapshot(snapshot);
+        storage.stateMachineStates.storeStateMachineState(
+            storage.storedProofs.get(forkId)!.encodedLatestState
+        );
+    }
+
+    /**
+     * Test-harness advance of this peer's stored proof of `forkId` (the
+     * active fork by default), awaited. The node advances inside each write
+     * and does not wait for it.
+     */
+    public advanceStoredProof(forkId: ForkId = this.sm.forkId): Promise<void> {
+        return this.sm.stateProofModule["advanceStoredProof"](forkId);
+    }
+
+    /**
+     * Re-root this peer's stored proof at the snapshot with `snapshotHash`,
+     * one it had at its head (the node itself may have pruned it), with
+     * the re-root's verdict.
+     */
+    public reRootStoredProof(snapshotHash: Hash): Promise<ReRootVerdict> {
+        const point = this.executedHistory.getPoint(snapshotHash);
+        if (!point)
+            throw new Error(`reRootStoredProof: unknown ${snapshotHash}`);
+        return this.sm.stateProofModule.apply({
+            kind: "anchor",
+            anchor: point.snapshot
+        });
+    }
+
+    /**
      * Test-harness removal of one signer's confirmation signature from this
-     * peer's stored block of `forkId` at `height` (the author's signature
-     * cannot be removed). The block is stored again without it; the view does
-     * not move.
+     * peer's executed block of `forkId` at `height` (the author's signature
+     * cannot be removed). The final point does not move until
+     * `rebuildStoredProof`.
      */
     public stripStoredBlockSignature(
         forkId: ForkId,
         height: BlockHeight,
         signer: Address
     ): void {
-        const blocks = this.sm.storage.blocks;
-        const block = blocks.getBlock(forkId, height);
-        if (!block)
-            throw new Error(
-                `stripStoredBlockSignature: no stored block at height ${height} of ${forkId}`
-            );
+        const block = this.getExecutedBlockOrThrow(forkId, height);
         if (block.author === signer)
             throw new Error(
                 "stripStoredBlockSignature: the author's signature cannot be removed"
@@ -4247,19 +4833,26 @@ export class StubService extends ANetworkRpcService<
             throw new Error(
                 `stripStoredBlockSignature: ${signer} did not sign height ${height}`
             );
-        const stripped = block.authorSignedCopy().expandSignatures(kept);
-        blocks.deleteBlock(forkId, height);
-        blocks.storeBlock(stripped, {
-            hash: stripped.hash,
-            coordinates: stripped.coordinates,
-            justPersist: true
-        });
+        this.replaceExecutedBlock(
+            block.authorSignedCopy().expandSignatures(kept)
+        );
+    }
+
+    /**
+     * Test-harness removal of every confirmation signature from this peer's
+     * executed block of `forkId` at `height`. The final point does not move
+     * until `rebuildStoredProof`.
+     */
+    public keepOnlyBlockSignature(forkId: ForkId, height: BlockHeight): void {
+        this.replaceExecutedBlock(
+            this.getExecutedBlockOrThrow(forkId, height).authorSignedCopy()
+        );
     }
 
     /**
      * Test-harness pruning of one stored state snapshot by hash. Snapshot
-     * storage has no delete API, so this removes the entry from its map. A
-     * genesis snapshot is refused.
+     * storage deletes only by fork and height, so this removes the entry
+     * from its map. A genesis snapshot is refused.
      */
     public deleteStoredSnapshot(snapshotHash: Hash): void {
         const snapshots = this.sm.storage.stateSnapshots;
@@ -4275,61 +4868,9 @@ export class StubService extends ANetworkRpcService<
 
     /** Remove one required application state; session teardown discards the peer. */
     public deleteStoredState(stateHash: Hash): boolean {
-        return this.sm.storage.stateMachineStates["statesByHash"].delete(
+        return this.sm.storage.stateMachineStates.deleteStateMachineState(
             stateHash
         );
-    }
-
-    /**
-     * Test-harness pruning of the snapshots and application states below an
-     * anchor: for every stored block of `forkId` below `anchorHeight`, its
-     * resulting snapshot and that snapshot's state-machine state are removed
-     * (their storages have no delete API). The anchor block's snapshot and
-     * state and the fork genesis are kept. Run it before pruning the blocks.
-     * Returns the pruned snapshot hashes.
-     */
-    public pruneStoredSnapshotsBelowAnchor(
-        forkId: ForkId,
-        anchorHeight: BlockHeight
-    ): Hash[] {
-        const blocks = this.sm.storage.blocks;
-        const snapshots = this.sm.storage.stateSnapshots;
-        const states = this.sm.storage.stateMachineStates;
-        const anchorBlock = blocks.getBlock(forkId, anchorHeight);
-        if (!anchorBlock)
-            throw new Error(
-                `pruneStoredSnapshotsBelowAnchor: no stored anchor block at height ${anchorHeight} of ${forkId}`
-            );
-        const anchor = snapshots.getStateSnapshotByHash(
-            anchorBlock.stateSnapshotHash
-        );
-        const genesis = snapshots.getGenesisSnapshotByForkId(forkId);
-        const keptStates = new Set(
-            [anchor, genesis].map((kept) =>
-                String(kept?.snapshotData.stateMachineStateHash)
-            )
-        );
-        const pruned: Hash[] = [];
-        for (let height = 0; height < anchorHeight; height++) {
-            const block = blocks.getBlock(forkId, height);
-            const snapshot =
-                block &&
-                snapshots.getStateSnapshotByHash(block.stateSnapshotHash);
-            if (
-                !snapshot ||
-                snapshot.isGenesis ||
-                snapshot.hash === anchor?.hash
-            )
-                continue;
-            const stateHash = String(
-                snapshot.snapshotData.stateMachineStateHash
-            ) as Hash;
-            if (!keptStates.has(String(stateHash)))
-                states["statesByHash"].delete(stateHash);
-            snapshots["snapshotsByHash"].delete(snapshot.hash);
-            pruned.push(snapshot.hash);
-        }
-        return pruned;
     }
 
     /**
@@ -4917,33 +5458,301 @@ export class StubService extends ANetworkRpcService<
      * Park every proof walk of this peer's audits (after their pre-walk
      * checks, before the walk, its replay and the persistence of what it
      * verified) until the test releases it by the proof's latest block hash.
+     * With `firstOnly` the walks after the first one run unheld. With
+     * `afterWalkStart` the walk is parked after its first tier is walked
+     * (the held history is read), before that tier's replay.
      */
-    public installProofWalkHold(): void {
+    public installProofWalkHold(
+        firstOnly: boolean,
+        afterWalkStart = false
+    ): void {
         const agreementManager = this.sm.agreementManager;
+        const stateProofModule = this.sm.stateProofModule;
         if (!this.stubOriginals.has("proofWalkHold"))
             this.stubOriginals.set(
                 "proofWalkHold",
-                agreementManager.walkStateProofTiers.bind(agreementManager)
+                stateProofModule.walkStateProofTiers.bind(stateProofModule)
             );
         const original = this.stubOriginals.get(
             "proofWalkHold"
-        ) as typeof agreementManager.walkStateProofTiers;
+        ) as typeof stateProofModule.walkStateProofTiers;
         const held = this.heldProofWalks;
-        agreementManager.walkStateProofTiers = async function* (
+        let parkedCount = 0;
+        stateProofModule.walkStateProofTiers = async function* (
             forkId,
             stateProof,
-            evidence
+            evidence,
+            fromTier
         ) {
             const latest =
                 agreementManager.getLatestBlockFromStateProof(stateProof);
-            await new Promise<void>((release) =>
-                held.push({
-                    latestBlockHash: String(latest?.hash ?? ""),
-                    release
-                })
-            );
-            yield* original(forkId, stateProof, evidence);
+            const isHeld = !firstOnly || parkedCount++ === 0;
+            const park = () =>
+                new Promise<void>((release) =>
+                    held.push({
+                        latestBlockHash: String(latest?.hash ?? ""),
+                        release
+                    })
+                );
+            if (isHeld && !afterWalkStart) await park();
+            let isFirstTier = true;
+            for await (const walk of original(
+                forkId,
+                stateProof,
+                evidence,
+                fromTier
+            )) {
+                if (isHeld && afterWalkStart && isFirstTier) await park();
+                isFirstTier = false;
+                yield walk;
+            }
         };
+    }
+
+    /**
+     * Park the next walk from the trusted start `startHash` that a stored
+     * proof read or write runs (`StateProofModule.walkFromStart`: an
+     * advance's fold, a re-root, a proof build) until
+     * `releaseStoredProofWalk`. A held write keeps the stored-proof write
+     * queue waiting behind it. Later walks run unheld.
+     */
+    public holdStoredProofWalkFrom(startHash: Hash): void {
+        const stateProofModule = this.sm.stateProofModule;
+        const original = stateProofModule["walkFromStart"];
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        const restore = () => {
+            stateProofModule["walkFromStart"] = original;
+        };
+        const hold = { entered: 0, release, restore };
+        this.storedProofWalkHold = hold;
+        stateProofModule["walkFromStart"] = async function (
+            forkId,
+            stateProof,
+            evidence,
+            start
+        ) {
+            if (hold.entered === 0 && start.hash === startHash) {
+                hold.entered += 1;
+                restore();
+                await gate;
+            }
+            return original.call(
+                stateProofModule,
+                forkId,
+                stateProof,
+                evidence,
+                start
+            );
+        };
+    }
+
+    /**
+     * Park the stored-proof write queue: every write queued from now on, an
+     * advance a block or signature queues too, waits until
+     * `releaseStoredProofWrites`.
+     */
+    public holdStoredProofWrites(): void {
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => (release = resolve));
+        this.storedProofWritesRelease = release;
+        void this.sm.stateProofModule["enqueueStoredProofWrite"](() => gate);
+    }
+
+    /** Release the parked stored-proof write queue. */
+    public releaseStoredProofWrites(): boolean {
+        const release = this.storedProofWritesRelease;
+        if (!release) return false;
+        this.storedProofWritesRelease = undefined;
+        release();
+        return true;
+    }
+
+    /**
+     * Test-harness override of the verdict every later re-root to a new
+     * on-chain anchor reports (`StateProofModule.apply`): the re-root still
+     * runs, its caller then acts on `verdict`.
+     */
+    public stubReRootVerdict(verdict: ReRootVerdict): void {
+        this.wrapAnchorVerdict("reRootVerdict", (input, apply) =>
+            (apply(input) as Promise<ReRootVerdict>).then(() => verdict)
+        );
+    }
+
+    /** Restore the real re-root verdict. */
+    public restoreReRootVerdict(): boolean {
+        const original = this.stubOriginals.get("reRootVerdict");
+        if (original === undefined) return false;
+        this.sm.stateProofModule.apply =
+            original as typeof this.sm.stateProofModule.apply;
+        this.stubOriginals.delete("reRootVerdict");
+        return true;
+    }
+
+    /**
+     * Hold the re-root verdict of one anchor (`target`) until
+     * `releaseReRootVerdict`: its re-root runs as usual, then reports
+     * `verdict` once released. Every other input runs as usual; the anchor's
+     * arrival state is kept in `heldReRootVerdict` until the release. Only an
+     * anchor that arrives after this call is held.
+     */
+    public holdReRootVerdict(
+        verdict: ReRootVerdict,
+        target: ReRootHoldTarget
+    ): void {
+        this.releaseReRootVerdict();
+        const module = this.sm.stateProofModule;
+        const gate = new Promise<void>(
+            (resolve) => (this.releaseHeldReRootVerdict = resolve)
+        );
+        // snapshot hash -> this node's fork and status when the snapshot's
+        // event reached the handler, before the handler's first await
+        const arrivals = new Map<Hash, { forkId: ForkId; status: Status }>();
+        const eventHandler = this.sm.eventHandler;
+        const onSnapshot = eventHandler.onStateSnapshotUpdated;
+        this.stubOriginals.set("reRootArrival", onSnapshot);
+        eventHandler.onStateSnapshotUpdated = (
+            ...args: Parameters<typeof onSnapshot>
+        ) => {
+            arrivals.set(StateSnapshot.from(args[1]).hash, {
+                forkId: this.sm.forkId,
+                status: this.sm.status
+            });
+            return onSnapshot.apply(eventHandler, args);
+        };
+        const isTarget = (anchor: StateSnapshot, forkIdAtAnchor: ForkId) => {
+            if (target === "ownFork") return anchor.forkID === forkIdAtAnchor;
+            if (target === "otherFork") return anchor.forkID !== forkIdAtAnchor;
+            return !this.sm.membershipService.includesSigner(
+                anchor.toStruct().snapshotData.participants as Address[]
+            );
+        };
+        this.wrapAnchorVerdict("reRootVerdictHold", (input, apply) => {
+            const arrival = arrivals.get(input.anchor.hash);
+            if (!arrival || !isTarget(input.anchor, arrival.forkId))
+                return apply(input);
+            // only this anchor is held: later inputs run as usual
+            module.apply = this.stubOriginals.get(
+                "reRootVerdictHold"
+            ) as typeof module.apply;
+            const held: HeldReRootVerdict = {
+                isHeld: false,
+                anchorForkId: input.anchor.forkID,
+                forkIdAtAnchor: arrival.forkId,
+                statusAtAnchor: arrival.status,
+                statusAtReRoot: this.sm.status
+            };
+            this.heldReRootVerdict = held;
+            return (apply(input) as Promise<ReRootVerdict>).then(async () => {
+                held.isHeld = true;
+                await gate;
+                return verdict;
+            });
+        });
+    }
+
+    /**
+     * Release the held re-root verdict and restore `apply` if no anchor was
+     * held. The verdict's handling runs in the microtasks that follow, before
+     * this node answers another request.
+     */
+    public releaseReRootVerdict(): boolean {
+        const isAnchorHeld = this.heldReRootVerdict !== undefined;
+        this.heldReRootVerdict = undefined;
+        const onSnapshot = this.stubOriginals.get("reRootArrival");
+        if (onSnapshot !== undefined) {
+            this.sm.eventHandler.onStateSnapshotUpdated =
+                onSnapshot as typeof this.sm.eventHandler.onStateSnapshotUpdated;
+            this.stubOriginals.delete("reRootArrival");
+        }
+        const original = this.stubOriginals.get("reRootVerdictHold");
+        if (original === undefined) return false;
+        this.stubOriginals.delete("reRootVerdictHold");
+        if (!isAnchorHeld)
+            this.sm.stateProofModule.apply =
+                original as typeof this.sm.stateProofModule.apply;
+        this.releaseHeldReRootVerdict?.();
+        this.releaseHeldReRootVerdict = undefined;
+        return true;
+    }
+
+    /**
+     * The mirror applies the next snapshot that does not list this signer
+     * only once this node is SYNCED: that snapshot's handler has started and
+     * waits on the mirror while the removal ends the membership. One-shot.
+     */
+    public holdRemovalSnapshotUntilSynced(): void {
+        this.restoreRemovalSnapshotHold();
+        const localDiamond = this.sm.diamondStateMachine.localDiamondContract;
+        const original = localDiamond.onStateSnapshotUpdated;
+        this.stubOriginals.set("removalSnapshotHold", original);
+        localDiamond.onStateSnapshotUpdated = (async (
+            ...args: Parameters<typeof original>
+        ) => {
+            // the event handler passes the event's struct
+            const snapshot = args[1] as StateSnapshotStruct;
+            const participants = snapshot.snapshotData
+                .participants as Address[];
+            if (this.sm.membershipService.includesSigner(participants))
+                return original(...args);
+            this.restoreRemovalSnapshotHold();
+            if (this.sm.status !== Status.SYNCED)
+                await this.sm.events.next(
+                    "p2pEventHooks",
+                    "onStatusChanged",
+                    (_, status) => status === Status.SYNCED
+                );
+            return original(...args);
+        }) as typeof original;
+    }
+
+    /**
+     * Route the anchor inputs of `StateProofModule.apply` to `onAnchor`,
+     * which gets the real `apply`; every other input runs as usual. The real
+     * `apply` is kept under `key` until that stub restores it.
+     */
+    private wrapAnchorVerdict(
+        key: StubKey,
+        onAnchor: (
+            input: AnchorInput,
+            apply: (input: ProofInput) => unknown
+        ) => unknown
+    ): void {
+        const module = this.sm.stateProofModule;
+        if (!this.stubOriginals.has(key))
+            this.stubOriginals.set(key, module.apply);
+        // one signature over the overloads: each input keeps its own result
+        const apply = (
+            this.stubOriginals.get(key) as (input: ProofInput) => unknown
+        ).bind(module);
+        module.apply = ((input: ProofInput) =>
+            input.kind === "anchor"
+                ? onAnchor(input, apply)
+                : apply(input)) as typeof module.apply;
+    }
+
+    private restoreRemovalSnapshotHold(): void {
+        const original = this.stubOriginals.get("removalSnapshotHold");
+        if (original === undefined) return;
+        const localDiamond = this.sm.diamondStateMachine.localDiamondContract;
+        localDiamond.onStateSnapshotUpdated =
+            original as typeof localDiamond.onStateSnapshotUpdated;
+        this.stubOriginals.delete("removalSnapshotHold");
+    }
+
+    /** How many walks entered the `holdStoredProofWalkFrom` hold (0 or 1). */
+    public getStoredProofWalkHoldEntered(): number {
+        return this.storedProofWalkHold?.entered ?? 0;
+    }
+
+    /** Release the parked stored-proof walk and restore the real walk. */
+    public releaseStoredProofWalk(): boolean {
+        const hold = this.storedProofWalkHold;
+        if (!hold) return false;
+        hold.restore();
+        hold.release();
+        this.storedProofWalkHold = undefined;
+        return true;
     }
 
     /** Release the parked walk whose proof ends at `latestBlockHash`. */
@@ -4962,8 +5771,8 @@ export class StubService extends ANetworkRpcService<
         this.heldProofWalks.splice(0).forEach((walk) => walk.release());
         const original = this.stubOriginals.get("proofWalkHold");
         if (original === undefined) return false;
-        this.sm.agreementManager.walkStateProofTiers =
-            original as typeof this.sm.agreementManager.walkStateProofTiers;
+        this.sm.stateProofModule.walkStateProofTiers =
+            original as typeof this.sm.stateProofModule.walkStateProofTiers;
         this.stubOriginals.delete("proofWalkHold");
         return true;
     }
@@ -5248,7 +6057,8 @@ export class StubService extends ANetworkRpcService<
         holdSubmissions: boolean,
         failure?: DisputeSubmissionFailureSpec,
         forward = false,
-        refuseUpload?: RefusedUploadKind
+        refuseUpload?: RefusedUploadKind,
+        refuseKill = false
     ): void {
         const contract = this.sm.stateChannelManagerContract;
         if (!this.stubOriginals.has("disputeSubmissions")) {
@@ -5294,7 +6104,7 @@ export class StubService extends ANetworkRpcService<
             const activeFailure = failuresRemaining > 0 ? failure : undefined;
             if (activeFailure) failuresRemaining -= 1;
             if (activeFailure?.at === "send")
-                throw this.submissionFailure(activeFailure);
+                throw this.submissionFailure(activeFailure, "estimateGas");
             if (forward && !activeFailure) {
                 let tx: ContractTransactionResponse;
                 try {
@@ -5336,13 +6146,19 @@ export class StubService extends ANetworkRpcService<
                     activeFailure?.at === "wait"
                         ? {
                               call: async () => {
-                                  throw this.submissionFailure(activeFailure);
+                                  throw this.submissionFailure(
+                                      activeFailure,
+                                      "call"
+                                  );
                               }
                           }
                         : undefined,
                 wait: async () => {
                     if (activeFailure?.at === "wait") {
-                        throw this.submissionFailure(activeFailure);
+                        throw this.submissionFailure(
+                            activeFailure,
+                            "sendTransaction"
+                        );
                     }
                     entry.waited = true;
                     // a receipt without logs: the upload was not refused
@@ -5421,12 +6237,15 @@ export class StubService extends ANetworkRpcService<
                             originals.multicallBestEffortLast,
                             contract,
                             [
-                                refuseUpload
-                                    ? this.refusedUploadCalls(
-                                          calls,
-                                          refuseUpload
-                                      )
-                                    : calls,
+                                this.refusedKillCalls(
+                                    refuseUpload
+                                        ? this.refusedUploadCalls(
+                                              calls,
+                                              refuseUpload
+                                          )
+                                        : calls,
+                                    refuseKill
+                                ),
                                 ...(overrides ? [overrides] : [])
                             ]
                         )
@@ -5449,6 +6268,34 @@ export class StubService extends ANetworkRpcService<
             Object.getOwnPropertyDescriptors(original)
         );
         return recorder as unknown as T;
+    }
+
+    /**
+     * `calls` with a leading kill (`applyDisputeFraudProofs`) rewritten, when
+     * `refuseKill`, to claim on-chain slashes that are not a subset: the chain
+     * refuses a dispute that lists no slash with RaceConditionOnChainSlashes,
+     * which reverts the whole multicall.
+     */
+    private refusedKillCalls(calls: string[], refuseKill: boolean): string[] {
+        if (!refuseKill) return calls;
+        const manager: Interface =
+            this.sm.stateChannelManagerContract.interface;
+        const kill = manager.parseTransaction({ data: calls[0] });
+        if (kill?.name !== "applyDisputeFraudProofs") return calls;
+        const proofs = (kill.args[0] as DisputeFraudProofStruct[]).map(
+            (proof) => ({
+                participant: proof.participant,
+                proofType: toSolidityDisputeFraudProofType(
+                    DisputeFraudProofType.DisputeOnChainSlashesNotSubset
+                ),
+                encodedProof: proof.encodedProof,
+                dispute: proof.dispute
+            })
+        );
+        return [
+            manager.encodeFunctionData("applyDisputeFraudProofs", [proofs]),
+            ...calls.slice(1)
+        ];
     }
 
     /** `calls` with its last call, the upload, rewritten as `kind` says. */
@@ -5529,16 +6376,27 @@ export class StubService extends ANetworkRpcService<
         };
     }
 
-    private submissionFailure(failure: DisputeSubmissionFailureSpec): unknown {
+    /**
+     * The error an injected failure throws. A custom error is the
+     * CALL_EXCEPTION ethers' JSON-RPC provider builds for a revert of
+     * `action`: it carries the revert data, and its message does not name
+     * the custom error.
+     */
+    private submissionFailure(
+        failure: DisputeSubmissionFailureSpec,
+        action: CallExceptionAction
+    ): unknown {
         if (failure.customError) {
             // Built from the error's own ABI fragment; a hand-hashed `Name()`
             // selector decodes to nothing once the error gains a parameter.
-            return {
-                data: factory.encodedCustomErrorRevert(
+            return AbiCoder.getBuiltinCallException(
+                action,
+                {},
+                factory.encodedCustomErrorRevert(
                     failure.customError,
                     failure.customErrorArgs
                 )
-            };
+            );
         }
         return new Error(failure.message ?? "dispute upload failed");
     }
@@ -5596,20 +6454,147 @@ export class StubService extends ANetworkRpcService<
             : undefined;
         this.fraudProofApplyFailure = failure;
 
-        contract.applyDisputeFraudProofs = this.asRecordingContractMethod(
+        contract.applyDisputeFraudProofs = this.recordingProofSend(
             original,
-            async (proofs: DisputeFraudProofStruct[], overrides?: unknown) => {
+            this.recordedFraudProofApplies,
+            { beforeSend: () => this.fraudProofApplyHold },
+            failure
+        );
+    }
+
+    /**
+     * Record every `applyFraudProofs` sent alone (the fraud proofs sent
+     * ahead of a dispute upload that does not fit with them) and how it
+     * settled, still running the real transaction. `failure` reverts the
+     * send (or its `wait()`) instead of sending it. `holdAt` parks the first
+     * send before it is sent, or after it landed, until released. With
+     * `limitToFirstProofs` the per-transaction calldata limit is set to the
+     * first `applyFraudProofs` calldata the manager builds, so those proofs
+     * fit alone but not with the upload (`restoreMaxTransactionBytes`
+     * restores it). The multicall's `applyFraudProofs` leg is built, not
+     * sent, and is not recorded.
+     */
+    public installFraudProofsAloneRecorder(
+        failure?: DisputeSubmissionFailureSpec,
+        holdAt?: FraudProofsAloneHoldPoint,
+        limitToFirstProofs = false
+    ): void {
+        const contract = this.sm.stateChannelManagerContract;
+        if (!this.stubOriginals.has("fraudProofsAlone"))
+            this.stubOriginals.set(
+                "fraudProofsAlone",
+                contract.applyFraudProofs
+            );
+        const original = this.stubOriginals.get(
+            "fraudProofsAlone"
+        ) as typeof contract.applyFraudProofs;
+        this.recordedFraudProofsAlone.length = 0;
+        this.fraudProofsAloneHold?.hold.release();
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+            release = resolve;
+        });
+        this.fraudProofsAloneHold = holdAt
+            ? { point: holdAt, hold: { gate, release, held: 0 } }
+            : undefined;
+        const holdAtPoint = (point: FraudProofsAloneHoldPoint) => () =>
+            this.fraudProofsAloneHold?.point === point
+                ? this.fraudProofsAloneHold.hold
+                : undefined;
+        // the method the recording sends through and copies its helpers from:
+        // with `limitToFirstProofs` its `populateTransaction` also sets the
+        // limit (the original's own helpers cannot be redefined)
+        let source = original;
+        if (limitToFirstProofs) {
+            const populate = original.populateTransaction;
+            let isLimited = false;
+            const sending = (...args: Parameters<typeof original>) =>
+                Reflect.apply(original, original, args);
+            Object.defineProperties(sending, {
+                ...Object.getOwnPropertyDescriptors(original),
+                populateTransaction: {
+                    value: async (...args: Parameters<typeof populate>) => {
+                        const populated = await Reflect.apply(
+                            populate,
+                            original,
+                            args
+                        );
+                        if (!isLimited) {
+                            isLimited = true;
+                            this.limitTransactionBytes(
+                                dataLength(populated.data)
+                            );
+                        }
+                        return populated;
+                    }
+                }
+            });
+            source = sending as unknown as typeof original;
+        }
+        const recording = this.recordingProofSend(
+            source,
+            this.recordedFraudProofsAlone,
+            {
+                beforeSend: holdAtPoint("beforeSend"),
+                afterLanding: holdAtPoint("afterLanding")
+            },
+            failure
+        );
+        contract.applyFraudProofs = recording;
+    }
+
+    public restoreFraudProofsAlone(): boolean {
+        this.fraudProofsAloneHold?.hold.release();
+        this.fraudProofsAloneHold = undefined;
+        const original = this.stubOriginals.get("fraudProofsAlone");
+        if (original === undefined) return false;
+        const contract = this.sm.stateChannelManagerContract;
+        contract.applyFraudProofs =
+            original as typeof contract.applyFraudProofs;
+        this.stubOriginals.delete("fraudProofsAlone");
+        return true;
+    }
+
+    /**
+     * `original`, a manager method that sends fraud proofs, recording each
+     * send in `entries` and how it settled; parked at `holds.beforeSend()`
+     * before the send and at `holds.afterLanding()` once it landed, when
+     * set, and replaced by `failure` when given (only its first `times`
+     * sends, when set).
+     */
+    private recordingProofSend<
+        T extends ((...args: never[]) => unknown) & {
+            fragment: FunctionFragment;
+        }
+    >(
+        original: T,
+        entries: RecordedFraudProofApply[],
+        holds: {
+            beforeSend: () => DisputeSubmissionHold | undefined;
+            afterLanding?: () => DisputeSubmissionHold | undefined;
+        },
+        failure: DisputeSubmissionFailureSpec | undefined
+    ): T {
+        const contract = this.sm.stateChannelManagerContract;
+        let failedSends = 0;
+        return this.asRecordingContractMethod(
+            original,
+            async (
+                proofs: { participant: AddressLike; proofType: BigNumberish }[],
+                ...rest: unknown[]
+            ) => {
                 const entry: RecordedFraudProofApply = {
                     participants: proofs.map((proof) =>
                         String(proof.participant)
                     ),
-                    gasLimit: this.overrideGasLimit(overrides),
+                    proofTypes: proofs.map((proof) => Number(proof.proofType)),
+                    gasLimit: this.overrideGasLimit(rest.at(-1)),
                     error: null,
                     customError: null,
                     waited: false
                 };
-                this.recordedFraudProofApplies.push(entry);
-                const hold = this.fraudProofApplyHold;
+                entries.push(entry);
+                const hold = holds.beforeSend();
                 if (hold) {
                     hold.held += 1;
                     await hold.gate;
@@ -5622,25 +6607,47 @@ export class StubService extends ANetworkRpcService<
                 };
                 // an injected failure replaces the send entirely - forwarding it
                 // would leave a landed transaction behind a "failed" apply
-                if (failure) {
-                    const reject = () => {
-                        const error = this.submissionFailure(failure);
+                if (
+                    failure &&
+                    (failure.times === undefined || failedSends < failure.times)
+                ) {
+                    failedSends += 1;
+                    const reject = (action: CallExceptionAction) => {
+                        const error = this.submissionFailure(failure, action);
                         fail(error);
                         throw error;
                     };
-                    if (failure.at === "send") reject();
+                    if (failure.at === "send") reject("estimateGas");
+                    if (failure.isReplayPassing)
+                        return {
+                            // the same call: its replay runs on the real chain
+                            to: await contract.getAddress(),
+                            from: await this.sm.signer.getAddress(),
+                            data: (
+                                contract.interface as Interface
+                            ).encodeFunctionData(
+                                original.fragment,
+                                [proofs, ...rest].slice(
+                                    0,
+                                    original.fragment.inputs.length
+                                )
+                            ),
+                            value: 0n,
+                            provider: this.chainProvider,
+                            wait: async () => reject("sendTransaction")
+                        };
                     return {
                         // a tx that reverts also reverts the preflight `call` that
                         // tryHandleEvmError retries through
-                        provider: { call: async () => reject() },
-                        wait: async () => reject()
+                        provider: { call: async () => reject("call") },
+                        wait: async () => reject("sendTransaction")
                     };
                 }
                 let tx;
                 try {
                     tx = await Reflect.apply(original, contract, [
                         proofs,
-                        ...(overrides ? [overrides] : [])
+                        ...rest.filter((arg) => arg !== undefined)
                     ]);
                 } catch (error) {
                     fail(error);
@@ -5654,6 +6661,11 @@ export class StubService extends ANetworkRpcService<
                     try {
                         const receipt = await originalWait(...args);
                         entry.waited = true;
+                        const landed = holds.afterLanding?.();
+                        if (landed) {
+                            landed.held += 1;
+                            await landed.gate;
+                        }
                         return receipt;
                     } catch (error) {
                         fail(error);
@@ -5678,6 +6690,80 @@ export class StubService extends ANetworkRpcService<
                 return sent;
             }
         );
+    }
+
+    /**
+     * Fault: this peer reads each stored dispute fraud proof with its encoded
+     * proof cut to nothing. The chain refuses a kill built from it, alone or
+     * at the front of a multicall, with the proxy's "Delegatecall failed"
+     * `Error(string)`: a kill refusal that is not moot.
+     */
+    public installUndecodableDisputeFraudProofs(): void {
+        const proofs = this.sm.storage.disputeFraudProofs;
+        if (!this.stubOriginals.has("undecodableDisputeFraudProofs"))
+            this.stubOriginals.set(
+                "undecodableDisputeFraudProofs",
+                proofs.getDisputeFraudProofForDispute
+            );
+        const original = this.stubOriginals.get(
+            "undecodableDisputeFraudProofs"
+        ) as typeof proofs.getDisputeFraudProofForDispute;
+        proofs.getDisputeFraudProofForDispute = (dispute) => {
+            const proof = original.call(proofs, dispute);
+            return proof && { ...proof, encodedProof: "0x" };
+        };
+    }
+
+    public restoreUndecodableDisputeFraudProofs(): boolean {
+        const original = this.stubOriginals.get(
+            "undecodableDisputeFraudProofs"
+        );
+        if (original === undefined) return false;
+        const proofs = this.sm.storage.disputeFraudProofs;
+        proofs.getDisputeFraudProofForDispute =
+            original as typeof proofs.getDisputeFraudProofForDispute;
+        this.stubOriginals.delete("undecodableDisputeFraudProofs");
+        return true;
+    }
+
+    /**
+     * Fault: this peer's chain estimates of a lone kill
+     * (`applyDisputeFraudProofs`) fail as `failure` says: with its custom
+     * error (the chain refuses the kill) or with its message (a transport
+     * failure). With `failure.times`, only the first `times` kill estimates
+     * fail; later ones run on the chain. Each kill estimate is counted;
+     * other estimates pass through.
+     */
+    public installKillEstimateFailure(
+        failure: Omit<DisputeSubmissionFailureSpec, "at">
+    ): void {
+        this.restoreKillEstimateFailure();
+        const selector =
+            this.sm.stateChannelManagerContract.interface.getFunction(
+                "applyDisputeFraudProofs"
+            )!.selector;
+        this.killEstimateCount = 0;
+        this.wrapManagerEstimateGas(
+            "killEstimateFailures",
+            (estimateGas) => async (tx) => {
+                if (String(tx.data).slice(0, 10) !== selector)
+                    return estimateGas(tx);
+                this.killEstimateCount += 1;
+                if (
+                    failure.times != null &&
+                    this.killEstimateCount > failure.times
+                )
+                    return estimateGas(tx);
+                throw this.submissionFailure(
+                    { ...failure, at: "send" },
+                    "estimateGas"
+                );
+            }
+        );
+    }
+
+    public restoreKillEstimateFailure(): boolean {
+        return this.restoreManagerEstimateGas("killEstimateFailures");
     }
 
     public restoreDisputeFraudProofApplies(): boolean {
@@ -6035,6 +7121,35 @@ export class StubService extends ANetworkRpcService<
             if (hide) return [];
             return original(filter);
         }) as typeof provider.getLogs;
+    }
+
+    /** The block this peer executed at `height` of `forkId`. */
+    private getExecutedBlockOrThrow(
+        forkId: ForkId,
+        height: BlockHeight
+    ): Block {
+        const block = this.executedHistory.getBlock(forkId, height);
+        if (!block)
+            throw new Error(
+                `No executed block at height ${height} of ${forkId}`
+            );
+        return block;
+    }
+
+    /** Replaces an executed block by `copy`, in the archive and in the tail. */
+    private replaceExecutedBlock(copy: Block): void {
+        const { forkId, height } = copy;
+        this.executedHistory.replaceBlock(copy);
+        const { storedProofs } = this.sm.storage;
+        const stored = storedProofs.get(forkId)!;
+        storedProofs.set(forkId, {
+            ...stored,
+            tail: stored.tail.map((confirmation) =>
+                Block.fromBlockConfirmation(confirmation).height === height
+                    ? copy.blockConfirmationStruct
+                    : confirmation
+            )
+        });
     }
 }
 

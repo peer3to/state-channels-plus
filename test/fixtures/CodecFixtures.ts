@@ -98,14 +98,15 @@ export const codecValues = {
             }
         ],
         latestForkGenesisSnapshot: snapshot(),
-        latestForkGenesisEncodedState: factory.hexString(4),
         stateProof: codecValues.stateProof(),
         milestoneSnapshots: [snapshot()],
         latestFinalizedEncodedState: factory.hexString(4),
         outboundMessageBlocksUpToLatestGenesis: [factory.messageBlock()],
         outboundMessageBlocksOfTheLatestFork: [factory.messageBlock()],
+        inboundMessageBlocksOfTheLatestFork: [factory.messageBlock()],
         chainBlock: 7n
     }),
+    storedProof: () => factory.storedProof(factory.hash(), 2),
     blockDoubleSignProof: () => ({
         block1: factory.signedBlock(),
         block2: factory.signedBlock()
@@ -206,10 +207,25 @@ export const codecValues = {
     disputeConflictsWithFinalStateProof: () => ({
         finalProof: codecValues.proofWalkInput(),
         milestoneIndex: 1n,
-        blockIndex: 2n
+        blockIndex: 2n,
+        agreedBlockIndex: 3n,
+        agreedSnapshot: snapshot()
     }),
     disputeInvalidOutboundRunProof: () => ({
         auditingData: auditingData()
+    }),
+    disputeFinalPointRegressionProof: () => ({
+        finalProof: codecValues.proofWalkInput(),
+        agreedBlockIndex: 4n,
+        agreedSnapshot: snapshot(),
+        previousSnapshot: snapshot()
+    }),
+    conflictingFinalHistoriesProof: () => ({
+        history: codecValues.proofWalkInput(),
+        killType: 20n,
+        encodedKill: factory.hash(),
+        anchorSnapshotHash: factory.hash(),
+        slashes: [factory.randomAddress()]
     })
 };
 

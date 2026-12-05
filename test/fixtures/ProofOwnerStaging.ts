@@ -1,18 +1,18 @@
 // @spec-test-coverage-ignore: proof-owner staging shared by mapped AgreementManager and snapshot-update tests
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
-import type { BuiltStateProof } from "@/agreementManager/AgreementManager";
-import Block from "@/models/Block";
 import type StateSnapshot from "@/models/StateSnapshot";
+import type { BuiltStateProof } from "@/stateProof/types";
 import { BlockOrigin } from "@/storage/QueueStorage";
 import { Status } from "@/types";
 import type { BlockHeight, ForkId } from "@/types/types";
 import { Codec, Type } from "@/utils";
 import * as factory from "@test/factory";
-import {
-    chainSnapshot,
-    syncSpectatorOnServedPayload
-} from "@test/fixtures/MilestoneSyncStaging";
+import { chainSnapshot } from "@test/fixtures/MilestoneSyncStaging";
 import { suppressTimeoutChecks } from "@test/fixtures/OlderDisputeStaging";
+import {
+    authorUntilTurnOf,
+    leaveUnposted
+} from "@test/fixtures/UnpostedExitStaging";
 import { waitFor } from "@test/utils/waitFor";
 import type { BlockConfirmationStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 import type { StateProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
@@ -27,7 +27,7 @@ export type SnapshotRef = {
     stateHash: string;
 };
 
-/** One tier's walk of a proof (`AgreementManager.ProofTierWalk`). */
+/** One tier's walk of a proof (`ProofTierWalk`). */
 export type TierWalkView = {
     tier: string;
     /** null: the tier walked from the fork genesis */
@@ -38,7 +38,7 @@ export type TierWalkView = {
     replayBlockIndex: number;
 };
 
-/** A proof built by `AgreementManager.buildStateProof`, with the chain's walk of it. */
+/** A proof built by `StateProofModule.buildStateProof`, with the chain's walk of it. */
 export type BuiltProofView = {
     /** the proof itself, strings only */
     stateProof: StateProofStruct;
@@ -86,7 +86,7 @@ export async function tryBuildProofView(
             const am = sm.agreementManager;
             const forkId = args.forkId ?? sm.forkId;
             const height =
-                args.height ?? sm.storage.blocks.getLatestBlockHeight(forkId);
+                args.height ?? sm.stateProofModule.nextHeight(forkId) - 1;
             const ref = (snapshot: StateSnapshot) => ({
                 hash: String(snapshot.hash),
                 height: Number(snapshot.blockHeight),
@@ -95,9 +95,13 @@ export async function tryBuildProofView(
             });
             let built: BuiltStateProof;
             try {
-                built = await am.buildStateProof(forkId, height, {
-                    finalizedOnly: args.finalizedOnly ?? false
-                });
+                built = await sm.stateProofModule.buildStateProof(
+                    forkId,
+                    height,
+                    {
+                        finalizedOnly: args.finalizedOnly ?? false
+                    }
+                );
             } catch (error) {
                 return {
                     thrown:
@@ -105,7 +109,7 @@ export async function tryBuildProofView(
                     view: null
                 };
             }
-            const chain = await am.walkFromChainAnchor(
+            const chain = await sm.stateProofModule.walkFromChainAnchor(
                 forkId,
                 built.stateProof,
                 built.evidence
@@ -115,7 +119,7 @@ export async function tryBuildProofView(
             }) =>
                 milestone.blockConfirmations.map(
                     (confirmation) =>
-                        am.getLastBlockFromMilestone({
+                        sm.stateProofModule.getLastBlockFromMilestone({
                             blockConfirmations: [confirmation]
                         })!
                 );
@@ -164,8 +168,9 @@ export async function tryBuildProofView(
                     milestoneParticipants: built.stateProof.milestones.map(
                         (milestone) =>
                             (
-                                am.getSnapshotFromMilestone(milestone)
-                                    ?.snapshotData.participants ?? []
+                                sm.storage.stateSnapshots.getStateSnapshotByHash(
+                                    blocksOf(milestone)[0].stateSnapshotHash
+                                )?.snapshotData.participants ?? []
                             ).map(String)
                     ),
                     start: ref(built.startSnapshot),
@@ -232,7 +237,7 @@ export async function walkAllTiersView(
                 stateHash: String(snapshot.snapshotData.stateMachineStateHash)
             });
             const walks = [];
-            for await (const walk of am.walkStateProofTiers(
+            for await (const walk of sm.stateProofModule.walkStateProofTiers(
                 fork,
                 args.stateProof,
                 am.getStoredEvidence(fork, args.stateProof)
@@ -273,7 +278,7 @@ export async function verifyProofView(
                 stateHash: String(snapshot.snapshotData.stateMachineStateHash)
             });
             try {
-                const walk = await am.verifyStateProof(
+                const walk = await sm.stateProofModule.verifyStateProof(
                     fork,
                     args.stateProof,
                     am.getStoredEvidence(fork, args.stateProof)
@@ -311,7 +316,7 @@ export async function localFinalizedView(
         h.getPeer(peerIndex),
         async (sm, args) => {
             const snapshot =
-                await sm.agreementManager.getLocalFinalizedSnapshot(
+                await sm.stateProofModule.getLocalFinalizedSnapshot(
                     args.forkId ?? sm.forkId
                 );
             return snapshot
@@ -355,7 +360,7 @@ export async function prepareSameForkView(
             milestoneHeights: prepared.milestoneProofs.map((milestone) =>
                 milestone.blockConfirmations.map((confirmation) =>
                     Number(
-                        sm.agreementManager.getLastBlockFromMilestone({
+                        sm.stateProofModule.getLastBlockFromMilestone({
                             blockConfirmations: [confirmation]
                         })!.height
                     )
@@ -557,6 +562,9 @@ export async function stageFinalBlocks(
  * posts block 1's snapshot as the chain anchor before the top-up (every
  * mirror has it); with `anchorAfterTopUp` peer 0 posts the final point that
  * consumed the top-up while the lagging peer also holds that snapshot event.
+ * With `keepFinalPointBelowTopUp` the lagging peer has not advanced over its
+ * blocks from the top-up on yet: its own final point stays below the top-up,
+ * as its mirror's does.
  */
 export async function stageMirrorMissingTopUp(
     h: MathPeerTestHarness,
@@ -564,6 +572,7 @@ export async function stageMirrorMissingTopUp(
         laggingIndex: number;
         anchorBeforeTopUp?: boolean;
         anchorAfterTopUp?: boolean;
+        keepFinalPointBelowTopUp?: boolean;
     }
 ): Promise<{
     forkId: ForkId;
@@ -573,6 +582,7 @@ export async function stageMirrorMissingTopUp(
     await h.lifecycle.start(3, 2);
     await suppressTimeoutChecks(h, [0, 1, 2]);
     let anchor = options.anchorBeforeTopUp ? await postAnchor(h) : null;
+    const heightBeforeTopUp = await latestStoredHeight(h, options.laggingIndex);
     const held = await h.mirror.holdUpdates(
         options.laggingIndex,
         "onInboundMessagesProcessed"
@@ -580,6 +590,15 @@ export async function stageMirrorMissingTopUp(
     await h.join.forceInboundJoinWait({ participant: h.getPeer(0).address });
     await h.transition.advanceState({ count: 2, waitForFinalization: true });
     await h.assert.sync.peersInSyncWait();
+    // the head's last signature queues each peer's stored-proof advance to
+    // it; that advance walks the proof (the lagging peer's on the chain
+    // too), so it must be written before a test observes the walks
+    const headHeight = await latestStoredHeight(h, options.laggingIndex);
+    for (const peer of h.peers)
+        expect(
+            (await localFinalizedView(h, peer.index))?.height,
+            "every peer's own final point reaches the fully signed head"
+        ).to.equal(headHeight);
     expect(
         await held.heldCount(),
         "the lagging mirror must have missed the top-up"
@@ -594,6 +613,8 @@ export async function stageMirrorMissingTopUp(
             .query.getLatestBlockHeight(h.activeForkId!)
             .request()
     );
+    if (options.keepFinalPointBelowTopUp)
+        await keepFinalPointThrough(h, options.laggingIndex, heightBeforeTopUp);
     return { forkId: h.activeForkId!, anchor, latestHeight };
 }
 
@@ -661,11 +682,10 @@ export async function storedConfirmations(
 }
 
 /**
- * Store genuine blocks back into the peer's block storage after a test
- * pruned them (the inverse of `stub.pruneStoredBlocksBelowAnchor`). The view
- * does not move: the blocks are only persisted.
+ * Put genuine blocks back in front of the peer's stored tail after a test
+ * dropped them (the inverse of `dropStoredBlock`). The view does not move.
  */
-export async function restoreStoredBlocks(
+export async function restoreTailBlocks(
     h: MathPeerTestHarness,
     peerIndex: number,
     confirmations: BlockConfirmationStruct[]
@@ -673,21 +693,12 @@ export async function restoreStoredBlocks(
     return h.execOnHost(
         h.getPeer(peerIndex),
         (sm, args) => {
-            let stored = 0;
-            for (const confirmation of args.confirmations) {
-                const block = sm.agreementManager.getLastBlockFromMilestone({
-                    blockConfirmations: [confirmation]
-                })!;
-                if (
-                    sm.storage.blocks.storeBlock(block, {
-                        hash: block.hash,
-                        coordinates: block.coordinates,
-                        justPersist: true
-                    })
-                )
-                    stored++;
-            }
-            return stored;
+            const stored = sm.storage.storedProofs.get(sm.forkId)!;
+            sm.storage.storedProofs.set(sm.forkId, {
+                ...stored,
+                tail: [...args.confirmations, ...stored.tail]
+            });
+            return args.confirmations.length;
         },
         { confirmations }
     );
@@ -773,6 +784,119 @@ export async function stageJoinHopWithLaterFinalPoint(
         await authorIndexAt(h, observerIndex, joinHeight),
         "the join block's author is the expected writer"
     ).to.equal(observerIndex);
+    const latestHeight = await stageLateSignerAbove(h, {
+        forkId,
+        changeHeight: joinHeight,
+        observerIndex,
+        muted
+    });
+    return { forkId, anchor, joinHeight, observerIndex, latestHeight };
+}
+
+/**
+ * The exit variant of `stageJoinHopWithLaterFinalPoint`: four peers; with
+ * `postAnchor` peer 0 posts the final point as the chain anchor. Peer 3
+ * leaves at `k` and its exit snapshot post never runs. Peers 1 and 2 are
+ * muted before `k`, so peer 0 (the observer) holds `k` with the leaver's and
+ * its own signature. The remaining peers then author as in the join variant:
+ * the observer holds the late signer's signature only on `t`, and `t - 1`
+ * signed by both other participants. The exit hop needs the leaver's
+ * signature, which only `k` carries, so it stays in the stored proof.
+ */
+export async function stageExitHopWithLaterFinalPoint(
+    h: MathPeerTestHarness,
+    options: { postAnchor: boolean; beforeExit?: () => Promise<void> }
+): Promise<{
+    forkId: ForkId;
+    anchor: { hash: string; height: number } | null;
+    exitHeight: number;
+    observerIndex: number;
+    leaverIndex: number;
+    latestHeight: number;
+}> {
+    const members = [0, 1, 2, 3];
+    const leaverIndex = 3;
+    const observerIndex = 0;
+    const muted = [1, 2];
+    await h.lifecycle.start(members.length, 0);
+    await suppressTimeoutChecks(h, members);
+    await h.dispute.suppressDisputeInitiation([leaverIndex]);
+    await h.transition.advanceState({
+        count: 2,
+        waitForPeers: members,
+        waitForFinalization: true
+    });
+    let anchor: { hash: string; height: number } | null = null;
+    if (options.postAnchor) {
+        anchor = await postAnchor(h);
+        // the post idled the writer slot: a fresh block before the exit
+        await h.transition.advanceState({
+            count: 1,
+            waitForPeers: members,
+            waitForFinalization: true
+        });
+    }
+    const forkId = h.activeForkId!;
+    // Keep the deliberately missing votes absent even when fallback posts
+    // these blocks on chain while a caller connects a later spectator.
+    for (const index of members)
+        await h
+            .control(h.getPeer(index))
+            .stub.stubHoldCalldataPostedEvents()
+            .request();
+    await options.beforeExit?.();
+    await authorUntilTurnOf(h, leaverIndex, members);
+    for (const index of muted) await h.byzantine.stubBroadcast(index);
+    const { exitHeight } = await leaveUnposted(h, leaverIndex, members, {
+        waitForFinalization: false
+    });
+    expect(
+        await h
+            .control(h.getPeer(observerIndex))
+            .query.getParticipantChangeHeights(forkId)
+            .request(),
+        "the exit lands in the leaver's block"
+    ).to.include(exitHeight);
+    expect(
+        await authorIndexAt(h, observerIndex, exitHeight),
+        "the leaver authors its own exit"
+    ).to.equal(leaverIndex);
+    const latestHeight = await stageLateSignerAbove(h, {
+        forkId,
+        changeHeight: exitHeight,
+        observerIndex,
+        muted
+    });
+    return {
+        forkId,
+        anchor,
+        exitHeight,
+        observerIndex,
+        leaverIndex,
+        latestHeight
+    };
+}
+
+/**
+ * After the membership change at `changeHeight` (peers 0..2 remain, the two
+ * `muted` ones mute since before it) the writers author in turn; the first
+ * muted peer whose turn comes is unmuted and authors normally. The other
+ * muted (late) peer authors its first block `t` while muted, and only the
+ * observer (muted too) ingests it. The observer then holds the late signer's
+ * signature only on `t`, and `t - 1` signed by both other participants.
+ * Returns `t`.
+ */
+async function stageLateSignerAbove(
+    h: MathPeerTestHarness,
+    staged: {
+        forkId: ForkId;
+        changeHeight: number;
+        observerIndex: number;
+        muted: number[];
+    }
+): Promise<number> {
+    const { forkId, changeHeight, observerIndex, muted } = staged;
+    const observer = h.control(h.getPeer(observerIndex)).query;
     // writers author in turn until the second muted peer's turn; the first
     // muted peer to get a turn is unmuted first
     let unmutedIndex: number | undefined;
@@ -845,20 +969,21 @@ export async function stageJoinHopWithLaterFinalPoint(
         h.event.protocolEventTimeoutMs()
     );
     // the observer holds the late signer's signature only on t
-    for (let height = joinHeight; height < latestHeight; height++) {
+    for (let height = changeHeight; height < latestHeight; height++) {
         const block = await observer.getBlockByHeight(forkId, height).request();
         expect(
             [block!.author, ...block!.confirmationSignerAddresses],
             `block ${height} lacks the late signer`
         ).to.not.include(h.getPeer(lateIndex).address);
     }
-    return { forkId, anchor, joinHeight, observerIndex, latestHeight };
+    return latestHeight;
 }
 
 /**
- * Two peers; a spectator syncs and joins (peer 2) and the join block is
- * fully signed. Then the participant whose turn is third after the join
- * goes offline and the two others author two blocks without its signature.
+ * Two peers (or `participantCount`); a spectator syncs and joins and the
+ * join block is fully signed. Then every participant whose turn is neither
+ * of the next two after the join goes offline, and the two others author
+ * two blocks without their signatures.
  */
 export async function stageFinalJoinThenUnfinalizedTail(
     h: MathPeerTestHarness,
@@ -870,24 +995,33 @@ export async function stageFinalJoinThenUnfinalizedTail(
          * it is a confirmation that a test can strip
          */
         offlineConfirmsJoin?: boolean;
+        /** the participants before the join: 2 (default) or 3 */
+        participantCount?: 2 | 3;
     } = {}
 ): Promise<{
     forkId: ForkId;
     anchor: { hash: string; height: number } | null;
     joinHeight: number;
     observerIndex: number;
+    /** an offline peer; with `offlineConfirmsJoin`, one that did not author the join block */
     offlineIndex: number;
+    /** every offline peer */
+    offlineIndices: number[];
     latestHeight: number;
 }> {
-    await h.lifecycle.start(2, 0);
-    await suppressTimeoutChecks(h, [0, 1]);
+    const participantCount = options.participantCount ?? 2;
+    const participants = [...Array(participantCount).keys()];
+    await h.lifecycle.start(participantCount, 0);
+    await suppressTimeoutChecks(h, participants);
     const { peer: spectator } = await h.join.addSpectatorAuthoring({
-        authoringPeerIndices: [0, 1],
+        authoringPeerIndices: participants,
         minimumBlocks: 2,
         maximumBlocks: 20
     });
     await suppressTimeoutChecks(h, [spectator.index]);
-    await h.assert.sync.peersInSyncWait({ peerIndices: [0, 1, 2] });
+    // after the join the writers cycle this roster from the next writer
+    const roster = [...participants, spectator.index];
+    await h.assert.sync.peersInSyncWait({ peerIndices: roster });
     const forkId = h.activeForkId!;
     const query = h.control(h.getPeer(0)).query;
     const anchor = options.postAnchor ? await postAnchor(h) : null;
@@ -896,7 +1030,9 @@ export async function stageFinalJoinThenUnfinalizedTail(
     // roster[j % 3] (the writer index is the block height); they differ
     // unless j % 6 is 0 or 1.
     let refresh = options.postAnchor ? 1 : 0;
-    if (options.offlineConfirmsJoin)
+    // with three participants two peers go offline, and at most one of them
+    // authors the join block
+    if (options.offlineConfirmsJoin && participantCount === 2)
         while (
             [0, 1].includes(
                 (Number(await query.getNextBlockHeight(forkId).request()) +
@@ -908,7 +1044,7 @@ export async function stageFinalJoinThenUnfinalizedTail(
     if (refresh > 0)
         await h.transition.advanceState({
             count: refresh,
-            waitForPeers: [0, 1, 2],
+            waitForPeers: roster,
             waitForFinalization: true
         });
     await h.join.joinChannelWait({ joiner: spectator });
@@ -916,7 +1052,7 @@ export async function stageFinalJoinThenUnfinalizedTail(
     const joinHeight = Number(await query.getNextBlockHeight(forkId).request());
     await h.transition.advanceState({
         count: 1,
-        waitForPeers: [0, 1, 2],
+        waitForPeers: roster,
         waitForFinalization: false
     });
     expect(
@@ -925,7 +1061,7 @@ export async function stageFinalJoinThenUnfinalizedTail(
     ).to.include(joinHeight);
     // every peer holds the join block with every signature
     await waitFor(async () => {
-        for (const index of [0, 1, 2])
+        for (const index of roster)
             if (
                 (await h
                     .control(h.getPeer(index))
@@ -935,19 +1071,27 @@ export async function stageFinalJoinThenUnfinalizedTail(
                 return false;
         return true;
     }, h.event.protocolEventTimeoutMs());
-    // after the join the writers cycle the roster [peer 0, peer 1, joiner]
-    // from the next writer: the third in the cycle authors neither j + 1 nor
-    // j + 2 and goes offline
-    const roster = [0, 1, spectator.index];
+    // from the next writer, every peer after the second in the cycle
+    // authors neither j + 1 nor j + 2 and goes offline
     const nextWriter = peerIndexOf(h, await query.getNextToWrite().request());
-    const offlineIndex = roster[(roster.indexOf(nextWriter) + 2) % 3];
+    const offlineIndices = roster
+        .slice(2)
+        .map(
+            (_, i) =>
+                roster[(roster.indexOf(nextWriter) + 2 + i) % roster.length]
+        );
+    const joinAuthor = await authorIndexAt(h, 0, joinHeight);
+    const offlineIndex = options.offlineConfirmsJoin
+        ? offlineIndices.find((index) => index !== joinAuthor)!
+        : offlineIndices[0];
     if (options.offlineConfirmsJoin)
         expect(
-            await authorIndexAt(h, 0, joinHeight),
+            offlineIndex,
             "the offline peer did not author the join block"
-        ).to.not.equal(offlineIndex);
-    const online = [0, 1, 2].filter((index) => index !== offlineIndex);
-    await h.network.blacklistAndDisconnectPeer(offlineIndex);
+        ).to.not.equal(joinAuthor);
+    const online = roster.filter((index) => !offlineIndices.includes(index));
+    for (const index of offlineIndices)
+        await h.network.blacklistAndDisconnectPeer(index);
     await h.transition.advanceState({
         count: 2,
         waitForPeers: online,
@@ -955,15 +1099,16 @@ export async function stageFinalJoinThenUnfinalizedTail(
     });
     for (const height of [joinHeight + 1, joinHeight + 2])
         expect(
-            await authorIndexAt(h, online[0], height),
-            `block ${height} is not the offline peer's`
-        ).to.not.equal(offlineIndex);
+            offlineIndices,
+            `block ${height} is not an offline peer's`
+        ).to.not.include(await authorIndexAt(h, online[0], height));
     return {
         forkId,
         anchor,
         joinHeight,
         observerIndex: online[0],
         offlineIndex,
+        offlineIndices,
         latestHeight: joinHeight + 2
     };
 }
@@ -978,14 +1123,72 @@ export async function stageFinalJoinThenUnfinalizedTail(
  * the consumed inbound blocks: peer 0's mirror holds that snapshot update
  * and the pruning (a mirror behind the chain), so it keeps no anchor and the
  * JOIN's inbound block.
+ *
+ * `exitPost: "suppressed"`: the leaver posts no snapshot, so the exit never
+ * lands and the chain's anchor stays the fork genesis; the leaver does not
+ * settle, and peer 0's mirror holds nothing.
  */
-export async function stageJoinThenLeave(h: MathPeerTestHarness): Promise<{
+export async function stageJoinThenLeave(
+    h: MathPeerTestHarness,
+    options: { exitPost?: "landed" | "suppressed" } = {}
+): Promise<{
     forkId: ForkId;
     joinHeight: number;
     leaveHeight: number;
     joinerIndex: number;
     latestHeight: number;
 }> {
+    const isExitPosted = options.exitPost !== "suppressed";
+    const { forkId, joinHeight, leaveHeight, joiner } =
+        await stageJoinUntilLeaveTurn(h);
+    // the exit's StateSnapshotUpdated and the ChannelStorageCleared emitted
+    // before it in the same transaction are held together at peer 0
+    const stub = h.control(h.getPeer(0)).stub;
+    if (isExitPosted) {
+        await stub.stubHoldSnapshotUpdatedEvents().request();
+        await stub.stubHoldChannelStorageClearedEvents().request();
+        await h.transition.participantLeaveDetached({
+            leaverIndex: joiner.index,
+            waitForPeers: [0, 1, 2]
+        });
+    } else {
+        await h.control(joiner).stub.stubPostStateSnapshot().request();
+        await h.transition.participantLeaveStateTransition({
+            leaverIndex: joiner.index,
+            waitForPeers: [0, 1, 2]
+        });
+    }
+    expect(
+        await authorIndexAt(h, 0, leaveHeight),
+        "the joiner authors its own leave"
+    ).to.equal(joiner.index);
+    await h.transition.advanceState({
+        count: 2,
+        waitForPeers: [0, 1],
+        waitForFinalization: true
+    });
+    if (isExitPosted) {
+        await h.event.waitUntilPeerStatus(joiner.index, Status.SYNCED);
+        expect(
+            await stub.getHeldChannelStorageClearedCount().request(),
+            "peer 0 held the exit snapshot's inbound pruning"
+        ).to.be.greaterThan(0);
+    }
+    return {
+        forkId,
+        joinHeight,
+        leaveHeight,
+        joinerIndex: joiner.index,
+        latestHeight: leaveHeight + 2
+    };
+}
+
+/**
+ * The common start of the join-then-leave stagings: two peers; a spectator
+ * syncs and joins (peer 2) at `j`, three fully signed blocks follow, and the
+ * peers author until the joiner is the next writer, at `k`.
+ */
+async function stageJoinUntilLeaveTurn(h: MathPeerTestHarness) {
     await h.lifecycle.start(2, 0);
     await suppressTimeoutChecks(h, [0, 1]);
     const { peer: joiner } = await h.join.addSpectatorAuthoring({
@@ -1028,41 +1231,12 @@ export async function stageJoinThenLeave(h: MathPeerTestHarness): Promise<{
     const leaveHeight = Number(
         await query.getNextBlockHeight(forkId).request()
     );
-    await h
-        .control(h.getPeer(0))
-        .stub.stubHoldSnapshotUpdatedEvents()
-        .request();
-    const pruning = await h.mirror.holdUpdates(0, "onChannelStorageCleared");
-    await h.transition.participantLeaveDetached({
-        leaverIndex: joiner.index,
-        waitForPeers: [0, 1, 2]
-    });
-    expect(
-        await authorIndexAt(h, 0, leaveHeight),
-        "the joiner authors its own leave"
-    ).to.equal(joiner.index);
-    await h.transition.advanceState({
-        count: 2,
-        waitForPeers: [0, 1],
-        waitForFinalization: true
-    });
-    await h.event.waitUntilPeerStatus(joiner.index, Status.SYNCED);
-    expect(
-        await pruning.heldCount(),
-        "peer 0's mirror held the exit snapshot's inbound pruning"
-    ).to.be.greaterThan(0);
-    return {
-        forkId,
-        joinHeight,
-        leaveHeight,
-        joinerIndex: joiner.index,
-        latestHeight: leaveHeight + 2
-    };
+    return { forkId, joinHeight, leaveHeight, joiner };
 }
 
 /**
- * The peer loses its stored block at `height` (test-harness pruning of one
- * block): a stored run through that height no longer links.
+ * The peer loses the tail block at `height` and those below it: a tail is
+ * linked, and a stored run through that height is not held any more.
  */
 export async function dropStoredBlock(
     h: MathPeerTestHarness,
@@ -1071,10 +1245,121 @@ export async function dropStoredBlock(
 ): Promise<void> {
     const dropped = await h.execOnHost(
         h.getPeer(peerIndex),
-        (sm, args) => sm.storage.blocks.deleteBlock(sm.forkId, args.height),
+        (sm, args) => {
+            const { stateProofModule, storage } = sm;
+            if (!stateProofModule.tailBlock(sm.forkId, args.height))
+                return false;
+            const stored = storage.storedProofs.get(sm.forkId)!;
+            const keptCount =
+                stateProofModule.nextHeight(sm.forkId) - 1 - args.height;
+            storage.storedProofs.set(sm.forkId, {
+                ...stored,
+                tail: stored.tail.slice(stored.tail.length - keptCount)
+            });
+            return true;
+        },
         { height }
     );
-    expect(dropped, `a stored block at height ${height}`).to.equal(true);
+    expect(dropped, `a tail block at height ${height}`).to.equal(true);
+}
+
+/**
+ * The disputer signs no block of a blacklisted author: it blacklists
+ * `writer`, which then commits the next block, and the third peer's relay
+ * of it is stored at the disputer unsigned. Returns that block's height.
+ */
+export async function commitBlockUnsignedByDisputer(
+    h: MathPeerTestHarness,
+    writer: { index: number; address: string },
+    disputerIndex: number
+): Promise<BlockHeight> {
+    await h.execOnHost(
+        h.getPeer(disputerIndex),
+        (sm, args) =>
+            sm.p2pManager.disconnectAndBlacklistPeerByEvmAddress(args.writer),
+        { writer: writer.address }
+    );
+    // add() resolves after the writer's own commit
+    await h.getPeer(writer.index).p2pInstance.p2pContractInstance.add(1);
+    await h.assert.sync.peersInSyncWait({
+        peerIndices: [writer.index, disputerIndex]
+    });
+    return latestStoredHeight(h, disputerIndex);
+}
+
+/**
+ * The disputer's latest stored hop ends above the block it last signed: the
+ * next writer's block reaches every peer while the two others' broadcasts
+ * are muted, so no peer gets another's confirmation of it. The disputer then
+ * blacklists the following writer, whose next block (stored at the disputer
+ * unsigned, see `commitBlockUnsignedByDisputer`) carries the one signer the
+ * muted block lacks there. Returns the disputer and its latest height.
+ */
+export async function commitHopAboveDisputerSignature(h: MathPeerTestHarness) {
+    const forkId = h.activeForkId!;
+    const author = await h.query.getNextPeerToWrite();
+    const muted = h.peers.filter((peer) => peer.index !== author.index);
+    for (const peer of muted) await h.byzantine.stubBroadcast(peer.index);
+    // add() resolves after the author's own commit
+    await h.getPeer(author.index).p2pInstance.p2pContractInstance.add(1);
+    const mutedBlock = (await h
+        .control(h.getPeer(author.index))
+        .query.getLatestBlockBundle(forkId)
+        .request())!;
+    for (const peer of muted)
+        await h.event.waitForBlockConfirmationProcessed({
+            peerIndex: peer.index,
+            blockHash: mutedBlock.hash,
+            keepConnection: true
+        });
+    for (const peer of muted)
+        await h
+            .control(h.getPeer(peer.index))
+            .stub.restoreBroadcast()
+            .request();
+    const writer = await h.query.getNextPeerToWrite();
+    const disputer = muted.find((peer) => peer.index !== writer.index)!;
+    return {
+        disputer,
+        latestHeight: await commitBlockUnsignedByDisputer(
+            h,
+            writer,
+            disputer.index
+        )
+    };
+}
+
+/** The height of the peer's latest stored block on the active fork. */
+export async function latestStoredHeight(
+    h: MathPeerTestHarness,
+    peerIndex: number
+): Promise<BlockHeight> {
+    return Number(
+        await h
+            .control(h.getPeer(peerIndex))
+            .query.getLatestBlockHeight(h.activeForkId!)
+            .request()
+    );
+}
+
+/**
+ * The peer has advanced over its blocks up to `height` only: those above it
+ * are its tail, until the next advance.
+ */
+export async function keepFinalPointThrough(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    height: BlockHeight
+): Promise<void> {
+    await h
+        .control(h.getPeer(peerIndex))
+        .stub.rebuildStoredProof(h.activeForkId!, { finalizeThrough: height })
+        .request();
+    const finalPoint = await localFinalizedView(h, peerIndex);
+    expect(
+        finalPoint?.height ?? -1,
+        "the peer's own final point stays at or below the height"
+    ).to.be.at.most(height);
 }
 
 /**
@@ -1097,40 +1382,35 @@ export async function addStoredSignature(
     const stored = await h.execOnHost(
         h.getPeer(peerIndex),
         (sm, args) =>
-            !!sm.storage.blocks.insertSignature(
-                args.signature,
-                sm.forkId,
-                args.height
-            ),
-        { signature, height }
+            sm.stateProofModule.apply({
+                kind: "signatures",
+                forkId: sm.forkId,
+                blockHash: args.blockHash,
+                signatures: [args.signature]
+            }),
+        { signature, blockHash: block!.hash }
     );
-    expect(stored, `a stored block at height ${height}`).to.equal(true);
+    expect(stored, `a tail block at height ${height}`).to.equal(true);
 }
 
 /**
- * Two peers, then two spectators join one after the other (peers 2 and 3);
- * each join is followed by enough fully signed blocks to prove it, so the
- * latest block is final on its own.
+ * Four peers, two final blocks, then peers 3 and 2 leave one after the other
+ * and no exit snapshot is posted; each exit is followed by enough fully
+ * signed blocks to prove it, so the latest block is final on its own.
  */
-export async function stageTwoJoins(h: MathPeerTestHarness): Promise<{
+export async function stageTwoExits(h: MathPeerTestHarness): Promise<{
     forkId: ForkId;
     changeHeights: number[];
     latestHeight: number;
 }> {
-    await h.lifecycle.start(2, 0);
-    for (const authors of [
-        [0, 1],
-        [0, 1, 2]
-    ]) {
-        const { peer: joiner } = await h.join.addSpectatorAuthoring({
-            authoringPeerIndices: authors,
-            minimumBlocks: 2,
-            maximumBlocks: 20
-        });
-        const members = [...authors, joiner.index];
-        await h.assert.sync.peersInSyncWait({ peerIndices: members });
-        await h.join.joinChannelWait({ joiner });
-        await h.assert.storage.honestPeersObserveInboundMessageWait();
+    await h.lifecycle.start(4, 0);
+    await suppressTimeoutChecks(h, [0, 1, 2, 3]);
+    await h.dispute.suppressDisputeInitiation([2, 3]);
+    await h.transition.advanceState({ count: 2, waitForFinalization: true });
+    let members = [0, 1, 2, 3];
+    for (const leaverIndex of [3, 2]) {
+        const { remaining } = await leaveUnposted(h, leaverIndex, members);
+        members = remaining;
         await h.transition.advanceState({
             count: members.length + 1,
             waitForPeers: members,
@@ -1146,6 +1426,36 @@ export async function stageTwoJoins(h: MathPeerTestHarness): Promise<{
             .request(),
         latestHeight: Number(await query.getLatestBlockHeight(forkId).request())
     };
+}
+
+/**
+ * `stageTwoExits`, then peer 0 posts the latest final point (members 0 and
+ * 1 only) as the chain anchor; peers 0 and 1 wait until their local diamonds
+ * mirror it. Before the post the chain's walk starts at the fork genesis,
+ * where peers 2 and 3 are still members.
+ */
+export async function stageTwoExitsThenAnchor(h: MathPeerTestHarness): Promise<{
+    forkId: ForkId;
+    anchorHeight: number;
+}> {
+    const { forkId } = await stageTwoExits(h);
+    expect(await postSnapshotFrom(h, 0), "the anchor post").to.equal("posted");
+    const anchor = await chainSnapshot(h);
+    expect(anchor.forkID, "an anchor on the staged fork").to.equal(forkId);
+    expect(
+        anchor.snapshotData.participants.length,
+        "the members left"
+    ).to.equal(2);
+    await waitFor(async () => {
+        for (const index of [0, 1])
+            if (
+                (await h.query.getLocalStateSnapshot(h.getPeer(index))).hash !==
+                anchor.hash
+            )
+                return false;
+        return true;
+    }, h.event.protocolEventTimeoutMs());
+    return { forkId, anchorHeight: anchor.blockHeight };
 }
 
 /**
@@ -1369,7 +1679,7 @@ export async function walkEmptyProofWithGenesis(
                 throw new Error(`No genesis stored for ${args.genesisForkId}`);
             const data = genesis.toStruct().snapshotData;
             const walks = [];
-            for await (const walk of sm.agreementManager.walkStateProofTiers(
+            for await (const walk of sm.stateProofModule.walkStateProofTiers(
                 args.forkId,
                 { milestones: [] },
                 {
@@ -1424,6 +1734,8 @@ export async function walkAcrossAnchorAdvance(
         async (sm, args) => {
             const am = sm.agreementManager;
             const forkId = sm.forkId;
+            // this peer's final point can be past block 2
+            const { executedHistory } = sm.p2pManager.localRpc.query;
             const contract =
                 args.tier === "chain"
                     ? sm.stateChannelManagerContract
@@ -1439,13 +1751,13 @@ export async function walkAcrossAnchorAdvance(
                                 },
                                 signatures: []
                             },
-                            sm.storage.blocks.getBlock(forkId, 2)!
+                            executedHistory.getBlock(forkId, 2)!
                                 .blockConfirmationStruct
                         ]
                     },
                     {
                         blockConfirmations: [
-                            sm.storage.blocks.getBlock(forkId, 3)!
+                            executedHistory.getBlock(forkId, 3)!
                                 .blockConfirmationStruct
                         ]
                     }
@@ -1472,13 +1784,13 @@ export async function walkAcrossAnchorAdvance(
             try {
                 let walk;
                 if (args.tier === "chain")
-                    walk = await am.walkFromChainAnchor(
+                    walk = await sm.stateProofModule.walkFromChainAnchor(
                         forkId,
                         proof,
                         evidence
                     );
                 else
-                    for await (const candidate of am.walkStateProofTiers(
+                    for await (const candidate of sm.stateProofModule.walkStateProofTiers(
                         forkId,
                         proof,
                         evidence
@@ -1490,10 +1802,13 @@ export async function walkAcrossAnchorAdvance(
                     }
                 if (!walk)
                     throw new Error("The selected walk tier was not reached");
-                const persisted = am.persistVerifiedProof(
+                const persisted = am.persistAuditResult(
+                    `0x${"11".repeat(32)}`,
+                    forkId,
                     proof,
                     evidence,
-                    walk
+                    walk,
+                    { snapshot: walk.finalizedSnapshot }
                 );
                 return {
                     valid: walk.valid,
@@ -1519,9 +1834,11 @@ export async function exactFinalProofView(
         h.getPeer(peerIndex),
         async (sm, args) => {
             const am = sm.agreementManager;
-            const before = sm.storage.blocks.getNextBlockHeight(sm.forkId);
-            const proof = await am.tryBuildFinalProofAt(sm.forkId, args.height);
-            const after = sm.storage.blocks.getNextBlockHeight(sm.forkId);
+            const before = sm.stateProofModule.nextHeight(sm.forkId);
+            const proof = await (
+                await sm.stateProofModule.getOwnFinalHistory(sm.forkId)
+            ).proveAt(args.height);
+            const after = sm.stateProofModule.nextHeight(sm.forkId);
             if (!proof) return { before, after, proof: null };
             const walk =
                 await sm.stateChannelManagerContract.verifyMilestones.staticCall(
@@ -1537,9 +1854,10 @@ export async function exactFinalProofView(
                     finalHeight: Number(walk.finalizedSnapshot.blockHeight),
                     milestones: proof.stateProof.milestones.map((milestone) =>
                         milestone.blockConfirmations.map((confirmation) => {
-                            const block = am.getLastBlockFromMilestone({
-                                blockConfirmations: [confirmation]
-                            })!;
+                            const block =
+                                sm.stateProofModule.getLastBlockFromMilestone({
+                                    blockConfirmations: [confirmation]
+                                })!;
                             return {
                                 height: block.height,
                                 signers: [...block.allSignerAddresses]
@@ -1556,10 +1874,17 @@ export async function exactFinalProofView(
     );
 }
 
-/** A join needs the offline member's sole confirmation on a later real block. */
+/**
+ * Three participants and a joiner; two members stay offline after the join.
+ * One of them, which did not author the join block, has its confirmation of
+ * the join block moved to the latest block: its sole vote is a later one.
+ * The other offline member signs nothing after the join block, so that
+ * later vote completes no run and the stored final point stays the join.
+ */
 export async function stageExactJoinWithLaterVote(h: MathPeerTestHarness) {
     const staged = await stageFinalJoinThenUnfinalizedTail(h, {
-        offlineConfirmsJoin: true
+        offlineConfirmsJoin: true,
+        participantCount: 3
     });
     const { observerIndex, offlineIndex, forkId, joinHeight, latestHeight } =
         staged;
@@ -1627,89 +1952,6 @@ export async function stageExactExitWithLaterVote(h: MathPeerTestHarness) {
         await exitPost.release();
         throw error;
     }
-}
-
-/** Audit a real join proof above a spectator's older installed view. */
-export async function stageExactJoinAboveView(h: MathPeerTestHarness) {
-    let encodedSyncPayload = "";
-    const staged = await stageJoinHopWithLaterFinalPoint(h, {
-        postAnchor: false,
-        beforeJoin: async () => {
-            const served = await h
-                .control(h.getPeer(0))
-                .spectate.generateSyncPayload(h.channelId, h.activeForkId!, 0)
-                .request();
-            if (!served)
-                throw new Error("The pre-join sync payload is missing");
-            encodedSyncPayload = served.encodedSyncPayload;
-        }
-    });
-    // Exercise the fallback boundary: the real post happened, but its
-    // subscribed delivery must not teach the missing signer another block.
-    await h
-        .control(h.getPeer(staged.observerIndex))
-        .stub.waitForHeldCalldataPostedEvent()
-        .request({ timeoutMs: h.event.protocolEventTimeoutMs() });
-    const spectator = await syncSpectatorOnServedPayload(
-        h,
-        encodedSyncPayload,
-        [0, 1, 2],
-        [],
-        async (peer) => {
-            await h.rpcStub.dropNetworkConfirmations(peer.index);
-        }
-    );
-    const before = Number(
-        await h
-            .control(spectator)
-            .query.getNextBlockHeight(staged.forkId)
-            .request()
-    );
-    await h
-        .control(h.getPeer(staged.observerIndex))
-        .dispute.setForceExit(true)
-        .request();
-    const built = await h.dispute.fetchConstructedDispute(staged.observerIndex);
-    expect(
-        built.dispute.input.stateProof.milestones.map((milestone) =>
-            milestone.blockConfirmations.map(
-                (confirmation) =>
-                    Block.fromBlockConfirmation(confirmation).height
-            )
-        ),
-        "the served proof still has the join hop and later virtual-final point"
-    ).to.deep.equal([
-        heightRange(staged.joinHeight, staged.latestHeight),
-        [staged.latestHeight - 1, staged.latestHeight]
-    ]);
-    const audit = await h.dispute.auditDispute(
-        spectator.index,
-        built.dispute,
-        built.auditingData
-    );
-    expect(audit.outcome, "the real proof is audited successfully").to.equal(
-        "returned"
-    );
-    if (audit.outcome === "returned") expect(audit.isValid).to.equal(true);
-    expect(audit.storedProof).to.equal(undefined);
-    const after = Number(
-        await h
-            .control(spectator)
-            .query.getNextBlockHeight(staged.forkId)
-            .request()
-    );
-    expect(
-        after,
-        "audit persistence leaves the installed view unchanged"
-    ).to.equal(before);
-    expect(before, "the join evidence is above the frozen view").to.be.at.most(
-        staged.joinHeight
-    );
-    return {
-        ...staged,
-        auditorIndex: spectator.index,
-        frozenNextHeight: before
-    };
 }
 
 /**

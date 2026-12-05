@@ -262,6 +262,16 @@ describe("Codec", function () {
         );
     });
 
+    it("round-trips StoredProof", function () {
+        const value = codecValues.storedProof();
+        const encoded = Codec.encode(value, Type.StoredProof);
+        expectCodecRoundTrip(
+            value,
+            encoded,
+            Codec.decode(encoded, Type.StoredProof)
+        );
+    });
+
     it("preserves uint256 values above Number.MAX_SAFE_INTEGER and canonical ABI bytes", function () {
         const value = { amount: ethers.MaxUint256, data: "0x1234" };
         const encoded = Codec.encode(value, Type.Balance);
@@ -487,6 +497,13 @@ describe("Codec", function () {
         expectCodecRoundTrip(value, encoded, Codec.decode(encoded, type));
     });
 
+    it("round-trips DisputeFinalPointRegression fraud proof", function () {
+        const value = codecValues.disputeFinalPointRegressionProof();
+        const type = DisputeFraudProofType.DisputeFinalPointRegression;
+        const encoded = Codec.encode(value, type);
+        expectCodecRoundTrip(value, encoded, Codec.decode(encoded, type));
+    });
+
     it("decodes a primitive EVM return value without object conversion", function () {
         const returnValue = ethers.AbiCoder.defaultAbiCoder().encode(
             ["uint256"],
@@ -705,6 +722,7 @@ describe("Codec", function () {
             [codecValues.signedBlock(), Type.SignedBlock],
             [codecValues.stateProof(), Type.StateProof],
             [codecValues.syncPayload(), Type.SyncPayload],
+            [codecValues.storedProof(), Type.StoredProof],
             [
                 codecValues.blockDoubleSignProof(),
                 FraudProofType.BlockDoubleSign
@@ -721,6 +739,10 @@ describe("Codec", function () {
             [
                 codecValues.forgedInboundMessageBlockProof(),
                 FraudProofType.ForgedInboundMessageBlock
+            ],
+            [
+                codecValues.conflictingFinalHistoriesProof(),
+                FraudProofType.ConflictingFinalHistories
             ],
             [
                 codecValues.disputeNotLatestStateProof(),
@@ -809,6 +831,10 @@ describe("Codec", function () {
             [
                 codecValues.disputeInvalidOutboundRunProof(),
                 DisputeFraudProofType.DisputeInvalidOutboundRun
+            ],
+            [
+                codecValues.disputeFinalPointRegressionProof(),
+                DisputeFraudProofType.DisputeFinalPointRegression
             ]
         ];
         const testedTypes = new Set(cases.map(([, type]) => type));

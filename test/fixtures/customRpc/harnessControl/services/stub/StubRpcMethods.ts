@@ -12,6 +12,7 @@ import {
 } from "./StubService";
 import type {
     DisputeSubmissionFailureSpec,
+    FraudProofsAloneHoldPoint,
     PausedConstructDisputeState,
     PausedConstructDisputeStatus,
     PausedReductionStatus,
@@ -22,11 +23,13 @@ import type {
     RecordedReplayGasRead,
     ReductionSimulationErrorName,
     RefusedUploadKind,
+    ReRootHoldTarget,
     ReplayGasEstimateMethod,
     HeldLobbyReplyKind,
     HeldNegotiationReplyKind,
     HeldMembershipReceiptKind,
     HeldOpenedStatusRead,
+    HeldReRootVerdict,
     ParticipantCheckAnswer,
     ReductionApplicationControl,
     ReductionAttemptHoldPoint,
@@ -56,6 +59,7 @@ import {
     type SyncRequest,
     SyncResult
 } from "@/rpc/network/services/spectate/SpectateService";
+import type { ReRootVerdict } from "@/stateProof/types";
 import type NetworkTransport from "@/transport/NetworkTransport";
 import type { Status } from "@/types";
 import type {
@@ -105,6 +109,33 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         this.service.restoreDoubleSignatureLogs();
         return true;
     }
+    public observeStoredProofUpdateFailures(): boolean {
+        this.service.observeStoredProofUpdateFailures();
+        return true;
+    }
+    public getStoredProofUpdateFailures() {
+        return this.service.getStoredProofUpdateFailures();
+    }
+    public restoreStoredProofUpdateFailures(): boolean {
+        this.service.restoreStoredProofUpdateFailures();
+        return true;
+    }
+
+    /** Count the dispute builder's warnings of a final-histories proof not built again (see the service). */
+    public observeFinalHistoryRebuildWarnings(): boolean {
+        this.service.observeFinalHistoryRebuildWarnings();
+        return true;
+    }
+
+    public getFinalHistoryRebuildWarningCount(): number {
+        return this.service.getFinalHistoryRebuildWarningCount();
+    }
+
+    public restoreFinalHistoryRebuildWarnings(): boolean {
+        this.service.restoreFinalHistoryRebuildWarnings();
+        return true;
+    }
+
     public stubBlacklistWriteFailure(): boolean {
         this.service.stubBlacklistWriteFailure();
         return true;
@@ -156,6 +187,7 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         if (
             ![
                 "queueDequeue",
+                "queue",
                 "authoring",
                 "authoringStart",
                 "commit",
@@ -349,6 +381,28 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
             this.service.heldAbort = abort;
         };
         return true;
+    }
+
+    /**
+     * Hold this peer's next runtime abort so the runtime stays readable after
+     * the step that aborts it. Release the abort with `releaseHeldAbort`.
+     */
+    public stubHoldNextAbort(): boolean {
+        const sm = this.service.sm;
+        // One-shot by flag, as in `stubFailNextRestoreAndHoldAbort`.
+        const abort = sm.abort.bind(sm);
+        let held = false;
+        sm.abort = () => {
+            if (held) return abort();
+            held = true;
+            this.service.heldAbort = abort;
+        };
+        return true;
+    }
+
+    /** Whether an abort is held (`stubHoldNextAbort`) and not yet released. */
+    public isAbortHeld(): boolean {
+        return this.service.heldAbort !== undefined;
     }
 
     /**
@@ -558,6 +612,16 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return this.service.spectateSyncApplicationResults;
     }
 
+    /**
+     * Releases the held applications and keeps the hold's mode: with
+     * `fail`, every later application fails too. False without a hold.
+     */
+    public releaseHeldSpectateSyncApplication(): boolean {
+        const gate = this.service.spectateSyncApplicationGate;
+        gate?.release();
+        return !!gate;
+    }
+
     public restoreHoldSpectateSyncApplication(): boolean {
         const original = this.service.stubOriginals.get(
             "spectateSyncApplication"
@@ -701,6 +765,21 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         snapshotUpdateService.postStateSnapshotWait =
             original as typeof snapshotUpdateService.postStateSnapshotWait;
         this.service.stubOriginals.delete("postStateSnapshotWait");
+        return true;
+    }
+
+    /**
+     * Suppress this peer's size-triggered posts: an advance of its stored
+     * proof schedules none. A direct `postWhenStoredProofGrown` still runs.
+     */
+    public stubSizeTriggeredPost(): boolean {
+        const snapshotUpdateService = this.service.sm.snapshotUpdateService;
+        if (!this.service.stubOriginals.has("requestSizeTriggeredPost"))
+            this.service.stubOriginals.set(
+                "requestSizeTriggeredPost",
+                snapshotUpdateService.requestSizeTriggeredPost
+            );
+        snapshotUpdateService.requestSizeTriggeredPost = () => undefined;
         return true;
     }
 
@@ -1653,6 +1732,26 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return true;
     }
 
+    public limitTransactionBytes(maxTransactionBytes: number): boolean {
+        this.service.limitTransactionBytes(maxTransactionBytes);
+        return true;
+    }
+
+    public restoreMaxTransactionBytes(): boolean {
+        this.service.restoreMaxTransactionBytes();
+        return true;
+    }
+
+    public raiseDisputeUploadCap(maxDisputeUploadBytes: number): boolean {
+        this.service.raiseDisputeUploadCap(maxDisputeUploadBytes);
+        return true;
+    }
+
+    public restoreDisputeUploadCap(): boolean {
+        this.service.restoreDisputeUploadCap();
+        return true;
+    }
+
     public recordSyncRejections(): boolean {
         this.service.recordSyncRejections();
         return true;
@@ -1660,6 +1759,17 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
 
     public restoreRecordedSyncRejections(): string[] {
         return this.service.restoreRecordedSyncRejections();
+    }
+
+    /** Record (and forward) this peer's `disputeManager.requestDispute` calls. */
+    public recordDisputeRequests(): boolean {
+        this.service.recordDisputeRequests();
+        return true;
+    }
+
+    /** Stop recording; the fork id of each recorded `requestDispute` call. */
+    public restoreRecordedDisputeRequests(): ForkId[] {
+        return this.service.restoreRecordedDisputeRequests();
     }
 
     public recordSyncFinalityReads(): boolean {
@@ -1692,6 +1802,15 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
     public restoreChainCalls(): boolean {
         this.service.restoreChainCalls();
         return true;
+    }
+
+    public stubUnprovableFinalPointAt(blockHeight: number): boolean {
+        this.service.stubUnprovableFinalPointAt(blockHeight);
+        return true;
+    }
+
+    public restoreUnprovableFinalPoint(): boolean {
+        return this.service.restoreUnprovableFinalPoint();
     }
 
     public recordChainMembershipReads(hold = false): boolean {
@@ -1751,6 +1870,34 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
 
     public releaseSyncInstall(): boolean {
         this.service.releaseSyncInstall();
+        return true;
+    }
+
+    public holdSyncPersist(): boolean {
+        this.service.holdSyncPersist();
+        return true;
+    }
+
+    public getSyncPersistEntered(): number {
+        return this.service.getSyncPersistEntered();
+    }
+
+    public releaseSyncPersist(): boolean {
+        this.service.releaseSyncPersist();
+        return true;
+    }
+
+    public holdReceivedProofMerge(): boolean {
+        this.service.holdReceivedProofMerge();
+        return true;
+    }
+
+    public getReceivedProofMergeEntered(): number {
+        return this.service.getReceivedProofMergeEntered();
+    }
+
+    public releaseReceivedProofMerge(): boolean {
+        this.service.releaseReceivedProofMerge();
         return true;
     }
 
@@ -2258,9 +2405,69 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return true;
     }
 
+    /** Park the next stored-proof walk from the trusted start `startHash`. */
+    public holdStoredProofWalkFrom(startHash: Hash): boolean {
+        this.service.holdStoredProofWalkFrom(startHash);
+        return true;
+    }
+
+    /** Park the stored-proof write queue until `releaseStoredProofWrites`. */
+    public holdStoredProofWrites(): boolean {
+        this.service.holdStoredProofWrites();
+        return true;
+    }
+
+    public releaseStoredProofWrites(): boolean {
+        return this.service.releaseStoredProofWrites();
+    }
+
+    public stubReRootVerdict(verdict: ReRootVerdict): boolean {
+        this.service.stubReRootVerdict(verdict);
+        return true;
+    }
+
+    public restoreReRootVerdict(): boolean {
+        return this.service.restoreReRootVerdict();
+    }
+
+    /** Hold the re-root verdict of one anchor (see the service). */
+    public holdReRootVerdict(
+        verdict: ReRootVerdict,
+        target: ReRootHoldTarget
+    ): boolean {
+        this.service.holdReRootVerdict(verdict, target);
+        return true;
+    }
+
+    public getHeldReRootVerdict(): HeldReRootVerdict | null {
+        const held = this.service.heldReRootVerdict;
+        return held ? { ...held } : null;
+    }
+
+    public releaseReRootVerdict(): boolean {
+        return this.service.releaseReRootVerdict();
+    }
+
+    /** Hold the mirror of the snapshot that removes this signer (see the service). */
+    public holdRemovalSnapshotUntilSynced(): boolean {
+        this.service.holdRemovalSnapshotUntilSynced();
+        return true;
+    }
+
+    public getStoredProofWalkHoldEntered(): number {
+        return this.service.getStoredProofWalkHoldEntered();
+    }
+
+    public releaseStoredProofWalk(): boolean {
+        return this.service.releaseStoredProofWalk();
+    }
+
     /** Park this peer's audit proof walks before the walk and its persistence. */
-    public stubHoldProofWalks(): boolean {
-        this.service.installProofWalkHold();
+    public stubHoldProofWalks(
+        firstOnly: boolean,
+        afterWalkStart: boolean
+    ): boolean {
+        this.service.installProofWalkHold(firstOnly, afterWalkStart);
         return true;
     }
 
@@ -2439,23 +2646,6 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
     }
 
     /**
-     * Prune this peer's stored blocks of `forkId` below `anchorHeight` (the
-     * anchor block is kept), so a test can reconstruct a proof from pruned
-     * history. Irreversible: the session teardown discards the peer.
-     */
-    public pruneStoredBlocksBelowAnchor(
-        forkId: ForkId,
-        anchorHeight: BlockHeight
-    ): { prunedHeights: BlockHeight[] } {
-        return {
-            prunedHeights: this.service.pruneStoredBlocksBelowAnchor(
-                forkId,
-                anchorHeight
-            )
-        };
-    }
-
-    /**
      * The next execution of the block at `forkId:height` throws a genuine
      * internal error (one-shot; see `StubService.failBlockReplayAt`).
      */
@@ -2483,6 +2673,39 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
     }
 
     /**
+     * Drop this peer's stored proof of `forkId` and build it again over the
+     * blocks it executed: those above `throughHeight` are forgotten, those
+     * above `finalizeThrough` are its tail, not advanced over yet.
+     */
+    public async rebuildStoredProof(
+        forkId: ForkId,
+        options?: {
+            throughHeight?: BlockHeight;
+            finalizeThrough?: BlockHeight;
+        }
+    ): Promise<boolean> {
+        await this.service.rebuildStoredProof(forkId, options);
+        return true;
+    }
+
+    /** Advance this peer's stored proof of `forkId` (the active fork by default), awaited. */
+    public async advanceStoredProof(forkId?: ForkId): Promise<boolean> {
+        await this.service.advanceStoredProof(forkId);
+        return true;
+    }
+
+    /** Re-root this peer's stored proof at a snapshot it had at its head; the re-root's verdict. */
+    public async reRootStoredProof(snapshotHash: Hash): Promise<ReRootVerdict> {
+        return await this.service.reRootStoredProof(snapshotHash);
+    }
+
+    /** The same, detached: it waits at a held walk. */
+    public startReRootStoredProof(snapshotHash: Hash): boolean {
+        void this.service.reRootStoredProof(snapshotHash);
+        return true;
+    }
+
+    /**
      * Remove `signer`'s confirmation signature from this peer's stored block
      * at `height` (test-harness staging of missing signature evidence).
      */
@@ -2492,6 +2715,18 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         signer: Address
     ): boolean {
         this.service.stripStoredBlockSignature(forkId, height, signer);
+        return true;
+    }
+
+    /**
+     * Remove every confirmation signature from this peer's stored block at
+     * `height`: only its author's block signature is left.
+     */
+    public keepOnlyBlockSignature(
+        forkId: ForkId,
+        height: BlockHeight
+    ): boolean {
+        this.service.keepOnlyBlockSignature(forkId, height);
         return true;
     }
 
@@ -2506,22 +2741,6 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
 
     public deleteStoredState(stateHash: Hash): boolean {
         return this.service.deleteStoredState(stateHash);
-    }
-
-    /**
-     * Prune this peer's snapshots and application states below `anchorHeight`
-     * (the anchor's are kept); call it before pruning the blocks.
-     */
-    public pruneStoredSnapshotsBelowAnchor(
-        forkId: ForkId,
-        anchorHeight: BlockHeight
-    ): { prunedSnapshotHashes: Hash[] } {
-        return {
-            prunedSnapshotHashes: this.service.pruneStoredSnapshotsBelowAnchor(
-                forkId,
-                anchorHeight
-            )
-        };
     }
 
     public stubHoldOnChainSlashesQuery(): boolean {
@@ -2718,13 +2937,15 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         holdSubmissions: boolean,
         failure?: DisputeSubmissionFailureSpec,
         forward = false,
-        refuseUpload?: RefusedUploadKind
+        refuseUpload?: RefusedUploadKind,
+        refuseKill = false
     ): boolean {
         this.service.installDisputeSubmissionRecorder(
             holdSubmissions,
             failure,
             forward,
-            refuseUpload
+            refuseUpload,
+            refuseKill
         );
         return true;
     }
@@ -2791,6 +3012,76 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
 
     public restoreDisputeFraudProofApplies(): boolean {
         return this.service.restoreDisputeFraudProofApplies();
+    }
+
+    /**
+     * Record each `applyFraudProofs` sent alone ahead of a dispute upload and
+     * how it settled (the real transaction still runs, unless `failure`).
+     * `holdAt` parks the first send before it is sent or after it landed
+     * until `releaseFraudProofsAlone`; `limitToFirstProofs` sets the calldata
+     * limit to the first proofs built (see the service).
+     */
+    public stubRecordFraudProofsAlone(
+        failure?: DisputeSubmissionFailureSpec,
+        holdAt?: FraudProofsAloneHoldPoint,
+        limitToFirstProofs?: boolean
+    ): boolean {
+        this.service.installFraudProofsAloneRecorder(
+            failure,
+            holdAt,
+            limitToFirstProofs
+        );
+        return true;
+    }
+
+    public getRecordedFraudProofsAlone(): {
+        applies: RecordedFraudProofApply[];
+        held: number;
+    } {
+        return {
+            applies: this.service.recordedFraudProofsAlone.map((apply) => ({
+                ...apply
+            })),
+            held: this.service.fraudProofsAloneHold?.hold.held ?? 0
+        };
+    }
+
+    public releaseFraudProofsAlone(): boolean {
+        const parked = this.service.fraudProofsAloneHold;
+        if (!parked) return false;
+        this.service.fraudProofsAloneHold = undefined;
+        parked.hold.release();
+        return true;
+    }
+
+    public restoreFraudProofsAlone(): boolean {
+        return this.service.restoreFraudProofsAlone();
+    }
+
+    /** Fault: stored dispute fraud proofs read with an undecodable proof (see the service). */
+    public stubUndecodableDisputeFraudProofs(): boolean {
+        this.service.installUndecodableDisputeFraudProofs();
+        return true;
+    }
+
+    public restoreUndecodableDisputeFraudProofs(): boolean {
+        return this.service.restoreUndecodableDisputeFraudProofs();
+    }
+
+    /** Fault: this peer's lone-kill estimates fail (see the service). */
+    public stubKillEstimateFailure(
+        failure: Omit<DisputeSubmissionFailureSpec, "at">
+    ): boolean {
+        this.service.installKillEstimateFailure(failure);
+        return true;
+    }
+
+    public getKillEstimateCount(): number {
+        return this.service.killEstimateCount;
+    }
+
+    public restoreKillEstimateFailure(): boolean {
+        return this.service.restoreKillEstimateFailure();
     }
 
     /**
@@ -2944,17 +3235,17 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
      * reads are not counted). `failFirst` rejects the first counted build.
      */
     public stubCountStateProofBuilds(options: { failFirst: boolean }): boolean {
-        const agreementManager = this.service.sm.agreementManager;
+        const stateProofModule = this.service.sm.stateProofModule;
         if (!this.service.stubOriginals.has("stateProofBuilds"))
             this.service.stubOriginals.set(
                 "stateProofBuilds",
-                agreementManager.tryBuildStateProof.bind(agreementManager)
+                stateProofModule.tryBuildStateProof.bind(stateProofModule)
             );
         const build = this.service.stubOriginals.get(
             "stateProofBuilds"
-        ) as typeof agreementManager.tryBuildStateProof;
+        ) as typeof stateProofModule.tryBuildStateProof;
         this.service.stateProofBuildCount = 0;
-        agreementManager.tryBuildStateProof = async (
+        stateProofModule.tryBuildStateProof = async (
             forkId,
             blockHeight,
             buildOptions
@@ -3083,12 +3374,12 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
      * caller can never take it instead and leave the test's race unstaged.
      */
     public stubPauseConstructDisputeAtStateProof(forkId: ForkId): boolean {
-        const agreementManager = this.service.sm.agreementManager;
+        const stateProofModule = this.service.sm.stateProofModule;
         const disputeManager = this.service.sm.disputeManager;
         if (!this.service.stubOriginals.has("constructDisputeStateProof")) {
             this.service.stubOriginals.set(
                 "constructDisputeStateProof",
-                agreementManager.tryBuildStateProof.bind(agreementManager)
+                stateProofModule.tryBuildStateProof.bind(stateProofModule)
             );
         }
         if (!this.service.stubOriginals.has("constructDisputeEntry")) {
@@ -3099,7 +3390,7 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         }
         const originalStateProof = this.service.stubOriginals.get(
             "constructDisputeStateProof"
-        ) as typeof agreementManager.tryBuildStateProof;
+        ) as typeof stateProofModule.tryBuildStateProof;
         const originalConstruct = this.service.stubOriginals.get(
             "constructDisputeEntry"
         ) as typeof disputeManager.constructDispute;
@@ -3124,8 +3415,9 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
                 return originalConstruct(requestedForkId, options);
             }
             state.inside = true;
-            // only the upload passes expectedSlashes; the evidence comparison does not
-            if (options?.expectedSlashes) state.uploadConstructions += 1;
+            // only the upload constructs through the manager; the evidence
+            // comparison calls the builder directly
+            state.uploadConstructions += 1;
             // the audit's proof is dropped -> construction builds its own and parks
             return originalConstruct(
                 requestedForkId,
@@ -3135,7 +3427,7 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
             });
         };
 
-        agreementManager.tryBuildStateProof = async (
+        stateProofModule.tryBuildStateProof = async (
             requestedForkId,
             blockHeight,
             options
@@ -3176,9 +3468,9 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
             "constructDisputeStateProof"
         );
         if (originalStateProof === undefined) return false;
-        const agreementManager = this.service.sm.agreementManager;
-        agreementManager.tryBuildStateProof =
-            originalStateProof as typeof agreementManager.tryBuildStateProof;
+        const stateProofModule = this.service.sm.stateProofModule;
+        stateProofModule.tryBuildStateProof =
+            originalStateProof as typeof stateProofModule.tryBuildStateProof;
         this.service.stubOriginals.delete("constructDisputeStateProof");
 
         const originalConstruct = this.service.stubOriginals.get(
@@ -3230,6 +3522,29 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
 
     public getHeldSnapshotUpdatedCount(): number {
         return this.service.heldSnapshotUpdatedArgs.length;
+    }
+
+    /**
+     * Hold ChannelStorageCleared events instead of handling them. The chain
+     * emits one in the same transaction as the StateSnapshotUpdated event
+     * that follows it, so holding both keeps the pair consistent.
+     */
+    public stubHoldChannelStorageClearedEvents(): boolean {
+        const eventHandler = this.service.sm.eventHandler;
+        if (!this.service.stubOriginals.has("channelStorageClearedEvents")) {
+            this.service.stubOriginals.set(
+                "channelStorageClearedEvents",
+                eventHandler.onChannelStorageCleared.bind(eventHandler)
+            );
+        }
+        eventHandler.onChannelStorageCleared = (async (...args: unknown[]) => {
+            this.service.heldChannelStorageClearedArgs.push(args);
+        }) as typeof eventHandler.onChannelStorageCleared;
+        return true;
+    }
+
+    public getHeldChannelStorageClearedCount(): number {
+        return this.service.heldChannelStorageClearedArgs.length;
     }
 
     /** Hold InboundMessagesProcessed events instead of handling them. */
@@ -3305,6 +3620,120 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         this.service.stubOriginals.delete("inboundMessageStorage");
         const held = this.service.heldInboundStorageArgs.splice(0);
         if (replay) for (const args of held) await restored(...args);
+        return true;
+    }
+
+    /**
+     * Fault injection: drop the inbound block `messageBlockHash` from this
+     * peer's inbound storage, as a node that lost it. False when it is not
+     * held.
+     */
+    public stubForgetInboundMessageBlock(messageBlockHash: Hash): boolean {
+        const blockMap = this.service.sm.storage.inboundMessages["blockMap"];
+        const messageBlock = blockMap.get(messageBlockHash);
+        if (!messageBlock) return false;
+        blockMap.delete(messageBlockHash);
+        this.service.forgottenInboundMessageBlocks.set(
+            messageBlockHash,
+            messageBlock
+        );
+        return true;
+    }
+
+    /** The forgotten inbound blocks arrive again through the inbound-message handler. */
+    public async restoreForgottenInboundMessageBlocks(): Promise<boolean> {
+        const forgotten = [...this.service.forgottenInboundMessageBlocks];
+        this.service.forgottenInboundMessageBlocks.clear();
+        for (const [messageBlockHash, messageBlock] of forgotten)
+            await this.service.sm.onInboundMessage(
+                messageBlock,
+                messageBlockHash
+            );
+        return true;
+    }
+
+    /**
+     * Record, at each inbound-run load (`loadSynchronizedInboundRun`, which
+     * can recover the run from the chain), the state-mutex task held then;
+     * apart, the same for each load whose run local storage lacks then
+     * (`getHeldInboundRun` finds none), which reads the chain.
+     */
+    public stubRecordInboundRunLoads(): boolean {
+        const sm = this.service.sm;
+        const eventSync = sm.eventSyncService;
+        if (!this.service.stubOriginals.has("inboundRunLoads"))
+            this.service.stubOriginals.set(
+                "inboundRunLoads",
+                eventSync.loadSynchronizedInboundRun
+            );
+        const original = this.service.stubOriginals.get(
+            "inboundRunLoads"
+        ) as typeof eventSync.loadSynchronizedInboundRun;
+        this.service.inboundRunLoadMutexTasks.length = 0;
+        this.service.inboundRunChainLoadMutexTasks.length = 0;
+        eventSync.loadSynchronizedInboundRun = async (...args) => {
+            const task = sm.mutex["isLocked"]
+                ? (sm.mutex["taskName"] ?? "")
+                : null;
+            this.service.inboundRunLoadMutexTasks.push(task);
+            const [upperBlockHash, lowerBlockHash] = args;
+            if (!eventSync.getHeldInboundRun(upperBlockHash, lowerBlockHash))
+                this.service.inboundRunChainLoadMutexTasks.push(task);
+            return original.apply(eventSync, args);
+        };
+        return true;
+    }
+
+    public getInboundRunLoadMutexTasks(): (string | null)[] {
+        return [...this.service.inboundRunLoadMutexTasks];
+    }
+
+    public getInboundRunChainLoadMutexTasks(): (string | null)[] {
+        return [...this.service.inboundRunChainLoadMutexTasks];
+    }
+
+    public restoreInboundRunLoads(): boolean {
+        const eventSync = this.service.sm.eventSyncService;
+        const original = this.service.stubOriginals.get("inboundRunLoads");
+        if (original === undefined) return false;
+        eventSync.loadSynchronizedInboundRun =
+            original as typeof eventSync.loadSynchronizedInboundRun;
+        this.service.stubOriginals.delete("inboundRunLoads");
+        return true;
+    }
+
+    /**
+     * Record the block hash of each entry this peer holds for an inbound
+     * run (`BlockQueueManager.awaitInboundRun`); the hold itself runs.
+     */
+    public stubRecordInboundRunHolds(): boolean {
+        const queue = this.service.sm.blockQueueManager;
+        if (!this.service.stubOriginals.has("inboundRunHolds"))
+            this.service.stubOriginals.set(
+                "inboundRunHolds",
+                queue.awaitInboundRun
+            );
+        const original = this.service.stubOriginals.get(
+            "inboundRunHolds"
+        ) as typeof queue.awaitInboundRun;
+        this.service.inboundRunHolds.length = 0;
+        queue.awaitInboundRun = (entry) => {
+            this.service.inboundRunHolds.push(entry.block.hash);
+            original.call(queue, entry);
+        };
+        return true;
+    }
+
+    public getInboundRunHolds(): Hash[] {
+        return [...this.service.inboundRunHolds];
+    }
+
+    public restoreInboundRunHolds(): boolean {
+        const queue = this.service.sm.blockQueueManager;
+        const original = this.service.stubOriginals.get("inboundRunHolds");
+        if (original === undefined) return false;
+        queue.awaitInboundRun = original as typeof queue.awaitInboundRun;
+        this.service.stubOriginals.delete("inboundRunHolds");
         return true;
     }
 
@@ -4069,6 +4498,18 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
 
     public getTimeoutBuildObservation(): { entered: number; stored: number } {
         return this.service.getTimeoutBuildObservation();
+    }
+
+    /** Answers once the held timeout build entered its hold. */
+    public async awaitTimeoutBuildEntered(): Promise<boolean> {
+        await this.service.awaitTimeoutBuildEntered();
+        return true;
+    }
+
+    /** Answers once the held timeout build stored its claim. */
+    public async awaitTimeoutStored(): Promise<boolean> {
+        await this.service.awaitTimeoutStored();
+        return true;
     }
 
     public releaseTimeoutBuild(): boolean {

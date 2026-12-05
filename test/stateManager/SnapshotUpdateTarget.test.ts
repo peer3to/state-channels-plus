@@ -7,7 +7,7 @@ import {
     postSnapshotFrom,
     prepareSameForkView,
     stageFinalThenUnfinalizedTail,
-    stageJoinHopWithLaterFinalPoint
+    stageExitHopWithLaterFinalPoint
 } from "@test/fixtures/ProofOwnerStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { expect } from "chai";
@@ -156,14 +156,14 @@ describe("SnapshotUpdateService target selection", function () {
         expect((await chainSnapshot(h)).hash).to.equal(anchor!.hash);
     });
 
-    it("U118: a join milestone runs past a later final point → the last milestone stays separate and the update targets its first block, not the join block", async function () {
+    it("U118: an exit milestone runs past a later final point → the last milestone stays separate and the update targets its first block, not the exit block", async function () {
         const h = TestSession.getHarness();
         const {
-            joinHeight: j,
+            exitHeight: k,
             observerIndex,
             latestHeight: t
-        } = await stageJoinHopWithLaterFinalPoint(h, { postAnchor: false });
-        const joinSnapshot = await blockSnapshotHashAt(h, observerIndex, j);
+        } = await stageExitHopWithLaterFinalPoint(h, { postAnchor: false });
+        const exitSnapshot = await blockSnapshotHashAt(h, observerIndex, k);
         const finalPoint = await blockSnapshotHashAt(h, observerIndex, t - 1);
 
         const finalizedOnly = await buildProofView(h, observerIndex, {
@@ -172,16 +172,16 @@ describe("SnapshotUpdateService target selection", function () {
         const prepared = await prepareSameForkView(h, observerIndex);
         const posted = await postSnapshotFrom(h, observerIndex);
 
-        expect(t - 1).to.be.greaterThan(j);
+        expect(t - 1).to.be.greaterThan(k);
         expect(finalizedOnly.milestoneHeights).to.deep.equal([
-            heightRange(j, t),
+            heightRange(k, t),
             [t - 1, t]
         ]);
         expect(prepared.milestoneHeights).to.deep.equal(
             finalizedOnly.milestoneHeights
         );
         expect(prepared.expectedSnapshotHash).to.equal(finalPoint);
-        expect(prepared.expectedSnapshotHash).to.not.equal(joinSnapshot);
+        expect(prepared.expectedSnapshotHash).to.not.equal(exitSnapshot);
         expect(posted).to.equal("posted");
         expect((await chainSnapshot(h)).hash).to.equal(finalPoint);
     });

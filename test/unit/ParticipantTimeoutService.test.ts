@@ -251,6 +251,10 @@ describe("Unit: ParticipantTimeoutService", function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 2);
             const observer = h.getPeer(0);
+            // the other peers' own checks would time the held observer out on
+            // its next turn and dispute the fork before it stores the block
+            for (const index of [1, 2])
+                await h.rpcStub.suppressTimeoutCheck(index);
             const hold = await h.rpcStub.holdBlockWork(
                 observer.index,
                 "confirmation"
@@ -595,7 +599,7 @@ describe("Unit: ParticipantTimeoutService", function () {
                     (await h.execOnHost(
                         observer,
                         (sm, args) =>
-                            sm.storage.blocks.getNextBlockHeight(args.forkId),
+                            sm.stateProofModule.nextHeight(args.forkId),
                         { forkId }
                     )) === 3
             );
@@ -849,12 +853,16 @@ describe("Unit: ParticipantTimeoutService", function () {
             await h.execOnHost(
                 observer,
                 (sm, args) => {
-                    const block = sm.storage.blocks.getBlock(args.forkId, 0)!;
-                    return sm.storage.blocks.setOnChainTimestamp(
+                    const block = sm.stateProofModule.executedBlock(
                         args.forkId,
-                        0,
-                        block.timestamp + 1
-                    );
+                        0
+                    )!;
+                    return sm.stateProofModule.apply({
+                        kind: "posted",
+                        forkId: args.forkId,
+                        blockHash: block.hash,
+                        timestamp: block.timestamp + 1
+                    });
                 },
                 { forkId }
             );

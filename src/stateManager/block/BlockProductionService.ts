@@ -159,12 +159,12 @@ export default class BlockProductionService {
         const sm = this.stateManager;
         const forkId = sm.forkId;
         const height = Number(tx.header.transactionCnt);
-        const nextHeight = sm.storage.blocks.getNextBlockHeight(forkId);
+        const nextHeight = sm.stateProofModule.nextHeight(forkId);
         if (tx.header.forkId === forkId && height === nextHeight) return false;
 
         const committedBlock =
             tx.header.forkId === forkId && height < nextHeight
-                ? sm.storage.blocks.getBlock(forkId, height)
+                ? sm.stateProofModule.executedBlock(forkId, height)
                 : undefined;
         this.logger.verbose(
             committedBlock?.author === sm.signerAddress
@@ -189,6 +189,7 @@ export default class BlockProductionService {
         return this.stateManager.signerAddress === nextToWrite;
     }
 
+    /** No block on a fork we are disputing. */
     private isDisputingCurrentFork(): boolean {
         const sm = this.stateManager;
         if (!sm.storage.disputes.didIDispute(sm.forkId)) return false;
@@ -247,9 +248,9 @@ export default class BlockProductionService {
         const forkId = sm.forkId;
         const txHeight = Number(tx.header.transactionCnt);
         const nextToWrite = await sm.diamondStateMachine.getNextToWrite();
-        const latestBlock = sm.storage.blocks.getLatestBlock(forkId);
+        const latestBlock = sm.stateProofModule.latest(forkId)?.block;
         const latestStoredHeight = latestBlock?.height ?? null;
-        const nextStoredHeight = sm.storage.blocks.getNextBlockHeight(forkId);
+        const nextStoredHeight = sm.stateProofModule.nextHeight(forkId);
         const message =
             `playTransaction start: ` +
             ` - myAddress: ${String(sm.signerAddress)}` +
@@ -267,7 +268,7 @@ export default class BlockProductionService {
     private adjustTimestampIfNeeded(tx: TransactionStruct): void {
         const sm = this.stateManager;
         const forkId = tx.header.forkId;
-        const latestBlock = sm.storage.blocks.getLatestBlock(forkId);
+        const latestBlock = sm.stateProofModule.latest(forkId)?.block;
 
         let previousTimestamp: Timestamp;
         let previousRelativeTimestamp: Timestamp;
@@ -343,19 +344,13 @@ export default class BlockProductionService {
         const forkId = this.stateManager.forkId;
         const blockHeight = Number(tx.header.transactionCnt);
 
-        let previousHash: Hash;
-
-        const previousBlockOrSnapshot =
-            this.stateManager.storage.getPreviousBlockOrSnapshot({
-                forkId,
-                height: blockHeight
-            });
-
-        if (previousBlockOrSnapshot.block) {
-            previousHash = previousBlockOrSnapshot.block.hash;
-        } else {
-            previousHash = previousBlockOrSnapshot.stateSnapshot!.hash;
-        }
+        const previous = this.stateManager.stateProofModule.previous({
+            forkId,
+            height: blockHeight
+        });
+        const previousHash: Hash = (
+            blockHeight > 0 ? previous.block! : previous.snapshot!
+        ).hash;
 
         const blockStruct = {
             transaction: tx,

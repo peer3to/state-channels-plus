@@ -33,6 +33,7 @@ import {
     DisputeInboundAnchorBehindLatestStateStruct,
     TimeoutSupersededByFinalStateStruct,
     DisputeConflictsWithFinalStateStruct,
+    DisputeFinalPointRegressionStruct,
     DisputeInvalidOutboundRunStruct
 } from "@typechain-types/contracts/V1/types/DisputeFraudProofTypes";
 import {
@@ -297,6 +298,16 @@ export default class DisputeFraudProofService {
         });
     }
 
+    createDisputeFinalPointRegression(
+        dispute: DisputeStruct,
+        proof: DisputeFinalPointRegressionStruct
+    ): Hash {
+        return this.storeFraudProof(dispute, {
+            type: DisputeFraudProofType.DisputeFinalPointRegression,
+            struct: proof
+        });
+    }
+
     createDisputeInvalidOutboundRun(
         dispute: DisputeStruct,
         proof: DisputeInvalidOutboundRunStruct
@@ -355,16 +366,24 @@ export default class DisputeFraudProofService {
         });
     }
 
-    private storeFraudProof(
+    /** The dispute fraud proof that sends `proof` against `dispute`'s disputer. */
+    public toDisputeFraudProof(
         dispute: DisputeStruct,
         proof: { type: DisputeFraudProofType; struct: DisputeFraudStruct }
-    ): Hash {
-        const disputeFraudProof: DisputeFraudProofStruct = {
+    ): DisputeFraudProofStruct {
+        return {
             proofType: toSolidityDisputeFraudProofType(proof.type),
             participant: dispute.input.disputer,
             dispute: dispute,
             encodedProof: Codec.encode(proof.struct, proof.type)
         };
+    }
+
+    private storeFraudProof(
+        dispute: DisputeStruct,
+        proof: { type: DisputeFraudProofType; struct: DisputeFraudStruct }
+    ): Hash {
+        const disputeFraudProof = this.toDisputeFraudProof(dispute, proof);
 
         const disputeHash =
             this.storage.disputeFraudProofs.storeFraudProof(disputeFraudProof);

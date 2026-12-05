@@ -8,7 +8,7 @@ import Clock from "@/Clock";
 import ANetworkRpcMethods from "@/rpc/network/ANetworkRpcMethods";
 
 import type NetworkTransport from "@/transport/NetworkTransport";
-import type { ForkId, Hash } from "@/types/types";
+import type { Address, BlockHeight, ForkId, Hash } from "@/types/types";
 import { Codec, Type } from "@/utils";
 import type {
     DisputeStruct,
@@ -61,6 +61,14 @@ export class DisputeRpcMethods extends ANetworkRpcMethods<DisputeService> {
         this.service.sm.reductionManager.schedule(forkId, triggerTimestamp);
         this.service.sm.reductionManager.schedule(forkId, triggerTimestamp);
         return this.service.sm.reductionManager.hasOperation(forkId);
+    }
+
+    /** Whether this host's dispute manager builds a dispute on `forkId` now. */
+    public async isDisputeBuilt(forkId: ForkId): Promise<boolean> {
+        return (
+            (await this.service.disputeManager.constructDispute(forkId)) !==
+            undefined
+        );
     }
 
     /**
@@ -121,13 +129,17 @@ export class DisputeRpcMethods extends ANetworkRpcMethods<DisputeService> {
     public async buildOwnAuditingData(
         forkId: ForkId,
         blockHeight: number,
-        options?: { disputeLatestInboundMessageBlockHash?: Hash }
+        options?: {
+            disputeLatestInboundMessageBlockHash?: Hash;
+            finalizeThrough?: BlockHeight;
+        }
     ): Promise<{ encodedStateProof: string; encodedAuditingData: string }> {
         const { stateProof, auditingData } =
             await this.service.buildOwnAuditingData(
                 forkId,
                 blockHeight,
-                options?.disputeLatestInboundMessageBlockHash
+                options?.disputeLatestInboundMessageBlockHash,
+                options?.finalizeThrough
             );
         return {
             encodedStateProof: Codec.encode(
@@ -160,6 +172,67 @@ export class DisputeRpcMethods extends ANetworkRpcMethods<DisputeService> {
             killPeriodEnd: Number(killPeriodEnd),
             blockTimestamp: Number(blockTimestamp)
         };
+    }
+
+    /**
+     * The calldata bytes of the kill of `encodedDispute` by an
+     * `InvalidDisputeReason` proof over `encodedLatestStateSnapshot`
+     * (`Type.StateSnapshot`), sent alone, as this host builds and encodes it.
+     */
+    public getInvalidReasonKillBytes(
+        encodedDispute: string,
+        encodedLatestStateSnapshot: string
+    ): { killBytes: number } {
+        return {
+            killBytes: this.service.invalidReasonKillBytes(
+                Codec.decode(encodedDispute, Type.Dispute),
+                Codec.decode(encodedLatestStateSnapshot, Type.StateSnapshot)
+            )
+        };
+    }
+
+    /**
+     * The calldata of the upload of the dispute `encodedDisputeConfirmation`
+     * (`Type.DisputeConfirmation`) signs, with `encodedAuditingData`
+     * (`Type.DisputeAuditingData`), sent alone, as this host encodes it, and
+     * its size.
+     */
+    public getUploadEncoding(
+        encodedDisputeConfirmation: string,
+        encodedAuditingData: string
+    ): { uploadCalldata: string; uploadBytes: number } {
+        return this.service.uploadEncoding(
+            Codec.decode(encodedDisputeConfirmation, Type.DisputeConfirmation),
+            Codec.decode(encodedAuditingData, Type.DisputeAuditingData)
+        );
+    }
+
+    /**
+     * The calldata bytes of the fraud proofs this host's dispute of `forkId`
+     * carries, sent alone and in one multicall with its upload.
+     */
+    public fraudProofDeliveryBytes(
+        forkId: ForkId
+    ): Promise<{ proofsBytes: number; multicallBytes: number }> {
+        return this.service.fraudProofDeliveryBytes(forkId);
+    }
+
+    /**
+     * The calldata bytes of `applyFraudProofs` sending every fraud proof this
+     * host stored against `participant`, without building a dispute.
+     */
+    public storedFraudProofsAloneBytes(participant: Address): number {
+        return this.service.storedFraudProofsAloneBytes(participant);
+    }
+
+    /**
+     * The first conflicting-final-histories fraud proof this host stored
+     * against `participant`, encoded as stored, or null.
+     */
+    public storedFinalHistoriesProof(
+        participant: Address
+    ): { encodedProof: string } | null {
+        return this.service.storedFinalHistoriesProof(participant);
     }
 
     /** Genesis state-snapshot for `forkId`, encoded (`Type.StateSnapshot`), or null. */
@@ -247,7 +320,8 @@ export class DisputeRpcMethods extends ANetworkRpcMethods<DisputeService> {
 
     /** Plant a fresh timeout for `participant` at head+1 height on `forkId` (0 on a fork with no block). */
     public plantFreshTimeout(forkId: ForkId, participant: string): boolean {
-        const latestBlock = this.service.storage.blocks.getLatestBlock(forkId);
+        const latestBlock =
+            this.service.sm.stateProofModule.latest(forkId)?.block;
         this.service.storage.timeout.storeTimeout(forkId, {
             participant,
             blockHeight: latestBlock

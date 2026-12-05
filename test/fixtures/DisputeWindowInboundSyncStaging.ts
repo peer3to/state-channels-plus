@@ -42,6 +42,23 @@ export function appendForgedInboundSuccessor(payload: SyncPayload): void {
     });
 }
 
+/** Cut the window's first dispute to the first half of its encoded bytes. */
+export function truncateWindowDispute(payload: SyncPayload): void {
+    const { signedDispute } = payload.disputeWindows[0].disputeConfirmations[0];
+    signedDispute.encodedDispute = ethers.dataSlice(
+        signedDispute.encodedDispute,
+        0,
+        Math.floor(ethers.dataLength(signedDispute.encodedDispute) / 2)
+    );
+}
+
+/** Claim a reduced fork other than the one the window reduces to. */
+export function forgeWindowReducedFork(payload: SyncPayload): void {
+    payload.disputeWindows[0].reducedForkId = ethers.id(
+        "not the window's reduced fork"
+    );
+}
+
 const FORGED_SIGNATURE = new ethers.Wallet(
     ethers.id("forged window signer")
 ).signingKey.sign(ethers.id("forged window confirmation")).serialized;
@@ -122,7 +139,6 @@ function redirectDisputesAndFabricateReducedFork(
     window.reducedForkId = fabricatedForkId;
     payload.milestoneSnapshots = [];
     payload.stateProof.milestones = [];
-    payload.latestFinalizedEncodedState = payload.latestForkGenesisEncodedState;
     payload.outboundMessageBlocksOfTheLatestFork = [];
 }
 
@@ -834,4 +850,174 @@ export async function stageLocalWindowReduction(h: MathPeerTestHarness) {
                 )
                 .request()
     };
+}
+
+/**
+ * Two linked windows the chain has not reduced. Peer 1's invalid block
+ * disputes fork E, and every peer's reduce send is held, so the peers
+ * install E's reduced fork F locally while the chain keeps E unreduced. F's
+ * first writer then disputes F with an invalid block 0, and the two other
+ * participants install F's reduced fork G the same way. One of them serves
+ * its honest payload for G, whose windows are E and F; the other applies it.
+ * Afterwards the reduce sends are released and the chain adopts G.
+ */
+export async function applySyncPayloadWithTwoUnreducedWindows(
+    h: MathPeerTestHarness
+) {
+    const { sourceForkId: forkE, maliciousPeerIndex } =
+        await h.scenario.stageReducibleDisputedFork();
+    const localForkOf = async (peerIndex: number) =>
+        (await h
+            .control(h.getPeer(peerIndex))
+            .query.getForkId()
+            .request()) as ForkId;
+    const forkFParticipants = h.peers
+        .map((peer) => peer.index)
+        .filter((index) => index !== maliciousPeerIndex);
+    const submitHolds = await Promise.all(
+        h.peers.map((peer) =>
+            h.rpcStub.holdReductionAttempt(peer.index, "submit")
+        )
+    );
+    let result;
+    try {
+        for (const peer of h.peers)
+            await h.control(peer).stub.restoreReductionTasks(true).request();
+        await waitFor(async () => {
+            for (const index of forkFParticipants)
+                if ((await localForkOf(index)) === forkE) return false;
+            return true;
+        }, h.event.protocolEventTimeoutMs());
+        const forkF = await localForkOf(forkFParticipants[0]);
+        for (const index of forkFParticipants)
+            expect(await localForkOf(index)).to.equal(forkF);
+
+        const forkFWriter = await h
+            .control(h.getPeer(forkFParticipants[0]))
+            .query.getNextToWrite()
+            .request();
+        const forkFWriterIndex = h.peers.findIndex(
+            (peer) => peer.address === forkFWriter
+        );
+        expect(forkFParticipants).to.include(forkFWriterIndex);
+        await h.byzantine.submitInvalidStateTransitionBlock(forkFWriterIndex, {
+            forkId: forkF
+        });
+        await waitFor(
+            async () => (await h.query.killPeriod(forkF, 0)).windowExists,
+            h.event.protocolEventTimeoutMs()
+        );
+        const [responderIndex, requesterIndex] = forkFParticipants.filter(
+            (index) => index !== forkFWriterIndex
+        );
+        await waitFor(async () => {
+            for (const index of [responderIndex, requesterIndex]) {
+                const forkId = await localForkOf(index);
+                if (forkId === forkE || forkId === forkF) return false;
+            }
+            return true;
+        }, h.event.protocolEventTimeoutMs());
+        const forkG = await localForkOf(responderIndex);
+        expect(await localForkOf(requesterIndex)).to.equal(forkG);
+        // G stays undisputed: no block 0 is authored on it before the test ends
+        for (const index of [responderIndex, requesterIndex])
+            await h
+                .control(h.getPeer(index))
+                .stub.stubSuppressDisputeInitiation()
+                .request();
+
+        const responder = h.getPeer(responderIndex);
+        const requester = h.getPeer(requesterIndex);
+        const requesterControl = h.control(requester);
+        const response = await h.execOnHost(
+            requester,
+            async (sm, args) =>
+                sm.p2pManager.remoteRpc.spectateService
+                    .onSpectateRequest({
+                        channelId: sm.channelId,
+                        forkId: args.forkId
+                    })
+                    .request(args.source),
+            { source: responder.address, forkId: forkG }
+        );
+        const payload = Codec.decode(
+            servedSyncPayload(response),
+            Type.SyncPayload
+        );
+        const chainReducedForkIdsBeforeSync = [
+            await h.query.reducedForkOnChain(forkE),
+            await h.query.reducedForkOnChain(forkF)
+        ];
+        const nextHeightBefore = await requesterControl.query
+            .getNextBlockHeight(forkG)
+            .request();
+        const inboundHeadBefore = await requesterControl.query
+            .getLatestInboundMessageHash()
+            .request();
+
+        const requesterStub = requesterControl.stub;
+        await requesterStub.recordSyncRejections().request();
+        let outcome: SyncOutcome;
+        let rejections: string[];
+        try {
+            outcome = await h.execOnHost(
+                requester,
+                async (sm, args) =>
+                    sm.p2pManager.localRpc.spectateService.applySyncResponse(
+                        args.source,
+                        { channelId: sm.channelId, forkId: args.forkId },
+                        args.encodedSyncPayload
+                    ),
+                {
+                    source: responder.address,
+                    forkId: forkG,
+                    encodedSyncPayload: servedSyncPayload(response) as string
+                }
+            );
+            rejections = await requesterStub
+                .restoreRecordedSyncRejections()
+                .request();
+        } finally {
+            await requesterStub.restoreRecordedSyncRejections().request();
+        }
+
+        result = {
+            forkIds: [forkE, forkF, forkG],
+            servedWindows: payload.disputeWindows.map((window) => ({
+                forkId: window.forkId,
+                reducedForkId: window.reducedForkId
+            })),
+            chainForkIdAfterSync: StateSnapshot.from(
+                await h.channelManager.getStateSnapshot(h.channelId)
+            ).forkID,
+            chainReducedForkIdsBeforeSync,
+            accepted: outcome.synced,
+            rejections,
+            responderBlacklisted: await requesterControl.query
+                .isBlacklisted(responder.address)
+                .request(),
+            requesterForkId: await localForkOf(requesterIndex),
+            nextHeightBefore,
+            nextHeightAfter: await requesterControl.query
+                .getNextBlockHeight(forkG)
+                .request(),
+            inboundHeadBefore,
+            inboundHeadAfter: await requesterControl.query
+                .getLatestInboundMessageHash()
+                .request()
+        };
+    } finally {
+        for (const hold of submitHolds) await hold.release();
+    }
+    // the released sends reduce E and then F on chain; the F reducer's
+    // follow-up post adopts G
+    const forkG = result.forkIds[2];
+    await waitFor(
+        async () =>
+            StateSnapshot.from(
+                await h.channelManager.getStateSnapshot(h.channelId)
+            ).forkID === forkG,
+        h.event.protocolEventTimeoutMs()
+    );
+    return result;
 }

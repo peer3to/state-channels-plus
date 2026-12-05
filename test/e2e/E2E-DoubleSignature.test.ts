@@ -6,6 +6,7 @@ import {
     latestBlockCopy,
     sendJoinSignatureRequest
 } from "@test/fixtures/DoubleSignatureFixture";
+import { keepFinalPointThrough } from "@test/fixtures/ProofOwnerStaging";
 import { signBlockVariant } from "@test/fixtures/QueueAdmissionFixture";
 import { stageQueueSlash } from "@test/fixtures/QueueSlashFixture";
 import { MathTestSession as TestSession } from "@test/harness";
@@ -124,6 +125,7 @@ describe("E2E: Double signature", function () {
             signBlockVariant(otherWallet, hash, 0)
         ]);
 
+        await keepFinalPointThrough(h, node.index, copy.height - 1);
         await h.control(node).stub.observeDoubleSignatureLogs().request();
 
         // The merge resolves after every signature in the copy was recovered;
@@ -286,6 +288,7 @@ describe("E2E: Double signature", function () {
             memberWallet.signMessageSync(ethers.getBytes(hash)),
             signBlockVariant(memberWallet, hash, 0)
         ]);
+        await keepFinalPointThrough(h, node.index, copy.height - 1);
         const stub = h.control(node).stub;
         await stub.observeDoubleSignatureLogs().request();
         await stub.stubBlacklistWriteFailure().request();

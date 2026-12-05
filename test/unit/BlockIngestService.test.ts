@@ -1,8 +1,9 @@
 import * as factory from "../factory";
 import { DEFAULT_LOCAL_EVM_CALL_GAS_LIMIT } from "@/evm/contractExecutor/ContractExecutor";
+import Block from "@/models/Block";
 import { BlockOrigin } from "@/storage/QueueStorage";
 import type { Address, Bytes, Hash } from "@/types/types";
-import { Codec, Type } from "@/utils";
+import { Codec, hash, Type } from "@/utils";
 import {
     encodeLinkedNextBlock,
     signEncodedBlock
@@ -12,9 +13,27 @@ import {
     BUDGET_ABOVE_DEFAULT,
     TRANSACTION_CAP_ABOVE_BUDGET
 } from "@test/fixtures/LocalEvmCallGas.fixture";
+import {
+    decodeConfirmation,
+    keepFinalPointThrough,
+    localFinalizedView,
+    stageJoinThenLeave
+} from "@test/fixtures/ProofOwnerStaging";
+import {
+    holdUnobservedInboundTopUp,
+    stageDepartureHopNotFinal,
+    ingestFreshBlockAwaitingLostRun,
+    stageHopRunRecoverable,
+    stageJoinAndExitInOneHop,
+    stageUnobservedInboundTopUp,
+    waitForConfirmationsProcessed,
+    waitUntilBlockLeftQueue
+} from "@test/fixtures/SignerAdmissionStaging";
+import { queueHeldReRoot } from "@test/fixtures/StoredProofStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
+import { ethers } from "ethers";
 
 // the pipeline is entered the way production does: through the queue
 // (transition.ingestBlockConfirmation) or, for callers with no transport, by
@@ -140,9 +159,7 @@ describe("Unit: BlockIngestService", function () {
             const stale = await h.execOnHost(
                 h.getPeer(0),
                 async (sm, args) => {
-                    const next = sm.storage.blocks.getNextBlockHeight(
-                        args.forkId
-                    );
+                    const next = sm.stateProofModule.nextHeight(args.forkId);
                     const model =
                         sm.snapshotAssemblyService.getPreviousStateSnapshotOrThrow(
                             { forkId: args.forkId, height: next }
@@ -171,57 +188,6 @@ describe("Unit: BlockIngestService", function () {
 
             // a fork we recognize from our own history is known past ->
             // silently droppable, no sync probe
-            expect(stale).to.equal(true);
-        });
-
-        it("a non-current fork we hold a block of → stale", async function () {
-            const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 1);
-            const forkId = h.activeForkId!;
-
-            const bundle = await h
-                .control(h.getPeer(0))
-                .query.getLatestBlockBundle(forkId)
-                .request();
-            const signedBlock = Codec.decode(
-                bundle!.encodedSignedBlock,
-                Type.SignedBlock
-            );
-            const blockStruct = Codec.decode(
-                String(signedBlock.encodedBlock),
-                Type.Block
-            );
-            const otherForkId = factory.hash();
-            blockStruct.transaction.header.forkId = otherForkId;
-            const confirmation = {
-                signedBlock: {
-                    encodedBlock: Codec.encode(blockStruct, Type.Block),
-                    signature: signedBlock.signature
-                },
-                signatures: [] as string[]
-            };
-
-            const stale = await h.execOnHost(
-                h.getPeer(0),
-                async (sm, args) => {
-                    const stored = sm.storage.blocks.getLatestBlock(
-                        args.forkId
-                    );
-                    const BlockC = stored!.constructor as unknown as {
-                        fromBlockConfirmation: (
-                            c: unknown
-                        ) => NonNullable<typeof stored>;
-                    };
-                    sm.storage.blocks.storeBlock(
-                        BlockC.fromBlockConfirmation(args.confirmation)
-                    );
-                    return await sm.validationService.isKnownStaleFork(
-                        args.otherForkId
-                    );
-                },
-                { forkId, otherForkId, confirmation }
-            );
-
             expect(stale).to.equal(true);
         });
     });
@@ -284,6 +250,7 @@ describe("Unit: BlockIngestService", function () {
             await h.assert.sync.peersInSyncWait();
 
             const observer = h.getPeer(0);
+            await keepFinalPointThrough(h, observer.index, 0);
             const stored = await h
                 .control(observer)
                 .query.getBlockByHeight(forkId, 1)
@@ -333,6 +300,7 @@ describe("Unit: BlockIngestService", function () {
             await h.assert.sync.peersInSyncWait();
 
             const observer = h.getPeer(0);
+            await keepFinalPointThrough(h, observer.index, 0);
             const supplier = h.getPeer(1);
             const stored = await h
                 .control(observer)
@@ -391,6 +359,549 @@ describe("Unit: BlockIngestService", function () {
                     .query.isBlacklisted(h.getPeer(2).address)
                     .request()
             ).to.equal(false);
+        });
+    });
+
+    describe("onBlockConfirmation → signer admission", function () {
+        it("a leaver signs a fresh block above its exit at a peer whose final point is past the exit → its signature is stripped, the sender is kept and not cut", async function () {
+            const h = TestSession.getHarness();
+            const { leaveHeight, joinerIndex } = await stageJoinThenLeave(h);
+            const { leader, observer, authored, startHeight, forkId } =
+                await h.transition.authorNextBlockOffWireWait();
+            const confirmation = decodeConfirmation(
+                authored.encodedBlockConfirmation
+            );
+            const leaverSignature = await h
+                .getPeer(joinerIndex)
+                .signer.signMessage(ethers.getBytes(authored.hash));
+            // premise - the leaver is outside this peer's hop
+            expect(
+                (await localFinalizedView(h, observer.index))!.height
+            ).to.be.at.least(leaveHeight);
+
+            await h.transition.ingestBlockConfirmationWait({
+                peerIndex: observer.index,
+                blockConfirmation: {
+                    signedBlock: confirmation.signedBlock,
+                    signatures: [
+                        ...confirmation.signatures,
+                        leaverSignature as Bytes
+                    ]
+                },
+                ingestOptions: {
+                    origin: BlockOrigin.NETWORK,
+                    senderAddress: leader.address
+                },
+                keepConnection: true,
+                processedKeepConnection: true
+            });
+
+            const stored = await h
+                .control(observer)
+                .query.getBlockByHeight(forkId, startHeight)
+                .request();
+            expect(stored!.hash).to.equal(authored.hash);
+            expect(stored!.confirmationSignatures).to.not.include(
+                leaverSignature
+            );
+            // another honest peer can count it: no penalty for its sender
+            expect(
+                await h
+                    .control(observer)
+                    .query.isBlacklisted(leader.address)
+                    .request()
+            ).to.equal(false);
+        });
+
+        it("a key that was never in the channel signs a fresh block → its signature is stripped, the sender cut, and the block stored", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 0);
+            const { leader, observer, authored, startHeight, forkId } =
+                await h.transition.authorNextBlockOffWireWait();
+            const confirmation = decodeConfirmation(
+                authored.encodedBlockConfirmation
+            );
+            const straySignature = signEncodedBlock(
+                factory.randomWallet(),
+                confirmation.signedBlock.encodedBlock as Bytes
+            );
+
+            await h.transition.ingestBlockConfirmationWait({
+                peerIndex: observer.index,
+                blockConfirmation: {
+                    signedBlock: confirmation.signedBlock,
+                    signatures: [
+                        ...confirmation.signatures,
+                        straySignature as Bytes
+                    ]
+                },
+                ingestOptions: {
+                    origin: BlockOrigin.NETWORK,
+                    senderAddress: leader.address
+                },
+                waitForProcessed: false
+            });
+
+            const query = h.control(observer).query;
+            await h.event.waitForBlockConfirmationProcessed({
+                peerIndex: observer.index,
+                blockHash: authored.hash
+            });
+            expect(
+                await query.isBlacklisted(leader.address).request()
+            ).to.equal(true);
+            const stored = await query
+                .getBlockByHeight(forkId, startHeight)
+                .request();
+            expect(stored!.hash).to.equal(authored.hash);
+            expect(stored!.confirmationSignatures).to.not.include(
+                straySignature
+            );
+        });
+
+        it("a fresh block whose confirmations carry a signature that recovers no signer → its admission loads no run for it: the signature is stripped, the sender cut, and the block stored", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 0);
+            const { leader, observer, authored, startHeight, forkId } =
+                await h.transition.authorNextBlockOffWireWait();
+            const confirmation = decodeConfirmation(
+                authored.encodedBlockConfirmation
+            );
+            // r = 0: the contracts reject it, so no signer recovers
+            const malformedSignature = "0x" + "00".repeat(64) + "1b";
+
+            await h.transition.ingestBlockConfirmationWait({
+                peerIndex: observer.index,
+                blockConfirmation: {
+                    signedBlock: confirmation.signedBlock,
+                    signatures: [
+                        ...confirmation.signatures,
+                        malformedSignature as Bytes
+                    ]
+                },
+                ingestOptions: {
+                    origin: BlockOrigin.NETWORK,
+                    senderAddress: leader.address
+                },
+                waitForProcessed: false
+            });
+
+            const query = h.control(observer).query;
+            await h.event.waitForBlockConfirmationProcessed({
+                peerIndex: observer.index,
+                blockHash: authored.hash
+            });
+            expect(
+                await query.isBlacklisted(leader.address).request()
+            ).to.equal(true);
+            const stored = await query
+                .getBlockByHeight(forkId, startHeight)
+                .request();
+            expect(stored!.hash).to.equal(authored.hash);
+            expect(stored!.confirmationSignatures).to.not.include(
+                malformedSignature
+            );
+        });
+
+        it("a never-member key signs a fresh block whose own carried inbound run the peer cannot fetch → judged at once: its signature is stripped, the sender cut, and the block stored while the run's events are still held", async function () {
+            const h = TestSession.getHarness();
+            const lagging = 2;
+            const { held, topUpHash } = await stageUnobservedInboundTopUp(
+                h,
+                lagging
+            );
+            const { leader, observer, authored, startHeight, forkId } =
+                await h.transition.authorNextBlockOffWireWait({
+                    observerIndex: lagging
+                });
+            const confirmation = decodeConfirmation(
+                authored.encodedBlockConfirmation
+            );
+            const query = h.control(observer).query;
+            // premise - the block consumes the top-up the observer never stored
+            expect(
+                Block.fromBlockConfirmation(confirmation).messageBlocks.map(
+                    (messageBlock) =>
+                        hash(Codec.encode(messageBlock, Type.MessageBlock))
+                )
+            ).to.include(topUpHash);
+            expect(
+                await query.getInboundMessageBlock(topUpHash).request()
+            ).to.equal(null);
+            const straySignature = signEncodedBlock(
+                factory.randomWallet(),
+                confirmation.signedBlock.encodedBlock as Bytes
+            );
+
+            await h.transition.ingestBlockConfirmationWait({
+                peerIndex: observer.index,
+                blockConfirmation: {
+                    signedBlock: confirmation.signedBlock,
+                    signatures: [
+                        ...confirmation.signatures,
+                        straySignature as Bytes
+                    ]
+                },
+                ingestOptions: {
+                    origin: BlockOrigin.NETWORK,
+                    senderAddress: leader.address
+                },
+                waitForProcessed: false
+            });
+
+            await h.event.waitForBlockConfirmationProcessed({
+                peerIndex: observer.index,
+                blockHash: authored.hash
+            });
+            expect(
+                await query.isBlacklisted(leader.address).request()
+            ).to.equal(true);
+            const stored = await query
+                .getBlockByHeight(forkId, startHeight)
+                .request();
+            expect(stored!.hash).to.equal(authored.hash);
+            expect(stored!.confirmationSignatures).to.not.include(
+                straySignature
+            );
+            // the verdict did not wait for the run: its event is still held
+            expect(await held.heldCount()).to.be.greaterThan(0);
+        });
+
+        it("a leaver signs a fresh block above its exit, the block carrying an inbound run the peer cannot fetch, at a peer whose departure hop is not final → admitted at once: the block is stored with that signature and the sender is not cut", async function () {
+            const h = TestSession.getHarness();
+            const { forkId, joinerIndex } = await stageDepartureHopNotFinal(h);
+            const { held, topUpHash } = await holdUnobservedInboundTopUp(h, {
+                laggingIndex: 0,
+                participantIndices: [0, 1],
+                topUpIndex: 1
+            });
+            const { leader, observer, authored, startHeight } =
+                await h.transition.authorNextBlockOffWireWait({
+                    observerIndex: 0
+                });
+            const confirmation = decodeConfirmation(
+                authored.encodedBlockConfirmation
+            );
+            const query = h.control(observer).query;
+            // premise - the block consumes the top-up the observer never stored
+            expect(
+                Block.fromBlockConfirmation(confirmation).messageBlocks.map(
+                    (messageBlock) =>
+                        hash(Codec.encode(messageBlock, Type.MessageBlock))
+                )
+            ).to.include(topUpHash);
+            expect(
+                await query.getInboundMessageBlock(topUpHash).request()
+            ).to.equal(null);
+            const leaverSignature = await h
+                .getPeer(joinerIndex)
+                .signer.signMessage(ethers.getBytes(authored.hash));
+
+            await h.transition.ingestBlockConfirmationWait({
+                peerIndex: observer.index,
+                blockConfirmation: {
+                    signedBlock: confirmation.signedBlock,
+                    signatures: [
+                        ...confirmation.signatures,
+                        leaverSignature as Bytes
+                    ]
+                },
+                ingestOptions: {
+                    origin: BlockOrigin.NETWORK,
+                    senderAddress: leader.address
+                },
+                keepConnection: true,
+                processedKeepConnection: true
+            });
+
+            const stored = await query
+                .getBlockByHeight(forkId, startHeight)
+                .request();
+            expect(stored, "stored on its first judgement").to.not.equal(null);
+            expect(stored!.hash).to.equal(authored.hash);
+            expect(stored!.confirmationSignatures).to.include(leaverSignature);
+            expect(
+                await query.isBlacklisted(leader.address).request()
+            ).to.equal(false);
+            // the verdict did not wait for the run: its event is still held
+            expect(await held.heldCount()).to.be.greaterThan(0);
+        });
+
+        it("a joiner added and removed in one hop signs a fresh block above its exit, with the stored-proof writes held → the inbound run its admission reads is loaded once, before the state mutex, the judgement under the mutex loads none, and the signature is admitted", async function () {
+            const h = TestSession.getHarness();
+            const { forkId, joinerIndex } = await stageJoinAndExitInOneHop(h, {
+                otherNextWriter: true
+            });
+            const { leader, observer, authored, startHeight } =
+                await h.transition.authorNextBlockOffWireWait({
+                    observerIndex: 0
+                });
+            expect(
+                await h
+                    .control(observer)
+                    .query.getBlockByHeight(forkId, startHeight)
+                    .request(),
+                "premise: the block is fresh at peer 0"
+            ).to.equal(null);
+            const confirmation = decodeConfirmation(
+                authored.encodedBlockConfirmation
+            );
+            const joinerSignature = await h
+                .getPeer(joinerIndex)
+                .signer.signMessage(ethers.getBytes(authored.hash));
+            const loads = await h.rpcStub.recordInboundRunLoads(observer.index);
+            // the advance the commit queues loads runs too, and it runs
+            // beside the mutex holder, not under the mutex: parked here, so
+            // every load recorded is the ingest's own
+            const writes = await h.rpcStub.holdStoredProofWrites(
+                observer.index
+            );
+            try {
+                await h.transition.ingestBlockConfirmationWait({
+                    peerIndex: observer.index,
+                    blockConfirmation: {
+                        signedBlock: confirmation.signedBlock,
+                        signatures: [
+                            ...confirmation.signatures,
+                            joinerSignature as Bytes
+                        ]
+                    },
+                    ingestOptions: {
+                        origin: BlockOrigin.NETWORK,
+                        senderAddress: leader.address
+                    },
+                    keepConnection: true,
+                    processedKeepConnection: true
+                });
+
+                const stored = await h
+                    .control(observer)
+                    .query.getBlockByHeight(forkId, startHeight)
+                    .request();
+                expect(stored!.hash).to.equal(authored.hash);
+                expect(stored!.confirmationSignatures).to.include(
+                    joinerSignature
+                );
+                expect(
+                    await loads.mutexTasks(),
+                    "one load, the admission's, with the state mutex free"
+                ).to.deep.equal([null]);
+            } finally {
+                await writes.release();
+                await loads.restore();
+            }
+        });
+
+        it("a joiner added and removed in one hop signs a fresh block above its exit, and this peer lost the newest inbound block of that hop's run while the chain keeps its log → the run is recovered from the chain before the state mutex, never under it: the block is never held and is stored on its first judgement with the signature", async function () {
+            const h = TestSession.getHarness();
+            const { forkId, joinerIndex, lostInboundBlockHash } =
+                await stageHopRunRecoverable(h, { otherNextWriter: true });
+            const { leader, observer, authored, startHeight } =
+                await h.transition.authorNextBlockOffWireWait({
+                    observerIndex: 0
+                });
+            const confirmation = decodeConfirmation(
+                authored.encodedBlockConfirmation
+            );
+            const joinerSignature = await h
+                .getPeer(joinerIndex)
+                .signer.signMessage(ethers.getBytes(authored.hash));
+            const query = h.control(observer).query;
+            expect(
+                await query
+                    .getInboundMessageBlock(lostInboundBlockHash)
+                    .request(),
+                "premise: only the chain holds the run's newest block"
+            ).to.equal(null);
+            const loads = await h.rpcStub.recordInboundRunLoads(observer.index);
+            const holds = await h.rpcStub.recordInboundRunHolds(observer.index);
+            try {
+                await h.transition.ingestBlockConfirmationWait({
+                    peerIndex: observer.index,
+                    blockConfirmation: {
+                        signedBlock: confirmation.signedBlock,
+                        signatures: [
+                            ...confirmation.signatures,
+                            joinerSignature as Bytes
+                        ]
+                    },
+                    ingestOptions: {
+                        origin: BlockOrigin.NETWORK,
+                        senderAddress: leader.address
+                    },
+                    keepConnection: true,
+                    processedKeepConnection: true
+                });
+
+                const stored = await query
+                    .getBlockByHeight(forkId, startHeight)
+                    .request();
+                expect(stored, "stored on its first judgement").to.not.equal(
+                    null
+                );
+                expect(stored!.hash).to.equal(authored.hash);
+                expect(stored!.confirmationSignatures).to.include(
+                    joinerSignature
+                );
+                expect(
+                    await holds.holds(),
+                    "never held for the run"
+                ).to.deep.equal([]);
+                expect(
+                    await query
+                        .getInboundMessageBlock(lostInboundBlockHash)
+                        .request(),
+                    "the run's newest block is recovered"
+                ).to.not.equal(null);
+                // the one chain read is the admission's load before the
+                // mutex; loads under it find the recovered run held
+                expect(
+                    await loads.chainLoadMutexTasks(),
+                    "the run read from the chain once, with the state mutex free"
+                ).to.deep.equal([null]);
+            } finally {
+                await holds.restore();
+                await loads.restore();
+            }
+        });
+
+        it("a joiner's signature on a fresh block needs an inbound run this peer lost → the block is held off the queue with no retry and not stored, then judged once the run arrives: stored with the signature", async function () {
+            const h = TestSession.getHarness();
+            const {
+                forkId,
+                observer,
+                blockHash,
+                startHeight,
+                joinerSignature,
+                arrive
+            } = await ingestFreshBlockAwaitingLostRun(h);
+            const query = h.control(observer).query;
+
+            // held for the run: not queued again, not judged again
+            expect(
+                await query.getBlocksAwaitingInboundRun().request()
+            ).to.deep.equal([blockHash]);
+            expect(await query.isBlockQueued(blockHash).request()).to.equal(
+                false
+            );
+            expect(
+                await query.getBlockByHeight(forkId, startHeight).request()
+            ).to.equal(null);
+
+            await arrive();
+            await waitForConfirmationsProcessed(
+                h,
+                observer.index,
+                blockHash,
+                2
+            );
+
+            const stored = await query
+                .getBlockByHeight(forkId, startHeight)
+                .request();
+            expect(stored!.hash).to.equal(blockHash);
+            expect(stored!.confirmationSignatures).to.include(joinerSignature);
+            expect(
+                await query.getBlocksAwaitingInboundRun().request()
+            ).to.deep.equal([]);
+        });
+
+        it("a fresh block held for an inbound run this peer lost, and the run never arrives → at the end of its agreement window it leaves the hold and expires: not held, not queued, not stored", async function () {
+            const h = TestSession.getHarness();
+            const { forkId, observer, blockHash, startHeight } =
+                await ingestFreshBlockAwaitingLostRun(h);
+            const query = h.control(observer).query;
+            expect(
+                await query.getBlocksAwaitingInboundRun().request(),
+                "premise: the block waits for the run"
+            ).to.deep.equal([blockHash]);
+
+            await waitUntilBlockLeftQueue(h, observer.index, blockHash);
+
+            expect(
+                await query.getBlockByHeight(forkId, startHeight).request()
+            ).to.equal(null);
+        });
+
+        it("a fresh block held for an inbound run this peer lost, and the run never arrives → it leaves the hold only once its agreement window has ended, so the next judgment expires it: it is never held again", async function () {
+            const h = TestSession.getHarness();
+            const { forkId, observer, blockHash, startHeight } =
+                await ingestFreshBlockAwaitingLostRun(h);
+            const query = h.control(observer).query;
+            expect(
+                await query.getBlocksAwaitingInboundRun().request(),
+                "premise: the block waits for the run"
+            ).to.deep.equal([blockHash]);
+            const holds = await h.rpcStub.recordInboundRunHolds(observer.index);
+            try {
+                // the judgment after the release (the first one held it)
+                await waitForConfirmationsProcessed(
+                    h,
+                    observer.index,
+                    blockHash,
+                    2
+                );
+                expect(await holds.holds()).to.deep.equal([]);
+                await waitUntilBlockLeftQueue(h, observer.index, blockHash);
+                expect(
+                    await query.getBlockByHeight(forkId, startHeight).request()
+                ).to.equal(null);
+            } finally {
+                await holds.restore();
+            }
+        });
+
+        it("a leaver signs a fresh block above its exit at a peer whose departure hop is not final, while a queued stored-proof write is held → judged without waiting for the write: the block is stored with that signature while the write is still held", async function () {
+            const h = TestSession.getHarness();
+            const { forkId, joinerIndex } = await stageDepartureHopNotFinal(h);
+            const { leader, observer, authored, startHeight } =
+                await h.transition.authorNextBlockOffWireWait({
+                    observerIndex: 0
+                });
+            const confirmation = decodeConfirmation(
+                authored.encodedBlockConfirmation
+            );
+            const leaverSignature = await h
+                .getPeer(joinerIndex)
+                .signer.signMessage(ethers.getBytes(authored.hash));
+            const reRoot = await queueHeldReRoot(h, observer.index);
+            const stub = h.control(observer).stub;
+            try {
+                await h.transition.ingestBlockConfirmationWait({
+                    peerIndex: observer.index,
+                    blockConfirmation: {
+                        signedBlock: confirmation.signedBlock,
+                        signatures: [
+                            ...confirmation.signatures,
+                            leaverSignature as Bytes
+                        ]
+                    },
+                    ingestOptions: {
+                        origin: BlockOrigin.NETWORK,
+                        senderAddress: leader.address
+                    },
+                    keepConnection: true,
+                    processedKeepConnection: true
+                });
+
+                const stored = await h
+                    .control(observer)
+                    .query.getBlockByHeight(forkId, startHeight)
+                    .request();
+                expect(stored, "stored while the write is held").to.not.equal(
+                    null
+                );
+                expect(stored!.hash).to.equal(authored.hash);
+                expect(stored!.confirmationSignatures).to.include(
+                    leaverSignature
+                );
+                // the queued write is still parked at its walk
+                expect(
+                    await stub.getStoredProofWalkHoldEntered().request()
+                ).to.equal(1);
+            } finally {
+                await reRoot.release();
+            }
         });
     });
 
@@ -606,9 +1117,7 @@ describe("Unit: BlockIngestService", function () {
             const r = await h.execOnHost(
                 h.getPeer(lagging),
                 async (sm, args) => {
-                    const next = sm.storage.blocks.getNextBlockHeight(
-                        args.forkId
-                    );
+                    const next = sm.stateProofModule.nextHeight(args.forkId);
                     const snapshot =
                         sm.snapshotAssemblyService.getPreviousStateSnapshotOrThrow(
                             { forkId: args.forkId, height: next }
@@ -691,9 +1200,7 @@ describe("Unit: BlockIngestService", function () {
             const r = await h.execOnHost(
                 h.getPeer(lagging),
                 async (sm, args) => {
-                    const next = sm.storage.blocks.getNextBlockHeight(
-                        args.forkId
-                    );
+                    const next = sm.stateProofModule.nextHeight(args.forkId);
                     const snapshot =
                         sm.snapshotAssemblyService.getPreviousStateSnapshotOrThrow(
                             { forkId: args.forkId, height: next }

@@ -11,6 +11,7 @@
 - [`INV-MIRROR-1-VAF778` (Single implementation)](../../../../specification/enforcement/local-mirror.md#inv-mirror-1-vaf778)
 - [`INV-DATA-1-F8CG0P` (Equal logical values have one canonical encoding and decode identically in…)](../../../../specification/protocol-model/data-types.md#inv-data-1-f8cg0p)
 - [`REQ-DATA-4-HFEAEA` (Integers and bytes cross ABI, off-chain runtime, worker, RPC, and persistence…)](../../../../specification/protocol-model/data-types.md#req-data-4-hfeaea)
+- [`REQ-FP-10-2FZ8GT` (Two conflicting final histories)](../../../../specification/disputes/fraud-proofs.md#req-fp-10-2fz8gt)
 
 ## UNIT-TEST-CODEC-1-HFAA3B
 
@@ -80,6 +81,8 @@ Complete codec public surface
 - [x] `UNIT-TEST-CODEC-1-HFAA3B.P59` — TimeoutSupersededByFinalState proof round trip
 - [x] `UNIT-TEST-CODEC-1-HFAA3B.P60` — DisputeConflictsWithFinalState proof round trip
 - [x] `UNIT-TEST-CODEC-1-HFAA3B.P61` — DisputeInvalidOutboundRun proof round trip
+- [x] `UNIT-TEST-CODEC-1-HFAA3B.P62` — DisputeFinalPointRegression proof round trip
+- [x] `UNIT-TEST-CODEC-1-HFAA3B.P63` — StoredProof round trip
 
 ## UNIT-TEST-CODEC-2-8VTG2N
 

@@ -192,9 +192,9 @@ dispute never reaches the chain).
 
 The window after that check is closed too. An exit snapshot that lands while the self-removal dispute is
 built moves the leaver's anchor past its latest block; in the
-[AgreementManager report](../implementation/source/src/agreementManager/AgreementManager.ts.md)
+[StateProofModule report](../implementation/source/src/stateProof/StateProofModule.ts.md)
 the sibling `tryBuildStateProof` returns no proof below the anchor (this view is behind the chain), as
-`tryBuildFinalProofAt` and `computeLocalFinalizedSnapshot` already did, and `buildStateProof` delegates to it and
+`tryProveFinalPoint` and `computeLocalFinalizedSnapshot` already did, and `buildStateProof` delegates to it and
 keeps the one "below its anchor at height …" throw. In the
 [DisputeManager report](../implementation/source/src/disputeManager/DisputeManager.ts.md) `dispute` treats a
 construction with no proof as a no-op like `ErrorCantParticipateInDispute`: marker rolled back, info log, no
@@ -206,7 +206,7 @@ early proof build in `EventHandler` still resolves any failed build to undefined
 [`UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P56`](../implementation/source/src/stateManager/membership/LeaveChannelService.ts.md#unit-test-leave-channel-service-1-cx6qh9) (the watchdog's check finds the exit pending, the
 construction is parked, the exit snapshot lands, then it is released),
 [`UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P55`](../implementation/source/src/disputeManager/DisputeManager.ts.md#unit-test-dispute-manager-1-sqv6zd) and
-[`UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P66`](../implementation/source/src/agreementManager/AgreementManager.ts.md#unit-test-agreement-manager-1-kj6q9d). Switching `constructDispute` back to `buildStateProof`
+[`UNIT-TEST-AGREEMENT-MANAGER-1-KJ6Q9D.P66`](../implementation/source/src/stateProof/StateProofModule.ts.md#unit-test-agreement-manager-1-kj6q9d). Switching `constructDispute` back to `buildStateProof`
 makes the first two fail with "below its anchor". [`FIND-LEAVE-5-7071C7`](open-findings.md#find-leave-5-7071c7) is resolved.
 
 ## Still-syncing responder answers at once — 2026-10-26
@@ -1287,7 +1287,8 @@ a shallower fraud-proof call path in the contracts, recorded for a separate revi
 
 ## Local-first dispute audit and milestone proof tiers
 
-AgreementManager owns verification from local finalized state, local diamond and canonical chain.
+StateProofModule owns verification from local finalized state, local diamond and canonical chain
+(`walkStateProofTiers`, one tier walk for every tier).
 Only missing or completed false results move to the next tier. Local reverts, executor failures,
 required-state failures and RPC failures propagate; they do not become invalid-proof verdicts.
 Independent availability, below-anchor or final-conflict counters can stop audit before these tiers.
@@ -1491,6 +1492,8 @@ are empty.
 The proof owner now separates an exact final height from later virtual-voting support, including stored evidence above a frozen view. Verification returns its actual trusted start atomically with the verdict. Audit rechecks conflicting final history after asynchronous verification and refused persistence. The invalid-step handler no longer walks an unrelated final milestone to decide omission permission. Membership deadline work retains a join generation and fork across reads and scheduling, and missing old history uses an explicit validation-strategy deviation. These repairs preserve the existing finality, checked-region persistence and lifecycle rules.
 
 The exact-height participant-change follow-up adds no production behavior. Its owner-level coverage checks join and exit union evidence beyond the requested final height, removal of the sole later required vote, and both single-hop and two-hop construction from audit evidence above a frozen view. The original whole-plan review inventory remains separate from this scoped correction.
+
+Update (2026-12-02): the proof-evidence store is deleted, so an audit keeps no proof and no exact proof is built from audit evidence; the two frozen-view construction cases are removed.
 
 ## Dispute output state load, local budget exhaustion, and reduce gas — 2026-10-07
 

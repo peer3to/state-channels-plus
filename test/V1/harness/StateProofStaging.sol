@@ -6,11 +6,13 @@ import {DisputeWindowSeeding} from "./DisputeWindowSeeding.sol";
 import {InboundSeeding} from "./InboundSeeding.sol";
 import {StateChannelManagerInterface} from "../../../contracts/V1/StateChannelManagerInterface.sol";
 import {DisputeFraudProofFacet} from "../../../contracts/V1/StateChannelDiamondProxy/DisputeFraudProofFacet.sol";
+import {DisputeManagerFacet} from "../../../contracts/V1/StateChannelDiamondProxy/DisputeManagerFacet.sol";
 import {DisputeVerificationFacet} from "../../../contracts/V1/StateChannelDiamondProxy/DisputeVerificationFacet.sol";
 import {FraudProofFacet} from "../../../contracts/V1/StateChannelDiamondProxy/FraudProofFacet.sol";
 import {StateProofFacet} from "../../../contracts/V1/StateChannelDiamondProxy/StateProofFacet.sol";
+import {StateSnapshotFacet} from "../../../contracts/V1/StateChannelDiamondProxy/StateSnapshotFacet.sol";
 import {UtilityFacet} from "../../../contracts/V1/StateChannelDiamondProxy/UtilityFacet.sol";
-import {_delegatecall} from "../../../contracts/V1/StateChannelDiamondProxy/utils/GeneralUtils.sol";
+import {_delegatecall, _isAddressInArray} from "../../../contracts/V1/StateChannelDiamondProxy/utils/GeneralUtils.sol";
 import {MathState, MathStateMachine} from "../../../contracts/V1/examples/MathStateMachine/MathStateMachine.sol";
 import {
     DisputeBlockAuthorNotParticipant,
@@ -22,20 +24,31 @@ import {
     DisputeStateProofBelowOnChainAnchor,
     DisputeStateProofHeaderMismatch,
     TimeoutSupersededByFinalState,
-    DisputeConflictsWithFinalState
+    DisputeConflictsWithFinalState,
+    DisputeFinalPointRegression
 } from "../../../contracts/V1/types/DisputeFraudProofTypes.sol";
-import {InvalidTimestampProof} from "../../../contracts/V1/types/FraudProofTypes.sol";
+import {ConflictingFinalHistoriesProof, InvalidTimestampProof} from "../../../contracts/V1/types/FraudProofTypes.sol";
 import {MESSAGE_TYPE_JOIN} from "../../../contracts/V1/types/MessageTypeHashes.sol";
 import "../../../contracts/V1/types/DataTypes.sol";
+import "../../../contracts/V1/types/DisputeTypes.sol";
 import "../../../contracts/V1/types/ProofTypes.sol";
 
 /// The dispute fraud-proof pipeline over its own storage: the DisputeFraudProofFacet handlers with
-/// DisputeVerificationFacet's kill and balance invariant inline, and StateProofFacet, FraudProofFacet and UtilityFacet
-/// reached by delegatecall like the proxy routes them. A test places the chain snapshot, inbound blocks, withdrawals,
-/// slashes and the committed dispute directly.
-contract StateProofHarness is DisputeFraudProofFacet, DisputeVerificationFacet, DisputeWindowSeeding, InboundSeeding {
+/// DisputeVerificationFacet's kill and balance invariant inline, DisputeManagerFacet's upload, and StateProofFacet,
+/// FraudProofFacet and UtilityFacet reached by delegatecall like the proxy routes them. A test places the chain
+/// snapshot, inbound blocks, withdrawals, slashes and the committed dispute directly, or uploads a dispute.
+contract StateProofHarness is
+    DisputeFraudProofFacet,
+    DisputeVerificationFacet,
+    DisputeManagerFacet,
+    StateSnapshotFacet,
+    DisputeWindowSeeding,
+    InboundSeeding
+{
     constructor(address utilityFacet, address stateProofFacet, address fraudProofFacet, address stateMachine) {
         evidenceTime = 10;
+        // the upload size cap has its own cases (DisputeWindowAdmission)
+        maxDisputeUploadBytes = type(uint256).max;
         utilityFacetAddress = utilityFacet;
         stateProofFacetAddress = stateProofFacet;
         fraudProofFacetAddress = fraudProofFacet;
@@ -43,11 +56,14 @@ contract StateProofHarness is DisputeFraudProofFacet, DisputeVerificationFacet, 
         stateMachineImplementation = MathStateMachine(stateMachine);
     }
 
-    /// the routed StateProofFacet reads and the `isGenesisSnapshotWithoutTimeCheck` self-call, answered by the facet
-    /// the proxy routes them to
+    /// the routed StateProofFacet reads, the `isGenesisSnapshotWithoutTimeCheck` self-call and the
+    /// `canParticipateInDisputes` read, answered by the facet the proxy routes them to
     fallback() external {
         address facet = stateProofFacetAddress;
-        if (msg.sig == UtilityFacet.isGenesisSnapshotWithoutTimeCheck.selector) facet = utilityFacetAddress;
+        if (
+            msg.sig == UtilityFacet.isGenesisSnapshotWithoutTimeCheck.selector
+                || msg.sig == UtilityFacet.canParticipateInDisputes.selector
+        ) facet = utilityFacetAddress;
         bytes memory result = _delegatecall(facet, msg.data);
         assembly ("memory-safe") {
             return(add(result, 32), mload(result))
@@ -69,6 +85,11 @@ contract StateProofHarness is DisputeFraudProofFacet, DisputeVerificationFacet, 
     }
 
     /// commits `dispute` in its fork's open window the way `uploadDispute` leaves it
+    /// StateSnapshotFacet's prune after a landed snapshot: the dispute data and the inbound blocks below its head
+    function clearStorage(bytes32 channelId, bytes32 snapshotInboundHash, bool isChannelClosed) external {
+        _clearStorage(channelId, snapshotInboundHash, isChannelClosed);
+    }
+
     function seedDispute(Dispute memory dispute) external {
         DisputeWindow storage window =
             _seedDisputeWindow(dispute.input.channelId, dispute.input.forkId, block.timestamp, block.timestamp);
@@ -88,12 +109,46 @@ contract StateProofHarness is DisputeFraudProofFacet, DisputeVerificationFacet, 
         addOnChainSlashedParticipant(channelId, participant);
     }
 
+    /// the proxy's `multicall`: each call runs on this contract in order by delegatecall, and a revert of one reverts
+    /// them all
+    function multicall(bytes[] calldata calls) external returns (bytes[] memory results) {
+        results = new bytes[](calls.length);
+        for (uint256 i = 0; i < calls.length; i++) {
+            (bool success, bytes memory result) = address(this).delegatecall(calls[i]);
+            if (!success) {
+                assembly ("memory-safe") {
+                    revert(add(result, 32), mload(result))
+                }
+            }
+            results[i] = result;
+        }
+    }
+
     function commitmentCount(bytes32 channelId, bytes32 forkId) external view returns (uint256) {
         return disputeData[channelId].disputeWindowMap[forkId].evidence.disputeCommitments.length;
     }
 
+    /// `dispute`'s commitment is in its fork's window
+    function isCommitted(Dispute memory dispute) external view returns (bool) {
+        return isDisputeCommitted(dispute);
+    }
+
     function isSlashed(bytes32 channelId, address participant) external view returns (bool) {
         return _isParticipantSlashedOnChain(channelId, participant);
+    }
+
+    function slashedParticipants(bytes32 channelId) external view returns (address[] memory) {
+        return _getOnChainSlashedParticipants(channelId);
+    }
+
+    /// FraudProofFacet's `applyFraudProofs`, reached by delegatecall as the proxy routes it
+    function applyFraudProofs(FraudProof[] calldata, FraudProofVerificationContext calldata) external {
+        _delegatecall(fraudProofFacetAddress, msg.data);
+    }
+
+    /// the hash of `channelId`'s chain snapshot, which a conflicting-final-histories proof names
+    function chainSnapshotHash(bytes32 channelId) external view returns (bytes32) {
+        return keccak256(abi.encode(stateSnapshots[channelId]));
     }
 
     /// the participant `fraudProof` proves guilty on `channelId` (zero when it proves nothing), judged by the
@@ -395,6 +450,13 @@ abstract contract StateProofStaging is DiamondHarness {
         _replaceBlock(milestone, blockIndex, b, signers);
     }
 
+    /// block `blockIndex` keeps its content and is signed by `signers` (its author first); the hash is unchanged, so
+    /// later blocks keep their links and signatures
+    function _coSign(MilestoneProof memory milestone, uint256 blockIndex, uint256[] memory signers) internal pure {
+        milestone.blockConfirmations[blockIndex] =
+            _blockConfirmation(milestone.blockConfirmations[blockIndex].signedBlock.encodedBlock, signers);
+    }
+
     /// block `blockIndex` no longer links to its predecessor: a structure offense; later blocks are relinked
     function _breakLinkAt(MilestoneProof memory milestone, uint256 blockIndex) internal view {
         Block memory b = _decode(milestone, blockIndex);
@@ -475,6 +537,17 @@ abstract contract StateProofStaging is DiamondHarness {
         harness.seedDispute(dispute);
     }
 
+    /// `dispute`'s upload confirmation, signed by its disputer alone
+    function _uploadConfirmation(Dispute memory dispute)
+        internal
+        view
+        returns (DisputeConfirmation memory confirmation)
+    {
+        confirmation.signedDispute.encodedDispute = abi.encode(dispute);
+        confirmation.signedDispute.signature =
+            _sign(_keyOf(dispute.input.disputer), confirmation.signedDispute.encodedDispute);
+    }
+
     /// B submits one dispute fraud proof against `dispute`
     function _apply(Dispute memory dispute, DisputeFraudProofType proofType, bytes memory encodedProof) internal {
         _applyBy(bob, dispute, proofType, encodedProof);
@@ -497,16 +570,73 @@ abstract contract StateProofStaging is DiamondHarness {
 
     /// the allegation held: the dispute is killed and its disputer slashed, the challenger B keeps its seat
     function _assertKilled(Dispute memory dispute) internal view {
+        _assertKilledBy(dispute, bob);
+    }
+
+    /// `challenger`'s allegation held: `dispute` is killed and its disputer slashed, the challenger keeps its seat
+    function _assertKilledBy(Dispute memory dispute, address challenger) internal view {
         assertEq(harness.commitmentCount(CHANNEL, dispute.input.forkId), 0, "dispute killed");
         assertTrue(harness.isSlashed(CHANNEL, dispute.input.disputer), "disputer slashed");
-        assertFalse(harness.isSlashed(CHANNEL, bob), "challenger keeps its seat");
+        assertFalse(harness.isSlashed(CHANNEL, challenger), "challenger keeps its seat");
+    }
+
+    /// B's final-history conflict held: `dispute` is killed and exactly `slashes` are slashed
+    function _assertConflictKilled(Dispute memory dispute, address[] memory slashes) internal view {
+        _assertConflictKilledBy(dispute, bob, slashes);
+    }
+
+    /// `challenger`'s final-history conflict held: `dispute` is killed and exactly `slashes`, the addresses that signed
+    /// both conflicting histories, are slashed; the disputer and the challenger only when they are among them
+    function _assertConflictKilledBy(Dispute memory dispute, address challenger, address[] memory slashes)
+        internal
+        view
+    {
+        assertEq(harness.commitmentCount(CHANNEL, dispute.input.forkId), 0, "dispute killed");
+        _assertSlashedExactly(slashes);
+        if (!_isAddressInArray(slashes, dispute.input.disputer)) {
+            assertFalse(harness.isSlashed(CHANNEL, dispute.input.disputer), "the disputer outside S is not slashed");
+        }
+        if (!_isAddressInArray(slashes, challenger)) {
+            assertFalse(harness.isSlashed(CHANNEL, challenger), "challenger keeps its seat");
+        }
+    }
+
+    /// the chain records exactly `slashes`, each once
+    function _assertSlashedExactly(address[] memory slashes) internal view {
+        assertEq(harness.slashedParticipants(CHANNEL).length, slashes.length, "exactly S is slashed");
+        for (uint256 i = 0; i < slashes.length; i++) {
+            assertTrue(harness.isSlashed(CHANNEL, slashes[i]), "a member of S is slashed");
+        }
+    }
+
+    /// the conflict kill's verdict on `dispute`, without its slash set
+    function _conflicts(Dispute memory dispute, DisputeConflictsWithFinalState memory proof)
+        internal
+        view
+        returns (bool isKill)
+    {
+        (isKill,) = _diamond().isDisputeConflictingWithFinalState(dispute, proof);
+    }
+
+    /// the regression kill's verdict on `dispute`, without its slash set
+    function _regresses(Dispute memory dispute, DisputeFinalPointRegression memory proof)
+        internal
+        view
+        returns (bool isKill)
+    {
+        (isKill,) = _diamond().isDisputeFinalPointRegression(dispute, proof);
     }
 
     /// the allegation failed: the dispute stays, its submitter is not punished, the challenger B pays
     function _assertRejected(Dispute memory dispute) internal view {
+        _assertRejectedBy(dispute, bob);
+    }
+
+    /// `challenger`'s allegation failed: `dispute` stays, its disputer is not punished, the challenger pays
+    function _assertRejectedBy(Dispute memory dispute, address challenger) internal view {
         assertEq(harness.commitmentCount(CHANNEL, dispute.input.forkId), 1, "dispute stays committed");
         assertFalse(harness.isSlashed(CHANNEL, dispute.input.disputer), "dispute submitter not punished");
-        assertTrue(harness.isSlashed(CHANNEL, bob), "the unsupported allegation costs the challenger");
+        assertTrue(harness.isSlashed(CHANNEL, challenger), "the unsupported allegation costs the challenger");
     }
 
     // ---- allegations ----
@@ -579,14 +709,53 @@ abstract contract StateProofStaging is DiamondHarness {
         return abi.encode(TimeoutSupersededByFinalState(_finalProof(proofForkId, milestones, snapshots)));
     }
 
-    /// the conflict allegation: the challenger's final proof and the dispute's block at `blockIndex` of milestone
-    /// `milestoneIndex`
-    function _conflictProof(ProofWalkInput memory finalProof, uint256 milestoneIndex, uint256 blockIndex)
+    /// the conflict allegation: the challenger's final proof, the dispute's block at `blockIndex` of milestone
+    /// `milestoneIndex` and the snapshot of the dispute's latest finalized point `latestFinalizedSnapshot` as the
+    /// agreed block (the first block of the last milestone)
+    function _conflictProof(
+        ProofWalkInput memory finalProof,
+        uint256 milestoneIndex,
+        uint256 blockIndex,
+        StateSnapshot memory latestFinalizedSnapshot
+    ) internal pure returns (bytes memory) {
+        return _conflictProofAgreedAt(finalProof, milestoneIndex, blockIndex, 0, latestFinalizedSnapshot);
+    }
+
+    /// the conflict allegation with the agreed block at `agreedBlockIndex` of the last milestone, committing
+    /// `agreedSnapshot`
+    function _conflictProofAgreedAt(
+        ProofWalkInput memory finalProof,
+        uint256 milestoneIndex,
+        uint256 blockIndex,
+        uint256 agreedBlockIndex,
+        StateSnapshot memory agreedSnapshot
+    ) internal pure returns (bytes memory) {
+        return abi.encode(
+            DisputeConflictsWithFinalState(finalProof, milestoneIndex, blockIndex, agreedBlockIndex, agreedSnapshot)
+        );
+    }
+
+    /// the final-point regression allegation: the challenger's final proof and the first block of the dispute's last
+    /// milestone as the agreed block, committing `agreedSnapshot`; no previous snapshot, which only a hop above the
+    /// anchor before the last milestone needs
+    function _regressionProof(ProofWalkInput memory finalProof, StateSnapshot memory agreedSnapshot)
         internal
         pure
         returns (bytes memory)
     {
-        return abi.encode(DisputeConflictsWithFinalState(finalProof, milestoneIndex, blockIndex));
+        StateSnapshot memory noPreviousSnapshot;
+        return _regressionProofAgreedAt(finalProof, 0, agreedSnapshot, noPreviousSnapshot);
+    }
+
+    /// the final-point regression allegation with the agreed block at `agreedBlockIndex` of the last milestone,
+    /// committing `agreedSnapshot`, its hop proven from `previousSnapshot`
+    function _regressionProofAgreedAt(
+        ProofWalkInput memory finalProof,
+        uint256 agreedBlockIndex,
+        StateSnapshot memory agreedSnapshot,
+        StateSnapshot memory previousSnapshot
+    ) internal pure returns (bytes memory) {
+        return abi.encode(DisputeFinalPointRegression(finalProof, agreedBlockIndex, agreedSnapshot, previousSnapshot));
     }
 
     /// the omitted-data invalid-state-proof allegation at milestone `milestoneIndex`: the challenger's genesis data
@@ -686,6 +855,35 @@ abstract contract StateProofStaging is DiamondHarness {
             milestone.blockConfirmations[blockIndex - 1].signedBlock,
             unused
         );
+    }
+
+    /// the conflicting-final-histories fraud proof of the history `history` with the final-history kill `encodedKill`
+    /// of `killType`, built on the chain's current snapshot and listing `slashes`
+    function _historyProof(
+        ProofWalkInput memory history,
+        DisputeFraudProofType killType,
+        bytes memory encodedKill,
+        address[] memory slashes
+    ) internal view returns (FraudProof memory fraudProof) {
+        ConflictingFinalHistoriesProof memory proof;
+        proof.history = history;
+        proof.killType = killType;
+        proof.encodedKill = encodedKill;
+        proof.anchorSnapshotHash = harness.chainSnapshotHash(CHANNEL);
+        proof.slashes = slashes;
+        fraudProof.proofType = FraudProofType.ConflictingFinalHistories;
+        fraudProof.encodedProof = abi.encode(proof);
+    }
+
+    /// `sender` submits `proof` alone through `applyFraudProofs` on this channel
+    function _applyHistoryProofBy(address sender, FraudProof memory proof) internal {
+        vm.prank(sender);
+        harness.applyFraudProofs(_oneProof(proof), FraudProofVerificationContext(CHANNEL));
+    }
+
+    function _oneProof(FraudProof memory proof) internal pure returns (FraudProof[] memory proofs) {
+        proofs = new FraudProof[](1);
+        proofs[0] = proof;
     }
 
     // ---- canonical reads ----
@@ -828,6 +1026,10 @@ abstract contract StateProofStaging is DiamondHarness {
         keys[0] = first;
         keys[1] = second;
         keys[2] = third;
+    }
+
+    function _none() internal pure returns (address[] memory addresses) {
+        addresses = new address[](0);
     }
 
     function _set(address first) internal pure returns (address[] memory addresses) {

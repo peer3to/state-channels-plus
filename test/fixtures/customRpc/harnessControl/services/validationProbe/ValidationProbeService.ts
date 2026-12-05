@@ -8,8 +8,11 @@ import RpcNodeProvider from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
 import { Block, StateSnapshot } from "@/models";
 import type P2PManager from "@/P2PManager";
 import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
+import { findDoubleSigners } from "@/stateManager/utils/findDoubleSigners";
 import type AValidationStrategy from "@/stateManager/validationStrategy/AValidationStrategy";
-import DisputeValidationStrategy from "@/stateManager/validationStrategy/DisputeValidationStrategy";
+import DisputeValidationStrategy, {
+    ReplayAccusation
+} from "@/stateManager/validationStrategy/DisputeValidationStrategy";
 import { BlockOrigin, getSourcePeers } from "@/storage/QueueStorage";
 import type {
     BlockPredecessor,
@@ -172,6 +175,8 @@ export type BlockValidationProbe = {
     abortCalled: boolean;
     signerAddress: string;
     fraudProofType: string | null;
+    /** Every fraud proof this run stored: its target and type, in order. */
+    storedFraudProofs: { participant: string; proofType: string }[];
     /** Source attribution the entry carried into validation. */
     sourcePeers: string[];
     /** How many times validation asked EventSyncService to recover calldata. */
@@ -262,8 +267,10 @@ export class ValidationProbeService extends ANetworkRpcService<
             0,
             predecessor,
             this.sm.disputeValidationService,
-            true,
-            this.sm.logger
+            ReplayAccusation.Any,
+            this.sm.logger,
+            // a one-block probe: no earlier replayed snapshot
+            new Map()
         );
     }
 
@@ -274,20 +281,11 @@ export class ValidationProbeService extends ANetworkRpcService<
      * peer does not hold, the peer's latest stored point.
      */
     public getReplayPredecessor(block?: Block): BlockPredecessor {
-        const storage = this.sm.storage;
-        const held = block
-            ? storage.getPreviousBlockAndSnapshot(block.coordinates)
-            : {};
-        const latest = storage.blocks.getLatestBlock(this.sm.forkId);
+        const { stateProofModule, storage } = this.sm;
+        const held = block ? stateProofModule.previous(block.coordinates) : {};
         const { block: previous, snapshot } = held.snapshot
             ? held
-            : {
-                  block: latest,
-                  snapshot: storage.getStateSnapshot({
-                      forkId: this.sm.forkId,
-                      height: latest ? latest.height : -1
-                  })
-              };
+            : (stateProofModule.latest(this.sm.forkId) ?? {});
         const state =
             snapshot &&
             storage.stateMachineStates.getStateMachineState(
@@ -330,21 +328,6 @@ export class ValidationProbeService extends ANetworkRpcService<
         } finally {
             localDiamond.isForkDisputed = original;
         }
-    }
-
-    /**
-     * Store a block straight into block storage, bypassing validation. Used to
-     * build a dispute-replay chain that is deliberately incomplete: a stored
-     * parent whose snapshot (or whose snapshot's state) is absent.
-     */
-    public storeBlockFixture(encodedBlockConfirmation: string): {
-        hash: string;
-    } {
-        const block = Block.fromBlockConfirmation(
-            Codec.decode(encodedBlockConfirmation, Type.BlockConfirmation)
-        );
-        this.sm.storage.blocks.storeBlock(block);
-        return { hash: String(block.hash) };
     }
 
     /**
@@ -770,10 +753,13 @@ export class ValidationProbeService extends ANetworkRpcService<
      * still free - only its author may post it, and only once.
      */
     private async findOwnBlockWithoutPostedCalldata(forkId: ForkId) {
-        const latest = this.sm.storage.blocks.getLatestBlock(forkId);
+        const latest = this.sm.stateProofModule.latest(forkId)?.block;
         if (!latest) throw new Error("Expected a block on the current fork");
         for (let height = Number(latest.height); height >= 0; height--) {
-            const block = this.sm.storage.blocks.getBlock(forkId, height);
+            const block = this.sm.stateProofModule.executedBlock(
+                forkId,
+                height
+            );
             if (!block || block.author !== this.sm.signerAddress) continue;
             const commitment =
                 await this.sm.stateChannelManagerContract.getBlockCallDataCommitment(
@@ -897,24 +883,24 @@ export class ValidationProbeService extends ANetworkRpcService<
         return matrix;
     }
 
-    public async probeReplayCommitCache(source: Address) {
+    public async probeReplayCommitCache(
+        source: Address,
+        encodedBlockConfirmation: string,
+        encodedSnapshot: string,
+        encodedState: string
+    ) {
         const sm = this.sm;
         await sm.mutex.lock({ taskName: "probeReplayCommitCache" });
         try {
-            const block = sm.storage.blocks.getBlock(sm.forkId, 0);
-            if (!block) throw new Error("Expected historical block zero");
-            const snapshot = sm.storage.stateSnapshots.getStateSnapshotByHash(
-                block.stateSnapshotHash
-            )!;
-            const encodedState =
-                sm.storage.stateMachineStates.getStateMachineState(
-                    snapshot.stateMachineStateHash
-                )!;
+            const block = Block.fromBlockConfirmation(
+                Codec.decode(encodedBlockConfirmation, Type.BlockConfirmation)
+            );
+            const snapshot = StateSnapshot.from(
+                Codec.decode(encodedSnapshot, Type.StateSnapshot)
+            );
             const before =
                 sm.membershipService.getCachedSourceEligibility(source);
-            const heightBefore = sm.storage.blocks.getNextBlockHeight(
-                sm.forkId
-            );
+            const heightBefore = sm.stateProofModule.nextHeight(sm.forkId);
             const { dispute } = (await sm.disputeManager.constructDispute(
                 sm.forkId
             ))!;
@@ -939,7 +925,7 @@ export class ValidationProbeService extends ANetworkRpcService<
                 before,
                 after: sm.membershipService.getCachedSourceEligibility(source),
                 heightBefore,
-                heightAfter: sm.storage.blocks.getNextBlockHeight(sm.forkId),
+                heightAfter: sm.stateProofModule.nextHeight(sm.forkId),
                 historicalParticipants: snapshot.snapshotData.participants,
                 committed
             };
@@ -996,7 +982,10 @@ export class ValidationProbeService extends ANetworkRpcService<
                     },
                     { joined, left }
                 );
-                const stored = sm.storage.blocks.getBlock(block.hash)!;
+                const stored = sm.stateProofModule.executedBlock(
+                    block.forkId,
+                    block.hash
+                )!;
                 return {
                     callbackCalled,
                     status: sm.status,
@@ -1095,13 +1084,77 @@ export class ValidationProbeService extends ANetworkRpcService<
         };
     }
 
+    /**
+     * Run `strategyName`'s `syncedProofConflictDetected` on the active fork,
+     * as a sync that found a conflict calls it: with the pair of this peer's
+     * held block `heldHash` and the received block, when given, and the
+     * double signers `findDoubleSigners` finds in it. Returns the result's
+     * name, or the thrown message.
+     */
+    public async probeSyncedProofConflict(
+        strategyName: "live" | "spectating" | "dispute" | "calldata",
+        conflict: {
+            heldHash?: Hash;
+            encodedReceived?: string;
+            isOwnHistoryKilled: boolean;
+        }
+    ): Promise<{ result?: string; threw?: string }> {
+        const sm = this.sm;
+        const forkId = sm.forkId;
+        const held =
+            conflict.heldHash &&
+            sm.stateProofModule.executedBlock(forkId, conflict.heldHash);
+        const received =
+            conflict.encodedReceived &&
+            Block.fromBlockConfirmation(
+                Codec.decode(conflict.encodedReceived, Type.BlockConfirmation)
+            );
+        const doubleSignedPairs =
+            held && received
+                ? [
+                      {
+                          held,
+                          received,
+                          doubleSigners: findDoubleSigners(
+                              held,
+                              received,
+                              sm.checksumSignerAddress
+                          )
+                      }
+                  ]
+                : [];
+        let strategy: AValidationStrategy = sm.blockValidationStrategy;
+        if (strategyName === "spectating")
+            strategy = sm.spectatingValidationStrategy;
+        if (strategyName === "calldata")
+            strategy = sm.calldataCommittedStrategy;
+        if (strategyName === "dispute") {
+            const { dispute } =
+                (await sm.disputeManager.constructDispute(forkId))!;
+            strategy = this.createDisputeValidationStrategy(dispute);
+        }
+        try {
+            return {
+                result: BlockValidationResult[
+                    await strategy.syncedProofConflictDetected({
+                        forkId,
+                        doubleSignedPairs,
+                        isOwnHistoryKilled: conflict.isOwnHistoryKilled
+                    })
+                ]
+            };
+        } catch (error) {
+            return { threw: errorMessage(error) };
+        }
+    }
+
     public async probeMissingParticipantSnapshots(): Promise<MissingParticipantSnapshotsProbe> {
         const { dispute } = (await this.sm.disputeManager.constructDispute(
             this.sm.forkId
         ))!;
-        const latestBlock = this.sm.storage.blocks.getLatestBlock(
+        const latestBlock = this.sm.stateProofModule.latest(
             this.sm.forkId
-        );
+        )?.block;
         if (!latestBlock) throw new Error("Expected a latest block");
         const block = await Block.fromBlockStruct(
             {
@@ -1118,10 +1171,11 @@ export class ValidationProbeService extends ANetworkRpcService<
         const earlyAuthorResult =
             await strategy.blockAuthorIsNotParticipant(entry);
         const signatureUnionResult =
-            await strategy.notAllSingersAreParticipants(
-                entry,
-                new Set([block.originalSignature])
-            );
+            await strategy.notAllSingersAreParticipants(entry, {
+                foreign: new Set([block.originalSignature]),
+                viewDependent: new Set(),
+                unresolved: new Set()
+            });
         return {
             earlyAuthorResult: BlockValidationResult[earlyAuthorResult],
             signatureUnionResult: BlockValidationResult[signatureUnionResult],
@@ -1179,7 +1233,10 @@ export class ValidationProbeService extends ANetworkRpcService<
                 entry,
                 strategy
             );
-        const persisted = sm.storage.blocks.getBlock(block.hash);
+        const persisted = sm.stateProofModule.executedBlock(
+            block.forkId,
+            block.hash
+        );
         return {
             result: result === undefined ? null : Number(result),
             persistedSignatures: persisted
@@ -1528,6 +1585,10 @@ export class ValidationProbeService extends ANetworkRpcService<
             abortCalled: run.recorded.abortCalled,
             signerAddress: String(run.block.signerAddress),
             fraudProofType: fraudProof ? String(fraudProof.proofType) : null,
+            storedFraudProofs: run.recorded.storedFraudProofs.map((proof) => ({
+                participant: String(proof.participant),
+                proofType: String(proof.proofType)
+            })),
             sourcePeers: [...getSourcePeers(run.entry)].map(String),
             calldataRecoveryQueries: run.recorded.calldataRecoveryQueries,
             subjectiveWarningCount: run.recorded.subjectiveWarningCount
@@ -1539,7 +1600,7 @@ export class ValidationProbeService extends ANetworkRpcService<
         stateSnapshotHash: Hash,
         coordinates?: { forkId: ForkId; height: number }
     ): Promise<string> {
-        const head = this.sm.storage.blocks.getLatestBlock(this.sm.forkId);
+        const head = this.sm.stateProofModule.latest(this.sm.forkId)?.block;
         if (!head) throw new Error("Expected a latest block");
 
         const blockStruct = {
@@ -1577,7 +1638,7 @@ export class ValidationProbeService extends ANetworkRpcService<
 
     /** The head block's own resulting snapshot - the anchor the gate binds against. */
     private previousSnapshot(): StateSnapshot {
-        const head = this.sm.storage.blocks.getLatestBlock(this.sm.forkId);
+        const head = this.sm.stateProofModule.latest(this.sm.forkId)?.block;
         if (!head) throw new Error("Expected a latest block");
         const snapshot = this.sm.storage.stateSnapshots.getStateSnapshotByHash(
             head.stateSnapshotHash
@@ -1603,7 +1664,7 @@ export class ValidationProbeService extends ANetworkRpcService<
     }
 
     private nextHeight(): number {
-        const head = this.sm.storage.blocks.getLatestBlock(this.sm.forkId);
+        const head = this.sm.stateProofModule.latest(this.sm.forkId)?.block;
         if (!head) throw new Error("Expected a latest block");
         return head.height + 1;
     }
@@ -1624,7 +1685,7 @@ export class ValidationProbeService extends ANetworkRpcService<
     public async probeAuthorGatePreviousSnapshotMember(): Promise<string> {
         const previous = this.previousSnapshot();
         const member = previous.snapshotData.participants[0] as Address;
-        const head = this.sm.storage.blocks.getLatestBlock(this.sm.forkId)!;
+        const head = this.sm.stateProofModule.latest(this.sm.forkId)!.block!;
         return this.runAuthorGate(member, head.stateSnapshotHash);
     }
 

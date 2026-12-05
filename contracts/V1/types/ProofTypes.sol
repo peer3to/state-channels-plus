@@ -42,6 +42,9 @@ struct ProofWalkResult {
     StateSnapshot startSnapshot;
     /// @dev the start snapshot, or the last threshold-proven snapshot
     StateSnapshot finalizedSnapshot;
+    /// @dev the union whose signatures proved `finalizedSnapshot` (its hop's required signers); empty when no hop of
+    /// this walk proved it (the start, a resumed step)
+    address[] finalizedSignerSet;
     /// @dev the last milestone's unfinalized tail starts at this index; its length means no tail
     uint256 replayBlockIndex;
     /// @dev when `valid` is false: the milestone whose walk step failed
@@ -50,6 +53,8 @@ struct ProofWalkResult {
     bool isBlockFault;
     /// @dev with `isBlockFault`: the block of that milestone
     uint256 failedBlockIndex;
+    /// @dev the step failed because storage does not hold the inbound run its threshold hop consumed
+    bool isInboundRunMissing;
 }
 
 //Fraud FraudProof Types:
@@ -66,12 +71,14 @@ enum FraudProofType {
     BlockInvalidStateTransition,
     WrongGenesis,
     InvalidTimestamp,
-    ForgedInboundMessageBlock
+    ForgedInboundMessageBlock,
+    // History fraud proofs
+    ConflictingFinalHistories
 }
 
 struct DisputeFraudProof {
     DisputeFraudProofType proofType;
-    address participant; // The participant that is being slashed - encoded proof returns the same address when run.
+    address participant; // The kill target (the dispute's disputer) - encoded proof returns the same address when run.
     Dispute dispute;
     bytes encodedProof;
 }
@@ -98,5 +105,6 @@ enum DisputeFraudProofType {
     DisputeStateProofBelowOnChainAnchor,
     TimeoutSupersededByFinalState,
     DisputeConflictsWithFinalState,
-    DisputeInvalidOutboundRun
+    DisputeInvalidOutboundRun,
+    DisputeFinalPointRegression
 }

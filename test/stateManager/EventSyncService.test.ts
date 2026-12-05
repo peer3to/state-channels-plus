@@ -1,6 +1,7 @@
 import { Hash } from "@/types/types";
 import {
     assertDirectSlashRecovery,
+    assertFinalHistoryKillSlashRecovery,
     assertRecoveredSlashTimestampAndDedup
 } from "@test/fixtures/DisputeSlashRecoveryStaging";
 import { MathTestSession as TestSession } from "@test/harness";
@@ -25,6 +26,10 @@ describe("EventSyncService", function () {
     });
     it("authoritative slash recovery preserves the kill timestamp and deduplicates a repeated query", async function () {
         await assertRecoveredSlashTimestampAndDedup(TestSession.getHarness());
+    });
+
+    it("authoritative slash recovery after a final-history kill whose ChainSlashed logs the killer lost → its local diamond gains exactly the kill's slashes", async function () {
+        await assertFinalHistoryKillSlashRecovery(TestSession.getHarness());
     });
 
     it("authoritative slash recovery rejects a missing chain head", async function () {

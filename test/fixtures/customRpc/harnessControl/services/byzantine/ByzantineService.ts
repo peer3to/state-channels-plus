@@ -43,7 +43,7 @@ export class ByzantineService extends ANetworkRpcService<ByzantineRpcMethods> {
 
     /** Head block hash for `forkId`, else the fork's genesis snapshot hash. */
     previousBlockHash(forkId: ForkId): Hash {
-        const prevBlock = this.storage.blocks.getLatestBlock(forkId);
+        const prevBlock = this.sm.stateProofModule.latest(forkId)?.block;
         return (prevBlock?.hash ??
             this.storage.stateSnapshots.getGenesisSnapshotByForkId(forkId)
                 ?.hash ??
@@ -52,7 +52,7 @@ export class ByzantineService extends ANetworkRpcService<ByzantineRpcMethods> {
 
     /** Head block's snapshot hash for `forkId`, else the genesis snapshot hash. */
     stateSnapshotHash(forkId: ForkId): Hash {
-        const prevBlock = this.storage.blocks.getLatestBlock(forkId);
+        const prevBlock = this.sm.stateProofModule.latest(forkId)?.block;
         return (prevBlock?.stateSnapshotHash ??
             this.storage.stateSnapshots.getGenesisSnapshotByForkId(forkId)
                 ?.hash ??

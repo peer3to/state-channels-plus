@@ -5,6 +5,11 @@ import {
     toSolidityDisputeFraudProofType
 } from "@/types/sol-enums";
 import { Codec, Type, hash } from "@/utils";
+import {
+    postColludersConflict,
+    tailConflictSlashes
+} from "@test/fixtures/FinalHistoryCounterStaging";
+import { readDisputeKill } from "@test/fixtures/OmittedInboundJoinerStaging";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 
@@ -75,9 +80,14 @@ export async function assertKilledOpenerSubmissionRace(
             { spammer: spammer.address, forkId }
         );
         await dropped?.waitUntilDropped();
-        expect(
-            await h.query.onChainSlashedParticipants(killer.index)
-        ).to.include(spammer.address);
+        // the kill's receipt does not wait for the killer's own event
+        // listener: its local diamond mirrors the slash when the
+        // `ChainSlashed` log reaches it
+        await waitFor(async () =>
+            (await h.query.onChainSlashedParticipants(killer.index)).includes(
+                spammer.address
+            )
+        );
         if (options.observeSlashBeforeRefusal) {
             await waitFor(async () =>
                 (
@@ -379,5 +389,55 @@ export async function assertRecoveredSlashTimestampAndDedup(
         await dropped.release();
         for (const peer of h.getActiveHonestPeers())
             await h.control(peer).stub.restoreReductionTasks(true).request();
+    }
+}
+
+/**
+ * A final-history kill slashes the colluders that signed its tail block or a
+ * block after it (see {@link postColludersConflict}) while Charlie,
+ * the killer, loses its `ChainSlashed` deliveries. Authoritative recovery at
+ * Charlie then reports a change, and its local diamond mirrors exactly those
+ * slashes.
+ */
+export async function assertFinalHistoryKillSlashRecovery(
+    h: MathPeerTestHarness
+): Promise<void> {
+    const {
+        staged,
+        dispute,
+        prepared: dropped
+    } = await postColludersConflict(h, (charlieIndex) =>
+        h.rpcStub.dropEventLogs(charlieIndex, ["ChainSlashed"])
+    );
+    try {
+        const charlie = h.getPeer(staged.charlieIndex);
+        await h.event.waitForPeers("onDisputeKilled", [1, 2], 1, {
+            mode: "atLeast"
+        });
+        const kill = await readDisputeKill(h, h.getPeer(0).address);
+        const slashed = await tailConflictSlashes(
+            h,
+            dispute,
+            Codec.decode(
+                kill.appliedEncodedProofs[0]!,
+                DisputeFraudProofType.DisputeConflictsWithFinalState
+            )
+        );
+        expect(slashed, "premise: the kill slashes").to.not.deep.equal([]);
+        await h.assert.dispute.slashedOnChainExactly(slashed);
+        await dropped!.waitUntilDropped(slashed.length);
+        // premise: Charlie's local diamond missed both kill slashes
+        await h.assert.dispute.mirroredSlashesExactly([charlie.index], []);
+
+        const changed = await h.execOnHost(charlie, async (sm) =>
+            sm.eventSyncService.recoverOnChainSlashes(sm.channelId)
+        );
+
+        expect(changed, "recovery found slashes outside the mirror").to.equal(
+            true
+        );
+        await h.assert.dispute.mirroredSlashesExactly([charlie.index], slashed);
+    } finally {
+        await dropped!.release();
     }
 }

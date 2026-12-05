@@ -12,7 +12,7 @@ preserving the required ordering without consuming Carol's first authoring windo
 
 ## Tests
 
-- `E45: a departed chain-eligible submitter's false timeout of the next author is killed by the accused block's direct threshold signatures; the reduction slashes her and keeps the accused`: REQ-FP-7-4DD0D7.T5.P21, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P196
+- `E45: a departed chain-eligible submitter's false timeout of the next author is killed by the final state above the accused block, which everyone left signed; the reduction slashes her and keeps the accused`: REQ-FP-7-4DD0D7.T5.P21, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P196
 - `E46: a departed chain-eligible submitter's false timeout of the next author is killed by that author's qualifying posted block calldata; the reduction slashes her and keeps the accused`: REQ-FP-7-4DD0D7.T5.P22, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P197
 - `E46 control: a departed chain-eligible submitter's honest timeout of an author who produced nothing is not killed and reaches the reduction`: REQ-FP-7-4DD0D7.T5.P23, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P198
 - `departed Alice's false timeout of Bob at the height Carol authored is killed by a fresh pending auditor's own threshold-final state, without the departure state or Bob's calldata; the reduction slashes her and keeps Bob`: REQ-FP-7-4DD0D7.T5.P24, UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P199

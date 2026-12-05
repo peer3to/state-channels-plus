@@ -1,6 +1,8 @@
 import Block from "@/models/Block";
 import StateSnapshot from "@/models/StateSnapshot";
+import { FraudProofType } from "@/types/sol-enums";
 import { chainAcceptsDisputeProof } from "@test/fixtures/ChainProofVerdict";
+import { doubleSignProofHashes } from "@test/fixtures/DoubleSignStaging";
 import {
     forgedOutboundBlock,
     localDiamondOutboundHeight,
@@ -10,6 +12,7 @@ import {
 } from "@test/fixtures/HistoricSyncStaging";
 import { servedPayload } from "@test/fixtures/MilestoneSyncStaging";
 import { proofHeights } from "@test/fixtures/MilestoneSyncStaging";
+import { stageSeatedJoinerHistory } from "@test/fixtures/OmittedInboundJoinerStaging";
 import {
     localFinalizedView,
     stageFinalBlocks,
@@ -20,13 +23,28 @@ import {
     applyAfterMissedTopUp,
     withHeldFreshRequester,
     holdCanonicalProofWalk,
+    lastServedBlock,
+    storedAndServedBlockHashes,
     applyOnFreshRequester,
     applyPayloads,
     craftProofBlock,
+    readDisputeTransaction,
+    readSigningOn,
     servedBlock,
     servingConflictAt,
+    servingJoinerBypass,
+    servingSignedConflictAt,
     stageAnchoredHistory,
-    syncAboveHeldQueuedBlock
+    stageLowerHopConflictServedByRelay,
+    stageOwnFinalPointBehindMissedTopUp,
+    stageOwnHistoryBehindServedInbound,
+    stageDoubleSignedCopyBelowOwnFinalPoint,
+    stageOwnHistoryKilledBySync,
+    stageRelinkedHistoryOverMissedTopUp,
+    stageVirtualVoteConflict,
+    syncAboveHeldQueuedBlock,
+    syncOnAnchorAboveOwnFinalPoint,
+    syncWhileOwnBlockAdvancesStoredProof
 } from "@test/fixtures/SyncProofStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
@@ -291,7 +309,7 @@ describe("Unit: SpectateService sync proof verification order", function () {
         expect(outcome.walks!.storage.chain.answers).to.deep.equal([true]);
     });
 
-    it("U27: a participant requester whose local finalized walk returns false (an authentic block conflicting with its local final point) → the local diamond walk accepts the proof, the chain walk never runs; replaying the conflicting block then rejects the sync", async function () {
+    it("U27: a participant requester whose local finalized walk returns false (an authentic tail block conflicting with its local final point) → the local diamond walk accepts the proof, the chain walk never runs; the side chain is not installed, its author, who signed both blocks, gets a double-sign proof and the participant disputes the fork at once; the relay is not rejected or blacklisted", async function () {
         const h = TestSession.getHarness();
         const { forkId, anchor, payload, latestHeight } =
             await stageAnchoredHistory(h, { blocksAfter: 2 });
@@ -304,12 +322,26 @@ describe("Unit: SpectateService sync proof verification order", function () {
             anchor,
             localFinalized!.height
         );
+        // the relay did not sign the conflicting block: only its author did
+        const stored = (await h
+            .control(requester)
+            .query.getBlockByHeight(forkId, localFinalized!.height)
+            .request())!;
+        // premise: another participant authored the requester's final block
+        expect(stored.author).to.not.equal(requester.address);
+        const relayIndex = [0, 1].find(
+            (index) => h.getPeer(index).address !== stored.author
+        )!;
         const outcome = await applyPayloads(
             h,
             requester,
             forkId,
             [conflicting],
-            { observeWalks: true }
+            {
+                observeWalks: true,
+                readLocalFinality: true,
+                responderIndex: relayIndex
+            }
         );
         expect(outcome.walks!.trustedStart.local.answers).to.include(false);
         expect(outcome.walks!.storage.local.answers).to.deep.equal([true]);
@@ -317,10 +349,729 @@ describe("Unit: SpectateService sync proof verification order", function () {
         expect(outcome.outcomes).to.deep.equal([
             { accepted: false, threw: "", head: latestHeight }
         ]);
+        expect(outcome.stateWrites).to.deep.equal([0]);
+        expect(outcome.replays).to.deep.equal([0]);
+        expect(outcome.localFinalizedHeights).to.deep.equal([
+            localFinalized!.height
+        ]);
+        expect(outcome.rejections).to.deep.equal([]);
+        expect(outcome.blacklisted).to.equal(false);
+        expect(
+            await doubleSignProofHashes(h, requester, [stored.author])
+        ).to.deep.equal({
+            [stored.author]: [
+                [String(stored.hash), String(lastServedBlock(conflicting).hash)]
+            ]
+        });
+        expect(outcome.disputeRequests).to.deep.equal([forkId]);
+    });
+
+    it("a participant requester served an authentic tail block conflicting with its local final point, co-signed by the responder that also signed that final point → the responder signed both blocks: not installed, the responder is rejected and blacklisted", async function () {
+        const h = TestSession.getHarness();
+        const { forkId, anchor, payload } = await stageAnchoredHistory(h, {
+            blocksAfter: 2
+        });
+        const requester = h.getPeer(2);
+        const localFinalized = (await localFinalizedView(h, requester.index))!;
+        const stored = (await h
+            .control(requester)
+            .query.getBlockByHeight(forkId, localFinalized.height)
+            .request())!;
+        // the one participant that is neither the requester nor the author
+        const responderIndex = [0, 1].find(
+            (index) => h.getPeer(index).address !== stored.author
+        )!;
+        // premise: the responder signed the requester's final block
+        expect(stored.confirmationSignerAddresses).to.include(
+            h.getPeer(responderIndex).address
+        );
+        const served = await servingConflictAt(
+            h,
+            payload,
+            anchor,
+            localFinalized.height,
+            [responderIndex]
+        );
+
+        const outcome = await applyPayloads(h, requester, forkId, [served], {
+            responderIndex
+        });
+
+        expect(outcome.outcomes[0]).to.deep.include({
+            accepted: false,
+            threw: ""
+        });
+        expect(outcome.stateWrites).to.deep.equal([0]);
         expect(outcome.rejections).to.deep.equal([
-            "block confirmation rejected"
+            "both histories signed by the responder"
         ]);
         expect(outcome.blacklisted).to.equal(true);
+        expect(outcome.disputeRequests).to.deep.equal([forkId]);
+    });
+
+    describe("install decision below the own final point", function () {
+        it("S1: seated Charlie is served the colluders' bypass proof, which never consumes his JOIN → it fails from his final point and passes from the anchor, the regression kill holds: not installed, nothing kept, a relay that signed neither history is not rejected or blacklisted, and with no block pair Charlie disputes at once: one transaction applies the proof of the two conflicting final histories and uploads his dispute, and exactly Alice and Bob, who signed both, are slashed", async function () {
+            const h = TestSession.getHarness();
+            const history = await stageSeatedJoinerHistory(h);
+            const charlie = h.getPeer(history.charlieIndex);
+            const relay = h.getPeer((await h.join.createSpectatorPeer()).index);
+            const { payload, finalSnapshot } = await servingJoinerBypass(
+                h,
+                history
+            );
+            const headBefore = (await h
+                .control(charlie)
+                .query.getLatestBlockHeight(history.forkId)
+                .request())!;
+            expect(finalSnapshot.blockHeight).to.be.greaterThan(
+                history.charlieFinal.blockHeight
+            );
+            const outcome = await applyPayloads(
+                h,
+                charlie,
+                String(history.forkId),
+                [payload],
+                {
+                    responderIndex: relay.index,
+                    observeWalks: true,
+                    readLocalFinality: true
+                }
+            );
+            expect(outcome.walks!.trustedStart.local.answers).to.include(false);
+            expect(outcome.walks!.storage.local.answers).to.deep.equal([true]);
+            expect(outcome.outcomes).to.deep.equal([
+                { accepted: false, threw: "", head: headBefore }
+            ]);
+            expect(outcome.stateWrites).to.deep.equal([0]);
+            expect(outcome.localFinalizedHeights).to.deep.equal([
+                history.charlieFinal.blockHeight
+            ]);
+            expect(outcome.rejections).to.deep.equal([]);
+            expect(outcome.blacklisted).to.equal(false);
+            expect(outcome.disputeRequests).to.deep.equal([
+                String(history.forkId)
+            ]);
+            await h.assert.dispute.committedWait({
+                peersIndices: [charlie.index],
+                expectedCount: 1
+            });
+            const alice = h.getPeer(history.aliceIndex).address;
+            const bob = h.getPeer(history.bobIndex).address;
+            expect(
+                await readDisputeTransaction(
+                    h,
+                    charlie.address,
+                    String(history.forkId)
+                )
+            ).to.deep.equal({
+                functions: ["applyFraudProofs", "uploadDispute"],
+                proofTypes: [FraudProofType.ConflictingFinalHistories],
+                historySlashes: [[alice, bob].sort()]
+            });
+            await h.assert.dispute.slashedOnChainExactly([alice, bob]);
+        });
+
+        it("S1: seated Charlie is served the colluders' bypass proof by Alice, who signed it and his final point → not installed, and Alice, who signed both histories, is rejected and blacklisted", async function () {
+            const h = TestSession.getHarness();
+            const history = await stageSeatedJoinerHistory(h);
+            const charlie = h.getPeer(history.charlieIndex);
+            const { payload } = await servingJoinerBypass(h, history);
+            const outcome = await applyPayloads(
+                h,
+                charlie,
+                String(history.forkId),
+                [payload],
+                { responderIndex: history.aliceIndex }
+            );
+            expect(outcome.outcomes[0]).to.deep.include({
+                accepted: false,
+                threw: ""
+            });
+            expect(outcome.stateWrites).to.deep.equal([0]);
+            expect(outcome.rejections).to.deep.equal([
+                "both histories signed by the responder"
+            ]);
+            expect(outcome.blacklisted).to.equal(true);
+        });
+
+        it("a participant served a threshold-final block that conflicts with its own final point, signed by the responder → the conflict kill holds in both directions (equal inbound): not installed, the responder is rejected and blacklisted; each other signer of both final blocks gets a double-sign proof and the participant disputes the fork at once, so the chain slashes them and not it", async function () {
+            const h = TestSession.getHarness();
+            const { forkId, anchor, payload, latestHeight } =
+                await stageAnchoredHistory(h, { blocksAfter: 2 });
+            const requester = h.getPeer(2);
+            const localFinalized = await localFinalizedView(h, requester.index);
+            expect(localFinalized!.height).to.be.greaterThan(
+                anchor.blockHeight
+            );
+            const conflicting = await servingSignedConflictAt(
+                h,
+                payload,
+                anchor,
+                localFinalized!.height
+            );
+            const outcome = await applyPayloads(
+                h,
+                requester,
+                forkId,
+                [conflicting.payload],
+                { observeWalks: true }
+            );
+            expect(outcome.walks!.trustedStart.local.answers).to.include(false);
+            expect(outcome.walks!.storage.local.answers).to.deep.equal([true]);
+            expect(outcome.outcomes).to.deep.equal([
+                { accepted: false, threw: "", head: latestHeight }
+            ]);
+            expect(outcome.stateWrites).to.deep.equal([0]);
+            expect(outcome.rejections).to.deep.equal([
+                "both histories signed by the responder"
+            ]);
+            expect(outcome.blacklisted).to.equal(true);
+            const [peer0, peer1] = [h.getPeer(0), h.getPeer(1)];
+            const pair = await storedAndServedBlockHashes(
+                h,
+                requester,
+                forkId,
+                localFinalized!.height,
+                conflicting.payload
+            );
+            expect(
+                await doubleSignProofHashes(h, requester, [
+                    peer0.address,
+                    peer1.address,
+                    requester.address
+                ])
+            ).to.deep.equal({
+                [peer0.address]: [pair],
+                [peer1.address]: [pair],
+                [requester.address]: []
+            });
+            await h.assert.dispute.committedWait({
+                peersIndices: [requester.index],
+                expectedCount: 1
+            });
+            const slashed =
+                await h.channelManager.getOnChainSlashedParticipants(
+                    h.channelId
+                );
+            expect(slashed).to.include.members([peer0.address, peer1.address]);
+            expect(slashed).to.not.include(requester.address);
+            expect(await readSigningOn(h, requester, forkId)).to.deep.equal({
+                signsNextBlock: false,
+                disputing: true
+            });
+        });
+
+        it("a participant served a threshold-final block at its own final height that has consumed a joiner's JOIN more → only the reverse conflict kill holds, its own history is the side chain: not installed, the responder, who signed both final blocks, is rejected and blacklisted, and the participant disputes the fork at once and stops signing on it", async function () {
+            const h = TestSession.getHarness();
+            const staged = await stageOwnHistoryKilledBySync(h);
+            const { requester, forkId, localFinalized, outcome } = staged;
+
+            expect(outcome.outcomes).to.deep.equal([
+                { accepted: false, threw: "", head: staged.latestHeight }
+            ]);
+            expect(outcome.stateWrites).to.deep.equal([0]);
+            expect(outcome.localFinalizedHeights).to.deep.equal([
+                localFinalized.height
+            ]);
+            expect(outcome.rejections).to.deep.equal([
+                "both histories signed by the responder"
+            ]);
+            expect(outcome.blacklisted).to.equal(true);
+            expect(outcome.disputeRequests).to.deep.equal([forkId]);
+            await h.assert.dispute.committedWait({
+                peersIndices: [requester.index],
+                expectedCount: 1
+            });
+            expect(await readSigningOn(h, requester, forkId)).to.deep.equal({
+                signsNextBlock: false,
+                disputing: true
+            });
+        });
+
+        it("a participant whose own history only the served final history kills → the other signers of both its final block and the served one get double-sign proofs, and the chain slashes them through its dispute and not it", async function () {
+            const h = TestSession.getHarness();
+            const staged = await stageOwnHistoryKilledBySync(h);
+            const { requester, forkId, localFinalized } = staged;
+            const pair = await storedAndServedBlockHashes(
+                h,
+                requester,
+                forkId,
+                localFinalized.height,
+                staged.served.payload
+            );
+
+            expect(
+                await doubleSignProofHashes(h, requester, [
+                    h.getPeer(0).address,
+                    h.getPeer(1).address
+                ])
+            ).to.deep.equal({
+                [h.getPeer(0).address]: [pair],
+                [h.getPeer(1).address]: [pair]
+            });
+            await h.assert.dispute.committedWait({
+                peersIndices: [requester.index],
+                expectedCount: 1
+            });
+            const slashed =
+                await h.channelManager.getOnChainSlashedParticipants(
+                    h.channelId
+                );
+            expect(slashed).to.include.members([
+                h.getPeer(0).address,
+                h.getPeer(1).address
+            ]);
+            expect(slashed).to.not.include(requester.address);
+        });
+
+        it("a participant whose own history only the served final history kills → the joiner that signed only the served block and the participant itself get no double-sign proof", async function () {
+            const h = TestSession.getHarness();
+            const staged = await stageOwnHistoryKilledBySync(h);
+            const { requester } = staged;
+            const joiner = staged.served.joiner;
+
+            expect(
+                await doubleSignProofHashes(h, requester, [
+                    joiner.address,
+                    requester.address
+                ])
+            ).to.deep.equal({
+                [joiner.address]: [],
+                [requester.address]: []
+            });
+        });
+
+        it("a participant served a tail block at its own final height, by that height's author and confirmed by one more participant → the conflict kill holds: not installed; each other signer of both blocks gets a double-sign proof and the participant disputes the fork at once", async function () {
+            const h = TestSession.getHarness();
+            const { forkId, anchor, payload } = await stageAnchoredHistory(h, {
+                blocksAfter: 2
+            });
+            const requester = h.getPeer(2);
+            const localFinalized = (await localFinalizedView(
+                h,
+                requester.index
+            ))!;
+            const stored = (await h
+                .control(requester)
+                .query.getBlockByHeight(forkId, localFinalized.height)
+                .request())!;
+            // the one participant that is neither the requester nor the author
+            const coSigner = [0, 1].find(
+                (index) => h.getPeer(index).address !== stored.author
+            )!;
+            const served = await servingConflictAt(
+                h,
+                payload,
+                anchor,
+                localFinalized.height,
+                [coSigner]
+            );
+            const doubleSigners = [stored.author, h.getPeer(coSigner).address]
+                .filter((address) => address !== requester.address)
+                .sort();
+
+            const outcome = await applyPayloads(h, requester, forkId, [served]);
+
+            expect(outcome.outcomes[0]).to.deep.include({
+                accepted: false,
+                threw: ""
+            });
+            const pair = [
+                String(stored.hash),
+                String(lastServedBlock(served).hash)
+            ];
+            expect(
+                await doubleSignProofHashes(h, requester, doubleSigners)
+            ).to.deep.equal(
+                Object.fromEntries(
+                    doubleSigners.map((address) => [address, [pair]])
+                )
+            );
+            await h.assert.dispute.committedWait({
+                peersIndices: [requester.index],
+                expectedCount: 1
+            });
+            expect(
+                (await readSigningOn(h, requester, forkId)).disputing
+            ).to.equal(true);
+        });
+
+        it("a participant served a block at its own final height signed only by that height's author, and a block above it signed only by the third participant → the conflict kill holds with both as supporters: the author signed both blocks and gets a double-sign proof, the third participant supports the conflicting block only by a virtual vote, and one transaction applies the proof of the two conflicting final histories, which slashes both, and uploads the participant's dispute: exactly the two are slashed", async function () {
+            const h = TestSession.getHarness();
+            const {
+                forkId,
+                requester,
+                author,
+                voter,
+                stored,
+                conflicting,
+                payload
+            } = await stageVirtualVoteConflict(h);
+            // premise: the voter signed the final block the requester holds
+            expect(stored.signers).to.include(voter.address);
+
+            const outcome = await applyPayloads(h, requester, forkId, [
+                payload
+            ]);
+
+            expect(outcome.outcomes[0]).to.deep.include({
+                accepted: false,
+                threw: ""
+            });
+            expect(outcome.disputeRequests).to.deep.equal([forkId]);
+            // the pair proves the author only: the voter never signed the
+            // conflicting block
+            expect(
+                await doubleSignProofHashes(h, requester, [
+                    author.address,
+                    voter.address
+                ])
+            ).to.deep.equal({
+                [author.address]: [
+                    [String(stored.hash), String(conflicting.hash)]
+                ],
+                [voter.address]: []
+            });
+            await h.assert.dispute.committedWait({
+                peersIndices: [requester.index],
+                expectedCount: 1
+            });
+            // the proof of the two conflicting final histories slashes
+            // both, so the author's double-sign proof rides along only when
+            // the author's proofs are read first
+            const transaction = await readDisputeTransaction(
+                h,
+                requester.address,
+                forkId
+            );
+            expect(transaction.functions).to.deep.equal([
+                "applyFraudProofs",
+                "uploadDispute"
+            ]);
+            expect(transaction.proofTypes).to.include(
+                FraudProofType.ConflictingFinalHistories
+            );
+            expect(transaction.historySlashes).to.deep.equal([
+                [author.address, voter.address].sort()
+            ]);
+            await h.assert.dispute.slashedOnChainExactly([
+                author.address,
+                voter.address
+            ]);
+        });
+
+        it("an observer whose local diamond missed a consumed top-up is served the channel's history with every block from height 1 signed a second time → no kill in either direction, but a block pair at a height it holds: not installed, and the responder, a signer of both blocks, is rejected and blacklisted; the observer, a spectator, stores no double-sign proof, opens no dispute and aborts", async function () {
+            const h = TestSession.getHarness();
+            const staged = await stageRelinkedHistoryOverMissedTopUp(h);
+            const { requester, forkId } = staged;
+            const stub = h.control(requester).stub;
+            await stub.stubHoldNextAbort().request();
+            try {
+                // premise: some served block is a second block at a held height
+                expect(staged.conflicts).to.not.deep.equal([]);
+                const outcome = await applyPayloads(
+                    h,
+                    requester,
+                    forkId,
+                    [staged.payload],
+                    { observeWalks: true, readLocalFinality: true }
+                );
+
+                expect(outcome.walks!.storage.local.answers).to.deep.equal([
+                    false
+                ]);
+                expect(outcome.walks!.storage.chain.answers).to.deep.equal([
+                    true
+                ]);
+                expect(outcome.outcomes[0]).to.deep.include({
+                    accepted: false,
+                    threw: ""
+                });
+                expect(outcome.stateWrites).to.deep.equal([0]);
+                expect(outcome.localFinalizedHeights).to.deep.equal([
+                    staged.localFinalized.height
+                ]);
+                expect(outcome.rejections).to.deep.equal([
+                    "both histories signed by the responder"
+                ]);
+                expect(outcome.blacklisted).to.equal(true);
+                expect(await stub.isAbortHeld().request()).to.equal(true);
+                const participants = [0, 1, 2].map(
+                    (index) => h.getPeer(index).address
+                );
+                expect(
+                    await doubleSignProofHashes(h, requester, participants)
+                ).to.deep.equal(
+                    Object.fromEntries(
+                        participants.map((address) => [address, []])
+                    )
+                );
+                expect(outcome.disputeRequests).to.deep.equal([]);
+            } finally {
+                await staged.hold.release();
+                await staged.restoreGossip();
+            }
+            await stub.releaseHeldAbort().request();
+            await h.event.waitForPeers("onAbort", [requester.index], 1);
+        });
+
+        it("a participant served a proof that ends one below its own final point, whose last block is a copy of its stored block there signed again by every participant with the same snapshot → walked from the anchor, no kill in either direction and no double-sign proof: it holds no block there any more, its own final point stays and nobody is slashed", async function () {
+            const h = TestSession.getHarness();
+            const staged = await stageDoubleSignedCopyBelowOwnFinalPoint(h);
+            const { requester, forkId, stored } = staged;
+            const doubleSigners = [0, 1].map(
+                (index) => h.getPeer(index).address
+            );
+            // premise: both other participants signed the block the requester
+            // executed there, which is below its own final point
+            expect(stored.signers).to.include.members(doubleSigners);
+            expect(
+                await h
+                    .control(requester)
+                    .query.isBlockHeld(forkId, staged.localFinalized.height - 1)
+                    .request()
+            ).to.equal(false);
+
+            const outcome = await applyPayloads(
+                h,
+                requester,
+                forkId,
+                [staged.payload],
+                { readLocalFinality: true }
+            );
+
+            expect(outcome.outcomes[0]).to.deep.include({
+                accepted: false,
+                threw: ""
+            });
+            expect(outcome.stateWrites).to.deep.equal([0]);
+            expect(outcome.localFinalizedHeights).to.deep.equal([
+                staged.localFinalized.height
+            ]);
+            expect(
+                await doubleSignProofHashes(h, requester, doubleSigners)
+            ).to.deep.equal(
+                Object.fromEntries(
+                    doubleSigners.map((address) => [address, []])
+                )
+            );
+            expect(outcome.disputeRequests).to.deep.equal([]);
+            await h.assert.dispute.slashedOnChainExactly([]);
+        });
+
+        it("a participant served a proof that ends one below its own final point, whose threshold-final block there has consumed a joiner's JOIN it holds and its own final point lacks → walked from the anchor, only the reverse direction holds: not installed, no block pair (it holds no block below its final point), so the responder is not rejected or blacklisted, and the participant disputes the fork at once", async function () {
+            const h = TestSession.getHarness();
+            const staged = await stageOwnHistoryBehindServedInbound(h, {
+                belowOwnFinalPoint: true
+            });
+            const { requester, forkId, localFinalized } = staged;
+            // premise: the proof ends below the requester's own final point
+            expect(staged.served.finalSnapshot.blockHeight).to.equal(
+                localFinalized.height - 1
+            );
+            // premise: it holds no block there to pair with the served one
+            expect(
+                await h
+                    .control(requester)
+                    .query.isBlockHeld(forkId, localFinalized.height - 1)
+                    .request()
+            ).to.equal(false);
+
+            const outcome = await applyPayloads(
+                h,
+                requester,
+                forkId,
+                [staged.served.payload],
+                { readLocalFinality: true }
+            );
+
+            expect(outcome.outcomes).to.deep.equal([
+                { accepted: false, threw: "", head: staged.latestHeight }
+            ]);
+            expect(outcome.stateWrites).to.deep.equal([0]);
+            expect(outcome.localFinalizedHeights).to.deep.equal([
+                localFinalized.height
+            ]);
+            expect(outcome.rejections).to.deep.equal([]);
+            expect(outcome.blacklisted).to.equal(false);
+            expect(outcome.disputeRequests).to.deep.equal([forkId]);
+        });
+
+        it("a participant that never stored a joiner's JOIN is served a proof that ends one below its own final point, whose threshold-final block there has consumed that JOIN and its own final point lacks it → walked from the anchor, the reverse regression still holds, since the chain reads the JOIN: not installed, the responder is not rejected or blacklisted, and the participant disputes the fork at once", async function () {
+            const h = TestSession.getHarness();
+            const staged = await stageOwnHistoryBehindServedInbound(h, {
+                belowOwnFinalPoint: true
+            });
+            const { requester, forkId, localFinalized } = staged;
+            // throws when the requester does not hold the JOIN
+            const forgotten = await h.rpcStub.forgetInboundMessageBlock(
+                requester.index,
+                staged.served.joinHash
+            );
+            // its dispute's auditing data carries the inbound run up to the
+            // chain's head, so the dispute is built only once the JOIN is back
+            const construction =
+                await h.rpcStub.holdConstructDisputeAtStateProof(
+                    requester.index,
+                    forkId
+                );
+
+            const outcome = await applyPayloads(
+                h,
+                requester,
+                forkId,
+                [staged.served.payload],
+                { readLocalFinality: true }
+            );
+
+            expect(outcome.outcomes).to.deep.equal([
+                { accepted: false, threw: "", head: staged.latestHeight }
+            ]);
+            expect(outcome.stateWrites).to.deep.equal([0]);
+            expect(outcome.localFinalizedHeights).to.deep.equal([
+                localFinalized.height
+            ]);
+            expect(outcome.rejections).to.deep.equal([]);
+            expect(outcome.blacklisted).to.equal(false);
+            expect(outcome.disputeRequests).to.deep.equal([forkId]);
+            await forgotten.arrive();
+            await construction.release();
+        });
+
+        it("a relay serves a proof that ends below the participant's own final point, whose threshold-final block conflicts with a lower final point of its history (the exit hop of a member that left) → walked from the anchor, the conflict kill holds: not installed, the relay, which signed neither history, is not rejected or blacklisted, and the participant disputes the fork at once: its dispute is committed", async function () {
+            const h = TestSession.getHarness();
+            const staged = await stageLowerHopConflictServedByRelay(h);
+            const { requester, forkId, localFinalized } = staged;
+            const headBefore = (await h
+                .control(requester)
+                .query.getLatestBlockHeight(forkId)
+                .request())!;
+            // the seated-joiner staging suppresses the requester's own
+            // disputes; here the sync verdict starts it
+            await h.dispute.restoreDisputeInitiation([requester.index]);
+
+            const outcome = await applyPayloads(
+                h,
+                requester,
+                forkId,
+                [staged.served.payload],
+                { responderIndex: staged.relay.index, readLocalFinality: true }
+            );
+
+            expect(outcome.outcomes).to.deep.equal([
+                { accepted: false, threw: "", head: headBefore }
+            ]);
+            expect(outcome.stateWrites).to.deep.equal([0]);
+            expect(outcome.localFinalizedHeights).to.deep.equal([
+                localFinalized.height
+            ]);
+            expect(outcome.rejections).to.deep.equal([]);
+            expect(outcome.blacklisted).to.equal(false);
+            expect(outcome.disputeRequests).to.deep.equal([forkId]);
+            await h.assert.dispute.committedWait({
+                peersIndices: [requester.index],
+                expectedCount: 1
+            });
+            // its dispute posts its auditing data
+            expect(
+                (await readDisputeTransaction(h, requester.address, forkId))
+                    .functions
+            ).to.deep.equal(["applyFraudProofs", "uploadDisputeWithCalldata"]);
+        });
+
+        it("S2: an honest continuation fails from the observer's final point (its local diamond missed a consumed top-up) and passes at the chain tier → not installed, no rejection, no blacklist; once its local diamond holds the run the same peer's next answer verifies from that final point and installs", async function () {
+            const h = TestSession.getHarness();
+            const staged = await stageOwnFinalPointBehindMissedTopUp(h);
+            try {
+                const before = await applyPayloads(
+                    h,
+                    staged.requester,
+                    staged.forkId,
+                    ["served"],
+                    { observeWalks: true, readLocalFinality: true }
+                );
+                // the second trusted-start walk is the build of the
+                // observer's own proof, judged against the served history
+                expect(before.walks!.trustedStart.local.answers).to.deep.equal([
+                    false,
+                    true
+                ]);
+                expect(before.walks!.storage.local.answers).to.deep.equal([
+                    false
+                ]);
+                expect(before.walks!.storage.chain.answers).to.deep.equal([
+                    true
+                ]);
+                expect(before.outcomes[0]).to.deep.include({
+                    accepted: false,
+                    threw: ""
+                });
+                expect(before.stateWrites).to.deep.equal([0]);
+                expect(before.localFinalizedHeights).to.deep.equal([
+                    staged.localFinalized.height
+                ]);
+                expect(before.rejections).to.deep.equal([]);
+                expect(before.blacklisted).to.equal(false);
+
+                expect(await staged.hold.release()).to.be.greaterThan(0);
+                const after = await applyPayloads(
+                    h,
+                    staged.requester,
+                    staged.forkId,
+                    ["served"],
+                    { observeWalks: true }
+                );
+                const servedHead = proofHeights(after.served!).at(-1)!.at(-1)!;
+                // the first trusted-start walk is the verification's
+                expect(after.walks!.trustedStart.local.answers[0]).to.equal(
+                    true
+                );
+                expect(after.walks!.storage.local.reads).to.equal(0);
+                expect(after.outcomes).to.deep.equal([
+                    { accepted: true, threw: "", head: servedHead }
+                ]);
+                expect(after.rejections).to.deep.equal([]);
+                expect(after.blacklisted).to.equal(false);
+            } finally {
+                await staged.restoreGossip();
+            }
+        });
+
+        it("an observer that cannot check a continuation from its final point stays on its stored proof; once the chain anchor moves above that final point its re-root finds the anchor behind it and it syncs: the answer walks from the anchor, the observer's start, and installs", async function () {
+            const h = TestSession.getHarness();
+            const staged = await stageOwnFinalPointBehindMissedTopUp(h);
+            try {
+                const before = await applyPayloads(
+                    h,
+                    staged.requester,
+                    staged.forkId,
+                    ["served"],
+                    { readLocalFinality: true }
+                );
+                expect(before.outcomes[0]).to.deep.include({
+                    accepted: false,
+                    threw: ""
+                });
+                expect(before.stateWrites).to.deep.equal([0]);
+                expect(before.rejections).to.deep.equal([]);
+
+                const after = await syncOnAnchorAboveOwnFinalPoint(
+                    h,
+                    staged.requester,
+                    staged.forkId
+                );
+                expect(after.anchorHeight).to.be.greaterThan(
+                    staged.localFinalized.height
+                );
+                expect(after.walkAnswers).to.not.be.empty;
+                expect(after.walkAnswers).to.not.include(false);
+                expect(after.head).to.equal(after.responderHead);
+                expect(after.rejections).to.deep.equal([]);
+                expect(after.blacklisted).to.equal(false);
+            } finally {
+                await staged.restoreGossip();
+            }
+        });
     });
 
     it("U28: a requester whose local diamond holds no anchor (the chain's anchor follows a top-up its mirror missed) → the local diamond walks from the genesis and fails, the chain's anchor walk accepts, the sync completes", async function () {
@@ -565,6 +1316,18 @@ describe("Unit: SpectateService sync proof verification order", function () {
             blacklisted: [false, false, false],
             closed: false
         });
+    });
+
+    it("a spectator whose own queued block executes and moves its stored proof's final point below the served one while its compact sync's merge waits → that install aborts as stale: no verdict, the honest responder is not blacklisted, and the next sync installs", async function () {
+        const h = TestSession.getHarness();
+        const { applied, queuedHeight } =
+            await syncWhileOwnBlockAdvancesStoredProof(h);
+        expect(applied.outcomes).to.deep.equal([
+            { accepted: false, threw: "", head: queuedHeight },
+            { accepted: true, threw: "", head: queuedHeight + 1 }
+        ]);
+        expect(applied.rejections).to.deep.equal([]);
+        expect(applied.blacklisted).to.equal(false);
     });
 
     describe("milestone snapshot envelope", function () {

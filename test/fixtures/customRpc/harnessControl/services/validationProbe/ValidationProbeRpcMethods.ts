@@ -38,8 +38,18 @@ export class ValidationProbeRpcMethods extends ANetworkRpcMethods<ValidationProb
         );
     }
 
-    public probeReplayCommitCache(source: Address) {
-        return this.service.probeReplayCommitCache(source);
+    public probeReplayCommitCache(
+        source: Address,
+        encodedBlockConfirmation: string,
+        encodedSnapshot: string,
+        encodedState: string
+    ) {
+        return this.service.probeReplayCommitCache(
+            source,
+            encodedBlockConfirmation,
+            encodedSnapshot,
+            encodedState
+        );
     }
 
     public normalizeConfirmationCopies(
@@ -47,6 +57,17 @@ export class ValidationProbeRpcMethods extends ANetworkRpcMethods<ValidationProb
         strategy: "live" | "spectating" | "dispute" | "calldata"
     ) {
         return this.service.normalizeConfirmationCopies(copies, strategy);
+    }
+
+    public async probeSyncedProofConflict(
+        strategyName: "live" | "spectating" | "dispute" | "calldata",
+        conflict: {
+            heldHash?: Hash;
+            encodedReceived?: string;
+            isOwnHistoryKilled: boolean;
+        }
+    ) {
+        return this.service.probeSyncedProofConflict(strategyName, conflict);
     }
 
     public async probeDisputeReductionChallenge(
@@ -190,13 +211,6 @@ export class ValidationProbeRpcMethods extends ANetworkRpcMethods<ValidationProb
         markLocallyDisputed: boolean
     ): Promise<IsDisputedForkProbe> {
         return this.service.probeIsDisputedFork(forkId, markLocallyDisputed);
-    }
-
-    /** Store a block directly into block storage (dispute-replay fixtures). */
-    public storeBlockFixture(encodedBlockConfirmation: string): {
-        hash: string;
-    } {
-        return this.service.storeBlockFixture(encodedBlockConfirmation);
     }
 
     /** Store a state snapshot directly into snapshot storage. */

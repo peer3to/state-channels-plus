@@ -1,7 +1,7 @@
 import StateSnapshot from "@/models/StateSnapshot";
 import { Hash, ForkId } from "@/types/types";
 
-type StateSnapshotHash = Hash;
+export type StateSnapshotHash = Hash;
 
 type StoreOptions = {
     hash?: StateSnapshotHash;
@@ -51,5 +51,58 @@ export class StateSnapshotStorage {
 
     getGenesisSnapshotByForkId(forkId: ForkId): StateSnapshot | undefined {
         return this.genesisSnapshotByForkId.get(forkId);
+    }
+
+    /** The state hashes the held snapshots reference, except those of `excludedSnapshotHashes`. */
+    getReferencedStateHashes(
+        excludedSnapshotHashes: ReadonlySet<StateSnapshotHash> = new Set()
+    ): Set<Hash> {
+        const stateHashes = new Set<Hash>();
+        for (const [snapshotHash, snapshot] of this.snapshotsByHash)
+            if (!excludedSnapshotHashes.has(snapshotHash))
+                stateHashes.add(snapshot.stateMachineStateHash);
+        return stateHashes;
+    }
+
+    // ====================================
+    // DELETE
+    // ====================================
+
+    /**
+     * Deletes the snapshots of `forkId` that are not in `keptHashes`.
+     * Returns the state hashes they referenced.
+     */
+    deleteSnapshotsExcept(
+        forkId: ForkId,
+        keptHashes: ReadonlySet<StateSnapshotHash>
+    ): Hash[] {
+        return this.deleteSnapshots(
+            (snapshot, snapshotHash) =>
+                snapshot.forkID === forkId && !keptHashes.has(snapshotHash)
+        );
+    }
+
+    /**
+     * Deletes every snapshot of `forkId`, its genesis too. Returns the state
+     * hashes they referenced.
+     */
+    deleteFork(forkId: ForkId): Hash[] {
+        this.genesisSnapshotByForkId.delete(forkId);
+        return this.deleteSnapshots((snapshot) => snapshot.forkID === forkId);
+    }
+
+    private deleteSnapshots(
+        isDeleted: (
+            snapshot: StateSnapshot,
+            snapshotHash: StateSnapshotHash
+        ) => boolean
+    ): Hash[] {
+        const stateHashes: Hash[] = [];
+        for (const [snapshotHash, snapshot] of this.snapshotsByHash) {
+            if (!isDeleted(snapshot, snapshotHash)) continue;
+            this.snapshotsByHash.delete(snapshotHash);
+            stateHashes.push(snapshot.stateMachineStateHash);
+        }
+        return stateHashes;
     }
 }

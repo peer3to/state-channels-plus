@@ -21,6 +21,7 @@ import {
     StateApplicationService
 } from "./snapshotUpdate";
 import AgreementManager from "../agreementManager/AgreementManager";
+import SignerAdmissionService from "../agreementManager/SignerAdmissionService";
 import EventSyncService from "./eventSync/EventSyncService";
 import BlockQueueManager from "./ingest/BlockQueueManager";
 import FraudProofService from "./utils/FraudProofService";
@@ -45,6 +46,7 @@ import type {
     CustomRpcContext
 } from "@/rpc/network/registry";
 import StateChannelEventListener from "@/StateChannelEventListener";
+import StateProofModule from "@/stateProof/StateProofModule";
 import Storage from "@/storage";
 
 import { Status, TimeConfig } from "@/types";
@@ -85,7 +87,9 @@ class StateManager<
      */
     signer: HostNonceManager;
     signerAddress: Address;
+    stateProofModule: StateProofModule;
     agreementManager: AgreementManager;
+    signerAdmissionService: SignerAdmissionService;
     stateChannelEventListener: StateChannelEventListener;
     disputeManager: DisputeManager;
     stateChannelManagerContract: StateChannelManagerInterface;
@@ -195,19 +199,73 @@ class StateManager<
             this.eventSyncService,
             logger
         );
-        this.agreementManager = new AgreementManager(
+        this.stateProofModule = new StateProofModule(
             this.storage,
             this.eventSyncService,
             this.logger,
             () => this.channelId,
+            () => this.forkId,
             this.diamondStateMachine.localDiamondContract,
+            this.stateChannelManagerContract,
+            (base, blocks) =>
+                this.snapshotAssemblyService.unsafeReplay(base, blocks),
+            (run, taskName) => this.withMutex(run, { taskName }),
+            {
+                findFinalHistoryKills: (
+                    forkId,
+                    stateProof,
+                    evidence,
+                    history
+                ) =>
+                    this.disputeValidationService.findSyntheticDisputeKills(
+                        forkId,
+                        stateProof,
+                        evidence,
+                        history
+                    ),
+                proveConflictingFinalHistories: (
+                    forkId,
+                    stateProof,
+                    evidence,
+                    kills
+                ) =>
+                    this.disputeValidationService.proveConflictingFinalHistories(
+                        forkId,
+                        stateProof,
+                        evidence,
+                        kills
+                    ),
+                getSignerAddress: () => this.checksumSignerAddress,
+                onStoredProofAdvanced: (forkId) =>
+                    this.snapshotUpdateService.requestSizeTriggeredPost(forkId),
+                installLatestState: (snapshot, encodedState, persist) =>
+                    this.stateApplicationService.unsafeSetLatestState(
+                        snapshot.toStruct(),
+                        encodedState,
+                        undefined,
+                        persist
+                    )
+            }
+        );
+        this.agreementManager = new AgreementManager(
+            this.storage,
+            this.eventSyncService,
+            this.stateProofModule,
+            this.logger,
+            () => this.channelId,
             this.stateChannelManagerContract
+        );
+        this.signerAdmissionService = new SignerAdmissionService(
+            this.storage,
+            this.eventSyncService,
+            this.stateProofModule
         );
         this.disputeManager = new DisputeManager(
             this.channelId,
             signer,
             signerAddress,
             this.agreementManager,
+            this.stateProofModule,
             this.stateChannelManagerContract,
             this.p2pEventHooks,
             this.storage,
@@ -483,6 +541,7 @@ class StateManager<
         this.storage.inboundMessages.store(messageBlock, {
             hash: messageBlockHash
         });
+        this.blockQueueManager.onInboundRunStored();
     }
 
     public async withMutex<T>(

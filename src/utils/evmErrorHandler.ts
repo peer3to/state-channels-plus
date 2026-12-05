@@ -192,6 +192,30 @@ export function isCustomEvmError(error: any): error is CustomEvmError {
     return !!error && error.isCustomError === true;
 }
 
+/**
+ * Re-executes the sent `tx` as a call on the latest state; nothing is sent
+ * again. A mined transaction that failed has no revert data in its error,
+ * and the call names the reason. Undefined when the call passes; else the
+ * call's error. `gasLimit` is the capped limit `tx` was sent with, if any.
+ */
+export async function reExecuteTransaction(
+    tx: TransactionResponse,
+    gasLimit?: bigint
+): Promise<{ callError: unknown } | undefined> {
+    try {
+        await tx.provider.call({
+            to: tx.to!,
+            from: tx.from,
+            data: tx.data!,
+            value: tx.value,
+            gasLimit
+        });
+        return undefined;
+    } catch (callError) {
+        return { callError };
+    }
+}
+
 export type HandleEvmErrorOptions = {
     tx?: TransactionResponse;
     logger?: Logger;
@@ -251,17 +275,18 @@ async function _tryHandleEvmError(
 
     // tx.wait() path | tx exists but revert data missing
     if (tx && !recursionDepth && signer) {
-        try {
-            logger?.info(
-                `tryHandleEvmError - preflight and retrying transaction for fork ${forkId ? LoggerUtils.formatHash(forkId) : "N/A"}`
+        logger?.info(
+            `tryHandleEvmError - preflight and retrying transaction for fork ${forkId ? LoggerUtils.formatHash(forkId) : "N/A"}`
+        );
+        const preflight = await reExecuteTransaction(tx, gasLimit);
+        // if call reverts, do nothing here
+        if (preflight)
+            return await _tryHandleEvmError(
+                preflight.callError,
+                options,
+                recursionDepth + 1
             );
-            await tx.provider.call({
-                to: tx.to!,
-                from: tx.from,
-                data: tx.data!,
-                value: tx.value,
-                gasLimit
-            });
+        try {
             logger?.info(
                 `tryHandleEvmError - call succeeded for fork ${forkId ? LoggerUtils.formatHash(forkId) : "N/A"}`
             );
@@ -281,10 +306,9 @@ async function _tryHandleEvmError(
                 `tryHandleEvmError - wait succeeded for fork ${forkId ? LoggerUtils.formatHash(forkId) : "N/A"}`
             );
             return true;
-        } catch (callError) {
-            // if call reverts, do nothing here
+        } catch (sendError) {
             return await _tryHandleEvmError(
-                callError,
+                sendError,
                 options,
                 recursionDepth + 1
             );

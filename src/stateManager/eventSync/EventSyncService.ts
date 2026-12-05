@@ -430,11 +430,8 @@ export default class EventSyncService {
         channelId: ChannelId = this.channelId
     ): Promise<MessageBlockStruct[] | undefined> {
         // the honest path holds the whole run -> no chain call at all
-        const run = this.storage.inboundMessages.tryGetMessageBlocksInRange({
-            upperBlockHash,
-            lowerBlockHash
-        });
-        if (!run.missingBlockHash) return run.blocks;
+        const held = this.getHeldInboundRun(upperBlockHash, lowerBlockHash);
+        if (held) return held;
         return this.recoverInboundRun(
             channelId,
             upperBlockHash,
@@ -442,6 +439,21 @@ export default class EventSyncService {
             notBefore,
             await Clock.getBlockchainTime()
         );
+    }
+
+    /**
+     * The inbound run (lowerBlockHash, upperBlockHash] as local storage has
+     * it, with no chain call; `undefined` when a block of it is missing.
+     */
+    getHeldInboundRun(
+        upperBlockHash: Hash,
+        lowerBlockHash: Hash
+    ): MessageBlockStruct[] | undefined {
+        const run = this.storage.inboundMessages.tryGetMessageBlocksInRange({
+            upperBlockHash,
+            lowerBlockHash
+        });
+        return run.missingBlockHash ? undefined : run.blocks;
     }
 
     /**
@@ -695,8 +707,9 @@ export default class EventSyncService {
 
     /**
      * Dispatch the slash logs the local diamond misses for `membership`'s
-     * authoritative set, up to its pinned block. Whether the local diamond
-     * then holds the whole set.
+     * authoritative set, up to its pinned block. Every slash, a kill's too,
+     * emits `ChainSlashed`. Whether the local diamond then holds the whole
+     * set.
      */
     private async recoverSlashes(
         channelId: ChannelId,
@@ -708,7 +721,7 @@ export default class EventSyncService {
         if (expected.every((address) => held.includes(address))) return true;
         for await (const logs of this.searchLogs(
             channelId,
-            ["ChainSlashed", "DisputeKilled"],
+            ["ChainSlashed"],
             membership.blockNumber,
             this.getBlockSpan(this.timeConfig.evidenceTime * 2)
         )) {
@@ -716,10 +729,7 @@ export default class EventSyncService {
                 channelId,
                 logs.filter((log) => {
                     const args = this.parseLog(log)?.args;
-                    return (
-                        args &&
-                        !held.includes(args.participant ?? args.disputer)
-                    );
+                    return args && !held.includes(args.participant);
                 })
             );
             held = await local.getOnChainSlashedParticipants(channelId);
@@ -1046,18 +1056,14 @@ export default class EventSyncService {
                     coordinate
                 );
                 break;
-            case "DisputeKilled": {
-                const block = await this.getProvider().getBlock(log.blockHash);
-                if (!block) throw new Error(`Block ${log.blockHash} not found`);
+            case "DisputeKilled":
                 await this.eventHandler.onDisputeKilled(
                     args.channelId,
                     args.forkId,
                     args.disputer,
-                    args.disputeHash,
-                    block.timestamp
+                    args.disputeHash
                 );
                 break;
-            }
             case "InboundMessagesProcessed":
                 await this.eventHandler.onInboundMessagesProcessed(
                     args.channelId,

@@ -91,6 +91,8 @@ abstract contract StateChannelManagerInterface is StateChannelManagerEvents {
 
     function getMaxChannelParticipants() public view virtual returns (uint256);
 
+    function getMaxDisputeUploadBytes() public view virtual returns (uint256);
+
     function getBlockCallDataCommitment(bytes32 channelId, bytes32 forkId, uint256 blockHeight, address participant)
         public
         view
@@ -287,7 +289,19 @@ abstract contract StateChannelManagerInterface is StateChannelManagerEvents {
         public
         view
         virtual
-        returns (bool);
+        returns (bool, address[] memory slashes);
+
+    function isDisputeFinalPointRegression(Dispute memory dispute, DisputeFinalPointRegression memory proof)
+        public
+        view
+        virtual
+        returns (bool, address[] memory slashes);
+
+    function isConflictingFinalHistories(bytes32 channelId, ConflictingFinalHistoriesProof memory proof)
+        public
+        view
+        virtual
+        returns (bool, address[] memory slashes);
 
     function isDisputeOutboundRunInvalid(Dispute memory dispute, DisputeInvalidOutboundRun memory proof)
         public

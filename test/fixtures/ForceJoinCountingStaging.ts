@@ -9,6 +9,16 @@ type HarnessPeer = ReturnType<MathPeerTestHarness["getPeer"]>;
 /** This runtime's tracked join, as `storage.forceJoin` holds it. */
 export type TrackedJoin = JoinRecord;
 
+/** The chain's total deposits of the harness channel. */
+export async function readChannelTotalDeposits(
+    h: MathPeerTestHarness
+): Promise<bigint> {
+    return BigInt(
+        (await h.channelManager.getChannelBalance(h.channelId)).totalDeposits
+            .amount
+    );
+}
+
 /** The peer's tracked join, read on its host; null when no join is tracked. */
 export async function readTrackedJoin(
     h: MathPeerTestHarness,
@@ -117,9 +127,7 @@ export async function readForceJoinBounds(
             countingStartsAt: join?.countingStartsAt ?? null,
             countingFromHeight: join?.countingFromHeight ?? null,
             disputeStarted: join?.isDisputeStarted ?? false,
-            latestBlockHeight: sm.storage.blocks.getLatestBlockHeight(
-                sm.forkId
-            ),
+            latestBlockHeight: sm.stateProofModule.nextHeight(sm.forkId) - 1,
             timeConfig: { ...sm.timeConfig },
             participantCount: (await sm.diamondStateMachine.getParticipants())
                 .length
@@ -139,7 +147,7 @@ export async function checkForceJoinOnLatestBlock(
     return await h.execOnHost(joiner, async (sm) => {
         const service = sm.channelJoinService;
         service.onBlockCommitted(
-            sm.storage.blocks.getLatestBlock(sm.forkId)!.height
+            sm.stateProofModule.latest(sm.forkId)!.block!.height
         );
         await Reflect.get(service, "checks");
         const join = sm.storage.forceJoin.getJoin();

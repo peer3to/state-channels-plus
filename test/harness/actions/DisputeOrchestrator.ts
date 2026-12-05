@@ -85,6 +85,31 @@ export class DisputeOrchestrator<
         };
     }
 
+    /**
+     * The calldata bytes of peer `peerIndex`'s own dispute upload sent alone,
+     * as it constructs and encodes it now.
+     */
+    async fetchOwnUploadBytes(
+        peerIndex: number,
+        forkId?: ForkId
+    ): Promise<number> {
+        const own = await this.fetchConstructedDispute(peerIndex, forkId);
+        const { uploadBytes } = await this.harness
+            .control(this.harness.getPeer(peerIndex))
+            .dispute.getUploadEncoding(
+                Codec.encode(
+                    own.disputeConfirmation,
+                    Type.DisputeConfirmation
+                ) as string,
+                Codec.encode(
+                    own.auditingData,
+                    Type.DisputeAuditingData
+                ) as string
+            )
+            .request();
+        return uploadBytes;
+    }
+
     /** Run the real dispute audit on `auditorIndex`; decoded seam projection. */
     async auditDispute(
         auditorIndex: number,

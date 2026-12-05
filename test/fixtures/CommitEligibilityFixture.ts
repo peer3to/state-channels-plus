@@ -1,6 +1,9 @@
 // @spec-test-coverage-ignore: shared fixture triggers production behavior; executable evidence belongs to its calling test declarations
 import { SourceEligibility } from "@/stateManager/membership/MembershipService";
 import { Status } from "@/types";
+import { keepFinalPointThrough } from "@test/fixtures/ProofOwnerStaging";
+import { readExecutedBlockPoint } from "@test/fixtures/StateApplicationEligibilityFixture";
+import { storedProofView } from "@test/fixtures/StoredProofStaging";
 import { MathTestSession } from "@test/harness";
 import { expect } from "chai";
 import { ethers } from "ethers";
@@ -9,19 +12,65 @@ export async function assertCommitCachePreserved() {
     const h = MathTestSession.getHarness();
     await h.lifecycle.start(2, 1, { maxChannelParticipants: 3 });
     const newcomer = ethers.Wallet.createRandom().address;
+    // block zero and the state after it, held until the replay below
+    const { block, point } = await readExecutedBlockPoint(h, 0, 0);
     await h.transition.insertParticipantOffChain(newcomer, 0n, {
         waitForPeers: [0, 1],
         waitForFinalization: false
     });
     const result = await h
         .control(h.getPeer(0))
-        .validation.probeReplayCommitCache(newcomer)
+        .validation.probeReplayCommitCache(
+            newcomer,
+            block.encodedBlockConfirmation,
+            point.encodedSnapshot,
+            point.encodedState
+        )
         .request();
     expect(result.before).to.equal(SourceEligibility.ELIGIBLE);
     expect(result.historicalParticipants).not.to.include(newcomer);
     expect(result.after).to.deep.equal(result.before);
     expect(result.heightAfter).to.equal(result.heightBefore);
     expect(result.committed).to.equal(true);
+}
+
+/** Peer 0 commits its head block a second time: it is executed, but the stored proof is already past its height. */
+export async function assertRefusedAppendAborts() {
+    const h = MathTestSession.getHarness();
+    await h.lifecycle.start(3, 3);
+    await h.assert.sync.peersInSyncWait();
+    // the head and the block below it stay in the tail
+    await keepFinalPointThrough(h, 0, 0);
+    const peer = h.getPeer(0);
+    const control = h.control(peer);
+    const head = (await control.query
+        .getLatestBlockBundle(h.activeForkId!)
+        .request())!;
+    const point = (await control.query
+        .getExecutedPoint(head.stateSnapshotHash)
+        .request())!;
+    const before = await storedProofView(h, 0);
+    const releaseDisposal = await h.rpcStub.holdRuntimeDisposal(0);
+    await control.stub.observeAdmission({ holdGossip: true }).request();
+
+    const error = await control.validation
+        .commitPreparedSnapshot(
+            head.encodedBlockConfirmation,
+            point.encodedSnapshot,
+            point.encodedState
+        )
+        .request()
+        .then(
+            () => undefined,
+            (reason) => String(reason)
+        );
+
+    expect(error).to.include("does not extend the stored proof");
+    const observation = await control.stub.getAdmissionObservation().request();
+    expect(observation.broadcasts).to.equal(0);
+    expect(await h.execOnHost(peer, (sm) => sm.status)).to.equal(Status.OPENED);
+    expect(await storedProofView(h, 0)).to.deep.equal(before);
+    await releaseDisposal();
 }
 
 export async function assertSpectatorCommit(promote: boolean) {

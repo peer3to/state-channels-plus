@@ -11,12 +11,14 @@
 - [`REQ-BLOCK-PIPE-9-QA66GT` (Dead-fork containment)](../../../../../specification/block-progression/block-processing.md#req-block-pipe-9-qa66gt)
 - [`REQ-LIF-7-0XZBDM` (A committed dispute suspends off-chain execution on the disputed fork)](../../../../../specification/settlement/lifecycle.md#req-lif-7-0xzbdm)
 - [`REQ-GOSSIP-4-J5Z4DF` (Eligible transport contribution)](../../../../../specification/peer-communication/block-gossip.md#req-gossip-4-j5z4df)
+- [`REQ-PROOFSTORE-9-H50Z18` (The tail and the head)](../../../../../specification/storage/proof-store.md#req-proofstore-9-h50z18)
   Contradicts: `ingestBlockConfirmation`'s catch swallows local faults (logs, drops the copy, returns the accepting verdict) instead of failing, though this requirement's refresh failure is fatal and sdk.md requires unexpected errors to surface — accepted under the loose-policy decision (engineer, 2026-10-16): local intake failures are tolerated and nobody is blacklisted for them; the general rate limit is the spam bound, [`FIND-RUNTIME-2-4B0D0Q`](../../../../../audit/open-findings.md#find-runtime-2-4b0d0q)
 - [`REQ-GOSSIP-2-9PMMNH` (Verdict-mapped consequences)](../../../../../specification/peer-communication/block-gossip.md#req-gossip-2-9pmmnh)
 - [`INV-MIRROR-1-VAF778` (Single implementation)](../../../../../specification/enforcement/local-mirror.md#inv-mirror-1-vaf778)
 - [`REQ-QSTORE-2-VYWJAQ` (Independent source allowances)](../../../../../specification/storage/queue.md#req-qstore-2-vywjaq)
 - [`REQ-QSTORE-3-DEKYG6` (Queue scheduling)](../../../../../specification/storage/queue.md#req-qstore-3-dekyg6)
 - [`REQ-BLOCK-PIPE-2-PCXNT6` (Complete pre-execution validation)](../../../../../specification/block-progression/block-processing.md#req-block-pipe-2-pcxnt6)
+- [`REQ-BLOCK-PIPE-11-DCHAJ2` (Signature admission by participant union)](../../../../../specification/block-progression/block-processing.md#req-block-pipe-11-dchaj2)
 - [`REQ-RUNTIME-3-VQXW59` (Lifecycle convergence)](../../../../../specification/runtime/execution.md#req-runtime-3-vqxw59)
 - [`REQ-SYNC-4-AWHFPA` (No verdict for a dispute window the chain has not reduced)](../../../../../specification/peer-communication/synchronization.md#req-sync-4-awhfpa)
 
@@ -71,3 +73,7 @@ Intake gates, lifetime and drain scheduling
 - [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P59` — an intake-gate sync whose payload fails validation: the sync blacklists the sender and the copy is not queued
 - [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P60` — an absent sender still in its own initial sync answers the intake-gate sync that it is still syncing: one sync request, one counted close, the sender is not blacklisted and the copy is not queued
 - [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P61` — a queued block's source still in its own initial sync answers the expiry probe that it is still syncing: one counted close and no blacklist
+- [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P67` — a later copy of a stored block whose signer admission lacks an earlier consumed inbound run is held off the queue: no merge runs until an inbound run is stored, then one merge admits and persists the signature
+- [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P68` — a fresh block whose signer admission lacks an earlier consumed inbound run is held off the queue with its queue deadline: it is not dequeued or judged again until an inbound run is stored, then it returns to the queue, is judged and stored with the signature
+- [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P69` — a fresh block held off the queue for an inbound run that is not stored before its queue deadline: at the deadline it leaves the hold, goes back to the queue past its deadline and expires there; it is not held, not queued and not stored
+- [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P70` — a fresh block held off the queue for an inbound run that is never stored: its deadline is the end of its agreement window, so it leaves the hold only when the next judgment expires it; it is held once and never again

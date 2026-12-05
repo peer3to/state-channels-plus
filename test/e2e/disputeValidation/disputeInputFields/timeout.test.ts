@@ -135,6 +135,12 @@ describe("E2E: dispute validation / disputeInputFields / timeout", function () {
                     h.activeForkId!
                 );
             await h.tamper.plantFreshTimeoutForNextWriter(1);
+            // The minimum-timestamp guard runs before the window guard. Let
+            // chain time pass the window's creation so the upload, estimated
+            // against the latest block, reaches the window guard.
+            await h.event.waitForChainTimeAfter(
+                Number(windowCreationTimestamp)
+            );
 
             try {
                 await h.tamper.postTamperedDispute(

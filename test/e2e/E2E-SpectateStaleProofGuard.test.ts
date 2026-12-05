@@ -1,7 +1,7 @@
 import { Status } from "@/types";
+import { syncFromResponder } from "@test/fixtures/MilestoneSyncStaging";
 import { runtimeIsClosed } from "@test/fixtures/RuntimeRootObservation";
 import { MathTestSession as TestSession } from "@test/harness";
-import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 
 describe("E2E: Spectate stale-proof guard", function () {
@@ -101,8 +101,8 @@ describe("E2E: Spectate stale-proof guard", function () {
         });
     });
 
-    // A participant must blacklist a responder that supplies a real but stale proof.
-    it("blacklists the responder when a participant receives a proof behind the on-chain snapshot", async function () {
+    // A real but stale proof is an old valid proof: it costs its sender nothing.
+    it("a participant served a real proof behind the on-chain snapshot installs nothing, keeps its head and neither rejects nor blacklists the responder", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(2, 0, {
             timeConfig: {
@@ -127,33 +127,30 @@ describe("E2E: Spectate stale-proof guard", function () {
             waitForFinalization: true
         });
         await h.transition.postSnapshotWait();
-
-        // The requester is an active participant, so a verification abort
-        // blacklists the responder (rather than aborting the node).
         expect(await h.control(requester).query.getStatus().request()).to.equal(
             Status.PARTICIPATING
         );
-
-        await h
+        const headBefore = await h
             .control(requester)
-            .spectate.startSync(responder.address, forkId, staleHeight)
+            .query.getLatestBlockHeight(forkId)
             .request();
 
-        // The stale-proof bound aborts the sync and the participant blacklists
-        // the responder.
-        await waitFor(
-            async () =>
-                await h
-                    .control(requester)
-                    .query.isBlacklisted(responder.address)
-                    .request(),
-            h.event.protocolEventTimeoutMs()
+        const sync = await syncFromResponder(
+            h,
+            requester,
+            responder,
+            forkId,
+            staleHeight
         );
-        expect(
-            await h
-                .control(requester)
-                .query.isBlacklisted(responder.address)
-                .request()
-        ).to.equal(true, "participant should blacklist the responder");
+
+        expect(sync).to.deep.equal({
+            synced: false,
+            rejections: [],
+            blacklisted: false,
+            latestHeight: headBefore
+        });
+        expect(await h.control(requester).query.getStatus().request()).to.equal(
+            Status.PARTICIPATING
+        );
     });
 });

@@ -6,6 +6,7 @@ import { SyncResult } from "@/rpc/network/services/spectate/SpectateService";
 import type NetworkTransport from "@/transport/NetworkTransport";
 import type { Address, ChannelId, ForkId } from "@/types/types";
 import { Codec, Type } from "@/utils";
+import type { BlockConfirmationStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 import { ZeroHash } from "ethers";
 
 /**
@@ -124,26 +125,38 @@ export class SpectateControlRpcMethods extends ANetworkRpcMethods<SpectateContro
         );
     }
 
-    /** Store a block straight into storage (`justPersist`); returns its hash. */
-    public storeBlockJustPersist(encodedSignedBlock: string): string {
+    /** Replace the executed block the stored proof holds at the block's height with it; returns its hash. */
+    public replaceExecutedBlock(encodedSignedBlock: string): string {
         const block = Block.fromSignedBlock(
             Codec.decode(encodedSignedBlock, Type.SignedBlock)
         );
-        return String(
-            this.service.sm.storage.blocks.storeBlock(block, {
-                justPersist: true
-            })
-        );
-    }
-
-    /** Replace the stored block at the block's height with it; returns its hash. */
-    public replaceStoredBlock(encodedSignedBlock: string): string {
-        const block = Block.fromSignedBlock(
-            Codec.decode(encodedSignedBlock, Type.SignedBlock)
-        );
-        const blocks = this.service.sm.storage.blocks;
-        blocks.deleteBlock(block.forkId, block.height);
-        return String(blocks.storeBlock(block));
+        const { forkId, height } = block;
+        const { storedProofs } = this.service.sm.storage;
+        const stored = storedProofs.get(forkId);
+        if (!this.service.sm.stateProofModule.executedBlock(forkId, height))
+            throw new Error(
+                `replaceExecutedBlock: no executed block held at height ${height}`
+            );
+        const replace = (confirmations: BlockConfirmationStruct[]) =>
+            confirmations.map((confirmation) =>
+                Block.fromBlockConfirmation(confirmation).height === height
+                    ? block.blockConfirmationStruct
+                    : confirmation
+            );
+        storedProofs.set(forkId, {
+            ...stored!,
+            hops: stored!.hops.map((hop) => ({
+                ...hop,
+                milestone: {
+                    ...hop.milestone,
+                    blockConfirmations: replace(
+                        hop.milestone.blockConfirmations
+                    )
+                }
+            })),
+            tail: replace(stored!.tail)
+        });
+        return String(block.hash);
     }
 }
 

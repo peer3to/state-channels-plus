@@ -680,7 +680,7 @@ async function evidenceBefore(
         previousBlock = run[index - 1].signedBlock;
         encodedPreviousSnapshot = (
             await control.query
-                .getStateSnapshotStructByHash(
+                .getExecutedPoint(
                     Block.fromBlockConfirmation(run[index - 1])
                         .stateSnapshotHash
                 )
@@ -693,14 +693,16 @@ async function evidenceBefore(
         encodedPreviousSnapshot,
         Type.StateSnapshot
     );
-    const previousState = await control.query
-        .getStateMachineState(
-            StateSnapshot.from(previousSnapshot).stateMachineStateHash
-        )
+    const previousPoint = await control.query
+        .getExecutedPoint(StateSnapshot.from(previousSnapshot).hash)
         .request();
-    if (previousState === null)
+    if (!previousPoint)
         throw new Error(`observer lacks the state before index ${index}`);
-    return { previousBlock, previousSnapshot, previousState };
+    return {
+        previousBlock,
+        previousSnapshot,
+        previousState: previousPoint.encodedState
+    };
 }
 
 /**
@@ -759,7 +761,7 @@ export async function authorChallenge(
     );
     const resulting = await h
         .control(h.getPeer(observerIndex))
-        .query.getStateSnapshotStructByHash(
+        .query.getExecutedPoint(
             Block.fromBlockConfirmation(lastRun(dispute)[index])
                 .stateSnapshotHash
         )

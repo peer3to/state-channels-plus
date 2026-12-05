@@ -196,6 +196,15 @@ export default class StateApplicationService {
         sm.storage.stateMachineStates.storeStateMachineState(encodedState, {
             hash: stateSnapshot.snapshotData.stateMachineStateHash
         });
+        // A genesis install starts the fork's stored proof, in this step; a
+        // later install moves its head
+        sm.stateProofModule.apply({
+            kind: "genesis",
+            genesis: {
+                snapshot: StateSnapshot.from(stateSnapshot),
+                encodedState
+            }
+        });
         // Update the forkId to the new fork
         sm.forkId = stateSnapshot.forkId;
         sm.membershipService.publishOffChainEligibility(
@@ -268,9 +277,7 @@ export default class StateApplicationService {
         normalizedGenesisTimestamp: number
     ): void {
         const sm = this.stateManager;
-        const nextTransactionCnt = sm.storage.blocks.getNextBlockHeight(
-            sm.forkId
-        );
+        const nextTransactionCnt = sm.stateProofModule.nextHeight(sm.forkId);
 
         const timeAdjustment =
             normalizedGenesisTimestamp - Clock.getTimeInSeconds();

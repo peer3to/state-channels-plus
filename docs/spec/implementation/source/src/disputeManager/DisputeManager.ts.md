@@ -28,6 +28,9 @@
 - [`REQ-DIS-11-WQK8P2` (A dispute MUST list on-chain slashes only of participants of its latest state…)](../../../../specification/disputes/disputes.md#req-dis-11-wqk8p2)
 - [`REQ-LIF-10-QR8NQ9` (Terminal runtime departure)](../../../../specification/settlement/lifecycle.md#req-lif-10-qr8nq9)
 - [`REQ-DISPUTE-PIPE-13-R2QJZN` (Time out only the next height)](../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-13-r2qjzn)
+- [`REQ-FP-7-4DD0D7` (A valid dispute fraud proof applied within the kill period kills the committed…)](../../../../specification/disputes/fraud-proofs.md#req-fp-7-4dd0d7)
+- [`REQ-FP-10-2FZ8GT` (Two conflicting final histories)](../../../../specification/disputes/fraud-proofs.md#req-fp-10-2fz8gt)
+- [`REQ-FP-5-ZXW0J5` (A dispute may list any subset of recorded slashes)](../../../../specification/disputes/fraud-proofs.md#req-fp-5-zxw0j5)
 
 ## UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD
 
@@ -86,19 +89,44 @@ Escalation guard: once per fork, rollback on failure, serialized
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P53` — the upload of a mined kill-and-dispute multicall is refused with a custom error no dispute handler takes (`ErrorDisputerNotMsgSender`): the kill landed once in the multicall, the marker rolls back, `dispute` rejects with that refusal and no kill is sent alone
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P54` — the upload of a mined kill-and-dispute multicall is refused without revert data while its all-or-nothing estimate succeeded: nothing classifies the refusal, so `dispute` rejects, the marker rolls back, the kill landed once in the multicall and none is sent alone
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P56` — a snapshot that passes a stored forged-inbound proof's height between construction and mining reverts the multicall with `RaceConditionBlockHeightTooOld`: no rejection, and the dispute is rebuilt once and sent again
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P57` — a kill-and-dispute multicall mined and reverted as a whole by its moot kill (its error carries no revert data; re-executing it, with no resend, names the refusal): the upload is sent again without the kill and lands, the kill then goes alone, and the dispute's initiation is reported once
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P58` — a kill-and-dispute multicall refused as a whole by a kill the chain also refuses alone for a reason that is not moot (a stored kill proof read undecodable, refused with the proxy's "Delegatecall failed" `Error(string)` at the estimate): the upload is sent again without the kill and lands, the kill is not sent again, and `dispute()` then rejects with the kill's refusal
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P59` — the same, with the resent upload refused with `RaceConditionBlockHeightTooOld`: the dispute is retried and its upload lands first, then `dispute()` rejects with the kill's refusal
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P60` — a kill-and-dispute multicall refused for a reason that is not moot, whose kill the check alone refuses as moot: the upload is sent again without the kill and lands, the kill goes alone in the finally of `dispute()` and lands, and `dispute()` does not reject
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P61` — a kill-and-dispute multicall refused for a reason that is not moot, whose check of the kill alone fails without a refusal (a transport failure): the upload is sent again without the kill and lands, and the kill goes alone in the finally of `dispute()` and lands
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P62` — a mined kill-and-dispute multicall that fails with a refusal that is not moot, whose kill the check alone refuses for a reason that is not moot: the upload is sent again without the kill and lands, the initiation is reported once across the resend, no kill is sent alone, and `dispute()` then rejects with the kill's refusal
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P63` — a kill-and-dispute multicall refused for a reason that is not moot, whose kill the chain takes alone: the refusal is the upload's, with no resend; `dispute()` rejects with it after the kill went alone and landed
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P64` — a mined kill-and-dispute multicall that fails with `RaceConditionDisputeKillPeriodExpired`: `dispute()` rejects with it, the kill alone is not checked (only the lone kill in the finally of `dispute()` is estimated), and the upload is not sent again
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P65` — a kill sent alone ahead of the upload whose send fails, and an upload refused with `RaceConditionBlockHeightTooOld`: the dispute is retried and its upload lands, then `dispute()` rejects with the kill's failure
 
 ## UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T
 
 Submission composition
 
-- Setup: `dispute(forkId)` observing populated transactions
-- Oracle: Proofs present → single batched call ordering proofs before upload; absent → plain upload; calldata variant iff decided; no gas limit passed on the plain and calldata uploads (the replay-gas limit of the batched call is [`UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9`](DisputeManager.ts.md#unit-test-dispute-manager-6-yrbgq9))
+- Setup: `dispute(forkId)` observing populated transactions, also with a per-transaction calldata limit set from the measured bytes of the fraud proofs alone and with the upload, and a lone `applyFraudProofs` that lands, fails, is mined and fails (its replay failing or passing), or is refused as stale, a snapshot post between the lone proofs and the upload, a dispute with a timeout of its own, and a kill that also goes alone; `encodeUpload` for the arguments of a real upload mined alone, with auditing data posted and omitted
+- Oracle: Proofs present → single batched call ordering proofs before upload, or the proofs alone first and mined when the batch is over the calldata limit (on both sides of the limit for the batch and for the proofs alone), then a plain upload listing their slashes only when they landed and the chain still holds them; absent → plain upload; calldata variant iff decided; no gas limit passed on the plain and calldata uploads (the replay-gas limit of the batched call is [`UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9`](DisputeManager.ts.md#unit-test-dispute-manager-6-yrbgq9)); `encodeUpload` equals the calldata of the mined upload transaction
 
 - [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P1` — batched ordering
 - [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P2` — plain upload without proofs
 - [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P3` — calldata upload variant when auditing decided
 - [ ] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P4` — hook fires with the dispute identity
 - [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P5` — plain upload variant when auditing not decided
+- [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P6` — `encodeUpload` of a dispute that omits its auditing data is exactly the calldata of its mined `uploadDispute` transaction
+- [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P7` — `encodeUpload` of a dispute that posts its auditing data is exactly the calldata of its mined `uploadDisputeWithCalldata` transaction
+- [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P8` — fraud proofs whose multicall with the upload is exactly at the calldata limit: one multicall of `applyFraudProofs` and the upload, nothing sent alone
+- [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P9` — fraud proofs whose multicall with the upload is one byte over the limit: `applyFraudProofs` alone is mined first, with the replay gas limit, then the upload alone lists their slashes
+- [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P10` — fraud proofs whose `applyFraudProofs` alone is exactly at the limit: sent alone first, then the upload lists their slashes
+- [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P11` — fraud proofs whose `applyFraudProofs` alone is one byte over the limit and that are the dispute's only reason: not sent; the dispute is built again without them, its upload lists none of their slashes and asks for an open window, the chain refuses it with `RaceConditionDisputeWindowNotOpen`, and `dispute` resolves
+- [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P12` — the lone `applyFraudProofs` of the dispute's only reason fails to send: the upload without their slashes asks for an open window and the chain refuses it with `RaceConditionDisputeWindowNotOpen`, then `dispute` rejects with the lone failure
+- [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P13` — the lone `applyFraudProofs` is refused with `RaceConditionBlockHeightTooOld`: no upload is sent with it, the dispute is retried, its proofs go alone again and land, and the upload lists their slashes
+- [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P14` — the lone `applyFraudProofs` lands and a same-fork snapshot post clears its slashes before the upload: the chain's slash set is read again, the dispute is built again from it without the fraud proofs, and its upload lists none of the cleared slashes
+- [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P15` — fraud proofs whose `applyFraudProofs` alone is one byte over the limit, with a timeout of its own in the dispute: not sent; the upload without their slashes keeps the timeout, needs no open window and lands, and `dispute` resolves
+- [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P16` — the lone `applyFraudProofs` fails to send, with a timeout of its own in the dispute: the upload without their slashes lands, then `dispute` rejects with the lone failure
+- [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P17` — the lone `applyFraudProofs` is mined and fails without revert data, and its replay fails: it is not sent again, the upload without their slashes is refused with `RaceConditionDisputeWindowNotOpen`, then `dispute` rejects with the lone failure
+- [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P18` — the lone `applyFraudProofs` is mined and fails without revert data, and its replay passes: it is sent again and lands, the upload lists their slashes, and `dispute` resolves
+- [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P19` — a kill, fraud proofs and an upload that each fit alone but no two together: three transactions in order, the kill, the proofs, then the upload listing their slashes
+- [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P20` — as P19, with the lone kill and the lone fraud proofs both failing to send: the upload lands without their slashes and `dispute` rejects with the kill's failure, not the proofs'
+- [x] `UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P21` — the lone `applyFraudProofs` is refused with `RaceConditionAnchorSnapshotMoved` after a snapshot post moved the chain anchor: no upload is sent with it, the dispute is retried, the proofs built on the new anchor go alone and land, and the upload lists their slashes
 
 ## UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB
 
@@ -173,5 +201,5 @@ Once-per-fork evidence comparison
 - [x] `UNIT-TEST-DISPUTE-MANAGER-7-Q63JZM.P8` — concurrent audits of one fork share one in-flight comparison: while the first is held the second starts no construction, and both get its answer
 - [x] `UNIT-TEST-DISPUTE-MANAGER-7-Q63JZM.P9` — a comparison dropped by a kill while it was held settles later without erasing the replacement comparison's kept answer
 - [x] `UNIT-TEST-DISPUTE-MANAGER-7-Q63JZM.P10` — a positive comparison followed by the counter-dispute with the fork's latest block and the self-removal flag unchanged: `dispute` uploads the dispute the comparison built: its `constructDispute` call returns the cached result and runs no second builder `build`
-- [x] `UNIT-TEST-DISPUTE-MANAGER-7-Q63JZM.P12` — `dispute` with a kill after a kept positive comparison: the kill changes the construction inputs, so it runs one more builder `build` and uploads, in the kill's multicall, a dispute that lists the killed submitter's slash, not the compared one
+- [x] `UNIT-TEST-DISPUTE-MANAGER-7-Q63JZM.P12` — `dispute` with a kill after a kept positive comparison: the kill does not change the construction inputs, so it runs no builder `build` and uploads, in the kill's multicall, the compared dispute, which lists no kill slash
 - [x] `UNIT-TEST-DISPUTE-MANAGER-7-Q63JZM.P13` — an exiting node (force-exit flag set) audits a valid dispute: `shouldAddOwnEvidence` answers yes with no comparison, and the node uploads its self-removal dispute with one build

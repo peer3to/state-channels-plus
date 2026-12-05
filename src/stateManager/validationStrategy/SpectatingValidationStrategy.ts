@@ -1,8 +1,10 @@
 import AValidationStrategy, {
-    ParticipantSnapshots
+    ParticipantSnapshots,
+    type SyncedProofConflict
 } from "./AValidationStrategy";
 import type BlockValidationStrategy from "./BlockValidationStrategy";
 import type BlockQueueManager from "../ingest/BlockQueueManager";
+import type { SignerAdmission } from "@/agreementManager/SignerAdmissionService";
 import { Block } from "@/models";
 import type P2PManager from "@/P2PManager";
 import Storage from "@/storage";
@@ -13,6 +15,7 @@ import {
 } from "@/storage/QueueStorage";
 import { BlockValidationResult, Signature } from "@/types";
 import { isCommittedParticipantStatus } from "@/types/flags";
+import type { Address } from "@/types/types";
 import { Logger } from "@/utils";
 import {
     BlockConfirmationStruct,
@@ -92,29 +95,36 @@ export default class SpectatingValidationStrategy extends AValidationStrategy {
 
     public async notAllSingersAreParticipants(
         entry: QueuedBlockEntry,
-        unexpectedSignatures: Set<Signature>,
+        admission: SignerAdmission,
         _participantSnapshots?: ParticipantSnapshots
     ): Promise<BlockValidationResult> {
         const block = entry.block;
+        const { foreign, viewDependent, unresolved } = admission;
         // The peers that supplied stray signatures are byzantine — cut them,
         // resolved from the entry's signature -> source map.
-        this.blockQueueManager.disconnectPeersForSignatures(
-            entry,
-            unexpectedSignatures
-        );
-        if (unexpectedSignatures.has(block.originalSignature)) {
+        this.blockQueueManager.disconnectPeersForSignatures(entry, foreign);
+        if (foreign.has(block.originalSignature)) {
             // Garbage author outside the participant union - not a channel
             // member, so nobody to slash and no dispute. Blacklist the signers
             // of the junk block and drop it; keep spectating.
-            for (const signature of unexpectedSignatures) {
+            for (const signature of foreign) {
                 this.p2pManager.disconnectAndBlacklistPeerByEvmAddress(
                     block.signatureToAddress(signature)
                 );
             }
             return BlockValidationResult.DISCONNECT;
         }
+        if (unresolved.size > 0) {
+            // admission needs a consumed inbound run this node lacks: wait
+            // for it, never reject
+            this.blockQueueManager.awaitInboundRun(entry);
+            return BlockValidationResult.NOT_READY;
+        }
         // Stray confirmation signatures don't invalidate an otherwise valid block.
-        block.removeConfirmationSignatures(unexpectedSignatures);
+        // A view-dependent signer is stripped without penalty to its supplier.
+        block.removeConfirmationSignatures(
+            new Set([...foreign, ...viewDependent])
+        );
         return BlockValidationResult.SUCCESS;
     }
     public async noNewSignaturesOnExistingBlock(
@@ -131,7 +141,12 @@ export default class SpectatingValidationStrategy extends AValidationStrategy {
                 block
             );
         }
-        this.storage.blocks.storeBlock(block);
+        this.p2pManager.stateManager.stateProofModule.apply({
+            kind: "signatures",
+            forkId: block.forkId,
+            blockHash: block.hash,
+            signatures: block.confirmationSignatures
+        });
         return BlockValidationResult.SUCCESS;
     }
     public async blockAuthorIsNotParticipant(
@@ -147,14 +162,27 @@ export default class SpectatingValidationStrategy extends AValidationStrategy {
     }
     public async doubleSignDetected(
         _conflictingBlock: Block,
-        _block: Block
+        _block: Block,
+        doubleSigners: Set<Address>
     ): Promise<BlockValidationResult> {
         if (isCommittedParticipantStatus(this.p2pManager.stateManager.status))
             return this.blockValidationStrategy.doubleSignDetected(
                 _conflictingBlock,
-                _block
+                _block,
+                doubleSigners
             );
         // Provable fraud by a channel participant - stop following this channel.
+        this.abort();
+        return BlockValidationResult.DISPUTE;
+    }
+    public async syncedProofConflictDetected(
+        conflict: SyncedProofConflict
+    ): Promise<BlockValidationResult> {
+        if (isCommittedParticipantStatus(this.p2pManager.stateManager.status))
+            return this.blockValidationStrategy.syncedProofConflictDetected(
+                conflict
+            );
+        // Two signed histories of one fork - stop following this channel.
         this.abort();
         return BlockValidationResult.DISPUTE;
     }

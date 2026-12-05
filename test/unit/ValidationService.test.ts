@@ -6,8 +6,14 @@ import { Codec, hash, Type } from "@/utils";
 import * as factory from "@test/factory";
 
 import { normalizeRealConfirmations } from "@test/fixtures/ConfirmationNormalizationFixture";
+import {
+    craftCoSignedConflict,
+    doubleSignProofHashes
+} from "@test/fixtures/DoubleSignStaging";
 import { probeWrongLeaderInsertion } from "@test/fixtures/MathInsertionFixture";
+import { keepFinalPointThrough } from "@test/fixtures/ProofOwnerStaging";
 import { stagePrunedGenuineInbound } from "@test/fixtures/PrunedInboundStaging";
+import { waitForPrunedBlock } from "@test/fixtures/PruningStaging";
 import {
     assertSpectatingFraud,
     assertObserverHook
@@ -237,8 +243,8 @@ describe("Unit: ValidationService", function () {
         await assertObserverHook("blockForkIsDisputed");
     });
     describe("detectForgedInboundMessageBlock", function () {
-        // the spectator synced after the prune -> it never stored the top-up, so only the chain answers
-        it("genuine inbound consumed as the snapshot's inbound head, absent locally -> not flagged", async function () {
+        // the spectator synced after the prune -> the sync served the fork's inbound run, so it holds the top-up
+        it("genuine inbound consumed as the snapshot's inbound head, held from the sync -> not flagged", async function () {
             const h = TestSession.getHarness();
             const { prunedInbound, forkId } = await stagePrunedGenuineInbound();
             const spectator = await h.join.addSpectatorDetached();
@@ -250,8 +256,9 @@ describe("Unit: ValidationService", function () {
                 await h
                     .control(spectator)
                     .query.getInboundMessageBlock(prunedHash)
-                    .request()
-            ).to.equal(null);
+                    .request(),
+                "the sync served the fork's inbound run"
+            ).to.not.equal(null);
             const encoded = await factory.buildAndEncodeBlock(
                 h.getPeer(0).signer,
                 {
@@ -555,16 +562,7 @@ describe("Unit: ValidationService", function () {
             const { forkId, blockZeroAuthor } = await stageChainPastGenesis(h);
             const observer = h.getPeer(0);
             // history below the anchor pruned, as a sync above the anchor leaves it
-            await h
-                .control(observer)
-                .stub.pruneStoredBlocksBelowAnchor(forkId, 1)
-                .request();
-            expect(
-                await h
-                    .control(observer)
-                    .query.getBlockByHeight(forkId, 0)
-                    .request()
-            ).to.equal(null);
+            await waitForPrunedBlock(h, 0, forkId, 0);
             const author = h.peers.find((p) => p.address === blockZeroAuthor)!;
             const encoded = await encodeUnlinkedBlockZero(h, author, forkId);
 
@@ -580,9 +578,11 @@ describe("Unit: ValidationService", function () {
             expect(r.disconnectedAddresses).to.deep.equal([]);
         });
 
-        it("conflict at height 0 from another author while the chain holds the fork past genesis → DISCONNECT of sources and author, no fraud proof, no dispute", async function () {
+        it("conflict at height 0 from another author while the chain holds the fork past genesis → DISCONNECT of sources and author and no wrong-genesis proof; that author also signed the stored block 0, so it gets a double-sign proof and the fork is disputed", async function () {
             const h = TestSession.getHarness();
-            const { forkId, blockZeroAuthor } = await stageChainPastGenesis(h);
+            const { forkId, blockZeroAuthor } = await stageChainPastGenesis(h, {
+                blocks: 1
+            });
             const observer = h.getPeer(0);
             const other = h.peers.find((p) => p.address !== blockZeroAuthor)!;
             const encoded = await encodeUnlinkedBlockZero(h, other, forkId);
@@ -592,10 +592,18 @@ describe("Unit: ValidationService", function () {
                 .validation.runBlockValidation(encoded)
                 .request();
 
-            expect(r.firedHooks).to.include("wrongGenesisDetected");
+            expect(r.firedHooks).to.deep.equal([
+                "wrongGenesisDetected",
+                "doubleSignDetected"
+            ]);
             expect(r.resultName).to.equal("DISCONNECT");
-            expect(r.fraudProofType).to.equal(null);
-            expect(r.disputedForkIds).to.deep.equal([]);
+            expect(r.storedFraudProofs).to.deep.equal([
+                {
+                    participant: other.address,
+                    proofType: solProofType(FraudProofType.BlockDoubleSign)
+                }
+            ]);
+            expect(r.disputedForkIds).to.deep.equal([forkId]);
             expect(r.disconnectedAddresses).to.include(other.address);
         });
 
@@ -748,7 +756,7 @@ describe("Unit: ValidationService", function () {
             const localUnion = await h.execOnHost(
                 h.getPeer(0),
                 async (sm, args) =>
-                    sm.storage.getParticipantsUnion({
+                    sm.stateProofModule.getParticipantsUnion({
                         forkId: args.forkId,
                         height: 1
                     }),
@@ -872,6 +880,8 @@ describe("Unit: ValidationService", function () {
             await h.lifecycle.start(3, 2);
             const observer = h.getPeer(0);
             const forkId = h.activeForkId!;
+            // the taken height is in the tail, above the final point
+            await keepFinalPointThrough(h, observer.index, -1);
 
             const [stored, prevBlock] = await Promise.all([
                 h.control(observer).query.getBlockByHeight(forkId, 1).request(),
@@ -884,7 +894,7 @@ describe("Unit: ValidationService", function () {
                     channelId: h.channelId,
                     forkId,
                     transactionCnt: 1,
-                    participant: other.address as Address
+                    participant: other.address
                 },
                 previousBlockHash: prevBlock!.hash
             });
@@ -901,7 +911,45 @@ describe("Unit: ValidationService", function () {
             );
         });
 
-        it("conflict at height 0, not linked, different author → wrongGenesisDetected → DISPUTE + WrongGenesis proof", async function () {
+        it("linked conflict below the executed head by a different author → invalidStateTransitionDetected → DISPUTE + InvalidStateTransition proof", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 3);
+            const observer = h.getPeer(0);
+            const forkId = h.activeForkId!;
+            // the taken height is in the tail, above the final point
+            await keepFinalPointThrough(h, observer.index, -1);
+
+            const [stored, prevBlock, head] = await Promise.all([
+                h.control(observer).query.getBlockByHeight(forkId, 1).request(),
+                h.control(observer).query.getBlockByHeight(forkId, 0).request(),
+                h.control(observer).query.getLatestBlockHeight(forkId).request()
+            ]);
+            // premise - the taken height is below the executed head
+            expect(head).to.be.greaterThan(1);
+            const other = h.peers.find((p) => p.address !== stored!.author)!;
+            const encoded = await factory.buildAndEncodeBlock(other.signer, {
+                header: {
+                    channelId: h.channelId,
+                    forkId,
+                    transactionCnt: 1,
+                    participant: other.address
+                },
+                previousBlockHash: prevBlock!.hash
+            });
+
+            const r = await h
+                .control(observer)
+                .validation.runBlockValidation(encoded)
+                .request();
+
+            expect(r.resultName).to.equal("DISPUTE");
+            expect(r.disputedForkIds).to.deep.equal([forkId]);
+            expect(r.fraudProofType).to.equal(
+                solProofType(FraudProofType.BlockInvalidStateTransition)
+            );
+        });
+
+        it("conflict at height 0, not linked, different author → wrongGenesisDetected → DISPUTE + WrongGenesis proof, then a double-sign proof against that author, which signed the stored block 0 too", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 1); // block 0 stored
             const observer = h.getPeer(0);
@@ -919,7 +967,7 @@ describe("Unit: ValidationService", function () {
                     channelId: h.channelId,
                     forkId,
                     transactionCnt: 0,
-                    participant: other.address as Address
+                    participant: other.address
                 },
                 previousBlockHash: factory.hash()
             });
@@ -930,10 +978,18 @@ describe("Unit: ValidationService", function () {
                 .request();
 
             expect(r.resultName).to.equal("DISPUTE");
-            expect(r.disputedForkIds).to.deep.equal([forkId]);
-            expect(r.fraudProofType).to.equal(
-                solProofType(FraudProofType.WrongGenesis)
-            );
+            // the wrong genesis and the double sign each ask for the dispute
+            expect(r.disputedForkIds).to.deep.equal([forkId, forkId]);
+            expect(r.storedFraudProofs).to.deep.equal([
+                {
+                    participant: other.address,
+                    proofType: solProofType(FraudProofType.WrongGenesis)
+                },
+                {
+                    participant: other.address,
+                    proofType: solProofType(FraudProofType.BlockDoubleSign)
+                }
+            ]);
         });
 
         it("the peer's own stored block replayed verbatim → no conflict, never a double-sign of its honest author", async function () {
@@ -981,7 +1037,7 @@ describe("Unit: ValidationService", function () {
                     channelId: h.channelId,
                     forkId,
                     transactionCnt: 1,
-                    participant: other.address as Address
+                    participant: other.address
                 },
                 previousBlockHash: factory.hash()
             });
@@ -996,6 +1052,174 @@ describe("Unit: ValidationService", function () {
             expect(r.firedHooks).to.include(
                 "conflictingButNotLinkedBlockDetected"
             );
+        });
+
+        it("an unlinked block at a taken height by another author, confirmed by another signer of the stored block → each of the two signed both blocks: one BlockDoubleSign proof per signer over the stored and the arriving block, the fork is disputed, and the unlinked block still cuts its senders", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 2);
+            const observer = h.getPeer(0);
+            const forkId = h.activeForkId!;
+            const conflict = await craftCoSignedConflict(h, observer, {
+                forkId,
+                height: 1
+            });
+            // premise: both signed the stored block
+            expect(conflict.storedSigners).to.include.members([
+                conflict.author,
+                conflict.coSigner
+            ]);
+
+            const r = await h
+                .control(observer)
+                .validation.runBlockValidation(conflict.encoded)
+                .request();
+
+            expect(r.resultName).to.equal("DISCONNECT");
+            expect(r.firedHooks).to.include.members([
+                "conflictingButNotLinkedBlockDetected",
+                "doubleSignDetected"
+            ]);
+            expect(r.disputedForkIds).to.deep.equal([forkId]);
+            const doubleSign = solProofType(FraudProofType.BlockDoubleSign);
+            expect(
+                r.storedFraudProofs
+                    .map(({ participant, proofType }) => [
+                        participant,
+                        proofType
+                    ])
+                    .sort()
+            ).to.deep.equal(
+                [
+                    [conflict.author, doubleSign],
+                    [conflict.coSigner, doubleSign]
+                ].sort()
+            );
+            expect(
+                await doubleSignProofHashes(h, observer, [
+                    conflict.author,
+                    conflict.coSigner
+                ])
+            ).to.deep.equal({
+                [conflict.author]: [[conflict.storedHash, conflict.hash]],
+                [conflict.coSigner]: [[conflict.storedHash, conflict.hash]]
+            });
+        });
+
+        it("a linked block at a taken height by another author, confirmed by another signer of the stored block → the author's invalid-state-transition proof is stored first, then a BlockDoubleSign proof for each signer of both blocks, and the fork is disputed", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 2);
+            const observer = h.getPeer(0);
+            const forkId = h.activeForkId!;
+            // the taken height is in the tail, above the final point
+            await keepFinalPointThrough(h, observer.index, -1);
+            const conflict = await craftCoSignedConflict(h, observer, {
+                forkId,
+                height: 1,
+                linked: true
+            });
+
+            const r = await h
+                .control(observer)
+                .validation.runBlockValidation(conflict.encoded)
+                .request();
+
+            expect(r.resultName).to.equal("DISPUTE");
+            expect(r.firedHooks).to.deep.equal([
+                "invalidStateTransitionDetected",
+                "doubleSignDetected"
+            ]);
+            expect(r.disputedForkIds[0]).to.equal(forkId);
+            const doubleSign = solProofType(FraudProofType.BlockDoubleSign);
+            expect(r.storedFraudProofs[0]).to.deep.equal({
+                participant: conflict.author,
+                proofType: solProofType(
+                    FraudProofType.BlockInvalidStateTransition
+                )
+            });
+            expect(
+                r.storedFraudProofs
+                    .slice(1)
+                    .map(({ participant, proofType }) => [
+                        participant,
+                        proofType
+                    ])
+                    .sort()
+            ).to.deep.equal(
+                [
+                    [conflict.author, doubleSign],
+                    [conflict.coSigner, doubleSign]
+                ].sort()
+            );
+        });
+
+        it("a conflicting block at a taken height that the peer itself also confirmed → the peer builds no proof against its own address", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 2);
+            const observer = h.getPeer(0);
+            const forkId = h.activeForkId!;
+            const conflict = await craftCoSignedConflict(h, observer, {
+                forkId,
+                height: 1,
+                withOwnSignature: true
+            });
+            // premise: the peer signed the stored block too
+            expect(conflict.storedSigners).to.include(observer.address);
+
+            const r = await h
+                .control(observer)
+                .validation.runBlockValidation(conflict.encoded)
+                .request();
+
+            expect(
+                r.storedFraudProofs.map(({ participant }) => participant)
+            ).to.not.include(observer.address);
+            expect(
+                await doubleSignProofHashes(h, observer, [observer.address])
+            ).to.deep.equal({ [observer.address]: [] });
+        });
+
+        it("dispute replay meets a block at a taken height confirmed by another signer of the stored block → both signers' double-sign proofs are stored and the peer's own dispute lists both as slashed", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 2);
+            const observer = h.getPeer(0);
+            const forkId = h.activeForkId!;
+            // the taken height is in the tail, above the final point
+            await keepFinalPointThrough(h, observer.index, -1);
+            const { dispute } = await h.dispute.fetchConstructedDispute(1);
+            const conflict = await craftCoSignedConflict(h, observer, {
+                forkId,
+                height: 1,
+                linked: true
+            });
+
+            const r = await h
+                .control(observer)
+                .validation.runBlockValidation(conflict.encoded, {
+                    strategy: "dispute",
+                    encodedDispute: Codec.encode(
+                        dispute,
+                        Type.Dispute
+                    ) as string
+                })
+                .request();
+
+            expect(r.strategyName).to.equal("DisputeValidationStrategy");
+            expect(r.firedHooks).to.include("doubleSignDetected");
+            expect(r.disputedForkIds).to.deep.equal([]);
+            expect(
+                await doubleSignProofHashes(h, observer, [
+                    conflict.author,
+                    conflict.coSigner
+                ])
+            ).to.deep.equal({
+                [conflict.author]: [[conflict.storedHash, conflict.hash]],
+                [conflict.coSigner]: [[conflict.storedHash, conflict.hash]]
+            });
+            const own = await h.dispute.fetchConstructedDispute(0);
+            expect(own.dispute.input.onChainSlashes).to.include.members([
+                conflict.author,
+                conflict.coSigner
+            ]);
         });
     });
 

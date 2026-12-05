@@ -15,7 +15,8 @@ import {
     BlockInvalidStateTransitionProofStruct,
     InvalidTimestampProofStruct,
     WrongGenesisProofStruct,
-    ForgedInboundMessageBlockProofStruct
+    ForgedInboundMessageBlockProofStruct,
+    ConflictingFinalHistoriesProofStruct
 } from "@typechain-types/contracts/V1/types/FraudProofTypes";
 import { FraudProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
 
@@ -66,13 +67,12 @@ export default class FraudProofService {
      * Create invalid state transition proof: `block` judged from its
      * predecessor - the block it names by previousBlockHash (none at height
      * 0), that block's resulting snapshot and state. The chain replays from
-     * that snapshot. Dispute replay passes its predecessor; live gossip reads
-     * it from storage by hash. A missing predecessor is missing local data:
-     * it throws.
+     * that snapshot. Dispute replay passes its predecessor; live gossip the
+     * held one. A missing predecessor is missing local data: it throws.
      */
     createInvalidStateTransitionProof(
         block: Block,
-        predecessor = this.getStoredPredecessor(block)
+        predecessor: BlockPredecessor | undefined
     ): Hash {
         this.logFraudDetection({
             fraudType: FraudProofType.BlockInvalidStateTransition,
@@ -104,7 +104,7 @@ export default class FraudProofService {
         previous: {
             block?: Block;
             snapshot?: StateSnapshot;
-        } = this.storage.getPreviousBlockAndSnapshot(block.coordinates)
+        }
     ): InvalidTimestampProofStruct {
         let prevSignedBlock: SignedBlockStruct;
         let participantSignatureOnPreviousBlock = "0x" as Signature;
@@ -139,7 +139,7 @@ export default class FraudProofService {
 
     createInvalidTimestampProof(
         block: Block,
-        previous?: { block?: Block; snapshot?: StateSnapshot }
+        previous: { block?: Block; snapshot?: StateSnapshot }
     ): Hash {
         this.logFraudDetection({
             fraudType: FraudProofType.InvalidTimestamp,
@@ -158,26 +158,60 @@ export default class FraudProofService {
         });
     }
 
-    createDoubleSignProof(conflictingBlock: Block, originalBlock: Block): Hash {
+    /**
+     * Double-sign proof against `signer`, author or co-signer, from its own
+     * signature on each of two different blocks at one coordinate
+     * (`findDoubleSigners`).
+     */
+    createDoubleSignProof(
+        conflictingBlock: Block,
+        originalBlock: Block,
+        signer: Address
+    ): Hash {
         this.logFraudDetection({
             fraudType: FraudProofType.BlockDoubleSign,
             reason: "Participant signed two conflicting blocks at same height",
             block: conflictingBlock,
             additionalFields: {
-                participant: originalBlock.signerAddress,
+                participant: signer,
                 originalBlockAuthor: originalBlock.author
             }
         });
 
+        const signedBy = (block: Block): SignedBlockStruct => {
+            const signature = block.findSignature(signer);
+            if (!signature)
+                throw new Error(
+                    `Cannot create double-sign proof: ${signer} did not sign block ${block.hash}`
+                );
+            return {
+                encodedBlock: block.encode(),
+                signature: signature as Bytes
+            };
+        };
         const proof: BlockDoubleSignProofStruct = {
-            block1: conflictingBlock.signedBlock,
-            block2: originalBlock.signedBlock
+            block1: signedBy(conflictingBlock),
+            block2: signedBy(originalBlock)
         };
 
-        return this.storeFraudProof(originalBlock.signerAddress, {
+        return this.storeFraudProof(signer, {
             type: FraudProofType.BlockDoubleSign,
             struct: proof
         });
+    }
+
+    /**
+     * One double-sign proof per signer in `signers`
+     * (`createDoubleSignProof`). Returns the stored proofs' hashes.
+     */
+    createDoubleSignProofs(
+        conflictingBlock: Block,
+        originalBlock: Block,
+        signers: Iterable<Address>
+    ): Hash[] {
+        return [...signers].map((signer) =>
+            this.createDoubleSignProof(conflictingBlock, originalBlock, signer)
+        );
     }
     createWrongGenesisProof(block: Block): Hash {
         const genesisSnapshot =
@@ -228,22 +262,31 @@ export default class FraudProofService {
         });
     }
 
-    /** The predecessor `block` names, its snapshot and state, from storage by hash. */
-    private getStoredPredecessor(block: Block): BlockPredecessor | undefined {
-        if (block.height === 0)
-            return this.storage.getPredecessor(block.forkId);
-        const previousBlock = this.storage.blocks.getBlock(
-            block.previousBlockHash
-        );
-        return (
-            previousBlock &&
-            this.storage.getPredecessor(block.forkId, previousBlock)
+    /**
+     * Stores the conflicting-final-histories proof `proof`, which the chain
+     * accepted against its current snapshot: one proof that slashes every
+     * address of its slash set, indexed under each of them.
+     */
+    createConflictingFinalHistoriesProof(
+        proof: ConflictingFinalHistoriesProofStruct
+    ): Hash {
+        const slashes = proof.slashes.map((slash) => slash as Address);
+        this.logger.debug("Fraud proof created: ConflictingFinalHistories", {
+            reason: "Signers support two conflicting threshold-final histories of one fork",
+            forkId: proof.history.forkId,
+            ...LoggerUtils.getSlashSetMetadata(slashes)
+        });
+        return this.storeFraudProof(
+            slashes[0],
+            { type: FraudProofType.ConflictingFinalHistories, struct: proof },
+            slashes
         );
     }
 
     private storeFraudProof(
         participant: Address,
-        proof: { type: FraudProofType; struct: FraudStruct }
+        proof: { type: FraudProofType; struct: FraudStruct },
+        slashes: Address[] = [participant]
     ): Hash {
         const fraudProof: FraudProofStruct = {
             proofType: toSolidityFraudProofType(proof.type),
@@ -251,7 +294,10 @@ export default class FraudProofService {
             encodedProof: Codec.encode(proof.struct, proof.type)
         };
 
-        const proofHash = this.storage.fraudProofs.storeFraudProof(fraudProof);
+        const proofHash = this.storage.fraudProofs.storeFraudProof(
+            fraudProof,
+            slashes
+        );
 
         return proofHash;
     }

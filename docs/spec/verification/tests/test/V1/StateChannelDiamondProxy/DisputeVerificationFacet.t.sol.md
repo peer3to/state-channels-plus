@@ -60,11 +60,27 @@ leaves it; the call still reverts with `ErrorDisputeExecutionOutOfGas`. An inbou
 state machine does not handle reverts with the exact `ErrorDisputeStateMachineInboundProcessingFailed`
 bytes. A state the state machine cannot decode reverts with empty data, which stays empty.
 
+An on-chain slash of an address that already exited is recorded without a revert and leaves the
+threshold set unchanged; the honest dispute that omits it is not killed by the subset counter, the
+slash takes no effect on the reduced state and the timeout still applies, and only an exited address
+that joins again is removed by it.
+
 ## Tests
 
 - `test_reduce_listedSlashesWithoutChannel_keptAsDedupedCandidates`: none
 - `test_reduce_snapshotAlreadyPastSlashedSigner_stillFoldsOnChainSlash`: REQ-DIS-11-WQK8P2.T1.P6, UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P9
 - `testFuzz_reduce_listedSlashCandidatesAreDeduplicated`: none
+- `test_reduce_realTimeoutThenEmptyTimeout_keepsRealTimeout`: INV-DIS-8-1GY6Q5.T1.P19, UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P4
+- `test_reduce_emptyTimeoutThenRealTimeout_keepsRealTimeout`: INV-DIS-8-1GY6Q5.T1.P28, UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P54
+- `test_reduce_higherTimeoutEmptyThenLowerTimeout_lowestRealTimeoutWins`: INV-DIS-8-1GY6Q5.T1.P21, UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P3
+- `test_reduce_lowerTimeoutEmptyThenHigherTimeout_lowestRealTimeoutWins`: INV-DIS-8-1GY6Q5.T1.P31, UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P51
+- `test_reduce_allEmptyTimeouts_returnsNoTimeout`: INV-DIS-8-1GY6Q5.T1.P22, UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P55
+- `test_reduce_emptyTimeoutWithNonzeroHeight_isSkipped`: INV-DIS-8-1GY6Q5.T1.P23, UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P56
+- `test_reduce_realGenesisTimeoutThenEmptyTimeout_keepsGenesisTimeout`: INV-DIS-8-1GY6Q5.T1.P24, UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P52
+- `test_reduce_emptyTimeoutThenRealGenesisTimeout_keepsGenesisTimeout`: INV-DIS-8-1GY6Q5.T1.P32, UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P53
+- `test_reduce_slashCarryingEmptyTimeout_foldKeepsTimeoutAndOutputSuppressesIt`: INV-DIS-8-1GY6Q5.T1.P25, INV-DIS-7-9GGZSD.T1.P1, UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P57
+- `test_reduce_lowerTimeoutOfAShorterDispute_appliesOnTheHighestState`: INV-DIS-8-1GY6Q5.T1.P26, UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P36
+- `test_reduceOutputToSnapshotData_bothCommitOrders_sameSuccessorForkId`: INV-DIS-8-1GY6Q5.T1.P20, UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P35
 - `test_computeDisputeOutputState_noRemoval_keepsAllParticipantsAndNoExits`: UNIT-TEST-SM-DISPUTE-VERIFICATION-2-DKTKDF.P1
 - `test_removePresentRecordsOnlySuccessfulExit`: REQ-SM-8-8CHSQ8.T1.P15
 - `test_removeAbsentRecordsOnlySuccessfulExit`: REQ-SM-10-JD8TSF.T1.P4
@@ -137,3 +153,11 @@ bytes. A state the state machine cannot decode reverts with empty data, which st
 - `test_commitToDisputeReducedResult_windowAlreadyReducedRevertsCarryingAllThreeForkIds`: UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P18
 - `test_challengeDisputeReduction_afterChallengePeriodRevertsCarryingDeadlineAndCurrentTime`: UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P27
 - `test_commitToDisputeReducedResult_noDisputeWindow_revertsNamingTheMissingWindow`: UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P16
+- `test_addOnChainSlashedParticipant_exitedAddress_recordsWithoutRevertAndKeepsTheThresholdSet`: UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P85
+- `test_handleOnChainSlashesNotSubset_disputeOmittingAnExitedAddressSlash_isNotKilled`: UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P225
+- `test_handleOnChainSlashesNotSubset_disputeListingAnExitedAddressSlash_isNotKilled`: UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P226
+- `test_computeDisputeOutputState_slashOfAnExitedAddress_takesNoEffectAndKeepsTheTimeout`: UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P49
+- `test_computeDisputeOutputState_exitedAddressJoinsAgain_slashRemovesItAndSuppressesTheTimeout`: UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P50
+- `test_killDispute_withoutTheDisputerSlashRemovesTheCommitmentAndSlashesNobody`: REQ-FP-7-4DD0D7.T11.P11
+- `test_invalidBlockInStateProof_stateOfTheBlockBeforeAlone_killsAndSlashesTheDisputer`: UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P227
+- `test_invalidBlockInStateProof_honestBlockAfterTheFinalBlocks_keepsTheDispute`: UNIT-TEST-DISPUTE-FRAUD-PROOF-FACET-1-QK8HQ7.P228

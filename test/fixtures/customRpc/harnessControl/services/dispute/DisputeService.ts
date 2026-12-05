@@ -1,7 +1,9 @@
 // @spec-test-coverage-ignore: fixture support; executable evidence belongs to its calling test declarations.
 import DisputeRpcMethods from "./DisputeRpcMethods";
+import type { HarnessControlRpcShape } from "../../HarnessControlRpc";
 import type { SignerService } from "../signer/SignerService";
 import Clock from "@/Clock";
+import { getEmptyTimeoutStruct } from "@/disputeManager/DisputeBuilder";
 
 import type DisputeManager from "@/disputeManager/DisputeManager";
 import type { ConstructDisputeResult } from "@/disputeManager/DisputeManager";
@@ -9,9 +11,14 @@ import Block from "@/models/Block";
 import StateSnapshot from "@/models/StateSnapshot";
 import type P2PManager from "@/P2PManager";
 import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
+import DisputeFraudProofService from "@/stateManager/dispute/DisputeFraudProofService";
 import type NetworkTransport from "@/transport/NetworkTransport";
-import { DisputeFraudProofType } from "@/types/sol-enums";
-import type { Address, Bytes, ForkId, Hash } from "@/types/types";
+import {
+    DisputeFraudProofType,
+    FraudProofType,
+    toSolidityFraudProofType
+} from "@/types/sol-enums";
+import type { Address, BlockHeight, Bytes, ForkId, Hash } from "@/types/types";
 import { SignatureUtils, Codec, Type, hash as keccakHash } from "@/utils";
 import {
     hash as randomHashFactory,
@@ -21,6 +28,7 @@ import type {
     BlockConfirmationStruct,
     BlockStruct,
     SignedBlockStruct,
+    StateSnapshotStruct,
     TransactionHeaderStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
 import type {
@@ -29,7 +37,7 @@ import type {
     DisputeAuditingDataStruct
 } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import type { StateProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
-import { BytesLike, ZeroAddress, ZeroHash } from "ethers";
+import { BytesLike, dataLength, ZeroAddress, ZeroHash } from "ethers";
 
 type BlockTransform = (bs: BlockStruct) => BlockStruct;
 
@@ -71,7 +79,10 @@ export type DisputeValidationRun = {
  * shared state and helpers live here (not on the RpcMethods class) since every
  * RpcMethods method is routable by name at runtime.
  */
-export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
+export class DisputeService extends ANetworkRpcService<
+    DisputeRpcMethods,
+    P2PManager<HarnessControlRpcShape>
+> {
     /** Disputes produced while `constructDispute` was stubbed (newest last). */
     readonly tamperedDisputes: DisputeStruct[] = [];
     private originalConstructDispute?: DisputeManager["constructDispute"];
@@ -80,7 +91,7 @@ export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
     private pendingAuditingData?: DisputeAuditingDataStruct;
 
     constructor(
-        p2pManager: P2PManager,
+        p2pManager: P2PManager<HarnessControlRpcShape>,
         private readonly signerService: SignerService
     ) {
         super(
@@ -139,7 +150,7 @@ export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
         return Clock.getTimeInSeconds();
     }
     /**
-     * Asserts the chain's walk (AgreementManager.walkFromChainAnchor) accepts
+     * Asserts the chain's walk (StateProofModule.walkFromChainAnchor) accepts
      * `stateProof` and proves no final point beyond its trusted start: the
      * latest state is an unfinalized tail.
      */
@@ -169,7 +180,7 @@ export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
         forkId: ForkId,
         stateProof: StateProofStruct
     ): Promise<boolean> {
-        const walk = await this.agreementManager.walkFromChainAnchor(
+        const walk = await this.sm.stateProofModule.walkFromChainAnchor(
             forkId,
             stateProof,
             this.agreementManager.getStoredEvidence(forkId, stateProof)
@@ -383,8 +394,31 @@ export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
      * empty genesis proof) with the auditing data its DisputeBuilder
      * reconstructs for it. `disputeLatestInboundMessageBlockHash` bounds the
      * inbound run (default: the inbound head not behind that state).
+     * `finalizeThrough`: the blocks above that height are not advanced over.
      */
     async buildOwnAuditingData(
+        forkId: ForkId,
+        blockHeight: number,
+        disputeLatestInboundMessageBlockHash?: Hash,
+        finalizeThrough?: BlockHeight
+    ): Promise<{
+        stateProof: StateProofStruct;
+        auditingData: DisputeAuditingDataStruct;
+    }> {
+        return this.p2pManager.localRpc.stub.withHeadAt(
+            forkId,
+            blockHeight,
+            () =>
+                this.buildAuditingDataAt(
+                    forkId,
+                    blockHeight,
+                    disputeLatestInboundMessageBlockHash
+                ),
+            finalizeThrough
+        );
+    }
+
+    private async buildAuditingDataAt(
         forkId: ForkId,
         blockHeight: number,
         disputeLatestInboundMessageBlockHash?: Hash
@@ -392,7 +426,7 @@ export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
         stateProof: StateProofStruct;
         auditingData: DisputeAuditingDataStruct;
     }> {
-        const latestStateSnapshot = this.storage.getStateSnapshot({
+        const latestStateSnapshot = this.sm.stateProofModule.snapshotAt({
             forkId,
             height: blockHeight
         });
@@ -404,7 +438,7 @@ export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
             latestStateSnapshot.latestInboundMessageBlockHash,
             latestStateSnapshot.latestInboundMessageBlockHeight
         );
-        const { stateProof } = await this.agreementManager.buildStateProof(
+        const { stateProof } = await this.sm.stateProofModule.buildStateProof(
             forkId,
             blockHeight
         );
@@ -418,10 +452,7 @@ export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
             onChainSlashes: [],
             disputeAuditingDataHash: ZeroHash,
             disputer: this.sm.signerAddress,
-            timeout:
-                this.disputeManager["disputeBuilder"][
-                    "getEmptyTimeoutStruct"
-                ](),
+            timeout: getEmptyTimeoutStruct(),
             selfRemoval: false,
             requireExistingDisputeWindow: false,
             latestInboundMessageBlockHash:
@@ -429,6 +460,114 @@ export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
             lastInboundMessageBlockHeight: inboundHead.height
         });
         return { stateProof, auditingData };
+    }
+
+    /**
+     * The calldata bytes of the kill of `dispute` by an `InvalidDisputeReason`
+     * proof over `latestStateSnapshot`, sent alone: src's
+     * `DisputeFraudProofService` builds the dispute fraud proof and the
+     * dispute manager encodes it.
+     */
+    invalidReasonKillBytes(
+        dispute: DisputeStruct,
+        latestStateSnapshot: StateSnapshotStruct
+    ): number {
+        const disputeFraudProof = new DisputeFraudProofService(
+            this.storage,
+            this.logger
+        ).toDisputeFraudProof(dispute, {
+            type: DisputeFraudProofType.InvalidDisputeReason,
+            struct: { latestStateSnapshot }
+        });
+        return this.disputeManager.encodeKill(disputeFraudProof).killBytes;
+    }
+
+    /**
+     * The calldata bytes of the fraud proofs this host's dispute of `forkId`
+     * carries, sent alone (`applyFraudProofs`) and in one best-effort
+     * multicall with its upload, encoded from the dispute it builds now.
+     */
+    async fraudProofDeliveryBytes(
+        forkId: ForkId
+    ): Promise<{ proofsBytes: number; multicallBytes: number }> {
+        const built = await this.disputeManager.constructDispute(forkId);
+        if (!built || built.fraudProofsToApply.length === 0)
+            throw new Error(
+                `fraudProofDeliveryBytes: no dispute of fork ${forkId} with fraud proofs`
+            );
+        const manager = this.sm.stateChannelManagerContract.interface;
+        const proofsCalldata = manager.encodeFunctionData("applyFraudProofs", [
+            built.fraudProofsToApply,
+            { channelId: this.sm.channelId }
+        ]);
+        const { uploadCalldata } = this.disputeManager.encodeUpload(
+            built.dispute,
+            built.disputeConfirmation,
+            built.auditingData
+        );
+        return {
+            proofsBytes: dataLength(proofsCalldata),
+            multicallBytes: dataLength(
+                manager.encodeFunctionData("multicallBestEffortLast", [
+                    [proofsCalldata, uploadCalldata]
+                ])
+            )
+        };
+    }
+
+    /**
+     * The first conflicting-final-histories fraud proof this host stored
+     * against `participant`, as stored (its encoded proof), or null.
+     */
+    storedFinalHistoriesProof(
+        participant: Address
+    ): { encodedProof: string } | null {
+        const stored = this.storage.fraudProofs
+            .getFraudProofsForParticipant(participant)
+            .find(
+                (proof) =>
+                    Number(proof.proofType) ===
+                    toSolidityFraudProofType(
+                        FraudProofType.ConflictingFinalHistories
+                    )
+            );
+        return stored ? { encodedProof: String(stored.encodedProof) } : null;
+    }
+
+    /**
+     * The calldata bytes of `applyFraudProofs` sending every fraud proof this
+     * host stored against `participant`, read from storage without building
+     * a dispute.
+     */
+    storedFraudProofsAloneBytes(participant: Address): number {
+        const fraudProofs =
+            this.storage.fraudProofs.getFraudProofsForParticipant(participant);
+        if (fraudProofs.length === 0)
+            throw new Error(
+                `storedFraudProofsAloneBytes: no fraud proof stored against ${participant}`
+            );
+        return dataLength(
+            this.sm.stateChannelManagerContract.interface.encodeFunctionData(
+                "applyFraudProofs",
+                [fraudProofs, { channelId: this.sm.channelId }]
+            )
+        );
+    }
+
+    /** `disputeManager.encodeUpload` of the dispute `disputeConfirmation` signs. */
+    uploadEncoding(
+        disputeConfirmation: DisputeConfirmationStruct,
+        auditingData: DisputeAuditingDataStruct
+    ) {
+        const dispute = Codec.decode(
+            String(disputeConfirmation.signedDispute.encodedDispute),
+            Type.Dispute
+        );
+        return this.disputeManager.encodeUpload(
+            dispute,
+            disputeConfirmation,
+            auditingData
+        );
     }
 
     /**

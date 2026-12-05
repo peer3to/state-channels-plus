@@ -13,6 +13,7 @@ import type { HarnessControlRpcShape } from "@test/fixtures/customRpc/harnessCon
 import type { StateProofVerification } from "@test/fixtures/customRpc/harnessControl/services/query/QueryRpcMethods";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import type { PeerTestHarness } from "@test/fixtures/PeerTestHarness";
+import { leaveUnposted } from "@test/fixtures/UnpostedExitStaging";
 import { MathTestSession } from "@test/harness";
 import { slotAccountIndex } from "@test/harness/core/slotAccounts";
 import type { TestPeer } from "@test/harness/core/types";
@@ -33,6 +34,29 @@ export function proofHeights(payload: SyncPayload): number[][] {
             (confirmation) => Block.fromBlockConfirmation(confirmation).height
         )
     );
+}
+
+/**
+ * The block hash at `height` in a served payload's proof and its signers
+ * (author and confirmations, sorted) over every occurrence of that block.
+ */
+export function servedBlockEvidence(
+    payload: SyncPayload,
+    height: number
+): { hash: string; signers: string[] } | null {
+    let hash: string | null = null;
+    // the signer addresses of the block's copies
+    const signers = new Set<string>();
+    for (const milestone of payload.stateProof.milestones)
+        for (const confirmation of milestone.blockConfirmations) {
+            const block = Block.fromBlockConfirmation(confirmation);
+            if (block.height !== height) continue;
+            hash = String(block.hash);
+            signers.add(String(block.author));
+            for (const signer of block.confirmationSignerAddresses)
+                signers.add(String(signer));
+        }
+    return hash === null ? null : { hash, signers: [...signers].sort() };
 }
 
 /** The first block height of each milestone of a proof projection. */
@@ -210,10 +234,7 @@ export async function missingBlockHeights(
     const missing: number[] = [];
     for (let height = from; height <= to; height++)
         if (
-            (await h
-                .control(peer)
-                .query.getBlockHashAt(forkId, height)
-                .request()) === null
+            !(await h.control(peer).query.isBlockHeld(forkId, height).request())
         )
             missing.push(height);
     return missing;
@@ -250,62 +271,52 @@ export async function addSyncOnlyObserverAtGenesis(
 }
 
 /**
- * Two founders, optionally a sync-only observer, then a spectator joins
- * through `joinChannel`; its promotion block is the participant change.
- * `postPromotionBlocks` final blocks follow. Returns the participants, the
- * change height and the head.
+ * `remainingCount` founders that stay (peers 0..) and one more that leaves,
+ * optionally a sync-only observer. After one final block per founder the last
+ * founder leaves and its exit snapshot post never runs, so the chain anchor
+ * stays the fork genesis and the exit hop stays in the stored proofs.
+ * `postExitBlocks` final blocks follow. Returns the remaining participants,
+ * the exit height and the head.
  */
-export async function stagePromotedChannel(
+export async function stageExitedChannel(
     h: MathPeerTestHarness,
     options: {
-        postPromotionBlocks: number;
+        remainingCount: number;
+        postExitBlocks: number;
         syncOnlyObserver?: boolean;
     }
 ) {
-    await h.lifecycle.start(2, 0);
+    const leaverIndex = options.remainingCount;
+    const founders = Array.from(
+        { length: options.remainingCount + 1 },
+        (_, index) => index
+    );
+    await h.lifecycle.start(founders.length, 0);
     // `keepOnlyAuthorSignatures` settles the confirmations the founders admit.
     for (const peer of h.peers)
         await h.control(peer).stub.recordConfirmationOperations().request();
     const observer = options.syncOnlyObserver
         ? await addSyncOnlyObserverAtGenesis(h)
         : undefined;
-    const { peer: joiner } = await h.join.addSpectatorAuthoring({
-        authoringPeerIndices: [0, 1],
-        minimumBlocks: 2,
-        maximumBlocks: 18,
+    await h.dispute.suppressDisputeInitiation([leaverIndex]);
+    await h.transition.advanceState({
+        count: founders.length,
+        waitForPeers: founders,
         waitForFinalization: true
     });
-    await h.assert.sync.peersInSyncWait({
-        peerIndices: [0, 1, joiner.index]
+    const { exitHeight: changeHeight, remaining: participants } =
+        await leaveUnposted(h, leaverIndex, founders);
+    await h.transition.advanceState({
+        count: options.postExitBlocks,
+        waitForPeers: participants,
+        waitForFinalization: true
     });
-    await h.join.joinChannelWait({ joiner });
-    await h.transition.keepAuthoringUntilPeersStatus({
-        peerIndices: [joiner.index],
-        status: Status.PARTICIPATING,
-        waitForPeers: [0, 1],
-        maximumBlocks: 20
-    });
-    const participants = [0, 1, joiner.index];
-    if (options.postPromotionBlocks > 0)
-        await h.transition.advanceState({
-            count: options.postPromotionBlocks,
-            waitForPeers: participants,
-            waitForFinalization: true
-        });
     await h.assert.sync.peersInSyncWait({ peerIndices: participants });
     const forkId = h.activeForkId!;
-    const changeHeight = (
-        await h
-            .control(h.getPeer(0))
-            .query.getParticipantChangeHeights(forkId)
-            .request()
-    ).at(-1);
-    if (changeHeight === undefined)
-        throw new Error("The promotion recorded no participant change");
     return {
         forkId,
         participants,
-        joiner: h.getPeer(joiner.index),
+        leaverIndex,
         observer,
         changeHeight,
         tip: await latestHeight(h, h.getPeer(0), forkId)
@@ -320,7 +331,7 @@ export async function stagePromotedChannel(
  * merge the removed signatures back. The confirmation operations the peer
  * admitted before that settle next, and the strip runs once after them. The
  * peer records its confirmation operations since before these blocks'
- * confirmations arrived (`stagePromotedChannel` records on the founders).
+ * confirmations arrived (`stageExitedChannel` records on the founders).
  */
 export async function keepOnlyAuthorSignatures(
     h: MathPeerTestHarness,
@@ -343,38 +354,39 @@ export async function keepOnlyAuthorSignatures(
         .control(peer)
         .stub.settleConfirmationOperations(blockHashes)
         .request();
-    await h.execOnHost(
+    const isCopyQueued = await h.execOnHost(
         peer,
-        async (sm, args) => {
-            const blocks = sm.storage.blocks;
-            for (const height of args.heights) {
-                const block = blocks.getBlock(args.forkId, height);
-                if (!block) throw new Error(`No stored block at ${height}`);
-                // a queued copy would merge its signatures back later
-                if (sm.storage.queues.getQueuedEntry(block.hash))
-                    throw new Error(`A copy of block ${height} is queued`);
-                blocks.deleteBlock(args.forkId, height);
-                blocks.storeBlock(block.authorSignedCopy());
-            }
-        },
-        { forkId, heights }
+        // a queued copy would merge its signatures back later
+        (sm, args) =>
+            args.blockHashes.some(
+                (blockHash) => !!sm.storage.queues.getQueuedEntry(blockHash)
+            ),
+        { blockHashes }
     );
+    if (isCopyQueued) throw new Error("A copy of a block is queued");
+    for (const height of heights)
+        await h
+            .control(peer)
+            .stub.keepOnlyBlockSignature(forkId, height)
+            .request();
 }
 
 /**
- * `stagePromotedChannel` with three final blocks after the promotion, then
- * peer 0 keeps only author signatures from the change block to its head. The
- * change hop is then proven by the authors of the blocks after it, and the
- * backward search proves a later final point whose support run overlaps the
- * change run. The participants stop running writer-timeout checks, so the
- * idle channel can be inspected. Returns peer 0's reconstructed proof.
+ * `stageExitedChannel` (two participants remain) with two final blocks after
+ * the exit, then peer 0 keeps only author signatures from the change block to
+ * its head. The change hop is then proven by the authors of the blocks from
+ * it on, and the backward search proves a later final point whose support
+ * run overlaps the change run. Peer 0 then rebuilds its stored proof over the
+ * stripped blocks. The participants stop running writer-timeout checks, so
+ * the idle channel can be inspected. Returns peer 0's reconstructed proof.
  */
 export async function stageOverlappingSupport(
     h: MathPeerTestHarness,
     options: { syncOnlyObserver: boolean }
 ) {
-    const staged = await stagePromotedChannel(h, {
-        postPromotionBlocks: 3,
+    const staged = await stageExitedChannel(h, {
+        remainingCount: 2,
+        postExitBlocks: 2,
         syncOnlyObserver: options.syncOnlyObserver
     });
     const { forkId, changeHeight, tip } = staged;
@@ -389,6 +401,8 @@ export async function stageOverlappingSupport(
             (_, offset) => changeHeight + offset
         )
     );
+    // the stored proof was advanced over the fully signed blocks
+    await h.control(h.getPeer(0)).stub.rebuildStoredProof(forkId).request();
     const proof = await reconstructedProof(h, 0, forkId);
     const runs = proof.milestoneConfirmationHeights;
     const changeRun = runs.at(-2);
@@ -606,14 +620,17 @@ export async function postSnapshotSeenBy(
 }
 
 /**
- * `stagePromotedChannel` (two final blocks after the change), then peer 0's
+ * `stageExitedChannel` (two final blocks after the exit), then peer 0's
  * local diamond stops applying StateSnapshotUpdated logs, peer 1 posts the
  * snapshot of the head (the anchor, above the change), and two more final
  * blocks follow. Peer 0's mirror still has no anchor; the chain and every
  * other mirror do. `release` applies the held logs to peer 0's mirror.
  */
 export async function stageLaggingConstructionMirror(h: MathPeerTestHarness) {
-    const staged = await stagePromotedChannel(h, { postPromotionBlocks: 2 });
+    const staged = await stageExitedChannel(h, {
+        remainingCount: 2,
+        postExitBlocks: 2
+    });
     const { forkId, participants } = staged;
     const held = await h.mirror.holdUpdates(0, "onStateSnapshotUpdated");
     const anchor = await postSnapshotSeenBy(
@@ -655,11 +672,7 @@ export async function stageUnpostedLeave(h: MathPeerTestHarness) {
     await h.lifecycle.start(4, 0);
     await h.transition.advanceState({ count: 2 });
     const leaverIndex = (await h.query.getNextPeerToWrite()).index;
-    await h.rpcStub.recordScheduledTasks(leaverIndex, {
-        suppressPrefix: "exit snapshot post"
-    });
-    await h.transition.participantLeaveStateTransition({ leaverIndex });
-    const remaining = [0, 1, 2, 3].filter((index) => index !== leaverIndex);
+    const { remaining } = await leaveUnposted(h, leaverIndex, [0, 1, 2, 3]);
     await h.transition.advanceState({
         count: 2,
         waitForPeers: remaining,
@@ -677,28 +690,6 @@ export async function stageUnpostedLeave(h: MathPeerTestHarness) {
     if (changeHeight === undefined)
         throw new Error("The leave recorded no participant change");
     return { forkId, leaverIndex, remaining, changeHeight };
-}
-
-/**
- * Prune the peer's history below `anchorHeight` with the test-harness
- * prunes: first the snapshots and application states of the blocks below
- * it, then those blocks. The anchor block, its snapshot and state, and the
- * fork genesis stay. Returns the pruned block heights and snapshot hashes.
- */
-export async function pruneBelowAnchor(
-    h: MathPeerTestHarness,
-    peer: Peer,
-    forkId: ForkId,
-    anchorHeight: number
-) {
-    const stub = h.control(peer).stub;
-    const { prunedSnapshotHashes } = await stub
-        .pruneStoredSnapshotsBelowAnchor(forkId, anchorHeight)
-        .request();
-    const { prunedHeights } = await stub
-        .pruneStoredBlocksBelowAnchor(forkId, anchorHeight)
-        .request();
-    return { prunedHeights, prunedSnapshotHashes };
 }
 
 /**

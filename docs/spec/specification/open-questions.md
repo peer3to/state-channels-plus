@@ -16,41 +16,58 @@ Existing `OQ-*` IDs are preserved; new questions use the layer-scoped namespace 
 
 ## Index
 
-| ID                                                                                         | Question                                                                                                                                                    | Source                                        | Affected documents                                                                                                                                                                                                         | Status                            |
-| ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| [`OQ-1-NTJBA1`](open-questions.md#oq-1-ntjba1)                                             | Exact kill-period and dispute-fraud-proof slashing semantics                                                                                                | Specification analysis                        | [protocol/disputes.md](./disputes/disputes.md), [protocol/fraud-proofs.md](./disputes/fraud-proofs.md)                                                                                                                     | Open                              |
-| [`OQ-2-7WTV16`](open-questions.md#oq-2-7wtv16)                                             | Penalty for submitting an invalid fraud proof                                                                                                               | Specification analysis                        | [protocol/fraud-proofs.md](./disputes/fraud-proofs.md)                                                                                                                                                                     | Resolved                          |
-| [`OQ-3-1AHKGW`](open-questions.md#oq-3-1ahkgw)                                             | Leader election beyond round-robin: revert attribution, long-range proofs                                                                                   | Specification analysis                        | [protocol/finality.md](./protocol-model/finality.md), [protocol/state-proofs.md](./disputes/state-proofs.md)                                                                                                               | Open                              |
-| [`OQ-6-4JPNE5`](open-questions.md#oq-6-4jpne5)                                             | P2P gossip rate-limiting policy                                                                                                                             | Specification analysis                        | [security/trust-model.md](./security/trust-model.md)                                                                                                                                                                       | Open                              |
-| [`OQ-7-M5G9M3`](open-questions.md#oq-7-m5g9m3)                                             | Whether adjudication requires a self-call-only authorization boundary                                                                                       | Specification analysis                        | [security/trust-model.md](./security/trust-model.md)                                                                                                                                                                       | Open                              |
-| [`OQ-8-PEYAAQ`](open-questions.md#oq-8-peyaaq)                                             | Clock-skew and bias values to be validated empirically                                                                                                      | Specification analysis                        | [protocol/time.md](./protocol-model/time.md)                                                                                                                                                                               | Open                              |
-| [`OQ-9-XR1MFS`](open-questions.md#oq-9-xr1mfs)                                             | Timeout precedence edge rules: same-fork definition, height comparison, evidence timing                                                                     | Specification analysis                        | [protocol/disputes.md](./disputes/disputes.md)                                                                                                                                                                             | Resolved                          |
-| [`OQ-10-04YNC4`](open-questions.md#oq-10-04ync4)                                           | Spectate/join failure-point details: deadlines, refunds, forced-inclusion proof                                                                             | Specification analysis                        | [protocol/cross-layer-messages.md](./settlement/cross-layer-messages.md)                                                                                                                                                   | Partially resolved                |
-| [`OQ-11-38S3SE`](open-questions.md#oq-11-38s3se)                                           | Channel-balance invariant: definition per balance model and check points                                                                                    | Specification analysis                        | [protocol/cross-layer-messages.md](./settlement/cross-layer-messages.md), [concepts/state-machines.md](./protocol-model/state-machines.md)                                                                                 | Open                              |
-| [`OQ-12-B45Q7N`](open-questions.md#oq-12-b45q7n)                                           | Book-like overview vs. tree as the authoritative reference                                                                                                  | Specification analysis                        | [README.md](../README.md), [governance.md](../governance.md)                                                                                                                                                               | Provisionally resolved            |
-| [`OQ-16-6AVF5B`](open-questions.md#oq-16-6avf5b)                                           | Slash-set lifetime: cleared on channel-storage clear, questioned in code                                                                                    | Code                                          | [protocol/fraud-proofs.md](./disputes/fraud-proofs.md)                                                                                                                                                                     | Open                              |
-| [`OQ-18-2NK97T`](open-questions.md#oq-18-2nk97t)                                           | Whether removal and slashing use the same canonical exit-recording behavior                                                                                 | Specification analysis                        | [concepts/state-machines.md](./protocol-model/state-machines.md)                                                                                                                                                           | Resolved (implemented 2026-09-07) |
-| [`OQ-20-Z9361V`](open-questions.md#oq-20-z9361v)                                           | Outbound stream is not yet general-purpose; withdraw failure wedges snapshot advance; residual funds on close                                               | Code                                          | [protocol/cross-layer-messages.md](./settlement/cross-layer-messages.md)                                                                                                                                                   | Open                              |
-| [`OQ-26-XH59SP`](open-questions.md#oq-26-xh59sp)                                           | Whether every adjudication path generically enforces next-author authorization                                                                              | Specification analysis                        | [concepts/state-machines.md](./protocol-model/state-machines.md)                                                                                                                                                           | Open                              |
-| [`OQ-27-GT4W09`](open-questions.md#oq-27-gt4w09)                                           | Reducer eligibility check is disabled in `reduceAndFinalize` — anyone can reduce                                                                            | Code                                          | [protocol/disputes.md](./disputes/disputes.md)                                                                                                                                                                             | Open                              |
-| [`OQ-28-RP46PW`](open-questions.md#oq-28-rp46pw)                                           | Equal-height reduction tie-break by smaller block hash — unapproved rule, hash-grinding surface                                                             | Code                                          | [protocol/disputes.md](./disputes/disputes.md)                                                                                                                                                                             | Open                              |
-| [`OQ-29-EFY4NF`](open-questions.md#oq-29-efy4nf)                                           | No signature domain separation: signatures replayable across deployments/chains                                                                             | Code                                          | security/open-security-review.md                                                                                                                                                                                           | Open                              |
-| [`OQ-32-5NDD24`](open-questions.md#oq-32-5ndd24)                                           | Proof and audit size bounds (milestones, tail blocks, signatures, auditing bytes, replay gas)                                                               | Specification analysis                        | [protocol/state-proofs.md](./disputes/state-proofs.md), [security/data-availability.md](./security/data-availability.md)                                                                                                   | Open                              |
-| [`OQ-33-1N5BY1`](open-questions.md#oq-33-1n5by1)                                           | Maximum participant count and required enforcement boundary                                                                                                 | Specification analysis                        | [security/trust-model.md](./security/trust-model.md)                                                                                                                                                                       | Open                              |
-| [`OQ-34-FY08V2`](open-questions.md#oq-34-fy08v2)                                           | RPC boundary decisions: protocol versioning, ban persistence, and failure-outcome policy                                                                    | Code and specification                        | [peer-communication/rpc.md](./peer-communication/rpc.md)                                                                                                                                                                   | Open                              |
-| [`OQ-38-EY27T5`](open-questions.md#oq-38-ey27t5)                                           | Runtime budgets and targets under the mid-range-phone envelope; multi-peer test scheduling determinism and isolation                                        | Code and specification                        | runtime/execution.md                                                                                                                                                                                                       | Open                              |
-| [`OQ-39-C3EAMN`](open-questions.md#oq-39-c3eamn)                                           | Reduce: stateful (reads on-chain slashes / inbound tip) vs stateless fold over the committed dispute inputs                                                 | Engineer question                             | [protocol/disputes.md](./disputes/disputes.md)                                                                                                                                                                             | Open                              |
-| [`OQ-40-M12S72`](open-questions.md#oq-40-m12s72)                                           | `challengeDisputeReduction`: dormant scaffolding for optimistic reduction, or dead code to remove                                                           | Specification analysis                        | [protocol/disputes.md](./disputes/disputes.md)                                                                                                                                                                             | Open                              |
-| [`OQ-43-HWRTNF`](open-questions.md#oq-43-hwrtnf)                                           | Delegated contest authorization: a keyless watchtower can only kill invalid disputes via fraud proofs - opening contests requires the participant's own key | Engineer question                             | [security/trust-model.md](./security/trust-model.md)                                                                                                                                                                       | Open                              |
-| [`OQ-44-3Y5MD7`](open-questions.md#oq-44-3y5md7)                                           | Watchtower deployment shape: an ordinary peer with spectator-equivalent access, versus a distinct delegate role                                             | Engineer question                             | [security/trust-model.md](./security/trust-model.md)                                                                                                                                                                       | Open                              |
-| [`OQ-45-ACZCDE`](open-questions.md#oq-45-aczcde)                                           | Subjective post-authentication engagement policy: how a node decides whether to keep interacting with a proven identity                                     | Engineer direction                            | [peer-communication/handshake.md](./peer-communication/handshake.md), [peer-communication/synchronization.md](./peer-communication/synchronization.md)                                                                     | Open                              |
-| [`OQ-SPEC-LOBBY-1-D65YTT`](open-questions.md#oq-spec-lobby-1-d65ytt)                       | Per-transport cap and overflow outcome for deferred pre-readiness RPC admission                                                                             | Security hardening                            | [peer-communication/rpc.md](./peer-communication/rpc.md), [peer-communication/channel-negotiation.md](./peer-communication/channel-negotiation.md)                                                                         | Open                              |
-| [`OQ-SPEC-OPEN-1-12RH7A`](open-questions.md#oq-spec-open-1-12rh7a)                         | Whether the base-layer open operation must reject opening terms whose deadline has passed                                                                   | Security review                               | [enforcement/admission-and-funds.md](./enforcement/admission-and-funds.md), [settlement/lifecycle.md](./settlement/lifecycle.md), [peer-communication/channel-negotiation.md](./peer-communication/channel-negotiation.md) | Resolved                          |
-| [`OQ-SPEC-OPEN-2-YQTTTB`](open-questions.md#oq-spec-open-2-yqtttb)                         | Minimum time an opening proposal's deadline must leave before the higher peer signs and submits                                                             | Security review                               | [peer-communication/channel-negotiation.md](./peer-communication/channel-negotiation.md)                                                                                                                                   | Resolved                          |
-| [`OQ-SPEC-SPECTATOR-RELAY-1-V6F216`](open-questions.md#oq-spec-spectator-relay-1-v6f216)   | Future spectator relaying                                                                                                                                   | Plan                                          | Current queue admission and optional promotion                                                                                                                                                                             | Future; non-blocking              |
-| [`OQ-SPEC-JOIN-REJOIN-1-D506RT`](open-questions.md#oq-spec-join-rejoin-1-d506rt)           | Rejoin after eviction collects against the disputed snapshot                                                                                                | Shared poker client manager plan (2026-10-26) | [peer-communication/join-authorization.md](./peer-communication/join-authorization.md)                                                                                                                                     | Open (later)                      |
-| [`OQ-SPEC-REDUCE-SPECTATOR-1-1YWDC5`](open-questions.md#oq-spec-reduce-spectator-1-1ywdc5) | Spectator reduction without the reduced latest state snapshot                                                                                               | Shared poker client manager plan (2026-10-26) | [disputes/dispute-processing.md](./disputes/dispute-processing.md), [peer-communication/synchronization.md](./peer-communication/synchronization.md)                                                                       | Resolved                          |
-| [`OQ-SPEC-RELAY-1-SW2BKP`](open-questions.md#oq-spec-relay-1-sw2bkp)                       | Confirmation re-broadcast volume delays counter-signatures past the agreement window                                                                        | Six-player browser game (2026-10-27)          | [peer-communication/block-gossip.md](./peer-communication/block-gossip.md)                                                                                                                                                 | Open (later)                      |
+| ID                                                                                         | Question                                                                                                                                                    | Source                                        | Affected documents                                                                                                                                                                                                         | Status                                                                                                                                              |
+| ------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`OQ-1-NTJBA1`](open-questions.md#oq-1-ntjba1)                                             | Exact kill-period and dispute-fraud-proof slashing semantics                                                                                                | Specification analysis                        | [protocol/disputes.md](./disputes/disputes.md), [protocol/fraud-proofs.md](./disputes/fraud-proofs.md)                                                                                                                     | Open                                                                                                                                                |
+| [`OQ-2-7WTV16`](open-questions.md#oq-2-7wtv16)                                             | Penalty for submitting an invalid fraud proof                                                                                                               | Specification analysis                        | [protocol/fraud-proofs.md](./disputes/fraud-proofs.md)                                                                                                                                                                     | Resolved                                                                                                                                            |
+| [`OQ-3-1AHKGW`](open-questions.md#oq-3-1ahkgw)                                             | Leader election beyond round-robin: revert attribution, long-range proofs                                                                                   | Specification analysis                        | [protocol/finality.md](./protocol-model/finality.md), [protocol/state-proofs.md](./disputes/state-proofs.md)                                                                                                               | Open                                                                                                                                                |
+| [`OQ-6-4JPNE5`](open-questions.md#oq-6-4jpne5)                                             | P2P gossip rate-limiting policy                                                                                                                             | Specification analysis                        | [security/trust-model.md](./security/trust-model.md)                                                                                                                                                                       | Open                                                                                                                                                |
+| [`OQ-7-M5G9M3`](open-questions.md#oq-7-m5g9m3)                                             | Whether adjudication requires a self-call-only authorization boundary                                                                                       | Specification analysis                        | [security/trust-model.md](./security/trust-model.md)                                                                                                                                                                       | Open                                                                                                                                                |
+| [`OQ-8-PEYAAQ`](open-questions.md#oq-8-peyaaq)                                             | Clock-skew and bias values to be validated empirically                                                                                                      | Specification analysis                        | [protocol/time.md](./protocol-model/time.md)                                                                                                                                                                               | Open                                                                                                                                                |
+| [`OQ-9-XR1MFS`](open-questions.md#oq-9-xr1mfs)                                             | Timeout precedence edge rules: same-fork definition, height comparison, evidence timing                                                                     | Specification analysis                        | [protocol/disputes.md](./disputes/disputes.md)                                                                                                                                                                             | Resolved                                                                                                                                            |
+| [`OQ-10-04YNC4`](open-questions.md#oq-10-04ync4)                                           | Spectate/join failure-point details: deadlines, refunds, forced-inclusion proof                                                                             | Specification analysis                        | [protocol/cross-layer-messages.md](./settlement/cross-layer-messages.md)                                                                                                                                                   | Partially resolved                                                                                                                                  |
+| [`OQ-11-38S3SE`](open-questions.md#oq-11-38s3se)                                           | Channel-balance invariant: definition per balance model and check points                                                                                    | Specification analysis                        | [protocol/cross-layer-messages.md](./settlement/cross-layer-messages.md), [concepts/state-machines.md](./protocol-model/state-machines.md)                                                                                 | Open                                                                                                                                                |
+| [`OQ-12-B45Q7N`](open-questions.md#oq-12-b45q7n)                                           | Book-like overview vs. tree as the authoritative reference                                                                                                  | Specification analysis                        | [README.md](../README.md), [governance.md](../governance.md)                                                                                                                                                               | Provisionally resolved                                                                                                                              |
+| [`OQ-16-6AVF5B`](open-questions.md#oq-16-6avf5b)                                           | Slash-set lifetime: cleared on channel-storage clear, questioned in code                                                                                    | Code                                          | [protocol/fraud-proofs.md](./disputes/fraud-proofs.md)                                                                                                                                                                     | Open                                                                                                                                                |
+| [`OQ-18-2NK97T`](open-questions.md#oq-18-2nk97t)                                           | Whether removal and slashing use the same canonical exit-recording behavior                                                                                 | Specification analysis                        | [concepts/state-machines.md](./protocol-model/state-machines.md)                                                                                                                                                           | Resolved (implemented 2026-09-07)                                                                                                                   |
+| [`OQ-20-Z9361V`](open-questions.md#oq-20-z9361v)                                           | Outbound stream is not yet general-purpose; withdraw failure wedges snapshot advance; residual funds on close                                               | Code                                          | [protocol/cross-layer-messages.md](./settlement/cross-layer-messages.md)                                                                                                                                                   | Open                                                                                                                                                |
+| [`OQ-26-XH59SP`](open-questions.md#oq-26-xh59sp)                                           | Whether every adjudication path generically enforces next-author authorization                                                                              | Specification analysis                        | [concepts/state-machines.md](./protocol-model/state-machines.md)                                                                                                                                                           | Open                                                                                                                                                |
+| [`OQ-27-GT4W09`](open-questions.md#oq-27-gt4w09)                                           | Reducer eligibility check is disabled in `reduceAndFinalize` — anyone can reduce                                                                            | Code                                          | [protocol/disputes.md](./disputes/disputes.md)                                                                                                                                                                             | Open                                                                                                                                                |
+| [`OQ-28-RP46PW`](open-questions.md#oq-28-rp46pw)                                           | Equal-height reduction tie-break by smaller block hash — unapproved rule, hash-grinding surface                                                             | Code                                          | [protocol/disputes.md](./disputes/disputes.md)                                                                                                                                                                             | Open                                                                                                                                                |
+| [`OQ-29-EFY4NF`](open-questions.md#oq-29-efy4nf)                                           | No signature domain separation: signatures replayable across deployments/chains                                                                             | Code                                          | security/open-security-review.md                                                                                                                                                                                           | Open                                                                                                                                                |
+| [`OQ-32-5NDD24`](open-questions.md#oq-32-5ndd24)                                           | Proof and audit size bounds (milestones, tail blocks, signatures, auditing bytes, replay gas)                                                               | Specification analysis                        | [protocol/state-proofs.md](./disputes/state-proofs.md), [security/data-availability.md](./security/data-availability.md)                                                                                                   | Open                                                                                                                                                |
+| [`OQ-33-1N5BY1`](open-questions.md#oq-33-1n5by1)                                           | Maximum participant count and required enforcement boundary                                                                                                 | Specification analysis                        | [security/trust-model.md](./security/trust-model.md)                                                                                                                                                                       | Open                                                                                                                                                |
+| [`OQ-34-FY08V2`](open-questions.md#oq-34-fy08v2)                                           | RPC boundary decisions: protocol versioning, ban persistence, and failure-outcome policy                                                                    | Code and specification                        | [peer-communication/rpc.md](./peer-communication/rpc.md)                                                                                                                                                                   | Open                                                                                                                                                |
+| [`OQ-38-EY27T5`](open-questions.md#oq-38-ey27t5)                                           | Runtime budgets and targets under the mid-range-phone envelope; multi-peer test scheduling determinism and isolation                                        | Code and specification                        | runtime/execution.md                                                                                                                                                                                                       | Open                                                                                                                                                |
+| [`OQ-39-C3EAMN`](open-questions.md#oq-39-c3eamn)                                           | Reduce: stateful (reads on-chain slashes / inbound tip) vs stateless fold over the committed dispute inputs                                                 | Engineer question                             | [protocol/disputes.md](./disputes/disputes.md)                                                                                                                                                                             | Open                                                                                                                                                |
+| [`OQ-40-M12S72`](open-questions.md#oq-40-m12s72)                                           | `challengeDisputeReduction`: dormant scaffolding for optimistic reduction, or dead code to remove                                                           | Specification analysis                        | [protocol/disputes.md](./disputes/disputes.md)                                                                                                                                                                             | Open                                                                                                                                                |
+| [`OQ-43-HWRTNF`](open-questions.md#oq-43-hwrtnf)                                           | Delegated contest authorization: a keyless watchtower can only kill invalid disputes via fraud proofs - opening contests requires the participant's own key | Engineer question                             | [security/trust-model.md](./security/trust-model.md)                                                                                                                                                                       | Open                                                                                                                                                |
+| [`OQ-44-3Y5MD7`](open-questions.md#oq-44-3y5md7)                                           | Watchtower deployment shape: an ordinary peer with spectator-equivalent access, versus a distinct delegate role                                             | Engineer question                             | [security/trust-model.md](./security/trust-model.md)                                                                                                                                                                       | Open                                                                                                                                                |
+| [`OQ-45-ACZCDE`](open-questions.md#oq-45-aczcde)                                           | Subjective post-authentication engagement policy: how a node decides whether to keep interacting with a proven identity                                     | Engineer direction                            | [peer-communication/handshake.md](./peer-communication/handshake.md), [peer-communication/synchronization.md](./peer-communication/synchronization.md)                                                                     | Open                                                                                                                                                |
+| [`OQ-SPEC-LOBBY-1-D65YTT`](open-questions.md#oq-spec-lobby-1-d65ytt)                       | Per-transport cap and overflow outcome for deferred pre-readiness RPC admission                                                                             | Security hardening                            | [peer-communication/rpc.md](./peer-communication/rpc.md), [peer-communication/channel-negotiation.md](./peer-communication/channel-negotiation.md)                                                                         | Open                                                                                                                                                |
+| [`OQ-SPEC-OPEN-1-12RH7A`](open-questions.md#oq-spec-open-1-12rh7a)                         | Whether the base-layer open operation must reject opening terms whose deadline has passed                                                                   | Security review                               | [enforcement/admission-and-funds.md](./enforcement/admission-and-funds.md), [settlement/lifecycle.md](./settlement/lifecycle.md), [peer-communication/channel-negotiation.md](./peer-communication/channel-negotiation.md) | Resolved                                                                                                                                            |
+| [`OQ-SPEC-OPEN-2-YQTTTB`](open-questions.md#oq-spec-open-2-yqtttb)                         | Minimum time an opening proposal's deadline must leave before the higher peer signs and submits                                                             | Security review                               | [peer-communication/channel-negotiation.md](./peer-communication/channel-negotiation.md)                                                                                                                                   | Resolved                                                                                                                                            |
+| [`OQ-SPEC-SPECTATOR-RELAY-1-V6F216`](open-questions.md#oq-spec-spectator-relay-1-v6f216)   | Future spectator relaying                                                                                                                                   | Plan                                          | Current queue admission and optional promotion                                                                                                                                                                             | Future; non-blocking                                                                                                                                |
+| [`OQ-SPEC-JOIN-REJOIN-1-D506RT`](open-questions.md#oq-spec-join-rejoin-1-d506rt)           | Rejoin after eviction collects against the disputed snapshot                                                                                                | Shared poker client manager plan (2026-10-26) | [peer-communication/join-authorization.md](./peer-communication/join-authorization.md)                                                                                                                                     | Open (later)                                                                                                                                        |
+| [`OQ-SPEC-REDUCE-SPECTATOR-1-1YWDC5`](open-questions.md#oq-spec-reduce-spectator-1-1ywdc5) | Spectator reduction without the reduced latest state snapshot                                                                                               | Shared poker client manager plan (2026-10-26) | [disputes/dispute-processing.md](./disputes/dispute-processing.md), [peer-communication/synchronization.md](./peer-communication/synchronization.md)                                                                       | Resolved                                                                                                                                            |
+| [`OQ-SPEC-RELAY-1-SW2BKP`](open-questions.md#oq-spec-relay-1-sw2bkp)                       | Confirmation re-broadcast volume delays counter-signatures past the agreement window                                                                        | Six-player browser game (2026-10-27)          | [peer-communication/block-gossip.md](./peer-communication/block-gossip.md)                                                                                                                                                 | Open (later)                                                                                                                                        |
+| [`OQ-SPEC-PROOFSTORE-1-H52WPZ`](open-questions.md#oq-spec-proofstore-1-h52wpz)             | Retention rule for pruning below the on-chain snapshot                                                                                                      | Specification analysis                        | [storage/proof-store.md](./storage/proof-store.md), [storage/durability.md](./storage/durability.md)                                                                                                                       | Decided (design owner)                                                                                                                              |
+| [`OQ-SPEC-PROOFSTORE-2-218XFC`](open-questions.md#oq-spec-proofstore-2-218xfc)             | Pruning above the anchor and lost exact-height checks                                                                                                       | Specification analysis                        | [storage/proof-store.md](./storage/proof-store.md), [storage/durability.md](./storage/durability.md)                                                                                                                       | Decided (design owner)                                                                                                                              |
+| [`OQ-SPEC-PROOFSTORE-3-GB6462`](open-questions.md#oq-spec-proofstore-3-gb6462)             | Which membership hops the stored proof keeps                                                                                                                | Specification analysis                        | [storage/proof-store.md](./storage/proof-store.md), [disputes/state-proofs.md](./disputes/state-proofs.md)                                                                                                                 | Decided (design owner); reading decided (2026-12-04)                                                                                                |
+| [`OQ-SPEC-PROOFSTORE-4-WJWVVW`](open-questions.md#oq-spec-proofstore-4-wjwvvw)             | Merging a received proof into a stored proof it does not extend                                                                                             | Specification analysis                        | [storage/proof-store.md](./storage/proof-store.md), [peer-communication/synchronization.md](./peer-communication/synchronization.md)                                                                                       | Decided (design owner)                                                                                                                              |
+| [`OQ-SPEC-PROOFSTORE-5-KCS7YG`](open-questions.md#oq-spec-proofstore-5-kcs7yg)             | Old-fork data after a fork change                                                                                                                           | Specification analysis                        | [storage/proof-store.md](./storage/proof-store.md)                                                                                                                                                                         | Decided (2026-12-04)                                                                                                                                |
+| [`OQ-SPEC-PROOFSTORE-6-GKNPTT`](open-questions.md#oq-spec-proofstore-6-gknptt)             | Full-state retention                                                                                                                                        | Specification analysis                        | [storage/proof-store.md](./storage/proof-store.md), [storage/snapshots-and-states.md](./storage/snapshots-and-states.md)                                                                                                   | Decided (design owner)                                                                                                                              |
+| [`OQ-SPEC-PROOFSTORE-7-SQGB7C`](open-questions.md#oq-spec-proofstore-7-sqgb7c)             | Extending the stored proof on demand or with own finality                                                                                                   | Specification analysis                        | [storage/proof-store.md](./storage/proof-store.md)                                                                                                                                                                         | Decided (2026-12-04)                                                                                                                                |
+| [`OQ-SPEC-PROOFSTORE-8-07YFKT`](open-questions.md#oq-spec-proofstore-8-07yfkt)             | Re-rooting and base-layer finality of the adoption                                                                                                          | Specification analysis                        | [storage/proof-store.md](./storage/proof-store.md)                                                                                                                                                                         | Decided (2026-12-04)                                                                                                                                |
+| [`OQ-SPEC-PROOFSTORE-9-7CNC80`](open-questions.md#oq-spec-proofstore-9-7cnc80)             | Restart durability of the stored proof and audit results                                                                                                    | Specification analysis                        | [storage/proof-store.md](./storage/proof-store.md), [storage/durability.md](./storage/durability.md)                                                                                                                       | Decided (design owner)                                                                                                                              |
+| [`OQ-SPEC-PROOFSTORE-10-66ZDB2`](open-questions.md#oq-spec-proofstore-10-66zdb2)           | Snapshot updates that bound the stored proof                                                                                                                | Specification analysis                        | [storage/proof-store.md](./storage/proof-store.md), [disputes/fraud-proofs.md](./disputes/fraud-proofs.md)                                                                                                                 | Decided (design owner, 2026-12-04); bound proposed, for the design owner                                                                            |
+| [`OQ-SPEC-PROOFSTORE-11-9X8JFG`](open-questions.md#oq-spec-proofstore-11-9x8jfg)           | Missing-evidence policy with pruned storage                                                                                                                 | Specification analysis                        | [storage/proof-store.md](./storage/proof-store.md), [disputes/state-proofs.md](./disputes/state-proofs.md)                                                                                                                 | Decided (2026-12-04); reduce-data invariant error is follow-up (design owner)                                                                       |
+| [`OQ-SPEC-PROOFSTORE-12-HVMC6K`](open-questions.md#oq-spec-proofstore-12-hvmc6k)           | Ordering of stored-proof writers and readers                                                                                                                | Specification analysis                        | [storage/proof-store.md](./storage/proof-store.md), [peer-communication/synchronization.md](./peer-communication/synchronization.md)                                                                                       | Decided (2026-12-04)                                                                                                                                |
+| [`OQ-SPEC-KILL-SLASH-1-SKT6EY`](open-questions.md#oq-spec-kill-slash-1-skt6ey)             | Slash set of the final-history kills from a threshold-final milestone                                                                                       | Specification analysis                        | [disputes/fraud-proofs.md](./disputes/fraud-proofs.md)                                                                                                                                                                     | Decided by the design owner (review of 2026-12-04)                                                                                                  |
+| [`OQ-SPEC-OMIT-1-78TWZY`](open-questions.md#oq-spec-omit-1-78twzy)                         | The one-milestone omitted-data dispute                                                                                                                      | Specification analysis                        | [security/data-availability.md](./security/data-availability.md)                                                                                                                                                           | Decided by the design owner (review of 2026-12-04); omission-rule parts and the auditor without a last-milestone snapshot open for the design owner |
+| [`OQ-SPEC-NOTLATEST-1-HFXNSJ`](open-questions.md#oq-spec-notlatest-1-hfxnsj)               | A disputer that signed no block above its dispute                                                                                                           | Specification analysis                        | [disputes/fraud-proofs.md](./disputes/fraud-proofs.md), [disputes/state-proofs.md](./disputes/state-proofs.md)                                                                                                             | Decided (design owner, 2026-12-04)                                                                                                                  |
+| [`OQ-SPEC-SYNC-SIDECHAIN-1-XPVQ7D`](open-questions.md#oq-spec-sync-sidechain-1-xpvq7d)     | Acting on a side chain found in synchronization                                                                                                             | Specification analysis                        | [peer-communication/synchronization.md](./peer-communication/synchronization.md), [block-progression/block-processing.md](./block-progression/block-processing.md)                                                         | Decided by the design owner (review of 2026-12-04); proof shape proposed, for the design owner                                                      |
+| [`OQ-SPEC-SYNC-STALE-1-CJTJ6S`](open-questions.md#oq-spec-sync-stale-1-cjtj6s)             | Too-old sync and fork-adoption blacklist policy                                                                                                             | Specification analysis                        | [peer-communication/synchronization.md](./peer-communication/synchronization.md)                                                                                                                                           | Too-old case decided (2026-12-04); fork-adoption race accepted for now (design owner)                                                               |
 
 ## Register assumptions and constraints
 
@@ -206,9 +223,8 @@ an already proposed timeout.
    period — intended; the observation moment of non-slash inputs is immaterial.
 
 [protocol/disputes.md](./disputes/disputes.md) §5, §6.1, and §6.2 record the decisions.
-Remaining mechanics are implementation-tracked in [`OQ-14-5C8KV7` (Empty-timeout fold can suppress a real timeout)](../implementation/open-questions.md#oq-14-5c8kv7): the fold fix
-(empty timeout structs must not participate — a defect in the slash-free case) and the exact
-inclusive/exclusive boundary comparisons of the `Timeout*` dispute-fraud-proof rules.
+The exact inclusive/exclusive boundary comparisons of the `Timeout*` dispute-fraud-proof rules
+remain a mechanism question, outside this protocol decision.
 Unquantified underlying-chain timestamp-manipulation bounds relative to the protocol windows
 remain with [`OQ-8-PEYAAQ`](open-questions.md#oq-8-peyaaq) / [protocol/time.md](./protocol-model/time.md) §5.3.
 
@@ -706,12 +722,12 @@ recovery guarantee; it does not block documentation of the selected fatal-failur
 
 ## OQ-SPEC-SYNC-STALE-1-CJTJ6S — Too-old sync and fork-adoption blacklist policy
 
-Current sync rejects and blacklists a responder whose proof endpoint is below local finality, even if the peer is honestly stale or restarted. A supplied earlier start reaching the local final point is acceptable. Whether to soften the too-old policy remains open. An honest response can also race fork adoption and be blacklisted; the adoption-time policy is not selected.
+**Decided (2026-12-04): implementation choice under the design owner's earlier rule.** An old valid proof costs nothing. A valid proof whose endpoint is below local finality is not installed and gives no verdict: the responder is neither rejected nor blacklisted, and the requester keeps its state, unless the proof shows a conflict with the requester's record ([`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](peer-communication/synchronization.md#req-sync-5-m7w6jx)). An honest peer that is behind sends exactly such a proof, so it is not junk. Before this change, sync rejected and blacklisted such a responder, even when the peer was honestly stale or restarted. A supplied earlier start reaching the local final point is acceptable. An honest response can also race fork adoption and be blacklisted; that adoption-time policy predates this change. Accepted for now by the design owner (review of 2026-12-04): "an honest responder supplying verifiable proof and data should not be blacklisted merely because local reductions are ahead of on-chain settlement. … the current behavior is acceptable for now"; the fix is follow-up work outside this change.
 
 Owner: [synchronization](peer-communication/synchronization.md), its requester-anchored validation and failure
 rules. Alternatives are retaining current exclusion or defining a distinct stale/racing-response outcome with
-specified retry and attribution rules. Requested engineer decision: whether either honest stale case should
-avoid blacklisting, and under what evidence. This blocks a softer policy, not the current rejection behavior.
+specified retry and attribution rules. The too-old case is decided above. The fork-adoption race is
+accepted for now by the design owner; follow-up outside this change.
 
 Related finding: a chain block that lands during one sync verification can fail an honest payload
 ([`FIND-SYNC-8-E9K3YP`](../audit/open-findings.md#find-sync-8-e9k3yp)).
@@ -846,3 +862,450 @@ implementation
 ([BlockValidationStrategy](../implementation/source/src/stateManager/validationStrategy/BlockValidationStrategy.ts.md),
 [BlockQueueManager](../implementation/source/src/stateManager/ingest/BlockQueueManager.ts.md),
 [CalldataPostingService](../implementation/source/src/stateManager/chainFallback/CalldataPostingService.ts.md)).
+
+<a id="oq-spec-proofstore-1-h52wpz"></a>
+
+## OQ-SPEC-PROOFSTORE-1-H52WPZ — Retention rule for pruning below the on-chain snapshot
+
+**Decided by the design owner (review of 2026-11-30):** "there is no reason to make pruning optional. It should always be 'on'. ... everything that is not in that StateProof can be pruned. All the snapshots and stateMachine states can also be pruned." This replaces the earlier rule
+below, which is kept as history.
+
+**Earlier rule (2026-11-28, replaced):** option (2) with no delay. When a re-root
+writes the stored proof at a new chain anchor, the node deletes the blocks, snapshots, states and
+change points of that fork below the anchor, and when the mirror's anchor leaves a fork, that
+fork's history; neither runs while the local mirror holds a dispute on the fork. The anchor block
+with its state and the fork genesis with its state stay for synchronization serving; message
+blocks, calldata, queues, fraud proofs and the stored proof are never deleted. **Rule changed (2026-12-02):** the proof-evidence store is deleted; the audit results of a fork's disputes go when the fork is released ([`REQ-PROOFSTORE-8-R38KY5` (History pruning)](storage/proof-store.md#req-proofstore-8-r38ky5)).
+Pruning is a setting that is off by default. Rejected: (1) prune nothing, which the design owner's pruning
+rule replaces; (3) a fixed delay, since that rule prunes when the anchor advances. Consequences: a
+late signature on the anchor block reads its union without the block below; a fork left through a
+cross-fork adoption is still disputed in the mirror and keeps its history. Recorded in
+[`REQ-PROOFSTORE-8-R38KY5` (History pruning)](storage/proof-store.md#req-proofstore-8-r38ky5) and [`REQ-STOR-4-MF6FT6` (Obligation-bounded retention)](storage/durability.md#req-stor-4-mf6ft6); tests
+[`REQ-PROOFSTORE-8-R38KY5.T1.P3`](storage/proof-store.md#req-proofstore-8-r38ky5.t1.p3) and [`REQ-PROOFSTORE-8-R38KY5.T1.P5`](storage/proof-store.md#req-proofstore-8-r38ky5.t1.p5).
+**Current rule (2026-12-01), from that decision:** no setting and
+no retention besides the stored proof. The node now deletes, with every write of the stored proof, everything of the
+fork that the proof and its tail do not hold, also while the mirror holds a dispute; a left fork is
+released when the chain anchor leaves it and the node no longer executes it. The release rule of a
+left fork: Decided (2026-12-04): implementation choice under the design owner's rule.
+
+Original question: the stored proof starts at the mirrored chain anchor, so history below it is no
+longer needed by it, while other readers may still need it (open windows, synchronization duty,
+the anchor block's union, a late confirmation of the anchor block, the synchronization payload).
+Owner: [storage/proof-store.md](./storage/proof-store.md).
+
+<a id="oq-spec-proofstore-2-218xfc"></a>
+
+## OQ-SPEC-PROOFSTORE-2-218XFC — Pruning above the anchor and lost exact-height checks
+
+**Decided by the design owner (review of 2026-11-30):** "there is no reason to make pruning optional. It should always be 'on'. ... everything that is not in that StateProof can be pruned. All the snapshots and stateMachine states can also be pruned." The earlier rule below is kept as
+history.
+
+**Earlier rule (2026-11-25, from the design owner's pruning rule; sub-points 2026-11-28, replaced):** option (3). After
+each write of the stored proof, the node deletes the blocks and states above the record's anchor
+and below its final point, which the proven final hop skips; the final-point block, the tail and
+every snapshot stay until the anchor passes them. A state is deleted only when no other held
+snapshot references it. A pruned height is absent, never evidence
+([`OQ-SPEC-PROOFSTORE-11-9X8JFG`](open-questions.md#oq-spec-proofstore-11-9x8jfg)). Rejected: (1) never prune above the anchor, which the
+pruning rule's second phase replaces; (2) gaps between hops only, since the first hop skips history too. Consequences:
+same-height conflict detection, double-sign detection and exact final proofs are lost at pruned
+heights; provable heights are the stored proof's hop points and its latest point. **Current rule
+(2026-12-01), from that decision:** below the final point only the anchor and the hops with their runs
+stay, and no snapshot besides theirs ([`OQ-SPEC-PROOFSTORE-1-H52WPZ`](open-questions.md#oq-spec-proofstore-1-h52wpz)). Recorded in
+[`REQ-PROOFSTORE-8-R38KY5` (History pruning)](storage/proof-store.md#req-proofstore-8-r38ky5); tests
+[`REQ-PROOFSTORE-8-R38KY5.T1.P2`](storage/proof-store.md#req-proofstore-8-r38ky5.t1.p2) and [`REQ-PROOFSTORE-8-R38KY5.T1.P7`](storage/proof-store.md#req-proofstore-8-r38ky5.t1.p7) to [`REQ-PROOFSTORE-8-R38KY5.T1.P10`](storage/proof-store.md#req-proofstore-8-r38ky5.t1.p10).
+
+Original question: executed blocks between two hops, which no hop needs, could be pruned, losing
+exact-height checks at a pruned height. Owner: [storage/proof-store.md](./storage/proof-store.md).
+
+<a id="oq-spec-proofstore-3-gb6462"></a>
+
+## OQ-SPEC-PROOFSTORE-3-GB6462 — Which membership hops the stored proof keeps
+
+**Decided by the design owner (review of 2026-11-30):** "Doing this merge is the whole point …:
+to maintain one effective state proof that is minimal." The earlier rule below is kept as
+history.
+
+**Earlier rule (2026-11-25, replaced):** a new final point replaces the last hop
+when that hop changes no membership, and is appended otherwise. "Membership change" is defined on
+the hop's required signer union, not on the participant list: a hop whose union is exactly the
+participant set at both its ends changes nothing, so a joiner that joins and leaves inside the hop
+keeps that hop. Rejected: (b) always append, which grows every proof with each final point; (c)
+rebuild lazily on read, which re-walks history on every read and depends on history the node may
+prune. Consequences: hops that change membership accumulate until the chain anchor passes them
+([`OQ-SPEC-PROOFSTORE-10-66ZDB2`](open-questions.md#oq-spec-proofstore-10-66zdb2)). **Current rule (2026-12-01). Decided (2026-12-04): implementation choice under the design owner's
+rule.** The node reads "minimal" as fewest hops first, then fewest bytes, so a hop that the next hop
+covers is dropped, a join hop included, and only the hop of a leave can stay. The design owner on
+this rule (review of 2026-12-02, §3): "they mostly look fine to me, but this is not a final
+approval". Recorded as [`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](storage/proof-store.md#req-proofstore-2-dbn7sy); tests [`REQ-PROOFSTORE-2-DBN7SY.T1.P1`](storage/proof-store.md#req-proofstore-2-dbn7sy.t1.p1),
+[`REQ-PROOFSTORE-2-DBN7SY.T1.P2`](storage/proof-store.md#req-proofstore-2-dbn7sy.t1.p2) and [`REQ-PROOFSTORE-2-DBN7SY.T1.P3`](storage/proof-store.md#req-proofstore-2-dbn7sy.t1.p3). Affected layers: state proofs.
+
+<a id="oq-spec-proofstore-4-wjwvvw"></a>
+
+## OQ-SPEC-PROOFSTORE-4-WJWVVW — Merging a received proof into a stored proof it does not extend
+
+**Decided by the design owner (review of 2026-12-02):** alternative (2). "Fix: merge late
+signatures into hop and final blocks, and merge a verified received proof into the stored proof,
+then bring it back to minimal form." See [`REQ-PROOFSTORE-10-0TA996` (The verdict on a received proof)](storage/proof-store.md#req-proofstore-10-0ta996) for what is built:
+an extending proof merges its hops above the own final point, a proof that proves the own final point
+with a smaller form replaces the record's hops (compacted), and an agreeing proof that ends below the
+own final point gives the record its smaller hops up to that point (known, since 2026-12-02); the
+record is then in its minimal form. Late signatures on a hop block join that hop's run
+([`REQ-PROOFSTORE-9-H50Z18` (The tail and the head)](storage/proof-store.md#req-proofstore-9-h50z18)).
+A dispute audit's proof never merges. Decided by the design owner (review of 2026-12-04): "Do not
+merge audited proofs into our stored proof, even when locally verified. During auditing our view and
+proof stay unchanged: no extension, shrinking or compaction. … It does not change the separate
+sync-proof merge policy." The audit keeps only its audit result
+([`REQ-PROOFSTORE-3-FDNJYN` (Seeding from a verified synchronization)](storage/proof-store.md#req-proofstore-3-fdnjyn)).
+
+Background (before 2026-12-02). Synchronization wrote a received proof only when it extends the node's own final point or
+replaces the record from an anchor with a later final point ([`REQ-PROOFSTORE-3-FDNJYN` (Seeding from a verified synchronization)](storage/proof-store.md#req-proofstore-3-fdnjyn)). A received proof can also
+agree with the record below its final point without extending it, carry more hops than the
+minimal form keeps, or conflict with it. Owner: [storage/proof-store.md](./storage/proof-store.md). Alternatives: (1) replace only on a later
+final point (the rule before 2026-12-02); (2) merge the agreeing prefix and bring the result to the minimal form of
+[`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](storage/proof-store.md#req-proofstore-2-dbn7sy) (chosen, built); (3) keep a conflicting proof only as sync evidence (that store is deleted: a sync keeps nothing of a proof it does not install, [`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](peer-communication/synchronization.md#req-sync-5-m7w6jx)). Blocking effect
+before the merge: a record rooted at an anchor kept the received hops until the next advance, so
+until then they could grow it toward the dispute size limits. Affected
+layers: synchronization.
+
+<a id="oq-spec-proofstore-5-kcs7yg"></a>
+
+## OQ-SPEC-PROOFSTORE-5-KCS7YG — Old-fork data after a fork change
+
+**Decided (2026-12-04): implementation choice under the design owner's rule** (rule of 2026-11-25 and
+2026-11-27): the stored proof is kept for the active fork only; a fork change starts the new fork's record at its installed genesis, and
+nothing of the old record enters it ([`REQ-PROOFSTORE-5-ZH56D4` (Reset on a fork change)](storage/proof-store.md#req-proofstore-5-zh56d4), [`REQ-PROOFSTORE-1-V5KEYP` (One stored proof, for the active fork)](storage/proof-store.md#req-proofstore-1-v5keyp)). A proof the node still needs for an old fork
+(a won dispute's reduction, a synchronization of a reduced window, the final-dispute genesis) comes
+from the audit results, which stay until the chain anchor leaves that fork and the node no longer executes or audits it, not on
+the local fork change ([`REQ-SP-10-JMVHTB`](disputes/state-proofs.md#req-sp-10-jmvhtb), [`REQ-PROOFSTORE-8-R38KY5` (History pruning)](storage/proof-store.md#req-proofstore-8-r38ky5)). **Decided by the design owner (review of 2026-11-30):** "persisting evidence because I may see something later is not needed"; so the proof-evidence store is deleted (2026-12-02), an audit keeps only its audit result, and no proof of an old fork is kept. Rejected: keeping one stored proof per fork, which keeps proofs no
+writer maintains. Recorded as [`REQ-PROOFSTORE-5-ZH56D4` (Reset on a fork change)](storage/proof-store.md#req-proofstore-5-zh56d4) and [`REQ-SP-10-JMVHTB`](disputes/state-proofs.md#req-sp-10-jmvhtb); tests [`REQ-PROOFSTORE-5-ZH56D4.T1.P1`](storage/proof-store.md#req-proofstore-5-zh56d4.t1.p1), [`REQ-PROOFSTORE-5-ZH56D4.T1.P2`](storage/proof-store.md#req-proofstore-5-zh56d4.t1.p2),
+and [`INV-PROOFSTORE-2-4K6815.T1.P1`](storage/proof-store.md#inv-proofstore-2-4k6815.t1.p1).
+
+<a id="oq-spec-proofstore-6-gknptt"></a>
+
+## OQ-SPEC-PROOFSTORE-6-GKNPTT — Full-state retention
+
+**Earlier rule (2026-11-25 and 2026-11-27, replaced below):** the stored proof keeps the
+full state only at its final point; it is written only when the node holds that state, and a re-root
+restart needs the state at the new anchor ([`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](storage/proof-store.md#req-proofstore-2-dbn7sy), [`REQ-PROOFSTORE-4-XB8Z9W` (Re-rooting on a chain anchor advance)](storage/proof-store.md#req-proofstore-4-xb8z9w)). Proof evidence kept the state at the
+proof's final point and at the latest point it saw. **Rule changed (2026-12-02):** the proof-evidence store is deleted; an audit result keeps the latest snapshot and its state only when held ([`REQ-SP-10-JMVHTB`](disputes/state-proofs.md#req-sp-10-jmvhtb)). The state at an older anchor or hop is not
+kept. Rejected: keeping the full state at every hop, which multiplies storage for no reader.
+Recorded as [`REQ-PROOFSTORE-1-V5KEYP` (One stored proof, for the active fork)](storage/proof-store.md#req-proofstore-1-v5keyp) and [`REQ-SP-10-JMVHTB`](disputes/state-proofs.md#req-sp-10-jmvhtb); tests [`REQ-PROOFSTORE-3-FDNJYN.T1.P1`](storage/proof-store.md#req-proofstore-3-fdnjyn.t1.p1), [`REQ-PROOFSTORE-4-XB8Z9W.T1.P2`](storage/proof-store.md#req-proofstore-4-xb8z9w.t1.p2), and [`REQ-PROOFSTORE-5-ZH56D4.T1.P1`](storage/proof-store.md#req-proofstore-5-zh56d4.t1.p1). **Rule extended (2026-12-01):** the stored proof also keeps
+the state at the executed head. **Decided by the design owner (review of 2026-12-02; 2026-11-30):** full
+states are kept only at the final point and the head (and the genesis while it is the anchor); the
+state after another tail block is replayed from the final point when a reader needs it, and a dispute
+replay stores nothing. Quoted: "keep states only for the final point and the head. Drop replayed
+blocks when the audit ends." The genesis-as-anchor exception and the replay of a tail state:
+Decided (2026-12-04): implementation choice under the design owner's rule. The genesis state is kept
+while it is the chain anchor, because walks start there; it is one state beyond the design owner's "final point
+and the head". Recorded in [`REQ-PROOFSTORE-8-R38KY5` (History pruning)](storage/proof-store.md#req-proofstore-8-r38ky5); tests
+[`REQ-PROOFSTORE-8-R38KY5.T1.P17`](storage/proof-store.md#req-proofstore-8-r38ky5.t1.p17), [`REQ-PROOFSTORE-8-R38KY5.T1.P32`](storage/proof-store.md#req-proofstore-8-r38ky5.t1.p32) and [`REQ-PROOFSTORE-8-R38KY5.T1.P33`](storage/proof-store.md#req-proofstore-8-r38ky5.t1.p33).
+
+<a id="oq-spec-proofstore-7-sqgb7c"></a>
+
+## OQ-SPEC-PROOFSTORE-7-SQGB7C — Extending the stored proof on demand or with own finality
+
+**Decided (2026-12-04): implementation choice under the design owner's rules** (rule of
+2026-11-25): the stored proof is extended when the node's own final point moves: after each block commit and after late signatures merge on the active
+fork, it is advanced over executed history ([`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](storage/proof-store.md#req-proofstore-2-dbn7sy)). It is not rebuilt on read; readers compose
+the stored hops with the tail ([`REQ-PROOFSTORE-6-X7FT2K` (Readers use the stored proof)](storage/proof-store.md#req-proofstore-6-x7ft2k)). Rejected: rebuilding on demand at read time, which re-walks
+history each read and depends on data the node may prune. Recorded as [`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](storage/proof-store.md#req-proofstore-2-dbn7sy) and [`REQ-PROOFSTORE-6-X7FT2K` (Readers use the stored proof)](storage/proof-store.md#req-proofstore-6-x7ft2k); tests
+[`REQ-PROOFSTORE-2-DBN7SY.T1.P1`](storage/proof-store.md#req-proofstore-2-dbn7sy.t1.p1), [`REQ-PROOFSTORE-2-DBN7SY.T1.P4`](storage/proof-store.md#req-proofstore-2-dbn7sy.t1.p4) and [`REQ-PROOFSTORE-6-X7FT2K.T1.P1`](storage/proof-store.md#req-proofstore-6-x7ft2k.t1.p1).
+
+<a id="oq-spec-proofstore-8-07yfkt"></a>
+
+## OQ-SPEC-PROOFSTORE-8-07YFKT — Re-rooting and base-layer finality of the adoption
+
+Decided (2026-12-04): implementation choice under the design owner's rule: alternative (1),
+re-root on observation (current). Keeping dropped hops until base-layer finality (3) would keep
+history that the design owner's rule excludes ("there is no block history, just the minimal stateProof"). The trade-off: a
+base-layer revert of an adoption loses the dropped hops for good, and verification falls back to
+the chain tier.
+
+The record is re-rooted when the local mirror observes a later same-fork snapshot ([`REQ-PROOFSTORE-4-XB8Z9W` (Re-rooting on a chain anchor advance)](storage/proof-store.md#req-proofstore-4-xb8z9w)).
+If the base layer later reverts that adoption, the dropped hops are gone and the record starts at an
+anchor the chain no longer holds; verification then falls back to the chain tier. History below
+the anchor is always pruned, so this loss is permanent. Owner: [storage/proof-store.md](./storage/proof-store.md). Alternatives: (1) re-root on observation
+(current); (2) re-root only after base-layer finality of the adoption; (3) re-root on observation and
+keep the dropped hops until that finality. Blocking effect: a reverted adoption leaves a proof that the
+chain tier alone can verify. Affected layers: local mirror.
+
+<a id="oq-spec-proofstore-9-7cnc80"></a>
+
+## OQ-SPEC-PROOFSTORE-9-7CNC80 — Restart durability of the stored proof and audit results
+
+**Decided by the design owner (review of 2026-12-02, §3):** alternative (1), memory only, for now.
+Quoted: "We do not do durability or persistence now. Everything is in memory, and there is no
+restart recovery. That is for later. The design must work correctly in memory." The question
+below stays as the record for that later work.
+
+Both modules are process memory ([storage/proof-store.md](./storage/proof-store.md)). After a restart the node rebuilds its stored proof
+from what survives, and the audit results are lost. Owner: [storage/proof-store.md](./storage/proof-store.md). Alternatives: (1) keep
+memory only; (2) persist both with the other stores, read back through verification
+([`REQ-STOR-3-4RJGER` (Restart recovery without trust)](storage/durability.md#req-stor-3-4rjger)), with the proof write and the state
+install in one batch as [`INV-PROOFSTORE-1-0N80S6` (The proof write and the state install are one step)](storage/proof-store.md#inv-proofstore-1-0n80s6) requires. Blocking effect: no guarantee in the proof store presumes
+restart survival. Affected layers: storage durability.
+
+<a id="oq-spec-proofstore-10-66zdb2"></a>
+
+## OQ-SPEC-PROOFSTORE-10-66ZDB2 — Snapshot updates that bound the stored proof
+
+**Decided by the design owner (review of 2026-11-30):** "By maintaining a single minimal
+stateProof, you can observe its growth, and after it passes a certain byte size, you can upload the
+snapshot on-chain, which moves the anchor and prunes your stateProof." That is alternative (2).
+**Decided by the design owner (review of 2026-12-04):** "after appending to our one minimal state
+proof, check its byte size. If it exceeds the limit, this node automatically posts the finalized
+snapshot itself. Do not wait for a designated poster or require two hops. Other peers may race to
+post; that is fine for now." Every committed participant whose record is due posts; one post lands
+and the chain refuses the others
+([`REQ-PROOFSTORE-11-JKK01Y` (A snapshot update when the stored proof grows)](storage/proof-store.md#req-proofstore-11-jkk01y)). Coordinated posting is future work.
+**Decided (2026-12-04): implementation choice that the design owner's point 6 leaves to the
+author ("You may choose the exact byte limit."):** the record is due when its hops encode to more than half of the dispute
+upload cap, so a dispute built from it keeps room under the cap for its tail and fixed part. **Decided (2026-12-04):
+implementation choice:** the check runs after each advance of the stored proof. A refusal to post
+is not a fault (alternative (3) is not taken).
+
+Background. Hops that change membership accumulate between chain anchor advances ([`REQ-PROOFSTORE-2-DBN7SY` (Advance with own finality)](storage/proof-store.md#req-proofstore-2-dbn7sy)), and the
+node's disputes and synchronization payloads carry them. The dispute upload cap and the hop count it
+allows ([fraud-proofs.md](disputes/fraud-proofs.md#assumptions-and-constraints),
+[`OQ-32-5NDD24`](open-questions.md#oq-32-5ndd24)) bound an honest proof only while snapshot updates
+keep the hop count below that bound; participants that refuse snapshot updates can push it past.
+Owner: [storage/proof-store.md](./storage/proof-store.md). Alternatives: (1) no trigger: rely on ordinary snapshot updates; (2) post a same-fork
+snapshot update when the stored proof nears the hop bound; (3) as (2), and treat a refusal to sign
+it as a fault. Blocking effect: an honest dispute above the cap cannot be built. Affected layers:
+snapshot adoption, fraud proofs.
+
+<a id="oq-spec-proofstore-11-9x8jfg"></a>
+
+## OQ-SPEC-PROOFSTORE-11-9X8JFG — Missing-evidence policy with pruned storage
+
+**Decided (2026-12-04): implementation choice under the design owner's rule of 2026-11-28:**
+absent data is never evidence, and each reader has its own rule. The conflict check treats as agreed history only an executed block (since
+2026-12-01 those the stored proof holds; before, the hash-linked run of stored blocks that ends at the
+executed head); any other block gets no linked-conflict verdict, and no held block is no
+conflict. A dispute audit that cannot judge a proof because this peer lacks a milestone snapshot the
+omitted-data counter needs, or lacks the chain tier's replay base state, logs it and stores no
+counter from that proof; the state-free not-latest-state check and the peer's own dispute upload
+still run. Reduce data that is not held is no result and is asked again. This deferral is the
+current behaviour only; it is not accepted. The design owner asks for an invariant error (review of
+2026-12-04: "An honest participant must retain what reduction needs; a missing required winning
+state is an invariant error, not ordinary deferral."). Treating it as an invariant error is
+follow-up work outside this change. Synchronization serving is unchanged. A re-root of the stored proof first re-roots its own hops; when that fails and the state
+at the new anchor is not held, the record is kept unchanged, and no extra history is retained for
+it. Rejected: (1) a reader fails on absent data, which turned missing local data into a failed
+audit or a throw a pruned peer could not recover from; (2) skipping every check, which would also
+drop the state-free checks. Consequences: a conflict at a height whose block is not held is not
+detected; an auditor without the data defers to auditors that hold it. Recorded in
+[`REQ-BLOCK-PIPE-2-PCXNT6` (Complete pre-execution validation)](block-progression/block-processing.md#req-block-pipe-2-pcxnt6), [`REQ-SP-9-RNXP56`](disputes/state-proofs.md#req-sp-9-rnxp56) and
+[storage/proof-store.md](./storage/proof-store.md); tests [`REQ-BLOCK-PIPE-2-PCXNT6.T2.P15`](block-progression/block-processing.md#req-block-pipe-2-pcxnt6.t2.p15),
+[`REQ-SP-9-RNXP56.T4.P5`](disputes/state-proofs.md#req-sp-9-rnxp56.t4.p5), [`REQ-SP-9-RNXP56.T5.P8`](disputes/state-proofs.md#req-sp-9-rnxp56.t5.p8), [`REQ-SP-9-RNXP56.T5.P9`](disputes/state-proofs.md#req-sp-9-rnxp56.t5.p9), [`REQ-SP-9-RNXP56.T7.P7`](disputes/state-proofs.md#req-sp-9-rnxp56.t7.p7) and
+[`REQ-SP-9-RNXP56.T7.P9`](disputes/state-proofs.md#req-sp-9-rnxp56.t7.p9).
+
+<a id="oq-spec-proofstore-12-hvmc6k"></a>
+
+## OQ-SPEC-PROOFSTORE-12-HVMC6K — Ordering of stored-proof writers and readers
+
+**Decided (2026-12-04): implementation choice under the design owner's rule of 2026-11-27:**
+writes to the stored proof are applied one at a time in queue order, and every reader sees the writes queued before its read. A write
+computed from an earlier read is dropped when the record changed meanwhile or its fork is no longer
+active. The synchronization write happens in the install step, and an install whose prepared proof
+went stale aborts without penalty ([`INV-PROOFSTORE-1-0N80S6` (The proof write and the state install are one step)](storage/proof-store.md#inv-proofstore-1-0n80s6)). The writers after a block commit, a merge and a chain
+snapshot update are not awaited, so the record may lag executed history but never leads it
+([`INV-PROOFSTORE-2-4K6815` (The record may lag history but never lead it)](storage/proof-store.md#inv-proofstore-2-4k6815)). Rejected: awaiting every writer at its trigger, which can wait on chain-event recovery
+while holding the state lock. Recorded as [`INV-PROOFSTORE-1-0N80S6` (The proof write and the state install are one step)](storage/proof-store.md#inv-proofstore-1-0n80s6) and [`INV-PROOFSTORE-2-4K6815` (The record may lag history but never lead it)](storage/proof-store.md#inv-proofstore-2-4k6815); tests [`INV-PROOFSTORE-1-0N80S6.T1.P2`](storage/proof-store.md#inv-proofstore-1-0n80s6.t1.p2), [`INV-PROOFSTORE-1-0N80S6.T1.P3`](storage/proof-store.md#inv-proofstore-1-0n80s6.t1.p3) and [`INV-PROOFSTORE-2-4K6815.T1.P1`](storage/proof-store.md#inv-proofstore-2-4k6815.t1.p1).
+
+<a id="oq-spec-kill-slash-1-skt6ey"></a>
+
+## OQ-SPEC-KILL-SLASH-1-SKT6EY — Slash set of the final-history kills from a threshold-final milestone
+
+**Resolved (design owner, 2026-11-30, confirmed 2026-12-02):** option (3). His decision, quoted:
+"My decision (11-30): option 3. Slash everyone with a contradiction, including signers that build
+on top of the contradicting reality (virtual voting)." and "My decision holds (12-02). The cost
+argument does not hold. It is much cheaper to slash at once when fraud is detected than to tolerate
+it now and hope to slash it later." The question was whether the final-history kills
+(`DisputeFinalPointRegression`, `DisputeConflictsWithFinalState`) take the slash set S only from a
+dispute milestone that reaches its threshold, and from every signer that the milestone's run counts
+toward that point's finality, not only the direct signers of its first block. Alternatives: (1)
+keep the direct-signature rule of 2026-11-25; (2) require only that G's milestone reaches its
+threshold, which does not stop the case where the other signers sign the next linked block instead
+of G; (3) require the threshold and take S from every signer the milestone's run counts toward G's
+finality. Under (1) a dispute whose last milestone starts at a block one node signed put that node
+in S alone, while the signers of later linked blocks were not slashed. The design owner's
+decision of 2026-12-04 below replaces this rule.
+
+**Decided by the design owner (review of 2026-12-04):** the first valid kill wins, and its slash set
+must not be empty. Quoted: "Keep the operation idempotent. The first valid conflict kill and its slash
+set are accepted. Later attempts against the killed dispute do nothing and do not add slashes. For
+simplicity, I accept that some other responsible signers may not be slashed by that first kill, but
+at least one proven responsible signer must be slashed: an empty slash set is not sufficient." and
+"Slash the signers proved to support both conflicting histories, including virtual voting from
+linked later blocks. Do not slash honest signers merely because they signed the common prefix before
+the conflict. I am not requiring the disputer itself to be in the slash set." So both final-history
+kills hold only with a non-empty S; a proof whose S is empty is refused like any invalid proof, and
+the auditor never stores or sends one. The alternatives were: (a) always slash the disputer when
+it is in F's signer set, (b) slash the largest set the dispute proves, whatever block the sender
+names, (c) accept a small set for the first kill. The decision is (c) with a non-empty set. S has
+one rule: S = U_F ∩ the signers of the conflicting block X (B for a regression) and of the blocks
+linked after it in X's milestone. A conflict needs no threshold on the dispute's side; a regression
+needs B's threshold ([fraud-proofs.md §3](disputes/fraud-proofs.md)). An invalid dispute is killed
+whether or not a given signer is slashed (review of 2026-12-02, §3: "an invalid dispute must be
+killed, whether or not a given signer gets slashed by that kill").
+**Decided (2026-12-04): implementation choice under the design owner's rules**, for the other
+details of both kills: a regression whose F and agreed-block inbound heads are equal gives no kill,
+since no regression is proven; an inbound head of F that the chain neither stores nor holds as the
+anchor's head reverts, since the kill must prove F; and among the counters that fit one transaction
+the auditor sends the one with the largest slash set. Affected layers: contracts, implementation,
+audit.
+
+**Decided by the design owner (2026-11-30):** "The other side chain can be killed if it is in
+contradiction with the anchor, and all parties that signed it can be slashed." Built: the chain anchor
+as F has its participants as U_F, so a kill against the anchor slashes the signers of the contradicting
+chain ([fraud-proofs.md §3](disputes/fraud-proofs.md)).
+
+<a id="oq-spec-omit-1-78twzy"></a>
+
+## OQ-SPEC-OMIT-1-78TWZY — The one-milestone omitted-data dispute
+
+**Decided by the design owner (2026-12-02):** "Make the omitted-data dispute carry only the last
+milestone." Built on both sides: the disputer cuts an omitted-data dispute to its last milestone, and
+the chain refuses the upload of a dispute that omits its auditing data and carries more than one
+milestone; an empty proof (the fork genesis) stays allowed
+([`REQ-DA-1-NVV85Z`](security/data-availability.md#req-da-1-nvv85z)). Rejected: accepting earlier
+milestones that no auditor above them can judge, since an auditor whose final point is above them
+holds none of their snapshots.
+
+**Decided by the design owner (review of 2026-12-04, point 8):** "Auditing data is required when
+the last milestone is not threshold-final by everyone registered as a participant on chain,
+including pending participants. If that threshold is not met and the required data is omitted, kill
+the dispute and slash its submitter." and "A failed verification of the last-milestone-only proof is
+not a separate design rule requiring a new fallback." Built: the disputer omits its auditing data
+exactly when the chain's omission rule allows it, and runs no separate walk of the one-milestone cut;
+an omission the rule does not allow is killed by `DisputeLastMilestoneNotFinalAndNoAuditingData`,
+which slashes the submitter.
+
+**Proposed, for the design owner (2026-12-04):** the chain's omission rule has two older parts that
+point 8 does not name: it also allows omission when the last milestone holds the same-fork chain
+anchor, and its threshold set leaves out the addresses the dispute lists as slashed on chain. Both
+are kept as they are until the design owner decides them. Why the chain's walk of an allowed cut does not fail on one view of the
+chain: the walk hops from the chain anchor (or the fork genesis) to the milestone's first block and
+needs the union of the anchor's participants, that block's participants and the joiners consumed
+between them. Participants enter only through a JOIN, so that union lies inside the omission rule's
+set, the chain snapshot's participants and the pending joiners; a participant that exited is in the
+anchor's set, so it already blocks the omission, and the chain stores every inbound block above the
+anchor's head. A walk can still fail when the chain view moves between the build and the audit (a
+new anchor), and a check at build time cannot prevent that. Removed: the build-time walk of the cut,
+which posted the data when the chain's walk rejected it.
+
+**Decided by the design owner (review of 2026-12-04, point 2):** "If the submitted last milestone
+spans our proven final block Y's height, compare its block at that height with Y. If they match, we
+can audit forward from the retained state. If they differ, prove Y final and use the same-height
+conflict proof to kill the dispute." This answers the case raised on 2026-12-03: an omitted-data
+dispute whose last milestone starts at a block G below the auditor's final point Y, which the auditor
+pruned, holds honest blocks, forks below Y and ends in a forged tail above every block the disputer
+signed. Its block at Y's height commits another snapshot, so an auditor that can name an agreed
+block of that milestone kills it with `DisputeConflictsWithFinalState` at Y
+([fraud-proofs.md §3](disputes/fraud-proofs.md)). The kill slashes the signers of both Y and the
+forked blocks from that height on, and an empty set is no kill
+([`OQ-SPEC-KILL-SLASH-1-SKT6EY`](open-questions.md#oq-spec-kill-slash-1-skt6ey)): a forked branch that only a puppet
+joiner outside Y's participants signs from Y's height on is not killed by it. Not built: posting G's
+snapshot, a wider `NotLatestState`, the dispute's inbound anchor as the bound, keeping the snapshots
+above the anchor, and the rule that everyone must also sign the last milestone's latest block.
+Built (2026-12-04), proposed, for the design owner: the conflict also names the dispute's agreed
+block B, a block of the last milestone, with its snapshot, and is refused when the inbound B consumed above Y's inbound head holds
+a JOIN of an address outside Y's participants. It reads B's snapshot, not that of X, the dispute's
+block at Y's height: the sender may not hold X's snapshot, since X is on the other history, and only
+a check from G or B refuses a conflict
+at an early hop when G consumed a later JOIN. An auditor that keeps no snapshot of any block of the
+last milestone (it keeps its anchor, hops, final point, head and tail) cannot name B: its conflict at
+Y can name only G with a snapshot G does not commit, so the chain refuses it, and the auditor accepts
+the dispute. So the same-height conflict of point 2 is not built for that auditor; a JOIN consumed
+between G and X is not covered either, since the lowest B is named. Open for the design owner.
+Affected layers: contracts, implementation, verification.
+
+<a id="oq-spec-sync-sidechain-1-xpvq7d"></a>
+
+## OQ-SPEC-SYNC-SIDECHAIN-1-XPVQ7D — Acting on a side chain found in synchronization
+
+**Decided by the design owner (2026-11-30):** "There is no reason to keep it as evidence. If it
+shows up in a dispute, you will see it again, so there is no reason to keep it." and "if you see
+something in sync, you take action immediately: if it is provable fraud, you dispute; if it is junk,
+you blacklist and ignore; and in the cases where you are spectating, the system should know to abort
+the channel." Built: a side chain found in synchronization is not kept; a requester whose own final
+history it kills disputes the fork at once, and a spectator aborts
+([`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](peer-communication/synchronization.md#req-sync-5-m7w6jx)).
+
+**Decided by the design owner (2026-11-30):** "This was supposed to be solved as well, not kept
+open." and "during a dispute, the colluding set would have to post calldata (make it available), since
+the dispute game allows omitting data only if the last milestone is threshold-final by everyone
+(including the joiners)." Built: a node whose own history is the side chain is not stopped from
+signing for good; it disputes the fork, and the omission rule makes the colluders post their data
+([`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](peer-communication/synchronization.md#req-sync-5-m7w6jx), [`REQ-DA-1-NVV85Z`](security/data-availability.md#req-da-1-nvv85z)).
+
+**Decided by the design owner (2026-11-30):** "How can the node not have the genesis history? If
+it was part of the set, it reduces to it like everyone else. If it is joining, it is a prerequisite
+that others make the data available for the peer to verify, or it aborts otherwise." Built: every
+node holds the fork's consumed inbound run from the fork genesis, so a run missing on the hop from the
+fork genesis makes the block wait as on the node's own hop, not strip its signer
+([`REQ-BLOCK-PIPE-11-DCHAJ2` (Signature admission by participant union)](block-progression/block-processing.md#req-block-pipe-11-dchaj2)).
+
+**Decided (2026-12-04): implementation choice under the design owner's rule**, for how a requester
+blames and acts ([`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](peer-communication/synchronization.md#req-sync-5-m7w6jx)):
+an old valid proof costs its responder nothing
+([`OQ-SPEC-SYNC-STALE-1-CJTJ6S`](open-questions.md#oq-spec-sync-stale-1-cjtj6s)); the responder is
+blamed only when its proof is invalid or it signed both histories, since a relay that forwards what
+it holds is not proven at fault; when final-history kills hold in both directions, the requester's
+own history counts as killed and the node disputes, since its history cannot win the reduction; when
+the requester's own history loses, the reverse kill's slash set is not used to blame the responder,
+which served the winning history; a fork the chain anchor left is released once the node no longer
+executes or audits it; and a re-root verdict is acted on as an unknown snapshot for a conflict
+(a spectator aborts the channel for a snapshot of its own fork, a participant or a pending joiner stops fatally), a synchronization to the snapshot for behind, and a retry at the next chain event for
+undecided ([`REQ-PROOFSTORE-4-XB8Z9W` (Re-rooting on a chain anchor advance)](storage/proof-store.md#req-proofstore-4-xb8z9w)).
+
+**Decided by the design owner (review of 2026-12-04):** act at once through the fraud flow. "on
+detected double signing or proven divergence, submit the fraud proof and create our dispute in one
+multicall transaction. The fraud proof can slash multiple responsible peers. Do not wait for the
+conflicting history to appear as a dispute before acting on provable fraud." **Proposed, for the
+design owner (2026-12-04):** alternative (1) below as the proof shape. Built: the `ConflictingFinalHistories`
+fraud proof ([`REQ-FP-10-2FZ8GT` (Two conflicting final histories)](disputes/fraud-proofs.md#req-fp-10-2fz8gt))
+judges the synced history with the unchanged final-history kills and slashes their whole slash set; a
+requester that finds such a conflict with no dispute on chain sends the proof and its own dispute in one
+transaction ([`REQ-SYNC-5-M7W6JX` (Install only from where the requester stands)](peer-communication/synchronization.md#req-sync-5-m7w6jx)).
+When the proof and the upload do not fit one transaction's calldata limit, the kill's delivery rule
+applies to the fraud proofs: the proof goes alone first and is mined, and the upload then lists its
+slashes; a proof too large to send alone is not sent
+([dispute processing](disputes/dispute-processing.md#stage-2--construction-and-submission-disputer-role), [`REQ-FP-5-ZXW0J5`](disputes/fraud-proofs.md#req-fp-5-zxw0j5)).
+**Proposed, for the design owner (2026-12-05):** a failed lone send lets the upload go without the
+proof's slashes and is reported after it; a lone send refused as stale builds the dispute again. An
+upload left without the proofs that were its only reason asks for an open dispute window, so the
+chain refuses it while none is open.
+Background: when synchronization found a conflict, no address signed two blocks at one height, and
+the requester's own history stood, no chain path slashed or killed the other history, and the node
+took no action. Alternatives were (1) a new stand-alone fraud proof of two conflicting final proofs
+from the anchor that slashes the signers of both, and (2) no new contract path. Not covered: a
+conflict that only the requester's own history loses sends no such proof (the node still disputes);
+a conflict at the re-root and a history whose hop names a pruned inbound head have no chain path.
+Open for the design owner.
+Affected layers: contracts, implementation (the synchronization's validation context), verification.
+
+<a id="oq-spec-notlatest-1-hfxnsj"></a>
+
+## OQ-SPEC-NOTLATEST-1-HFXNSJ — A disputer that signed no block above its dispute
+
+**Decided by the design owner (review of 2026-12-04):** alternative (1). "Do not add a new kill merely because a newer final state exists. Alice can have exited, so newer
+blocks become final without her signature. If she submits an older view and signed nothing later,
+being behind alone is no reason to kill her dispute or slash her. … Use NotLatestState only when its
+actual evidence exists. If no valid kill applies, submit our newer view as a dispute and let
+reduction choose it." No
+new kill is added; a participant with a newer view uploads it as its own dispute, and reduction
+picks the newer view.
+
+Background. The design owner's review of 2026-12-02 (§3 point 4)
+kills a dispute that lacks an unpruned agreed block with `NotLatestState`. That counter needs a block
+the disputer signed above the dispute's latest block on the same fork. A disputer that stopped
+signing, for example a timed-out participant, has none. An auditor that cannot judge the proof (it
+holds no agreed block of the last milestone with its snapshot) then accepts the dispute when it has no
+timeout claim against it ([state-proofs.md](disputes/state-proofs.md), "Verification and replay";
+[fraud-proofs.md §3](disputes/fraud-proofs.md)). Alternatives: (1) accept the dispute (current);
+(2) a new kill that proves a threshold-final block above the dispute's latest block, with no
+disputer signature needed (a new contract path; rejected). Owner: [fraud-proofs.md](disputes/fraud-proofs.md).
+Affected layers: implementation (the dispute audit), verification. Related:
+[`OQ-SPEC-OMIT-1-78TWZY`](open-questions.md#oq-spec-omit-1-78twzy).

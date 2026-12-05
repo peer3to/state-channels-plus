@@ -6,7 +6,7 @@ import {
 } from "@test/fixtures/MilestoneSyncStaging";
 import { assertStaleBaseKeepsLocalState } from "@test/fixtures/MonotonicSyncInstallStaging";
 import {
-    assertConflictBeforeSyncCommit,
+    assertHeldSyncInstallReachesTip,
     assertConflictWhileHoldingBase,
     assertDisposalDuringSyncInstall,
     assertThrowDuringSyncCommit
@@ -129,21 +129,11 @@ describe("Unit: SpectateService replay base", function () {
     });
 
     describe("staged install", function () {
-        it("a block conflicting with the served history lands between staging and commit → VM restored, nothing published, fork and status unchanged", async function () {
-            await assertConflictBeforeSyncCommit(
-                TestSession.getHarness(),
-                true
-            );
+        it("the install is held between staging and commit → the held install commits and the sync reaches the tip", async function () {
+            await assertHeldSyncInstallReachesTip(TestSession.getHarness());
         });
 
-        it("no conflict between staging and commit → the held install commits and the sync reaches the tip", async function () {
-            await assertConflictBeforeSyncCommit(
-                TestSession.getHarness(),
-                false
-            );
-        });
-
-        it("requester holds the base and a stored block conflicts with the served history → aborted, local state kept", async function () {
+        it("requester holds the base and its executed block conflicts with the served history → nothing installed, no blame, local state kept, and the spectator aborts", async function () {
             await assertConflictWhileHoldingBase(TestSession.getHarness());
         });
 

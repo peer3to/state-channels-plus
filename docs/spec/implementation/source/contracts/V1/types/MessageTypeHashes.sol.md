@@ -36,7 +36,7 @@ Exit discriminator
 
 Compatibility
 
-- Setup: Compare `MESSAGE_TYPE_JOIN` and `MESSAGE_TYPE_EXIT` with the off-chain values (`id("JOIN_CHANNEL_MESSAGE")` in `AgreementManager` and `MembershipService`) and with the types stamped on proxy joins and facet exits, then reprocess persisted and replayed messages.
+- Setup: Compare `MESSAGE_TYPE_JOIN` and `MESSAGE_TYPE_EXIT` with the off-chain values (`id("JOIN_CHANNEL_MESSAGE")` in `getJoiners` and `MembershipService`) and with the types stamped on proxy joins and facet exits, then reprocess persisted and replayed messages.
 - Oracle: Every producer and consumer uses the same 32-byte values, and a stored or replayed message is classified as the type it was created with.
 - Specification: [`REQ-SM-7-Y38NTY` (\_joinChannel handles admission and top-up)](../../../../../specification/protocol-model/state-machines.md#req-sm-7-y38nty), [`REQ-SM-8-8CHSQ8` (A successful slash or removal MUST return and record exactly one corresponding…)](../../../../../specification/protocol-model/state-machines.md#req-sm-8-8chsq8)
 - Specification tests: [`REQ-SM-7-Y38NTY.T1`](../../../../../specification/protocol-model/state-machines.md#req-sm-7-y38nty.t1), [`REQ-SM-8-8CHSQ8.T1`](../../../../../specification/protocol-model/state-machines.md#req-sm-8-8chsq8.t1)

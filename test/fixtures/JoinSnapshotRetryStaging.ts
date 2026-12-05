@@ -3,6 +3,7 @@ import StateSnapshot from "@/models/StateSnapshot";
 import { Codec, Type } from "@/utils";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import { waitFor } from "@test/utils/waitFor";
+import { expect } from "chai";
 import { id } from "ethers";
 
 /**
@@ -307,4 +308,29 @@ export async function landPendingJoin(h: MathPeerTestHarness) {
     );
     if (!isJoined) throw new Error("the spectator's join did not land");
     return peer;
+}
+
+/** No peer of `peerIndices` blacklisted, struck or disputed another one, and the chain slashed nobody. */
+export async function expectNoPeerPunished(
+    h: MathPeerTestHarness,
+    peerIndices: number[]
+): Promise<void> {
+    const forkId = h.activeForkId!;
+    for (const index of peerIndices) {
+        const { query } = h.control(h.getPeer(index));
+        for (const other of peerIndices) {
+            if (other === index) continue;
+            const { address } = h.getPeer(other);
+            expect(
+                await query.isBlacklisted(address).request(),
+                `peer ${index} blacklisted peer ${other}`
+            ).to.equal(false);
+            expect(
+                await query.getStrikes(address).request(),
+                `peer ${index} struck peer ${other}`
+            ).to.equal(0);
+        }
+        expect(await query.didIDispute(forkId).request()).to.equal(false);
+    }
+    expect(await h.query.onChainSlashedParticipants()).to.deep.equal([]);
 }

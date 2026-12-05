@@ -19,7 +19,7 @@ import { ethers } from "ethers";
 type Peer = ReturnType<MathPeerTestHarness["getPeer"]>;
 
 /** What an install changes on `peer`: VM, latest state, head, fork, status. */
-async function installState(
+export async function installState(
     h: MathPeerTestHarness,
     peer: Peer,
     forkId: ForkId
@@ -37,7 +37,7 @@ async function installState(
 }
 
 /** The served finalized block at `height`, re-signed by `signer` with another snapshot hash. */
-async function conflictingBlock(
+export async function conflictingBlock(
     payload: SyncPayload,
     height: number,
     signer: ethers.Signer
@@ -57,14 +57,10 @@ async function conflictingBlock(
 /**
  * The spectator stands one height below the served base. Its sync stages
  * the proof, then the install is held at its entry, before the VM write.
- * With `conflict`, a different block is stored at the base height in that
- * window, as a dispute audit stores verified blocks outside the state mutex.
- * The commit then finds the conflict: the VM is restored and nothing is
- * published. Without it the base installs and the sync reaches the tip.
+ * The base installs and the sync reaches the tip.
  */
-export async function assertConflictBeforeSyncCommit(
-    h: MathPeerTestHarness,
-    conflict: boolean
+export async function assertHeldSyncInstallReachesTip(
+    h: MathPeerTestHarness
 ): Promise<void> {
     const { forkId, spectator, responder, tip } =
         await stageSpectatorBehindUnfinalizedTail(h, {
@@ -75,56 +71,52 @@ export async function assertConflictBeforeSyncCommit(
     const before = await installState(h, spectator, forkId);
     // premise - the requester stands one below the base, so it installs
     expect(before.latestHeight).to.equal(baseHeight - 1);
-    const block = await conflictingBlock(payload, baseHeight, spectator.signer);
-    const control = h.control(spectator);
-    await control.stub.holdSyncInstall().request();
+    const sync = await syncWithHeldInstall(
+        h,
+        { requester: spectator, responder, forkId, tip },
+        async () => {}
+    );
+    expect(sync).to.deep.equal({
+        synced: true,
+        rejections: [],
+        blacklisted: false,
+        latestHeight: tip
+    });
+}
+
+/**
+ * `requester` syncs from `responder` to `tip`; its install is held at its
+ * entry, before the VM write, while `duringHold` runs, then released. The
+ * sync's outcome.
+ */
+export async function syncWithHeldInstall(
+    h: MathPeerTestHarness,
+    sync: { requester: Peer; responder: Peer; forkId: ForkId; tip: number },
+    duringHold: () => Promise<void>
+) {
+    const { requester, responder, forkId, tip } = sync;
+    const stub = h.control(requester).stub;
+    await stub.holdSyncInstall().request();
     try {
-        const sync = syncFromResponder(h, spectator, responder, forkId, tip);
+        const synced = syncFromResponder(h, requester, responder, forkId, tip);
         await waitFor(
-            async () =>
-                (await control.stub.getSyncInstallEntered().request()) === 1
+            async () => (await stub.getSyncInstallEntered().request()) === 1
         );
-        if (conflict)
-            expect(
-                await control.spectate
-                    .storeBlockJustPersist(
-                        Codec.encode(
-                            block.signedBlock,
-                            Type.SignedBlock
-                        ) as string
-                    )
-                    .request()
-            ).to.equal(block.hash);
-        await control.stub.releaseSyncInstall().request();
-        if (!conflict) {
-            expect(await sync).to.deep.equal({
-                synced: true,
-                rejections: [],
-                blacklisted: false,
-                latestHeight: tip
-            });
-            return;
-        }
-        expect(await sync).to.deep.equal({
-            synced: false,
-            rejections: ["payload persistence aborted"],
-            blacklisted: true,
-            latestHeight: baseHeight - 1
-        });
+        await duringHold();
+        await stub.releaseSyncInstall().request();
+        return await synced;
     } finally {
-        await control.stub.releaseSyncInstall().request();
+        await stub.releaseSyncInstall().request();
     }
-    expect(await installState(h, spectator, forkId)).to.deep.equal(before);
-    expect(
-        await control.query.getBlockHashAt(forkId, baseHeight).request()
-    ).to.equal(block.hash);
 }
 
 /**
  * The spectator already holds the served base, so its sync would keep the
- * local state. Its stored base block is replaced by a different one before
+ * local state. Its executed base block is replaced by a different one before
  * the sync: the conflict is found when the proof is staged, before the
- * held-base branch, and the sync aborts with the local state kept.
+ * held-base branch. The sync installs nothing and blames nobody, the local
+ * state is kept, and the spectator aborts (its abort is held until the
+ * reads are done, then released).
  */
 export async function assertConflictWhileHoldingBase(
     h: MathPeerTestHarness
@@ -141,20 +133,21 @@ export async function assertConflictWhileHoldingBase(
     const control = h.control(spectator);
     expect(
         await control.spectate
-            .replaceStoredBlock(
+            .replaceExecutedBlock(
                 Codec.encode(block.signedBlock, Type.SignedBlock) as string
             )
             .request()
     ).to.equal(block.hash);
     const before = await installState(h, spectator, forkId);
     await control.stub.stubRecordUnsafeSetLatestState().request();
+    await control.stub.stubHoldNextAbort().request();
     try {
         expect(
             await syncFromResponder(h, spectator, responder, forkId, tip)
         ).to.deep.equal({
             synced: false,
-            rejections: ["payload persistence aborted"],
-            blacklisted: true,
+            rejections: [],
+            blacklisted: false,
             latestHeight: baseHeight
         });
         expect(
@@ -167,6 +160,9 @@ export async function assertConflictWhileHoldingBase(
     expect(
         await control.query.getBlockHashAt(forkId, baseHeight).request()
     ).to.equal(block.hash);
+    expect(await control.stub.isAbortHeld().request()).to.equal(true);
+    await control.stub.releaseHeldAbort().request();
+    await h.event.waitForPeers("onAbort", [spectator.index], 1);
 }
 
 /**

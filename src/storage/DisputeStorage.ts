@@ -1,4 +1,5 @@
-import { ForkId, Hash } from "@/types/types";
+import { StateSnapshot } from "@/models";
+import { Bytes, ForkId, Hash } from "@/types/types";
 import { Codec, Type } from "@/utils";
 import {
     DisputeConfirmationStruct,
@@ -12,16 +13,29 @@ type StoreOptions = {
 };
 type DidIDispute = boolean;
 
+/**
+ * The latest point a dispute audit accepted, kept for the reduction of its
+ * window: its snapshot, and its state when held.
+ */
+export type AuditResult = {
+    forkId: ForkId;
+    latestSnapshot: StateSnapshot;
+    encodedLatestState?: Bytes;
+};
+
 export class DisputeStorage {
     // ====================================
     // STORAGE MAPS
     // ====================================
     private disputes: Map<Hash, DisputeConfirmationStruct>;
     private disputedForks: Map<ForkId, DidIDispute>;
+    // the audit result of each audited dispute, by the dispute's hash
+    private auditResults: Map<Hash, AuditResult>;
 
     constructor() {
         this.disputes = new Map();
         this.disputedForks = new Map();
+        this.auditResults = new Map();
     }
 
     // ====================================
@@ -43,6 +57,11 @@ export class DisputeStorage {
 
     storeDisputedFork(forkId: ForkId, disputed: boolean): void {
         this.disputedForks.set(forkId, disputed);
+    }
+
+    /** Stores the audit result of `disputeHash`, replacing an earlier one. */
+    storeAuditResult(disputeHash: Hash, result: AuditResult): void {
+        this.auditResults.set(disputeHash, result);
     }
 
     /*────────────────────────────────────────────────────────────────────────────
@@ -102,6 +121,37 @@ export class DisputeStorage {
 
     didIDispute(forkId: ForkId): DidIDispute {
         return this.disputedForks.get(forkId) ?? false;
+    }
+
+    /** The latest snapshot of `snapshotHash` that an audit result holds. */
+    getAuditedSnapshot(snapshotHash: Hash): StateSnapshot | undefined {
+        for (const { latestSnapshot } of this.auditResults.values())
+            if (latestSnapshot.hash === snapshotHash) return latestSnapshot;
+        return undefined;
+    }
+
+    /** The latest state of `stateHash` that an audit result holds. */
+    getAuditedState(stateHash: Hash): Bytes | undefined {
+        for (const {
+            latestSnapshot,
+            encodedLatestState
+        } of this.auditResults.values())
+            if (
+                encodedLatestState !== undefined &&
+                latestSnapshot.stateMachineStateHash === stateHash
+            )
+                return encodedLatestState;
+        return undefined;
+    }
+
+    // ====================================
+    // DELETE
+    // ====================================
+
+    /** Drops the audit results of `forkId`; other forks keep theirs. */
+    dropAuditResults(forkId: ForkId): void {
+        for (const [disputeHash, result] of this.auditResults)
+            if (result.forkId === forkId) this.auditResults.delete(disputeHash);
     }
 
     // ====================================

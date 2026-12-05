@@ -30,3 +30,9 @@ Exercises the public component behavior listed below with real contract or runti
 - `testFuzz_anchorBelowInboundHeadRefused`: UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P18, REQ-DIS-2-PKVZ7E.T1.P28
 - `testFuzz_anchorAtInboundHeadAccepted`: UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P19, REQ-DIS-2-PKVZ7E.T1.P29
 - `testFuzz_anchorAtInboundHeadWrongHeightRefused`: REQ-DIS-2-PKVZ7E.T1.P32
+- `testFuzz_encodedDisputeAboveTheUploadCapRefused`: REQ-DIS-2-PKVZ7E.T1.P33, UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P24
+- `testFuzz_encodedDisputeAtTheUploadCapAccepted`: REQ-DIS-2-PKVZ7E.T1.P34, UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P25
+- `test_uploadDispute_omittedDataWithTwoMilestones_reverts`: UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P30, REQ-DA-1-NVV85Z.T1.P9
+- `test_uploadDispute_omittedDataWithOneMilestone_accepted`: UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P31, REQ-DA-1-NVV85Z.T1.P10
+- `test_uploadDispute_omittedDataWithEmptyProof_accepted`: UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P32, REQ-DA-1-NVV85Z.T1.P11
+- `test_uploadDisputeWithCalldata_postedDataWithTwoMilestones_accepted`: UNIT-TEST-DISPUTE-MANAGER-FACET-1-B4KKY2.P33, REQ-DA-1-NVV85Z.T1.P12

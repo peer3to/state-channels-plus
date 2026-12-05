@@ -1,4 +1,4 @@
-// @spec-test-coverage-ignore: omitted-inbound-joiner dispute staging exercised by the E38/E44 cases
+// @spec-test-coverage-ignore: omitted-inbound-joiner and seated-joiner bypass dispute staging exercised by the E38/E44 and final-point regression cases
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
 import Block from "@/models/Block";
 import StateSnapshot from "@/models/StateSnapshot";
@@ -7,17 +7,35 @@ import { DisputeFraudProofType } from "@/types/sol-enums";
 import { Address, ForkId, Hash } from "@/types/types";
 import { Codec, Type, hash } from "@/utils";
 import { localDiamondAbi } from "@/utils/localDiamond";
+import { chainAcceptsDisputeProof } from "@test/fixtures/ChainProofVerdict";
+import {
+    postAuditingData,
+    uploadSelfRemovalDispute
+} from "@test/fixtures/ChallengeBoundaryStaging";
+import { committedDisputeLogs } from "@test/fixtures/DisputeWindowWorkflowStaging";
+import { readLocalFinalizedHeight } from "@test/fixtures/OlderDisputeStaging";
+import {
+    decodeMathState,
+    type MathStateDecoded
+} from "@test/utils/mathHarnessAbi";
 import type {
     BlockStruct,
     MessageBlockStruct,
+    SnapshotDataStruct,
     StateSnapshotStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
+import type {
+    DisputeConflictsWithFinalStateStruct,
+    DisputeFinalPointRegressionStruct,
+    ProofWalkInputStruct
+} from "@typechain-types/contracts/V1/types/DisputeFraudProofTypes";
 import type {
     DisputeAuditingDataStruct,
     DisputeInputStruct,
     DisputeStruct
 } from "@typechain-types/contracts/V1/types/DisputeTypes";
-import { Interface } from "ethers";
+import { expect } from "chai";
+import { id, Interface, ZeroHash } from "ethers";
 
 const ALICE_INDEX = 0;
 const BOB_INDEX = 1;
@@ -124,20 +142,12 @@ export async function stageOmittedInboundJoinerHistory(
 
     const hopSource = await alice.query.getLatestBlockInfo(forkId).request();
     if (!hopSource) throw new Error("Alice holds no private block");
-    const hopSnapshot = await alice.query
-        .getStateSnapshotStructByHash(hopSource.stateSnapshotHash as Hash)
+    const hopPoint = await alice.query
+        .getExecutedPoint(hopSource.stateSnapshotHash as Hash)
         .request();
-    if (!hopSnapshot) throw new Error("Alice lacks the private snapshot");
-    const snapshot = Codec.decode(
-        hopSnapshot.encodedSnapshot,
-        Type.StateSnapshot
-    );
-    const encodedState = await alice.query
-        .getStateMachineState(
-            snapshot.snapshotData.stateMachineStateHash as Hash
-        )
-        .request();
-    if (!encodedState) throw new Error("Alice lacks the private state");
+    if (!hopPoint) throw new Error("Alice lacks the private snapshot");
+    const snapshot = Codec.decode(hopPoint.encodedSnapshot, Type.StateSnapshot);
+    const { encodedState } = hopPoint;
 
     const hopHeight = Number(snapshot.blockHeight);
     const predecessorBlock = await alice.query
@@ -145,9 +155,7 @@ export async function stageOmittedInboundJoinerHistory(
         .request();
     if (!predecessorBlock) throw new Error("Alice lacks the predecessor");
     const predecessorSnapshot = await alice.query
-        .getStateSnapshotStructByHash(
-            predecessorBlock.stateSnapshotHash as Hash
-        )
+        .getExecutedPoint(predecessorBlock.stateSnapshotHash as Hash)
         .request();
     if (!predecessorSnapshot)
         throw new Error("Alice lacks the predecessor snapshot");
@@ -173,6 +181,31 @@ export async function stageOmittedInboundJoinerHistory(
             snapshot,
             encodedState
         }
+    };
+}
+
+/** What `peerIndex` executed of the private predecessor, pruned or not. */
+export async function readPredecessorExecution(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    history: OmittedInboundJoinerHistory
+): Promise<PredecessorHoldings> {
+    const query = h.control(h.getPeer(peerIndex)).query;
+    const { predecessor } = history;
+    const block = await query
+        .getBlockByHeight(history.forkId, predecessor.height)
+        .request();
+    return {
+        block: block?.hash === predecessor.hash,
+        blockAtHeight: block !== null,
+        snapshot:
+            (await query
+                .getExecutedPoint(predecessor.stateSnapshotHash)
+                .request()) !== null,
+        state:
+            (await query
+                .getExecutedState(predecessor.stateMachineStateHash)
+                .request()) !== null
     };
 }
 
@@ -302,7 +335,6 @@ export async function postOmittedInboundJoinerDispute(
                     { blockConfirmations: [hopBlock.blockConfirmationStruct] }
                 ]
             };
-            dispute.input.latestStateSnapshotHash = forgedSnapshot.hash;
             auditingData.milestoneSnapshots = [forgedSnapshot.toStruct()];
             if (anchorBundle) {
                 // the run holding the anchor proves no hop: its snapshot entry is not read
@@ -318,35 +350,566 @@ export async function postOmittedInboundJoinerDispute(
                     forgedSnapshot.toStruct()
                 );
             }
-            auditingData.latestStateSnapshot = forgedSnapshot.toStruct();
-            auditingData.latestFinalizedStateStateMachineState =
-                history.hopSource.encodedState;
             // the forged latest state already consumed the dispute's inbound head
-            auditingData.inboundMessageBlocks = [];
-            dispute.postedAuditingData = true;
-            dispute.input.disputeAuditingDataHash = hash(
-                Codec.encode(auditingData, Type.DisputeAuditingData)
-            );
-            const output = await computeDisputeOutputSnapshotData(
+            const outputParticipants = await commitPostedLatestState(
                 h,
                 history.aliceIndex,
-                dispute.input,
-                forgedSnapshot.toStruct(),
-                history.hopSource.encodedState,
-                auditingData.inboundMessageBlocks
+                { dispute, auditingData },
+                {
+                    latest: forgedSnapshot,
+                    encodedState: history.hopSource.encodedState,
+                    inboundMessageBlocks: []
+                }
             );
-            dispute.outputSnapshotDataHash = hash(
-                Codec.encode(output, Type.SnapshotData)
-            );
-            posted = {
-                auditingData,
-                hopBlock,
-                outputParticipants: [...output.participants] as Address[]
-            };
+            posted = { auditingData, hopBlock, outputParticipants };
         }
     );
     if (!posted) throw new Error("The forged dispute was not built");
     return { dispute, ...posted };
+}
+
+/**
+ * Alice and Bob post the chain anchor; Charlie then syncs and joins, the
+ * honest history consumes his JOIN and seats him, and it is final past the
+ * join block with his signature. Alice and Bob start no disputes and send no
+ * kills, so only Charlie can counter their dispute. Timeout checks are
+ * suppressed.
+ */
+export type SeatedJoinerHistory = {
+    forkId: ForkId;
+    aliceIndex: number;
+    bobIndex: number;
+    charlieIndex: number;
+    /** the chain anchor, below Charlie's JOIN */
+    anchor: StateSnapshot;
+    /** Charlie's local final point, whose inbound head is his JOIN */
+    charlieFinal: StateSnapshot;
+};
+
+/** The colluders' one-hop dispute, constructed with its posted auditing data. */
+export type JoinerBypassDispute = {
+    dispute: DisputeStruct;
+    auditingData: DisputeAuditingDataStruct;
+    /** the hop: the block above Alice's head, committing `hopSnapshot` */
+    hopBlock: Block;
+    hopSnapshot: StateSnapshot;
+};
+
+/** Where the bypass hop sits and who signs it. */
+export type JoinerBypassHopOptions = {
+    inbound?: JoinerBypassInbound;
+    /** the hop's height (default: the block above Alice's head); it links to Alice's block below it */
+    height?: number;
+    /** Charlie signs the hop too (default: only for `"join"`) */
+    signedByCharlie?: boolean;
+};
+
+/** Which inbound head the bypass hop's snapshot names. */
+export type JoinerBypassInbound =
+    /** the anchor's, below Charlie's JOIN: the hop's walk never needs him */
+    | "anchor"
+    /** Charlie's JOIN: Alice's head state with Charlie seated, signed by all three */
+    | "join"
+    /** an inbound block the chain never held */
+    | "unknown";
+
+export async function stageSeatedJoinerHistory(
+    h: MathPeerTestHarness
+): Promise<SeatedJoinerHistory> {
+    const charlie = await h.scenario.spectatorPromotedViaJoinChannelWait({
+        initialPeers: 2,
+        // the harness baseline timing: Charlie's kill must land in the kill period
+        timeConfig: {},
+        postAnchorBeforeJoin: true
+    });
+    const forkId = h.activeForkId!;
+    for (const index of [ALICE_INDEX, BOB_INDEX, charlie.index])
+        await h.rpcStub.suppressTimeoutCheck(index);
+    await h.dispute.suppressDisputeInitiation([ALICE_INDEX, BOB_INDEX]);
+    await h.rpcStub.suppressDisputeKill(ALICE_INDEX);
+    await h.rpcStub.suppressDisputeKill(BOB_INDEX);
+
+    const anchor = StateSnapshot.from(
+        await h.channelManager.getStateSnapshot(h.channelId)
+    );
+    return {
+        forkId,
+        aliceIndex: ALICE_INDEX,
+        bobIndex: BOB_INDEX,
+        charlieIndex: charlie.index,
+        anchor,
+        charlieFinal: await readLocalFinalSnapshot(h, charlie.index, forkId)
+    };
+}
+
+/**
+ * Wait until the chain records the reduction of `sourceForkId`, and return
+ * the fork it reduced to. A peer's completed reduction is local; the chain's
+ * reduce can land after it.
+ */
+export async function readChainReductionWait(
+    h: MathPeerTestHarness,
+    sourceForkId: ForkId
+): Promise<ForkId> {
+    const timeoutMs = h.event.protocolEventTimeoutMs({
+        withFirstBlockGrace: true
+    });
+    await h.eventCountsBarrier.waitFor(
+        async () =>
+            (await h.query.reducedForkOnChain(sourceForkId)) !== ZeroHash,
+        {
+            timeoutMs,
+            timeoutMessage: `the chain did not reduce ${sourceForkId} within ${timeoutMs}ms`
+        }
+    );
+    return h.query.reducedForkOnChain(sourceForkId);
+}
+
+/** The snapshot with `snapshotHash` that `peerIndex` executed. */
+export async function readStoredSnapshot(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    snapshotHash: Hash
+): Promise<StateSnapshot> {
+    const stored = await h
+        .control(h.getPeer(peerIndex))
+        .query.getExecutedPoint(snapshotHash)
+        .request();
+    if (!stored) throw new Error(`Peer ${peerIndex} lacks ${snapshotHash}`);
+    return StateSnapshot.from(
+        Codec.decode(stored.encodedSnapshot, Type.StateSnapshot)
+    );
+}
+
+/** The Math state `snapshot` commits, as `peerIndex` executed it. */
+export async function readMathState(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    snapshot: StateSnapshot
+): Promise<MathStateDecoded> {
+    const executed = await h
+        .control(h.getPeer(peerIndex))
+        .query.getExecutedState(snapshot.stateMachineStateHash)
+        .request();
+    if (!executed)
+        throw new Error(
+            `Peer ${peerIndex} lacks the state of ${snapshot.hash}`
+        );
+    return decodeMathState(executed.encodedState);
+}
+
+/** `peerIndex`'s latest local final point on `forkId`. */
+export async function readLocalFinalSnapshot(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    forkId: ForkId
+): Promise<StateSnapshot> {
+    const finalHeight = await readLocalFinalizedHeight(h, peerIndex, forkId);
+    const final =
+        finalHeight === null
+            ? null
+            : await h
+                  .control(h.getPeer(peerIndex))
+                  .query.getStateSnapshotStructAt(forkId, finalHeight)
+                  .request();
+    if (!final) throw new Error(`Peer ${peerIndex} holds no final point`);
+    return StateSnapshot.from(
+        Codec.decode(final.encodedSnapshot, Type.StateSnapshot)
+    );
+}
+
+/**
+ * The lowest height above the chain anchor whose state Charlie holds with
+ * the anchor's inbound head: a block of the honest history before it
+ * consumed his JOIN.
+ */
+export async function readPreJoinHeightAboveAnchor(
+    h: MathPeerTestHarness,
+    history: SeatedJoinerHistory
+): Promise<number> {
+    const query = h.control(h.getPeer(history.charlieIndex)).query;
+    for (
+        let height = history.anchor.blockHeight + 1;
+        height < history.charlieFinal.blockHeight;
+        height++
+    ) {
+        const stored = await query
+            .getStateSnapshotStructAt(history.forkId, height)
+            .request();
+        if (!stored) continue;
+        const snapshot = Codec.decode(
+            stored.encodedSnapshot,
+            Type.StateSnapshot
+        );
+        if (
+            snapshot.snapshotData.latestInboundMessageBlockHash ===
+            history.anchor.latestInboundMessageBlockHash
+        )
+            return height;
+    }
+    throw new Error(
+        "The honest history consumed the JOIN right above the anchor"
+    );
+}
+
+/**
+ * Alice's self-removal dispute with posted auditing data whose proof is one
+ * threshold hop from the chain anchor to the block above her head. By
+ * default (`inbound: "anchor"`) the hop commits the anchor state at that
+ * height, signed by Alice and Bob only: its inbound head stays the anchor's,
+ * below Charlie's JOIN, so its walk needs no signature of his, and the posted
+ * inbound run carries the JOIN up to the dispute's inbound head. With
+ * `"join"` it commits Alice's head state (Charlie seated, JOIN consumed) at
+ * that height instead, signed by all three. With `"unknown"` it commits the
+ * anchor state naming an inbound head the chain never held, signed by Alice
+ * and Bob. Constructed, not uploaded.
+ */
+export async function constructJoinerBypassDispute(
+    h: MathPeerTestHarness,
+    history: SeatedJoinerHistory,
+    options: JoinerBypassHopOptions = {}
+): Promise<JoinerBypassDispute> {
+    await h
+        .control(h.getPeer(history.aliceIndex))
+        .dispute.setForceExit(true)
+        .request();
+    const { dispute, auditingData } = await h.dispute.fetchConstructedDispute(
+        history.aliceIndex,
+        history.forkId
+    );
+    const hop = await forgeJoinerBypassHop(
+        h,
+        history,
+        { dispute, auditingData },
+        options
+    );
+    return { dispute, auditingData, ...hop };
+}
+
+/**
+ * {@link constructJoinerBypassDispute}'s hop of `options`, uploaded by Alice;
+ * `edit` changes the dispute after the hop is forged.
+ */
+export async function postJoinerBypassDispute(
+    h: MathPeerTestHarness,
+    history: SeatedJoinerHistory,
+    edit: (dispute: DisputeStruct) => void = () => {},
+    options: JoinerBypassHopOptions = {}
+): Promise<JoinerBypassDispute> {
+    h.contextApi.markMaliciousPeer({ maliciousPeerIndex: history.bobIndex });
+    let forged: Omit<JoinerBypassDispute, "dispute"> | undefined;
+    const dispute = await uploadSelfRemovalDispute(
+        h,
+        history.aliceIndex,
+        async (dispute, auditingData) => {
+            const hop = await forgeJoinerBypassHop(
+                h,
+                history,
+                { dispute, auditingData },
+                options
+            );
+            edit(dispute);
+            forged = { auditingData, ...hop };
+        },
+        { markMalicious: true }
+    );
+    if (!forged) throw new Error("The forged dispute was not built");
+    return { dispute, ...forged };
+}
+
+/**
+ * Alice and Bob's side-chain final point at `height`: one threshold hop from
+ * the chain anchor committing the anchor state at that height, signed by
+ * them only, so its inbound head stays below Charlie's JOIN. Returned as the
+ * walk input a final-history counter carries.
+ */
+export async function forgeSideChainFinalProof(
+    h: MathPeerTestHarness,
+    history: SeatedJoinerHistory,
+    options: {
+        height: number;
+        genesisStateSnapshotData: SnapshotDataStruct;
+    }
+): Promise<{ finalProof: ProofWalkInputStruct; finalSnapshot: StateSnapshot }> {
+    const { hopBlock, hopSnapshot } = await forgeAnchorHop(h, history, {
+        height: options.height
+    });
+    return {
+        finalProof: {
+            channelId: h.channelId,
+            forkId: history.forkId,
+            stateProof: {
+                milestones: [
+                    { blockConfirmations: [hopBlock.blockConfirmationStruct] }
+                ]
+            },
+            genesisStateSnapshotData: options.genesisStateSnapshotData,
+            milestoneSnapshots: [hopSnapshot.toStruct()]
+        },
+        finalSnapshot: hopSnapshot
+    };
+}
+
+/**
+ * Charlie's honest dispute committed with its posted auditing data, and Alice
+ * and Bob's two side-chain final points from the chain anchor that never
+ * consumed his JOIN, as the two final-history counters against it: the
+ * regression from the point one block below B, the first block of his last
+ * milestone, and the conflict at B's height. Alice is marked malicious for
+ * sending them.
+ */
+export async function stageSideChainCountersAgainstCharlie(
+    h: MathPeerTestHarness
+): Promise<{
+    history: SeatedJoinerHistory;
+    dispute: DisputeStruct;
+    regression: DisputeFinalPointRegressionStruct;
+    conflict: DisputeConflictsWithFinalStateStruct;
+}> {
+    const history = await stageSeatedJoinerHistory(h);
+    let auditingData: DisputeAuditingDataStruct | undefined;
+    const dispute = await uploadSelfRemovalDispute(
+        h,
+        history.charlieIndex,
+        async (_dispute, constructed) => {
+            auditingData = globalThis.structuredClone(constructed);
+        },
+        { markMalicious: false }
+    );
+    await h.assert.dispute.committedWait({
+        peersIndices: [history.charlieIndex],
+        expectedCount: 1
+    });
+    expect(auditingData, "Charlie's dispute was built").to.exist;
+    const builtAuditingData = auditingData!;
+    const lastMilestoneIndex = dispute.input.stateProof.milestones.length - 1;
+    const agreedBlock = Block.fromBlockConfirmation(
+        dispute.input.stateProof.milestones[lastMilestoneIndex]!
+            .blockConfirmations[0]!
+    );
+    const agreedSnapshot = StateSnapshot.from(
+        builtAuditingData.milestoneSnapshots.at(-1)!
+    );
+    expect(
+        agreedSnapshot.hash,
+        "B is the snapshot of the last milestone's first block"
+    ).to.equal(agreedBlock.stateSnapshotHash);
+    expect(
+        agreedSnapshot.latestInboundMessageBlockHash,
+        "B is past Charlie's JOIN"
+    ).to.equal(history.charlieFinal.latestInboundMessageBlockHash);
+    expect(
+        agreedBlock.height - 1,
+        "a side-chain height lies between the anchor and B"
+    ).to.be.greaterThan(history.anchor.blockHeight);
+
+    const below = await forgeSideChainFinalProof(h, history, {
+        height: agreedBlock.height - 1,
+        genesisStateSnapshotData: builtAuditingData.genesisStateSnapshotData
+    });
+    const atAgreed = await forgeSideChainFinalProof(h, history, {
+        height: agreedBlock.height,
+        genesisStateSnapshotData: builtAuditingData.genesisStateSnapshotData
+    });
+    for (const side of [below, atAgreed]) {
+        const walk = await h.channelManager.verifyMilestones.staticCall(
+            side.finalProof
+        );
+        expect(walk.valid, "the side-chain point is final").to.equal(true);
+        expect(StateSnapshot.from(walk.finalizedSnapshot).hash).to.equal(
+            side.finalSnapshot.hash
+        );
+        expect(
+            side.finalSnapshot.latestInboundMessageBlockHash,
+            "the side chain never consumed the JOIN"
+        ).to.equal(history.anchor.latestInboundMessageBlockHash);
+    }
+    h.contextApi.markMaliciousPeer({ maliciousPeerIndex: history.aliceIndex });
+    return {
+        history,
+        dispute,
+        regression: {
+            finalProof: below.finalProof,
+            agreedBlockIndex: 0,
+            agreedSnapshot: agreedSnapshot.toStruct(),
+            // read only when the last milestone follows a hop
+            previousSnapshot:
+                builtAuditingData.milestoneSnapshots.at(-2) ??
+                agreedSnapshot.toStruct()
+        },
+        conflict: {
+            finalProof: atAgreed.finalProof,
+            milestoneIndex: lastMilestoneIndex,
+            blockIndex: 0,
+            agreedBlockIndex: 0,
+            agreedSnapshot: agreedSnapshot.toStruct()
+        }
+    };
+}
+
+async function forgeJoinerBypassHop(
+    h: MathPeerTestHarness,
+    history: SeatedJoinerHistory,
+    constructed: {
+        dispute: DisputeStruct;
+        auditingData: DisputeAuditingDataStruct;
+    },
+    options: JoinerBypassHopOptions
+): Promise<{ hopBlock: Block; hopSnapshot: StateSnapshot }> {
+    const inbound = options.inbound ?? "anchor";
+    const { hopBlock, hopSnapshot, encodedState } = await forgeAnchorHop(
+        h,
+        history,
+        options
+    );
+    const query = h.control(h.getPeer(history.aliceIndex)).query;
+    const join = await query
+        .getInboundMessageBlock(
+            history.charlieFinal.latestInboundMessageBlockHash
+        )
+        .request();
+    if (!join) throw new Error("Alice lacks Charlie's JOIN");
+    const { dispute, auditingData } = constructed;
+    dispute.input.stateProof = {
+        milestones: [{ blockConfirmations: [hopBlock.blockConfirmationStruct] }]
+    };
+    auditingData.milestoneSnapshots = [hopSnapshot.toStruct()];
+    await commitPostedLatestState(h, history.aliceIndex, constructed, {
+        latest: hopSnapshot,
+        encodedState,
+        // the anchor-headed hop still owes the JOIN; no run is known above an unknown head
+        inboundMessageBlocks:
+            inbound === "anchor"
+                ? [Codec.decode(join.encodedMessageBlock, Type.MessageBlock)]
+                : []
+    });
+    return { hopBlock, hopSnapshot };
+}
+
+/**
+ * The hop block of {@link JoinerBypassHopOptions}, authored by Alice above
+ * her block below `height`, with the snapshot it commits and that
+ * snapshot's application state.
+ */
+async function forgeAnchorHop(
+    h: MathPeerTestHarness,
+    history: SeatedJoinerHistory,
+    options: JoinerBypassHopOptions
+): Promise<{
+    hopBlock: Block;
+    hopSnapshot: StateSnapshot;
+    encodedState: string;
+}> {
+    const inbound = options.inbound ?? "anchor";
+    const [alice, bob, charlie] = [
+        history.aliceIndex,
+        history.bobIndex,
+        history.charlieIndex
+    ].map((index) => h.getPeer(index));
+    const query = h.control(alice).query;
+    const head = await query.getLatestBlockInfo(history.forkId).request();
+    if (!head) throw new Error("Alice holds no block");
+    const headBlock = Codec.decode(head.encodedBlock, Type.Block);
+    const sourcePoint = await query
+        .getExecutedPoint(
+            inbound === "join"
+                ? (head.stateSnapshotHash as Hash)
+                : history.anchor.hash
+        )
+        .request();
+    if (!sourcePoint) throw new Error("Alice lacks the hop's state");
+    const { encodedState } = sourcePoint;
+    const source = StateSnapshot.from(
+        Codec.decode(sourcePoint.encodedSnapshot, Type.StateSnapshot)
+    );
+
+    const headHeight = Number(headBlock.transaction.header.transactionCnt);
+    const height = options.height ?? headHeight + 1;
+    const previousBlockHash =
+        height > headHeight + 1
+            ? head.hash
+            : await query.getBlockHashAt(history.forkId, height - 1).request();
+    if (!previousBlockHash)
+        throw new Error(`Alice holds no block at ${height - 1}`);
+    const timestamp = headBlock.transaction.header.timestamp;
+    const sourceStruct = source.toStruct();
+    const hopSnapshot = StateSnapshot.from({
+        ...sourceStruct,
+        blockHeight: height,
+        timestamp,
+        snapshotData:
+            inbound === "unknown"
+                ? {
+                      ...sourceStruct.snapshotData,
+                      latestInboundMessageBlockHash: id(
+                          "an inbound block the chain never held"
+                      )
+                  }
+                : sourceStruct.snapshotData
+    });
+    const hopBlock = await Block.fromBlockStruct(
+        {
+            ...headBlock,
+            transaction: {
+                ...headBlock.transaction,
+                header: {
+                    ...headBlock.transaction.header,
+                    participant: alice.address,
+                    transactionCnt: height
+                }
+            },
+            previousBlockHash,
+            stateSnapshotHash: hopSnapshot.hash
+        },
+        alice.signer
+    );
+    const signedByCharlie = options.signedByCharlie ?? inbound === "join";
+    hopBlock.expandSignatures(
+        await Promise.all(
+            (signedByCharlie ? [bob, charlie] : [bob]).map((peer) =>
+                hopBlock.sign(peer.signer)
+            )
+        )
+    );
+    return { hopBlock, hopSnapshot, encodedState };
+}
+
+/**
+ * Post `latest` as the dispute's latest state with its application state and
+ * the inbound run above its inbound head, commit the data and recompute the
+ * dispute output, as the disputer's own constructor does. Returns the
+ * output's participants.
+ */
+async function commitPostedLatestState(
+    h: MathPeerTestHarness,
+    disputerIndex: number,
+    {
+        dispute,
+        auditingData
+    }: { dispute: DisputeStruct; auditingData: DisputeAuditingDataStruct },
+    posted: {
+        latest: StateSnapshot;
+        encodedState: string;
+        inboundMessageBlocks: MessageBlockStruct[];
+    }
+): Promise<Address[]> {
+    dispute.input.latestStateSnapshotHash = posted.latest.hash;
+    auditingData.latestStateSnapshot = posted.latest.toStruct();
+    auditingData.latestFinalizedStateStateMachineState = posted.encodedState;
+    auditingData.inboundMessageBlocks = posted.inboundMessageBlocks;
+    postAuditingData(dispute, auditingData);
+    const output = await computeDisputeOutputSnapshotData(
+        h,
+        disputerIndex,
+        dispute.input,
+        posted.latest.toStruct(),
+        posted.encodedState,
+        posted.inboundMessageBlocks
+    );
+    dispute.outputSnapshotDataHash = hash(
+        Codec.encode(output, Type.SnapshotData)
+    );
+    return [...output.participants] as Address[];
 }
 
 /**
@@ -476,4 +1039,157 @@ export async function readDisputeKill(
         appliedProofTypes,
         appliedEncodedProofs
     };
+}
+
+/** The Math state of the dispute Charlie committed as `commitment`. */
+export async function readOwnDisputeState(
+    h: MathPeerTestHarness,
+    history: SeatedJoinerHistory,
+    commitment: Hash
+): Promise<MathStateDecoded> {
+    const charlie = h.getPeer(history.charlieIndex);
+    const charliesDispute = await h
+        .control(charlie)
+        .query.getDispute(commitment)
+        .request();
+    expect(charliesDispute, "Charlie holds his dispute").to.exist;
+    const charliesLatest = await readStoredSnapshot(
+        h,
+        charlie.index,
+        Codec.decode(charliesDispute!.encodedDispute, Type.Dispute).input
+            .latestStateSnapshotHash as Hash
+    );
+    return readMathState(h, charlie.index, charliesLatest);
+}
+
+/**
+ * The reduction continues `charliesState` on the successor fork, where
+ * Charlie is seated with his balance. Returns the successor fork's state.
+ */
+export async function expectReductionContinuesCharlie(
+    h: MathPeerTestHarness,
+    history: SeatedJoinerHistory,
+    charliesState: MathStateDecoded
+): Promise<MathStateDecoded> {
+    const charlie = h.getPeer(history.charlieIndex);
+    await h.assert.dispute.reductionCompletedWait({
+        sourceForkId: history.forkId,
+        peerIndices: [charlie.index]
+    });
+
+    const successorForkId = await h
+        .control(charlie)
+        .query.getCompletedReductionForkId(history.forkId)
+        .request();
+    expect(successorForkId).to.not.equal(null);
+    expect(
+        await readChainReductionWait(h, history.forkId),
+        "the chain reduced to Charlie's successor fork"
+    ).to.equal(successorForkId);
+    const genesisHash = await h
+        .control(charlie)
+        .query.getGenesisSnapshotHash(successorForkId!)
+        .request();
+    expect(genesisHash, "Charlie holds the successor genesis").to.exist;
+    const successorState = await readMathState(
+        h,
+        charlie.index,
+        await readStoredSnapshot(h, charlie.index, genesisHash!)
+    );
+    expect(
+        successorState.number,
+        "the successor fork continues Charlie's latest state"
+    ).to.equal(charliesState.number);
+    const charlieSeat = successorState.participants.indexOf(charlie.address);
+    expect(
+        charlieSeat,
+        "Charlie is seated on the successor fork"
+    ).to.be.at.least(0);
+    expect(
+        successorState.balances[charlieSeat],
+        "Charlie keeps his balance from his history"
+    ).to.equal(
+        charliesState.balances[
+            charliesState.participants.indexOf(charlie.address)
+        ]
+    );
+    return successorState;
+}
+
+/** The Math state of Charlie's dispute, once it is committed beside the bypass. */
+export async function readCharliesCommittedState(
+    h: MathPeerTestHarness,
+    history: SeatedJoinerHistory
+): Promise<MathStateDecoded> {
+    const charlie = h.getPeer(history.charlieIndex);
+    await h.assert.dispute.committedWait({
+        peersIndices: [charlie.index],
+        expectedCount: 2
+    });
+    const charliesLog = (await committedDisputeLogs(h)).find(
+        (log) =>
+            log.forkId === history.forkId && log.disputer === charlie.address
+    );
+    expect(charliesLog, "Charlie posted his own dispute").to.exist;
+    return readOwnDisputeState(h, history, charliesLog!.commitment);
+}
+
+/**
+ * Alice posts the bypass dispute with its hop, which is also its last block,
+ * strictly between the old final point past Charlie's JOIN and Charlie's
+ * later one. Checks that Charlie's own proof holds no final point past the
+ * JOIN at or below the hop.
+ */
+export async function postBypassBelowFinalPoint(
+    h: MathPeerTestHarness,
+    history: SeatedJoinerHistory
+): Promise<JoinerBypassDispute> {
+    const charlie = h.getPeer(history.charlieIndex);
+    await h.transition.advanceState({
+        count: 3,
+        waitForPeers: [history.aliceIndex, charlie.index],
+        waitForFinalization: true
+    });
+    const final = await readLocalFinalSnapshot(
+        h,
+        charlie.index,
+        history.forkId
+    );
+    const height = history.charlieFinal.blockHeight + 1;
+    expect(height, "the hop lies below Charlie's final point").to.be.lessThan(
+        final.blockHeight
+    );
+    const own = await h.dispute.fetchConstructedDispute(
+        charlie.index,
+        history.forkId
+    );
+    expect(
+        own.auditingData.milestoneSnapshots.map((snapshot) =>
+            Number(snapshot.blockHeight)
+        ),
+        "Charlie's proof holds no final point at or below the hop"
+    ).to.deep.equal([final.blockHeight]);
+
+    const posted = await postJoinerBypassDispute(h, history, undefined, {
+        height
+    });
+
+    expect(
+        posted.dispute.input.stateProof.milestones.flatMap((milestone) =>
+            milestone.blockConfirmations.map(
+                (confirmation) =>
+                    Block.fromBlockConfirmation(confirmation).height
+            )
+        ),
+        "no block of the bypass reaches Charlie's final height"
+    ).to.deep.equal([height]);
+    expect(
+        await chainAcceptsDisputeProof(
+            h.channelManager,
+            posted.dispute,
+            posted.auditingData
+        ),
+        "the chain walks the hop from the anchor without Charlie"
+    ).to.equal(true);
+    return posted;
 }

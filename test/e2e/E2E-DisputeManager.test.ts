@@ -1,5 +1,6 @@
 import { DisputeFraudProofType } from "@/types/sol-enums";
 import { Codec, Type, hash, sleep } from "@/utils";
+import { lastInitiatedDispute } from "@test/fixtures/AuditingDataAvailabilityStaging";
 import { assertKilledOpenerSubmissionRace } from "@test/fixtures/DisputeSlashRecoveryStaging";
 import {
     assertStateOnlyContribution,
@@ -452,6 +453,8 @@ describe("E2E: Dispute Manager", function () {
             await h.lifecycle.start(3, 1);
             await h.assert.sync.peersInSyncWait();
             h.event.resetEventSpies();
+            // the reduced fork's genesis would hold the replayed state
+            const reduction = await h.rpcStub.holdReductionRace(2);
             await h.byzantine.stubBroadcast(1);
             await h.transition.advanceState({ waitForSync: false });
 
@@ -471,13 +474,20 @@ describe("E2E: Dispute Manager", function () {
                 mode: "atLeast"
             });
 
-            // Height should remain, the same, but block and state should be in storage
+            // Height should remain, the same, but the state should be held:
+            // in an audit result, the replayed block stays out of storage
             await h.assert.sync.blockHeight({
                 expectedHeight: 0,
                 peerIndices: [0, 2]
             });
-            await h.assert.storage.honestPeersStoredBlockAndStateWait({
-                height: 1
+            const { dispute } = lastInitiatedDispute(h, 1);
+            await h.assert.storage.honestPeersHoldDisputeLatestStateWait({
+                dispute,
+                replayingPeerIndices: [2]
+            });
+            await reduction.release({
+                replayEvents: false,
+                keepTasksHeld: true
             });
             if (forkId != h.activeForkId) {
                 throw new Error("ForkId not the same after sync");
@@ -490,18 +500,25 @@ describe("E2E: Dispute Manager", function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 0);
             await h.byzantine.stubCalldataHandler(2);
-            await h.contextApi.storeSnapshotCount(2, "before_isolation");
+            // the reduced fork's genesis would hold the replayed state
+            const reduction = await h.rpcStub.holdReductionRace(2);
             await h.byzantine.blacklistAndDisconnect(2);
             h.event.resetEventSpies();
 
             await h.transition.advanceState({ waitForPeers: [0, 1], count: 2 });
             await h.event.waitForDisputeFromAnyPeer([0, 1]);
-            await h.assert.snapshot.snapshotCountIncreasedSince(
-                2,
-                "before_isolation"
-            );
-            await h.assert.storage.honestPeersStoredBlockAndStateWait({
-                height: 1
+            const disputerIndex =
+                h.event.getEventCallCount(0, "onInitiatingDispute") > 0 ? 0 : 1;
+            const { dispute } = lastInitiatedDispute(h, disputerIndex);
+            // peer 2 replays the dispute's tail in memory: the latest state is
+            // its audit result, its block history gains nothing
+            await h.assert.storage.honestPeersHoldDisputeLatestStateWait({
+                dispute,
+                replayingPeerIndices: [2]
+            });
+            await reduction.release({
+                replayEvents: false,
+                keepTasksHeld: true
             });
             await h.byzantine.restoreCalldataHandler(2);
         });

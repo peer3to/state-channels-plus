@@ -1,6 +1,7 @@
 pragma solidity ^0.8.8;
 
 import {DiamondHarness} from "../harness/DiamondHarness.sol";
+import {StateChannelManagerEvents} from "../../../contracts/V1/StateChannelManagerEvents.sol";
 import {StateChannelManagerInterface} from "../../../contracts/V1/StateChannelManagerInterface.sol";
 import {DisputeFraudProofFacet} from "../../../contracts/V1/StateChannelDiamondProxy/DisputeFraudProofFacet.sol";
 import {DisputeVerificationFacet} from "../../../contracts/V1/StateChannelDiamondProxy/DisputeVerificationFacet.sol";
@@ -33,6 +34,7 @@ import {_delegatecall} from "../../../contracts/V1/StateChannelDiamondProxy/util
 import {
     DisputeBlockAuthorNotParticipant,
     DisputeConflictsWithFinalState,
+    DisputeFinalPointRegression,
     DisputeInboundAnchorBehindLatestState,
     DisputeInvalidBalanceInvariant,
     DisputeInvalidBlockInStateProofApplyFraudProof,
@@ -125,7 +127,8 @@ contract DisputeExpiryGuardHarness is
         external
         returns (address)
     {
-        return _handleDisputeBlockAuthorNotParticipant(encodedProof, dispute);
+        (address killTarget,) = _handleDisputeBlockAuthorNotParticipant(encodedProof, dispute);
+        return killTarget;
     }
 
     /// the chain snapshot a block challenge's region is established against
@@ -169,6 +172,15 @@ contract DisputeExpiryGuardHarness is
         return _getPendingParticipants(channelId);
     }
 
+    /// what `_killDispute` writes for a slashed disputer: no membership check
+    function slashOnChain(bytes32 channelId, address participant) external {
+        addOnChainSlashedParticipant(channelId, participant);
+    }
+
+    function onChainThresholdSet(bytes32 channelId) external view returns (address[] memory) {
+        return _getOnChainThresholdSet(channelId);
+    }
+
     /// Seeds only the channel's recorded on-chain slash set, so the slash-subset
     /// handler can be driven against an exact set without the rest of a channel.
     function seedOnChainSlashes(bytes32 channelId, address[] memory slashedParticipants) external {
@@ -183,7 +195,8 @@ contract DisputeExpiryGuardHarness is
         view
         returns (address)
     {
-        return _handleDisputeOnChainSlashesNotSubset(encodedProof, dispute);
+        (address killTarget,) = _handleDisputeOnChainSlashesNotSubset(encodedProof, dispute);
+        return killTarget;
     }
 
     function handleInvalidDisputeReason(bytes memory encodedProof, Dispute memory dispute)
@@ -191,7 +204,8 @@ contract DisputeExpiryGuardHarness is
         pure
         returns (address)
     {
-        return _handleInvalidDisputeReason(encodedProof, dispute);
+        (address killTarget,) = _handleInvalidDisputeReason(encodedProof, dispute);
+        return killTarget;
     }
 }
 
@@ -305,6 +319,160 @@ contract DisputeVerificationFacetTest is DiamondHarness {
 
         ReduceOutput memory out = diamond.reduce(disputes);
         assertEq(abi.encode(out.slashedParticipants), abi.encode(fakeSlashes));
+    }
+
+    // ---- reduce timeout fold: a dispute without a timeout claim takes no part ----
+    // participants: A1 = 0xA1, A2 = 0xA2, A3 = 0xA3. "T(p, h)" times p out at height h; "E" has no timeout claim.
+
+    function test_reduce_realTimeoutThenEmptyTimeout_keepsRealTimeout() public {
+        Dispute[] memory disputes = new Dispute[](2);
+        disputes[0] = _timeoutDispute(address(0xA1), address(0xA3), 5);
+        disputes[1] = _selfRemovalDispute(address(0xA2));
+
+        ReduceOutput memory out = diamond.reduce(disputes);
+
+        assertEq(out.timeout.participant, address(0xA3), "the real timeout stays");
+        assertEq(out.timeout.blockHeight, 5);
+    }
+
+    function test_reduce_emptyTimeoutThenRealTimeout_keepsRealTimeout() public {
+        Dispute[] memory disputes = new Dispute[](2);
+        disputes[0] = _selfRemovalDispute(address(0xA2));
+        disputes[1] = _timeoutDispute(address(0xA1), address(0xA3), 5);
+
+        ReduceOutput memory out = diamond.reduce(disputes);
+
+        assertEq(out.timeout.participant, address(0xA3), "the real timeout applies");
+        assertEq(out.timeout.blockHeight, 5);
+    }
+
+    function test_reduce_higherTimeoutEmptyThenLowerTimeout_lowestRealTimeoutWins() public {
+        Dispute[] memory disputes = new Dispute[](3);
+        disputes[0] = _timeoutDispute(address(0xA1), address(0xA2), 5);
+        disputes[1] = _selfRemovalDispute(address(0xA1));
+        disputes[2] = _timeoutDispute(address(0xA1), address(0xA3), 3);
+
+        ReduceOutput memory out = diamond.reduce(disputes);
+
+        assertEq(out.timeout.participant, address(0xA3), "A3 at 3 is the lowest real timeout");
+        assertEq(out.timeout.blockHeight, 3);
+    }
+
+    function test_reduce_lowerTimeoutEmptyThenHigherTimeout_lowestRealTimeoutWins() public {
+        Dispute[] memory disputes = new Dispute[](3);
+        disputes[0] = _timeoutDispute(address(0xA1), address(0xA3), 3);
+        disputes[1] = _selfRemovalDispute(address(0xA1));
+        disputes[2] = _timeoutDispute(address(0xA1), address(0xA2), 5);
+
+        ReduceOutput memory out = diamond.reduce(disputes);
+
+        assertEq(out.timeout.participant, address(0xA3), "A3 at 3 is the lowest real timeout");
+        assertEq(out.timeout.blockHeight, 3);
+    }
+
+    function test_reduce_allEmptyTimeouts_returnsNoTimeout() public {
+        Dispute[] memory disputes = new Dispute[](2);
+        disputes[0] = _noTimeoutDispute(address(0xA1));
+        disputes[1] = _noTimeoutDispute(address(0xA2));
+
+        ReduceOutput memory out = diamond.reduce(disputes);
+
+        assertEq(out.timeout.participant, address(0), "no timeout");
+        assertEq(out.timeout.blockHeight, 0);
+        assertEq(abi.encode(_outputParticipants(out, _participants())), abi.encode(_participants()), "nobody removed");
+    }
+
+    function test_reduce_emptyTimeoutWithNonzeroHeight_isSkipped() public {
+        Dispute[] memory disputes = new Dispute[](2);
+        disputes[0] = _timeoutDispute(address(0xA1), address(0xA3), 12);
+        disputes[1] = _selfRemovalDispute(address(0xA2));
+        disputes[1].input.timeout.blockHeight = 9;
+
+        ReduceOutput memory out = diamond.reduce(disputes);
+
+        assertEq(out.timeout.participant, address(0xA3), "a participant-0 timeout at 9 is no claim");
+        assertEq(out.timeout.blockHeight, 12);
+    }
+
+    function test_reduce_realGenesisTimeoutThenEmptyTimeout_keepsGenesisTimeout() public {
+        Dispute[] memory disputes = new Dispute[](2);
+        disputes[0] = _timeoutDispute(address(0xA2), address(0xA1), 0);
+        disputes[1] = _selfRemovalDispute(address(0xA2));
+
+        ReduceOutput memory out = diamond.reduce(disputes);
+
+        assertEq(out.timeout.participant, address(0xA1), "a timeout at height 0 is real");
+        assertEq(out.timeout.blockHeight, 0);
+    }
+
+    function test_reduce_emptyTimeoutThenRealGenesisTimeout_keepsGenesisTimeout() public {
+        Dispute[] memory disputes = new Dispute[](2);
+        disputes[0] = _selfRemovalDispute(address(0xA2));
+        disputes[1] = _timeoutDispute(address(0xA2), address(0xA1), 0);
+
+        ReduceOutput memory out = diamond.reduce(disputes);
+
+        assertEq(out.timeout.participant, address(0xA1), "a timeout at height 0 is real");
+        assertEq(out.timeout.blockHeight, 0);
+    }
+
+    // the fold skips the slash dispute's empty timeout; the slash then suppresses the timeout at output
+    function test_reduce_slashCarryingEmptyTimeout_foldKeepsTimeoutAndOutputSuppressesIt() public {
+        Dispute[] memory disputes = new Dispute[](2);
+        disputes[0] = _timeoutDispute(address(0xA2), address(0xA3), 5);
+        disputes[1] = _noTimeoutDispute(address(0xA2));
+        disputes[1].input.onChainSlashes = _oneAddress(address(0xA1));
+
+        ReduceOutput memory out = diamond.reduce(disputes);
+
+        assertEq(out.timeout.participant, address(0xA3), "the fold keeps the real timeout");
+        assertEq(out.timeout.blockHeight, 5);
+        address[] memory output = _outputParticipants(out, _participants());
+        assertEq(output.length, 2, "only the slash takes effect");
+        assertEq(output[0], address(0xA2));
+        assertEq(output[1], address(0xA3), "the timed-out participant keeps its seat");
+    }
+
+    // a colluder's unseen tail ends at 105 and times A1 out at 106; A1's dispute ends at 103 and times A3 out at 104
+    function test_reduce_lowerTimeoutOfAShorterDispute_appliesOnTheHighestState() public {
+        address[] memory participants = _participants();
+        (StateSnapshot memory snapshot,) = _reducibleSnapshot(participants, bytes32(0));
+        bytes32 snapshotHash = keccak256(abi.encode(snapshot));
+        Dispute[] memory disputes = new Dispute[](2);
+        disputes[0] = _timeoutDispute(address(0xA2), address(0xA1), 106);
+        disputes[0].input.stateProof.milestones = _latestBlockAt(105, snapshotHash);
+        disputes[1] = _timeoutDispute(address(0xA1), address(0xA3), 104);
+        disputes[1].input.stateProof.milestones = _latestBlockAt(103, keccak256("shorter latest state"));
+
+        ReduceOutput memory out = diamond.reduce(disputes);
+
+        assertEq(out.latestBlock.transaction.header.transactionCnt, 105, "the highest state wins");
+        assertEq(out.timeout.participant, address(0xA3), "the lowest timeout applies");
+        assertEq(out.timeout.blockHeight, 104);
+        address[] memory output = _outputParticipants(out, participants);
+        assertEq(output.length, 2);
+        assertEq(output[0], address(0xA1), "A1 keeps its seat");
+        assertEq(output[1], address(0xA2));
+    }
+
+    function test_reduceOutputToSnapshotData_bothCommitOrders_sameSuccessorForkId() public {
+        Dispute[] memory timeoutFirst = new Dispute[](2);
+        timeoutFirst[0] = _timeoutDispute(address(0xA1), address(0xA3), 5);
+        timeoutFirst[1] = _selfRemovalDispute(address(0xA2));
+        Dispute[] memory emptyFirst = new Dispute[](2);
+        emptyFirst[0] = timeoutFirst[1];
+        emptyFirst[1] = timeoutFirst[0];
+
+        (SnapshotData memory fromTimeoutFirst, bytes memory stateFromTimeoutFirst) =
+            _reduceToSnapshotData(diamond.reduce(timeoutFirst), _participants());
+        (SnapshotData memory fromEmptyFirst,) = _reduceToSnapshotData(diamond.reduce(emptyFirst), _participants());
+
+        assertEq(
+            keccak256(abi.encode(fromTimeoutFirst)), keccak256(abi.encode(fromEmptyFirst)), "same successor fork id"
+        );
+        address[] memory output = abi.decode(stateFromTimeoutFirst, (MathState)).participants;
+        assertEq(output.length, 1, "the stalled author and the leaver are removed");
+        assertEq(output[0], address(0xA1));
     }
 
     // ---- public computeDisputeOutputState (removals + exit shrink) ----
@@ -609,6 +777,107 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         assertEq(out.outboundMessageBlock.messages.length, 0);
     }
 
+    // ---- a slash of an address that already exited ----
+
+    function test_addOnChainSlashedParticipant_exitedAddress_recordsWithoutRevertAndKeepsTheThresholdSet() public {
+        DisputeExpiryGuardHarness harness = new DisputeExpiryGuardHarness();
+        address[] memory participants = _participants();
+        address exited = address(0xE1);
+        StateSnapshot memory snapshot;
+        snapshot.snapshotData.participants = participants;
+        harness.seedSnapshot(CHANNEL_ID, snapshot);
+
+        vm.expectEmit(address(harness));
+        emit StateChannelManagerEvents.ChainSlashed(CHANNEL_ID, exited, block.timestamp);
+        harness.slashOnChain(CHANNEL_ID, exited);
+
+        assertEq(
+            abi.encode(harness.getOnChainSlashedParticipantsUpToTimestamp(CHANNEL_ID, block.timestamp)),
+            abi.encode(_oneAddress(exited)),
+            "recorded"
+        );
+        assertEq(abi.encode(harness.onChainThresholdSet(CHANNEL_ID)), abi.encode(participants), "threshold set");
+    }
+
+    /// The honest builder lists only participants of its latest state, so it omits the exited address's slash:
+    /// the subset counter has nothing to kill.
+    function test_handleOnChainSlashesNotSubset_disputeOmittingAnExitedAddressSlash_isNotKilled() public {
+        DisputeExpiryGuardHarness harness = new DisputeExpiryGuardHarness();
+        address exited = address(0xE1);
+        harness.slashOnChain(CHANNEL_ID, exited);
+        Dispute memory dispute;
+        dispute.input.channelId = CHANNEL_ID;
+        dispute.input.disputer = address(0xA1);
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                RaceConditionOnChainSlashes.selector, CHANNEL_ID, new address[](0), _oneAddress(exited)
+            )
+        );
+        harness.handleOnChainSlashesNotSubset("", dispute);
+    }
+
+    /// A dispute built from a state that still listed the exited address names its slash: the address is slashed on
+    /// chain, so the list is a subset and the subset counter has nothing to kill.
+    function test_handleOnChainSlashesNotSubset_disputeListingAnExitedAddressSlash_isNotKilled() public {
+        DisputeExpiryGuardHarness harness = new DisputeExpiryGuardHarness();
+        address exited = address(0xE1);
+        harness.slashOnChain(CHANNEL_ID, exited);
+        Dispute memory dispute;
+        dispute.input.channelId = CHANNEL_ID;
+        dispute.input.disputer = address(0xA1);
+        dispute.input.onChainSlashes = _oneAddress(exited);
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                RaceConditionOnChainSlashes.selector, CHANNEL_ID, _oneAddress(exited), _oneAddress(exited)
+            )
+        );
+        harness.handleOnChainSlashesNotSubset("", dispute);
+    }
+
+    function test_computeDisputeOutputState_slashOfAnExitedAddress_takesNoEffectAndKeepsTheTimeout() public {
+        address[] memory participants = _participants();
+        DisputeInput memory input;
+        input.channelId = CHANNEL_ID;
+        input.forkId = FORK_ID;
+        input.disputer = participants[0];
+        input.onChainSlashes = _oneAddress(address(0xE1));
+        input.timeout.participant = participants[2];
+
+        (DisputeOutputState memory out, MathState memory result) = _computeDisputeOutputState(participants, input);
+
+        address[] memory remaining = new address[](2);
+        remaining[0] = participants[0];
+        remaining[1] = participants[1];
+        assertEq(abi.encode(result.participants), abi.encode(remaining));
+        _assertExactExitMessages(out, _oneAddress(participants[2]), _oneAmount(30));
+    }
+
+    /// An exited address that joins again in the pending inbound run is a participant after the joins: the slash
+    /// removes it and suppresses the timeout. Exiting does not escape the slash.
+    function test_computeDisputeOutputState_exitedAddressJoinsAgain_slashRemovesItAndSuppressesTheTimeout() public {
+        address[] memory participants = _participants();
+        address exited = address(0xE1);
+        DisputeInput memory input;
+        input.channelId = CHANNEL_ID;
+        input.forkId = FORK_ID;
+        input.disputer = participants[0];
+        input.onChainSlashes = _oneAddress(exited);
+        input.timeout.participant = participants[2];
+        MessageBlock[] memory inbound = new MessageBlock[](1);
+        inbound[0].blockHeight = 1;
+        inbound[0].messages = new Message[](1);
+        inbound[0].messages[0] = _joinInboundMessage(exited);
+        (bytes memory encodedState, StateSnapshot memory snapshot) = _seededMathState(participants);
+
+        DisputeOutputState memory out = outputHarness.computeDisputeOutputState(input, snapshot, encodedState, inbound);
+
+        MathState memory result = abi.decode(out.encodedModifiedState, (MathState));
+        assertEq(abi.encode(result.participants), abi.encode(participants), "timeout suppressed, rejoiner removed");
+        _assertExactExitMessages(out, _oneAddress(exited), _oneAmount(0));
+    }
+
     function test_computeDisputeOutputState_absentRemovalPreservesStateAndEmitsNoExit() public {
         address[] memory participants = _participantsWithZeroSentinel();
         DisputeInput memory input;
@@ -751,12 +1020,12 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         vm.warp(t1);
         Dispute memory d1 = _structurallyInvalidDispute(keccak256("slash-cutoff-1"), first);
         harness.seedDispute(d1, t1);
-        harness.killDispute(d1);
+        harness.killDispute(d1, true);
 
         vm.warp(t2);
         Dispute memory d2 = _structurallyInvalidDispute(keccak256("slash-cutoff-2"), second);
         harness.seedDispute(d2, t2);
-        harness.killDispute(d2);
+        harness.killDispute(d2, true);
 
         // (a) cutoff before any slash -> empty
         address[] memory beforeAny = harness.getOnChainSlashedParticipantsUpToTimestamp(CHANNEL_ID, t1 - 1);
@@ -934,7 +1203,7 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         vm.expectRevert(
             abi.encodeWithSelector(RaceConditionDisputeKillPeriodExpired.selector, seededAt + 10, seededAt + 15)
         );
-        harness.killDispute(dispute);
+        harness.killDispute(dispute, true);
         assertEq(harness.commitmentCount(CHANNEL_ID, dispute.input.forkId), 1);
     }
 
@@ -1179,6 +1448,130 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         assertTrue(diamond.isParticipantSlashedOnChain(CHANNEL_ID, participants[1]));
     }
 
+    /// A's omitted-data dispute keeps a last milestone that starts at block 1, above the genesis: the challenger has
+    /// neither the snapshot of block 1 nor the state there, only block 2's. Block 3, after the final blocks, is invalid.
+    function test_invalidBlockInStateProof_stateOfTheBlockBeforeAlone_killsAndSlashesTheDisputer() public {
+        (Dispute memory dispute, DisputeFraudProof[] memory proofs) =
+            _faultAfterFinalBlocks(keccak256("not the snapshot block 3 gives"));
+
+        vm.prank(vm.addr(2));
+        diamond.applyDisputeFraudProofs(proofs);
+
+        assertEq(diamond.getWindowCommitments(CHANNEL_ID, dispute.input.forkId).length, 0, "dispute killed");
+        assertTrue(diamond.isParticipantSlashedOnChain(CHANNEL_ID, vm.addr(1)), "disputer slashed");
+        assertFalse(diamond.isParticipantSlashedOnChain(CHANNEL_ID, vm.addr(2)), "challenger keeps its seat");
+    }
+
+    /// the same proof over the honest block 3 is no fault
+    function test_invalidBlockInStateProof_honestBlockAfterTheFinalBlocks_keepsTheDispute() public {
+        (Dispute memory dispute, DisputeFraudProof[] memory proofs) = _faultAfterFinalBlocks(bytes32(0));
+
+        vm.prank(vm.addr(2));
+        diamond.applyDisputeFraudProofs(proofs);
+
+        assertEq(diamond.getWindowCommitments(CHANNEL_ID, dispute.input.forkId).length, 1, "dispute kept");
+        assertFalse(diamond.isParticipantSlashedOnChain(CHANNEL_ID, vm.addr(1)), "disputer keeps its seat");
+    }
+
+    /// Participant 1's committed omitted-data dispute: one milestone of the blocks 1 to 3, where everyone signed block
+    /// 1, so block 1 is its latest finalized point. Block 3 is an `add(1)` by participant 1, whose turn it is, that
+    /// commits `blockThreeSnapshotHash`, or with zero the snapshot its replay gives. The challenge of block 3 carries
+    /// block 2 and the snapshot and state after it.
+    function _faultAfterFinalBlocks(bytes32 blockThreeSnapshotHash)
+        internal
+        returns (Dispute memory dispute, DisputeFraudProof[] memory proofs)
+    {
+        address[] memory participants = new address[](2);
+        participants[0] = vm.addr(1);
+        participants[1] = vm.addr(2);
+        _openChannel(participants);
+        (, StateSnapshot memory genesis) = diamond.isChannelOpen(CHANNEL_ID);
+
+        MathState memory state;
+        state.participants = participants;
+        state.balances = new uint256[](2);
+        bytes memory encodedTwoState = abi.encode(state);
+        StateSnapshot memory two = abi.decode(abi.encode(genesis), (StateSnapshot));
+        two.blockHeight = 2;
+        two.timestamp = genesis.timestamp + 2;
+        two.snapshotData.stateMachineStateHash = keccak256(encodedTwoState);
+        if (blockThreeSnapshotHash == bytes32(0)) {
+            state.number = 1;
+            state.currentTurnIndex = 1;
+            StateSnapshot memory three = abi.decode(abi.encode(two), (StateSnapshot));
+            three.blockHeight = 3;
+            three.timestamp = genesis.timestamp + 3;
+            three.snapshotData.stateMachineStateHash = keccak256(abi.encode(state));
+            blockThreeSnapshotHash = keccak256(abi.encode(three));
+        }
+
+        MilestoneProof memory run;
+        run.blockConfirmations = new BlockConfirmation[](3);
+        run.blockConfirmations[0].signedBlock =
+            _runBlock(2, 1, genesis, keccak256("block 0"), keccak256("the snapshot of block 1"));
+        run.blockConfirmations[0].signatures = new bytes[](1);
+        run.blockConfirmations[0].signatures[0] = _sign(1, run.blockConfirmations[0].signedBlock.encodedBlock);
+        run.blockConfirmations[1].signedBlock = _runBlock(
+            2, 2, genesis, keccak256(run.blockConfirmations[0].signedBlock.encodedBlock), keccak256(abi.encode(two))
+        );
+        run.blockConfirmations[2].signedBlock = _runBlock(
+            1, 3, genesis, keccak256(run.blockConfirmations[1].signedBlock.encodedBlock), blockThreeSnapshotHash
+        );
+
+        dispute.input.channelId = CHANNEL_ID;
+        dispute.input.forkId = genesis.forkId;
+        dispute.input.disputer = participants[0];
+        dispute.input.latestInboundMessageBlockHash = genesis.snapshotData.latestInboundMessageBlockHash;
+        dispute.input.lastInboundMessageBlockHeight = genesis.snapshotData.latestInboundMessageBlockHeight;
+        dispute.input.latestStateSnapshotHash = blockThreeSnapshotHash;
+        dispute.input.stateProof.milestones = new MilestoneProof[](1);
+        dispute.input.stateProof.milestones[0] = run;
+        vm.prank(participants[0]);
+        diamond.uploadDispute(_confirmation(dispute));
+        assertEq(diamond.getWindowCommitments(CHANNEL_ID, genesis.forkId).length, 1, "dispute committed");
+
+        FraudProof memory fault = FraudProof({
+            proofType: FraudProofType.BlockInvalidStateTransition,
+            participant: participants[0],
+            encodedProof: abi.encode(
+                BlockInvalidStateTransitionProof({
+                    invalidBlock: run.blockConfirmations[2].signedBlock,
+                    previousBlock: run.blockConfirmations[1].signedBlock,
+                    previousBlockStateSnapshot: two,
+                    previousStateStateMachineState: encodedTwoState
+                })
+            )
+        });
+        proofs = new DisputeFraudProof[](1);
+        proofs[0] = DisputeFraudProof({
+            proofType: DisputeFraudProofType.DisputeInvalidBlockInStateProofApplyFraudProof,
+            participant: participants[0],
+            dispute: dispute,
+            encodedProof: abi.encode(DisputeInvalidBlockInStateProofApplyFraudProof({fraudProof: fault, blockIndex: 2}))
+        });
+    }
+
+    /// `authorPk`'s signed `add(1)` block at `height` of the genesis fork
+    function _runBlock(
+        uint256 authorPk,
+        uint256 height,
+        StateSnapshot memory genesis,
+        bytes32 previousBlockHash,
+        bytes32 stateSnapshotHash
+    ) internal pure returns (SignedBlock memory) {
+        Block memory b;
+        b.transaction.header.channelId = CHANNEL_ID;
+        b.transaction.header.participant = vm.addr(authorPk);
+        b.transaction.header.forkId = genesis.forkId;
+        b.transaction.header.transactionCnt = height;
+        b.transaction.header.timestamp = genesis.timestamp + height;
+        b.transaction.body.data = abi.encodeCall(MathStateMachine.add, (1));
+        b.previousBlockHash = previousBlockHash;
+        b.stateSnapshotHash = stateSnapshotHash;
+        bytes memory encodedBlock = abi.encode(b);
+        return SignedBlock({encodedBlock: encodedBlock, signature: _sign(authorPk, encodedBlock)});
+    }
+
     /// invalid-transition proof over an `add(1)` first block by `authorPk` committing to `resultingSnapshotHash`
     function _addOneProof(
         uint256 authorPk,
@@ -1326,6 +1719,10 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         }
         if (proofType == DisputeFraudProofType.DisputeConflictsWithFinalState) {
             DisputeConflictsWithFinalState memory payload;
+            return abi.encode(payload);
+        }
+        if (proofType == DisputeFraudProofType.DisputeFinalPointRegression) {
+            DisputeFinalPointRegression memory payload;
             return abi.encode(payload);
         }
         // the remaining families carry a single unused bool
@@ -1613,19 +2010,78 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         internal
         returns (address[] memory)
     {
+        (, bytes memory encodedModifiedState) = _reduceToSnapshotData(reducedOutput, participants);
+        return abi.decode(encodedModifiedState, (MathState)).participants;
+    }
+
+    /// the successor snapshot data and state of `reducedOutput` applied to `_reducibleSnapshot`
+    function _reduceToSnapshotData(ReduceOutput memory reducedOutput, address[] memory participants)
+        internal
+        returns (SnapshotData memory outputSnapshotData, bytes memory encodedModifiedState)
+    {
+        (StateSnapshot memory snapshot, bytes memory encodedState) =
+            _reducibleSnapshot(participants, reducedOutput.latestInboundMessageBlockHash);
+        MessageBlock[] memory inboundMessageBlocks = new MessageBlock[](0);
+        (outputSnapshotData, encodedModifiedState,) = diamond.reduceOutputToSnapshotData(
+            keccak256(abi.encode(snapshot.snapshotData)), reducedOutput, snapshot, encodedState, inboundMessageBlocks
+        );
+    }
+
+    /// a snapshot of `participants` with zero balances that already consumed the inbound head `inboundHash`
+    function _reducibleSnapshot(address[] memory participants, bytes32 inboundHash)
+        internal
+        pure
+        returns (StateSnapshot memory snapshot, bytes memory encodedState)
+    {
         MathState memory state;
         state.participants = participants;
         state.balances = new uint256[](participants.length);
-        StateSnapshot memory snapshot;
-        bytes memory encodedState = abi.encode(state);
+        encodedState = abi.encode(state);
         snapshot.snapshotData.stateMachineStateHash = keccak256(encodedState);
         // the snapshot already consumed the reduced inbound head: no inbound blocks to apply
-        snapshot.snapshotData.latestInboundMessageBlockHash = reducedOutput.latestInboundMessageBlockHash;
-        MessageBlock[] memory inboundMessageBlocks = new MessageBlock[](0);
-        (, bytes memory encodedModifiedState,) = diamond.reduceOutputToSnapshotData(
-            keccak256(abi.encode(snapshot.snapshotData)), reducedOutput, snapshot, encodedState, inboundMessageBlocks
-        );
-        return abi.decode(encodedModifiedState, (MathState)).participants;
+        snapshot.snapshotData.latestInboundMessageBlockHash = inboundHash;
+    }
+
+    /// `disputer`'s dispute on this fork that times `timedOut` out at `blockHeight`
+    function _timeoutDispute(address disputer, address timedOut, uint256 blockHeight)
+        internal
+        pure
+        returns (Dispute memory dispute)
+    {
+        dispute.input.channelId = CHANNEL_ID;
+        dispute.input.forkId = FORK_ID;
+        dispute.input.disputer = disputer;
+        dispute.input.timeout.participant = timedOut;
+        dispute.input.timeout.blockHeight = blockHeight;
+    }
+
+    /// `disputer`'s dispute on this fork without a timeout claim, a self-removal or slashes
+    function _noTimeoutDispute(address disputer) internal pure returns (Dispute memory dispute) {
+        dispute.input.channelId = CHANNEL_ID;
+        dispute.input.forkId = FORK_ID;
+        dispute.input.disputer = disputer;
+    }
+
+    /// `disputer`'s self-removal dispute on this fork, without a timeout claim
+    function _selfRemovalDispute(address disputer) internal pure returns (Dispute memory dispute) {
+        dispute = _noTimeoutDispute(disputer);
+        dispute.input.selfRemoval = true;
+    }
+
+    /// one milestone whose only block is at `transactionCnt` and commits `stateSnapshotHash`
+    function _latestBlockAt(uint256 transactionCnt, bytes32 stateSnapshotHash)
+        internal
+        pure
+        returns (MilestoneProof[] memory milestones)
+    {
+        Block memory latest;
+        latest.transaction.header.channelId = CHANNEL_ID;
+        latest.transaction.header.forkId = FORK_ID;
+        latest.transaction.header.transactionCnt = transactionCnt;
+        latest.stateSnapshotHash = stateSnapshotHash;
+        milestones = new MilestoneProof[](1);
+        milestones[0].blockConfirmations = new BlockConfirmation[](1);
+        milestones[0].blockConfirmations[0].signedBlock.encodedBlock = abi.encode(latest);
     }
 
     // ---- inbound message block walk ----
@@ -1800,6 +2256,21 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         );
     }
 
+    function test_killDispute_withoutTheDisputerSlashRemovesTheCommitmentAndSlashesNobody() public {
+        DisputeExpiryGuardHarness harness = new DisputeExpiryGuardHarness();
+        Dispute memory dispute = _structurallyInvalidDispute(keccak256("kill-without-slash"), address(0xA1));
+        harness.seedDispute(dispute, block.timestamp);
+
+        harness.killDispute(dispute, false);
+
+        assertEq(harness.commitmentCount(CHANNEL_ID, dispute.input.forkId), 0, "the dispute is killed");
+        assertEq(
+            harness.getOnChainSlashedParticipantsUpToTimestamp(CHANNEL_ID, block.timestamp).length,
+            0,
+            "the disputer is not slashed"
+        );
+    }
+
     function test_killDispute_disputeNotInWindowCommitments_revertsCarryingCommitment() public {
         DisputeExpiryGuardHarness harness = new DisputeExpiryGuardHarness();
         Dispute memory committed = _structurallyInvalidDispute(keccak256("kill-committed"), address(0xA1));
@@ -1815,7 +2286,7 @@ contract DisputeVerificationFacetTest is DiamondHarness {
                 keccak256(abi.encode(uncommitted))
             )
         );
-        harness.killDispute(uncommitted);
+        harness.killDispute(uncommitted, true);
         assertEq(harness.commitmentCount(CHANNEL_ID, committed.input.forkId), 1);
     }
 

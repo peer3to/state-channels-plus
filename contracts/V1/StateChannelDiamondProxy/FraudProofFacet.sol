@@ -4,6 +4,7 @@ import "./StateChannelCommon.sol";
 import "./Errors.sol";
 import "../types/FraudProofTypes.sol";
 import "./UtilityFacet.sol";
+import "./StateProofFacet.sol";
 import {Math} from "@openzeppelin/contracts/utils/math/Math.sol";
 
 contract FraudProofFacet is StateChannelCommon {
@@ -14,7 +15,10 @@ contract FraudProofFacet is StateChannelCommon {
     ) public {
         FraudProof[] memory proofs = fraudProofs;
         for (uint256 i = 0; i < proofs.length; i++) {
-            if (!_isParticipantSlashedOnChain(fraudProofVerificationContext.channelId, proofs[i].participant)) {
+            if (proofs[i].proofType == FraudProofType.ConflictingFinalHistories) {
+                // one proof slashes a set of addresses
+                _applyConflictingFinalHistories(proofs[i], fraudProofVerificationContext.channelId);
+            } else if (!_isParticipantSlashedOnChain(fraudProofVerificationContext.channelId, proofs[i].participant)) {
                 address slashedParticipant = runFraudProof(proofs[i], fraudProofVerificationContext);
                 if (slashedParticipant == address(0) || slashedParticipant != proofs[i].participant) {
                     // slash the disputer
@@ -100,6 +104,41 @@ contract FraudProofFacet is StateChannelCommon {
             timestamp: _block.transaction.header.timestamp
         });
         return _block.stateSnapshotHash == keccak256(abi.encode(newStateSnapshot));
+    }
+
+    /**
+     * The conflicting-final-histories proof (`StateProofFacet.isConflictingFinalHistories`) slashes its whole slash
+     * set; a proof that does not hold slashes the sender, as any other fraud proof. A repeat, whose listed `slashes`
+     * are all slashed on chain, is skipped before it is judged, as a proof of a slashed participant is; a proof that
+     * lists none is judged. The proof's `participant` is not read.
+     */
+    function _applyConflictingFinalHistories(FraudProof memory fraudProof, bytes32 channelId) internal {
+        ConflictingFinalHistoriesProof memory proof =
+            abi.decode(fraudProof.encodedProof, (ConflictingFinalHistoriesProof));
+        if (proof.slashes.length != 0 && _areAllSlashedOnChain(channelId, proof.slashes)) return;
+        (bool isFraud, address[] memory slashes) = abi.decode(
+            _delegatecall(
+                stateProofFacetAddress, abi.encodeCall(StateProofFacet.isConflictingFinalHistories, (channelId, proof))
+            ),
+            (bool, address[])
+        );
+        if (!isFraud) {
+            if (_canParticipateInDisputesNow(channelId, msg.sender)) {
+                addOnChainSlashedParticipant(channelId, msg.sender);
+            }
+            return;
+        }
+        // as a final-history kill slashes its set (`DisputeFraudProofFacet.applyDisputeFraudProofs`)
+        for (uint256 i = 0; i < slashes.length; i++) {
+            addOnChainSlashedParticipant(channelId, slashes[i]);
+        }
+    }
+
+    function _areAllSlashedOnChain(bytes32 channelId, address[] memory participants) internal view returns (bool) {
+        for (uint256 i = 0; i < participants.length; i++) {
+            if (!_isParticipantSlashedOnChain(channelId, participants[i])) return false;
+        }
+        return true;
     }
 
     function _getHandle(FraudProofType proofType)

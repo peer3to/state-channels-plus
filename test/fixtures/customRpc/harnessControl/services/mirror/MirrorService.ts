@@ -6,6 +6,7 @@ import type EvmDiamondStateMachine from "@/evm/EvmDiamondStateMachine";
 import type P2PManager from "@/P2PManager";
 import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
 import type NetworkTransport from "@/transport/NetworkTransport";
+import { tryDecodeCustomError } from "@/utils/evmErrorHandler";
 import type { LocalDiamondContract } from "@/utils/localDiamond";
 import { RuntimeRpcControl } from "@test/fixtures/runtimeRpc/RuntimeRpcControl";
 import type { StateChannelManagerInterface } from "@typechain-types";
@@ -20,7 +21,7 @@ import {
  * The local-first reads: each runs on the local diamond first and may be
  * confirmed by the same read on the chain (see `preferLocal`), plus the
  * state-proof walk that the tiers run on the local diamond, then on the chain
- * (`AgreementManager.walkStateProofTiers`).
+ * (`StateProofModule.walkStateProofTiers`).
  */
 export const MIRROR_READS = [
     "isAuditingDataOmissionAllowed",
@@ -48,11 +49,28 @@ export type LocalOnlyRead = (typeof LOCAL_ONLY_READS)[number];
 export const LOCAL_WALK =
     "verifyMilestonesFromTrustedStart" satisfies keyof LocalDiamondContract;
 
+/**
+ * Reads only the chain answers: the final-history counters the audit offers
+ * the chain before it stores them, and whether the chain makes a block
+ * challengeable. Observing them shows the chain's verdicts.
+ */
+export const CHAIN_ONLY_READS = [
+    "isBlockChallengeEligible",
+    "isDisputeConflictingWithFinalState",
+    "isDisputeFinalPointRegression"
+] as const satisfies readonly (keyof StateChannelManagerInterface)[];
+export type ChainOnlyRead = (typeof CHAIN_ONLY_READS)[number];
+
 /** Every read the service can observe. */
-export type ObservableRead = MirrorRead | LocalOnlyRead | typeof LOCAL_WALK;
+export type ObservableRead =
+    | MirrorRead
+    | LocalOnlyRead
+    | ChainOnlyRead
+    | typeof LOCAL_WALK;
 const OBSERVABLE_READS: readonly ObservableRead[] = [
     ...MIRROR_READS,
     ...LOCAL_ONLY_READS,
+    ...CHAIN_ONLY_READS,
     LOCAL_WALK
 ];
 
@@ -74,8 +92,8 @@ export type MirrorChainEvent =
 
 /**
  * The local diamond's event-application entry points a mirror hold can
- * suspend: InboundMessagesProcessed, ChainSlashed (also applied on
- * DisputeKilled), StateSnapshotUpdated, ChannelStorageCleared (a snapshot
+ * suspend: InboundMessagesProcessed, ChainSlashed (every slash, a kill's
+ * too), StateSnapshotUpdated, ChannelStorageCleared (a snapshot
  * update's pruning of consumed inbound blocks) and DisputeCommitted logs.
  */
 export const MIRROR_UPDATES = [
@@ -93,12 +111,17 @@ export type MirrorReleaseOrder = "recorded" | "reverse";
 /** What one side answered for one read, in call order. */
 export type MirrorReadSide = {
     reads: number;
-    /** The boolean answer (a walk's `valid`), or null for another struct answer. */
+    /**
+     * The boolean answer (a walk's `valid`, a final-history verdict's kill
+     * flag), or null for another struct answer.
+     */
     answers: (boolean | null)[];
     /** Messages of failed reads. */
     failures: string[];
     /** ethers error codes of failed reads ("" when the error has none). */
     failureCodes: string[];
+    /** Custom error names of failed reads ("" when the error decodes to none). */
+    failureErrorNames: string[];
 };
 
 export type MirrorReadObservation = {
@@ -123,7 +146,8 @@ const emptySide = (): MirrorReadSide => ({
     reads: 0,
     answers: [],
     failures: [],
-    failureCodes: []
+    failureCodes: [],
+    failureErrorNames: []
 });
 
 /** A peer's real connection to the executor runtime of its local diamond. */
@@ -177,7 +201,7 @@ export class MirrorService extends ANetworkRpcService<
         return new MirrorRpcMethods(transport, this);
     }
 
-    /** Start record-only observation of `read` on both contracts. */
+    /** Start record-only observation of `read` on both contracts (the chain only for a chain-only read). */
     public observe(read: ObservableRead): void {
         if (!OBSERVABLE_READS.includes(read))
             throw new Error("Invalid mirror read selection");
@@ -189,12 +213,12 @@ export class MirrorService extends ANetworkRpcService<
             observation: { local: emptySide(), chain: emptySide() },
             restore: () => {}
         };
-        const restoreLocal = this.wrapStaticCall(
-            local,
-            read,
-            (original, args) =>
-                this.localRead(entry, local, read, original, args)
-        );
+        const chainOnlyReads: readonly ObservableRead[] = CHAIN_ONLY_READS;
+        const restoreLocal = chainOnlyReads.includes(read)
+            ? () => {}
+            : this.wrapStaticCall(local, read, (original, args) =>
+                  this.localRead(entry, local, read, original, args)
+              );
         const restoreChain =
             read === LOCAL_WALK
                 ? () => {}
@@ -214,7 +238,8 @@ export class MirrorService extends ANetworkRpcService<
             reads: side.reads,
             answers: [...side.answers],
             failures: [...side.failures],
-            failureCodes: [...side.failureCodes]
+            failureCodes: [...side.failureCodes],
+            failureErrorNames: [...side.failureErrorNames]
         });
         return { local: copy(local), chain: copy(chain) };
     }
@@ -450,8 +475,11 @@ export class MirrorService extends ANetworkRpcService<
     ): Promise<unknown> {
         try {
             const answer = await run();
+            // a walk answers a struct with `valid`; a final-history verdict
+            // a (bool, address[]) tuple
+            const walkValid = (answer as { valid?: unknown } | null)?.valid;
             const value =
-                (answer as { valid?: unknown } | null)?.valid ?? answer;
+                walkValid ?? (Array.isArray(answer) ? answer[0] : answer);
             side.answers.push(typeof value === "boolean" ? value : null);
             return answer;
         } catch (error) {
@@ -462,6 +490,9 @@ export class MirrorService extends ANetworkRpcService<
                 ? error.code
                 : ((error as { code?: unknown } | null)?.code ?? "");
             side.failureCodes.push(String(code));
+            side.failureErrorNames.push(
+                tryDecodeCustomError(error)?.name ?? ""
+            );
             throw error;
         }
     }

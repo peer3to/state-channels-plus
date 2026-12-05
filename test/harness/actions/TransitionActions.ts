@@ -556,7 +556,7 @@ export class TransitionActions<
         return await this.harness.execOnHost(
             this.harness.getPeer(peerIndex),
             async (sm, args) => {
-                const next = sm.storage.blocks.getNextBlockHeight(args.forkId);
+                const next = sm.stateProofModule.nextHeight(args.forkId);
                 const model =
                     sm.snapshotAssemblyService.getPreviousStateSnapshotOrThrow({
                         forkId: args.forkId,

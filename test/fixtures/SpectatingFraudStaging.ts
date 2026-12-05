@@ -1,4 +1,5 @@
 // @spec-test-coverage-ignore: real double-sign input shared by strategy cases
+import { keepFinalPointThrough } from "./ProofOwnerStaging";
 import { clientRootFor } from "./RuntimeRootObservation";
 import { Status } from "@/types";
 import { FraudProofType, toSolidityFraudProofType } from "@/types/sol-enums";
@@ -37,12 +38,24 @@ export async function assertSpectatingFraud(
     expect(stored, "synced peer retains its latest proved block").to.not.equal(
         null
     );
+    // the participant holds the block's predecessor: it is not final yet
+    if (status === "participant")
+        await keepFinalPointThrough(h, victim.index, stored!.height - 1);
     const signed = Codec.decode(
         stored!.encodedSignedBlock,
         Type.SignedBlock
     ) as SignedBlockStruct;
     const block = Codec.decode(signed.encodedBlock, Type.Block) as BlockStruct;
-    const author = h.peers.find((peer) => peer.address === stored!.author)!;
+    // the conflicting block's author signed the stored block too: its
+    // author, or a co-signer when that author is the victim (no peer
+    // proves its own double sign)
+    const doubleSigner =
+        stored!.author !== victim.address
+            ? stored!.author
+            : stored!.confirmationSignerAddresses.find(
+                  (address) => address !== victim.address
+              )!;
+    const author = h.peers.find((peer) => peer.address === doubleSigner)!;
     const encoded = await factory.buildAndEncodeBlock(author.signer, {
         header: {
             channelId: h.channelId,
@@ -66,7 +79,8 @@ export async function assertSpectatingFraud(
         expect(result.fraudProofType).to.equal(null);
         await waitFor(() => host.isClosed, h.event.protocolEventTimeoutMs());
     } else {
-        expect(result.disputedForkIds).to.deep.equal([forkId]);
+        // a co-signer's double sign asks again after the author's verdict
+        expect([...new Set(result.disputedForkIds)]).to.deep.equal([forkId]);
         expect(result.fraudProofType).to.equal(
             String(toSolidityFraudProofType(FraudProofType.BlockDoubleSign))
         );

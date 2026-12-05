@@ -1,8 +1,10 @@
 // @spec-test-coverage-ignore: fixture support; executable evidence belongs to its calling test declarations.
+import { ExecutedHistoryArchive } from "./ExecutedHistoryArchive";
 import QueryRpcMethods, {
     type BlockBundle,
     type StateProofVerification
 } from "./QueryRpcMethods";
+import type { HarnessControlRpcShape } from "../../HarnessControlRpc";
 import type { GasUsageRow } from "@/evm/gasUsage/GasUsageTable";
 import Block from "@/models/Block";
 import StateSnapshot from "@/models/StateSnapshot";
@@ -10,7 +12,7 @@ import type P2PManager from "@/P2PManager";
 import { gasUsageReadSettleMs } from "@/rpc/internal/services/chainSigner/ChainSignerService";
 import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
 import type NetworkTransport from "@/transport/NetworkTransport";
-import type { BlockHeight, ForkId } from "@/types/types";
+import type { Address, BlockHeight, ForkId } from "@/types/types";
 import { Codec, Type } from "@/utils";
 
 /**
@@ -18,13 +20,22 @@ import { Codec, Type } from "@/utils";
  * (not on the RpcMethods class) since every RpcMethods method is routable by
  * name at runtime.
  */
-export class QueryService extends ANetworkRpcService<QueryRpcMethods> {
-    constructor(p2pManager: P2PManager) {
+export class QueryService extends ANetworkRpcService<
+    QueryRpcMethods,
+    P2PManager<HarnessControlRpcShape>
+> {
+    /** What this peer executed, kept past its own pruning. */
+    readonly executedHistory: ExecutedHistoryArchive;
+
+    constructor(p2pManager: P2PManager<HarnessControlRpcShape>) {
         super(
             p2pManager.rpcRouter,
             p2pManager.stateManager.logger.child({
                 component: "HarnessQueryService"
             })
+        );
+        this.executedHistory = new ExecutedHistoryArchive(
+            p2pManager.stateManager.storage.storedProofs
         );
     }
 
@@ -33,6 +44,56 @@ export class QueryService extends ANetworkRpcService<QueryRpcMethods> {
     }
     get storage() {
         return this.sm.storage;
+    }
+
+    /**
+     * The block this peer executed at `forkId:height`, with every signature
+     * it stored (a hop keeps only those it needs).
+     */
+    getBlockAt(forkId: ForkId, height: BlockHeight): Block | undefined {
+        return (
+            this.withStoredSignatures(
+                this.sm.stateProofModule.executedBlock(forkId, height)
+            ) ?? this.executedHistory.getBlock(forkId, height)
+        );
+    }
+
+    /** `block`, a copy of a block this peer holds, with every signature it stored on it; the replaced block when a test replaced it. */
+    withStoredSignatures(block: Block | undefined): Block | undefined {
+        const archived =
+            block && this.executedHistory.getBlock(block.forkId, block.hash);
+        if (
+            archived &&
+            this.executedHistory.isReplaced(block.hash) &&
+            !this.sm.stateProofModule.tailBlock(block.forkId, block.hash)
+        )
+            return archived;
+        if (archived) block.expandSignatures(archived.confirmationSignatures);
+        return block;
+    }
+
+    /** The head block of `forkId`: of the stored proof, else of a fork this peer left. */
+    getLatestBlock(forkId: ForkId): Block | undefined {
+        if (forkId === this.sm.forkId || this.storage.storedProofs.get(forkId))
+            return this.withStoredSignatures(
+                this.sm.stateProofModule.latest(forkId)?.block
+            );
+        return this.executedHistory.getHistoryFrom(forkId, 0).blocks.at(-1);
+    }
+
+    /** The participants before and after `block`, one this peer executed. */
+    getExecutedParticipantsUnion(block: Block): Address[] {
+        const { stateProofModule } = this.sm;
+        const previous = this.executedHistory.getBlock(
+            block.forkId,
+            block.height - 1
+        );
+        return this.storage.getParticipantsUnionFromSnapshots(
+            (previous && this.executedHistory.getPointOf(previous)?.snapshot) ??
+                stateProofModule.previous(block.coordinates).snapshot,
+            this.executedHistory.getPointOf(block)?.snapshot ??
+                stateProofModule.snapshotAt(block.coordinates)
+        );
     }
 
     /**
@@ -85,10 +146,15 @@ export class QueryService extends ANetworkRpcService<QueryRpcMethods> {
         };
     }
 
+    /** The heights this peer proved or executed whose participants differ from those below. */
     getParticipantChangeHeights(forkId: ForkId): BlockHeight[] {
-        return this.storage.participantSetChanges
-            .getChangePointsInRange(forkId)
-            .map(Number);
+        return this.executedHistory
+            .getMembership(forkId)
+            .filter(
+                ({ members }, index, points) =>
+                    index > 0 && members !== points[index - 1].members
+            )
+            .map(({ height }) => height);
     }
 
     async buildStateProofVerification(
@@ -104,11 +170,31 @@ export class QueryService extends ANetworkRpcService<QueryRpcMethods> {
         // a fork without blocks proves height 0, not the -1 genesis marker
         const height =
             blockHeight ??
-            Math.max(0, this.storage.blocks.getLatestBlockHeight(forkId));
-        const built = await agreementManager.buildStateProof(forkId, height);
+            Math.max(0, this.sm.stateProofModule.nextHeight(forkId) - 1);
+        const build = async () => {
+            const built = await sm.stateProofModule.buildStateProof(
+                forkId,
+                height
+            );
+            return {
+                ...built,
+                // read with the proof: the final point passes the head later
+                latestSnapshotHash: String(
+                    agreementManager.getLatestSnapshotFromStateProof(
+                        built.stateProof,
+                        forkId
+                    ).hash
+                )
+            };
+        };
+        const built = await this.p2pManager.localRpc.stub.withHeadAt(
+            forkId,
+            height,
+            build
+        );
         const proof = built.stateProof;
 
-        const chainWalk = await agreementManager.walkFromChainAnchor(
+        const chainWalk = await sm.stateProofModule.walkFromChainAnchor(
             forkId,
             proof,
             built.evidence
@@ -144,10 +230,7 @@ export class QueryService extends ANetworkRpcService<QueryRpcMethods> {
             chainReplayBlockIndex: chainWalk.replayBlockIndex,
             isFinal,
             onChainFinalizedSnapshotHash,
-            latestSnapshotHash: String(
-                agreementManager.getLatestSnapshotFromStateProof(proof, forkId)
-                    .hash
-            ),
+            latestSnapshotHash: built.latestSnapshotHash,
             finalizedSnapshotHash: String(built.finalizedSnapshot.hash),
             startSnapshotHash: String(built.startSnapshot.hash),
             genesisSnapshotHash: String(genesis.hash)

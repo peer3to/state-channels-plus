@@ -1,4 +1,5 @@
 import EventSyncService from "../eventSync/EventSyncService";
+import { findDoubleSigners } from "../utils/findDoubleSigners";
 import FraudProofService from "../utils/FraudProofService";
 import AValidationStrategy from "../validationStrategy/AValidationStrategy";
 import ADiamondStateMachine from "@/ADiamondStateMachine";
@@ -139,9 +140,8 @@ export default class ValidationService {
         }
 
         // isNext
-        const expectedNextHeight = this.storage.blocks.getNextBlockHeight(
-            block.forkId
-        );
+        const expectedNextHeight =
+            this.stateManager.stateProofModule.nextHeight(block.forkId);
         if (
             strategy.enforcesLiveForkAndOrderingGates &&
             block.height > expectedNextHeight
@@ -233,9 +233,9 @@ export default class ValidationService {
      * should sync-probe? Callers only ask about a NON-current fork.
      *
      * O(1), no chain walk: a non-current fork is "known past" if it is disputed
-     * (we are leaving it) OR we already hold its genesis snapshot or any of its
-     * blocks locally (we've seen it in our history). Anything we don't recognize
-     * is treated as unknown → sync (never a silent drop on ambiguity).
+     * (we are leaving it) OR we already hold its genesis snapshot locally
+     * (we've seen it in our history). Anything we don't recognize is treated
+     * as unknown → sync (never a silent drop on ambiguity).
      */
     public async isKnownStaleFork(forkId: ForkId): Promise<boolean> {
         const sm = this.stateManager;
@@ -243,8 +243,7 @@ export default class ValidationService {
         if (await this.isDisputedFork(forkId, sm.channelId)) return true;
         return (
             this.storage.stateSnapshots.getGenesisSnapshotByForkId(forkId) !==
-                undefined ||
-            this.storage.blocks.getLatestBlock(forkId) !== undefined
+            undefined
         );
     }
 
@@ -326,7 +325,7 @@ export default class ValidationService {
     } {
         return (
             entry.predecessor ??
-            this.storage.getPreviousBlockAndSnapshot(entry.block.coordinates)
+            this.stateManager.stateProofModule.previous(entry.block.coordinates)
         );
     }
 
@@ -390,10 +389,12 @@ export default class ValidationService {
                 return OnChainPostTiming.NOT_POSTED;
             }
             block.onChainTimestamp = onChainTimestamp;
-            this.storage.blocks.setOnChainTimestamp(
-                block.hash,
-                onChainTimestamp
-            );
+            this.stateManager.stateProofModule.apply({
+                kind: "posted",
+                forkId: block.forkId,
+                blockHash: block.hash,
+                timestamp: onChainTimestamp
+            });
         }
 
         // => Block has on-chain timestamp
@@ -410,7 +411,10 @@ export default class ValidationService {
 
     private getStoredOnChainTimestamp(block: Block): Timestamp | undefined {
         return (
-            this.storage.blocks.getBlock(block.hash)?.onChainTimestamp ??
+            this.stateManager.stateProofModule.executedBlock(
+                block.forkId,
+                block.hash
+            )?.onChainTimestamp ??
             this.storage.blockCalldata.getMatchingBlockCalldata(block)
                 ?.onChainTimestamp ??
             block.onChainTimestamp
@@ -433,10 +437,11 @@ export default class ValidationService {
     ): Promise<BlockValidationResult> {
         const block = entry.block;
         // conflicting block ?
-        const maybePreExistingBlock = this.storage.blocks.getBlock(
-            block.forkId,
-            block.height
-        );
+        const maybePreExistingBlock =
+            this.stateManager.stateProofModule.executedBlock(
+                block.forkId,
+                block.height
+            );
 
         // an identical stored block (dispute replay re-judges it) is no conflict
         if (
@@ -449,19 +454,68 @@ export default class ValidationService {
         // name change for clarity, it isn't a maybe anymore
         const conflictingBlock = maybePreExistingBlock;
 
+        // every signer of both blocks but this peer double signed
+        const doubleSigners = findDoubleSigners(
+            conflictingBlock,
+            block,
+            this.stateManager.checksumSignerAddress
+        );
         if (conflictingBlock.author === block.author) {
             this.logger.warn("checkConflictingBlock - double sign detected", {
                 block: LoggerUtils.getBlockMetadata(block, this.storage)
             });
-            return await strategy.doubleSignDetected(conflictingBlock, block);
+            return await strategy.doubleSignDetected(
+                conflictingBlock,
+                block,
+                doubleSigners
+            );
         }
 
-        // If not linked we can't slash since the peer could have been building on the wrong 'reality' since someone performed a double sign
+        const authorResult = await this.judgeConflictingAuthor(
+            entry,
+            conflictingBlock,
+            strategy
+        );
+        if (doubleSigners.size === 0) return authorResult;
+        // the signers of both blocks are proven too; the author's verdict
+        // stands unless it lets the block continue
+        this.logger.warn(
+            "checkConflictingBlock - co-signer double sign detected",
+            {
+                block: LoggerUtils.getBlockMetadata(block, this.storage),
+                ...LoggerUtils.getSlashSetMetadata([...doubleSigners])
+            }
+        );
+        const doubleSignResult = await strategy.doubleSignDetected(
+            conflictingBlock,
+            block,
+            doubleSigners
+        );
+        return authorResult === BlockValidationResult.SUCCESS
+            ? doubleSignResult
+            : authorResult;
+    }
+
+    /**
+     * `entry`'s block conflicts with the stored `conflictingBlock` of
+     * another author: the linkage judges the block's author.
+     */
+    private async judgeConflictingAuthor(
+        entry: QueuedBlockEntry,
+        conflictingBlock: Block,
+        strategy: AValidationStrategy
+    ): Promise<BlockValidationResult> {
+        const block = entry.block;
+        const { stateProofModule } = this.stateManager;
+        // If not linked we can't slash since the peer could have been building on the wrong 'reality' since someone performed a double sign.
+        // A block whose predecessor's state was pruned is not slashable either
         if (
             this.isLinked(
                 block,
-                this.storage.getPreviousBlockAndSnapshot(block.coordinates)
-            )
+                stateProofModule.previous(block.coordinates)
+            ) &&
+            (entry.predecessor ??
+                (await stateProofModule.unsafeGetPredecessorOf(block)))
         ) {
             this.logger.warn(
                 "checkConflictingBlock - isLinked but conflict detected",
@@ -564,15 +618,19 @@ export default class ValidationService {
             if (recoveredPreviousCalldata) {
                 previousBlock.onChainTimestamp =
                     recoveredPreviousCalldata.onChainTimestamp;
-                this.storage.blocks.setOnChainTimestamp(
-                    previousBlock.hash,
-                    recoveredPreviousCalldata.onChainTimestamp
-                );
+                this.stateManager.stateProofModule.apply({
+                    kind: "posted",
+                    forkId: previousBlock.forkId,
+                    blockHash: previousBlock.hash,
+                    timestamp: recoveredPreviousCalldata.onChainTimestamp
+                });
             }
 
             const previousBlockOnChainTimestamp =
-                this.storage.blocks.getBlock(previousBlock.hash)
-                    ?.onChainTimestamp ?? previousBlock.onChainTimestamp;
+                this.stateManager.stateProofModule.executedBlock(
+                    previousBlock.forkId,
+                    previousBlock.hash
+                )?.onChainTimestamp ?? previousBlock.onChainTimestamp;
 
             // if previousBlockOnChainTimestamp not set/updated or less than previousTimestamp -> we have the best timestamp already -> safe to create a fraud proof
             if (
@@ -596,10 +654,12 @@ export default class ValidationService {
 
             // True - Update the previous block with the on-chain timestamp
             previousBlock.onChainTimestamp = previousBlockOnChainTimestamp;
-            this.storage.blocks.setOnChainTimestamp(
-                previousBlock.hash,
-                previousBlockOnChainTimestamp
-            );
+            this.stateManager.stateProofModule.apply({
+                kind: "posted",
+                forkId: previousBlock.forkId,
+                blockHash: previousBlock.hash,
+                timestamp: previousBlockOnChainTimestamp
+            });
 
             // previousBlockOnChainTimestamp set - rerun validation - this time we have all the data to deduct the result
             return this.validateTimeLogic(entry, strategy);

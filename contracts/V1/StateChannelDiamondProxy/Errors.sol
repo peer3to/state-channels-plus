@@ -59,6 +59,10 @@ error ErrorJoinChannelAtomicFailure(uint256 joinChannelIndex, address participan
 
 //Inbound message
 error ErrorNoInboundMessagesProvided();
+// No inbound height is known for `blockHash`: the chain holds no such inbound block and it is not the on-chain
+// snapshot's inbound head. No verdict: a missing block never reads as height zero. Also raised when the inbound run
+// from `blockHash` down to a lower head is not stored: a missing run never reads as a run without JOINs.
+error ErrorInboundMessageBlockNotStored(bytes32 channelId, bytes32 blockHash);
 
 //Exit channel
 error ErrorWithdrawalFailed(uint256 blockIndex, uint256 messageIndex, address participant);
@@ -66,11 +70,13 @@ error CantWithdrawMoreThanDeposits(uint256 totalDepositAmount, uint256 totalWith
 
 //Dispute errors
 error ErrorDisputerNotMsgSender(address expectedDisputer, address actualSender);
+error ErrorDisputeUploadTooLarge(uint256 encodedDisputeBytes, uint256 maxDisputeUploadBytes);
 error ErrorDisputeChallengePeriodExpired(uint256 challengePeriodEnd, uint256 currentTimestamp);
 error ErrorDisputeAlreadyPosted(bytes32 forkId, address disputer);
 error ErrorCantParticipateInDispute(bytes32 channelId, address participant);
 error ErrorAuditingDataHashMismatch(bytes32 expectedAuditingDataHash, bytes32 providedAuditingDataHash);
 error ErrorDisputePostedAuditingDataMismatch(bool expectedPostedAuditingData, bool actualPostedAuditingData);
+error ErrorOmittedAuditingDataMilestoneCount(bytes32 forkId, uint256 milestoneCount, uint256 maxMilestoneCount);
 
 //Reduce errors
 error ErrorNoDisputesProvided();
@@ -148,6 +154,7 @@ error RaceConditionSnapshotUpdateDisputedFork(bytes32 channelId, bytes32 forkId)
 error RaceConditionSnapshotUpdateNotLatestFork(bytes32 targetForkId, bytes32 latestForkId);
 error RaceConditionJoinChannelForkDisputed(bytes32 channelId, bytes32 forkId);
 error RaceConditionDisputeWindowNotOpen(bytes32 channelId, bytes32 forkId);
+error RaceConditionAnchorSnapshotMoved(bytes32 channelId, bytes32 currentSnapshotHash, bytes32 submittedSnapshotHash);
 error RaceConditionDisputeInboundNotLatest(
     bytes32 latestInboundMessageBlockHash, bytes32 disputeInboundMessageBlockHash
 );
