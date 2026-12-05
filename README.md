@@ -153,7 +153,8 @@ must hold no path aliases: the build mirrors non-TypeScript files into `dist`
 before `tsc-alias` runs, and code that resolves module paths itself
 (`require.resolve`) uses relative paths, which `tsc-alias` does not rewrite.
 Every child also gets `NODE_COMPILE_CACHE` at
-`cache/node-compile-cache` (node 22.1+, an exported value wins), so its main
+`node_modules/.cache/node-compile-cache` (node 22.1+, an exported value wins;
+under `node_modules` because `yarn pack` walks every other directory), so its main
 and worker threads reuse compiled code across tasks; a worker host picks this
 up only after it updates its runner checkout and restarts
 `yarn test:parallel:server`. Two flags change the default:
