@@ -88,11 +88,13 @@ function anyNodeConnected(nodes: readonly RpcNodeProvider[]): Promise<boolean> {
  * EVM runs the application's `customPrecompiles`.
  */
 export async function createRpcNodesProvider(
-    config: Pick<
-        Config,
-        "PROVIDER_URL" | "PROVIDER_URLS" | "LIGHT_CLIENT_COMPARE_READS"
-    > &
-        Partial<Pick<Config, "LIGHT_CLIENT_DEDICATED_THREAD">>,
+    config: Pick<Config, "PROVIDER_URL" | "PROVIDER_URLS"> &
+        Partial<
+            Pick<
+                Config,
+                "LIGHT_CLIENT_COMPARE_READS" | "LIGHT_CLIENT_DEDICATED_THREAD"
+            >
+        >,
     logger: Logger,
     owner?: AInternalRpcRoot,
     customPrecompiles?: EvmCustomPrecompileManifest[]
