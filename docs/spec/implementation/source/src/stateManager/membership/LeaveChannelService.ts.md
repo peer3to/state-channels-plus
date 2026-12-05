@@ -74,6 +74,8 @@ Terminal leave state machine
 - [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P59` — a removal check whose chain reads keep getting no answer arms a recheck each time, the delay doubling from 1 s up to the 8 s cap
 - [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P60` — a removal check whose read got no answer for a newer snapshot cancels the recheck armed for the older one and leaves a single recheck armed
 - [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P61` — a removal check whose read answers that the chain lists the signer arms no recheck
-- [ ] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P62` — a removal check of a peer with an exit, of a peer no longer `PARTICIPATING`, or of a peer that tracks a join reads nothing and arms no recheck
 - [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P63` — a removal check whose read fails with a refusal of the chain access (no read failure) rejects with it and arms no recheck
 - [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P64` — a participant removed by a snapshot it never installed, whose first removal check read got no answer, reads again, finds the chain no longer lists it, drops to `SYNCED` and gets `onLeftChannel` once
+- [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P65` — a removal check of a peer with an exit reads nothing and arms no recheck
+- [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P66` — a removal check of a peer no longer `PARTICIPATING` reads nothing and arms no recheck
+- [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P67` — a removal check of a peer that tracks a join reads nothing and arms no recheck
