@@ -11,10 +11,10 @@ import { waitFor } from "@test/utils/waitFor";
 /**
  * Peer `peerIndex`'s re-roots report `verdict` (the re-root itself still runs), then
  * peers 0..2 post a new chain anchor. With `until: "abort"` returns once
- * `peer` aborted. With `until: "reRooted"` returns once its stored proof is
- * rooted at the new anchor and one more block of peers 0..2 reached it, so
- * the anchor handling that follows the re-root is done. Returns whether
- * `peer` aborted and, when it did not, its status.
+ * `peer` aborted and its runtime closed. With `until: "reRooted"` returns
+ * once its stored proof is rooted at the new anchor and one more block of
+ * peers 0..2 reached it, so the anchor handling that follows the re-root is
+ * done. Returns whether `peer` aborted and, when it did not, its status.
  */
 export async function postAnchorWithReRootVerdict(
     h: MathPeerTestHarness,
@@ -28,8 +28,10 @@ export async function postAnchorWithReRootVerdict(
     try {
         const anchorHash = await moveChainSnapshot(h, { isChainOnly: true });
         if (until === "abort")
+            // onAbort fires before the runtime disposes; a request sent in
+            // between (the restore below) is cut off by the disposal
             await waitFor(
-                async () => isAborted(),
+                async () => isAborted() && runtimeIsClosed(peer.p2pInstance),
                 h.event.protocolEventTimeoutMs()
             );
         else {
