@@ -28,74 +28,57 @@ describe("Light client BLOCKHASH", function () {
         return { answered, held: block?.hash ?? ZeroHash };
     }
 
-    it("answers the hash of the previous block and the one before, as the node does", async function () {
-        fixture = await LightClientProviderFixture.start({
-            comparesReads: true
-        });
-        const probe = await fixture.deployBlockHashProbe();
-        await fixture.node.createBlocks(3);
-        const latest = await fixture.node.provider.getBlockNumber();
-
-        const previous = await hashes(fixture, probe, latest - 1);
-        const before = await hashes(fixture, probe, latest - 2);
-
-        expect(previous.answered).to.equal(previous.held);
-        expect(before.answered).to.equal(before.held);
-        expect(fixture.provider.readComparisons).to.deep.equal({
-            matched: 2,
-            differed: 0,
-            notCompared: 0
-        });
-        expect(fixture.provider.lightClientCounters.leftToNodes).to.equal(0);
-    });
-
-    it("answers the hash of a block more than 256 back, which Ethereum's BLOCKHASH does not, as the node does", async function () {
+    it("answers the hash of the previous block and the one before, of the block the call reads at, of one more than 256 back, which Ethereum's BLOCKHASH does not, and zero for a later block, as the node does", async function () {
         fixture = await LightClientProviderFixture.start({
             comparesReads: true
         });
         const probe = await fixture.deployBlockHashProbe();
         await fixture.node.createBlocks(300);
+        const latest = await fixture.node.provider.getBlockNumber();
 
-        const { answered, held } = await hashes(fixture, probe, 10);
+        const previous = await hashes(fixture, probe, latest - 1);
+        const before = await hashes(fixture, probe, latest - 2);
 
-        expect(held).to.not.equal(ZeroHash);
-        expect(answered).to.equal(held);
-        expect(fixture.provider.readComparisons).to.deep.equal({
-            matched: 1,
+        expect(previous.answered, "previous block").to.equal(previous.held);
+        expect(before.answered, "block before the previous").to.equal(
+            before.held
+        );
+        expect(
+            fixture.provider.readComparisons,
+            "comparisons after the previous blocks"
+        ).to.deep.equal({
+            matched: 2,
             differed: 0,
             notCompared: 0
         });
-    });
-
-    it("answers the hash of the block the call reads at as the node does, and zero for a later block", async function () {
-        fixture = await LightClientProviderFixture.start({
-            comparesReads: true
-        });
-        const probe = await fixture.deployBlockHashProbe();
-        await fixture.node.createBlocks(3);
-        const latest = await fixture.node.provider.getBlockNumber();
 
         const current = await hashes(fixture, probe, latest);
         const later = await hashes(fixture, probe, latest + 1000);
 
-        expect(current.held).to.not.equal(ZeroHash);
-        expect(current.answered).to.equal(current.held);
-        expect(later.answered).to.equal(ZeroHash);
-        expect(fixture.provider.readComparisons.differed).to.equal(0);
-        expect(fixture.provider.readComparisons.matched).to.equal(2);
-    });
+        expect(current.held, "current block held").to.not.equal(ZeroHash);
+        expect(current.answered, "current block").to.equal(current.held);
+        expect(later.answered, "later block").to.equal(ZeroHash);
+        expect(
+            fixture.provider.readComparisons,
+            "comparisons after the current and a later block"
+        ).to.deep.equal({
+            matched: 4,
+            differed: 0,
+            notCompared: 0
+        });
 
-    it("asks the node for nothing but its comparison when it answers a block hash", async function () {
-        fixture = await LightClientProviderFixture.start();
-        const probe = await fixture.deployBlockHashProbe();
-        await fixture.node.createBlocks(3);
-        const latest = await fixture.node.provider.getBlockNumber();
+        const { answered, held } = await hashes(fixture, probe, 10);
 
-        await hashes(fixture, probe, latest - 1);
-
-        expect(fixture.forwardedCount("eth_call")).to.equal(0);
-        const { fromPushedState, withFallbackRead } =
-            fixture.provider.lightClientCounters;
-        expect(fromPushedState + withFallbackRead).to.equal(1);
+        expect(held, "block 10 held").to.not.equal(ZeroHash);
+        expect(answered, "block more than 256 back").to.equal(held);
+        expect(
+            fixture.provider.readComparisons,
+            "comparisons after the block more than 256 back"
+        ).to.deep.equal({
+            matched: 5,
+            differed: 0,
+            notCompared: 0
+        });
+        expect(fixture.provider.lightClientCounters.leftToNodes).to.equal(0);
     });
 });

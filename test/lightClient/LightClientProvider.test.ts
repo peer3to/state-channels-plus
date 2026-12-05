@@ -590,7 +590,7 @@ describe("Light client provider", function () {
         });
     });
 
-    it("leaves to the node a call that reaches the chain's own precompile", async function () {
+    it("leaves to the node a call that reaches the chain's own precompile, one that runs an opcode only Osaka has, and one that reads the blob base fee, and answers with the node's answer", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider } = fixture;
         const forwarder = await node.deploy(STATIC_FORWARDER_CONTRACT);
@@ -599,18 +599,63 @@ describe("Light client provider", function () {
             data: concat([zeroPadValue(XCM_PRECOMPILE, 32), "0x12345678"])
         };
 
-        expect(await outcomeOf(provider.call(toPrecompile))).to.deep.equal(
-            await outcomeOf(node.provider.call(toPrecompile))
-        );
-        expect(provider.lightClientCounters).to.deep.equal({
+        expect(
+            await outcomeOf(provider.call(toPrecompile)),
+            "chain's own precompile"
+        ).to.deep.equal(await outcomeOf(node.provider.call(toPrecompile)));
+        expect(
+            provider.lightClientCounters,
+            "counts after the precompile"
+        ).to.deep.equal({
             fromPushedState: 0,
             withFallbackRead: 0,
             leftToNodes: 1,
             failed: 0,
             unsupported: 0
         });
-        expect(fixture.forwardedReadCount()).to.equal(1);
-        // nothing failed: the node runs this call by design
+        expect(
+            fixture.forwardedReadCount(),
+            "reads sent after the precompile"
+        ).to.equal(1);
+
+        const osakaOnly = {
+            to: await node.deploy(OSAKA_ONLY_OPCODE_CONTRACT)
+        };
+
+        expect(
+            await outcomeOf(provider.call(osakaOnly)),
+            "Osaka-only opcode"
+        ).to.deep.equal(await outcomeOf(node.provider.call(osakaOnly)));
+        expect(
+            provider.lightClientCounters,
+            "counts after the Osaka-only opcode"
+        ).to.deep.include({
+            leftToNodes: 2,
+            failed: 0
+        });
+        expect(
+            fixture.forwardedCount("eth_call"),
+            "calls sent after the Osaka-only opcode"
+        ).to.equal(2);
+
+        const blobBaseFee = { to: await node.deploy(BLOB_BASE_FEE_CONTRACT) };
+
+        expect(
+            await outcomeOf(provider.call(blobBaseFee)),
+            "blob base fee"
+        ).to.deep.equal(await outcomeOf(node.provider.call(blobBaseFee)));
+        expect(
+            provider.lightClientCounters,
+            "counts after the blob base fee"
+        ).to.deep.include({
+            leftToNodes: 3,
+            failed: 0
+        });
+        expect(
+            fixture.forwardedCount("eth_call"),
+            "calls sent after the blob base fee"
+        ).to.equal(3);
+        // nothing failed: the node runs these calls by design
         expect(fixture.loggedErrors()).to.deep.equal([]);
     });
 
@@ -760,42 +805,6 @@ describe("Light client provider", function () {
             unsupported: 0
         });
         expect(fixture.forwardedCount("eth_call")).to.equal(0);
-        expect(fixture.loggedErrors()).to.deep.equal([]);
-    });
-
-    it("leaves to the node a call that runs an opcode only Osaka has, and answers with the node's answer", async function () {
-        fixture = await LightClientProviderFixture.start();
-        const { node, provider } = fixture;
-        const osakaOnly = {
-            to: await node.deploy(OSAKA_ONLY_OPCODE_CONTRACT)
-        };
-
-        expect(await outcomeOf(provider.call(osakaOnly))).to.deep.equal(
-            await outcomeOf(node.provider.call(osakaOnly))
-        );
-
-        expect(provider.lightClientCounters).to.deep.include({
-            leftToNodes: 1,
-            failed: 0
-        });
-        expect(fixture.forwardedCount("eth_call")).to.equal(1);
-        expect(fixture.loggedErrors()).to.deep.equal([]);
-    });
-
-    it("leaves to the node a call that reads the blob base fee, and answers with the node's answer", async function () {
-        fixture = await LightClientProviderFixture.start();
-        const { node, provider } = fixture;
-        const blobBaseFee = { to: await node.deploy(BLOB_BASE_FEE_CONTRACT) };
-
-        expect(await outcomeOf(provider.call(blobBaseFee))).to.deep.equal(
-            await outcomeOf(node.provider.call(blobBaseFee))
-        );
-
-        expect(provider.lightClientCounters).to.deep.include({
-            leftToNodes: 1,
-            failed: 0
-        });
-        expect(fixture.forwardedCount("eth_call")).to.equal(1);
         expect(fixture.loggedErrors()).to.deep.equal([]);
     });
 

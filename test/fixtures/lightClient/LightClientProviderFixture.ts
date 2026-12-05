@@ -15,7 +15,6 @@ import {
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/lightClientWire";
 import LightClientRpcProvider from "@/evm/p2pRuntime/rpcNodes/LightClientRpcProvider";
 import { createRpcNodesProvider } from "@/index";
-import type { AInternalRpcRoot } from "@/rpc/internal/AInternalRpcRoot";
 import type { LogEntry } from "@/utils/logging/Logger";
 import type { RpcNodeProxy } from "@test/fixtures/node/RpcNodeProxy";
 import { recordingLogger } from "@test/fixtures/node/RpcNodesFixture";
@@ -83,8 +82,6 @@ export class LightClientProviderFixture {
             dedicatedThread?: boolean;
             /** Give the provider's configuration no placement at all, so that the SDK's default decides; wins over `dedicatedThread` and the run's setting. */
             withoutPlacement?: boolean;
-            /** The root the provider's light client root runs under; none when unset. */
-            owner?: AInternalRpcRoot;
             /** The application's precompiles, which the light client's EVM runs. */
             customPrecompiles?: EvmCustomPrecompileManifest[];
         } = {}
@@ -124,7 +121,7 @@ export class LightClientProviderFixture {
                           })
                 },
                 logger,
-                options.owner,
+                undefined,
                 options.customPrecompiles
             );
             if (!(provider instanceof LightClientRpcProvider))

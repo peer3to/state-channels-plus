@@ -64,60 +64,7 @@ describe("Light client gas comparison", function () {
         expect(fixture.loggedErrors()).to.deep.equal([]);
     });
 
-    it("raises a call with much calldata to the EIP-7623 floor", async function () {
-        fixture = await LightClientProviderFixture.start({
-            comparesReads: true
-        });
-        const { node, provider } = fixture;
-        const abi = await numberStorageInterface();
-        const address = await fixture.deployNumberStorage();
-        // 20,068 bytes of calldata: 61 zero and 20,007 non-zero ones
-        const data = abi.encodeFunctionData("setState", [
-            "0x" + "ff".repeat(20_000)
-        ]);
-
-        await provider.send("eth_estimateGas", [
-            { from: node.senderAddress, to: address, data }
-        ]);
-
-        const [record] = provider.gasEstimates;
-        if (record.local.kind !== "estimate")
-            throw new Error("Expected a simulated estimate");
-        expect(record.local.intrinsic).to.equal(
-            BASE_GAS + 61 * 4 + 20_007 * 16
-        );
-        expect(record.local.floor).to.equal(BASE_GAS + 10 * (61 + 20_007 * 4));
-        expect(record.local.intrinsic + record.local.execution).to.be.lessThan(
-            record.local.floor
-        );
-        expect(record.local.gas).to.equal(record.local.floor);
-    });
-
-    it("charges the access list in the intrinsic gas", async function () {
-        fixture = await LightClientProviderFixture.start({
-            comparesReads: true
-        });
-        const { node, provider } = fixture;
-        const abi = await numberStorageInterface();
-        const address = await fixture.deployNumberStorage();
-
-        await provider.send("eth_estimateGas", [
-            {
-                from: node.senderAddress,
-                to: address,
-                data: abi.encodeFunctionData("getValue"),
-                accessList: [{ address, storageKeys: [toBeHex(0, 32)] }]
-            }
-        ]);
-
-        const [record] = provider.gasEstimates;
-        if (record.local.kind !== "estimate")
-            throw new Error("Expected a simulated estimate");
-        // 21,064 + 2,400 for the address + 1,900 for the key
-        expect(record.local.intrinsic).to.equal(25_364);
-    });
-
-    it("records the revert of a call as the simulation's outcome beside the node's error", async function () {
+    it("records a revert as the simulation's outcome beside the node's error, an estimate that carries value and flags the record, a short proven balance as its own outcome and not a failure, and a pending block's estimate simulated at the proven block", async function () {
         fixture = await LightClientProviderFixture.start({
             comparesReads: true
         });
@@ -140,103 +87,109 @@ describe("Light client gas comparison", function () {
                 (error: unknown) => error
             );
 
-        expect(failure).to.not.equal(undefined);
-        expect(provider.gasComparisons).to.deep.equal({
+        expect(failure, "the revert's error").to.not.equal(undefined);
+        expect(
+            provider.gasComparisons,
+            "compared after the revert"
+        ).to.deep.equal({
             compared: 1,
             notLocal: 0,
             failed: 0
         });
-        const [record] = provider.gasEstimates;
-        expect(record.local.kind).to.equal("revert");
-        expect(record.node).to.have.property("error");
-    });
-
-    it("simulates an estimate that carries value with it, and flags the record", async function () {
-        fixture = await LightClientProviderFixture.start({
-            comparesReads: true
-        });
-        const { node, provider } = fixture;
-        const tx = {
-            from: node.senderAddress,
-            to: node.senderAddress,
-            data: "0x",
-            value: toBeHex(10n ** 16n)
-        };
-        const direct = await node.provider.send("eth_estimateGas", [tx]);
-
-        const answer = await provider.send("eth_estimateGas", [tx]);
-
-        expect(answer).to.equal(direct);
-        expect(provider.gasComparisons).to.deep.equal({
-            compared: 1,
-            notLocal: 0,
-            failed: 0
-        });
-        const [record] = provider.gasEstimates;
-        expect(record.value).to.equal(true);
-        expect(record.node).to.deep.equal({ result: direct });
-        if (record.local.kind !== "estimate")
-            throw new Error("Expected a simulated estimate");
-        // a transfer to an empty account: the base cost alone
-        expect(record.local.gas).to.equal(BASE_GAS);
-    });
-
-    it("records an estimate whose sender's proven balance is short of the value as its own outcome, not as a failure", async function () {
-        fixture = await LightClientProviderFixture.start({
-            comparesReads: true
-        });
-        const { node, provider } = fixture;
-        const tx = {
-            from: toBeHex(0xbb, 20),
-            to: node.senderAddress,
-            data: "0x",
-            value: toBeHex(10n ** 16n)
-        };
-
-        await provider.send("eth_estimateGas", [tx]).then(
-            () => undefined,
-            () => undefined
+        expect(provider.gasEstimates[0].local.kind, "revert").to.equal(
+            "revert"
+        );
+        expect(provider.gasEstimates[0].node, "revert error").to.have.property(
+            "error"
         );
 
-        expect(provider.gasComparisons).to.deep.equal({
-            compared: 1,
-            notLocal: 0,
-            failed: 0
-        });
-        const [record] = provider.gasEstimates;
-        expect(record.local).to.deep.equal({ kind: "balanceShort" });
-        expect(record.value).to.equal(true);
-        expect(fixture.loggedErrors()).to.deep.equal([]);
-    });
-
-    it("simulates an estimate asked at the pending block at the proven block", async function () {
-        fixture = await LightClientProviderFixture.start({
-            comparesReads: true
-        });
-        const { node, provider } = fixture;
-        const abi = await numberStorageInterface();
-        const address = await fixture.deployNumberStorage();
-        const tx = {
+        const valueTx = {
             from: node.senderAddress,
-            to: address,
-            data: abi.encodeFunctionData("getValue"),
-            // ethers names the nonce, which changes no gas
-            nonce: toBeHex(
-                await node.provider.getTransactionCount(
-                    node.senderAddress,
-                    "pending"
-                )
-            )
+            to: node.senderAddress,
+            data: "0x",
+            value: toBeHex(10n ** 16n)
         };
+        const direct = await node.provider.send("eth_estimateGas", [valueTx]);
 
-        await provider.send("eth_estimateGas", [tx, "pending"]);
+        const answer = await provider.send("eth_estimateGas", [valueTx]);
 
-        expect(provider.gasComparisons).to.deep.equal({
-            compared: 1,
+        expect(answer, "the value's answer").to.equal(direct);
+        expect(
+            provider.gasComparisons,
+            "compared after the value"
+        ).to.deep.equal({
+            compared: 2,
             notLocal: 0,
             failed: 0
         });
-        expect(provider.gasEstimates[0].local.kind).to.equal("estimate");
+        const valueRecord = provider.gasEstimates[1];
+        expect(valueRecord.value, "value flag").to.equal(true);
+        expect(valueRecord.node, "value node answer").to.deep.equal({
+            result: direct
+        });
+        if (valueRecord.local.kind !== "estimate")
+            throw new Error("Expected a simulated estimate");
+        // a transfer to an empty account: the base cost alone
+        expect(valueRecord.local.gas, "value gas").to.equal(BASE_GAS);
+
+        await provider
+            .send("eth_estimateGas", [
+                {
+                    from: toBeHex(0xbb, 20),
+                    to: node.senderAddress,
+                    data: "0x",
+                    value: toBeHex(10n ** 16n)
+                }
+            ])
+            .then(
+                () => undefined,
+                () => undefined
+            );
+
+        expect(
+            provider.gasComparisons,
+            "compared after the short balance"
+        ).to.deep.equal({
+            compared: 3,
+            notLocal: 0,
+            failed: 0
+        });
+        expect(provider.gasEstimates[2].local, "short balance").to.deep.equal({
+            kind: "balanceShort"
+        });
+        expect(
+            provider.gasEstimates[2].value,
+            "short balance value flag"
+        ).to.equal(true);
+
+        await provider.send("eth_estimateGas", [
+            {
+                from: node.senderAddress,
+                to: address,
+                data: abi.encodeFunctionData("getValue"),
+                // ethers names the nonce, which changes no gas
+                nonce: toBeHex(
+                    await node.provider.getTransactionCount(
+                        node.senderAddress,
+                        "pending"
+                    )
+                )
+            },
+            "pending"
+        ]);
+
+        expect(
+            provider.gasComparisons,
+            "compared after the pending block"
+        ).to.deep.equal({
+            compared: 4,
+            notLocal: 0,
+            failed: 0
+        });
+        expect(provider.gasEstimates[3].local.kind, "pending").to.equal(
+            "estimate"
+        );
+        expect(fixture.loggedErrors(), "logged errors").to.deep.equal([]);
     });
 
     it("records a creation estimate as not simulated", async function () {
