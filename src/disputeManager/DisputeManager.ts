@@ -222,7 +222,14 @@ class DisputeManager {
             storage,
             diamondStateMachine,
             eventSyncService,
-            this.logger
+            this.logger,
+            (forkId, stateProof, evidence, kills) =>
+                this.stateManager.disputeValidationService.proveConflictingFinalHistories(
+                    forkId,
+                    stateProof,
+                    evidence,
+                    kills
+                )
         );
         return this.self;
     }
@@ -1117,7 +1124,9 @@ class DisputeManager {
                     attempt.retryWithoutStaleProof = true;
                 },
                 // the chain snapshot moved after a conflicting-final-histories
-                // proof was built on it -> rebuild: construction leaves it out
+                // proof was built on it -> rebuild: construction builds the
+                // proof again on the current snapshot, or leaves it out when
+                // the chain no longer accepts it there
                 RaceConditionAnchorSnapshotMoved: () => {
                     this.logger.info(
                         "dispute retry: a conflicting-final-histories proof built on another chain snapshot",

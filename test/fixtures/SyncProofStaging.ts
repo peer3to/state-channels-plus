@@ -579,7 +579,8 @@ export async function syncSpectatorFromAllRunningPeers(
  * With `cutPeer` every timeout check is suppressed (peer 2's idle writer
  * slot, and the blocks peer 2 never receives, would open participant-timeout
  * disputes) and peers 0 and 1 do not post their unfinal blocks on chain.
- * Returns the anchor and peer 0's payload for its tip.
+ * Without `cutPeer`, `beforeLastBlock` runs once every block but the last
+ * is final. Returns the anchor and peer 0's payload for its tip.
  */
 export async function stageAnchoredHistory(
     h: MathPeerTestHarness,
@@ -589,6 +590,7 @@ export async function stageAnchoredHistory(
         p2pTime?: number;
         /** the deployed dispute upload cap in bytes */
         maxDisputeUploadBytes?: number;
+        beforeLastBlock?: () => Promise<void>;
     }
 ) {
     await h.lifecycle.start(3, 3, {
@@ -617,12 +619,20 @@ export async function stageAnchoredHistory(
             count: options.blocksAfter,
             waitForPeers: [0, 1]
         });
-    } else if (options.blocksAfter > 0)
-        await h.transition.advanceState({
-            count: options.blocksAfter,
-            waitForPeers: [0, 1, 2],
-            waitForFinalization: true
-        });
+    } else if (options.blocksAfter > 0) {
+        const advance = (count: number) =>
+            h.transition.advanceState({
+                count,
+                waitForPeers: [0, 1, 2],
+                waitForFinalization: true
+            });
+        if (!options.beforeLastBlock) await advance(options.blocksAfter);
+        else {
+            if (options.blocksAfter > 1) await advance(options.blocksAfter - 1);
+            await options.beforeLastBlock();
+            await advance(1);
+        }
+    }
     const latestHeight = (await h
         .control(responder)
         .query.getLatestBlockHeight(forkId)
@@ -816,12 +826,21 @@ export async function servingVirtualVoteConflictAt(
  * participant whose own final point is its head is served
  * {@link servingVirtualVoteConflictAt} there: the author of its final block
  * signs the conflicting block, the third participant only the block above
- * it. Returns the requester, the author, the voter, the stored final block,
- * the conflicting block and the served payload.
+ * it. `beforeLastBlock` runs once the block below the final point is final.
+ * Returns the requester, the author, the voter, the stored final block, the
+ * conflicting block and the served payload.
  */
-export async function stageVirtualVoteConflict(h: MathPeerTestHarness) {
+export async function stageVirtualVoteConflict(
+    h: MathPeerTestHarness,
+    options: { beforeLastBlock?: (forkId: string) => Promise<void> } = {}
+) {
     const { forkId, anchor, payload, latestHeight } =
-        await stageAnchoredHistory(h, { blocksAfter: 2 });
+        await stageAnchoredHistory(h, {
+            blocksAfter: 2,
+            beforeLastBlock:
+                options.beforeLastBlock &&
+                (() => options.beforeLastBlock!(String(h.activeForkId!)))
+        });
     const stored = await servedBlock(h, forkId, latestHeight);
     const authorIndex = h.peers.find(
         (peer) => peer.address === stored.author
@@ -853,12 +872,127 @@ export async function stageVirtualVoteConflict(h: MathPeerTestHarness) {
 }
 
 /**
+ * {@link stageVirtualVoteConflict} with peer 0's snapshot post of the block
+ * below the final point prepared before the last block (with
+ * `anchorAtConflict`, of its final block at the conflict height, prepared
+ * once the requester's submission is held). The requester's dispute
+ * submissions are recorded, forwarded and held; it is served the conflict,
+ * stores the proof of the two conflicting final histories built on the
+ * chain anchor, and its first submission is held. Then the prepared post
+ * moves the chain anchor to that block and the submissions are released.
+ * Returns the staging, the requester's sync outcome, the anchor the proof
+ * was built on, the new anchor and the requester's submissions once its
+ * dispute is committed.
+ */
+export async function stageVirtualVoteConflictAnchorMoved(
+    h: MathPeerTestHarness,
+    options: { anchorAtConflict?: boolean } = {}
+) {
+    let callData: string[] = [];
+    const prepare = async (forkId: string) => {
+        const prepared = await h
+            .control(h.getPeer(0))
+            .transition.prepareUpdateSnapshotSameFork(forkId)
+            .request();
+        expect(prepared.canPost, "premise: the post is prepared").to.equal(
+            true
+        );
+        callData = prepared.callData;
+    };
+    const staged = await stageVirtualVoteConflict(h, {
+        beforeLastBlock: options.anchorAtConflict ? undefined : prepare
+    });
+    const submissions = await h.rpcStub.recordDisputeSubmissions(
+        staged.requester.index,
+        { hold: true, forward: true }
+    );
+    const outcome = await applyPayloads(h, staged.requester, staged.forkId, [
+        staged.payload
+    ]);
+    await submissions.waitUntilHeld();
+    const proofAnchor = await chainSnapshot(h);
+    if (options.anchorAtConflict) await prepare(staged.forkId);
+    const post = await h
+        .getPeer(0)
+        .p2pInstance.stateChannelManagerContract.multicall(callData);
+    await post.wait();
+    const anchor = await chainSnapshot(h);
+    await submissions.release();
+    await h.assert.dispute.committedWait({
+        peersIndices: [staged.requester.index],
+        expectedCount: 1
+    });
+    return {
+        ...staged,
+        outcome,
+        proofAnchor,
+        anchor,
+        submissions: await submissions.submissions()
+    };
+}
+
+/**
  * The transaction that committed `disputer`'s dispute on `forkId`: the
  * manager functions it called in order (the calls of a multicall, or the
  * one call), the type of each fraud proof it applied, and the slash set
  * of each conflicting-final-histories proof among them, sorted.
  */
 export async function readDisputeTransaction(
+    h: MathPeerTestHarness,
+    disputer: string,
+    forkId: string
+) {
+    const { functions, proofs } = await readCommittedDisputeCalls(
+        h,
+        disputer,
+        forkId
+    );
+    const proofTypes = proofs.map(({ proofType }) => proofType);
+    const historySlashes = proofs
+        .filter(
+            ({ proofType }) =>
+                proofType === FraudProofType.ConflictingFinalHistories
+        )
+        .map(({ encodedProof }) =>
+            Codec.decode(encodedProof, FraudProofType.ConflictingFinalHistories)
+                .slashes.map(String)
+                .sort()
+        );
+    return { functions, proofTypes, historySlashes };
+}
+
+/**
+ * The chain snapshot hash each conflicting-final-histories proof applied by
+ * the transaction that committed `disputer`'s dispute on `forkId` was built
+ * on, in call order.
+ */
+export async function readCommittedHistoryAnchors(
+    h: MathPeerTestHarness,
+    disputer: string,
+    forkId: string
+): Promise<string[]> {
+    const { proofs } = await readCommittedDisputeCalls(h, disputer, forkId);
+    return proofs
+        .filter(
+            ({ proofType }) =>
+                proofType === FraudProofType.ConflictingFinalHistories
+        )
+        .map(({ encodedProof }) =>
+            String(
+                Codec.decode(
+                    encodedProof,
+                    FraudProofType.ConflictingFinalHistories
+                ).anchorSnapshotHash
+            )
+        );
+}
+
+/**
+ * The transaction that committed `disputer`'s dispute on `forkId`: the
+ * manager functions it called in order (the calls of a multicall, or the
+ * one call) and each fraud proof it applied, in order.
+ */
+async function readCommittedDisputeCalls(
     h: MathPeerTestHarness,
     disputer: string,
     forkId: string
@@ -878,29 +1012,20 @@ export async function readDisputeTransaction(
             ? [...parsed.args[0]]
             : [data];
     const functions: string[] = [];
-    const proofTypes: FraudProofType[] = [];
-    const historySlashes: string[][] = [];
+    const proofs: { proofType: FraudProofType; encodedProof: string }[] = [];
     for (const call of calls) {
         const inner = manager.parseTransaction({ data: call });
         functions.push(String(inner?.name));
         if (inner?.name !== "applyFraudProofs") continue;
-        for (const proof of inner.args[0]) {
-            // the client enum starts where the Solidity one is zero
-            const proofType = (Number(proof.proofType) +
-                FraudProofType.BlockDoubleSign) as FraudProofType;
-            proofTypes.push(proofType);
-            if (proofType === FraudProofType.ConflictingFinalHistories)
-                historySlashes.push(
-                    Codec.decode(
-                        String(proof.encodedProof),
-                        FraudProofType.ConflictingFinalHistories
-                    )
-                        .slashes.map(String)
-                        .sort()
-                );
-        }
+        for (const proof of inner.args[0])
+            proofs.push({
+                // the client enum starts where the Solidity one is zero
+                proofType: (Number(proof.proofType) +
+                    FraudProofType.BlockDoubleSign) as FraudProofType,
+                encodedProof: String(proof.encodedProof)
+            });
     }
-    return { functions, proofTypes, historySlashes };
+    return { functions, proofs };
 }
 
 /**

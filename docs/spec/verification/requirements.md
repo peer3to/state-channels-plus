@@ -531,7 +531,7 @@ Specification cases tested: 327/349. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P5
 Specification cases tested: 0/9.
 
 [`REQ-FP-10-2FZ8GT` (Two conflicting final histories)](../specification/disputes/fraud-proofs.md#req-fp-10-2fz8gt)
-Specification cases tested: 22/22.
+Specification cases tested: 24/24.
 
 [`REQ-GOSSIP-1-HTK3NX` (Thin attributed ingress)](../specification/peer-communication/block-gossip.md#req-gossip-1-htk3nx)
 Specification cases tested: 0/4.

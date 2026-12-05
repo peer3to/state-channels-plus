@@ -67,6 +67,13 @@ one, and escalate.
    A dispute-kill bundled before the node's own upload lists none of that kill's slashes: a
    final-history kill's slash set S is known only on chain, so the upload states the open window
    as its reason instead, and later slashes reach the node only from `ChainSlashed` events.
+   A stored conflicting-final-histories proof built on a chain snapshot that has since moved is
+   built again on the current snapshot from its history H and its kill, and the chain judges it
+   again; it is sent by the delivery rule of step 6 when the chain accepts it there, and left out
+   of that dispute otherwise ([`REQ-FP-10-2FZ8GT` (Two conflicting final histories)](fraud-proofs.md#req-fp-10-2fz8gt)). **Proposed, for the design owner (2026-12-05):**
+   every dispute build does this, not only the retry after a `RaceConditionAnchorSnapshotMoved`
+   refusal, and the rebuilt proof is not stored: the stored proof stays as it was built, and a
+   proof that does not hold on the current snapshot is judged again on each build.
 3. **Timeout claim** if held at the proof's latest block height + 1 (a lower held claim names a
    height the node passed and is dropped; a higher one stays held and is not attached,
    [`REQ-DISPUTE-PIPE-13-R2QJZN`](dispute-processing.md#req-dispute-pipe-13-r2qjzn)); **auditing data** (genesis snapshot data, per-milestone snapshots,

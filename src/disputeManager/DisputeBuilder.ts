@@ -11,9 +11,18 @@ import {
 } from "../types/types";
 import type EventSyncService from "@/stateManager/eventSync/EventSyncService";
 import type StateProofModule from "@/stateProof/StateProofModule";
-import type { BuiltStateProof, StatePoint } from "@/stateProof/types";
+import type {
+    BuiltStateProof,
+    ReceivedProofPorts,
+    StatePoint
+} from "@/stateProof/types";
 import Storage from "@/storage";
-import { FraudProofType, toSolidityFraudProofType } from "@/types/sol-enums";
+import {
+    DisputeFraudProofType,
+    FraudProofType,
+    toSolidityDisputeFraudProofType,
+    toSolidityFraudProofType
+} from "@/types/sol-enums";
 import {
     hash,
     intersection,
@@ -41,6 +50,7 @@ import {
     DisputeInputStruct,
     TimeoutStruct
 } from "@typechain-types/contracts/V1/types/DisputeTypes";
+import { ConflictingFinalHistoriesProofStruct } from "@typechain-types/contracts/V1/types/FraudProofTypes";
 import { FraudProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
 import { ethers, BytesLike } from "ethers";
 import { isEqual } from "lodash";
@@ -65,6 +75,12 @@ type DisputeInputs = {
     selfRemoval: boolean;
     inboundHead: { hash: Hash; height: number };
 };
+
+/** The kills a conflicting-final-histories proof can carry. */
+const FINAL_HISTORY_KILL_TYPES = [
+    DisputeFraudProofType.DisputeConflictsWithFinalState,
+    DisputeFraudProofType.DisputeFinalPointRegression
+] as const;
 
 /** The size the chain's upload cap measures: the signed encoded dispute. */
 function encodedDisputeBytesOf({
@@ -151,7 +167,9 @@ export default class DisputeBuilder {
         private readonly storage: Storage,
         private readonly diamondStateMachine: ADiamondStateMachine,
         private readonly eventSyncService: EventSyncService,
-        private readonly logger: Logger
+        private readonly logger: Logger,
+        // DisputeValidationService.proveConflictingFinalHistories (built after this builder)
+        private readonly proveConflictingFinalHistories: ReceivedProofPorts["proveConflictingFinalHistories"]
     ) {}
 
     /**
@@ -504,9 +522,10 @@ export default class DisputeBuilder {
             : difference(participants, slashedOnChain)) {
             // a proof that slashes a set already covers this participant
             if (slashedOnChain.has(participant)) continue;
-            for (const fraudProof of this.storage.fraudProofs.getFraudProofsForParticipant(
+            for (const storedProof of this.storage.fraudProofs.getFraudProofsForParticipant(
                 participant
             )) {
+                let fraudProof = storedProof;
                 // a forged-inbound proof the chain no longer judges reverts the whole multicall -> try the next proof
                 if (
                     Number(fraudProof.proofType) ===
@@ -548,14 +567,16 @@ export default class DisputeBuilder {
                 }
                 // a conflicting-final-histories proof walks both histories
                 // from the chain snapshot it was built on: on another it
-                // reverts the whole multicall, and it slashes its whole set
+                // reverts the whole multicall, so it is built again on the
+                // current one (left out when the chain no longer accepts it
+                // there); it slashes its whole set
                 if (
                     Number(fraudProof.proofType) ===
                     toSolidityFraudProofType(
                         FraudProofType.ConflictingFinalHistories
                     )
                 ) {
-                    const { anchorSnapshotHash, slashes } = Codec.decode(
+                    let proof = Codec.decode(
                         fraudProof.encodedProof,
                         FraudProofType.ConflictingFinalHistories
                     );
@@ -565,10 +586,24 @@ export default class DisputeBuilder {
                         );
                     if (
                         StateSnapshot.from(chainSnapshot).hash !==
-                        anchorSnapshotHash
-                    )
-                        continue;
-                    for (const slash of slashes)
+                        proof.anchorSnapshotHash
+                    ) {
+                        const rebuilt =
+                            await this.rebuildFinalHistoriesProof(proof);
+                        if (!rebuilt) continue;
+                        proof = rebuilt;
+                        fraudProof = {
+                            proofType: fraudProof.proofType,
+                            participant: getChecksumAddress(
+                                String(rebuilt.slashes[0])
+                            ),
+                            encodedProof: Codec.encode(
+                                rebuilt,
+                                FraudProofType.ConflictingFinalHistories
+                            )
+                        };
+                    }
+                    for (const slash of proof.slashes)
                         slashedOnChain.add(getChecksumAddress(String(slash)));
                 }
                 fraudProofsToApply.push(fraudProof);
@@ -619,6 +654,61 @@ export default class DisputeBuilder {
             selfRemoval: this.storage.forceExit.getForceExit(),
             inboundHead
         };
+    }
+
+    /**
+     * `proof`, built on an earlier chain snapshot, built again on the current
+     * one from its history and its kill (`proveConflictingFinalHistories`).
+     * Undefined, logged, when the chain no longer accepts it there (the walk
+     * of the history or of the kill's final history from the new snapshot
+     * fails, or the kill no longer holds) or it no longer fits one
+     * transaction. The stored proof is kept unchanged.
+     */
+    private async rebuildFinalHistoriesProof(
+        proof: ConflictingFinalHistoriesProofStruct
+    ): Promise<ConflictingFinalHistoriesProofStruct | undefined> {
+        const slashes = proof.slashes.map((slash) =>
+            getChecksumAddress(String(slash))
+        );
+        const killType = FINAL_HISTORY_KILL_TYPES.find(
+            (type) =>
+                toSolidityDisputeFraudProofType(type) === Number(proof.killType)
+        );
+        const rebuilt =
+            killType === undefined
+                ? undefined
+                : await this.proveConflictingFinalHistories(
+                      String(proof.history.forkId),
+                      proof.history.stateProof,
+                      {
+                          genesisStateSnapshotData:
+                              proof.history.genesisStateSnapshotData,
+                          milestoneSnapshots: proof.history.milestoneSnapshots
+                      },
+                      [{ slashes, killType, encodedKill: proof.encodedKill }]
+                  );
+        if (!rebuilt) {
+            this.logger.warn(
+                "dispute: a conflicting-final-histories proof built on an earlier chain snapshot does not hold on the current one, it is left out",
+                {
+                    forkId: String(proof.history.forkId),
+                    channelId: this.channelId,
+                    ...LoggerUtils.getSlashSetMetadata(slashes)
+                }
+            );
+            return undefined;
+        }
+        this.logger.info(
+            "dispute: a conflicting-final-histories proof built again on the current chain snapshot",
+            {
+                forkId: String(proof.history.forkId),
+                channelId: this.channelId,
+                ...LoggerUtils.getSlashSetMetadata(
+                    rebuilt.slashes.map((slash) => slash as Address)
+                )
+            }
+        );
+        return rebuilt;
     }
 
     /** The state after the block at `height` (-1: at the fork genesis), when held or one of the `replayed` points. */

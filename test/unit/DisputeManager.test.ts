@@ -73,6 +73,11 @@ import {
     stageUnkilledTimeoutCalldataDispute
 } from "@test/fixtures/ReplayGasLimitStaging";
 import {
+    readCommittedHistoryAnchors,
+    readDisputeTransaction,
+    stageVirtualVoteConflictAnchorMoved
+} from "@test/fixtures/SyncProofStaging";
+import {
     stageChainPastGenesis,
     storeWrongGenesisProofAndConstruct
 } from "@test/fixtures/WrongGenesisPastGenesisStaging";
@@ -1867,6 +1872,96 @@ describe("Unit: DisputeManager", function () {
                 [offender.address],
                 uploads[0]
             );
+        });
+    });
+
+    describe("dispute → a proof of two conflicting final histories on a moved chain snapshot", function () {
+        it("the chain anchor moves to the block below the conflict after the proof of the two conflicting final histories was built on the old anchor and before it is sent → the send is refused with RaceConditionAnchorSnapshotMoved, and the retried multicall carries the proof built again on the new anchor, which lands and slashes exactly the author and the voter", async function () {
+            const h = TestSession.getHarness();
+            const {
+                forkId,
+                requester,
+                author,
+                voter,
+                conflicting,
+                outcome,
+                proofAnchor,
+                anchor,
+                submissions
+            } = await stageVirtualVoteConflictAnchorMoved(h);
+            expect(outcome.disputeRequests).to.deep.equal([forkId]);
+            expect(
+                anchor.blockHeight,
+                "the anchor moved to the block below the conflict"
+            ).to.equal(Number(conflicting.height) - 1);
+            expect(anchor.blockHeight).to.be.greaterThan(
+                proofAnchor.blockHeight
+            );
+
+            expect(submissions).to.have.length(2);
+            expect(submissions[0].revert?.name).to.equal(
+                "RaceConditionAnchorSnapshotMoved"
+            );
+            expect(submissions[1]).to.deep.include({
+                method: "multicallBestEffortLast",
+                innerMethods: ["applyFraudProofs", "uploadDispute"],
+                revert: null
+            });
+            const transaction = await readDisputeTransaction(
+                h,
+                requester.address,
+                forkId
+            );
+            expect(transaction.proofTypes).to.include(
+                FraudProofType.ConflictingFinalHistories
+            );
+            expect(transaction.historySlashes).to.deep.equal([
+                [author.address, voter.address].sort()
+            ]);
+            expect(
+                await readCommittedHistoryAnchors(h, requester.address, forkId)
+            ).to.deep.equal([anchor.hash]);
+            await h.assert.dispute.slashedOnChainExactly([
+                author.address,
+                voter.address
+            ]);
+        });
+
+        it("the chain anchor moves to the conflict height, where the side chain holds the conflicting block, after the proof of the two conflicting final histories was built on the old anchor and before it is sent → the send is refused with RaceConditionAnchorSnapshotMoved; the proof does not hold on the new anchor, so the retried multicall leaves it out and lands with the double-sign proof alone, which slashes exactly the author", async function () {
+            const h = TestSession.getHarness();
+            const {
+                forkId,
+                requester,
+                author,
+                conflicting,
+                outcome,
+                anchor,
+                submissions
+            } = await stageVirtualVoteConflictAnchorMoved(h, {
+                anchorAtConflict: true
+            });
+            expect(outcome.disputeRequests).to.deep.equal([forkId]);
+            expect(
+                anchor.blockHeight,
+                "the anchor moved to the conflict height"
+            ).to.equal(Number(conflicting.height));
+
+            expect(submissions).to.have.length(2);
+            expect(submissions[0].revert?.name).to.equal(
+                "RaceConditionAnchorSnapshotMoved"
+            );
+            expect(submissions[1]).to.deep.include({
+                method: "multicallBestEffortLast",
+                innerMethods: ["applyFraudProofs", "uploadDispute"],
+                revert: null
+            });
+            expect(
+                await readDisputeTransaction(h, requester.address, forkId)
+            ).to.deep.include({
+                proofTypes: [FraudProofType.BlockDoubleSign],
+                historySlashes: []
+            });
+            await h.assert.dispute.slashedOnChainExactly([author.address]);
         });
     });
 

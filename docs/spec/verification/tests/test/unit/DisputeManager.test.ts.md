@@ -136,6 +136,15 @@ failed by the stub lets the same upload go and be refused, and `dispute()` then 
 failure; a lone send refused once with `RaceConditionBlockHeightTooOld` sends no upload, and the
 retry's lone send lands before an upload that lists the slash.
 
+Two `dispute()` cases serve a requester a virtual-vote conflict (`SyncProofStaging`), so it stores
+a proof of two conflicting final histories built on the chain anchor and a double-sign proof
+against the author. Its first submission is held while a real snapshot post moves the chain anchor,
+and is then refused with `RaceConditionAnchorSnapshotMoved`. When the anchor moved to the block
+below the conflict, the retried multicall carries the proof built again on the new anchor (its
+anchor hash read from the committed transaction), and the chain slashes exactly the author and the
+voter. When the anchor moved to the conflict height, the proof does not hold there: the retried
+multicall carries only the double-sign proof, and the chain slashes exactly the author.
+
 ## Tests
 
 - `dispute admission refuses a changed fork before construction`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P27
@@ -188,6 +197,8 @@ retry's lone send lands before an upload that lists the slash.
 - `a fraud proof whose applyFraudProofs alone is one byte over the calldata limit, and it is the dispute's only reason → it is not sent; uploadDispute alone lists no slash and asks for an open window, so the chain refuses it with RaceConditionDisputeWindowNotOpen, nobody is slashed and dispute() resolves`: UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P11, REQ-FP-5-ZXW0J5.T2.P4
 - `a fraud proof sent alone over the calldata limit whose send fails, and it is the dispute's only reason → uploadDispute alone lists no slash and asks for an open window, so the chain refuses it with RaceConditionDisputeWindowNotOpen, nobody is slashed, and dispute() rejects with the lone send's failure`: UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P12, REQ-FP-5-ZXW0J5.T2.P5
 - `a fraud proof sent alone over the calldata limit that the chain refuses as one it no longer judges (RaceConditionBlockHeightTooOld) → no upload goes with it, the dispute is built again, its proof goes alone again and lands, and the upload lists the offender's slash`: UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T.P13, REQ-FP-5-ZXW0J5.T2.P6
+- `the chain anchor moves to the block below the conflict after the proof of the two conflicting final histories was built on the old anchor and before it is sent → the send is refused with RaceConditionAnchorSnapshotMoved, and the retried multicall carries the proof built again on the new anchor, which lands and slashes exactly the author and the voter`: UNIT-TEST-DISPUTE-MANAGER-2-FB6G5R.P24, REQ-FP-10-2FZ8GT.T2.P1
+- `the chain anchor moves to the conflict height, where the side chain holds the conflicting block, after the proof of the two conflicting final histories was built on the old anchor and before it is sent → the send is refused with RaceConditionAnchorSnapshotMoved; the proof does not hold on the new anchor, so the retried multicall leaves it out and lands with the double-sign proof alone, which slashes exactly the author`: UNIT-TEST-DISPUTE-MANAGER-2-FB6G5R.P25, REQ-FP-10-2FZ8GT.T2.P2
 - `ErrorCantParticipateInDispute → dispute() resolves and the fork stays undisputed`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P4
 - `a view behind the chain's anchor (a leaver whose latest block the remaining participants' exit snapshot passed) → dispute() resolves {} with no upload and the fork stays undisputed`: UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P55
 - `an inbound block landing after construction refuses the upload → the retry loads the inbound run and lands at the chain's head`: REQ-DIS-2-PKVZ7E.T2.P1, UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P34

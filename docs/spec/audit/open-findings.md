@@ -3819,10 +3819,18 @@ These divergences get no such proof:
 - **Pruned inbound head.** A history whose inbound head the chain pruned cannot be proven: the
   judgement reverts with `ErrorInboundMessageBlockNotStored` and the node sends no proof.
 
-Known limits of the built path (2026-12-04), not decisions: a proof built on a chain snapshot that
-then moves reverts the call with `RaceConditionAnchorSnapshotMoved`; the retry leaves the stale
-proof out of the dispute it builds and does not rebuild it. The stored proof is kept in memory, and
-each later dispute build skips it again while it stays stale. A slash set that holds the sending node's own address, which arises only when the
+Known limits of the built path (2026-12-04, updated 2026-12-05), not decisions: a proof built on a
+chain snapshot that then moves reverts the call with `RaceConditionAnchorSnapshotMoved`. Built
+(2026-12-05): each dispute build that reads a stored proof whose anchor is no longer the chain's
+builds it again on the current snapshot from H, its evidence and its kill
+(`DisputeBuilder.rebuildFinalHistoriesProof` calls `proveConflictingFinalHistories`). The rebuilt
+proof holds only when the new anchor block lies on H's run and on the run of the kill's final
+history, and the kill still holds above it; it is left out, with a warning, when the anchor moved to
+or past the divergence, past H's latest block, or onto a block H or the final history does not
+hold, or when the kill no longer holds there. A rebuilt proof then follows the delivery rule of the
+fraud proofs, so one too large to send alone is not sent. **Proposed, for the design owner (2026-12-05):**
+every dispute build rebuilds a stale proof, not only the retry after the refusal, and the rebuilt
+proof is not stored; the stored proof stays as received. A slash set that holds the sending node's own address, which arises only when the
 node's own key signed both histories, slashes the sender in the same call and its own upload then
 fails.
 
