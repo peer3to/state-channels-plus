@@ -119,18 +119,16 @@ describe("RuntimeLifecycle", () => {
     it("quiesces a same-realm child without waiting on the realm's other detached work, which the top root drains", async () => {
         await assertInlineChildQuiesceLeavesRealmWork();
     });
-    it("leaves the realm's other detached failures unadopted when a same-realm child disposes", async () => {
+    it("leaves the realm's other detached failures unadopted when a same-realm child disposes, and adopts the realm's detached work when the top root disposes", async () => {
         await assertDisposalAdoptsRealmWork("child");
-    });
-    it("adopts the realm's detached work when the top root disposes", async () => {
         await assertDisposalAdoptsRealmWork("top");
     });
-    it("drains the client realm's detached work at quiescence when the host is inline", async () => {
+
+    it("drains the client realm's detached work at quiescence when the host is inline, and leaves it pending when the host is a worker", async () => {
         await assertClientQuiesceRealmDrain(true);
-    });
-    it("leaves the client realm's detached work pending at quiescence when the host is a worker", async () => {
         await assertClientQuiesceRealmDrain(false);
     });
+
     it("rejects cleanup requested upward without closing the parent", async () => {
         await assertLifecycleParentDirection();
     });

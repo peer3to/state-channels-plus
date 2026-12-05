@@ -68,94 +68,128 @@ function parsed(text: string) {
 }
 
 describe("scanStorageFrame", function () {
-    it("gives what a parse of the frame gives, for a push of values and proof nodes", function () {
-        const text = frame(push());
-        expect(scanStorageFrame(text, PREFIX)).to.deep.equal(parsed(text));
-        expect(scanStorageFrame(text, PREFIX)?.contractValues).to.equal(1);
-        expect(scanStorageFrame(text, PREFIX)?.newNodes).to.equal(3);
-    });
+    it("gives what a parse of the frame gives, for pushes of different shapes", function () {
+        const values = frame(push());
+        expect(
+            scanStorageFrame(values, PREFIX),
+            "push of values and proof nodes"
+        ).to.deep.equal(parsed(values));
+        expect(
+            scanStorageFrame(values, PREFIX)?.contractValues,
+            "contract values of the push"
+        ).to.equal(1);
+        expect(
+            scanStorageFrame(values, PREFIX)?.newNodes,
+            "proof nodes of the push"
+        ).to.equal(3);
 
-    it("gives what a parse of the frame gives, for a sync push", function () {
-        const text = frame(push({ sync: true }));
-        expect(scanStorageFrame(text, PREFIX)).to.deep.equal(parsed(text));
-        expect(scanStorageFrame(text, PREFIX)?.sync).to.equal(true);
-    });
+        const sync = frame(push({ sync: true }));
+        expect(scanStorageFrame(sync, PREFIX), "sync push").to.deep.equal(
+            parsed(sync)
+        );
+        expect(scanStorageFrame(sync, PREFIX)?.sync, "sync flag").to.equal(
+            true
+        );
 
-    it("counts no values and no proof nodes of a push that has none", function () {
-        const text = frame(push({ values: [], proofNodes: [] }));
-        const scanned = scanStorageFrame(text, PREFIX);
-        expect(scanned).to.deep.equal(parsed(text));
-        expect(scanned?.contractValues).to.equal(0);
-        expect(scanned?.newNodes).to.equal(0);
-    });
+        const none = frame(push({ values: [], proofNodes: [] }));
+        const scannedNone = scanStorageFrame(none, PREFIX);
+        expect(
+            scannedNone,
+            "push with no values and no proof nodes"
+        ).to.deep.equal(parsed(none));
+        expect(
+            scannedNone?.contractValues,
+            "contract values of the empty push"
+        ).to.equal(0);
+        expect(scannedNone?.newNodes, "proof nodes of the empty push").to.equal(
+            0
+        );
 
-    it("counts one proof node, and values of the contract only", function () {
-        const text = frame(
+        const other = frame(
             push({
                 values: [{ key: slotKey(OTHER, 2), value: null }],
                 proofNodes: ["0x0300"]
             })
         );
-        const scanned = scanStorageFrame(text, PREFIX);
-        expect(scanned).to.deep.equal(parsed(text));
-        expect(scanned?.contractValues).to.equal(0);
-        expect(scanned?.newNodes).to.equal(1);
-    });
+        const scannedOther = scanStorageFrame(other, PREFIX);
+        expect(
+            scannedOther,
+            "push of one proof node and a value of another contract"
+        ).to.deep.equal(parsed(other));
+        expect(
+            scannedOther?.contractValues,
+            "contract values of the other contract's push"
+        ).to.equal(0);
+        expect(
+            scannedOther?.newNodes,
+            "proof nodes of the other contract's push"
+        ).to.equal(1);
 
-    it("counts a value of the contract whose key is in upper case, as the parse's lower-casing does", function () {
         const upper = "0x" + slotKey(CONTRACT, 2).slice(2).toUpperCase();
-        const text = frame(
+        const upperText = frame(
             push({ values: [{ key: upper, value: toBeHex(2, 32) }] })
         );
-        expect(scanStorageFrame(text, PREFIX)?.contractValues).to.equal(1);
-        expect(scanStorageFrame(text, PREFIX)).to.deep.equal(parsed(text));
-    });
+        expect(
+            scanStorageFrame(upperText, PREFIX)?.contractValues,
+            "value whose key is in upper case"
+        ).to.equal(1);
+        expect(
+            scanStorageFrame(upperText, PREFIX),
+            "push whose key is in upper case"
+        ).to.deep.equal(parsed(upperText));
 
-    it("counts a null stage as the parse gives it", function () {
-        const text = frame(
+        const nullStage = frame(
             push({ stages: { executedAt: null, builtAt: 5, sentAt: 6 } })
         );
-        expect(scanStorageFrame(text, PREFIX)?.stages).to.deep.equal({
+        expect(
+            scanStorageFrame(nullStage, PREFIX)?.stages,
+            "null stage"
+        ).to.deep.equal({
             executedAt: null,
             builtAt: 5,
             sentAt: 6
         });
     });
 
-    it("gives nothing for the answer to a request", function () {
+    it("gives nothing for frames that are no storage push", function () {
         expect(
             scanStorageFrame(
                 JSON.stringify({ jsonrpc: "2.0", id: 1, result: SUBSCRIPTION }),
                 PREFIX
-            )
+            ),
+            "answer to a request"
         ).to.equal(undefined);
-    });
 
-    it("gives nothing for a notification of another method", function () {
-        const text = frame(push()).replace(
+        const otherMethod = frame(push()).replace(
             LIGHT_CLIENT_METHODS.notification,
             "other_method"
         );
-        expect(scanStorageFrame(text, PREFIX)).to.equal(undefined);
-    });
+        expect(
+            scanStorageFrame(otherMethod, PREFIX),
+            "notification of another method"
+        ).to.equal(undefined);
 
-    it("gives nothing for a push the node ended with an error", function () {
-        const text = JSON.stringify({
+        const errorText = JSON.stringify({
             jsonrpc: "2.0",
             method: LIGHT_CLIENT_METHODS.notification,
             params: { subscription: SUBSCRIPTION, error: { code: -1 } }
         });
-        expect(scanStorageFrame(text, PREFIX)).to.equal(undefined);
-    });
+        expect(
+            scanStorageFrame(errorText, PREFIX),
+            "push the node ended with an error"
+        ).to.equal(undefined);
 
-    it("gives nothing for a push whose keys are in another order", function () {
         const { stages, ...rest } = push();
-        const text = frame({ stages, ...rest } as LightClientStorageBlock);
-        expect(scanStorageFrame(text, PREFIX)).to.equal(undefined);
-    });
+        const reordered = frame({ stages, ...rest } as LightClientStorageBlock);
+        expect(
+            scanStorageFrame(reordered, PREFIX),
+            "push whose keys are in another order"
+        ).to.equal(undefined);
 
-    it("gives nothing for a truncated frame", function () {
         const text = frame(push());
-        expect(scanStorageFrame(text.slice(0, -5), PREFIX)).to.equal(undefined);
+        expect(
+            scanStorageFrame(text.slice(0, -5), PREFIX),
+            "truncated frame"
+        ).to.equal(undefined);
     });
 });

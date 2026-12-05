@@ -47,18 +47,16 @@ describe("config env parsing", () => {
         expect(cfg.RUN_SDK_IN_THREAD).to.equal(true);
     });
 
-    it("runs the light client in a worker thread when nothing sets LIGHT_CLIENT_DEDICATED_THREAD", () => {
+    it("runs the light client in a worker thread when nothing sets LIGHT_CLIENT_DEDICATED_THREAD, and in the host thread when it is false", () => {
         delete process.env.LIGHT_CLIENT_DEDICATED_THREAD;
 
-        const cfg = createConfig({}, {});
-        expect(cfg.LIGHT_CLIENT_DEDICATED_THREAD).to.equal(true);
-    });
+        const unset = createConfig({}, {});
+        expect(unset.LIGHT_CLIENT_DEDICATED_THREAD, "unset").to.equal(true);
 
-    it("runs the light client in the host thread when LIGHT_CLIENT_DEDICATED_THREAD is false", () => {
         process.env.LIGHT_CLIENT_DEDICATED_THREAD = "false";
 
-        const cfg = createConfig({}, {});
-        expect(cfg.LIGHT_CLIENT_DEDICATED_THREAD).to.equal(false);
+        const disabled = createConfig({}, {});
+        expect(disabled.LIGHT_CLIENT_DEDICATED_THREAD, "false").to.equal(false);
     });
 
     it("applies peer3.config.ts as baseConfig", () => {

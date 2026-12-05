@@ -160,38 +160,61 @@ describe("LightClientRpcProvider without a node", function () {
         });
     });
 
-    it("sends the node a read at the pending block without asking which methods it serves or counting it", async function () {
+    it("sends the node a read at the pending block, a call with a gas price and a request that is no read, without asking which methods it serves or counting them", async function () {
         await provider.send("eth_getBalance", [CONTRACT, "pending"]);
         await provider.send("eth_getTransactionCount", [CONTRACT, "pending"]);
 
-        expect(node.requestCount("eth_getBalance")).to.equal(1);
-        expect(node.requestCount("eth_getTransactionCount")).to.equal(1);
-        expect(node.requestCount("rpc_methods")).to.equal(0);
-        expect(provider.lightClientCounters).to.deep.equal({
+        expect(
+            node.requestCount("eth_getBalance"),
+            "balance reads after the pending reads"
+        ).to.equal(1);
+        expect(
+            node.requestCount("eth_getTransactionCount"),
+            "nonce reads after the pending reads"
+        ).to.equal(1);
+        expect(
+            node.requestCount("rpc_methods"),
+            "methods asked after the pending reads"
+        ).to.equal(0);
+        expect(
+            provider.lightClientCounters,
+            "counts after the pending reads"
+        ).to.deep.equal({
             fromPushedState: 0,
             withFallbackRead: 0,
             leftToNodes: 0,
             failed: 0,
             unsupported: 0
         });
-    });
 
-    it("sends the node a call with a gas price without asking which methods it serves", async function () {
         await provider.send("eth_call", [
             { to: CONTRACT, data: "0x", gasPrice: "0x1" },
             "latest"
         ]);
 
-        expect(node.requestCount("eth_call")).to.equal(1);
-        expect(node.requestCount("rpc_methods")).to.equal(0);
-        expect(provider.lightClientCounters.leftToNodes).to.equal(0);
-    });
+        expect(
+            node.requestCount("eth_call"),
+            "calls after the call with a gas price"
+        ).to.equal(1);
+        expect(
+            node.requestCount("rpc_methods"),
+            "methods asked after the call with a gas price"
+        ).to.equal(0);
+        expect(
+            provider.lightClientCounters.leftToNodes,
+            "left to the nodes after the call with a gas price"
+        ).to.equal(0);
 
-    it("sends the node a request that is no read, as a plain provider would", async function () {
         await provider.send("eth_blockNumber", []);
 
-        expect(node.requestCount("eth_blockNumber")).to.equal(1);
-        expect(node.requestCount("rpc_methods")).to.equal(0);
+        expect(
+            node.requestCount("eth_blockNumber"),
+            "block number requests after the request that is no read"
+        ).to.equal(1);
+        expect(
+            node.requestCount("rpc_methods"),
+            "methods asked after the request that is no read"
+        ).to.equal(0);
     });
 
     it("opens no subscription when a channel is followed on a node that lists no light client endpoints", async function () {

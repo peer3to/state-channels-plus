@@ -22,48 +22,51 @@ const ANSWER = toBeHex(0xabcd, 32);
 const RETURNS_42 = "0x602a60005260206000f3";
 
 describe("LightClient precompiles of the application and of the chain", function () {
-    it("leaves to the node a call to an address that is no registered precompile and holds the chain's stub", async function () {
-        const lightClient = lightClientOverAccounts({
+    it("leaves to the node a call to an address that is no registered precompile and holds the chain's stub, and the whole call when a contract in it reaches such an address", async function () {
+        const direct = lightClientOverAccounts({
             [STUB_ADDRESS]: { code: STUB }
         });
 
-        const failure = await lightClient
+        const directFailure = await direct
             .call({ to: STUB_ADDRESS, data: "0x" })
             .then(
                 () => undefined,
                 (error: unknown) => error
             );
 
-        expect(failure).to.be.instanceOf(NotLocalError);
-    });
+        expect(directFailure, "call to the address").to.be.instanceOf(
+            NotLocalError
+        );
 
-    it("leaves the whole call to the node when a contract in it reaches such an address", async function () {
-        const lightClient = lightClientOverAccounts({
+        const viaContract = lightClientOverAccounts({
             [STUB_ADDRESS]: { code: STUB },
             [CALLER]: { code: staticCallerCode(STUB_ADDRESS) }
         });
 
-        const failure = await lightClient.call({ to: CALLER, data: "0x" }).then(
+        const failure = await viaContract.call({ to: CALLER, data: "0x" }).then(
             () => undefined,
             (error: unknown) => error
         );
 
-        expect(failure).to.be.instanceOf(NotLocalError);
+        expect(failure, "call through a contract").to.be.instanceOf(
+            NotLocalError
+        );
     });
 
-    it("runs a registered precompile at an address that holds the chain's stub", async function () {
-        const lightClient = lightClientOverAccounts(
+    it("runs a registered precompile at an address that holds the chain's stub, also when a contract in the call reaches it", async function () {
+        const direct = lightClientOverAccounts(
             { [REGISTERED]: { code: STUB } },
             [answeringPrecompile(REGISTERED, ANSWER)]
         );
 
-        const answer = await lightClient.call({ to: REGISTERED, data: "0x" });
+        const directAnswer = await direct.call({ to: REGISTERED, data: "0x" });
 
-        expect(answer.value).to.deep.equal({ kind: "return", data: ANSWER });
-    });
+        expect(directAnswer.value, "call to the address").to.deep.equal({
+            kind: "return",
+            data: ANSWER
+        });
 
-    it("runs a registered precompile that a contract in the call reaches", async function () {
-        const lightClient = lightClientOverAccounts(
+        const viaContract = lightClientOverAccounts(
             {
                 [REGISTERED]: { code: STUB },
                 [CALLER]: { code: staticCallerCode(REGISTERED) }
@@ -71,9 +74,12 @@ describe("LightClient precompiles of the application and of the chain", function
             [answeringPrecompile(REGISTERED, ANSWER)]
         );
 
-        const answer = await lightClient.call({ to: CALLER, data: "0x" });
+        const answer = await viaContract.call({ to: CALLER, data: "0x" });
 
-        expect(answer.value).to.deep.equal({ kind: "return", data: ANSWER });
+        expect(answer.value, "call through a contract").to.deep.equal({
+            kind: "return",
+            data: ANSWER
+        });
     });
 
     it("answers the size, balance and code hash of a registered precompile's address as the chain holds them", async function () {
@@ -101,30 +107,31 @@ describe("LightClient precompiles of the application and of the chain", function
         });
     });
 
-    it("runs the code of an address as an account when it is not the stub, also at the address the chain once served", async function () {
-        const lightClient = lightClientOverAccounts({
+    it("runs the code of an address as an account when it is not the stub, also at the address the chain once served, and treats an empty address that is no registered precompile as a normal account", async function () {
+        const served = lightClientOverAccounts({
             [CHAIN_PRECOMPILE_LIST_ADDRESS]: { code: RETURNS_42 }
         });
 
-        const answer = await lightClient.call({
+        const answer = await served.call({
             to: CHAIN_PRECOMPILE_LIST_ADDRESS,
             data: "0x"
         });
 
-        expect(answer.value).to.deep.equal({
+        expect(answer.value, "address the chain once served").to.deep.equal({
             kind: "return",
             data: toBeHex(0x2a, 32)
         });
-    });
 
-    it("treats an empty address that is no registered precompile as a normal account", async function () {
-        const lightClient = lightClientOverAccounts({});
+        const empty = lightClientOverAccounts({});
 
-        const answer = await lightClient.call({
+        const emptyAnswer = await empty.call({
             to: EMPTY_ADDRESS,
             data: "0x"
         });
 
-        expect(answer.value).to.deep.equal({ kind: "return", data: "0x" });
+        expect(emptyAnswer.value, "empty address").to.deep.equal({
+            kind: "return",
+            data: "0x"
+        });
     });
 });

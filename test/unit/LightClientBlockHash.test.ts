@@ -78,38 +78,62 @@ function lightClientOverFarBlocks() {
 }
 
 describe("LightClient BLOCKHASH", function () {
-    it("answers the hash of the blocks before the one it runs on from the chain's map, the previous one included", async function () {
-        const { lightClient } = lightClientOverBlocks();
+    it("answers the hash of the blocks before the one it runs on from the chain's map, the previous one included, the hash of the block whose state it runs on and zero for a later block, asks the chain for the blocks inside its window and answers zero for older ones, and asks it for the genesis block's hash whatever the window", async function () {
+        const previous = lightClientOverBlocks();
 
-        expect(await blockHashOf(lightClient, 99)).to.equal(hashOf(99));
-        expect(await blockHashOf(lightClient, 98)).to.equal(hashOf(98));
-    });
+        expect(
+            await blockHashOf(previous.lightClient, 99),
+            "previous block"
+        ).to.equal(hashOf(99));
+        expect(
+            await blockHashOf(previous.lightClient, 98),
+            "block before the previous"
+        ).to.equal(hashOf(98));
 
-    it("answers the hash of the block whose state it runs on, and zero for a later block without asking the chain", async function () {
-        const { lightClient, reader } = lightClientOverBlocks();
+        const current = lightClientOverBlocks();
 
-        expect(await blockHashOf(lightClient, 100)).to.equal(hashOf(100));
-        expect(await blockHashOf(lightClient, 101)).to.equal(ZeroHash);
+        expect(
+            await blockHashOf(current.lightClient, 100),
+            "block whose state it runs on"
+        ).to.equal(hashOf(100));
+        expect(
+            await blockHashOf(current.lightClient, 101),
+            "later block"
+        ).to.equal(ZeroHash);
 
-        expect(reader.requestedBlockHashes).to.deep.equal([100]);
-    });
+        expect(
+            current.reader.requestedBlockHashes,
+            "requested for the current and a later block"
+        ).to.deep.equal([100]);
 
-    it("asks the chain for the blocks inside its window, and answers zero for older ones without asking", async function () {
-        const { lightClient, reader } = lightClientOverBlocks();
+        const window = lightClientOverBlocks();
 
-        expect(await blockHashOf(lightClient, 97)).to.equal(hashOf(97));
-        expect(await blockHashOf(lightClient, 96)).to.equal(ZeroHash);
+        expect(
+            await blockHashOf(window.lightClient, 97),
+            "block inside the window"
+        ).to.equal(hashOf(97));
+        expect(
+            await blockHashOf(window.lightClient, 96),
+            "block older than the window"
+        ).to.equal(ZeroHash);
 
         // the chain's window is three blocks back from block 100 here
-        expect(reader.requestedBlockHashes).to.deep.equal([97]);
-    });
+        expect(
+            window.reader.requestedBlockHashes,
+            "requested for the window's edge"
+        ).to.deep.equal([97]);
 
-    it("asks the chain for the genesis block's hash, which it keeps whatever the window", async function () {
-        const { lightClient, reader } = lightClientOverBlocks();
+        const genesis = lightClientOverBlocks();
 
-        expect(await blockHashOf(lightClient, 0)).to.equal(hashOf(0));
+        expect(
+            await blockHashOf(genesis.lightClient, 0),
+            "genesis block"
+        ).to.equal(hashOf(0));
 
-        expect(reader.requestedBlockHashes).to.deep.equal([0]);
+        expect(
+            genesis.reader.requestedBlockHashes,
+            "requested for the genesis block"
+        ).to.deep.equal([0]);
     });
 
     it("fails the call when the chain's proof of a hash is refused", async function () {
@@ -123,24 +147,23 @@ describe("LightClient BLOCKHASH", function () {
         expect(failure).to.be.instanceOf(StorageProofError);
     });
 
-    it("answers a call that reads as many block hashes as one read proves", async function () {
-        const { lightClient, reader } = lightClientOverFarBlocks();
+    it("answers a call that reads as many block hashes as one read proves, and leaves to the node a call that reads one more, without asking the chain for it", async function () {
+        const atMost = lightClientOverFarBlocks();
 
-        const { value } = await lightClient.call({
+        const { value } = await atMost.lightClient.call({
             to: CONTRACT,
             data: toBeHex(MAX_PROVEN_BLOCK_HASHES, 32)
         });
 
-        expect(value.kind).to.equal("return");
-        expect(reader.requestedBlockHashes).to.have.length(
-            MAX_PROVEN_BLOCK_HASHES
-        );
-    });
+        expect(value.kind, "call that reads 256 hashes").to.equal("return");
+        expect(
+            atMost.reader.requestedBlockHashes,
+            "requested for 256 hashes"
+        ).to.have.length(MAX_PROVEN_BLOCK_HASHES);
 
-    it("leaves to the node a call that reads one block hash more than one read proves, without asking the chain for it", async function () {
-        const { lightClient, reader } = lightClientOverFarBlocks();
+        const oneMore = lightClientOverFarBlocks();
 
-        const failure = await lightClient
+        const failure = await oneMore.lightClient
             .call({
                 to: CONTRACT,
                 data: toBeHex(MAX_PROVEN_BLOCK_HASHES + 1, 32)
@@ -150,9 +173,12 @@ describe("LightClient BLOCKHASH", function () {
                 (error: unknown) => error
             );
 
-        expect(failure).to.be.instanceOf(NotLocalError);
-        expect(reader.requestedBlockHashes).to.have.length(
-            MAX_PROVEN_BLOCK_HASHES
+        expect(failure, "call that reads 257 hashes").to.be.instanceOf(
+            NotLocalError
         );
+        expect(
+            oneMore.reader.requestedBlockHashes,
+            "requested for 257 hashes"
+        ).to.have.length(MAX_PROVEN_BLOCK_HASHES);
     });
 });

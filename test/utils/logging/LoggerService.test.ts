@@ -1034,31 +1034,7 @@ describe("LoggerService", function () {
         expect(sdk.logger.getSharedContext().channelId).to.equal(channelId);
     });
 
-    it("a context update by one logger of a shared family reaches a worker of another service", async () => {
-        const sdk = await createLoggerSdkFixture(receiver, { inlineSdk: true });
-        fixtures.push(sdk);
-        const sibling = await createLoggerSdkFixture(receiver, {
-            inlineSdk: true,
-            vmWorker: true,
-            peerLogger: sdk.logger
-        });
-        fixtures.push(sibling);
-        const close = connectLoggerPeers(sdk, sibling);
-        try {
-            const channelId = ethers.id("shared family channel");
-            sdk.logger.updateSharedContext({ channelId });
-            await waitFor(async () => {
-                const child = await sibling.remote.loggerProbe
-                    .childContext()
-                    .request();
-                return child.channelId === channelId;
-            });
-        } finally {
-            close();
-        }
-    });
-
-    it("a relayed context update does not return to the logger that made it", async () => {
+    it("a context update by one logger of a shared family reaches a worker of another service, does not return to the logger that made it, and an update that changes nothing is relayed to no worker", async () => {
         const sdk = await createLoggerSdkFixture(receiver, { inlineSdk: true });
         fixtures.push(sdk);
         const sibling = await createLoggerSdkFixture(receiver, {
@@ -1073,7 +1049,7 @@ describe("LoggerService", function () {
                 (transport) => transport !== sibling.parentTransport
             )!;
             const linkControl = RuntimeRpcControl.attach(link);
-            const channelId = ethers.id("no echo channel");
+            const channelId = ethers.id("shared family channel");
             sdk.logger.updateSharedContext({ channelId });
             await waitFor(async () => {
                 const child = await sibling.remote.loggerProbe
@@ -1086,32 +1062,9 @@ describe("LoggerService", function () {
                     (frame) =>
                         frame.service === "logger" &&
                         frame.method === "contextUpdate"
-                )
+                ),
+                "context updates sent back to the logger that made it"
             ).to.have.length(0);
-        } finally {
-            close();
-        }
-    });
-
-    it("an update that changes nothing is relayed to no worker", async () => {
-        const sdk = await createLoggerSdkFixture(receiver, { inlineSdk: true });
-        fixtures.push(sdk);
-        const sibling = await createLoggerSdkFixture(receiver, {
-            inlineSdk: true,
-            vmWorker: true,
-            peerLogger: sdk.logger
-        });
-        fixtures.push(sibling);
-        const close = connectLoggerPeers(sdk, sibling);
-        try {
-            const channelId = ethers.id("repeated channel");
-            sdk.logger.updateSharedContext({ channelId });
-            await waitFor(async () => {
-                const child = await sibling.remote.loggerProbe
-                    .childContext()
-                    .request();
-                return child.channelId === channelId;
-            });
             const relayed = () =>
                 sibling.frames.filter(
                     (frame) =>
@@ -1121,7 +1074,10 @@ describe("LoggerService", function () {
             const before = relayed();
             sdk.logger.updateSharedContext({ channelId });
             await sibling.remote.loggerProbe.context().request();
-            expect(relayed()).to.equal(before);
+            expect(
+                relayed(),
+                "context updates relayed for an update that changes nothing"
+            ).to.equal(before);
         } finally {
             close();
         }

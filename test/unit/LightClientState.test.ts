@@ -58,12 +58,15 @@ function fillHeld(
 }
 
 describe("LightClientState", function () {
-    it("answers an account not proven yet as absent and records its account and code as missing", async function () {
+    it("answers an account not proven yet as absent and records its account and code as missing, once for the pass and not at all for a local-only address", async function () {
         const state = newState();
 
-        expect(await state.getAccount(addressOf(HELD))).to.equal(undefined);
+        expect(
+            await state.getAccount(addressOf(HELD)),
+            "account not proven yet"
+        ).to.equal(undefined);
 
-        expect(state.takeMisses()).to.deep.equal([
+        expect(state.takeMisses(), "misses of the pass").to.deep.equal([
             {
                 address: HELD.toLowerCase(),
                 slots: [],
@@ -71,6 +74,18 @@ describe("LightClientState", function () {
                 code: true
             }
         ]);
+        expect(state.takeMisses(), "misses of the next pass").to.deep.equal([]);
+
+        const localOnly = newState();
+
+        expect(
+            await localOnly.getAccount(addressOf(LOCAL_ONLY)),
+            "local-only address"
+        ).to.equal(undefined);
+        expect(
+            localOnly.takeMisses(),
+            "misses of a local-only address"
+        ).to.deep.equal([]);
     });
 
     it("answers the proven nonce, balance and code hash of an account once it is filled", async function () {
@@ -87,41 +102,39 @@ describe("LightClientState", function () {
         expect(state.takeMisses()).to.deep.equal([]);
     });
 
-    it("answers a proven account that holds nothing as absent, without a miss", async function () {
-        const state = newState();
-        state.fill(
+    it("answers a proven account that holds nothing as absent, without a miss, and the empty code hash for a proven account without code", async function () {
+        const empty = newState();
+        empty.fill(
             [read(HELD, { account: true, code: true })],
             [proven(HELD, { account: { nonce: 0n, balance: 0n }, code: "0x" })],
             false
         );
 
-        expect(await state.getAccount(addressOf(HELD))).to.equal(undefined);
-        expect(await state.accountExists(addressOf(HELD))).to.equal(false);
-        expect(state.takeMisses()).to.deep.equal([]);
-    });
+        expect(
+            await empty.getAccount(addressOf(HELD)),
+            "account that holds nothing"
+        ).to.equal(undefined);
+        expect(
+            await empty.accountExists(addressOf(HELD)),
+            "account that holds nothing exists"
+        ).to.equal(false);
+        expect(empty.takeMisses(), "misses of the empty account").to.deep.equal(
+            []
+        );
 
-    it("answers the empty code hash for a proven account without code", async function () {
-        const state = newState();
-        state.fill(
+        const withoutCode = newState();
+        withoutCode.fill(
             [read(HELD, { account: true, code: true })],
             [proven(HELD, { account: { nonce: 1n, balance: 0n }, code: "0x" })],
             false
         );
 
-        const account = await state.getAccount(addressOf(HELD));
+        const account = await withoutCode.getAccount(addressOf(HELD));
 
-        expect(Buffer.from(account!.codeHash).toString("hex")).to.equal(
-            keccak256("0x").slice(2)
-        );
-    });
-
-    it("answers a local-only address as absent and records nothing as missing", async function () {
-        const state = newState();
-
-        expect(await state.getAccount(addressOf(LOCAL_ONLY))).to.equal(
-            undefined
-        );
-        expect(state.takeMisses()).to.deep.equal([]);
+        expect(
+            Buffer.from(account!.codeHash).toString("hex"),
+            "code hash of an account without code"
+        ).to.equal(keccak256("0x").slice(2));
     });
 
     it("answers a slot not proven yet as zero, records it once as missing and answers the proven word once it is filled", async function () {
@@ -208,15 +221,7 @@ describe("LightClientState", function () {
         });
     });
 
-    it("hands the misses of a pass over once, and starts the next pass with none", async function () {
-        const state = newState();
-        await state.getAccount(addressOf(HELD));
-
-        expect(state.takeMisses()).to.have.length(1);
-        expect(state.takeMisses()).to.deep.equal([]);
-    });
-
-    it("refuses code that is the chain's precompile stub at an address the application registered no precompile at", async function () {
+    it("refuses code that is the chain's precompile stub at an address the application registered no precompile at, and serves it at an address the application registered a precompile at", async function () {
         const state = newState();
         state.fill(
             [read(OTHER, { account: true, code: true })],
@@ -234,20 +239,24 @@ describe("LightClientState", function () {
             .getContractCode(addressOf(OTHER))
             .catch((error: unknown) => (failure = error));
 
-        expect(failure).to.be.instanceOf(NotLocalError);
+        expect(failure, "code of an unregistered address").to.be.instanceOf(
+            NotLocalError
+        );
         let accountFailure: unknown;
         await state
             .getAccount(addressOf(OTHER))
             .catch((error: unknown) => (accountFailure = error));
-        expect(accountFailure).to.be.instanceOf(NotLocalError);
-        expect(() => state.readStorageOf(addressOf(OTHER), SLOT)).to.throw(
-            NotLocalError
-        );
-    });
+        expect(
+            accountFailure,
+            "account of an unregistered address"
+        ).to.be.instanceOf(NotLocalError);
+        expect(
+            () => state.readStorageOf(addressOf(OTHER), SLOT),
+            "storage of an unregistered address"
+        ).to.throw(NotLocalError);
 
-    it("serves the precompile stub at an address the application registered a precompile at", async function () {
-        const state = newState();
-        state.fill(
+        const registered = newState();
+        registered.fill(
             [read(REGISTERED, { account: true, code: true })],
             [
                 proven(REGISTERED, {
@@ -259,7 +268,8 @@ describe("LightClientState", function () {
         );
 
         expect(
-            await state.getContractCode(addressOf(REGISTERED))
+            await registered.getContractCode(addressOf(REGISTERED)),
+            "code of a registered address"
         ).to.deep.equal(STUB);
     });
 
@@ -303,7 +313,7 @@ describe("LightClientState", function () {
         expect(state.takeUsedNodeProof()).to.equal(false);
     });
 
-    it("notes a credit to an account that holds nothing, once, and not a credit to one that holds something", async function () {
+    it("notes a credit to an account that holds nothing, once, and not a credit to one that holds something or a write that holds no balance", async function () {
         const state = newState();
         fillHeld(state, false);
 
@@ -311,25 +321,32 @@ describe("LightClientState", function () {
             addressOf(HELD),
             Account.fromAccountData({ balance: 8n })
         );
-        expect(state.takeUnprovenCredit()).to.equal(false);
+        expect(
+            state.takeUnprovenCredit(),
+            "credit to an account that holds something"
+        ).to.equal(false);
 
         await state.putAccount(
             addressOf(LOCAL_ONLY),
             Account.fromAccountData({ balance: 1n })
         );
-        expect(state.takeUnprovenCredit()).to.equal(true);
-        expect(state.takeUnprovenCredit()).to.equal(false);
-    });
+        expect(
+            state.takeUnprovenCredit(),
+            "credit to an account that holds nothing"
+        ).to.equal(true);
+        expect(state.takeUnprovenCredit(), "credit noted once").to.equal(false);
 
-    it("notes no credit when the account written holds no balance", async function () {
-        const state = newState();
+        const noBalance = newState();
 
-        await state.putAccount(
+        await noBalance.putAccount(
             addressOf(LOCAL_ONLY),
             Account.fromAccountData({ nonce: 1n })
         );
 
-        expect(state.takeUnprovenCredit()).to.equal(false);
+        expect(
+            noBalance.takeUnprovenCredit(),
+            "account written with no balance"
+        ).to.equal(false);
     });
 
     it("answers an account the call wrote before the proven one", async function () {
@@ -357,7 +374,7 @@ describe("LightClientState", function () {
         );
     });
 
-    it("goes back on a revert to the code the call had created at its checkpoint, not to none", async function () {
+    it("goes back on a revert to the code the call had created at its checkpoint, not to none, and keeps the code the call created at a commit", async function () {
         const state = newState();
         const outer = new Uint8Array([0x01]);
         const inner = new Uint8Array([0x02]);
@@ -368,30 +385,32 @@ describe("LightClientState", function () {
         await state.putContractCode(addressOf(OTHER), inner);
         await state.revert();
 
-        expect(await state.getContractCode(addressOf(OTHER))).to.deep.equal(
-            new Uint8Array()
-        );
-        expect(await state.getContractCode(addressOf(HELD))).to.deep.equal(
-            outer
-        );
+        expect(
+            await state.getContractCode(addressOf(OTHER)),
+            "inner code after the revert"
+        ).to.deep.equal(new Uint8Array());
+        expect(
+            await state.getContractCode(addressOf(HELD)),
+            "outer code after the revert"
+        ).to.deep.equal(outer);
 
         await state.revert();
-        expect(await state.getContractCode(addressOf(HELD))).to.deep.equal(
-            new Uint8Array()
-        );
-    });
+        expect(
+            await state.getContractCode(addressOf(HELD)),
+            "outer code after the second revert"
+        ).to.deep.equal(new Uint8Array());
 
-    it("keeps the code the call created at a commit", async function () {
-        const state = newState();
+        const committed = newState();
         const created = new Uint8Array([0x03]);
 
-        await state.checkpoint();
-        await state.putContractCode(addressOf(HELD), created);
-        await state.commit();
+        await committed.checkpoint();
+        await committed.putContractCode(addressOf(HELD), created);
+        await committed.commit();
 
-        expect(await state.getContractCode(addressOf(HELD))).to.deep.equal(
-            created
-        );
+        expect(
+            await committed.getContractCode(addressOf(HELD)),
+            "code after the commit"
+        ).to.deep.equal(created);
     });
 
     it("drops what the call wrote at a reset, and keeps the proven state", async function () {
@@ -450,26 +469,26 @@ describe("LightClientState", function () {
         ).to.deep.equal(getBytes(zeroPadValue("0x09", 32)));
     });
 
-    it("forgets the proven state when its caches are cleared", async function () {
-        const state = newState();
-        fillHeld(state, false);
+    it("forgets the proven state when its caches are cleared, and keeps it when the block tag is set", async function () {
+        const cleared = newState();
+        fillHeld(cleared, false);
 
-        state.clearCaches();
+        cleared.clearCaches();
 
-        expect(await state.getContractCode(addressOf(HELD))).to.deep.equal(
-            new Uint8Array()
-        );
-    });
+        expect(
+            await cleared.getContractCode(addressOf(HELD)),
+            "code after the caches are cleared"
+        ).to.deep.equal(new Uint8Array());
 
-    it("keeps the proven state when the block tag is set", async function () {
-        const state = newState();
-        fillHeld(state, false);
+        const tagged = newState();
+        fillHeld(tagged, false);
 
-        state.setBlockTag();
+        tagged.setBlockTag();
 
-        expect(await state.getContractCode(addressOf(HELD))).to.deep.equal(
-            CODE
-        );
+        expect(
+            await tagged.getContractCode(addressOf(HELD)),
+            "code after the block tag is set"
+        ).to.deep.equal(CODE);
     });
 
     it("refuses to be copied and to serve a proof", async function () {

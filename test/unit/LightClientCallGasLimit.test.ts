@@ -36,55 +36,49 @@ async function callWithGas(
 }
 
 describe("LightClient call with a gas limit at the bounds", function () {
-    it("leaves to the node a call whose gas limit is below its intrinsic gas", async function () {
-        expect(await callWithGas(INTRINSIC_GAS - 1n)).to.be.instanceOf(
-            NotLocalError
-        );
-    });
-
-    it("runs locally a call whose gas limit is its intrinsic gas, and answers out of gas for a call that executes anything", async function () {
-        expect(await callWithGas(INTRINSIC_GAS)).to.deep.equal({
+    it("leaves to the node a call whose gas limit is below its intrinsic gas or above the block's, and runs locally a call whose gas limit is its intrinsic gas, answering out of gas for a call that executes anything, or the block's", async function () {
+        expect(
+            await callWithGas(INTRINSIC_GAS - 1n),
+            "gas limit below the intrinsic gas"
+        ).to.be.instanceOf(NotLocalError);
+        expect(
+            await callWithGas(INTRINSIC_GAS),
+            "gas limit the intrinsic gas"
+        ).to.deep.equal({
             kind: "failure",
             message: "out of gas"
         });
+        expect(
+            await callWithGas(BLOCK_GAS_LIMIT + 1n),
+            "gas limit above the block's"
+        ).to.be.instanceOf(NotLocalError);
+        expect(
+            await callWithGas(BLOCK_GAS_LIMIT),
+            "gas limit the block's"
+        ).to.have.property("kind", "return");
     });
 
-    it("leaves to the node a call whose gas limit is above the block's", async function () {
-        expect(await callWithGas(BLOCK_GAS_LIMIT + 1n)).to.be.instanceOf(
-            NotLocalError
-        );
-    });
-
-    it("runs locally a call whose gas limit is the block's", async function () {
-        expect(await callWithGas(BLOCK_GAS_LIMIT)).to.have.property(
-            "kind",
-            "return"
-        );
-    });
-
-    it("answers out of gas for a call whose gas limit is one below the gas it needs", async function () {
-        expect(await callWithGas(RETURNS_42_NEEDS - 1n)).to.deep.equal({
+    it("answers out of gas for a call whose gas limit is one below the gas it needs, and at the 95% boundary of that gas leaves the call to the node up to the highest limit at which it needs 95%, and runs it locally from the lowest at which it needs less, both for gas needed that is the limit's 95% and for one that is not", async function () {
+        expect(
+            await callWithGas(RETURNS_42_NEEDS - 1n),
+            "gas limit one below the gas needed"
+        ).to.deep.equal({
             kind: "failure",
             message: "out of gas"
         });
-    });
-
-    it("leaves to the node a call that needs gas equal to its limit, within 5% of it", async function () {
-        expect(await callWithGas(RETURNS_42_NEEDS)).to.be.instanceOf(
-            NotLocalError
-        );
-    });
-
-    it("leaves to the node a call whose gas limit is the highest at which it needs 95% of it", async function () {
+        expect(
+            await callWithGas(RETURNS_42_NEEDS),
+            "gas needed equal to the limit, within 5%"
+        ).to.be.instanceOf(NotLocalError);
         // 21,018 x 100 >= 22,124 x 95, and 21,018 x 100 < 22,125 x 95
-        expect(await callWithGas(22_124n)).to.be.instanceOf(NotLocalError);
-    });
-
-    it("runs locally a call whose gas limit is the lowest at which it needs less than 95% of it", async function () {
-        expect(await callWithGas(22_125n)).to.have.property("kind", "return");
-    });
-
-    it("leaves to the node a call that needs exactly 95% of its gas limit", async function () {
+        expect(
+            await callWithGas(22_124n),
+            "highest limit at which it needs 95%"
+        ).to.be.instanceOf(NotLocalError);
+        expect(
+            await callWithGas(22_125n),
+            "lowest limit at which it needs less than 95%"
+        ).to.have.property("kind", "return");
         // 18 zero bytes of calldata: 21,000 + 18 x 4 + 18 of execution = 21,090,
         // and 21,090 x 100 = 22,200 x 95
         expect(
@@ -93,44 +87,41 @@ describe("LightClient call with a gas limit at the bounds", function () {
                 RETURNS_42,
                 CONTRACT,
                 "0x" + "00".repeat(18)
-            )
+            ),
+            "needs exactly 95%"
         ).to.be.instanceOf(NotLocalError);
-    });
-
-    it("runs locally a call whose gas limit is one above the one at which it needs exactly 95% of it", async function () {
         expect(
             await callWithGas(
                 22_201n,
                 RETURNS_42,
                 CONTRACT,
                 "0x" + "00".repeat(18)
-            )
+            ),
+            "limit one above the one at which it needs exactly 95%"
         ).to.have.property("kind", "return");
     });
 
-    it("answers out of gas for a call whose proof size's gas is above its limit while its execution fits", async function () {
+    it("answers out of gas for a call whose proof size's gas is above its limit while its execution fits, leaves to the node one whose proof size's gas is within 5% of its limit, and runs locally one below 95% of it", async function () {
         // the contract stops at once: only the proof size's 344,176 is above the limit
-        expect(await callWithGas(300_000n, MUCH_CODE)).to.deep.equal({
+        expect(
+            await callWithGas(300_000n, MUCH_CODE),
+            "proof size's gas above the limit"
+        ).to.deep.equal({
             kind: "failure",
             message: "out of gas"
         });
-    });
-
-    it("leaves to the node a call whose proof size's gas is within 5% of its limit", async function () {
         // 344,176 x 100 >= 362,290 x 95, and 344,176 x 100 < 362,291 x 95
-        expect(await callWithGas(362_290n, MUCH_CODE)).to.be.instanceOf(
-            NotLocalError
-        );
+        expect(
+            await callWithGas(362_290n, MUCH_CODE),
+            "proof size's gas within 5% of the limit"
+        ).to.be.instanceOf(NotLocalError);
+        expect(
+            await callWithGas(362_291n, MUCH_CODE),
+            "proof size's gas below 95% of the limit"
+        ).to.have.property("kind", "return");
     });
 
-    it("runs locally a call whose proof size's gas is below 95% of its limit", async function () {
-        expect(await callWithGas(362_291n, MUCH_CODE)).to.have.property(
-            "kind",
-            "return"
-        );
-    });
-
-    it("leaves to the node a call with a gas limit that reaches modexp, which the local hardfork prices below the chain's", async function () {
+    it("leaves to the node a call with a gas limit that reaches modexp, which the local hardfork prices below the chain's, and runs locally one that reaches bn128 addition, whose price the chain's multiple makes exact", async function () {
         const modexpInput = concat([
             toBeHex(1, 32),
             toBeHex(1, 32),
@@ -144,13 +135,12 @@ describe("LightClient call with a gas limit at the bounds", function () {
                 RETURNS_42,
                 precompileAddress(5),
                 modexpInput
-            )
+            ),
+            "modexp"
         ).to.be.instanceOf(NotLocalError);
-    });
-
-    it("runs locally a call with a gas limit that reaches bn128 addition, whose price the chain's multiple makes exact", async function () {
         expect(
-            await callWithGas(1_000_000n, RETURNS_42, precompileAddress(6))
+            await callWithGas(1_000_000n, RETURNS_42, precompileAddress(6)),
+            "bn128 addition"
         ).to.have.property("kind", "return");
     });
 });
