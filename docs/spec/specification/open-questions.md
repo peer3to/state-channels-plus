@@ -49,7 +49,7 @@ Existing `OQ-*` IDs are preserved; new questions use the layer-scoped namespace 
 | [`OQ-SPEC-OPEN-2-YQTTTB`](open-questions.md#oq-spec-open-2-yqtttb)                         | Minimum time an opening proposal's deadline must leave before the higher peer signs and submits                                                             | Security review                                | [peer-communication/channel-negotiation.md](./peer-communication/channel-negotiation.md)                                                                                                                                   | Resolved                          |
 | [`OQ-SPEC-SPECTATOR-RELAY-1-V6F216`](open-questions.md#oq-spec-spectator-relay-1-v6f216)   | Future spectator relaying                                                                                                                                   | Plan                                           | Current queue admission and optional promotion                                                                                                                                                                             | Future; non-blocking              |
 | [`OQ-SPEC-JOIN-REJOIN-1-D506RT`](open-questions.md#oq-spec-join-rejoin-1-d506rt)           | Rejoin after eviction collects against the disputed snapshot                                                                                                | Shared poker client manager plan (2026-10-26)  | [peer-communication/join-authorization.md](./peer-communication/join-authorization.md)                                                                                                                                     | Open (later)                      |
-| [`OQ-SPEC-JOIN-PIN-1-E12PV3`](open-questions.md#oq-spec-join-pin-1-e12pv3)                 | A join whose inbound block no node serves any more stays unobserved                                                                                         | Pinned pending-set read exit rule (2026-12-01) | [peer-communication/join-authorization.md](./peer-communication/join-authorization.md)                                                                                                                                     | Open (later)                      |
+| [`OQ-SPEC-JOIN-PIN-1-E12PV3`](open-questions.md#oq-spec-join-pin-1-e12pv3)                 | A join whose inbound block no node serves any more stays unobserved                                                                                         | Pinned pending-set read exit rule (2026-12-01) | [peer-communication/join-authorization.md](./peer-communication/join-authorization.md)                                                                                                                                     | Resolved                          |
 | [`OQ-SPEC-REDUCE-SPECTATOR-1-1YWDC5`](open-questions.md#oq-spec-reduce-spectator-1-1ywdc5) | Spectator reduction without the reduced latest state snapshot                                                                                               | Shared poker client manager plan (2026-10-26)  | [disputes/dispute-processing.md](./disputes/dispute-processing.md), [peer-communication/synchronization.md](./peer-communication/synchronization.md)                                                                       | Resolved                          |
 | [`OQ-SPEC-RELAY-1-SW2BKP`](open-questions.md#oq-spec-relay-1-sw2bkp)                       | Confirmation re-broadcast volume delays counter-signatures past the agreement window                                                                        | Six-player browser game (2026-10-27)           | [peer-communication/block-gossip.md](./peer-communication/block-gossip.md)                                                                                                                                                 | Open (later)                      |
 | [`OQ-SPEC-LC-1-VKHDPN`](open-questions.md#oq-spec-lc-1-vkhdpn)                             | Light client choices the engineer has not confirmed                                                                                                         | Light client card 399 (2026-11-20)             | [runtime/light-client.md](./runtime/light-client.md)                                                                                                                                                                       | Open                              |
@@ -766,7 +766,7 @@ recovery is implied. This blocks a recovery guarantee for a lost race, not the s
 Raised 2026-10-11. A top-up uses the same confirmation as a first join: the threshold set countersigns it,
 and it is pinned to the channel's on-chain snapshot, so a snapshot move before the submission lands refuses
 it and needs a fresh collection ([join authorization](peer-communication/join-authorization.md),
-[`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](peer-communication/join-authorization.md#req-joinsig-1-8x1a4v)).
+[`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](peer-communication/join-authorization.md#req-joinsig-1-d5p6wp)).
 A top-up comes from a signer that is already a participant: no state can reach the chain without that
 signer, so the pin protects nothing that the signer's own signatures do not already protect.
 
@@ -788,7 +788,7 @@ Until the adoption of the reduced fork lands on chain, that snapshot is the disp
 collection and its submission race the adoption, which changes the snapshot and can change the
 threshold set.
 
-Owner: [`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](peer-communication/join-authorization.md#req-joinsig-1-8x1a4v).
+Owner: [`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](peer-communication/join-authorization.md#req-joinsig-1-d5p6wp).
 Alternatives: (1) keep collecting against the current on-chain snapshot and rely on the snapshot-move
 retry (current); (2) a collector waits until the chain shows an undisputed snapshot before it collects.
 Blocking effect: none for the current behavior; a lost race costs one more collection round and
@@ -800,21 +800,28 @@ wait for an undisputed snapshot. Affected layers: implementation
 
 ## OQ-SPEC-JOIN-PIN-1-E12PV3 — A join whose inbound block no node serves any more stays unobserved
 
-Open (2026-12-01). A joiner observes its own join from the chain's pending set read at the block of the
-last pending-set event it handled. When the node holds no state at that block, it synchronizes its chain
-membership at the chain's head block, which recovers the inbound blocks it lacks from the chain's logs. A
-node that prunes state can answer a log query over a pruned block with no logs and no error. When the
-joiner never received the JOIN's inbound event and no node serves that block's log any more, the run
-cannot be recovered, the pin stays, and the join is not observed. The check reads again every eight
-seconds, with no end, while the chain lists the signer.
+Resolved (engineer, 2026-12-03): alternative (2), with the bound counted from the authorization deadline and the
+outcome "observed". Past the authorization deadline, with the chain listing the signer and the pinned read
+answering false, the join check synchronizes the chain membership at the chain's head block, which recovers the
+inbound blocks the node lacks from the chain's logs, and reads the pinned pending set again at once. When no
+node serves the lost block's log any more, the join stays unobserved and the check reads again after a fixed 8 s while its reads answer, and the join is treated as observed once chain time reaches the authorization deadline plus the
+force-join deadline duration: the chain lists the signer, so the join stands, and its force-join bounds start
+then; it is not dropped. The bound is a timer of its own, which ends with the join's other timers, and it applies
+as well when the pinned read gets no answer. Alternatives (1) and (3) are not taken: reading again without end
+holds the force-join bounds back for ever, and requiring nodes to keep state for the authorization window is an
+operating condition that no code can enforce, although archive state is one for other reasons
+([`REQ-CHAINOBS-6-ZFK0BR`](runtime/chain-observation.md#req-chainobs-6-zfk0br)). Before: a joiner observes its
+own join from the chain's pending set read at the block of the last pending-set event it handled. When the
+joiner never received the JOIN's inbound event and no node serves that block's log any more, the run cannot be
+recovered, the pin stays, and the join was not observed; the check read again every eight seconds with no end,
+while the chain lists the signer.
 
 Owner: [`INV-MEMBERSHIP-PENDING-1-2H1T75` (Submitted joins are locally pending before acknowledgement)](peer-communication/join-authorization.md#inv-membership-pending-1-2h1t75).
-Alternatives: (1) keep reading again, which costs one synchronization attempt per check and holds the
-join unobserved (current); (2) end the join after a bounded number of failed attempts; (3) require
-nodes that join a channel to keep state for the authorization window. Blocking effect: the force-join
-bounds of such a join never start. Requested engineer decision: whether an unbounded wait is acceptable
-and which bound applies if not. Affected layers: implementation
-([MembershipService](../implementation/source/src/stateManager/membership/MembershipService.ts.md)).
+Strongest rejected alternative: (1) keep reading again, which costs one synchronization attempt per check and
+holds the join unobserved. Consequences: a join whose event is lost for good starts its force-join bounds late,
+at the bound, never early. Affected layers: implementation
+([ChannelJoinService](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md),
+[MembershipService](../implementation/source/src/stateManager/membership/MembershipService.ts.md)).
 
 <a id="oq-spec-reduce-spectator-1-1ywdc5"></a>
 
@@ -918,10 +925,15 @@ decided by the engineer on the date given.
    the reads of replicated channel state go to the chain whether or not the light client serves,
    proven while it serves, and that the mirror is removed
    ([`REQ-MIRROR-6-0WSB4V`](enforcement/local-mirror.md#req-mirror-6-0wsb4v)).
-2. **Gas stays on the endpoint.** A call with a gas limit or fee fields, and every gas estimate, goes
-   to the endpoint, because the local EVM does not charge gas as the chain does
-   ([`REQ-LC-2-PMY1VG`](runtime/light-client.md#req-lc-2-pmy1vg), 2026-11-20). Each transaction's
-   estimate stays a remote simulation.
+2. **Gas is answered locally where the model is exact; no departure remains.** A gas estimate, and a call with
+   a gas limit, are answered from the simulation at the chain's prices, as the engineer decided on 3 December
+   2026 ([`REQ-LC-20-D5P9W5`](runtime/light-client.md#req-lc-20-d5p9w5),
+   [`REQ-LC-21-6C48MG`](runtime/light-client.md#req-lc-21-6c48mg)). What the model cannot run to the end, a call that
+   reaches modexp (Osaka's minimum price is not in the local hardfork) or needs gas within 5% of its limit, goes to
+   the endpoint ([`REQ-LC-23-SBA62Q`](runtime/light-client.md#req-lc-23-sba62q)). An estimate that reverts in the
+   simulation goes to the endpoint too, as the engineer decided on 4 December 2026: the simulation runs at the
+   head's timestamp and the endpoint on its pending block. The estimate carries no headroom of its own; the signers
+   add 30%.
 3. **Capacity has no latency target.** The card asks for the largest subscriber count that meets a
    stated block-to-verified-peer target. The report gives the whole ramp instead; a load level is
    sustained when the backlog does not grow and no update is dropped (2026-11-21).
@@ -946,7 +958,7 @@ decided by the engineer on the date given.
    2026-11-27), so how a miss is fetched changes little. Strategy 2 stays and strategy 1, which was a benchmark
    configuration, is removed (2026-11-26). Strategy 3, the endpoint's own simulation, stays as the
    fallback of a read that fails ([`REQ-LC-3-W7RRHM` (A failed read falls back to the endpoint and is made known)](runtime/light-client.md#req-lc-3-w7rrhm)) and for
-   the calls the light client leaves to the endpoint ([`REQ-LC-2-PMY1VG`](runtime/light-client.md#req-lc-2-pmy1vg)).
+   the calls the light client leaves to the endpoint ([`REQ-LC-23-SBA62Q`](runtime/light-client.md#req-lc-23-sba62q)).
 8. **Channel flows are measured; the synthetic drivers stay for capacity.** Participants run the seven
    channel flows on a peer3 node with the light client off, on and compared (2026-11-23 to 2026-11-26,
    `docs/light-client-report.md`, Channel flows). Capacity ramps use a workload calibrated from those

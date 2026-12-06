@@ -107,7 +107,7 @@ answered twice, neither peer blacklisted the other and the transport stayed open
 - `via joinChannel`: none
 - `joinChannel survives dispute on reduced fork`: none
 - `joinChannel before forceInboundJoin → both joiners participate`: none
-- `forceInboundJoin before joinChannel → the pre-signed confirmation reverts ErrorJoinChannelConfirmationNotThresholdSigned, and joinChannel collects it again once with the pending participant's countersignature and lands`: UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P11, UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P78, REQ-JOINSIG-1-8X1A4V.T1.P12, REQ-TJOIN-5-Q795M7.T1.P24
+- `forceInboundJoin before joinChannel → the pre-signed confirmation reverts ErrorJoinChannelConfirmationNotThresholdSigned, and joinChannel collects it again once with the pending participant's countersignature and lands`: UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P11, UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P78, REQ-JOINSIG-1-D5P6WP.T1.P12, REQ-TJOIN-5-Q795M7.T1.P24
 - `survives dispute on reduced fork`: none
 - `should spectate successfully when joining at genesis state`: none
 - `should spectate successfully when joining at block 0`: none
@@ -118,7 +118,7 @@ answered twice, neither peer blacklisted the other and the transport stayed open
 - `serves a newer sync payload when the minimum is the leave-block height`: UNIT-TEST-SPECTATE-SERVICE-2-CHK2PD.P7, REQ-SYNC-1-T2589H.T1.P17
 - `serves a newer sync payload across a leave above the minimum height`: REQ-SYNC-1-T2589H.T1.P5
 - `a joiner whose initial load lands in an open kill period waits for the chain's reduction, then syncs without aborting or blacklisting a responder`: REQ-SYNC-4-AWHFPA.T1.P7
-- `a fresh joiner whose served window is past its kill period but unreduced on chain recomputes it through the chain's reduction call and syncs without waiting: one request, no abort, no blacklist`: REQ-SYNC-4-AWHFPA.T1.P9
+- `a fresh joiner whose served window is past its kill period but unreduced on chain recomputes it through the chain's reduction call and syncs without waiting: one request, no abort, no blacklist`: REQ-SYNC-4-AWHFPA.T1.P23
 - `a joiner's responder cutting it during the wait fails the repeated request: the initial load aborts once, with no internal error`: REQ-SYNC-4-AWHFPA.T1.P13
 - `disposing a joiner during the wait ends it: disposal resolves, no further request, no abort`: REQ-SYNC-4-AWHFPA.T1.P12
 - `a joiner the chain moves out of OPENED during the wait settles engaged: the late repeated sync aborts nothing`: REQ-SYNC-4-AWHFPA.T1.P14

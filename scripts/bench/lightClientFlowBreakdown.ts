@@ -1668,6 +1668,7 @@ function selfTest(layout: Layout): void {
         requestBytes: 0,
         replyBytes: 0,
         counts: null,
+        hostLoop: null,
         provenKeys: {},
         words: [],
         trace: {
@@ -1860,7 +1861,9 @@ function selfTest(layout: Layout): void {
                 refusedBlocks: 0,
                 resubscriptions: 0
             },
-            readComparisons: { matched: 0, differed: 0, notCompared: 0 }
+            readComparisons: { matched: 0, differed: 0, notCompared: 0 },
+            gasComparisons: { compared: 0, notLocal: 0, failed: 0 },
+            gasEstimates: []
         },
         trace: {
             ...peer.trace,

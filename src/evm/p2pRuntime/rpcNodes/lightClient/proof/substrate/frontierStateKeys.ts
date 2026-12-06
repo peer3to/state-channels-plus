@@ -1,3 +1,4 @@
+import { twox64Concat } from "./xxhash64";
 import type { Bytes, ChecksumAddress } from "@/types/types";
 import { blake2b } from "@noble/hashes/blake2b";
 import { assertArgument, concat, getBytes } from "ethers";
@@ -20,6 +21,14 @@ export const SYSTEM_ACCOUNT_PREFIX =
  */
 export const CURRENT_ETHEREUM_BLOCK_KEY =
     "0x2013754dd003840aea66b349f8241e25c8c156f8164e0465c74b8972ea68b4b3";
+/**
+ * `twox128("Ethereum") ++ twox128("BlockHash")`: pallet-ethereum's map from a
+ * block number to the hash of that Ethereum block, which the runtime's
+ * `BlockHashMapping` answers BLOCKHASH from. The chain keeps the last 4,096
+ * hashes and the genesis one, and none for the block being built.
+ */
+export const ETHEREUM_BLOCK_HASH_PREFIX =
+    "0x2013754dd003840aea66b349f8241e25a44704b568d21667356a5a050c118746";
 const ADDRESS_LENGTH = 20;
 const SLOT_LENGTH = 32;
 
@@ -69,4 +78,18 @@ export function accountCodeKey(address: ChecksumAddress): string {
  */
 export function systemAccountKey(address: ChecksumAddress): string {
     return concat([SYSTEM_ACCOUNT_PREFIX, addressKey(address)]);
+}
+
+/**
+ * The trie key of `BlockHash(number)`: the number as a 32-byte little-endian
+ * `U256`, under `Twox64Concat`.
+ */
+export function ethereumBlockHashKey(number: number): string {
+    const word = new Uint8Array(32);
+    let rest = BigInt(number);
+    for (let index = 0; index < word.length && rest > 0n; index++) {
+        word[index] = Number(rest & 0xffn);
+        rest >>= 8n;
+    }
+    return concat([ETHEREUM_BLOCK_HASH_PREFIX, twox64Concat(word)]);
 }

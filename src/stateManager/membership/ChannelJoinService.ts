@@ -68,6 +68,9 @@ export default class ChannelJoinService {
     // the recheck after a failed chain read: apart from `timer`, so it never
     // replaces the authorization expiry or the force-join deadline
     private readRecheckTimer?: ReturnType<typeof setTimeout>;
+    // the time bound of a join whose inbound event was lost: apart from
+    // `timer`, so it never replaces the authorization expiry
+    private joinBoundTimer?: ReturnType<typeof setTimeout>;
     // one join check runs at a time; at most one more waits behind it
     private checks: Promise<void> = Promise.resolve();
     private isCheckQueued = false;
@@ -613,9 +616,12 @@ export default class ChannelJoinService {
             return this.armUntilJoinExpiry(join);
         // listed on chain: the last handled inbound event shows the join next
         if (await readChain(() => sm.membershipService.isSignerOnChain())) {
-            // a failed pinned read shows no later event to wait for: read again
-            if (isPendingAtPin === undefined) this.armReadRecheck(join);
-            return;
+            // a failed pinned read shows no later event to wait for: read again, bounded
+            if (isPendingAtPin === undefined)
+                return this.observeAtBoundOrWait(join, timestamp, true);
+            // the pinned read answered false: the inbound event that moves
+            // the pin may be lost, so recover it from the chain at once
+            return this.checkJoinWithLostEvent(join, timestamp);
         }
         if (!this.isActive(join)) return;
         this.logger.info(
@@ -624,6 +630,61 @@ export default class ChannelJoinService {
         // the drop to SYNCED ends the join here (status subscription) and
         // makes LeaveChannelService emit onLeftChannel
         sm.membershipService.dropMembership();
+    }
+
+    /**
+     * The chain lists the signer but the pinned read says the join is not
+     * pending: the inbound event that moves the pin may never come. Runs the
+     * chain membership sync, which recovers the lost inbound block, and reads
+     * again. A join still not observed is read again later, and observed at
+     * the time bound: the chain lists the signer, so no node holds the event.
+     */
+    private async checkJoinWithLostEvent(
+        join: JoinRecord,
+        chainTime: number
+    ): Promise<void> {
+        const membership = this.stateManager.membershipService;
+        await membership.refreshOnChainEligibility();
+        if (!this.isActive(join)) return;
+        const isPending =
+            await membership.isSignerPendingAtLastPendingSetChange();
+        if (isPending) return this.onJoinObserved(join);
+        // a failed read (undefined) counts as one: it is no answer of "not pending"
+        return this.observeAtBoundOrWait(
+            join,
+            chainTime,
+            isPending === undefined
+        );
+    }
+
+    /**
+     * The join is not observed while the chain lists the signer: observed at
+     * the time bound, else the bound and the read recheck are armed. A failed
+     * pinned read (`isReadFailed`) rechecks with the doubling delay; an
+     * answered check waits a fixed `CHAIN_READ_RECHECK_MAX_DELAY_MS` and
+     * counts no failed read.
+     */
+    private async observeAtBoundOrWait(
+        join: JoinRecord,
+        chainTime: number,
+        isReadFailed: boolean
+    ): Promise<void> {
+        // the bound is the force-join deadline duration after the authorization deadline
+        const boundTime =
+            join.authorizationDeadline +
+            (await this.getForceJoinDeadlineSeconds(join));
+        if (!this.isActive(join)) return;
+        if (chainTime >= boundTime) {
+            this.logger.info(
+                "The join event was not delivered by the time bound; the join is observed as the chain lists the signer"
+            );
+            return this.onJoinObserved(join);
+        }
+        this.armJoinBound(Math.max(boundTime - chainTime, 1));
+        this.armReadRecheck(
+            join,
+            isReadFailed ? undefined : CHAIN_READ_RECHECK_MAX_DELAY_MS
+        );
     }
 
     /**
@@ -637,6 +698,7 @@ export default class ChannelJoinService {
         const countingStartsAt =
             Clock.getTimeInSeconds() + sm.timeConfig.agreementTime;
         if (!this.updateActiveJoin(join, { countingStartsAt })) return;
+        this.cancelJoinBound();
         await this.armUntilForceJoinDeadline(join);
     }
 
@@ -707,9 +769,10 @@ export default class ChannelJoinService {
     /**
      * Checks the join again after a failed chain read, with a doubling delay.
      * A pinned read that no step answered (watermark move, chain membership
-     * synchronization at the head) is one of them.
+     * synchronization at the head) is one of them. `fixedDelayMs` is a wait
+     * after a check that read successfully: it counts no failed read.
      */
-    private armReadRecheck(join: JoinRecord): void {
+    private armReadRecheck(join: JoinRecord, fixedDelayMs?: number): void {
         if (!this.isActive(join)) return;
         this.cancelReadRecheck();
         this.readRecheckTimer = this.stateManager.timeoutManager.scheduleTask(
@@ -717,11 +780,12 @@ export default class ChannelJoinService {
                 this.readRecheckTimer = undefined;
                 this.requestCheck();
             },
-            getDoublingDelayMs(
-                TIMEOUT_RECHECK_DELAY_MS,
-                CHAIN_READ_RECHECK_MAX_DELAY_MS,
-                this.failedReads++
-            ),
+            fixedDelayMs ??
+                getDoublingDelayMs(
+                    TIMEOUT_RECHECK_DELAY_MS,
+                    CHAIN_READ_RECHECK_MAX_DELAY_MS,
+                    this.failedReads++
+                ),
             "join read recheck"
         );
     }
@@ -745,23 +809,29 @@ export default class ChannelJoinService {
      * honest table that is merely slow still includes the join first.
      */
     private async armUntilForceJoinDeadline(join: JoinRecord): Promise<void> {
-        const sm = this.stateManager;
-        const turns = await this.getForceJoinTurns();
+        const seconds = await this.getForceJoinDeadlineSeconds(join);
         if (!this.updateActiveJoin(join, { isForceJoinDeadlinePassed: false }))
             return;
-        this.armTimer(
-            turns *
-                timeoutWaitTime(sm.timeConfig, join.submissionHeight + 1) *
-                1000,
-            "force join deadline",
-            () => {
-                if (
-                    this.updateActiveJoin(join, {
-                        isForceJoinDeadlinePassed: true
-                    })
-                )
-                    this.requestCheck();
-            }
+        this.armTimer(seconds * 1000, "force join deadline", () => {
+            if (
+                this.updateActiveJoin(join, {
+                    isForceJoinDeadlinePassed: true
+                })
+            )
+                this.requestCheck();
+        });
+    }
+
+    /** The force-join deadline's duration: N turns, each the full window a writer gets. */
+    private async getForceJoinDeadlineSeconds(
+        join: JoinRecord
+    ): Promise<number> {
+        return (
+            (await this.getForceJoinTurns()) *
+            timeoutWaitTime(
+                this.stateManager.timeConfig,
+                join.submissionHeight + 1
+            )
         );
     }
 
@@ -785,10 +855,30 @@ export default class ChannelJoinService {
         );
     }
 
-    /** Cancels the join's timers: its expiry or deadline, and a pending read recheck. */
+    /** Cancels the join's timers: its expiry or deadline, a pending read recheck and its time bound. */
     private cancelTimer(): void {
         this.cancelLifecycleTimer();
         this.cancelReadRecheck();
+        this.cancelJoinBound();
+    }
+
+    /** Arms the time bound check after `seconds`, unless one is armed. */
+    private armJoinBound(seconds: number): void {
+        if (this.joinBoundTimer) return;
+        this.joinBoundTimer = this.stateManager.timeoutManager.scheduleTask(
+            () => {
+                this.joinBoundTimer = undefined;
+                this.requestCheck();
+            },
+            seconds * 1000,
+            "join time bound"
+        );
+    }
+
+    private cancelJoinBound(): void {
+        if (!this.joinBoundTimer) return;
+        this.stateManager.timeoutManager.cancelTask(this.joinBoundTimer);
+        this.joinBoundTimer = undefined;
     }
 
     private cancelLifecycleTimer(): void {

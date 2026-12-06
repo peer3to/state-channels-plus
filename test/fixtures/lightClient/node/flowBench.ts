@@ -5,7 +5,10 @@
  * proxy of its own, so what its runtime asks the node is counted apart from
  * the harness's own requests; with `BENCH_FLOWS_COMPARE=1` its light client
  * asks the node every read it answers at the same block
- * (`LIGHT_CLIENT_COMPARE_READS`). At cleanup the harness writes, per peer, the
+ * (`LIGHT_CLIENT_COMPARE_READS`), and `BENCH_LC_THREAD=0|1` places the light
+ * client on the runtime host's thread or on a thread of its own
+ * (`LIGHT_CLIENT_DEDICATED_THREAD`; the file records the placement the peers
+ * ran with). At cleanup the harness writes, per peer, the
  * requests by method, how its light client answered and the trace of its
  * proofs and pushes, to that file.
  */
@@ -19,6 +22,7 @@ import {
 import SubstrateHeader from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/SubstrateHeader";
 import type { Config } from "@/utils/config";
 import type { LightClientCounts } from "@test/fixtures/customRpc/harnessControl/services/lightClient/LightClientControlService";
+import type { HostLoopStats } from "@test/fixtures/customRpc/harnessControl/services/lightClient/node/HostLoopProbe";
 import { writeFileSync } from "node:fs";
 
 /** Peers the harness can start: every one gets a proxy. */
@@ -66,6 +70,8 @@ type OtherRequest = PlacedRequest & {
     method: string;
     params: unknown;
     reply: RecordedMessage["reply"];
+    /** The node's result, kept for gas estimates, sent transactions and receipts. */
+    replyValue?: unknown;
 };
 
 /** The methods the trace keeps in lists of their own. */
@@ -100,6 +106,8 @@ export type FlowBenchPeer = {
     replyBytes: number;
     /** Null when the runtime was gone or its provider is not the light client's. */
     counts: LightClientCounts | null;
+    /** The event loop of the thread the peer's runtime host lives on, over the flow; null when the runtime was gone. */
+    hostLoop: HostLoopStats | null;
     /**
      * Keys the peer's proofs asked for, by what they hold and whose
      * (`storage:<address>`, `code:<address>`, `account:<address>`, or
@@ -173,11 +181,25 @@ export function flowBenchProxies(
     return { ...all, ...byPeer };
 }
 
-/** `overrides`, with the reads compared while a flow benchmark asks for it. */
+/**
+ * `overrides`, with the reads compared while a flow benchmark asks for it and
+ * the light client placed as `BENCH_LC_THREAD` says: 1 on its own thread
+ * (`LIGHT_CLIENT_DEDICATED_THREAD`), 0 on the runtime host's.
+ */
 export function flowBenchConfig(overrides: Partial<Config>): Partial<Config> {
-    return flowBenchFile() && process.env.BENCH_FLOWS_COMPARE === "1"
-        ? { ...overrides, LIGHT_CLIENT_COMPARE_READS: true }
-        : overrides;
+    if (!flowBenchFile()) return overrides;
+    const placement = process.env.BENCH_LC_THREAD;
+    if (placement !== undefined && placement !== "0" && placement !== "1")
+        throw new Error(`BENCH_LC_THREAD is ${placement}, not 0 or 1`);
+    return {
+        ...overrides,
+        ...(process.env.BENCH_FLOWS_COMPARE === "1"
+            ? { LIGHT_CLIENT_COMPARE_READS: true }
+            : {}),
+        ...(placement === undefined
+            ? {}
+            : { LIGHT_CLIENT_DEDICATED_THREAD: placement === "1" })
+    };
 }
 
 /**
@@ -239,7 +261,8 @@ export function flowBenchPeer(
     peer: number,
     address: string,
     proxies: readonly RpcNodeProxy[],
-    counts: LightClientCounts | null
+    counts: LightClientCounts | null,
+    hostLoop: HostLoopStats | null
 ): FlowBenchPeer {
     const requests: Record<string, number> = {};
     const provenKeys: Record<string, number> = {};
@@ -258,11 +281,19 @@ export function flowBenchPeer(
             params,
             sequence,
             at,
-            reply
+            reply,
+            replyValue
         } of proxy.forwardedRequests) {
             requests[method] = (requests[method] ?? 0) + 1;
             if (!TRACED_METHODS.has(method))
-                trace.others.push({ sequence, at, method, params, reply });
+                trace.others.push({
+                    sequence,
+                    at,
+                    method,
+                    params,
+                    reply,
+                    ...(replyValue !== undefined && { replyValue })
+                });
             if (method !== "state_getReadProof") collectWords(params, words);
             if (method === "state_getReadProof") {
                 const [keys, block] = params as [string[], string | undefined];
@@ -309,6 +340,7 @@ export function flowBenchPeer(
         requestBytes: proxies.reduce((n, proxy) => n + proxy.requestBytes, 0),
         replyBytes: proxies.reduce((n, proxy) => n + proxy.replyBytes, 0),
         counts,
+        hostLoop,
         provenKeys,
         trace,
         words: [...words].sort()
@@ -318,7 +350,20 @@ export function flowBenchPeer(
 export function writeFlowBench(
     file: string,
     peers: FlowBenchPeer[],
-    labels: FlowBenchLabels | null
+    labels: FlowBenchLabels | null,
+    config: Partial<Config>
 ): void {
-    writeFileSync(file, JSON.stringify({ labels, peers }, null, 2));
+    writeFileSync(
+        file,
+        JSON.stringify(
+            {
+                lightClientDedicatedThread:
+                    config.LIGHT_CLIENT_DEDICATED_THREAD ?? null,
+                labels,
+                peers
+            },
+            null,
+            2
+        )
+    );
 }

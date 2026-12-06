@@ -5,7 +5,7 @@
 ## Requirements
 
 - [`INV-JOINSIG-1-JX5EC4` (Identity triple-binding)](../../../../../../../specification/peer-communication/join-authorization.md#inv-joinsig-1-jx5ec4)
-- [`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](../../../../../../../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v)
+- [`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../../../../../../../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp)
 - [`REQ-JOINSIG-2-RR2G4Q` (All-or-nothing unanimity)](../../../../../../../specification/peer-communication/join-authorization.md#req-joinsig-2-rr2g4q)
 - [`REQ-JOINSIG-3-VAGFVD` (Refusal is penalty-free)](../../../../../../../specification/peer-communication/join-authorization.md#req-joinsig-3-vagfvd)
 - [`REQ-ID-3-KR0BE3` (Confined signing authority)](../../../../../../../specification/protocol-model/identity.md#req-id-3-kr0be3)

@@ -1,13 +1,14 @@
 // @distributed-requires: lightClient
 import LightClientRpcProvider from "@/evm/p2pRuntime/rpcNodes/LightClientRpcProvider";
 import { sleep } from "@/utils";
+import { ChainReadFailedError } from "@/utils/chainRead";
 import {
     BLOB_BASE_FEE_CONTRACT,
     BLOCK_VALUES_CONTRACT,
     CALLER_AND_ORIGIN_CONTRACT,
     INVALID_OPCODE_CONTRACT,
+    OSAKA_ONLY_OPCODE_CONTRACT,
     OUT_OF_GAS_CONTRACT,
-    PREVIOUS_BLOCK_HASH_CONTRACT,
     STATIC_FORWARDER_CONTRACT
 } from "@test/fixtures/lightClient/LightClientNodeFixture";
 import { LightClientProviderFixture } from "@test/fixtures/lightClient/LightClientProviderFixture";
@@ -435,7 +436,7 @@ describe("Light client provider", function () {
         expect(fixture.loggedErrorMessages()).to.deep.equal([FAILED_READ]);
     });
 
-    it("sends the node a read at an earlier block, a pending nonce and a call with a gas limit", async function () {
+    it("sends the node a read at an earlier block and a pending nonce", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider } = fixture;
         const abi = await numberStorageInterface();
@@ -460,15 +461,8 @@ describe("Light client provider", function () {
         expect(
             await provider.getTransactionCount(node.senderAddress, "pending")
         ).to.equal(3);
-        expect(
-            await provider.call({
-                to: address,
-                data: getValue,
-                gasLimit: 100_000n
-            })
-        ).to.equal(toBeHex(2n, 32));
 
-        expect(fixture.forwardedReadCount()).to.equal(4);
+        expect(fixture.forwardedReadCount()).to.equal(3);
         expect(provider.lightClientCounters).to.deep.equal({
             fromPushedState: 0,
             withFallbackRead: 0,
@@ -544,12 +538,20 @@ describe("Light client provider", function () {
         expect(
             await provider.getStorage(address, 0, first.blockNumber)
         ).to.equal(toBeHex(1n, 32));
-        // the node has no such block and says so
-        await provider
+        await waitFor(
+            () => (provider.servingNodeHead() ?? -1) >= latest.blockNumber
+        );
+        // no node's head reaches a block 1,000 ahead: the read is not sent
+        // anywhere and ends once the wait for a head runs out
+        const aheadFailure = await provider
             .getBalance(node.senderAddress, latest.blockNumber + 1000)
-            .catch(() => undefined);
+            .then(
+                () => undefined,
+                (failure: unknown) => failure
+            );
 
-        expect(fixture.forwardedReadCount()).to.equal(3);
+        expect(aheadFailure).to.be.instanceOf(ChainReadFailedError);
+        expect(fixture.forwardedReadCount()).to.equal(2);
         expect(provider.lightClientCounters).to.deep.equal({
             fromPushedState: 0,
             withFallbackRead: 0,
@@ -588,38 +590,71 @@ describe("Light client provider", function () {
         });
     });
 
-    it("leaves to the node a call that reaches the chain's own precompile or reads an earlier block's hash", async function () {
+    it("leaves to the node a call that reaches the chain's own precompile, one that runs an opcode only Osaka has, and one that reads the blob base fee, and answers with the node's answer", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider } = fixture;
         const forwarder = await node.deploy(STATIC_FORWARDER_CONTRACT);
-        const blockHashReader = await node.deploy(PREVIOUS_BLOCK_HASH_CONTRACT);
         const toPrecompile = {
             to: forwarder,
             data: concat([zeroPadValue(XCM_PRECOMPILE, 32), "0x12345678"])
         };
 
-        expect(await outcomeOf(provider.call(toPrecompile))).to.deep.equal(
-            await outcomeOf(node.provider.call(toPrecompile))
-        );
-        expect(provider.lightClientCounters).to.deep.equal({
+        expect(
+            await outcomeOf(provider.call(toPrecompile)),
+            "chain's own precompile"
+        ).to.deep.equal(await outcomeOf(node.provider.call(toPrecompile)));
+        expect(
+            provider.lightClientCounters,
+            "counts after the precompile"
+        ).to.deep.equal({
             fromPushedState: 0,
             withFallbackRead: 0,
             leftToNodes: 1,
             failed: 0,
             unsupported: 0
         });
+        expect(
+            fixture.forwardedReadCount(),
+            "reads sent after the precompile"
+        ).to.equal(1);
 
-        const blockHash = await provider.call({ to: blockHashReader });
-        expect(blockHash).to.match(/^0x[0-9a-f]{64}$/);
-        expect(blockHash).to.not.equal(toBeHex(0n, 32));
-        expect(provider.lightClientCounters).to.deep.equal({
-            fromPushedState: 0,
-            withFallbackRead: 0,
+        const osakaOnly = {
+            to: await node.deploy(OSAKA_ONLY_OPCODE_CONTRACT)
+        };
+
+        expect(
+            await outcomeOf(provider.call(osakaOnly)),
+            "Osaka-only opcode"
+        ).to.deep.equal(await outcomeOf(node.provider.call(osakaOnly)));
+        expect(
+            provider.lightClientCounters,
+            "counts after the Osaka-only opcode"
+        ).to.deep.include({
             leftToNodes: 2,
-            failed: 0,
-            unsupported: 0
+            failed: 0
         });
-        expect(fixture.forwardedReadCount()).to.equal(2);
+        expect(
+            fixture.forwardedCount("eth_call"),
+            "calls sent after the Osaka-only opcode"
+        ).to.equal(2);
+
+        const blobBaseFee = { to: await node.deploy(BLOB_BASE_FEE_CONTRACT) };
+
+        expect(
+            await outcomeOf(provider.call(blobBaseFee)),
+            "blob base fee"
+        ).to.deep.equal(await outcomeOf(node.provider.call(blobBaseFee)));
+        expect(
+            provider.lightClientCounters,
+            "counts after the blob base fee"
+        ).to.deep.include({
+            leftToNodes: 3,
+            failed: 0
+        });
+        expect(
+            fixture.forwardedCount("eth_call"),
+            "calls sent after the blob base fee"
+        ).to.equal(3);
         // nothing failed: the node runs these calls by design
         expect(fixture.loggedErrors()).to.deep.equal([]);
     });
@@ -749,7 +784,7 @@ describe("Light client provider", function () {
         expect(provider.lightClientCounters.withFallbackRead).to.equal(2);
     });
 
-    it("leaves to the node a call that runs out of gas or hits an invalid opcode locally", async function () {
+    it("answers a call that runs out of gas or hits an invalid opcode with the node's error", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider } = fixture;
         const outOfGas = { to: await node.deploy(OUT_OF_GAS_CONTRACT) };
@@ -764,29 +799,12 @@ describe("Light client provider", function () {
 
         expect(provider.lightClientCounters).to.deep.equal({
             fromPushedState: 0,
-            withFallbackRead: 0,
-            leftToNodes: 2,
+            withFallbackRead: 2,
+            leftToNodes: 0,
             failed: 0,
             unsupported: 0
         });
-        expect(fixture.forwardedCount("eth_call")).to.equal(2);
-        expect(fixture.loggedErrors()).to.deep.equal([]);
-    });
-
-    it("leaves to the node a call that reads the blob base fee, and answers with the node's answer", async function () {
-        fixture = await LightClientProviderFixture.start();
-        const { node, provider } = fixture;
-        const blobBaseFee = { to: await node.deploy(BLOB_BASE_FEE_CONTRACT) };
-
-        expect(await outcomeOf(provider.call(blobBaseFee))).to.deep.equal(
-            await outcomeOf(node.provider.call(blobBaseFee))
-        );
-
-        expect(provider.lightClientCounters).to.deep.include({
-            leftToNodes: 1,
-            failed: 0
-        });
-        expect(fixture.forwardedCount("eth_call")).to.equal(1);
+        expect(fixture.forwardedCount("eth_call")).to.equal(0);
         expect(fixture.loggedErrors()).to.deep.equal([]);
     });
 

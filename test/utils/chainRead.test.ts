@@ -1,8 +1,10 @@
 import { ChainReadFailedError } from "@/utils/chainRead";
 import {
     failureOfDestroyedProvider,
+    failureOfFixedNodeAnswer,
     failureOfHeaderNotFound,
     failureOfInternalErrorWithoutData,
+    failureOfLimitExceeded,
     failureOfRevertWithData,
     failureOfStoppedProvider
 } from "@test/fixtures/node/ChainReadFixture";
@@ -28,8 +30,22 @@ describe("Unit: chainRead", function () {
         expect(isError(failure, "UNSUPPORTED_OPERATION")).to.equal(true);
     });
 
-    it("a -32000 answer becomes a ChainReadFailedError that keeps its cause", async () => {
+    it("a -32000 header not found answer becomes a ChainReadFailedError that keeps its cause", async () => {
         const failure = await failureOfHeaderNotFound();
+        expect(failure).to.be.instanceOf(ChainReadFailedError);
+        expect(
+            isError((failure as ChainReadFailedError).cause, "CALL_EXCEPTION")
+        ).to.equal(true);
+    });
+
+    it("a -32000 answer other than header not found is the node's answer and passes through unchanged", async () => {
+        const failure = await failureOfFixedNodeAnswer();
+        expect(failure).not.to.be.instanceOf(ChainReadFailedError);
+        expect(isError(failure, "CALL_EXCEPTION")).to.equal(true);
+    });
+
+    it("a -32005 limit exceeded answer becomes a ChainReadFailedError that keeps its cause", async () => {
+        const failure = await failureOfLimitExceeded();
         expect(failure).to.be.instanceOf(ChainReadFailedError);
         expect(
             isError((failure as ChainReadFailedError).cause, "CALL_EXCEPTION")

@@ -67,7 +67,18 @@ class StateChannelEventListener {
         this.listener = listener;
         const provider = this.getProvider();
         // where a catch-up starts while no event has completed a block yet
-        const subscribedAtBlock = await provider.getBlockNumber();
+        let subscribedAtBlock: number;
+        try {
+            subscribedAtBlock = await provider.getBlockNumber();
+        } catch (error) {
+            // a failed read leaves the key and listener unset: a select of
+            // the same channel starts over instead of finding it subscribed
+            if (generation === this.generation) {
+                this.currentChannelKey = undefined;
+                this.listener = undefined;
+            }
+            throw error;
+        }
         if (generation !== this.generation) return;
         const contract = String(this.stateChannelManagerContract.target);
         provider.followChannel(contract, channelId);

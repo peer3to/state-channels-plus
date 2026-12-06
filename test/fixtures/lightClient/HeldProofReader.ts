@@ -7,14 +7,15 @@ import type {
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/AProvenStateReader";
 import AProvenStateReader from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/AProvenStateReader";
 
-const BLOCK: ProvenBlock = {
+/** The one block the readers of the light client fixtures prove at. */
+export const BLOCK: ProvenBlock = {
     number: 1,
     hash: `0x${"11".repeat(32)}`,
     ethereumBlockHash: `0x${"11".repeat(32)}`,
     stateRoot: `0x${"22".repeat(32)}`
 };
 
-const ENVIRONMENT: BlockEnvironment = {
+export const ENVIRONMENT: BlockEnvironment = {
     number: 1n,
     timestamp: 1n,
     coinbase: `0x${"00".repeat(20)}`,
@@ -53,6 +54,11 @@ export class HeldProofReader extends AProvenStateReader {
 
     async environment(): Promise<BlockEnvironment> {
         return ENVIRONMENT;
+    }
+
+    // an offline chain keeps no block hashes
+    async blockHash(): Promise<string> {
+        return `0x${"00".repeat(32)}`;
     }
 
     read(

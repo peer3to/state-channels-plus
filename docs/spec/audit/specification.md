@@ -86,7 +86,7 @@ participant reads, what it keeps, and which node it turns to after a failed read
 
 New subject [light-client.md](../specification/runtime/light-client.md), added on 2026-11-19: chain reads at
 the latest block answered from proven state. [`REQ-LC-1-JT5PKT` (Reads at the latest block, or at the number of the block they would read, are…)](../specification/runtime/light-client.md#req-lc-1-jt5pkt) states the answer a caller gets, equal to the
-endpoint's own for the block, with a call run in a local EVM. [`REQ-LC-2-PMY1VG` (What cannot be answered from proven state goes to the endpoint)](../specification/runtime/light-client.md#req-lc-2-pmy1vg) lists what stays with the
+endpoint's own for the block, with a call run in a local EVM. [`REQ-LC-23-SBA62Q` (What the chain access answers from proven state and what goes to the endpoint…)](../specification/runtime/light-client.md#req-lc-23-sba62q) lists what stays with the
 endpoint by design. [`REQ-LC-3-W7RRHM` (A failed read falls back to the endpoint and is made known)](../specification/runtime/light-client.md#req-lc-3-w7rrhm) and [`REQ-LC-4-E29Y46` (The light client is on when the endpoint serves it)](../specification/runtime/light-client.md#req-lc-4-e29y46) follow Luka's rule of 2026-11-18: the light client is an optional
 black box, the SDK keeps working over plain RPC when the endpoint lacks the light client endpoints or the
 light client fails, and a failure must be known. The document turns "known" into an error log per failed
@@ -124,19 +124,19 @@ chain are the dispute window's creation time, the block calldata commitment, the
 for a dispute, the anchor a built proof starts from, the snapshot a spectator's sync starts from, and
 whether the chain's pending set lists the signer. Two exceptions, decided the same day: a join
 countersigner's threshold-membership check keeps the local-view-first rule of
-[`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v)
+[`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp)
 (liveness while chain reads are held, and the bound on what a peer's probe costs), and the per-block
 ingest gate "is this fork disputed" keeps reading the node's own dispute record or the mirror (it runs
 for every block inside the state mutex, and a chain read there could wait a block time or fail and
 lose the block). Revised 2026-11-22: the engineer removed both exceptions, so while proven the
 threshold-membership check and the ingest gate (after the node's own dispute record) read the chain
-alone, at the availability cost the local-mirror specification states. [`REQ-SP-8-9ZCCEJ` (Construct proofs from the chain's anchor, read on the chain, never from the…)](../specification/disputes/state-proofs.md#req-sp-8-9zccej) and
-[`REQ-SP-9-RNXP56` (Both synchronization and dispute audit try the peer's latest finalized state,…)](../specification/disputes/state-proofs.md#req-sp-9-rnxp56) now state the chain
+alone, at the availability cost the local-mirror specification states. [`REQ-SP-8-FBJVPV` (Construct proofs from the chain's anchor, read on the chain, never from the…)](../specification/disputes/state-proofs.md#req-sp-8-fbjvpv) and
+[`REQ-SP-9-V7XH7J` (Both synchronization and dispute audit try the peer's latest finalized state,…)](../specification/disputes/state-proofs.md#req-sp-9-v7xh7j) now state the chain
 anchor and the skipped mirror tier for proven reads. After the second review of the same day,
 [`REQ-LC-1-JT5PKT` (Reads at the latest block, or at the number of the block they would read, are…)](../specification/runtime/light-client.md#req-lc-1-jt5pkt) raises the serving endpoint's block floor from the logs it delivers
 and its log-search and block answers, and excepts a pending block, which is not mined.
 
-Revised 2026-11-27, on the engineer's decision to replace the event-built mirror with chain reads: the proven-reads requirement, and the local-first requirement it modified, are retired. [`REQ-MIRROR-6-0WSB4V` (Replicated channel state is read from the chain, proven when the light client…)](../specification/enforcement/local-mirror.md#req-mirror-6-0wsb4v) now says that the reads of replicated channel state (the dispute window's creation time, the block calldata commitment, the slashed participants, the proof anchor, the spectator snapshot, the pending and threshold sets, the disputed flag and the dispute-audit predicates) are made on the chain whether or not the light client serves, proven when it does. The state-proof tiers lose the mirror tier whether reads are proven or not ([`REQ-SP-9-RNXP56` (Both synchronization and dispute audit try the peer's latest finalized state,…)](../specification/disputes/state-proofs.md#req-sp-9-rnxp56)), and a join countersigner reads its threshold membership on the chain ([`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v)). The local-evaluation rules that stay, the loud failure and the bounded gas, remain in [`REQ-MIRROR-4-H9C4YS` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-h9c4ys). Reads that stay on the mirror (the event-order checks, slash recovery, the leave probe, the local pending lookup, the window commitments and timestamp check of the event hooks, and local reduction) wait for later steps; their specification is unchanged.
+Revised 2026-11-27, on the engineer's decision to replace the event-built mirror with chain reads: the proven-reads requirement, and the local-first requirement it modified, are retired. [`REQ-MIRROR-6-0WSB4V` (Replicated channel state is read from the chain, proven when the light client…)](../specification/enforcement/local-mirror.md#req-mirror-6-0wsb4v) now says that the reads of replicated channel state (the dispute window's creation time, the block calldata commitment, the slashed participants, the proof anchor, the spectator snapshot, the pending and threshold sets, the disputed flag and the dispute-audit predicates) are made on the chain whether or not the light client serves, proven when it does. The state-proof tiers lose the mirror tier whether reads are proven or not ([`REQ-SP-9-V7XH7J` (Both synchronization and dispute audit try the peer's latest finalized state,…)](../specification/disputes/state-proofs.md#req-sp-9-v7xh7j)), and a join countersigner reads its threshold membership on the chain ([`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp)). The local-evaluation rules that stay, the loud failure and the bounded gas, remain in [`REQ-MIRROR-4-YFM94G` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-yfm94g). Reads that stay on the mirror (the event-order checks, slash recovery, the leave probe, the local pending lookup, the window commitments and timestamp check of the event hooks, and local reduction) wait for later steps; their specification is unchanged.
 
 Revised 2026-11-27, step 3: the reads left on the mirror in that note now go to the chain. [`REQ-MIRROR-6-0WSB4V` (Replicated channel state is read from the chain, proven when the light client…)](../specification/enforcement/local-mirror.md#req-mirror-6-0wsb4v) adds the walk of a proof from a given start, reduction, the window commitments, the objective timestamp check and the leave probe; [`REQ-TIME-4-83V27Z` (Timeouts/fraud proofs/slashing use only objectively validated timestamps)](../specification/protocol-model/time.md#req-time-4-83v27z) states that the calldata recovery runs before the chain is asked; [`REQ-GOSSIP-4-J5Z4DF` (Eligible transport contribution)](../specification/peer-communication/block-gossip.md#req-gossip-4-j5z4df) (snapshot publication compares with the chain at its head, closing snapshots excepted), [`REQ-DISPUTE-PIPE-9-TDWQPV` (Existing-window state contributions)](../specification/disputes/dispute-processing.md#req-dispute-pipe-9-tdwqpv) (slash recovery against the handled slashes) and [`INV-MEMBERSHIP-PENDING-1-2H1T75` (Submitted joins are locally pending before acknowledgement)](../specification/peer-communication/join-authorization.md#inv-membership-pending-1-2h1t75) (the pending set pinned at the last handled pending-set event) state the three behaviour changes the engineer approved. Only the mirror writes and the spectator's local reduce-and-finalize remain.
 
@@ -148,7 +148,7 @@ Luka decided these in the shared poker client manager plan (poker-contracts
 application uses the SDK's provider over the same endpoints, and a contract-log subscription on it
 comes from every node socket, each log once. Its limits (no re-read, no removal report, no throw during a
 full outage) are stated in the chain-observation assumptions and tracked as findings.
-[`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v) and the responder algorithm now say that a
+[`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp) and the responder algorithm now say that a
 countersigner answers from local reads, with a chain read only when its local view does not list it.
 The RPC ingress algorithm now drops a frame on a closed transport before step 1. Each change has new
 planned permutations; the application startup failure through the exported entry
@@ -246,7 +246,7 @@ Luka decided that a join or top-up refused with `ErrorJoinChannelConfirmationNot
 that landed first widened the threshold set with its pending participant) gets the same single retry with a
 fresh collection as a snapshot move to a stored snapshot. Two synced spectators joining one table at once
 therefore both land: the second costs one more collection, which the first (now pending) joiner
-countersigns, and one more submission. [`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v) and [`REQ-TJOIN-5-Q795M7` (Phase-specific failure)](../specification/peer-communication/targeted-channel-join.md#req-tjoin-5-q795m7) state the rule; the one-retry
+countersigns, and one more submission. [`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp) and [`REQ-TJOIN-5-Q795M7` (Phase-specific failure)](../specification/peer-communication/targeted-channel-join.md#req-tjoin-5-q795m7) state the rule; the one-retry
 limit is unchanged and a refused retry stays final (it still aborts, as every final race refusal does).
 The bound on funded submissions per call is still two, so the retry adds no unbounded cost; the
 countersigner admission rules are unchanged.
@@ -264,7 +264,7 @@ local-only pending-join observation starts force-join counters at local observat
 membership with chain confirmation on absence protects departure (revised 2026-11-27: it now reads the chain's pending set only); direct-chain seated-plus-pending
 membership prevents premature join expiry or dropping. These are not identical duplicate operations,
 and the review establishes no correctness bug. Ownership is specified under
-[`REQ-SDK-ARCH-1-7H14H6` (Explicit ownership)](../specification/runtime/sdk.md#req-sdk-arch-1-7h14h6).
+[`REQ-SDK-ARCH-1-RB8R22` (Explicit ownership)](../specification/runtime/sdk.md#req-sdk-arch-1-rb8r22).
 No new cache, outage fallback, or API shape is authorized by this decision.
 
 The consolidation is implemented: `MembershipService` owns the three reads as `isSignerPendingAtLastPendingSetChange` (the chain's pending set pinned at the last handled pending-set event; it was the mirror-only `isSignerPendingInMirror` until 2026-11-27), `isSignerPendingOnChain` (reads the chain's pending set only; a failed read rejects the caller) and `isSignerOnChain` (chain seated plus pending), and `ChannelJoinService` and `EventHandler` call them. [`FIND-MEMBERSHIP-READ-OWNER-1-8826AS`](open-findings.md#find-membership-read-owner-1-8826as) is resolved for implementation. The callers' existing cases passed in the recorded full SDK gate. The caller-boundary cases `.P70`–`.P77` had no assigned evidence there; their mappings to existing tests and new cases for the rest are being added in this pass. No engineer fingerprint approval is recorded.
@@ -321,7 +321,7 @@ The [SDK assumptions](../specification/runtime/sdk.md#assumptions-and-constraint
 The join retry's failed snapshot read keeps its throw, without refusal cleanup, fallback, or a dedicated
 failure-injection test for that theoretical outage. Both join specifications now distinguish an infrastructure
 error from a normal no-retry outcome under
-[`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v).
+[`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp).
 No implementation case or test mapping changes follow from this clarification.
 
 Legitimate chain refusals retain their specified handling; unexpected errors must not be swallowed.
@@ -343,6 +343,28 @@ reworded from "survives a failed middle window" to "rejects the recovery". Revie
 query inside the search has no test; under the SDK-wide RPC availability assumption none is added. Tests that only exercised surviving
 a failed read are deleted. The recovery search is a generator of logs; it takes no predicate callbacks or
 dispatch flag. Engineer review remains pending.
+
+[`REQ-CHAINOBS-2-2NCSQ3` (One endpoint per request, with failover)](../specification/runtime/chain-observation.md#req-chainobs-2-2ncsq3) is reworded (2026-12-03): the endpoint's answer to a read is
+classified as cannot answer now, the chain's answer, or other; a read no endpoint can answer is made again in three passes one
+block time apart and then fails with a typed chain-read failure. Its `.T1.P14`, `.P17`, `.P20` and `.P21` changed their oracle
+and are deleted; `.T1.P22` to `.P32` replace them and add the new behaviors. Its text was edited in place, not retired,
+because its subject (one endpoint per request, with failover) is unchanged; the engineer decides whether the reworded
+root needs reapproval under a new ID. [`REQ-CHAINOBS-5-CKK3ZN` (A read pinned to a block number goes to an endpoint whose head reached it)](../specification/runtime/chain-observation.md#req-chainobs-5-ckk3zn) (head-aware routing and
+the bounded wait) and [`REQ-CHAINOBS-6-ZFK0BR` (A log window's answer counts only when its first block's state is readable)](../specification/runtime/chain-observation.md#req-chainobs-6-zfk0br) (the log window state check) are new, and the
+archive-state operating condition is an assumption of the same document, not a requirement, because no component of the SDK
+can enforce what an operator runs. [`REQ-MIRROR-7-W4ADP7` (A chain read that gets no answer is no verdict)](../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7)
+gains `.T1.P51` to `.P53` (channel selection, removal check, open negotiation), and
+[`INV-MEMBERSHIP-PENDING-1-2H1T75` (Submitted joins are locally pending before acknowledgement)](../specification/peer-communication/join-authorization.md#inv-membership-pending-1-2h1t75)
+gains `.T1.P21` to `.P26` (a join whose inbound event is lost, and its time bound). Engineer review remains pending.
+
+Reused-ID audit (2026-12-03, decided by the engineer). Requirement texts that had changed their asserted behavior since the
+mirror removal and the pinned pending-set reads were given new roots, and every permutation under them was re-identified under
+the new root with its number kept: [`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp),
+[`REQ-MIRROR-4-YFM94G` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-yfm94g),
+[`REQ-SP-8-FBJVPV` (Construct proofs from the chain's anchor, read on the chain, never from the…)](../specification/disputes/state-proofs.md#req-sp-8-fbjvpv),
+[`REQ-SP-9-V7XH7J` (Both synchronization and dispute audit try the peer's latest finalized state,…)](../specification/disputes/state-proofs.md#req-sp-9-v7xh7j) and
+[`REQ-SDK-ARCH-1-RB8R22` (Explicit ownership)](../specification/runtime/sdk.md#req-sdk-arch-1-rb8r22). Three permutations whose oracle changed under roots that stay were deleted and re-added at the end of their plan:
+[`REQ-BLOCK-PIPE-4-CF52J6.T1.P12`](../specification/block-progression/block-processing.md#req-block-pipe-4-cf52j6.t1.p12), [`REQ-GOSSIP-4-J5Z4DF.T1.P57`](../specification/peer-communication/block-gossip.md#req-gossip-4-j5z4df.t1.p57) and [`REQ-SYNC-4-AWHFPA.T1.P23`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p23). The retired IDs had no approval records.
 
 ## 2026-10-10 — One membership-end signal: `onLeftChannel`
 
@@ -419,11 +441,11 @@ Revised 2026-11-27, on the engineer's decision to remove the mirror ([`REQ-MIRRO
 ## 2026-10-10 — Countersigners do not check the join pins; membership refresh applies each inbound block once
 
 Engineer decision (Luka): a countersigner no longer refuses a join request because its chain view differs
-from the joiner's snapshot or fork pin. [`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v)
+from the joiner's snapshot or fork pin. [`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp)
 now says the collector pins its collection and carries the pins to submission, where enforcement checks
 them, and that the countersignature covers only the encoded join. The signer-side check gave no consent it
 could enforce, because the pins are separate contract arguments, and it failed live joins that raced another
-player's exit snapshot. The request no longer carries the pins. [`REQ-JOINSIG-1-8X1A4V.T1.P2`](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v.t1.p2) is reworded to
+player's exit snapshot. The request no longer carries the pins. [`REQ-JOINSIG-1-D5P6WP.T1.P2`](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp.t1.p2) is reworded to
 the race that now succeeds, and its former third permutation and the third requirement's pin-mismatch permutation are retired with the refusal they
 described. Authority is unchanged: enforcement still checks the pins, unanimity of the current threshold set
 and the deadline at submission, and a moved snapshot meets the existing one retry. Mixed versions are not
@@ -464,7 +486,7 @@ and the new snapshot is in the runtime's storage, the submission is collected ag
 route; otherwise the behavior is unchanged. A first decision limited the retry to the connect route; Luka then
 made it general, since the race can happen on any route. [`REQ-TJOIN-5-Q795M7` (Phase-specific failure)](../specification/peer-communication/targeted-channel-join.md#req-tjoin-5-q795m7)
 now allows exactly that one retry for a first join on the public prepared-join route and on a connect, and
-[`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v)
+[`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp)
 states the rule for joins and top-ups and that a retry is a fresh collection, never a resubmission of the
 stale one. The public-route permutation that kept the abort is replaced by
 [`REQ-TJOIN-5-Q795M7.T1.P21`](../specification/peer-communication/targeted-channel-join.md#req-tjoin-5-q795m7.t1.p21),

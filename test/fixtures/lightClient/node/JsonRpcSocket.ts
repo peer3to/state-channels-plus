@@ -20,6 +20,10 @@ export class JsonRpcSocket {
         params: unknown,
         frameBytes: number
     ) => void)[] = [];
+    private readonly frameListeners: ((
+        frame: string,
+        frameBytes: number
+    ) => boolean)[] = [];
     private nextId = 1;
     /** Why the socket ended; every later request fails with it. */
     private ended: Error | undefined;
@@ -57,6 +61,15 @@ export class JsonRpcSocket {
     }
 
     /**
+     * Offers every received frame, as text and with its length as received, to
+     * `listener` before it is parsed. A listener that returns true took the
+     * frame: it is neither parsed nor passed on.
+     */
+    onFrame(listener: (frame: string, frameBytes: number) => boolean): void {
+        this.frameListeners.push(listener);
+    }
+
+    /**
      * The `result` of one call; rejects with the JSON-RPC error, or with why the
      * socket ended when it ends first.
      */
@@ -89,10 +102,14 @@ export class JsonRpcSocket {
     }
 
     private onMessage(data: RawData): void {
-        const message = JSON.parse(data.toString());
+        const frame = data.toString();
+        const bytes = frameBytes(data);
+        for (const listener of this.frameListeners)
+            if (listener(frame, bytes)) return;
+        const message = JSON.parse(frame);
         if (message.id === undefined) {
             for (const listener of this.notificationListeners)
-                listener(message.method, message.params, frameBytes(data));
+                listener(message.method, message.params, bytes);
             return;
         }
         const answer = this.answers.get(message.id);

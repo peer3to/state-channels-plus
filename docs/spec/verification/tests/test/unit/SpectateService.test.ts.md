@@ -136,4 +136,5 @@ blacklist.
 - `genesis-case window applied while the chain has not yet expired its kill period → not synced with no verdict, the window named unsettled, responder not blacklisted, the held genesis is kept`: UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P129
 - `a responder reads the on-chain snapshot from the chain, not its local diamond → the payload is accepted`: UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P133, REQ-MIRROR-6-0WSB4V.T1.P17
 - `the chain reduces the served window between the finality read and the window fetch, then the requester's node fails the reduction call internally → the sync throws, no verdict, responder not blacklisted`: UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P134, REQ-MIRROR-6-0WSB4V.T2.P11
+- `the chain reduces the served window between the finality read and the window fetch, then the requester's node runs the reduction call out of gas → the sync throws, no verdict, responder not blacklisted`: UNIT-TEST-SPECTATE-SERVICE-1-SJBYCT.P135, REQ-MIRROR-7-W4ADP7.T1.P54
 - `served window in its kill period the requester has not applied → not accepted, no verdict naming the window, responder not blacklisted`: REQ-SYNC-4-AWHFPA.T1.P6

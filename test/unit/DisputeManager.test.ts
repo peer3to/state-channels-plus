@@ -3068,12 +3068,17 @@ describe("Unit: DisputeManager", function () {
         });
 
         it("a kill whose estimate covers only part of the work still lands at its estimate plus the replay requirement", async function () {
-            const { applies, estimates, replayGas, slashed, disputer } =
+            const { applies, estimates, replayGas, slashed, disputer, sends } =
                 await killTimeoutCalldataRefutationWithScaledEstimate(
                     TestSession.getHarness(),
-                    // half the chain's estimate still covers the work
-                    // before the replay; the replay requirement funds the rest
-                    { numerator: 1, denominator: 2 }
+                    // The chain's estimate includes the replay requirement.
+                    // With a 2M transition budget, a fifth of it (about
+                    // 563k) is below what the kill uses on Hardhat (685k)
+                    // and on the parachain (1.52M), and still covers the
+                    // work before the replay; the replay requirement funds
+                    // the rest.
+                    { numerator: 1, denominator: 5 },
+                    { stateMachineGasLimit: 2_000_000 }
                 );
             expect(estimates.map((e) => e.method)).to.deep.equal([
                 "applyDisputeFraudProofs"
@@ -3085,6 +3090,12 @@ describe("Unit: DisputeManager", function () {
             expect(applies[0].error).to.equal(null);
             expect(applies[0].waited).to.equal(true);
             expect(slashed).to.include(disputer);
+            // the kill used more than its scaled estimate, so the replay
+            // requirement funded the rest
+            expect(sends.succeeded).to.equal(1);
+            expect(
+                sends.succeededGasUsed > BigInt(estimates[0].answer)
+            ).to.equal(true);
         });
 
         it("a kill whose proof replays no transition is sent at its estimate plus the signer's headroom, without the replay requirement, and lands", async function () {
@@ -3307,6 +3318,7 @@ describe("Unit: DisputeManager", function () {
             // the resend keeps the replay gas: both sends run out of it
             expect(sends).to.deep.equal({
                 succeeded: 0,
+                succeededGasUsed: 0n,
                 reverted: 2,
                 revertedGasUsed: 2n * replayGas
             });

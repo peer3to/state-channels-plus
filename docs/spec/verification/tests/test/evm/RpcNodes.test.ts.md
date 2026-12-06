@@ -25,18 +25,32 @@ estimate carrying the sender's pending nonce while its own transfer is still uns
 
 Later cases check that a node destroyed during a pending attempt logs nothing and raises no
 unhandled rejection (a logger whose entries the test reads), that a heartbeat answered with an
-error keeps the socket, that an error answer is returned without failover, that a call answered
-with a node's internal error (code -32603) goes to the next node and rejects with that error when
-every node answers it or when the only other node is cut (within the one-second window), that a
+error keeps the socket, that an error answer is returned without failover, that a call answered with a node's internal error (code -32603) goes to the next node, is made again over the nodes in
+three passes (the pause between passes is a constructor input of the provider) and rejects with a `ChainReadFailedError`
+when every node answers it so or when the only other node is cut (within the one-second window), that a
 transaction answered with that error rejects with the node's own answer and never reaches the second
 proxy, that the same error carrying revert data `0x` (Hardhat's revert answer) rejects the call as a
-`CALL_EXCEPTION` without asking the second proxy, that the latest block read answered with no block
-(a proxy answers `eth_getBlockByNumber` with `null`, once or every time) goes to the next node, gets
-one more pass when both answer so and then rejects, rejects at once with the internal error when the other node answers with that error in the same pass, while a block read by an unmined number answered
-with no block is returned without asking the second proxy, that the provider warns
+`CALL_EXCEPTION` without asking the second proxy, that the peer3 node's pruned-state answer ends a read after three passes
+and its out-of-gas answer is final only when the provider is given its message, that an unknown block fails a read over,
+that the latest block read answered with no block
+(a proxy answers `eth_getBlockByNumber` with `null`, once or every time) goes to the next node, is made again when both answer
+so and then rejects, and ends after three passes with the internal error as its cause when the other node answers with that
+error, while a block read by an unmined number answered with no block is returned without asking the second proxy when no
+node's head is known, and fails over when the node's pushed head is at or above the number, that the provider warns
 once per outage of every node, that malformed endpoints, an invalid signer secret and a `LOG_QUERY_MAX_BLOCKS` of zero or a fraction open no node,
 and that `readLogPages` reads a private chain longer than three windows through a proxy that rejects
 wider reads, window by window, and answers the failed window for a retry.
+
+The routing cases mine blocks on the private node while a proxy holds the head notifications of its node, so that node's
+pushed head stays behind the block a read is pinned to (by a hex number or an EIP-1898 `{ blockNumber }`). A read pinned
+there is not sent to the node behind, or to any node while every head is held; it waits with one warning (a logger whose
+entries the test reads) and is answered once the notifications are released; a head below the block wakes the wait without
+a second warning or a restart of its four block times; no node reaching the block within them rejects the read with a
+`ChainReadFailedError` having sent nothing; destroy rejects a waiting read; a log query past every head sends nothing; a
+read at the latest block is sent at once. The log window cases make a proxy reject the zero address's balance at a window's
+first block with the node's pruned-state answer: a window is then answered as failed with no log query sent, for the first
+and for a later window, a log read goes to the next node, and with no node holding the state it ends after three state reads
+per node in a `ChainReadFailedError` whose message names archive state.
 
 The unsubscribe case removes the last block listener with the proxy holding the node's answer to
 the socket's `eth_unsubscribe`, then releases the answer and destroys the provider in the same turn;
@@ -88,7 +102,7 @@ socket's own detection.
 - `estimates at the latest block when only the pending block reverts the call`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P30
 - `estimates at the latest block with the sender's managed nonce while its own transaction is unsealed`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P32
 - `rejects an estimate the latest block also reverts, with the pending block's revert`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P31
-- `rejects with the latest block's revert when the node cannot build its pending block for the estimate`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P33
+- `rejects with the latest block's revert when the node cannot build its pending block for the estimate`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P33, REQ-CHAINOBS-2-2NCSQ3.T1.P32
 - `fails a read over to the next node when the first drops mid-request`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P5, REQ-CHAINOBS-2-2NCSQ3.T1.P4
 - `relays each new block once from the node sockets without polling`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P6
 - `relays each matching log once from the node sockets`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P15, REQ-CHAINOBS-4-JA3YF8.T1.P1
@@ -116,15 +130,15 @@ socket's own detection.
 - `keeps a node whose heartbeat is answered with an error`: UNIT-TEST-RPC-NODE-1-VTXH1M.P10, REQ-CHAINOBS-3-N137ZP.T1.P16
 - `passes the first node's error answer to the caller without failing over`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P13, REQ-CHAINOBS-2-2NCSQ3.T1.P11
 - `fails a call over to the next node when the first answers with its internal error`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P19, REQ-CHAINOBS-2-2NCSQ3.T1.P13
-- `rejects a call with the internal error when every node answers with it`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P20, REQ-CHAINOBS-2-2NCSQ3.T1.P14
+- `rejects a call with a ChainReadFailedError after three passes when every node answers with its internal error`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P39, REQ-CHAINOBS-2-2NCSQ3.T1.P22
 - `passes a transaction's internal error to the caller without sending it to the next node`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P21, REQ-CHAINOBS-2-2NCSQ3.T1.P15
 - `passes an internal error carrying revert data to the caller without failing over`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P22, REQ-CHAINOBS-2-2NCSQ3.T1.P16
-- `rejects a call with the internal error at once when no other node is connected`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P23, REQ-CHAINOBS-2-2NCSQ3.T1.P17
+- `rejects a call with a ChainReadFailedError after three passes over the one connected node`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P40, REQ-CHAINOBS-2-2NCSQ3.T1.P24
 - `fails a latest block read over to the next node when the first answers with no block`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P24, REQ-CHAINOBS-2-2NCSQ3.T1.P18
 - `answers a latest block read on a second pass when every node first answers with no block`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P25, REQ-CHAINOBS-2-2NCSQ3.T1.P19
-- `rejects a latest block read when every node answers with no block twice`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P26, REQ-CHAINOBS-2-2NCSQ3.T1.P20
-- `rejects a latest block read with the internal error, without a second pass, when the other node answers with no block`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P28
-- `answers a block read by an unmined number with no block without failing over`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P27, REQ-CHAINOBS-2-2NCSQ3.T1.P21
+- `rejects a latest block read with a ChainReadFailedError when every node answers with no block in three passes`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P41, REQ-CHAINOBS-2-2NCSQ3.T1.P29
+- `rejects a latest block read with the internal error as the cause when the other node answers with no block`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P43
+- `answers a block read by an unmined number with no block when no node's head is known`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P42, REQ-CHAINOBS-2-2NCSQ3.T1.P31, REQ-CHAINOBS-5-CKK3ZN.T1.P10
 - `warns once per outage of every node and again after a reconnect`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P14, REQ-CHAINOBS-2-2NCSQ3.T1.P12
 - `rejects startup over a malformed endpoint before any node opens and without its secret`: UNIT-TEST-RUNTIME-CHAIN-URLS-1-VRHEVW.P10, REQ-CHAINOBS-1-5JTHY8.T1.P9
 - `rejects startup over an invalid signer secret without opening a node`: UNIT-TEST-RUNTIME-CHAIN-URLS-1-VRHEVW.P11, REQ-CHAINOBS-1-5JTHY8.T1.P10
@@ -135,3 +149,29 @@ socket's own detection.
 - `forgets the serving node's head when its socket ends and until the reopened one pushes`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P36
 - `does not take a head another node pushed for the serving node's`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P37
 - `does not keep the old serving node's head after the next node serves`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P38
+- `answers a call on the second pass when every node first answers with its internal error`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P44, REQ-CHAINOBS-2-2NCSQ3.T1.P23
+- `rejects a read at a block whose state every node discarded with a ChainReadFailedError after three passes`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P45, REQ-CHAINOBS-2-2NCSQ3.T1.P25
+- `passes out of gas, which the chain lists, to the caller as the chain's answer without a second pass or node`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P46, UNIT-TEST-CHAIN-READ-1-62SBGC.P6, REQ-CHAINOBS-2-2NCSQ3.T1.P26
+- `fails a call that runs out of gas over to the next node while no node lists that message`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P47, REQ-CHAINOBS-2-2NCSQ3.T1.P27
+- `fails a read over to the next node when the first answers -32000 header not found`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P63, REQ-CHAINOBS-2-2NCSQ3.T1.P33
+- `fails a read over to the next node when the first answers -32005 limit exceeded`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P65, REQ-CHAINOBS-2-2NCSQ3.T1.P35
+- `fails a read over to the next node when the first answers -32002 resource unavailable`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P66, REQ-CHAINOBS-2-2NCSQ3.T1.P36
+- `passes another -32000 answer to the caller after one request without asking the next node`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P64, REQ-CHAINOBS-2-2NCSQ3.T1.P34
+- `fails a read over to the next node when the first answers with an unknown block`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P48, REQ-CHAINOBS-2-2NCSQ3.T1.P28
+- `fails a block read by number over to the next node when the first answers null at or below its pushed head`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P49, REQ-CHAINOBS-2-2NCSQ3.T1.P30
+- `skips a node whose pushed head has not reached the block a read is pinned to`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P50, REQ-CHAINOBS-5-CKK3ZN.T1.P1
+- `skips a node behind the block of a read pinned by an EIP-1898 block number`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P51, REQ-CHAINOBS-5-CKK3ZN.T1.P2
+- `holds a read pinned to a block no node reached with one warning, and answers it once a head reaches the block`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P52, REQ-CHAINOBS-5-CKK3ZN.T1.P3
+- `waits again with the one warning when a head below its block wakes it, and answers once a head reaches the block`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P53, REQ-CHAINOBS-5-CKK3ZN.T1.P4
+- `counts the cap of a waiting read from its first wait, not from a head below its block`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P54, REQ-CHAINOBS-5-CKK3ZN.T1.P5
+- `ends a read pinned to a block no node reaches with a ChainReadFailedError after four block times`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P55, REQ-CHAINOBS-5-CKK3ZN.T1.P6
+- `rejects a read waiting for a node to reach its block when destroyed`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P56, REQ-CHAINOBS-5-CKK3ZN.T1.P7
+- `wakes a read waiting for a node to reach its block when a node connects, and asks that node`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P61, REQ-CHAINOBS-5-CKK3ZN.T1.P12
+- `never answers a log read past every node's head with no logs`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P57, REQ-CHAINOBS-5-CKK3ZN.T1.P8
+- `reads logs from the next node when the first holds no state for the window's first block`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P59, REQ-CHAINOBS-6-ZFK0BR.T1.P3
+- `ends a log read over state no node holds in the typed error that names archive state`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P60, REQ-CHAINOBS-6-ZFK0BR.T1.P4
+- `sends a log query by block hash or by tag to a node without a state read`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P62, REQ-CHAINOBS-6-ZFK0BR.T1.P8
+- `sends a read at the latest block to a node without waiting for a head`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P58, REQ-CHAINOBS-5-CKK3ZN.T1.P9
+- `answers a window as failed, not as empty, when the node holds no state for its first block`: UNIT-TEST-LOG-PAGES-1-39HC9S.P3, REQ-CHAINOBS-6-ZFK0BR.T1.P1
+- `checks the state of every window's first block, not only the first window's`: UNIT-TEST-LOG-PAGES-1-39HC9S.P4, REQ-CHAINOBS-6-ZFK0BR.T1.P2
+- `hands over no page of logs from a node that holds no state for the window's first block`: UNIT-TEST-LOG-PAGES-1-39HC9S.P5, REQ-CHAINOBS-6-ZFK0BR.T1.P7

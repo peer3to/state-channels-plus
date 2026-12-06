@@ -5,6 +5,7 @@ import {
     accountCodeKey,
     contractStorageKey,
     CURRENT_ETHEREUM_BLOCK_KEY,
+    ethereumBlockHashKey,
     systemAccountKey
 } from "./frontierStateKeys";
 import FrontierStorageProofVerifier from "./FrontierStorageProofVerifier";
@@ -24,7 +25,10 @@ import AProvenStateReader, {
     type WatchRequest
 } from "../AProvenStateReader";
 import StorageProofError from "../StorageProofError";
-import { isHexString } from "ethers";
+import { hexlify, isHexString, ZeroHash } from "ethers";
+
+/** The bytes of a block hash. */
+const BLOCK_HASH_LENGTH = 32;
 
 /** Whether `value` is hex of whole bytes, as every hash, log and proof node is. */
 function isBytes(value: unknown): value is string {
@@ -135,6 +139,20 @@ export default class FrontierProvenStateReader extends AProvenStateReader {
         const header = new FrontierEthereumHeader(encodedBlock);
         header.assertHash(block.ethereumBlockHash);
         return header.environment(this.constants.baseFeePerGas);
+    }
+
+    async blockHash(block: ProvenBlock, number: number): Promise<string> {
+        const key = ethereumBlockHashKey(number);
+        const value = new SubstrateTrieProof(
+            await this.readProof(block, [key])
+        ).read(block.stateRoot, key);
+        // the map is a `ValueQuery`: a number it holds nothing for is the zero hash
+        if (value === null) return ZeroHash;
+        if (value.length !== BLOCK_HASH_LENGTH)
+            throw new StorageProofError(
+                `The proof holds a ${value.length}-byte hash for block ${number}`
+            );
+        return hexlify(value);
     }
 
     async read(

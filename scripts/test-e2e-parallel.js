@@ -256,7 +256,8 @@ function buildBaseEnv(threadModes) {
         TERM: process.env.TERM || "xterm-256color",
         // Thread modes are uniform across the whole run.
         RUN_SDK_IN_THREAD: threadModes.sdkThread ? "true" : "false",
-        VM_DEDICATED_THREAD: threadModes.vmThread ? "true" : "false"
+        VM_DEDICATED_THREAD: threadModes.vmThread ? "true" : "false",
+        LIGHT_CLIENT_DEDICATED_THREAD: threadModes.lcThread ? "true" : "false"
         // Timing diagnostics are enabled via peer3.test.config
         // (EVENT_LOOP_DELAY_ERROR_THRESHOLD_SECONDS > 0), not env.
     };
@@ -579,6 +580,9 @@ async function main(options = {}) {
                                 ? "true"
                                 : "false",
                             VM_DEDICATED_THREAD: threadModes.vmThread
+                                ? "true"
+                                : "false",
+                            LIGHT_CLIENT_DEDICATED_THREAD: threadModes.lcThread
                                 ? "true"
                                 : "false"
                         }

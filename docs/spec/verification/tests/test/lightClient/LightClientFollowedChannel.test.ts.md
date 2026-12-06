@@ -37,7 +37,7 @@ the proxy saw: a read the pushed partition answers asks the endpoint nothing. It
 - `leaves an endpoint without the light client endpoints unsubscribed, and its reads to it once it serves the requests`: REQ-LC-4-E29Y46.T1.P7
 - `answers a partition read while another read waits for its proof, and the waiting read keeps its block`: REQ-LC-9-KWXV43.T1.P6
 - `starts following once the endpoint answers the methods question that failed when the channel was followed`: REQ-LC-5-MM0BM9.T1.P17
-- `replays a transaction mined with no revert data at its receipt's block, past the pushed block, from the state proven there, and sends nothing again`: REQ-LC-2-PMY1VG.T1.P6
+- `replays a transaction mined with no revert data at its receipt's block, past the pushed block, from the state proven there, and sends nothing again`: REQ-LC-23-SBA62Q.T1.P5
 - `counts a read of state the endpoint proved for an earlier read at the same block as a fallback read, and asks for no proof again`: REQ-LC-9-KWXV43.T1.P7
 - `reads at the block of a log the serving endpoint delivered, waiting for its push`: REQ-LC-1-JT5PKT.T1.P21
 - `reads at the block of a log the serving endpoint answered a log search with, waiting for its push`: REQ-LC-1-JT5PKT.T1.P24

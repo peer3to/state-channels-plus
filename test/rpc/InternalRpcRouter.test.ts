@@ -55,46 +55,58 @@ describe("InternalRpcRouter", () => {
         });
     });
     it("controls the actual executor connection through the host harness service", async () => {
-        await withRuntimeRpc(async (sdk) => {
-            const control = sdk.instance.hostRpc.runtimeRpc;
-            await control.holdNextResponse("executor", "echo").request();
-            const result = sdk.remote.runtimeProbe
-                .childEcho("executor response")
-                .request();
-            await waitFor(
-                async () =>
-                    (await control.state("executor").request()).heldCount === 1
-            );
-            expect(
-                (await control.state("executor").request()).pendingCount
-            ).to.equal(1);
-            expect(await sdk.remote.runtimeProbe.sum(3, 4).request()).to.equal(
-                7
-            );
-            await control.release("executor").request();
-            expect(await result).to.equal("executor response");
-            expect(
-                (await control.state("executor").request()).pendingCount
-            ).to.equal(0);
-        });
+        await withRuntimeRpc(
+            async (sdk) => {
+                const control = sdk.instance.hostRpc.runtimeRpc;
+                await control.holdNextResponse("executor", "echo").request();
+                const result = sdk.remote.runtimeProbe
+                    .childEcho("executor response")
+                    .request();
+                await waitFor(
+                    async () =>
+                        (await control.state("executor").request())
+                            .heldCount === 1
+                );
+                expect(
+                    (await control.state("executor").request()).pendingCount
+                ).to.equal(1);
+                expect(
+                    await sdk.remote.runtimeProbe.sum(3, 4).request()
+                ).to.equal(7);
+                await control.release("executor").request();
+                expect(await result).to.equal("executor response");
+                expect(
+                    (await control.state("executor").request()).pendingCount
+                ).to.equal(0);
+            },
+            true,
+            undefined,
+            true
+        );
     });
     it("controls an SDK worker's executor connection through the same harness service", async () => {
-        await withRuntimeRpc(async (sdk) => {
-            const control = sdk.instance.hostRpc.runtimeRpc;
-            await control.holdNextResponse("executor", "echo").request();
-            const result = sdk.remote.runtimeProbe
-                .childEcho("worker-owned executor")
-                .request();
-            await waitFor(
-                async () =>
-                    (await control.state("executor").request()).heldCount === 1
-            );
-            await control.release("executor").request();
-            expect(await result).to.equal("worker-owned executor");
-            expect(
-                (await control.state("executor").request()).pendingCount
-            ).to.equal(0);
-        }, false);
+        await withRuntimeRpc(
+            async (sdk) => {
+                const control = sdk.instance.hostRpc.runtimeRpc;
+                await control.holdNextResponse("executor", "echo").request();
+                const result = sdk.remote.runtimeProbe
+                    .childEcho("worker-owned executor")
+                    .request();
+                await waitFor(
+                    async () =>
+                        (await control.state("executor").request())
+                            .heldCount === 1
+                );
+                await control.release("executor").request();
+                expect(await result).to.equal("worker-owned executor");
+                expect(
+                    (await control.state("executor").request()).pendingCount
+                ).to.equal(0);
+            },
+            false,
+            undefined,
+            true
+        );
     });
     it("returns a correlated error for a malformed recoverable request", async () => {
         await withRuntimeRpc(async (sdk) => {

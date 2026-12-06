@@ -88,7 +88,7 @@
     "ws": "^8.18.0"
   },
   "engines": {
-    "node": ">=20",
+    "node": ">=22.17",
     "yarn": ">=1.15"
   },
   "scripts": {
@@ -103,6 +103,7 @@
     "logs:clean": "node scripts/clean-test-run-logs.js",
     "test": "yarn hardhat test --no-compile $(find test -name '*.test.ts' -not -path 'test/e2e/*' -not -path 'test/lightClient/*')",
     "test:browser:worker": "yarn build:browser && node test/browser/run-worker-contract-executor.mjs",
+    "test:browser:light-client": "node test/browser/run-worker-light-client.mjs",
     "test:browser:webrtc": "node test/browser/run-p2p-webrtc-e2e.mjs",
     "test:browser:transport:local": "node test/browser/run-transport-local-e2e.mjs",
     "test:browser:transport:holepunch": "node test/browser/run-transport-holepunch-e2e.mjs",

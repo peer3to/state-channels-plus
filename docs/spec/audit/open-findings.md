@@ -275,12 +275,12 @@ Before, the refused attempt's deadline could end the join and emit `onLeftChanne
 funded submission. See
 [the owner report](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md)
 and
-[`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v).
+[`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp).
 
 **Disposition:** Luka resolved XO1 on 2026-10-11 (one logical join). The mapped cases
 [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P74`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md#unit-test-channel-join-service-1-bjkheb)–`.P77`
 and
-[`REQ-JOINSIG-1-8X1A4V.T1.P8`](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v.t1.p8)–`.P11`
+[`REQ-JOINSIG-1-D5P6WP.T1.P8`](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp.t1.p8)–`.P11`
 passed in the recorded full SDK gate. The RO1 retirement of already-running checks is implemented;
 its interleaving case is added in this pass, and its verification is pending the next gate. Review
 six FR1 is implemented separately (`checkJoinDropped`).
@@ -446,7 +446,7 @@ that holds for the worst case it can reach, and a test chain that enforces the l
 ### FIND-MEMBERSHIP-READ-OWNER-1-8826AS
 
 **Current gap:** _Resolved for implementation (2026-10-11)._ The accepted consolidation under
-[`REQ-SDK-ARCH-1-7H14H6` (Explicit ownership)](../specification/runtime/sdk.md#req-sdk-arch-1-7h14h6)
+[`REQ-SDK-ARCH-1-RB8R22` (Explicit ownership)](../specification/runtime/sdk.md#req-sdk-arch-1-rb8r22)
 is implemented:
 [MembershipService](../implementation/source/src/stateManager/membership/MembershipService.ts.md)
 owns `isSignerPendingAtLastPendingSetChange` (the pending observation for the force-join counters, pinned at the last handled pending-set event; formerly the mirror-only `isSignerPendingInMirror`),
@@ -500,16 +500,27 @@ sufficiency is not established.
 PR #520 on 2026-10-07.
 
 **Confirmed by code inspection.** [`simulateReduceAndFinalize`](../../../src/rpc/network/services/spectate/SpectateService.ts#L1280)
-is one chain `multicall.staticCall` and passes no gas limit. [Its catch in `applySyncResponse`](../../../src/rpc/network/services/spectate/SpectateService.ts#L627-L653)
-rethrows any error that is not a `CALL_EXCEPTION`, or is a node-internal error, with no verdict; on a window the chain has
+is one chain `multicall.staticCall` and passes no gas limit. [Its catch in `applySyncResponse`](../../../src/rpc/network/services/spectate/SpectateService.ts#L627-L660)
+rethrows any error that is not a `CALL_EXCEPTION`, a read the node could not answer (after the provider's passes, the typed chain-read failure) and an execution failure without revert data (`isExecutionFailure`), with no verdict; on a window the chain has
 not reduced a revert returns `unsettledForkId`; only a revert on an already reduced window calls `rejectSync`.
 The remaining question is whether a valid reduction on a reduced window can fail under the endpoint's call gas cap
 and reach ethers as a `CALL_EXCEPTION`; this cannot be settled from the source.
 A local failure on a window the chain has not reduced is no verdict since
 [`REQ-SYNC-4-AWHFPA` (No verdict for a dispute window the chain has not reduced)](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa); the verdict on a reduced window
 and the gas bound stay open.
-The local-mirror failure rule ([`REQ-MIRROR-4-H9C4YS` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-h9c4ys)) forbids turning local resource failures into verdicts.
+The local-mirror failure rule ([`REQ-MIRROR-4-YFM94G` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-yfm94g)) forbids turning local resource failures into verdicts.
 The sync failure rule ([`INV-SYNC-3-A7A2ED` (Fail-closed with caller-owned consequence)](../specification/peer-communication/synchronization.md#inv-sync-3-a7a2ed)) separates invalid evidence from internal failures.
+
+**Update (2026-12-03).** The peer3 node reports a call that runs out of gas as the internal error (-32603) with the
+message "out of gas" and no revert data, and the SDK recognizes the chain's listed failed-execution messages as the
+chain's answer ([`REQ-CHAINOBS-2-2NCSQ3.T1.P26`](../specification/runtime/chain-observation.md#req-chainobs-2-2ncsq3.t1.p26)).
+The engineer decided that in `applySyncResponse` such an execution failure without revert data (out of gas at the
+endpoint's own call gas cap) is no verdict on the served reduction, like a read no node answered: the sync ends without one
+and the responder is not rejected ([`REQ-MIRROR-7-W4ADP7.T1.P54`](../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7.t1.p54)).
+Only a revert that carries revert data stays a verdict. Out of gas without revert data was also no verdict before this
+change, so the outcome on an unreduced window equals the earlier one. The remaining question is back in its earlier state:
+whether a valid reduction on a reduced window can exhaust the endpoint's call gas cap, and the end-to-end gas bound; no valid
+served reduction was reproduced exhausting it.
 
 **Evidence limit.** No valid served reduction was reproduced exhausting its local grant in this assessment,
 and no valid reduction was demonstrated to exceed an on-chain block gas limit. Local out-of-gas does not
@@ -1058,7 +1069,7 @@ caller at once with the disposal rejection; each operation's later outcome is dr
 
 ### FIND-JOIN-2-EK5DWW
 
-**Defect:** _Open (2026-10-15, engineer: deferred)._ Concurrent first joins (and top-ups) to one channel are not coordinated: each joiner collects and submits on its own, so every join that lands first refuses the others' in-flight submissions (`ErrorJoinChannelConfirmationNotThresholdSigned`), and each refused joiner collects again and pays gas for another submission. [`ChannelJoinService.runJoin`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md) and `runTopUp` mitigate it with the recursive retry, capped at the channel's maximum participant count ([`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v)), so the joins still land within the retry cap (snapshot-move refusals share it), but with N concurrent joiners the last one can need up to N collections and N funded submissions, most of them refused.
+**Defect:** _Open (2026-10-15, engineer: deferred)._ Concurrent first joins (and top-ups) to one channel are not coordinated: each joiner collects and submits on its own, so every join that lands first refuses the others' in-flight submissions (`ErrorJoinChannelConfirmationNotThresholdSigned`), and each refused joiner collects again and pays gas for another submission. [`ChannelJoinService.runJoin`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md) and `runTopUp` mitigate it with the recursive retry, capped at the channel's maximum participant count ([`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp)), so the joins still land within the retry cap (snapshot-move refusals share it), but with N concurrent joiners the last one can need up to N collections and N funded submissions, most of them refused.
 
 **Proposed direction:** Coordinate concurrent join attempts in `JoinChannelService` (for example, joiners learn of each other's in-flight joins through the countersignature requests and sequence or combine their collections), so fewer joins race on chain and fewer refused submissions burn gas. Deferred by Luka on 2026-10-15; the recursive retry stays the current mitigation.
 
@@ -1359,7 +1370,7 @@ block before sending it, so an honest one can prove it; a replayer cannot, and t
 [`REQ-BLOCK-PIPE-4-CF52J6.T1.P10`](../specification/block-progression/block-processing.md#req-block-pipe-4-cf52j6.t1.p10)).
 Engineer decision (Luke, 2026-10-27). Revised 2026-11-27: since the disputed-fork check reads the chain, a replayed block
 of a fork the chain still shows as disputed is dropped at ingest without a probe
-([`REQ-BLOCK-PIPE-4-CF52J6.T1.P11`](../specification/block-progression/block-processing.md#req-block-pipe-4-cf52j6.t1.p11));
+([`REQ-BLOCK-PIPE-4-CF52J6.T1.P12`](../specification/block-progression/block-processing.md#req-block-pipe-4-cf52j6.t1.p12));
 the probe above still runs once a later snapshot cleared the fork's dispute record.
 
 **Proposed direction:** None.
@@ -2297,7 +2308,7 @@ was rejected before ([`FIND-STORAGE-2-NK2XBF`](open-findings.md#find-storage-2-n
 
 **Fix:** a local recomputation that reverts on a window the chain has not reduced is no verdict; the
 sync waits for the chain's reduction, after which the recomputation returns the chain's result and
-nothing depends on the local inbound head ([`REQ-SYNC-4-AWHFPA` (No verdict for a dispute window the chain has not reduced)](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa)). Since the mirror removal ([`REQ-MIRROR-6-0WSB4V` (Replicated channel state is read from the chain, proven when the light client…)](../specification/enforcement/local-mirror.md#req-mirror-6-0wsb4v)) the recomputation is an `eth_call` of the chain's `reduceAndFinalize`, which reads the chain's inbound head, so a joiner past the kill period no longer waits; P9 now checks that it syncs at once. Regressions: [`REQ-SYNC-4-AWHFPA.T1.P9`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p9), [`REQ-SYNC-4-AWHFPA.T1.P15`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p15), [`REQ-SYNC-4-AWHFPA.T1.P16`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p16).
+nothing depends on the local inbound head ([`REQ-SYNC-4-AWHFPA` (No verdict for a dispute window the chain has not reduced)](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa)). Since the mirror removal ([`REQ-MIRROR-6-0WSB4V` (Replicated channel state is read from the chain, proven when the light client…)](../specification/enforcement/local-mirror.md#req-mirror-6-0wsb4v)) the recomputation is an `eth_call` of the chain's `reduceAndFinalize`, which reads the chain's inbound head, so a joiner past the kill period no longer waits; P9 now checks that it syncs at once. Regressions: [`REQ-SYNC-4-AWHFPA.T1.P23`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p23), [`REQ-SYNC-4-AWHFPA.T1.P15`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p15), [`REQ-SYNC-4-AWHFPA.T1.P16`](../specification/peer-communication/synchronization.md#req-sync-4-awhfpa.t1.p16).
 
 <a id="find-sync-4-kgp4kf"></a>
 
@@ -2860,7 +2871,7 @@ executor errors and chain RPC failures now propagate; only completed false resul
 Malformed checked peer bytes remain invalid evidence.
 
 **Proposed direction:** Current evidence is mapped under
-[`REQ-SP-9-RNXP56.T1`](../specification/disputes/state-proofs.md#req-sp-9-rnxp56.t1), including
+[`REQ-SP-9-V7XH7J.T1`](../specification/disputes/state-proofs.md#req-sp-9-v7xh7j.t1), including
 executor failure and local revert with no chain walk or stored counter. The removed
 tryVerifyStateProof/CALL_EXCEPTION policy is not the current rule.
 
@@ -2989,14 +3000,14 @@ one when the last transport closes`
 
 ### FIND-RPC-8-59FKS6
 
-**Defect:** Open (2026-10-31), narrowed (2026-11-08). The provider failed over only when a node's
-socket dropped. A node that answered a request with a JSON-RPC error on a live socket handed that
+**Defect:** _Resolved (2026-12-03)._ Open (2026-10-31), narrowed (2026-11-08). The provider failed over only
+when a node's socket dropped. A node that answered a request with a JSON-RPC error on a live socket handed that
 error to the caller, and no other node was asked
 ([MultiRpcProvider.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/MultiRpcProvider.ts.md),
 [`REQ-CHAINOBS-2-2NCSQ3` (One endpoint per request, with failover)](../specification/runtime/chain-observation.md#req-chainobs-2-2ncsq3)).
 By Luka's provider rule (see
 [`FIND-RPC-3-FY8YV3`](open-findings.md#find-rpc-3-fy8yv3)) callers do not handle provider failures,
-so one node's transient error is fatal for the runtime.
+so one node's transient error was fatal for the runtime.
 
 **Observed (2026-10-31, liquidity table game1, `bot2`):** at block confirmation the block validation
 read `getBlockCallDataCommitment` (`eth_call`). The node answered `-32603 Internal error`; ethers
@@ -3004,29 +3015,140 @@ reported it as "missing revert data" (`CALL_EXCEPTION`). The runtime failed fata
 stopped. Other nodes of the same set were connected.
 
 **Fix (Luka, 2026-11-08, narrow rule):** a read answered with the internal error (code -32603) that
-carries no revert data goes to the next connected node; when no other node answers, that error is
-the read's answer at once. Revert data is a hex `data` on the error, or a `data` object holding a hex
-`data`, `0x` included: Hardhat answers every revert, with or without a reason, as -32603 with such
-data, so a revert without a reason string is answered and final, while Besu's internal error carries
-none. A transaction answered with the internal error is final and never re-sent, since the node may
-have pooled it. Regressions:
-[`UNIT-TEST-MULTI-RPC-1-SVGGZ5.P19`](../implementation/source/src/evm/p2pRuntime/rpcNodes/MultiRpcProvider.ts.md#unit-test-multi-rpc-1-svggz5),
-[`UNIT-TEST-MULTI-RPC-1-SVGGZ5.P20`](../implementation/source/src/evm/p2pRuntime/rpcNodes/MultiRpcProvider.ts.md#unit-test-multi-rpc-1-svggz5),
-[`UNIT-TEST-MULTI-RPC-1-SVGGZ5.P21`](../implementation/source/src/evm/p2pRuntime/rpcNodes/MultiRpcProvider.ts.md#unit-test-multi-rpc-1-svggz5),
-[`UNIT-TEST-MULTI-RPC-1-SVGGZ5.P22`](../implementation/source/src/evm/p2pRuntime/rpcNodes/MultiRpcProvider.ts.md#unit-test-multi-rpc-1-svggz5),
-[`UNIT-TEST-MULTI-RPC-1-SVGGZ5.P23`](../implementation/source/src/evm/p2pRuntime/rpcNodes/MultiRpcProvider.ts.md#unit-test-multi-rpc-1-svggz5),
+carries no revert data goes to the next connected node. A transaction answered with the internal error is final and never
+re-sent, since the node may have pooled it. Revert data is a hex `data` on the error, or a `data` object holding a hex
+`data`, `0x` included: Hardhat answers every revert as -32603 with such data, so a revert is answered and
+final, while Besu's internal error carries none.
+
+**Disposition (engineer, 2026-12-03, option P):** resolved by the provider's classification of a node's answer to a
+read. A node cannot answer now when it answers with the internal error without revert data that the chain does not
+list as a failed execution, with "header not found" (-32000) or an unknown block (4003), or with no block for the
+latest block or a block at or below its pushed head; the read goes to the next node, is made again in three
+passes one block time apart, and ends in the typed chain-read failure. The chain's answers (a revert with data, and
+out of gas, which the peer3 node sends as the internal error without data and which the SDK recognizes by the
+node's listed messages) are final. A read pinned to a block number goes only to a node whose own head reached it
+([`REQ-CHAINOBS-5-CKK3ZN` (A read pinned to a block number goes to an endpoint whose head reached it)](../specification/runtime/chain-observation.md#req-chainobs-5-ckk3zn)), and a log window is vouched for by a state read at its first
+block ([`REQ-CHAINOBS-6-ZFK0BR` (A log window's answer counts only when its first block's state is readable)](../specification/runtime/chain-observation.md#req-chainobs-6-zfk0br)). Regressions:
 [`REQ-CHAINOBS-2-2NCSQ3.T1.P13`](../specification/runtime/chain-observation.md#req-chainobs-2-2ncsq3.t1.p13),
-[`REQ-CHAINOBS-2-2NCSQ3.T1.P14`](../specification/runtime/chain-observation.md#req-chainobs-2-2ncsq3.t1.p14),
-[`REQ-CHAINOBS-2-2NCSQ3.T1.P15`](../specification/runtime/chain-observation.md#req-chainobs-2-2ncsq3.t1.p15),
-[`REQ-CHAINOBS-2-2NCSQ3.T1.P16`](../specification/runtime/chain-observation.md#req-chainobs-2-2ncsq3.t1.p16),
-[`REQ-CHAINOBS-2-2NCSQ3.T1.P17`](../specification/runtime/chain-observation.md#req-chainobs-2-2ncsq3.t1.p17).
+[`REQ-CHAINOBS-2-2NCSQ3.T1.P22`](../specification/runtime/chain-observation.md#req-chainobs-2-2ncsq3.t1.p22),
+[`REQ-CHAINOBS-2-2NCSQ3.T1.P23`](../specification/runtime/chain-observation.md#req-chainobs-2-2ncsq3.t1.p23),
+[`REQ-CHAINOBS-2-2NCSQ3.T1.P24`](../specification/runtime/chain-observation.md#req-chainobs-2-2ncsq3.t1.p24),
+[`REQ-CHAINOBS-2-2NCSQ3.T1.P25`](../specification/runtime/chain-observation.md#req-chainobs-2-2ncsq3.t1.p25),
+[`REQ-CHAINOBS-2-2NCSQ3.T1.P26`](../specification/runtime/chain-observation.md#req-chainobs-2-2ncsq3.t1.p26).
 
-**Open design point:** which other node errors are node faults that fail over to the next node (rate
-limits, a node behind the requested block) and which are answers every node gives (a real revert,
-invalid parameters). Until decided, those answers stay final and fatal for the runtime.
+What stays fatal (decided by the engineer, 2026-12-03): the typed chain-read failure a read ends in after its passes
+stays fatal in the event pipeline, as the specification says; the passes and the bounded wait remove the transient
+causes (a node behind a block, an endpoint that lacks state it should hold) before it is thrown. An answer the
+classification does not name stays final for its request, a node's rate-limit answer included: no case of one was
+observed, and which further answers are node faults stays an open design point of the provider rule, not addressed
+here. Out of gas, taken as the chain's answer, reaches a caller that rejects served evidence as a revert; see
+[`FIND-SYNC-REDUCTION-GAS-1-AJE985`](open-findings.md#find-sync-reduction-gas-1-aje985).
 
-**Disposition:** -32603 failover for reads fixed (Luka, 2026-11-08); the remaining design points are
-recorded, not addressed now (Luka, 2026-10-31).
+<a id="find-rpc-9-07zg44"></a>
+
+### FIND-RPC-9-07ZG44
+
+**Defect:** Open (2026-12-03). A calldata post is lost without a retry. `CalldataPostingService.maybePostBlockOnChain`
+([CalldataPostingService.ts](../implementation/source/src/stateManager/chainFallback/CalldataPostingService.ts.md))
+sends `postBlockCalldata` once for an authored block that not everyone signed, and collects the promise detached. A
+failure of the send, or of the wait for its receipt, that `tryHandleEvmError` does not handle is only logged
+("Posting block calldata ERROR"), and nothing sends the post again. A send that fails, or a post that never reaches
+a receipt, leaves the writer's turn without the provable post, so a peer can time the writer out. A
+write, not a read: the provider's passes do not cover it, and a send is never repeated by the provider
+([`REQ-CHAINOBS-2-2NCSQ3` (One endpoint per request, with failover)](../specification/runtime/chain-observation.md#req-chainobs-2-2ncsq3)).
+
+**Proposed direction:** Decide whether a failed or lost post is read back from the chain and sent again before
+the post's deadline, and which failures count as lost.
+
+**Disposition:** Open; recorded, not built (engineer, 2026-12-03).
+
+<a id="find-rpc-10-cr0qgh"></a>
+
+### FIND-RPC-10-CR0QGH
+
+**Defect:** Open (2026-12-03). A request on a live socket has no timeout. `RpcNodeProvider` waits for the answer of a
+request on an open WebSocket until the socket ends
+([RpcNodeProvider.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/RpcNodeProvider.ts.md)). A node that keeps
+its connection and its heartbeat answers but never answers one request holds that request, and the read that waits for
+it, without end; only a dead socket is ended, by the liveness check after about fifteen seconds
+([`REQ-CHAINOBS-3-N137ZP` (Per-endpoint observation with reconnect and catch-up)](../specification/runtime/chain-observation.md#req-chainobs-3-n137zp)). The provider's passes
+([`REQ-CHAINOBS-2-2NCSQ3` (One endpoint per request, with failover)](../specification/runtime/chain-observation.md#req-chainobs-2-2ncsq3)) cover answers, not silence.
+
+**Proposed direction:** Bound a request's wait, and treat its end as the node's "cannot answer now".
+
+**Disposition:** Open; recorded, not built (engineer, 2026-12-03).
+
+<a id="find-rpc-11-d0jddd"></a>
+
+### FIND-RPC-11-D0JDDD
+
+**Defect:** Open (2026-12-03). Reads at the latest block have no monotonic guard across nodes. Each unpinned read goes
+to the first connected node
+([MultiRpcProvider.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/MultiRpcProvider.ts.md)); after a failover
+to a node that is behind, the next read at latest can see an older block than the one before it. Only a read pinned to
+a block number is held back for a node that has not reached the block
+([`REQ-CHAINOBS-5-CKK3ZN` (A read pinned to a block number goes to an endpoint whose head reached it)](../specification/runtime/chain-observation.md#req-chainobs-5-ckk3zn)); a verdict taken from a read at latest, such as a signer-list
+read, can therefore come from a stale head.
+
+**Proposed direction:** Decide whether reads at latest are routed to a node whose head is at least the highest head
+the provider has seen answer, as the pinned reads are routed.
+
+**Disposition:** Open; recorded, not built (engineer, 2026-12-03).
+
+<a id="find-leave-1-179xyr"></a>
+
+### FIND-LEAVE-1-179XYR
+
+**Defect:** Open (2026-12-03). `checkLeft` reads the chain unwrapped.
+`LeaveChannelService.checkLeft`
+([LeaveChannelService.ts](../implementation/source/src/stateManager/membership/LeaveChannelService.ts.md)) reads
+`getParticipantsCurrent` and `isSignerOnChain` without the chain read wrapper, so a read that got no answer rejects
+the queued membership check, which is fatal for the runtime, where the sibling removal check
+(`dropIfRemovedWhileAway`) reads again after a doubling wait
+([`REQ-MIRROR-7-W4ADP7.T1.P52`](../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7.t1.p52)).
+[`REQ-MIRROR-7-W4ADP7` (A chain read that gets no answer is no verdict)](../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7) does not name this check.
+
+**Proposed direction:** Treat a failed read in `checkLeft` as no verdict: arm the check again after the doubling wait,
+as the removal check does, and add a test with the read failed.
+
+**Disposition:** Open; recorded, not fixed.
+
+<a id="find-slash-1-px1b48"></a>
+
+### FIND-SLASH-1-PX1B48
+
+**Defect:** Open (2026-12-03). `recoverSlashes` can report the slash set complete before the handler applied a slash.
+`EventSyncService.recoverSlashes`
+([EventSyncService.ts](../implementation/source/src/stateManager/eventSync/EventSyncService.ts.md)) compares the
+authoritative slashed set with the addresses recorded as handled, and a slash is recorded when it is scheduled, before
+its handler (`EventHandler.onChainSlashed`) has run. While a slash handler is still in flight, the recovery sees the
+slash as handled and answers that the set is complete, so the caller can go on before the slash took effect. No read
+or handler failure is involved: a failed handler stays fatal as decided for the event pipeline, so this is only an
+ordering gap. The deduplication map would hand the recovery the in-flight promise if it waited on it.
+
+**Proposed direction:** Make the recovery wait for the in-flight handler of a slash it finds recorded before it
+reports the set complete.
+
+**Disposition:** Open; recorded, not fixed.
+
+<a id="find-verify-2-s3vet3"></a>
+
+### FIND-VERIFY-2-S3VET3
+
+**Defect:** Open (2026-12-03). The lag end-to-end test through a joiner is not built. The one test of a peer whose first
+RPC node lags its own pushed head ([`REQ-CHAINOBS-5-CKK3ZN.T1.P11`](../specification/runtime/chain-observation.md#req-chainobs-5-ckk3zn.t1.p11)) reads one pinned
+block itself, through a control call of the harness, because the runtime reads of a peer in a join flow that is not the
+joiner are all at the latest block, so no pinned read happens by itself. Pinned reads occur on the joiner's side (the
+pending-set pin), and no end-to-end test lags a joiner's first node through a full join. The wake of a waiting
+read by a node that connects ([`REQ-CHAINOBS-5-CKK3ZN.T1.P12`](../specification/runtime/chain-observation.md#req-chainobs-5-ckk3zn.t1.p12)), a non-empty log page
+that fails the state check ([`REQ-CHAINOBS-6-ZFK0BR.T1.P7`](../specification/runtime/chain-observation.md#req-chainobs-6-zfk0br.t1.p7)) and the unchecked log
+queries by block hash ([`REQ-CHAINOBS-6-ZFK0BR.T1.P8`](../specification/runtime/chain-observation.md#req-chainobs-6-zfk0br.t1.p8)) are now tested as units
+(3 Dec 2026); the non-empty page is the real log of a deployed emitter contract, not a fabricated one.
+
+**Proposed direction:** Lag a joiner's first node through the RPC proxy (never by a node-wide mutation) across a full
+join.
+
+**Disposition:** Open; evidence gap, not built.
 
 <a id="find-integrator-1-5mf8n9"></a>
 

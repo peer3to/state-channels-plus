@@ -37,6 +37,7 @@ import type {
     DetachedCallOutcome,
     BlockWorkHoldPoint,
     PendingSetPinAtEvent,
+    ReductionNodeFailure,
     StubService,
     SignatureBlockMatch,
     SnapshotPostHoldPoint,
@@ -1692,6 +1693,15 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
     /** Record each `isSignerOnChain` answer and each `dropMembership` call; both still run. */
     public recordMembershipEndChecks(): boolean {
         this.service.recordMembershipEndChecks();
+        return true;
+    }
+
+    /** The next `times` `isSignerOnChain` reads get no answer (or, with `isOtherError`, a refusal of the chain access, which is no read failure); the reads after them run. */
+    public failNextSignerOnChainReads(
+        times: number,
+        isOtherError = false
+    ): boolean {
+        this.service.failNextSignerOnChainReads(times, isOtherError);
         return true;
     }
 
@@ -4175,8 +4185,10 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return true;
     }
 
-    public stubNodeInternalErrorOnReductionCalls(): boolean {
-        this.service.stubNodeInternalErrorOnReductionCalls();
+    public stubNodeFailureOnReductionCalls(
+        failure: ReductionNodeFailure
+    ): boolean {
+        this.service.stubNodeFailureOnReductionCalls(failure);
         return true;
     }
 
@@ -4200,8 +4212,8 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return this.service.getReductionCallObservation();
     }
 
-    public restoreNodeInternalErrorOnReductionCalls(): boolean {
-        this.service.restoreNodeInternalErrorOnReductionCalls();
+    public restoreNodeFailureOnReductionCalls(): boolean {
+        this.service.restoreNodeFailureOnReductionCalls();
         return true;
     }
 

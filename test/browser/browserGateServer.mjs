@@ -12,6 +12,10 @@ const platformAliases = {
         projectRoot,
         "src/rpc/internal/browser/ContractExecutorRootUrl.ts"
     ),
+    "@platform/lightClientRootUrl": path.join(
+        projectRoot,
+        "src/rpc/internal/browser/LightClientRootUrl.ts"
+    ),
     "@platform/p2pRuntimeHostRootUrl": path.join(
         projectRoot,
         "src/rpc/internal/browser/P2pRuntimeHostRootUrl.ts"

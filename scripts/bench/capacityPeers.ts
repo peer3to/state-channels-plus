@@ -17,7 +17,13 @@
  * watches it again in one call, as a participant watches the commitments of
  * the coming heights. With `configEvery`, in either mode, it also watches the
  * config slots again every that many blocks, as a participant's read does
- * once the node released them.
+ * once the node released them. A peer with `receiveOnly` takes its pushes
+ * without verifying or applying them: it reads the header for the block's
+ * number and hash and records the push, so that a peer host can hold more
+ * peers while the node's work stays the same. With `lean` such a peer also
+ * skips the JSON parse of the frame: it takes the header, the stages, the
+ * flag and the counts from the text of the push (storageFrame.ts), and a
+ * frame of another shape through the parse as before.
  *
  * Messages from the main thread: `{ type: "add", peers }` opens peers,
  * `{ type: "take" }` answers with what was recorded since the last take and
@@ -34,6 +40,7 @@ import {
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/lightClientWire";
 import { PEER3_CHAIN_CONSTANTS } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/FrontierChainConstants";
 import FrontierPushedPartition from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/FrontierPushedPartition";
+import SubstrateHeader from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/SubstrateHeader";
 import { contractStorageKey } from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/frontierStateKeys";
 import { JsonRpcSocket } from "@test/fixtures/lightClient/node/JsonRpcSocket";
 import { getAddress, toBeHex } from "ethers";
@@ -42,6 +49,8 @@ import {
     contractValueCount,
     withinTime
 } from "./benchUtils";
+import LeanHeaders from "./LeanHeaders";
+import { type ScannedStorageFrame, scanStorageFrame } from "./storageFrame";
 
 export type PeerSpec = {
     id: number;
@@ -67,6 +76,10 @@ export type PeerSpec = {
         /** Blocks of its channel between two watches of the config slots. */
         configEvery?: number;
     };
+    /** Take pushes without verifying or applying them (see the file comment). */
+    receiveOnly?: true;
+    /** With `receiveOnly`, read each push from its text instead of parsing it (see the file comment). */
+    lean?: true;
 };
 
 /** One accepted push at one peer; times are Unix milliseconds. */
@@ -90,6 +103,8 @@ export type PushSample = {
     newNodes: number;
     /** Milliseconds the peer's thread spent verifying and applying the push, synchronously. */
     acceptMs: number;
+    /** Whether the peer verified and applied the push; a receive-only peer did not, and its `verifiedAt` is when it read the header. */
+    verified: boolean;
 };
 
 export type PeerReport = {
@@ -156,6 +171,8 @@ type Peer = {
 const OPEN_TIMEOUT_MS = 30_000;
 const { nodeUrl } = workerData as { nodeUrl: string };
 const peers: Peer[] = [];
+/** The headers this worker's lean peers read. */
+const leanHeaders = new LeanHeaders();
 let report: PeerReport = emptyReport();
 let utilization = performance.eventLoopUtilization();
 // heap readings are taken after a full collection; a worker takes no
@@ -204,11 +221,73 @@ async function fallbackRead(peer: Peer, blockHash: string): Promise<void> {
     }
 }
 
+/** What a peer takes of one accepted push, whichever way it read it. */
+type PushFacts = Pick<
+    PushSample,
+    | "number"
+    | "sync"
+    | "executedAt"
+    | "builtAt"
+    | "sentAt"
+    | "newNodes"
+    | "contractValues"
+> & { hash: string };
+
+/** The facts of a push the SDK's partition accepted, or a receive-only peer read from its parsed message. */
+function factsOf(
+    peer: Peer,
+    accepted: AcceptedBlock,
+    result: unknown
+): PushFacts {
+    return {
+        number: accepted.block.number,
+        hash: accepted.block.hash,
+        sync: accepted.sync,
+        executedAt: accepted.stages.executedAt,
+        builtAt: accepted.stages.builtAt,
+        sentAt: accepted.stages.sentAt,
+        contractValues: contractValueCount(
+            // the raw push message is untyped; `accept` parsed its values
+            (result as LightClientStorageBlock).values,
+            peer.storagePrefix
+        ),
+        newNodes: accepted.newNodes
+    };
+}
+
+/**
+ * The facts of a push a lean peer scanned, as a receive-only peer takes them:
+ * the header read, and nothing verified.
+ */
+function leanFacts(scanned: ScannedStorageFrame): {
+    facts: PushFacts;
+    acceptMs: number;
+    verifiedAt: number;
+} {
+    const acceptStarted = performance.now();
+    // as `received`: a header without its Ethereum block hash is refused
+    const header = leanHeaders.get(scanned.headerJson);
+    const acceptMs = performance.now() - acceptStarted;
+    return {
+        facts: {
+            number: header.number,
+            hash: header.hash,
+            sync: scanned.sync,
+            executedAt: scanned.stages.executedAt,
+            builtAt: scanned.stages.builtAt,
+            sentAt: scanned.stages.sentAt,
+            contractValues: scanned.contractValues,
+            newNodes: scanned.newNodes
+        },
+        acceptMs,
+        verifiedAt: Date.now()
+    };
+}
+
 /** What a peer records of one accepted push. */
 function pushSample(
     peer: Peer,
-    accepted: AcceptedBlock,
-    result: unknown,
+    facts: PushFacts,
     receivedAt: number,
     verifiedAt: number,
     acceptMs: number,
@@ -216,22 +295,51 @@ function pushSample(
 ): PushSample {
     return {
         peer: peer.spec.id,
-        number: accepted.block.number,
-        sync: accepted.sync,
-        executedAt: accepted.stages.executedAt,
-        builtAt: accepted.stages.builtAt,
-        sentAt: accepted.stages.sentAt,
+        number: facts.number,
+        sync: facts.sync,
+        executedAt: facts.executedAt,
+        builtAt: facts.builtAt,
+        sentAt: facts.sentAt,
         receivedAt,
         verifiedAt,
         bytes: frameBytes,
-        contractValues: contractValueCount(
-            // the raw push message is untyped; `accept` parsed its values
-            (result as LightClientStorageBlock).values,
-            peer.storagePrefix
-        ),
-        newNodes: accepted.newNodes,
-        acceptMs
+        contractValues: facts.contractValues,
+        newNodes: facts.newNodes,
+        acceptMs,
+        verified: !peer.spec.receiveOnly
     };
+}
+
+/**
+ * A push as a receive-only peer takes it: the block's number and hash from
+ * its header, nothing verified, nothing held.
+ */
+function received(result: unknown): AcceptedBlock {
+    // the raw push message is untyped; a receive-only peer trusts its shape
+    const message = result as LightClientStorageBlock;
+    const header = new SubstrateHeader(message.header);
+    return {
+        block: {
+            number: header.number,
+            hash: header.hash,
+            ethereumBlockHash: header.ethereumBlockHash(),
+            stateRoot: header.stateRoot
+        },
+        sync: message.sync,
+        values: message.values.length,
+        newNodes: message.proofNodes.length,
+        heldNodes: 0,
+        stages: message.stages
+    };
+}
+
+/** The push verified and applied to `partition`, or only received by a receive-only peer. */
+function take(
+    peer: Peer,
+    partition: FrontierPushedPartition,
+    result: unknown
+): AcceptedBlock | undefined {
+    return peer.spec.receiveOnly ? received(result) : partition.accept(result);
 }
 
 function onPush(peer: Peer, params: unknown, frameBytes: number): void {
@@ -243,34 +351,60 @@ function onPush(peer: Peer, params: unknown, frameBytes: number): void {
     }
     try {
         const acceptStarted = performance.now();
-        const accepted = peer.partition.accept(result);
+        const accepted = take(peer, peer.partition, result);
         const acceptMs = performance.now() - acceptStarted;
         const verifiedAt = Date.now();
         if (!accepted) return;
-        if (!peer.synced && accepted.sync) {
-            peer.synced = true;
-            report.syncMs.push(verifiedAt - peer.subscribedAt);
-        }
-        const number = accepted.block.number;
-        if (peer.lastNumber !== undefined && number > peer.lastNumber + 1)
-            report.skippedBlocks += number - peer.lastNumber - 1;
-        peer.lastNumber = number;
-        report.pushes.push(
-            pushSample(
-                peer,
-                accepted,
-                result,
-                receivedAt,
-                verifiedAt,
-                acceptMs,
-                frameBytes
-            )
+        recordPush(
+            peer,
+            factsOf(peer, accepted, result),
+            receivedAt,
+            verifiedAt,
+            acceptMs,
+            frameBytes
         );
-        void fallbackRead(peer, accepted.block.hash);
-        if (!accepted.sync) void watchDue(peer, accepted.block.hash);
     } catch {
         report.refused++;
     }
+}
+
+/** A push a lean peer scanned on its channel's subscription; `receivedAt` is when its frame arrived. */
+function onLeanPush(
+    peer: Peer,
+    scanned: ScannedStorageFrame,
+    receivedAt: number,
+    frameBytes: number
+): void {
+    try {
+        const { facts, acceptMs, verifiedAt } = leanFacts(scanned);
+        recordPush(peer, facts, receivedAt, verifiedAt, acceptMs, frameBytes);
+    } catch {
+        report.refused++;
+    }
+}
+
+/** What a peer does with a push taken on its channel's subscription. */
+function recordPush(
+    peer: Peer,
+    facts: PushFacts,
+    receivedAt: number,
+    verifiedAt: number,
+    acceptMs: number,
+    frameBytes: number
+): void {
+    if (!peer.synced && facts.sync) {
+        peer.synced = true;
+        report.syncMs.push(verifiedAt - peer.subscribedAt);
+    }
+    const number = facts.number;
+    if (peer.lastNumber !== undefined && number > peer.lastNumber + 1)
+        report.skippedBlocks += number - peer.lastNumber - 1;
+    peer.lastNumber = number;
+    report.pushes.push(
+        pushSample(peer, facts, receivedAt, verifiedAt, acceptMs, frameBytes)
+    );
+    void fallbackRead(peer, facts.hash);
+    if (!facts.sync) void watchDue(peer, facts.hash);
 }
 
 /** The trie keys of the contract's slots `first` to `first + count - 1`. */
@@ -372,32 +506,66 @@ function onWatchPush(peer: Peer, params: unknown, frameBytes: number): void {
     }
     try {
         const acceptStarted = performance.now();
-        const accepted = watch.partition.accept(result);
+        const accepted = take(peer, watch.partition, result);
         const acceptMs = performance.now() - acceptStarted;
         const verifiedAt = Date.now();
         if (!accepted) return;
-        if (!watch.synced && accepted.sync) {
-            watch.synced = true;
-            void registerWatchedKeys(peer);
-        }
-        const number = accepted.block.number;
-        if (watch.lastNumber !== undefined && number > watch.lastNumber + 1)
-            report.watchSkippedBlocks += number - watch.lastNumber - 1;
-        watch.lastNumber = number;
-        report.watchPushes.push(
-            pushSample(
-                peer,
-                accepted,
-                result,
-                receivedAt,
-                verifiedAt,
-                acceptMs,
-                frameBytes
-            )
+        recordWatchPush(
+            peer,
+            factsOf(peer, accepted, result),
+            receivedAt,
+            verifiedAt,
+            acceptMs,
+            frameBytes
         );
     } catch {
         report.watchRefused++;
     }
+}
+
+/** A push a lean peer scanned on its subscription of no topics. */
+function onLeanWatchPush(
+    peer: Peer,
+    scanned: ScannedStorageFrame,
+    receivedAt: number,
+    frameBytes: number
+): void {
+    try {
+        const { facts, acceptMs, verifiedAt } = leanFacts(scanned);
+        recordWatchPush(
+            peer,
+            facts,
+            receivedAt,
+            verifiedAt,
+            acceptMs,
+            frameBytes
+        );
+    } catch {
+        report.watchRefused++;
+    }
+}
+
+/** What a peer does with a push taken on its subscription of no topics. */
+function recordWatchPush(
+    peer: Peer,
+    facts: PushFacts,
+    receivedAt: number,
+    verifiedAt: number,
+    acceptMs: number,
+    frameBytes: number
+): void {
+    const watch = peer.watch!;
+    if (!watch.synced && facts.sync) {
+        watch.synced = true;
+        void registerWatchedKeys(peer);
+    }
+    const number = facts.number;
+    if (watch.lastNumber !== undefined && number > watch.lastNumber + 1)
+        report.watchSkippedBlocks += number - watch.lastNumber - 1;
+    watch.lastNumber = number;
+    report.watchPushes.push(
+        pushSample(peer, facts, receivedAt, verifiedAt, acceptMs, frameBytes)
+    );
 }
 
 async function openPeer(spec: PeerSpec): Promise<void> {
@@ -424,31 +592,44 @@ async function openPeer(spec: PeerSpec): Promise<void> {
     // pushes that came before their subscription's id did: handled once it is known
     const early: {
         subscription: string;
-        params: unknown;
-        frameBytes: number;
+        onChannel: () => void;
+        onWatch: () => void;
     }[] = [];
     let channelId: string | undefined;
     const route = (
         subscription: string,
-        params: unknown,
-        frameBytes: number
+        onChannel: () => void,
+        onWatch: () => void
     ) => {
-        if (subscription === channelId) onPush(peer, params, frameBytes);
-        else if (subscription === peer.watch?.id)
-            onWatchPush(peer, params, frameBytes);
-        else early.push({ subscription, params, frameBytes });
+        if (subscription === channelId) onChannel();
+        else if (subscription === peer.watch?.id) onWatch();
+        else early.push({ subscription, onChannel, onWatch });
     };
+    // a lean peer scans the frames of the shape the node writes before they
+    // are parsed; any other frame takes the parse below
+    if (spec.receiveOnly && spec.lean)
+        socket.onFrame((frame, frameBytes) => {
+            const receivedAt = Date.now();
+            const scanned = scanStorageFrame(frame, peer.storagePrefix);
+            if (!scanned) return false;
+            route(
+                scanned.subscription,
+                () => onLeanPush(peer, scanned, receivedAt, frameBytes),
+                () => onLeanWatchPush(peer, scanned, receivedAt, frameBytes)
+            );
+            return true;
+        });
     socket.onNotification((method, params, frameBytes) => {
         if (method === LIGHT_CLIENT_METHODS.notification)
             route(
                 (params as { subscription: string }).subscription,
-                params,
-                frameBytes
+                () => onPush(peer, params, frameBytes),
+                () => onWatchPush(peer, params, frameBytes)
             );
     });
     const known = () => {
-        for (const { subscription, params, frameBytes } of early.splice(0))
-            route(subscription, params, frameBytes);
+        for (const { subscription, onChannel, onWatch } of early.splice(0))
+            route(subscription, onChannel, onWatch);
     };
     try {
         channelId = await withinTime(

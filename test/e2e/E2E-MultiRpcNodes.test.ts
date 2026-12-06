@@ -571,6 +571,33 @@ describe("E2E: Multiple RPC nodes", function () {
         }
     });
 
+    it("answers the watermark and reads no logs through a node that holds no state for it", async function () {
+        const h = TestSession.getHarness();
+        await h.lifecycle.start(3, 0);
+        const validation = h.control(h.getPeer(1)).validation;
+        const watermark = await validation.getEventWatermark().request();
+        if (watermark === null) throw new Error("Expected a watermark");
+        const proxy = await RpcNodeProxy.start(h.getConfig().PROVIDER_URL!);
+        try {
+            // the node would answer the log read with no logs
+            proxy.rejectRequests("eth_getBalance", {
+                code: -32603,
+                message:
+                    'Fetch account balances failed: UnknownBlock("State already discarded")'
+            });
+
+            const resumeFrom = await validation
+                .runCatchUpThroughNode(proxy.url)
+                .request();
+
+            // not caught up: the read resumes at the window the node could not vouch for
+            expect(resumeFrom).to.equal(watermark);
+            expect(proxy.forwardedCount("eth_getLogs")).to.equal(0);
+        } finally {
+            await proxy.close();
+        }
+    });
+
     it("reads exactly the watermark block through a node whose head is the watermark", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(3, 0);
@@ -954,6 +981,62 @@ describe("E2E: Multiple RPC nodes", function () {
         await sleep(BACKOFF_CAP_WINDOW_MS);
         expect(backup.failedCount("eth_getLogs")).to.equal(1);
         backup.stopFailingRequests("eth_getLogs");
+    });
+
+    it("reads the window a reconnected backup holds no state for through the first node instead of taking the backup's empty answer", async function () {
+        const h = TestSession.getHarness();
+        const proxied = 2;
+        await h.lifecycle.start(3, 0, {
+            rpcNodeProxiesByPeer: { [proxied]: 2 },
+            // the produced blocks and the backup's reconnect keep the
+            // channel idle past the default first-block timeout, whose
+            // dispute would reject the later top-up
+            timeConfig: { chainFallbackTime: IDLE_CHANNEL_FALLBACK_TIME }
+        });
+        const [first, backup] = h.getRpcNodeProxies(proxied);
+        const validation = h.control(h.getPeer(proxied)).validation;
+        backup.cut();
+        await h.produceBlocks(3);
+        // the backup has pruned the state of every block: it would answer
+        // the log read with no logs, as the node does
+        backup.rejectRequests("eth_getBalance", {
+            code: -32603,
+            message:
+                'Fetch account balances failed: UnknownBlock("State already discarded")'
+        });
+        const firstWindowsBefore = first.forwardedLogWindows().length;
+
+        backup.restore();
+        await waitFor(() => backup.failedCount("eth_getBalance") > 0);
+        const [backupCheck] = backup.forwardedRequests.filter(
+            ({ method }) => method === "eth_getBalance"
+        );
+        const checkedBlock = Number((backupCheck.params as unknown[])[1]);
+        // the first node reads the window the backup could not vouch for
+        await waitFor(
+            () => first.forwardedLogWindows().length > firstWindowsBefore
+        );
+        const [[readFrom]] = first
+            .forwardedLogWindows()
+            .slice(firstWindowsBefore);
+        expect(readFrom).to.equal(checkedBlock);
+        // the backup was never asked for the logs of that window
+        expect(backup.forwardedCount("eth_getLogs")).to.equal(0);
+
+        // the finished catch-up released its hold: a later event moves the
+        // watermark to its block
+        await h.join.forceInboundJoinWait({
+            participant: h.getPeer(0).address
+        });
+        await h.event.settleContractEvents(proxied);
+        const [laterLog] = (
+            await h.channelManager.queryFilter(
+                h.channelManager.filters.InboundMessagesProcessed(h.channelId)
+            )
+        ).slice(-1);
+        const watermark = await validation.getEventWatermark().request();
+        expect(watermark).not.to.equal(null);
+        expect(watermark!).to.be.at.least(laterLog.blockNumber);
     });
 
     it("releases a catch-up's watermark hold at once when the channel listener is cleared during its read", async function () {
