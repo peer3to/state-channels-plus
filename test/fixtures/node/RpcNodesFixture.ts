@@ -1553,20 +1553,18 @@ export async function assertChainIdAskedOnlyByNodeSockets(): Promise<void> {
     });
 }
 
-export async function assertFirstNodeErrorAnswerIsFinal(): Promise<void> {
+export async function assertFirstNodeUnlistedErrorFailsReadOver(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
         const provider = newProvider(nodes, logger);
         const funded = (await testAccount(node, 0)).address;
         proxies[0].failNextRequest("eth_getBalance");
 
-        const error = await provider.getBalance(funded).then(
-            () => undefined,
-            (failure: unknown) => failure
-        );
+        const balance = await provider.getBalance(funded);
 
-        expect(error).to.be.instanceOf(Error);
-        expect(String(error)).to.include("request failed");
-        expect(proxies[1].forwardedMethods).not.to.include("eth_getBalance");
+        // -32000 "request failed" is named by no rule: no answer from that node
+        expect(balance).to.equal(await node.getBalance(funded));
+        expect(proxies[0].failedCount("eth_getBalance")).to.equal(1);
+        expect(proxies[1].forwardedCount("eth_getBalance")).to.equal(1);
     });
 }
 
@@ -1716,24 +1714,65 @@ export async function assertTryLaterFailsReadOver(
     });
 }
 
-export async function assertOtherServerErrorIsFinal(): Promise<void> {
+export async function assertOtherServerErrorOfEveryNodeEndsAfterThreePasses(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
         const provider = newProvider(nodes, logger);
         const funded = (await testAccount(node, 0)).address;
-        proxies[0].rejectRequests("eth_getBalance", {
-            code: -32000,
-            message: "busy"
-        });
+        for (const proxy of proxies)
+            proxy.rejectRequests("eth_getBalance", {
+                code: -32000,
+                message: "busy"
+            });
 
         const error = await provider.getBalance(funded).then(
             () => undefined,
             (failure: unknown) => failure
         );
 
+        // every node is asked on each pass; the last answer reaches the caller as the node gave it
+        expect(
+            proxies.map((proxy) => proxy.forwardedCount("eth_getBalance"))
+        ).to.deep.equal([3, 3]);
+        expect(error).not.to.be.instanceOf(ChainReadFailedError);
+        if (!isError(error, "UNKNOWN_ERROR"))
+            throw new Error("Expected the node's -32000 answer");
+        expect(error.error).to.deep.equal({ code: -32000, message: "busy" });
+    });
+}
+
+export async function assertTransactionServerErrorIsFinal(): Promise<void> {
+    await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
+        const provider = newProvider(nodes, logger);
+        const encodedTransaction = await Wallet.createRandom().signTransaction({
+            to: Wallet.createRandom().address,
+            value: NEW_ACCOUNT_VALUE,
+            nonce: 0,
+            gasLimit: 21_000n,
+            maxFeePerGas: ethers.parseUnits("10", "gwei"),
+            // the peer3 lane prices a paid transaction at its tip
+            maxPriorityFeePerGas: ethers.parseUnits("2", "gwei"),
+            chainId: (await node.getNetwork()).chainId,
+            type: 2
+        });
+        proxies[0].rejectRequests("eth_sendRawTransaction", {
+            code: -32000,
+            message: "busy"
+        });
+
+        const error = await provider
+            .broadcastTransaction(encodedTransaction)
+            .then(
+                () => undefined,
+                (failure: unknown) => failure
+            );
+
+        // a send is never asked again: the node may have pooled it
         expect(error).to.be.instanceOf(Error);
         expect(error).not.to.be.instanceOf(ChainReadFailedError);
-        expect(proxies[0].forwardedCount("eth_getBalance")).to.equal(1);
-        expect(proxies[1].forwardedCount("eth_getBalance")).to.equal(0);
+        expect(proxies[0].forwardedCount("eth_sendRawTransaction")).to.equal(1);
+        expect(proxies[1].forwardedMethods).not.to.include(
+            "eth_sendRawTransaction"
+        );
     });
 }
 

@@ -273,7 +273,7 @@ Specification cases tested: 0/4.
 Specification cases tested: 11/11.
 
 [`REQ-CHAINOBS-2-2NCSQ3` (One endpoint per request, with failover)](../specification/runtime/chain-observation.md#req-chainobs-2-2ncsq3)
-Specification cases tested: 32/32.
+Specification cases tested: 33/33.
 
 [`REQ-CHAINOBS-3-N137ZP` (Per-endpoint observation with reconnect and catch-up)](../specification/runtime/chain-observation.md#req-chainobs-3-n137zp)
 Specification cases tested: 33/33.
@@ -639,7 +639,7 @@ Specification cases tested: 14/14.
 Specification cases tested: 8/8.
 
 [`REQ-LC-15-X13XBD` (A root that ends is made known, reads fall back, and the next read starts a new…)](../specification/runtime/light-client.md#req-lc-15-x13xbd)
-Specification cases tested: 4/4.
+Specification cases tested: 5/5.
 
 [`REQ-LC-16-SH35JZ` (Plain reads do not wait for a call, and do not move its block)](../specification/runtime/light-client.md#req-lc-16-sh35jz)
 Specification cases tested: 2/2.
@@ -759,7 +759,7 @@ Specification cases tested: 2/3. Untested: T1.P8.
 Specification cases tested: 41/41.
 
 [`REQ-MIRROR-7-W4ADP7` (A chain read that gets no answer is no verdict)](../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7)
-Specification cases tested: 57/57.
+Specification cases tested: 61/61.
 
 [`REQ-MSG-1-AY3A77` (Snapshots MUST commit both stream tips + totals)](../specification/settlement/cross-layer-messages.md#req-msg-1-ay3a77)
 Specification cases tested: 0/12.
@@ -906,7 +906,7 @@ Specification cases tested: 0/7.
 Specification cases tested: 0/4.
 
 [`REQ-SDK-ARCH-5-AAM7YK` (Chain submissions survive concurrent inclusion)](../specification/runtime/sdk.md#req-sdk-arch-5-aam7yk)
-Specification cases tested: 6/6.
+Specification cases tested: 7/7.
 
 [`REQ-SDK-ARCH-6-8DE4ER` (Chain spending is observable)](../specification/runtime/sdk.md#req-sdk-arch-6-8de4er)
 Specification cases tested: 8/10. Untested: T1.P1, T1.P5.

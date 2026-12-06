@@ -88,7 +88,27 @@ export type LightClientChain = {
     blockHashWindow: number;
     /** How long the chain takes to make a block: the longest a read waits for a push. */
     blockTimeMs: number;
+    /**
+     * The messages the chain's nodes answer a call's execution failure with,
+     * as prefixes: a local answer carrying one is marked as the node's is.
+     */
+    executionFailureMessages: readonly string[];
 };
+
+/**
+ * What the peer3 node (`zero-fee-runtime`, Frontier's `eth_call` and
+ * `eth_estimateGas`) answers when a call's execution fails without
+ * reverting: `-32603` with one of these messages and no revert data, the
+ * shape of a read it cannot serve. Recorded from the node on 3 Dec 2026
+ * (`zero-fee-node-lc-gas`, peer3-parachain PR #9 at ddf1bf7): out of gas
+ * answers "out of gas" for a call and for a gas limit below the intrinsic
+ * cost; an estimate that no gas limit satisfies answers "gas required
+ * exceeds allowance <limit>". A message listed here is a message prefix.
+ */
+export const PEER3_EXECUTION_FAILURE_MESSAGES: readonly string[] = [
+    "out of gas",
+    "gas required exceeds allowance"
+];
 
 /**
  * The peer3 chain (`zero-fee-runtime`, peer3-parachain at d845dbfb): a
@@ -142,23 +162,9 @@ export const PEER3_LIGHT_CLIENT_CHAIN: LightClientChain = {
         (index) => `0x${index.toString(16).padStart(40, "0")}`
     ),
     blockHashWindow: 4_098,
-    blockTimeMs: CHAIN_BLOCK_TIME_MS
+    blockTimeMs: CHAIN_BLOCK_TIME_MS,
+    executionFailureMessages: PEER3_EXECUTION_FAILURE_MESSAGES
 };
-
-/**
- * What the peer3 node (`zero-fee-runtime`, Frontier's `eth_call` and
- * `eth_estimateGas`) answers when a call's execution fails without
- * reverting: `-32603` with one of these messages and no revert data, the
- * shape of a read it cannot serve. Recorded from the node on 3 Dec 2026
- * (`zero-fee-node-lc-gas`, peer3-parachain PR #9 at ddf1bf7): out of gas
- * answers "out of gas" for a call and for a gas limit below the intrinsic
- * cost; an estimate that no gas limit satisfies answers "gas required
- * exceeds allowance <limit>". A message listed here is a message prefix.
- */
-export const PEER3_EXECUTION_FAILURE_MESSAGES: readonly string[] = [
-    "out of gas",
-    "gas required exceeds allowance"
-];
 
 /** The chains a light client root can serve, by {@link LightClientChain.name}. */
 export const LIGHT_CLIENT_CHAINS: ReadonlyMap<string, LightClientChain> =

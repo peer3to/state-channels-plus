@@ -5,8 +5,11 @@ import {
     failureOfHeaderNotFound,
     failureOfInternalErrorWithoutData,
     failureOfLimitExceeded,
+    failureOfListedOutOfGas,
+    failureOfResourceUnavailable,
     failureOfRevertWithData,
-    failureOfStoppedProvider
+    failureOfStoppedProvider,
+    failureOfUnknownBlock
 } from "@test/fixtures/node/ChainReadFixture";
 import { expect } from "chai";
 import { isError } from "ethers";
@@ -46,6 +49,28 @@ describe("Unit: chainRead", function () {
 
     it("a -32005 limit exceeded answer becomes a ChainReadFailedError that keeps its cause", async () => {
         const failure = await failureOfLimitExceeded();
+        expect(failure).to.be.instanceOf(ChainReadFailedError);
+        expect(
+            isError((failure as ChainReadFailedError).cause, "CALL_EXCEPTION")
+        ).to.equal(true);
+    });
+
+    it("an out of gas answer the provider lists is the chain's answer and passes through unchanged", async () => {
+        const failure = await failureOfListedOutOfGas();
+        expect(failure).not.to.be.instanceOf(ChainReadFailedError);
+        expect(isError(failure, "CALL_EXCEPTION")).to.equal(true);
+    });
+
+    it("a -32002 resource unavailable answer becomes a ChainReadFailedError that keeps its cause", async () => {
+        const failure = await failureOfResourceUnavailable();
+        expect(failure).to.be.instanceOf(ChainReadFailedError);
+        expect(
+            isError((failure as ChainReadFailedError).cause, "CALL_EXCEPTION")
+        ).to.equal(true);
+    });
+
+    it("a 4003 unknown block answer becomes a ChainReadFailedError that keeps its cause", async () => {
+        const failure = await failureOfUnknownBlock();
         expect(failure).to.be.instanceOf(ChainReadFailedError);
         expect(
             isError((failure as ChainReadFailedError).cause, "CALL_EXCEPTION")

@@ -224,6 +224,11 @@ export class RpcNodeProxy {
         JsonRpcMethod,
         { blockTag: unknown; error: JsonRpcErrorObject }
     >();
+    /** Method -> the error {@link failRequests} answers it with instead of -32000 "request failed". */
+    private readonly failingMethodErrors = new Map<
+        JsonRpcMethod,
+        JsonRpcErrorObject
+    >();
     /** Requests this proxy answered with an error, in order. */
     private readonly failedRequests: ForwardedRequest[] = [];
     /** Method -> the result this proxy answers its requests with, unforwarded. */
@@ -364,13 +369,18 @@ export class RpcNodeProxy {
         this.rejectedAtBlockTags.set(method, { blockTag, error });
     }
 
-    /** Answer every `method` request with a final error (-32000) until {@link stopFailingRequests}. */
-    failRequests(method: JsonRpcMethod): void {
+    /**
+     * Answer every `method` request with `error` until
+     * {@link stopFailingRequests}; by default an unnamed error (-32000).
+     */
+    failRequests(method: JsonRpcMethod, error?: JsonRpcErrorObject): void {
         this.failingMethods.set(method, Number.POSITIVE_INFINITY);
+        if (error) this.failingMethodErrors.set(method, error);
     }
 
     stopFailingRequests(method: JsonRpcMethod): void {
         this.failingMethods.delete(method);
+        this.failingMethodErrors.delete(method);
     }
 
     /** Answer every `method` request with `result` itself, unforwarded. */
@@ -668,9 +678,15 @@ export class RpcNodeProxy {
                 if (failures === 1) this.failingMethods.delete(method);
                 else this.failingMethods.set(method, failures - 1);
                 this.failedRequests.push({ method, params });
-                // -32000 with no "header not found": a final answer, not one to
-                // try later (EIP-1474's -32002 and -32005 fail a read over)
-                reply({ error: { code: -32000, message: "request failed" } });
+                // -32000 with no "header not found": an answer no rule names,
+                // asked again for the provider's passes and then final
+                // (EIP-1474's -32002 and -32005 fail a read over at once)
+                reply({
+                    error: this.failingMethodErrors.get(method) ?? {
+                        code: -32000,
+                        message: "request failed"
+                    }
+                });
                 return;
             }
             if (

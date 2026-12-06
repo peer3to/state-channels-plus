@@ -78,6 +78,13 @@ const executionFailureErrors = new WeakSet<Error>();
 const methodNotServedErrors = new WeakSet<Error>();
 
 /**
+ * The errors of reads a node answered with an error no rule here names: no
+ * revert data, no listed execution failure, not "cannot answer now" and not
+ * an unserved method. It may be fixed or temporary.
+ */
+const unlistedAnswerErrors = new WeakSet<Error>();
+
+/**
  * Whether `error` is a node's answer to a read that says it cannot answer
  * now, not an answer about the request: its internal error without revert
  * data (Besu sends it e.g. for a call at a head block whose state it has not
@@ -114,6 +121,61 @@ export function isFixedNodeAnswer(error: unknown): boolean {
 /** Whether `error` is a node's answer that it does not serve the method. */
 export function isMethodNotServed(error: unknown): boolean {
     return error instanceof Error && methodNotServedErrors.has(error);
+}
+
+/**
+ * Whether `error` is a node's answer to a read that no rule here names (see
+ * `unlistedAnswerErrors`). The provider asks again for its remaining passes,
+ * and passes the answer on as final after the last one.
+ */
+export function isUnlistedNodeAnswer(error: unknown): boolean {
+    return error instanceof Error && unlistedAnswerErrors.has(error);
+}
+
+/**
+ * Marks `converted`, the error ethers made of the JSON-RPC `error` answering
+ * `payload`, as a node's answer of its kind. A read's answer that says the
+ * node cannot serve it now marks a node fault, and one that carries a listed
+ * execution failure marks the chain's answer. The light client marks its
+ * local answers here too, so callers see them as they see the node's.
+ */
+export function markNodeAnswer(
+    payload: JsonRpcPayload,
+    error: JsonRpcError,
+    converted: Error,
+    executionFailureMessages: readonly string[]
+): void {
+    nodeAnswerErrors.add(converted);
+    if (payload.method !== SEND_TRANSACTION_METHOD) {
+        const { code, message = "" } = error.error;
+        if (code === JSON_RPC_INTERNAL_ERROR && !hasRevertData(error)) {
+            // out of gas arrives as an internal error without data, as
+            // pruned state does: the chain's listed messages tell them apart
+            if (isExecutionFailureMessage(message, executionFailureMessages))
+                executionFailureErrors.add(converted);
+            else unansweredErrors.add(converted);
+        } else if (
+            (code === JSON_RPC_SERVER_ERROR &&
+                message.includes(HEADER_NOT_FOUND_MESSAGE)) ||
+            code === UNKNOWN_BLOCK_CODE ||
+            TRY_LATER_CODES.has(code)
+        )
+            unansweredErrors.add(converted);
+        else if (!hasRevertData(error) && !METHOD_NOT_SERVED_CODES.has(code))
+            unlistedAnswerErrors.add(converted);
+    }
+    if (METHOD_NOT_SERVED_CODES.has(error.error.code))
+        methodNotServedErrors.add(converted);
+}
+
+/** Whether `message` starts with one of the chain's listed execution failures. */
+function isExecutionFailureMessage(
+    message: string,
+    executionFailureMessages: readonly string[]
+): boolean {
+    return executionFailureMessages.some((listed) =>
+        message.startsWith(listed)
+    );
 }
 
 /**
@@ -275,37 +337,16 @@ export class NodeSocket extends WebSocketProvider {
 
     // Overrides JsonRpcApiProvider.getRpcError: ethers turns every error
     // answer to a call into a CALL_EXCEPTION, so the answer's code is read
-    // here, where the node's own answer is still at hand. A read's answer
-    // that says the node cannot serve it now marks a node fault, and one
-    // that carries a listed execution failure marks the chain's answer.
+    // here, where the node's own answer is still at hand (see markNodeAnswer).
     override getRpcError(payload: JsonRpcPayload, error: JsonRpcError): Error {
         const converted = super.getRpcError(payload, error);
-        nodeAnswerErrors.add(converted);
-        if (payload.method !== SEND_TRANSACTION_METHOD) {
-            const { code, message = "" } = error.error;
-            if (code === JSON_RPC_INTERNAL_ERROR && !hasRevertData(error)) {
-                // out of gas arrives as an internal error without data, as
-                // pruned state does: the chain's listed messages tell them apart
-                if (this.isExecutionFailureMessage(message))
-                    executionFailureErrors.add(converted);
-                else unansweredErrors.add(converted);
-            } else if (
-                (code === JSON_RPC_SERVER_ERROR &&
-                    message.includes(HEADER_NOT_FOUND_MESSAGE)) ||
-                code === UNKNOWN_BLOCK_CODE ||
-                TRY_LATER_CODES.has(code)
-            )
-                unansweredErrors.add(converted);
-        }
-        if (METHOD_NOT_SERVED_CODES.has(error.error.code))
-            methodNotServedErrors.add(converted);
-        return converted;
-    }
-
-    private isExecutionFailureMessage(message: string): boolean {
-        return this.executionFailureMessages.some((listed) =>
-            message.startsWith(listed)
+        markNodeAnswer(
+            payload,
+            error,
+            converted,
+            this.executionFailureMessages
         );
+        return converted;
     }
 }
 

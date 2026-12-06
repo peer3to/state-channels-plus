@@ -45,6 +45,7 @@ waits the four block times and rejects it with a `ChainReadFailedError`, and the
 - `asks the node for every read and says once that the node lists no light client endpoints`: REQ-LC-4-E29Y46.T1.P1
 - `asks the node once which methods it serves, at the first read the light client may answer`: REQ-LC-4-E29Y46.T1.P6
 - `answers a call that runs out of gas or hits an invalid opcode with the node's error`: REQ-LC-21-6C48MG.T1.P9
+- `gives a chain read a call it runs out of gas as the chain's execution failure and one that hits an invalid opcode as a revert`: REQ-MIRROR-7-W4ADP7.T1.P61
 - `asks the node for every read when the node answers that it does not know rpc_methods`: REQ-LC-4-E29Y46.T1.P3
 - `asks the node for every read when the node answers, as Hardhat does, that it does not support rpc_methods`: REQ-LC-4-E29Y46.T1.P4
 - `asks the node again which methods it serves when the question failed`: REQ-LC-4-E29Y46.T1.P5

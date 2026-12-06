@@ -1,5 +1,6 @@
 import {
     isCannotAnswerNow,
+    isUnlistedNodeAnswer,
     type NodeSocket,
     NodeSocketSubscriptions,
     paramsOf
@@ -381,7 +382,8 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
 
     // Implements JsonRpcApiProvider._send: each request goes to the first
     // connected node and fails over to the next one when that node drops,
-    // cannot answer a read now (see isCannotAnswerNow) or answers a block
+    // cannot answer a read now (see isCannotAnswerNow), answers a read with
+    // an error no rule names (see isUnlistedNodeAnswer) or answers a block
     // read with a block it must have as null. When no node answers, the nodes
     // are tried again after a block time, CHAIN_READ_PASSES passes in all.
     async _send(
@@ -509,6 +511,8 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
      * node. A pass over the nodes in which none could answer is repeated
      * after the pass delay; after {@link CHAIN_READ_PASSES} passes (one for a
      * read at the pending block) the read fails with a `ChainReadFailedError`.
+     * A node's answer no rule names (see `isUnlistedNodeAnswer`) counts as no
+     * answer until the last pass, which throws it as the node gave it.
      */
     protected async forward(
         request: JsonRpcPayload
@@ -525,6 +529,7 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
         for (let pass = 1; ; ) {
             this.assertServing(request.method);
             let unanswered: unknown;
+            let unlistedAnswer: unknown;
             let missingBlock: Error | undefined;
             let isBehind = false;
             for (const node of this.nodes) {
@@ -562,8 +567,11 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
                         { request }
                     );
                 } catch (error) {
-                    if (!isCannotAnswerNow(error)) throw error;
-                    fault = unanswered = error;
+                    if (isUnlistedNodeAnswer(error))
+                        fault = unlistedAnswer = error;
+                    else if (isCannotAnswerNow(error))
+                        fault = unanswered = error;
+                    else throw error;
                 }
                 this.logger.warn("RPC node failed a request", {
                     method: request.method,
@@ -571,9 +579,10 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
                     ...LoggerUtils.getRpcNodeMetadata(node.url)
                 });
             }
-            const failure = unanswered ?? missingBlock;
+            const failure = unlistedAnswer ?? unanswered ?? missingBlock;
             if (failure) {
-                if (pass++ >= passes) throw new ChainReadFailedError(failure);
+                if (pass++ >= passes)
+                    throw unlistedAnswer ?? new ChainReadFailedError(failure);
                 await sleep(this.passDelayMs);
                 continue;
             }

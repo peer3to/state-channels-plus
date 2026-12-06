@@ -9,6 +9,8 @@ import { AbiCoder, keccak256, toQuantity } from "ethers";
 const LIVE_LOG_SETTLE_MS = 3_000;
 /** Longer than the reconnect backoff's 5 s cap: a retry loop would have read again. */
 const BACKOFF_CAP_WINDOW_MS = 6_000;
+/** JSON-RPC's method not found: a node's answer the provider passes on without another pass. */
+const METHOD_NOT_FOUND = { code: -32601, message: "Method not found" };
 /**
  * Seconds of chain fallback time for a test that leaves its channel without
  * a block for longer than the default first-block timeout window.
@@ -390,7 +392,9 @@ describe("E2E: Multiple RPC nodes", function () {
         await h.join.submitPreparedForceInboundJoinWait(topUp, {
             observePeerIndices: [0, 1]
         });
-        proxy.failRequests("eth_getLogs");
+        // an answer final at once: each read fails on its first request, so
+        // the old loop waits out its backoff between reads, not a read's passes
+        proxy.failRequests("eth_getLogs", METHOD_NOT_FOUND);
         const getLogsBeforeRestore = proxy.forwardedCount("eth_getLogs");
         proxy.restore();
         // the catch-up failed and retried at least once

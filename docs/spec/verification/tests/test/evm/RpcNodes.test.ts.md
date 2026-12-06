@@ -128,7 +128,7 @@ socket's own detection.
 - `asks no node for the chain id beyond each node socket's own detection`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P34
 - `logs nothing and leaves no unhandled rejection when destroyed during a connection attempt`: UNIT-TEST-RPC-NODE-1-VTXH1M.P9
 - `keeps a node whose heartbeat is answered with an error`: UNIT-TEST-RPC-NODE-1-VTXH1M.P10, REQ-CHAINOBS-3-N137ZP.T1.P16
-- `passes the first node's error answer to the caller without failing over`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P13, REQ-CHAINOBS-2-2NCSQ3.T1.P11
+- `asks the next node when the first node answers a read with an error no rule names`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P13, REQ-CHAINOBS-2-2NCSQ3.T1.P11
 - `fails a call over to the next node when the first answers with its internal error`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P19, REQ-CHAINOBS-2-2NCSQ3.T1.P13
 - `rejects a call with a ChainReadFailedError after three passes when every node answers with its internal error`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P39, REQ-CHAINOBS-2-2NCSQ3.T1.P22
 - `passes a transaction's internal error to the caller without sending it to the next node`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P21, REQ-CHAINOBS-2-2NCSQ3.T1.P15
@@ -156,7 +156,8 @@ socket's own detection.
 - `fails a read over to the next node when the first answers -32000 header not found`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P63, REQ-CHAINOBS-2-2NCSQ3.T1.P33
 - `fails a read over to the next node when the first answers -32005 limit exceeded`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P65, REQ-CHAINOBS-2-2NCSQ3.T1.P35
 - `fails a read over to the next node when the first answers -32002 resource unavailable`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P66, REQ-CHAINOBS-2-2NCSQ3.T1.P36
-- `passes another -32000 answer to the caller after one request without asking the next node`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P64, REQ-CHAINOBS-2-2NCSQ3.T1.P34
+- `asks every node again for three passes when each answers a read with another -32000 answer, then passes that answer to the caller`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P64, REQ-CHAINOBS-2-2NCSQ3.T1.P34
+- `passes a node's -32000 answer to a transaction to the caller without asking the next node`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P67, REQ-CHAINOBS-2-2NCSQ3.T1.P37
 - `fails a read over to the next node when the first answers with an unknown block`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P48, REQ-CHAINOBS-2-2NCSQ3.T1.P28
 - `fails a block read by number over to the next node when the first answers null at or below its pushed head`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P49, REQ-CHAINOBS-2-2NCSQ3.T1.P30
 - `skips a node whose pushed head has not reached the block a read is pinned to`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P50, REQ-CHAINOBS-5-CKK3ZN.T1.P1

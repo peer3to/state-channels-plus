@@ -992,19 +992,22 @@ describe("Light client followed channel", function () {
         const receipt = await node.readWriteLog(contract, CHANNEL_A, 5, 10, 7);
         await fixture.pushedThrough(receipt.blockNumber);
         const held = proxy.holdNotifications(PUSHED_BLOCK);
-        const proofsBefore = proxy.forwardedCount("state_getReadProof");
-        proxy.failNextRequest("state_getReadProof");
+        // a -32000 answer is asked again on each pass: every pass fails
+        proxy.failRequests("state_getReadProof");
 
         // the node answers the first read itself: its proof failed
         expect(await provider.getStorage(contract, 11)).to.equal(
             toBeHex(3, 32)
         );
+        proxy.stopFailingRequests("state_getReadProof");
+        expect(proxy.failedCount("state_getReadProof")).to.equal(3);
+        const proofsAfterFailure = proxy.forwardedCount("state_getReadProof");
         expect(await provider.getStorage(contract, 11)).to.equal(
             toBeHex(3, 32)
         );
 
         expect(proxy.forwardedCount("state_getReadProof")).to.equal(
-            proofsBefore + 2
+            proofsAfterFailure + 1
         );
         expect(provider.lightClientCounters).to.deep.include({
             fromPushedState: 0,

@@ -1,7 +1,8 @@
 // @distributed-requires: lightClient
 import LightClientRpcProvider from "@/evm/p2pRuntime/rpcNodes/LightClientRpcProvider";
+import { isExecutionFailure } from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
 import { sleep } from "@/utils";
-import { ChainReadFailedError } from "@/utils/chainRead";
+import { ChainReadFailedError, readChain } from "@/utils/chainRead";
 import {
     BLOB_BASE_FEE_CONTRACT,
     BLOCK_VALUES_CONTRACT,
@@ -16,6 +17,7 @@ import {
     numberStorageInterface,
     outcomeOf
 } from "@test/fixtures/lightClient/LightClientProxyRecords";
+import { rejectionOf } from "@test/utils/rejectionOf";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import {
@@ -716,9 +718,12 @@ describe("Light client provider", function () {
         const address = await fixture.deployNumberStorage();
         await node.transact(address, abi.encodeFunctionData("setValue", [5n]));
 
-        proxy.failNextRequest("chain_getHeader");
+        // a -32000 answer is asked again on each pass: every pass fails
+        proxy.failRequests("chain_getHeader");
         expect(await provider.getStorage(address, 0)).to.equal(toBeHex(5n, 32));
+        proxy.stopFailingRequests("chain_getHeader");
 
+        expect(proxy.failedCount("chain_getHeader")).to.equal(3);
         expect(provider.lightClientCounters).to.deep.equal({
             fromPushedState: 0,
             withFallbackRead: 0,
@@ -806,6 +811,31 @@ describe("Light client provider", function () {
         });
         expect(fixture.forwardedCount("eth_call")).to.equal(0);
         expect(fixture.loggedErrors()).to.deep.equal([]);
+    });
+
+    it("gives a chain read a call it runs out of gas as the chain's execution failure and one that hits an invalid opcode as a revert", async function () {
+        fixture = await LightClientProviderFixture.start();
+        const { node, provider } = fixture;
+        const outOfGas = { to: await node.deploy(OUT_OF_GAS_CONTRACT) };
+        const invalid = { to: await node.deploy(INVALID_OPCODE_CONTRACT) };
+
+        const outOfGasFailure = await rejectionOf(
+            readChain(() => provider.call(outOfGas))
+        );
+        const invalidFailure = await rejectionOf(
+            readChain(() => provider.call(invalid))
+        );
+
+        // the spectator's reduction call takes an execution failure for no verdict
+        expect(outOfGasFailure).not.to.be.instanceOf(ChainReadFailedError);
+        expect(isExecutionFailure(outOfGasFailure)).to.equal(true);
+        expect(invalidFailure).not.to.be.instanceOf(ChainReadFailedError);
+        expect(isExecutionFailure(invalidFailure)).to.equal(false);
+        expect(invalidFailure).to.have.property("code", "CALL_EXCEPTION");
+        // the node's own answer to it carries no revert data either
+        expect(invalidFailure).to.have.property("data", null);
+        expect(provider.lightClientCounters.withFallbackRead).to.equal(2);
+        expect(fixture.forwardedCount("eth_call")).to.equal(0);
     });
 
     it("asks the node for every read when the node answers that it does not know rpc_methods", async function () {

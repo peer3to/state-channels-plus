@@ -32,6 +32,7 @@ import { RemoteLightClient } from "./lightClient/RemoteLightClient";
 import MultiRpcProvider from "./MultiRpcProvider";
 import {
     isMethodNotServed,
+    markNodeAnswer,
     NodeSocketSubscriptions,
     paramsOf
 } from "./RpcNodeProvider";
@@ -68,6 +69,17 @@ const MAX_PUSHED_BLOCK_TIMINGS = 1024;
 
 /** Most compared gas estimates whose records are kept; past it the oldest goes. */
 const MAX_GAS_ESTIMATE_RECORDS = 4096;
+
+/** The longest wait, in block times, before a root is started again after failed starts in a row. */
+const ROOT_START_MAX_WAIT_BLOCKS = 8;
+
+/** No root is started now: earlier starts failed in a row, and the nodes answer until the wait ends. */
+class RootStartWaitError extends Error {
+    constructor() {
+        super("The light client root waits to start again after failed starts");
+        this.name = "RootStartWaitError";
+    }
+}
 
 /** Which light client endpoints a node lists. */
 type ListedEndpoints = {
@@ -201,6 +213,10 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
     private lightClient?: Promise<StartedLightClient>;
     /** The light client once started, for the pushes that arrive meanwhile. */
     private startedLightClient?: StartedLightClient;
+    /** Starts of the light client root that failed in a row; one that succeeds resets it. */
+    private failedRootStarts = 0;
+    /** Until when, in ms since the epoch, no root is started after failed starts in a row. */
+    private rootStartWaitUntil = 0;
     /** The host root of the light client root, once created; disposed with the provider. */
     private hostRoot?: { dispose(): Promise<void> };
     /** Whether the nodes' sockets are watched for the serving node and the new heads. */
@@ -388,6 +404,21 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         return forwarded;
     }
 
+    // Overrides JsonRpcApiProvider.getRpcError: an error the light client
+    // answers itself is marked as the node's same answer is (see
+    // markNodeAnswer), so callers classify both alike. The nodes' answers
+    // reach callers already marked by their sockets.
+    override getRpcError(payload: JsonRpcPayload, error: JsonRpcError): Error {
+        const converted = super.getRpcError(payload, error);
+        markNodeAnswer(
+            payload,
+            error,
+            converted,
+            this.chain.executionFailureMessages
+        );
+        return converted;
+    }
+
     /**
      * Answers the `eth_estimateGas` `request` with the light client's
      * simulation at the chain's prices when it ran to its end; the nodes answer
@@ -415,9 +446,8 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
             this.lightClientCounters.fromPushedState++;
         else if (simulated.source === "nodeProof")
             this.lightClientCounters.withFallbackRead++;
-        let outcome: Awaited<NonNullable<typeof forwarding>> | undefined;
-        if (forwarding) {
-            outcome = await forwarding;
+        const outcome = forwarding && (await forwarding);
+        if (outcome) {
             if ("forwarded" in outcome)
                 this.noteSeenBlock(
                     outcome.forwarded.answeredBy,
@@ -489,6 +519,9 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
                     local: { kind: "notLocal", message: error.message },
                     counted: "notLocal"
                 };
+            // the failed start that began the wait was logged
+            if (error instanceof RootStartWaitError)
+                return { counted: "unsupported" };
             const failure =
                 error instanceof LightClientReadFailure ? error.failure : error;
             this.logger.error("Light client failed a gas simulation", {
@@ -590,6 +623,9 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
             if (this.isClosed) throw error;
             if (error instanceof NotLocalError) {
                 this.lightClientCounters.leftToNodes++;
+            } else if (error instanceof RootStartWaitError) {
+                // the failed start that began the wait was logged
+                this.lightClientCounters.unsupported++;
             } else {
                 this.lightClientCounters.failed++;
                 const failure =
@@ -681,11 +717,29 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
     }
 
     private getLightClient(): Promise<StartedLightClient> {
+        if (!this.lightClient && Date.now() < this.rootStartWaitUntil)
+            return Promise.reject(new RootStartWaitError());
         // a failed start is not kept: the next read starts it again
-        this.lightClient ??= this.startLightClient().catch((error) => {
-            this.lightClient = undefined;
-            throw error;
-        });
+        this.lightClient ??= this.startLightClient().then(
+            (started) => {
+                this.failedRootStarts = 0;
+                return started;
+            },
+            (error: unknown) => {
+                this.lightClient = undefined;
+                this.failedRootStarts++;
+                // a start that fails again waits one block time, doubling up to eight
+                if (this.failedRootStarts > 1)
+                    this.rootStartWaitUntil =
+                        Date.now() +
+                        Math.min(
+                            2 ** (this.failedRootStarts - 2),
+                            ROOT_START_MAX_WAIT_BLOCKS
+                        ) *
+                            this.chain.blockTimeMs;
+                throw error;
+            }
+        );
         return this.lightClient;
     }
 
@@ -961,10 +1015,12 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         })().catch((error: unknown) => {
             this.subscriptionsStart = undefined;
             if (this.isClosed) return;
-            this.logger.error(
-                "Light client could not start following; trying again",
-                { error }
-            );
+            // the failed start that began the wait was logged
+            if (!(error instanceof RootStartWaitError))
+                this.logger.error(
+                    "Light client could not start following; trying again",
+                    { error }
+                );
             this.subscriptionsStartRetry = setTimeout(() => {
                 if (!this.isClosed) this.startSubscriptions();
             }, this.chain.blockTimeMs);

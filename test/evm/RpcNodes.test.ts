@@ -7,7 +7,7 @@ import {
     assertDestroyAfterLogSubscriptionStaysQuiet,
     assertDestroyDuringPendingAttemptStaysQuiet,
     assertFailedLogPageAnsweredForRetry,
-    assertFirstNodeErrorAnswerIsFinal,
+    assertFirstNodeUnlistedErrorFailsReadOver,
     assertGasEstimateSeesPendingBlock,
     assertManagedNonceEstimateFallsBackToLatest,
     assertPendingOnlyRevertFallsBackToLatest,
@@ -47,7 +47,7 @@ import {
     assertOutOfGasUnlistedIsNoAnswer,
     assertPrunedStateOfEveryNodeEndsAfterThreePasses,
     assertHeaderNotFoundFailsReadOver,
-    assertOtherServerErrorIsFinal,
+    assertOtherServerErrorOfEveryNodeEndsAfterThreePasses,
     assertTryLaterFailsReadOver,
     assertUnknownBlockFailsReadOver,
     assertNodeInternalErrorWithoutConnectedNextNodeEndsAfterThreePasses,
@@ -83,6 +83,7 @@ import {
     assertTransactionFailsOverToNextNode,
     assertTransactionHeldUntilANodeReconnects,
     assertTransactionInternalErrorIsFinal,
+    assertTransactionServerErrorIsFinal,
     assertTransactionSentToFirstNodeOnly,
     assertUnsubscribeAnsweredAfterDestroyStaysQuiet,
     assertUnsubscribeErrorAnswerStaysQuiet
@@ -204,8 +205,8 @@ describe("MultiRpcProvider", () => {
         await assertStopReconnectingRejectsWaitingRead();
     });
 
-    it("passes the first node's error answer to the caller without failing over", async () => {
-        await assertFirstNodeErrorAnswerIsFinal();
+    it("asks the next node when the first node answers a read with an error no rule names", async () => {
+        await assertFirstNodeUnlistedErrorFailsReadOver();
     });
 
     it("fails a call over to the next node when the first answers with its internal error", async () => {
@@ -244,8 +245,12 @@ describe("MultiRpcProvider", () => {
         await assertTryLaterFailsReadOver(-32002, "resource unavailable");
     });
 
-    it("passes another -32000 answer to the caller after one request without asking the next node", async () => {
-        await assertOtherServerErrorIsFinal();
+    it("asks every node again for three passes when each answers a read with another -32000 answer, then passes that answer to the caller", async () => {
+        await assertOtherServerErrorOfEveryNodeEndsAfterThreePasses();
+    });
+
+    it("passes a node's -32000 answer to a transaction to the caller without asking the next node", async () => {
+        await assertTransactionServerErrorIsFinal();
     });
 
     it("fails a read over to the next node when the first answers with an unknown block", async () => {
