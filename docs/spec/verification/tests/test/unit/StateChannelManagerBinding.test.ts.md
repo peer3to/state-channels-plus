@@ -9,10 +9,11 @@ Eight pure ABI cases prove the canonical manager binding keeps the interface's e
 surface, the generated error union once, every prior proxy error, a facet-only argument error, and
 both proxy/facet errors after the same JSON round trip used by the runtime port. The consumer merge
 case proves consumer-only function, event, and error fragments survive while an SDK duplicate wins.
-A merge of the Math consumer's real ABI plus one consumer function leaves out every function of the
-`AConsumerFacet` ABI (asserted to be exactly `deposit`, `openChannelGenesis` and `withdraw`) by
-selector, while the consumer function and an SDK function stay. The final case checks null-runner
-address binding.
+A merge of the Math consumer's real ABI plus two consumer functions, `consumerValue(uint256)` and
+`deposit(uint256)`, which shares a hook's name but not its signature, leaves out every function of
+the `AConsumerFacet` ABI (asserted to be exactly `deposit`, `openChannelGenesis` and `withdraw`),
+checked by selector. Both consumer functions, an SDK function, and every SDK event and error stay.
+The final case checks null-runner address binding.
 
 ## Tests
 
