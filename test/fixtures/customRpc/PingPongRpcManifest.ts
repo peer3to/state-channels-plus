@@ -116,15 +116,22 @@ class PingRpcMethods extends ANetworkRpcMethods<PingService> {
         throw new Error(reason);
     }
 
+    /** Calls the consumer's `deposit` hook through the host's manager binding and returns the revert reason: the
+     * binding resolves the consumer fragment, and the manager refuses the hook to an outside caller. */
     public async callConsumerDeposit(
         encodedJoinChannel: string
-    ): Promise<boolean> {
+    ): Promise<string> {
         const joinChannel = Codec.decode(encodedJoinChannel, Type.JoinChannel);
         const contract: ethers.BaseContract =
             this.service.p2pManager.stateManager.stateChannelManagerContract;
-        return Boolean(
-            await contract.getFunction("deposit").staticCall(joinChannel)
-        );
+        try {
+            await contract.getFunction("deposit").staticCall(joinChannel);
+        } catch (error) {
+            if (ethers.isCallException(error) && error.reason !== null)
+                return error.reason;
+            throw error;
+        }
+        throw new Error("consumer deposit hook was callable from outside");
     }
 
     public never(): Promise<string> {

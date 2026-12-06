@@ -134,8 +134,18 @@ contract StateChannelManagerProxy is StateChannelCommon {
             _maxChannelParticipants == 0 ? DEFAULT_MAX_CHANNEL_PARTICIPANTS : _maxChannelParticipants;
     }
 
+    /// @dev The consumer hooks move custody (deposit, withdraw) or build the genesis
+    ///     state for the manager, which delegatecalls them directly. An outside call
+    ///     that would fall through to one of them is refused like any `onlySelf` op.
     fallback() external {
-        bytes memory result = _delegatecall(_facetForSelector(msg.sig), msg.data);
+        bytes4 sig = msg.sig;
+        if (
+            sig == AConsumerFacet.deposit.selector || sig == AConsumerFacet.withdraw.selector
+                || sig == AConsumerFacet.openChannelGenesis.selector
+        ) {
+            _requireSelf();
+        }
+        bytes memory result = _delegatecall(_facetForSelector(sig), msg.data);
         assembly ("memory-safe") {
             return(add(result, 0x20), mload(result))
         }

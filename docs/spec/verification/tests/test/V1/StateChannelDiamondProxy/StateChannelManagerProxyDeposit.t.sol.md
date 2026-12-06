@@ -26,7 +26,7 @@ deposit total, joiners length and joiner.
 - `test_depositAssetsComposable_nonAtomicFiltersFailedDeposit`: REQ-ENFADM-3-6A3BEB.T1.P2, UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P14
 - `test_depositAssetsComposable_allFailedRejected`: REQ-ENFADM-3-6A3BEB.T1.P3, UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P15
 - `test_depositAssetsComposable_emptyBatchRejected`: UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P16
-- `test_depositAssetsComposable_directCallerRejected`: REQ-ENFADM-3-6A3BEB.T1.P4, UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P2
+- `test_depositAssetsComposable_directCallerRejected`: UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P2
 - `test_joinChannel_atomicDepositFailure_revertsNamingTheFailingJoin`: UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P35
 - `test_joinChannel_recordsJoinerAsPendingUnderTheFullBlockHash`: INV-MSG-1-36Y41Q.T1.P15, UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P79, UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P80
 - `test_joinChannel_writesFiveFreshSlots`: UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P81

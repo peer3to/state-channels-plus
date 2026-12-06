@@ -22,8 +22,9 @@ The test quiesces both runtime hosts before returning and requires the detached 
 to have settled without errors. Teardown remains leak detection rather than feature cleanup.
 
 Both manager-address connections use `connectStateChannelManager` with the consumer facet ABI. The
-client can resolve `deposit`, and a host-side custom RPC calls that consumer function through
-`StateManager.stateChannelManagerContract`. The same worker/runtime boundary therefore proves both
+client can resolve `deposit`, and a host-side custom RPC calls that consumer hook through
+`StateManager.stateChannelManagerContract` and gets back the manager's `onlySelf` refusal, which
+needs the consumer fragment on the binding to encode the call at all. The same worker/runtime boundary therefore proves both
 runtime sides keep SDK and consumer ABI fragments during a complete two-peer setup.
 
 ## Tests

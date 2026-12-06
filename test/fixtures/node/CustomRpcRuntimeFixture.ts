@@ -177,7 +177,7 @@ export async function assertCustomRpcRuntimeFlow(
                     ethers.hexlify(Codec.encode(consumerJoin, Type.JoinChannel))
                 )
                 .request({ timeoutMs: TEST_PROTOCOL_TIMEOUT_MS })
-        ).to.equal(true);
+        ).to.equal("Only self (facet) can call this (diamond) function");
 
         // Open a channel with both participants, driven entirely from the
         // client side (connectToChannel forwards over the port; the host wires

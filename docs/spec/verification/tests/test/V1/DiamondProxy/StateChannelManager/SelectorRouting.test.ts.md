@@ -8,9 +8,10 @@ Exercises: [StateChannelManagerProxy.sol](../../../../../../implementation/sourc
 A Hardhat suite that reconciles the proxy's deployed selector routing, the facets' real compiled
 ABIs and the `StateChannelManagerInterface` declarations against each other. One deployment from
 `deployMathChannelProxyFixture` serves every case that touches the chain (the routing table is
-immutable). The suite uses two kinds of oracle: the on-chain `facetAddressForSelector`, read
-against the facet addresses and the consumer-facet address the fixture returns, and — for the
-interface cases — pure ABI set comparison, with no deployment involved.
+immutable). The suite uses three kinds of oracle: the on-chain `facetAddressForSelector`, read
+against the facet addresses and the consumer-facet address the fixture returns; the revert reason
+of an outsider's call for the consumer-hook case; and — for the interface cases — pure ABI set
+comparison, with no deployment involved.
 
 The first case also proves the deployed fixture consumes the single production `routedFacets`
 inventory; only test-specific exclusions remain in the fixture.
@@ -27,7 +28,10 @@ written reason in the fixture — internal dispute steps, `LocalDiamond`-delegat
 helpers, and the stateless helpers `StateChannelCommon` calls on the facet directly) resolves to
 the consumer facet, i.e. really is off the diamond's routed surface. Two further on-chain cases
 cover the unknown-selector fallback of last resort and the proxy's own declared selectors being
-absent from the table because they dispatch before the fallback.
+absent from the table because they dispatch before the fallback. One case walks every function
+fragment of the compiled `AConsumerFacet` ABI and calls the diamond with its bare selector from an
+outside signer, requiring the `onlySelf` revert for each, so a hook added to the consumer base
+without the fallback refusing it fails here.
 
 Six cases have no on-chain oracle at all; they compare compiled ABIs. Selector uniqueness across
 the facet ABIs, and shadowing — a routed facet selector the proxy also implements itself, which the
@@ -38,7 +42,7 @@ neither implemented nor routed, and each declaration repeats the implementing fu
 mutability and full signature. The mutability case is the one with caller-visible consequences:
 ethers reads that field to choose between an `eth_call` and a transaction.
 
-Everything here is address resolution or ABI comparison. No case executes a routed operation, so
+Apart from that hook walk, everything here is address resolution or ABI comparison. No case executes a routed operation, so
 nothing in this file is evidence for the operations' semantics, for revert-data propagation, or for the
 "an unowned operation must not affect channel state" half of
 `REQ-CONTRACT-ARCH-5-QT17P1` — an unrouted selector resolving to the integrator's consumer facet
@@ -68,5 +72,6 @@ obligations instead.
 - `declares nothing the proxy neither implements nor routes`: UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P26
 - `declares the implementing function's state mutability for every interface function`: UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P27
 - `declares the implementing function's full signature for every interface function`: UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P28
+- `refuses every consumer hook to an outside caller`: UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P44
 - `resolves an unknown selector to the consumer facet`: UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P22
 - `keeps the proxy's own selectors out of the routing table`: UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P23

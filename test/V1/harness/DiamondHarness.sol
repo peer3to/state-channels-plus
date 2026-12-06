@@ -226,11 +226,34 @@ abstract contract DiamondHarness is Test {
         returns (MilestoneProof[] memory proofs, StateSnapshot[] memory snapshots)
     {
         StateSnapshot memory currentSnapshot = deployedDiamond.getStateSnapshot(channelId);
+        return _makeSameForkSnapshot(
+            channelId, nextParticipants, pks, new MessageBlock[](0), currentSnapshot.snapshotData.stateMachineStateHash
+        );
+    }
+
+    /// the same successor in state `nextStateHash`, whose outbound head and withdrawal total also take in the
+    /// `outbound` run that the caller links above the chain snapshot's outbound head
+    function _makeSameForkSnapshot(
+        bytes32 channelId,
+        address[] memory nextParticipants,
+        uint256[] memory pks,
+        MessageBlock[] memory outbound,
+        bytes32 nextStateHash
+    ) internal view returns (MilestoneProof[] memory proofs, StateSnapshot[] memory snapshots) {
+        StateSnapshot memory currentSnapshot = deployedDiamond.getStateSnapshot(channelId);
         ChannelBalance memory inboundHead = deployedDiamond.getChannelBalance(channelId);
         StateSnapshot memory nextSnapshot = currentSnapshot;
         nextSnapshot.snapshotData.participants = nextParticipants;
+        nextSnapshot.snapshotData.stateMachineStateHash = nextStateHash;
         nextSnapshot.snapshotData.latestInboundMessageBlockHash = inboundHead.latestInboundMessageBlockHash;
         nextSnapshot.snapshotData.latestInboundMessageBlockHeight = inboundHead.latestInboundMessageBlockHeight;
+        for (uint256 i = 0; i < outbound.length; i++) {
+            nextSnapshot.snapshotData.latestOutboundMessageBlockHash = keccak256(abi.encode(outbound[i]));
+            nextSnapshot.snapshotData.latestOutboundMessageBlockHeight += 1;
+            for (uint256 j = 0; j < outbound[i].messages.length; j++) {
+                nextSnapshot.snapshotData.totalWithdrawals.amount += outbound[i].messages[j].balance.amount;
+            }
+        }
         nextSnapshot.blockHeight = currentSnapshot.blockHeight + 1;
         nextSnapshot.timestamp = currentSnapshot.timestamp + 1;
 
