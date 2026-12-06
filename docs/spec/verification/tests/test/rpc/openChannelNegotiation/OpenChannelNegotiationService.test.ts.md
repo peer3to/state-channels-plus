@@ -31,6 +31,7 @@ The worker-hosted component probes cover deferred replay, local channel-ID deriv
 - `an opening whose simulation reverts is never sent, closes with no strike, and retries`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P33
 - `a targeted opening whose simulation reverts while the target is unopened is never sent and carries the revert`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P34
 - `a simulation reporting the channel already open takes the already-open race branch unsent`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P35
+- `a simulation that fails without a revert is a local submission failure: nothing is sent and the signed attempt keeps observing`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P37
 - `an attempt that ends while its simulation is in flight sends nothing`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P36
 - `clears the selected ID after an unsigned ordinary failure and resumes matching`: none
 - `matched negotiation ignores expired matchmaking timeout`: none

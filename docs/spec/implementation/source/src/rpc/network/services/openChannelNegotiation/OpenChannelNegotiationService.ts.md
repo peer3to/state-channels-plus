@@ -52,6 +52,7 @@ Terms integrity and completion
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P34` — a targeted opening whose simulation reverts while the target is unopened is never sent and carries the revert
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P35` — a simulation reporting the channel already open takes the already-open race branch unsent
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P36` — an attempt that ends while its simulation is in flight sends nothing
+- [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P37` — a simulation that fails without a revert is a local submission failure: nothing is sent and the signed attempt keeps observing
 
 ## UNIT-TEST-OPEN-CHANNEL-NEGOTIATION-SERVICE-32-8V0VCD
 

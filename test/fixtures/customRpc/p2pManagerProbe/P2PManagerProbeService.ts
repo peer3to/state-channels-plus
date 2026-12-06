@@ -502,6 +502,13 @@ export type TargetedNegotiationRaceProbe = {
     simulatedOpenAttemptRetained: boolean;
     simulatedOpenSent: number;
     simulatedOpenPeerBlacklisted: boolean;
+    /** An ordinary attempt whose simulation failed without a revert. */
+    transientRejection: string;
+    transientSent: number;
+    transientAttemptRetained: boolean;
+    transientTransportClosed: boolean;
+    transientPeerBlacklisted: boolean;
+    transientStrikes: number;
     /** An ordinary attempt its payload expiry ended during its simulation. */
     inFlightOutcome: string;
     inFlightSent: number;
@@ -6326,6 +6333,26 @@ export class P2PManagerProbeService extends ANetworkRpcService<
         );
         await this.endNegotiation(simulatedOpen.service);
 
+        // A simulation that fails without a revert is a local submission
+        // failure: the proposal fails, nothing is sent, and the signed attempt
+        // keeps observing the chain.
+        const transient = await startOrdinary(
+            "9c",
+            async () => undefined,
+            async () => {
+                throw new Error("simulation transport failure");
+            }
+        );
+        const transientRejection = await transient.accepting.then(
+            () => "",
+            (error: unknown) => errorMessage(error)
+        );
+        await DetachedPromises.awaitAllAndClear();
+        const transientAttemptRetained = Boolean(
+            transient.service.state.attempt?.localOpeningSignatureIssued
+        );
+        await this.endNegotiation(transient.service);
+
         // The attempt ends at its payload expiry while its simulation is in
         // flight: the passing simulation sends nothing for the ended attempt.
         const inFlightCapture = this.captureScheduledTasks();
@@ -6436,6 +6463,12 @@ export class P2PManagerProbeService extends ANetworkRpcService<
             simulatedOpenAttemptRetained,
             simulatedOpenSent: simulatedOpen.sent(),
             simulatedOpenPeerBlacklisted: simulatedOpen.profile.isBlackListed,
+            transientRejection,
+            transientSent: transient.sent(),
+            transientAttemptRetained,
+            transientTransportClosed: transient.transport.isClosed,
+            transientPeerBlacklisted: transient.profile.isBlackListed,
+            transientStrikes: this.strikesOf(transient.profile),
             inFlightOutcome: (await inFlight.outcome).status,
             inFlightSent: inFlight.sent(),
             targetedUnfundedOutcome: targetedUnfundedOutcome.status,

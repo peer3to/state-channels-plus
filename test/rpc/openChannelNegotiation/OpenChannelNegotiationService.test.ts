@@ -510,6 +510,19 @@ describe("OpenChannelNegotiationService", function () {
         expect(result.simulatedOpenAttemptRetained).to.equal(true);
     });
 
+    it("a simulation that fails without a revert is a local submission failure: nothing is sent and the signed attempt keeps observing", async function () {
+        const result = await probeTargetedNegotiationRaces();
+
+        expect(result.transientRejection).to.equal(
+            "simulation transport failure"
+        );
+        expect(result.transientSent).to.equal(0);
+        expect(result.transientAttemptRetained).to.equal(true);
+        expect(result.transientTransportClosed).to.equal(false);
+        expect(result.transientPeerBlacklisted).to.equal(false);
+        expect(result.transientStrikes).to.equal(0);
+    });
+
     it("an attempt that ends while its simulation is in flight sends nothing", async function () {
         const result = await probeTargetedNegotiationRaces();
 
