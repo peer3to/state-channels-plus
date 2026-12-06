@@ -1,4 +1,4 @@
-// @spec-test-coverage-ignore: log probe and resend delay for the reduce, dispute upload and kill the node refuses at submission
+// @spec-test-coverage-ignore: info-log probe of a peer component, and the resend delay of a submission the node refuses
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 
 type HarnessPeer = ReturnType<MathPeerTestHarness["getPeer"]>;

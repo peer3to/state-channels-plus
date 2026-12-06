@@ -463,7 +463,10 @@ describe("E2E: Participant Lifecycle", function () {
                 await refundNativeBalance(h, leaver, drained);
                 await h.transition.advanceState({ waitForPeers: remaining });
                 await h.event.waitUntilLeftChannel(leaver.index);
-                expect((await posts.results()).at(-1)).to.equal("posted");
+                // the chain event of the exit can come before the post's
+                // own receipt wait returns: wait for every started post
+                const results = await posts.resultsWait(await posts.started());
+                expect(results.at(-1)).to.equal("posted");
                 expect(
                     await h.channelManager.getParticipants(h.channelId)
                 ).to.not.include(leaver.address);

@@ -14,7 +14,8 @@
 A broadcast the node refused and does not hold is recognizable as a refused submission.
 
 - Setup: Send through the manager against a live node: a transfer the wallet cannot pay with an explicit limit (the node refuses the broadcast), and a call whose estimate reverts (nothing is broadcast).
-- Oracle: `isRefusedSubmission` is true exactly for the rethrown broadcast error of a transaction the node does not hold, and that refusal takes no nonce; an error raised before the broadcast, any other error and a non-object are not refused submissions.
+- Oracle: `isRefusedSubmission` is true exactly for the rethrown broadcast error of a transaction the node does not hold, and that refusal takes no nonce; an error raised before the broadcast, a broadcast whose nonce state could not be reconciled (the node may hold it), any other error and a non-object are not refused submissions.
 
 - [x] `UNIT-TEST-HOST-NONCE-MANAGER-1-Y9EAEB.P1` — the node refuses an unpayable broadcast: the rejection is a refused submission and the next send takes the same nonce
 - [x] `UNIT-TEST-HOST-NONCE-MANAGER-1-Y9EAEB.P2` — a send whose estimate reverts, an unrelated error and a non-object are not refused submissions
+- [x] `UNIT-TEST-HOST-NONCE-MANAGER-1-Y9EAEB.P3` — a broadcast whose nonce state could not be reconciled is not a refused submission

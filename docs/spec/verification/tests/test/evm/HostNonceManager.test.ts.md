@@ -93,7 +93,7 @@ answer held until after the cut, settles, mines and keeps nonce 0.
 - `does not mark a send that fails before its broadcast, nor an error it never threw, as a refused submission`: UNIT-TEST-HOST-NONCE-MANAGER-1-Y9EAEB.P2
 - `leaves a deployment out of the table`: UNIT-TEST-GAS-USAGE-RECORDER-1-F2H4X8.P11
 - `cannot create another nonce owner by reconnecting`: none
-- `recovers an indeterminate nonce lazily on the next send`: none
+- `recovers an indeterminate nonce lazily on the next send`: UNIT-TEST-HOST-NONCE-MANAGER-1-Y9EAEB.P3
 - `a send after cut takes no nonce and never settles`: REQ-SDK-ARCH-2-QBZAT8.T1.P3
 - `a send holding the nonce mutex before its broadcast at cut, and one queued behind it, take no nonce and never settle`: REQ-SDK-ARCH-2-QBZAT8.T1.P3
 - `a broadcast already sent at cut settles and keeps its nonce`: REQ-SDK-ARCH-2-QBZAT8.T1.P3

@@ -1,6 +1,7 @@
 import HostNonceManager, {
     isRefusedSubmission
 } from "@/evm/signer/HostNonceManager";
+import { errorMessage } from "@/utils/errorMessage";
 import { withGasHeadroom } from "@/utils/gas";
 import {
     assertIsolatedBoundedReadCountsLaterReceipt,
@@ -538,12 +539,20 @@ describe("HostNonceManager", () => {
                 });
 
             try {
+                // the node may still hold this broadcast: a resend could
+                // send it twice, so it is no refused submission
                 await assert.rejects(
                     manager.sendTransaction({
                         to: recipient.address,
                         value: ethers.parseEther("2")
                     }),
-                    /account nonce state could not be reconciled/
+                    (error: unknown) => {
+                        expect(errorMessage(error)).to.match(
+                            /account nonce state could not be reconciled/
+                        );
+                        expect(isRefusedSubmission(error)).to.equal(false);
+                        return true;
+                    }
                 );
                 expect(nonceQueries).to.equal(2);
 

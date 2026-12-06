@@ -204,57 +204,6 @@ export async function recordSnapshotPostWaitResults(
     };
 }
 
-/** One `info` entry of the peer's leave-channel logger: its message and metadata. */
-export type RecordedLeaveLog = { message: string; meta: unknown[] };
-
-/**
- * Record-only probe on the `info` entries of the peer's `LeaveChannelService`
- * logger: every entry is still logged. Returns the entries in order and the
- * restore.
- */
-export async function recordLeaveChannelLogs(
-    h: MathPeerTestHarness,
-    peer: HarnessPeer
-): Promise<{
-    entries: () => Promise<RecordedLeaveLog[]>;
-    restore: () => Promise<void>;
-}> {
-    await h.execOnHost(peer, (sm) => {
-        const logger = Reflect.get(sm.leaveChannelService, "logger") as {
-            info: (message: string, ...meta: unknown[]) => void;
-        };
-        const info = logger.info.bind(logger);
-        const entries: { message: string; meta: unknown[] }[] = [];
-        Reflect.set(logger, "recordedLeaveLogs", entries);
-        logger.info = (message: string, ...meta: unknown[]) => {
-            entries.push({ message, meta });
-            info(message, ...meta);
-        };
-        return true;
-    });
-    return {
-        entries: () =>
-            h.execOnHost(peer, (sm) => {
-                const logger = Reflect.get(sm.leaveChannelService, "logger");
-                return (
-                    Reflect.get(logger, "recordedLeaveLogs") as {
-                        message: string;
-                        meta: unknown[];
-                    }[]
-                ).map((entry) => ({ ...entry }));
-            }),
-        restore: async () => {
-            await h.execOnHost(peer, (sm) => {
-                const logger = Reflect.get(sm.leaveChannelService, "logger");
-                // the own property shadows the prototype's method
-                Reflect.deleteProperty(logger, "info");
-                Reflect.deleteProperty(logger, "recordedLeaveLogs");
-                return true;
-            });
-        }
-    };
-}
-
 /**
  * The leaver sends its exit on its leave turn, as a bot does. Returns the
  * exit transaction promise once the turn came (undefined before).

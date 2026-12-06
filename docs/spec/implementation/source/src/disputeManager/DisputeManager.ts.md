@@ -11,7 +11,7 @@
 - [`REQ-DIS-10-SAHJBN` (Timeout claims MUST satisfy the deadline, linkage, schedule, and existence…)](../../../../specification/disputes/disputes.md#req-dis-10-sahjbn)
 - [`REQ-DISPUTE-PIPE-1-HRBFP7` (Bound intake)](../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-1-hrbfp7)
 - [`REQ-DISPUTE-PIPE-4-3YVDSA` (Atomic recovery)](../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-4-3yvdsa)
-  Partial: `dispute` and `killDispute` send a refused upload or kill again without bound; one the node will never admit (above its size limit) is refused on every attempt ([`FIND-CALLDATA-1-SZ02TK`](../../../../audit/open-findings.md#find-calldata-1-sz02tk))
+  Partial: `dispute` sends a refused upload again every block while the fork is active and the chain still admits its evidence; `killDispute` sends a refused kill again every block until its kill period ends; a transaction the node never admits (above its size limit) is refused on every attempt ([`FIND-CALLDATA-1-SZ02TK`](../../../../audit/open-findings.md#find-calldata-1-sz02tk))
 - [`REQ-DISPUTE-PIPE-5-RZZB48` (Mirrored canonical audit)](../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-5-rzzb48)
 - [`REQ-DISPUTE-PIPE-6-6FZB9M` (Minimal intervention and convergence)](../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-6-6fzb9m)
 - [`INV-MIRROR-1-VAF778` (Single implementation)](../../../../specification/enforcement/local-mirror.md#inv-mirror-1-vaf778)

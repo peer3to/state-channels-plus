@@ -18,7 +18,6 @@ import {
     prepareJoinWithAuthorization,
     readForceExit,
     recordDiscoveryKeyJoins,
-    recordLeaveChannelLogs,
     recordedForceJoinDeadlineDelays,
     recordHostErrors,
     recordSnapshotPostWaitResults,
@@ -53,6 +52,7 @@ import {
     stageLeavePostClosingBeforeAdoption
 } from "@test/fixtures/NonFinalZeroParticipantReductionStaging";
 import { postSnapshotFrom } from "@test/fixtures/ProofOwnerStaging";
+import { recordInfoLogs } from "@test/fixtures/RefusedSubmissionStaging";
 import {
     MathTestSession as TestSession,
     MIN_TEST_TIME_CONFIG
@@ -519,7 +519,9 @@ describe("Unit: bot-connection fixes", function () {
                 expireWatchdog
             } = await stageInboundBlockedExit(h, { holdWatchdog: true });
             const hostErrors = recordHostErrors(leaver);
-            const logs = await recordLeaveChannelLogs(h, leaver);
+            const logs = await recordInfoLogs(h, leaver, [
+                "leaveChannelService"
+            ]);
             // blind to gossip: the leaver stays behind the posted snapshot
             const restoreConfirmations =
                 await h.rpcStub.dropNetworkConfirmations(leaver.index);
@@ -578,7 +580,9 @@ describe("Unit: bot-connection fixes", function () {
             } = await stageInboundBlockedExit(h, { holdWatchdog: true });
             const forkId = h.activeForkId!;
             const hostErrors = recordHostErrors(leaver);
-            const logs = await recordLeaveChannelLogs(h, leaver);
+            const logs = await recordInfoLogs(h, leaver, [
+                "leaveChannelService"
+            ]);
             // blind to gossip: the leaver stays behind the posted snapshot
             const restoreConfirmations =
                 await h.rpcStub.dropNetworkConfirmations(leaver.index);
@@ -641,7 +645,9 @@ describe("Unit: bot-connection fixes", function () {
                 expireWatchdog
             } = await stageInboundBlockedExit(h, { holdWatchdog: true });
             const hostErrors = recordHostErrors(leaver);
-            const logs = await recordLeaveChannelLogs(h, leaver);
+            const logs = await recordInfoLogs(h, leaver, [
+                "leaveChannelService"
+            ]);
             // blind to gossip: the leaver stays behind the posted snapshot
             const restoreConfirmations =
                 await h.rpcStub.dropNetworkConfirmations(leaver.index);
@@ -861,7 +867,9 @@ describe("Unit: bot-connection fixes", function () {
                 });
             const forkId = h.activeForkId!;
             const hostErrors = recordHostErrors(leaver);
-            const logs = await recordLeaveChannelLogs(h, leaver);
+            const logs = await recordInfoLogs(h, leaver, [
+                "leaveChannelService"
+            ]);
             try {
                 // the observed dispute makes the leaver submit its own
                 await disputeOmittedJoin(h, joiner.index);
@@ -1061,7 +1069,9 @@ describe("Unit: bot-connection fixes", function () {
             const h = TestSession.getHarness();
             const { leaver, remainingPeerIndices, posts, disputes } =
                 await stageInboundBlockedExit(h);
-            const logs = await recordLeaveChannelLogs(h, leaver);
+            const logs = await recordInfoLogs(h, leaver, [
+                "leaveChannelService"
+            ]);
             const refused = {
                 message: "The chain refused the exit snapshot post",
                 meta: [{ refusal: "RaceConditionPendingInboundNotConsumed" }]
@@ -1143,7 +1153,9 @@ describe("Unit: bot-connection fixes", function () {
                 leaver.index
             );
             const posts = await recordSnapshotPostWaitResults(h, leaver);
-            const logs = await recordLeaveChannelLogs(h, leaver);
+            const logs = await recordInfoLogs(h, leaver, [
+                "leaveChannelService"
+            ]);
             const exit = exitOnLeaveTurn(leaver);
             const refusedLogs = async () =>
                 (await logs.entries()).filter(
@@ -1177,7 +1189,10 @@ describe("Unit: bot-connection fixes", function () {
                 await refundNativeBalance(h, leaver, drained);
                 await h.transition.advanceState({ waitForPeers: [0, 2] });
                 await h.event.waitUntilLeftChannel(leaver.index);
-                expect((await posts.results()).at(-1)).to.equal("posted");
+                // the chain event of the exit can come before the post's
+                // own receipt wait returns: wait for every started post
+                const results = await posts.resultsWait(await posts.started());
+                expect(results.at(-1)).to.equal("posted");
                 expect(
                     await h.channelManager.getParticipants(h.channelId)
                 ).to.not.include(leaver.address);

@@ -205,7 +205,7 @@ counter punishing the submitter.
    queues drain, membership status recomputes, author-timeout scheduling restarts), then submit
    the finalization detached at the signer's estimate, and once it is mined submit the snapshot
    advance separately. A finalization the node refuses at submission lands nothing: submit it again
-   after `chainFallbackTime`, unless the chain records the same reduced result by then. A completed reduction that resolves to a
+   on the next block, unless the chain records the same reduced result by then. A completed reduction that resolves to a
    different successor than computed is a fatal inconsistency, not a retry. Membership recomputes
    from the installed successor's participant set: a node it no longer lists keeps a pending join
    that can still land, and otherwise becomes `SYNCED` once the chain no longer lists it either; a
@@ -257,7 +257,7 @@ fatal failures. They MUST NOT be silently consumed, converted into successful ou
 as a known race. Only explicitly handled races use their specified recovery paths. A node's refusal
 of an upload, kill or reduction finalization at submission (its transaction pool does not admit the
 transaction and does not hold it) is no contract error: it MUST be logged and the action sent again
-after `chainFallbackTime` (an upload as a new dispute of the fork, a kill while its kill period lasts, a
+on the next block (an upload as a new dispute of the fork, a kill while its kill period lasts, a
 finalization unless the chain records its result). Every other submission failure stays fatal.
 
 **<a id="req-dispute-pipe-6-6fzb9m"></a>`REQ-DISPUTE-PIPE-6-6FZB9M` — Minimal intervention and convergence.** A node uploads its own dispute in

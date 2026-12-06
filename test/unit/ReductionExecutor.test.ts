@@ -7,7 +7,10 @@ import {
     refundNativeBalance
 } from "@test/fixtures/BotConnectionFixesStaging";
 import { tryReduceAfterKillPeriod } from "@test/fixtures/DeferredReductionStaging";
-import { recordInfoLogs } from "@test/fixtures/RefusedSubmissionStaging";
+import {
+    hostBlockSpanMs,
+    recordInfoLogs
+} from "@test/fixtures/RefusedSubmissionStaging";
 import { runtimeIsClosed } from "@test/fixtures/RuntimeRootObservation";
 import {
     assertSettledAdoptionRefusal,
@@ -17,10 +20,7 @@ import {
     stageHeldSuccessorAdoption
 } from "@test/fixtures/SettledAdoptionStaging";
 import { MathTestSession as TestSession } from "@test/harness";
-import {
-    INBOUND_GAP_TIME_CONFIG,
-    MIN_TEST_TIME_CONFIG
-} from "@test/harness/core/testTimeConfig";
+import { INBOUND_GAP_TIME_CONFIG } from "@test/harness/core/testTimeConfig";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { ZeroHash } from "ethers";
@@ -595,6 +595,9 @@ describe("Unit: ReductionExecutor", function () {
             );
             const reducer = h.getPeer(0);
             const logs = await recordInfoLogs(h, reducer, EXECUTOR);
+            let tasks:
+                | Awaited<ReturnType<typeof h.rpcStub.recordScheduledTasks>>
+                | undefined;
             try {
                 const drained = await drainNativeBalance(h, reducer);
                 // only this peer reduces; the others keep their reduction timers held
@@ -602,6 +605,8 @@ describe("Unit: ReductionExecutor", function () {
                     .control(reducer)
                     .stub.restoreReductionTasks(true)
                     .request();
+                // after the reduction-task restore, which resets scheduleTask
+                tasks = await h.rpcStub.recordScheduledTasks(reducer.index);
                 // refused, then refused again on the resend
                 await waitFor(
                     async () => (await logs.count(REFUSED)) >= 2,
@@ -613,6 +618,16 @@ describe("Unit: ReductionExecutor", function () {
                 expect(JSON.stringify(refusal.meta)).to.match(
                     /insufficient funds|enough funds/
                 );
+                // the resend goes on the next block. The first refusal may
+                // schedule before the recorder; the second (the resend's)
+                // schedules after it, in the same step as its log
+                expect(
+                    (await tasks.tasks()).filter(
+                        (task) =>
+                            task.taskName ===
+                            `resubmitReduction-${sourceForkId}`
+                    )[0]?.delayMs
+                ).to.equal(await hostBlockSpanMs(h, reducer));
                 expect(await h.query.reducedForkOnChain(sourceForkId)).to.equal(
                     ZeroHash
                 );
@@ -632,6 +647,7 @@ describe("Unit: ReductionExecutor", function () {
                 );
                 await TestSession.settleDetached();
             } finally {
+                await tasks?.restore();
                 await logs.restore();
             }
         });
@@ -669,10 +685,10 @@ describe("Unit: ReductionExecutor", function () {
                     h.event.protocolEventTimeoutMs()
                 );
                 // a resend already past its chain read may still be refused once
-                const resendMs = MIN_TEST_TIME_CONFIG.chainFallbackTime * 1000;
-                await sleep(2 * resendMs);
+                const blockSpanMs = await hostBlockSpanMs(h, refused);
+                await sleep(3 * blockSpanMs);
                 const submits = await logs.count(SUBMIT);
-                await sleep(2 * resendMs);
+                await sleep(3 * blockSpanMs);
                 // every send was refused, and none followed the landed result
                 expect(await logs.count(SUBMIT)).to.equal(submits);
                 expect(await logs.count(REFUSED)).to.equal(submits);
