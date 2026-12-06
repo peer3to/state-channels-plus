@@ -16,8 +16,11 @@ import {
     type ReceivedUpload,
     startLogReceiver
 } from "@test/fixtures/logging/LogUploader.fixture";
+import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import { RootCreationControl } from "@test/fixtures/runtimeRpc/RootCreationControl";
+import { recordUnhandledRejections } from "@test/fixtures/UnhandledRejectionRecorder";
 import { type HarnessOptions, MathTestSession } from "@test/harness";
+import { slotAccountIndex } from "@test/harness/core/slotAccounts";
 import { deferred } from "@test/utils/deferred";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -445,11 +448,7 @@ export async function assertProviderShutdownOrder(): Promise<void> {
         }
     });
     const peer = h.getPeer(0);
-    const host = inlineHostFor(peer.p2pInstance);
-    const sm = host.hostRpc.requireManager().stateManager;
-    const provider = sm.stateChannelManagerContract.runner!.provider!;
-    if (!(provider instanceof MultiRpcProvider))
-        throw new Error("Expected the host RPC node provider");
+    const provider = inlineProviderOf(h, 0);
     // each node's open socket carries the channel's event subscription
     const sockets = provider.nodes.map((node) => {
         let socket: WebSocketProvider | undefined;
@@ -479,6 +478,88 @@ export async function assertProviderShutdownOrder(): Promise<void> {
     await peer.p2pInstance.dispose();
 }
 
+/** The RPC node provider an inline peer's runtime reads the chain through. */
+function inlineProviderOf(
+    h: MathPeerTestHarness,
+    peerIndex: number
+): MultiRpcProvider {
+    const provider = inlineHostFor(
+        h.getPeer(peerIndex).p2pInstance
+    ).hostRpc.requireManager().stateManager.stateChannelManagerContract.runner!
+        .provider!;
+    if (!(provider instanceof MultiRpcProvider))
+        throw new Error("Expected the host RPC node provider");
+    return provider;
+}
+
+/**
+ * A runtime whose provider the Clock does not read through closes it on
+ * dispose. A transaction wait's head read, held at the proxy while the
+ * disposal is held inside that close, is answered after the disposal goes
+ * on: nothing is left unhandled, the disposal completes and the provider
+ * and its nodes end destroyed.
+ */
+export async function assertDisposeClosesProviderAfterHeadRead(): Promise<void> {
+    const h = MathTestSession.getHarness();
+    const proxied = 2;
+    await h.lifecycle.start(3, 0, {
+        configOverrides: {
+            RUN_SDK_IN_THREAD: false,
+            VM_DEDICATED_THREAD: false
+        },
+        rpcNodeProxiesByPeer: { [proxied]: 1 }
+    });
+    const [proxy] = h.getRpcNodeProxies(proxied);
+    const provider = inlineProviderOf(h, proxied);
+    await Clock.init(inlineProviderOf(h, 0));
+    expect(Clock.ownsProvider(provider)).to.equal(false);
+    // an unused account of this slot, so no peer nonce races it
+    const sender = h.signerFor(slotAccountIndex(h.peers.length));
+    const selfTransfer = async () =>
+        (
+            await sender.sendTransaction({
+                to: await sender.getAddress(),
+                value: 0n
+            })
+        ).wait();
+    const mined = await selfTransfer();
+    const response = await provider.getTransaction(mined!.hash);
+    if (!response) throw new Error(`No transaction ${mined!.hash}`);
+    // never reached: each block's receipt check reads the head again
+    void response.wait(1_000_000);
+    // the held head read is then the listener's, which ethers leaves unhandled
+    await waitFor(async () => (await provider.listenerCount(mined!.hash)) > 0);
+    const headReads = proxy.holdReplies("eth_blockNumber");
+    await selfTransfer();
+    await waitFor(() => headReads.heldReplies() > 0);
+    const releaseDisposal = await h.rpcStub.holdRuntimeDisposal(
+        proxied,
+        "providerRelease"
+    );
+    const unhandled = recordUnhandledRejections();
+    try {
+        const disposal = h.getPeer(proxied).p2pInstance.dispose();
+        await waitFor(
+            async () =>
+                (await h
+                    .control(h.getPeer(proxied))
+                    .stub.getRuntimeDisposalHoldEntered()
+                    .request()) === 1,
+            h.event.protocolEventTimeoutMs()
+        );
+        await releaseDisposal();
+        headReads.release();
+        await disposal;
+        expect(await unhandled.settled()).to.deep.equal([]);
+    } finally {
+        unhandled.stop();
+    }
+    expect(provider.destroyed).to.equal(true);
+    expect(provider.nodes.map((rpcNode) => rpcNode.destroyed)).to.deep.equal(
+        provider.nodes.map(() => true)
+    );
+}
+
 /**
  * A runtime whose provider the process-wide Clock reads through is disposed:
  * the provider stays open for the Clock, its nodes never reconnect, and the
@@ -497,17 +578,8 @@ export async function assertClockOwnedProviderReleasedOnDispose(): Promise<void>
         rpcNodeProxiesByPeer: { [proxied]: 1 }
     });
     const [proxy] = h.getRpcNodeProxies(proxied);
-    const providerOf = (peerIndex: number) => {
-        const provider = inlineHostFor(
-            h.getPeer(peerIndex).p2pInstance
-        ).hostRpc.requireManager().stateManager.stateChannelManagerContract
-            .runner!.provider!;
-        if (!(provider instanceof MultiRpcProvider))
-            throw new Error("Expected the host RPC node provider");
-        return provider;
-    };
-    const provider = providerOf(proxied);
-    const replacement = providerOf(0);
+    const provider = inlineProviderOf(h, proxied);
+    const replacement = inlineProviderOf(h, 0);
     // this runtime's provider is now the one the Clock reads through
     await Clock.init(provider);
 

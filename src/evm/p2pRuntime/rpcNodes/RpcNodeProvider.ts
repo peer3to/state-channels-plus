@@ -21,7 +21,7 @@ const CONNECT_TIMEOUT_MS = 10_000;
 /** How often an open socket proves it still answers. */
 const HEARTBEAT_INTERVAL_MS = 10_000;
 /** How long a heartbeat may take before the socket counts as dead. */
-export const HEARTBEAT_TIMEOUT_MS = 5_000;
+const HEARTBEAT_TIMEOUT_MS = 5_000;
 /** Least time between two warnings about one node's failed reconnects. */
 const RECONNECT_WARNING_INTERVAL_MS = 60_000;
 

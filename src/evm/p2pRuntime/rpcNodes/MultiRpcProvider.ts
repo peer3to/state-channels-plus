@@ -1,5 +1,4 @@
 import {
-    HEARTBEAT_TIMEOUT_MS,
     isNodeInternalError,
     NodeSocketSubscriptions
 } from "./RpcNodeProvider";
@@ -39,6 +38,9 @@ const REMEMBERED_LOG_BLOCKS = 128;
  * block read with no block: they import a new head at about the same time.
  */
 const MISSING_LATEST_BLOCK_RETRY_MS = 100;
+
+/** How long close waits for answers; a request unanswered by then is rejected. */
+export const CLOSE_ANSWER_TIMEOUT_MS = 5_000;
 
 /**
  * Whether a node answered the latest block read with no block. The latest
@@ -192,7 +194,7 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
     private allNodesDownWarned = false;
     /** Requests sent so far; a slow setup's step timings count them. */
     private sentRequestCount = 0;
-    /** Requests sent and not yet answered or failed. */
+    /** Requests queued or sent and not yet answered or failed. */
     private readonly requestsInFlight = new Set<Promise<unknown>>();
 
     get requestCount(): number {
@@ -231,20 +233,40 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
     }
 
     /**
-     * Destroys the provider once the requests already sent are answered, at
-     * most {@link HEARTBEAT_TIMEOUT_MS} later: by then a silent node counts as
-     * dead. Its listeners go first, so none sends another request. ethers'
-     * transaction wait reads the head from its listener and leaves that read
-     * unhandled -> a destroy under it is an unhandled rejection.
+     * Destroys the provider once the requests queued or sent are answered, at
+     * most {@link CLOSE_ANSWER_TIMEOUT_MS} later. ethers' transaction wait
+     * reads the head from its listener and leaves that read unhandled -> a
+     * destroy under it is an unhandled rejection. Its listeners go first; an
+     * emit already under way still calls the ones it read, and an answer may
+     * lead to another read -> each round yields a macrotask before it looks.
      */
     async close(): Promise<void> {
         this.stopReconnecting();
         await this.removeAllListeners();
-        await settleBy(
-            Promise.allSettled([...this.requestsInFlight]),
-            Date.now() + HEARTBEAT_TIMEOUT_MS
-        );
+        const deadlineMs = Date.now() + CLOSE_ANSWER_TIMEOUT_MS;
+        for (;;) {
+            // also drains ethers' request queue, which sends on a timer
+            await sleep(0);
+            if (this.requestsInFlight.size === 0 || Date.now() >= deadlineMs)
+                break;
+            await settleBy(
+                Promise.allSettled([...this.requestsInFlight]),
+                deadlineMs
+            );
+        }
         this.destroy();
+    }
+
+    // Overrides JsonRpcApiProvider.send: tracks each request from the moment
+    // ethers queues it, so close waits for it too.
+    override send(
+        ...args: Parameters<JsonRpcApiProvider["send"]>
+    ): ReturnType<JsonRpcApiProvider["send"]> {
+        const answer = super.send(...args);
+        this.requestsInFlight.add(answer);
+        const settled = () => this.requestsInFlight.delete(answer);
+        answer.then(settled, settled);
+        return answer;
     }
 
     // Implements JsonRpcApiProvider._send: each request goes to the first
@@ -257,13 +279,7 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
         // batchMaxCount is 1, so the request queue never batches
         const requests = Array.isArray(payload) ? payload : [payload];
         this.sentRequestCount += requests.length;
-        const answers = Promise.all(
-            requests.map((request) => this.forward(request))
-        );
-        this.requestsInFlight.add(answers);
-        const settled = () => this.requestsInFlight.delete(answers);
-        answers.then(settled, settled);
-        return answers;
+        return Promise.all(requests.map((request) => this.forward(request)));
     }
 
     // Overrides AbstractProvider.estimateGas: a revert at the pending block is

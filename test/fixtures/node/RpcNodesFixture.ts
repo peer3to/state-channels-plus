@@ -6,7 +6,9 @@ import {
     withIsolatedHardhatNode
 } from "./IsolatedHardhatNode";
 import { RpcNodeProxy } from "./RpcNodeProxy";
-import MultiRpcProvider from "@/evm/p2pRuntime/rpcNodes/MultiRpcProvider";
+import MultiRpcProvider, {
+    CLOSE_ANSWER_TIMEOUT_MS
+} from "@/evm/p2pRuntime/rpcNodes/MultiRpcProvider";
 import RpcNodeProvider from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
 import { createRuntimeChainContext } from "@/evm/p2pRuntime/RuntimeChainContext";
 import HostNonceManager from "@/evm/signer/HostNonceManager";
@@ -39,6 +41,9 @@ import {
  * 250 ms). Time is the test input here.
  */
 const ABSENCE_WINDOW_MS = 1_000;
+
+/** Long enough for a close to start waiting for the requests in flight. */
+const CLOSE_STARTED_MS = 100;
 
 type ProxiedNodes = {
     /** Direct HTTP access to the private node, bypassing every proxy. */
@@ -1193,7 +1198,135 @@ export async function assertCloseAnswersTransactionWaitHeadRead(): Promise<void>
 
             const rejections = await recordUnhandledRejections(async () => {
                 const closed = provider.close();
+                await sleep(CLOSE_STARTED_MS);
                 headReads.release();
+                await closed;
+            });
+
+            expect(rejections).to.deep.equal([]);
+            expect((await waited)?.hash).to.equal(hash);
+            expect(provider.destroyed).to.equal(true);
+        },
+        { seal: "manual" }
+    );
+}
+
+export async function assertCloseAnswersReadQueuedInSameTurn(): Promise<void> {
+    await withProxiedNodes(1, async ({ nodes, logger }) => {
+        const provider = new MultiRpcProvider(nodes, logger);
+        let read: Promise<number> | undefined;
+
+        const rejections = await recordUnhandledRejections(async () => {
+            // queued by ethers, not yet sent to a node, when close starts
+            read = provider.getBlockNumber();
+            await provider.close();
+        });
+
+        expect(rejections).to.deep.equal([]);
+        expect(await read).to.be.a("number");
+        expect(provider.destroyed).to.equal(true);
+    });
+}
+
+export async function assertCloseDestroysAtOnceWithNothingInFlight(): Promise<void> {
+    await withProxiedNodes(1, async ({ nodes, logger }) => {
+        const provider = new MultiRpcProvider(nodes, logger);
+        // its network check is answered, so nothing is in flight
+        await provider.getNetwork();
+        const sent = provider.requestCount;
+        const startedAt = Date.now();
+
+        await provider.close();
+
+        expect(provider.requestCount).to.equal(sent);
+
+        expect(Date.now() - startedAt).to.be.lessThan(
+            CLOSE_ANSWER_TIMEOUT_MS / 5
+        );
+        expect(provider.destroyed).to.equal(true);
+        expect(nodes.map((rpcNode) => rpcNode.isConnected)).to.deep.equal([
+            false
+        ]);
+    });
+}
+
+export async function assertCloseRejectsReadWaitingForNodeAtOnce(): Promise<void> {
+    await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
+        const provider = new MultiRpcProvider(nodes, logger);
+        const funded = (await testAccount(node, 0)).address;
+        await cutAndWaitForDrop(proxies[0], nodes[0]);
+        await cutAndWaitForDrop(proxies[1], nodes[1]);
+        const sent = provider.requestCount;
+        const read = provider.getBalance(funded).then(
+            () => undefined,
+            (failure: unknown) => failure
+        );
+        // sent, so it waits for a node when close starts
+        await waitFor(() => provider.requestCount > sent);
+        const startedAt = Date.now();
+
+        await provider.close();
+
+        expect(Date.now() - startedAt).to.be.lessThan(
+            CLOSE_ANSWER_TIMEOUT_MS / 5
+        );
+        expect(isError(await read, "NETWORK_ERROR")).to.equal(true);
+        expect(provider.destroyed).to.equal(true);
+    });
+}
+
+export async function assertCloseDestroysAfterBoundOnUnansweredRead(): Promise<void> {
+    await withProxiedNodes(
+        1,
+        async ({ node, proxies: [proxy], nodes, logger }) => {
+            const provider = new MultiRpcProvider(nodes, logger);
+            const funded = (await testAccount(node, 0)).address;
+            proxy.swallowRequests("eth_getBalance");
+            const read = provider.getBalance(funded).then(
+                () => undefined,
+                (failure: unknown) => failure
+            );
+            await waitFor(() =>
+                proxy.forwardedMethods.includes("eth_getBalance")
+            );
+            const startedAt = Date.now();
+
+            await provider.close();
+
+            const closedAfterMs = Date.now() - startedAt;
+            expect(closedAfterMs).to.be.at.least(CLOSE_ANSWER_TIMEOUT_MS);
+            expect(closedAfterMs).to.be.lessThan(CLOSE_ANSWER_TIMEOUT_MS * 2);
+            expect(provider.destroyed).to.equal(true);
+            expect(isError(await read, "UNSUPPORTED_OPERATION")).to.equal(true);
+        }
+    );
+}
+
+export async function assertCloseAnswersReadSentAfterAnAnswer(): Promise<void> {
+    await withProxiedNodes(
+        1,
+        async ({ node, proxies: [proxy], nodes, logger }) => {
+            const provider = new MultiRpcProvider(nodes, logger);
+            const sender = await testAccount(node, 0);
+            const { hash } = await sender.sendTransaction({
+                to: Wallet.createRandom().address,
+                value: NEW_ACCOUNT_VALUE
+            });
+            await mineBlocks(node, 1);
+            const response = await provider.getTransaction(hash);
+            if (!response) throw new Error(`No transaction ${hash}`);
+            // the wait reads the head only once its receipt read is answered
+            const receiptReads = proxy.holdReplies("eth_getTransactionReceipt");
+            let waited: Promise<TransactionReceipt | null> | undefined;
+
+            const rejections = await recordUnhandledRejections(async () => {
+                waited = response.wait(1);
+                await waitFor(() => receiptReads.heldReplies() > 0);
+                const closed = provider.close();
+                // time is the input: close is waiting for the held read by
+                // then, so the head read comes only after its first look
+                await sleep(CLOSE_STARTED_MS);
+                receiptReads.release();
                 await closed;
             });
 

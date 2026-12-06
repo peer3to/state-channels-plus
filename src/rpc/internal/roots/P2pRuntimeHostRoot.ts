@@ -317,7 +317,7 @@ export class P2pRuntimeHostRoot<
                         );
                     },
                     async () => {
-                        // closed once the reads already sent are answered:
+                        // closed once the reads queued or sent are answered:
                         // ethers' transaction waits leave theirs unhandled;
                         // node sockets settle the eth_unsubscribe (NodeSocket)
                         if (provider && !Clock.ownsProvider(provider))

@@ -2135,8 +2135,10 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
      * Hold the runtime disposal that a real abort or dispose starts right
      * after its cut, so the control RPC stays reachable after it. At
      * `release` it holds before the runtime's releases run (the spectate
-     * release is the first); at `providerRelease` it holds after the
-     * children, once the listeners are off the provider the Clock keeps.
+     * release is the first); at `providerRelease` it holds once the
+     * listeners are off the runtime's provider: after the children for a
+     * provider the Clock keeps, inside its `close` before the drain
+     * otherwise, where the destroy after it enters a second time.
      * Release with `releaseRuntimeDisposal`.
      */
     public stubHoldRuntimeDisposal(

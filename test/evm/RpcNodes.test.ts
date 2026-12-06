@@ -1,7 +1,12 @@
 import { getReconnectDelayMs } from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
 import {
     assertBlockEventsComeFromNodeSockets,
+    assertCloseAnswersReadQueuedInSameTurn,
+    assertCloseAnswersReadSentAfterAnAnswer,
     assertCloseAnswersTransactionWaitHeadRead,
+    assertCloseDestroysAfterBoundOnUnansweredRead,
+    assertCloseDestroysAtOnceWithNothingInFlight,
+    assertCloseRejectsReadWaitingForNodeAtOnce,
     assertDestroyAfterLogSubscriptionStaysQuiet,
     assertDestroyDuringPendingAttemptStaysQuiet,
     assertFailedLogPageAnsweredForRetry,
@@ -172,6 +177,26 @@ describe("MultiRpcProvider", () => {
 
     it("answers a transaction wait's head read in flight before closing, with no unhandled rejection", async () => {
         await assertCloseAnswersTransactionWaitHeadRead();
+    });
+
+    it("answers a read ethers queued in the same turn before closing, with no unhandled rejection", async () => {
+        await assertCloseAnswersReadQueuedInSameTurn();
+    });
+
+    it("answers a read sent after an earlier answer before closing", async () => {
+        await assertCloseAnswersReadSentAfterAnAnswer();
+    });
+
+    it("closes at once when no request is in flight", async () => {
+        await assertCloseDestroysAtOnceWithNothingInFlight();
+    });
+
+    it("closes at once when a read waits for a node, rejecting it", async () => {
+        await assertCloseRejectsReadWaitingForNodeAtOnce();
+    });
+
+    it("closes after its bound when a node never answers a read, rejecting it", async () => {
+        await assertCloseDestroysAfterBoundOnUnansweredRead();
     });
 
     it("passes the first node's error answer to the caller without failing over", async () => {
