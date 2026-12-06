@@ -16,6 +16,14 @@ const BLOCK_GAS_LIMIT = 30_000_000n;
 const RETURNS_42_NEEDS = 21_018n;
 /** ADDRESS BALANCE POP STOP: reads the balance of its own address. */
 const READS_OWN_BALANCE = "0x30315000";
+/** CALLER BALANCE POP STOP: reads the balance of its sender. */
+const READS_SENDER_BALANCE = "0x33315000";
+/** COINBASE BALANCE POP STOP: reads the balance of the block's coinbase, the zero address. */
+const READS_COINBASE_BALANCE = "0x41315000";
+/** STATICCALL of the identity precompile (0x04) with no data and all its gas, then POP STOP. */
+const CALLS_IDENTITY = "0x600060006000600060045afa5000";
+/** A sender other than the coinbase, the zero address, so that only its own warm entry warms it. */
+const SENDER = `0x${"5e".repeat(20)}`;
 /** A contract of 24,000 bytes of code, which STOPs at once. */
 const MUCH_CODE = "0x" + "00".repeat(24_000);
 /** The gas of the proof size of a call to MUCH_CODE: (199 + 108 + 93 + 76 + 24,000 + 108) = 24,584 bytes x 14. */
@@ -26,12 +34,13 @@ async function callWithGas(
     gas: bigint,
     code = RETURNS_42,
     to = CONTRACT,
-    data = "0x"
+    data = "0x",
+    from?: string
 ) {
     const lightClient = lightClientOverAccounts({
         [CONTRACT]: { code }
     });
-    return await lightClient.call({ to, data, gas }).then(
+    return await lightClient.call({ to, data, gas, from }).then(
         ({ value }) => value,
         (error: unknown) => error
     );
@@ -153,5 +162,40 @@ describe("LightClient call with a gas limit at the bounds", function () {
             "kind",
             "return"
         );
+    });
+
+    it("runs a call with a gas limit with its sender warm: a call that reads its sender's balance returns at a gas limit it would run out of with its sender cold", async function () {
+        // warm: 21,000 + CALLER 2 + BALANCE 100 + POP 2 = 21,104, below 95% of 22,216; cold: 23,604
+        expect(
+            await callWithGas(
+                22_216n,
+                READS_SENDER_BALANCE,
+                CONTRACT,
+                "0x",
+                SENDER
+            )
+        ).to.have.property("kind", "return");
+    });
+
+    it("runs a call with a gas limit with the block's coinbase warm: a call that reads the coinbase's balance returns at a gas limit it would run out of with the coinbase cold", async function () {
+        // the sender is not the coinbase; warm: 21,104 as above; cold: 23,604
+        expect(
+            await callWithGas(
+                22_216n,
+                READS_COINBASE_BALANCE,
+                CONTRACT,
+                "0x",
+                SENDER
+            )
+        ).to.have.property("kind", "return");
+    });
+
+    it("runs a call with a gas limit with the precompiles warm: a call that STATICCALLs the identity precompile returns at a gas limit it would run out of with the precompile cold", async function () {
+        // warm: 21,000 + 5 PUSH1 15 + GAS 2 + STATICCALL 100 and the chain's 900 + identity
+        // 15 x the chain's 2 + POP 2 = 22,049, and 22,049 x 100 < 23,500 x 95;
+        // cold, the STATICCALL costs 2,500 more: 24,549
+        expect(
+            await callWithGas(23_500n, CALLS_IDENTITY, CONTRACT, "0x", SENDER)
+        ).to.have.property("kind", "return");
     });
 });
