@@ -12,6 +12,7 @@ import ANetworkRpcMethods from "@/rpc/network/ANetworkRpcMethods";
 import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
 import type NetworkTransport from "@/transport/NetworkTransport";
 import { Codec, Type } from "@/utils";
+import { AConsumerFacet__factory } from "@typechain-types";
 import { ethers } from "ethers";
 
 /**
@@ -116,16 +117,23 @@ class PingRpcMethods extends ANetworkRpcMethods<PingService> {
         throw new Error(reason);
     }
 
-    /** Calls the consumer's `deposit` hook through the host's manager binding and returns the revert reason: the
-     * binding resolves the consumer fragment, and the manager refuses the hook to an outside caller. */
+    /** Sends a raw call to the consumer's `deposit` hook at the host's manager address and returns the revert
+     * reason: the binding no longer carries the hook, and the manager refuses it to an outside caller. */
     public async callConsumerDeposit(
         encodedJoinChannel: string
     ): Promise<string> {
         const joinChannel = Codec.decode(encodedJoinChannel, Type.JoinChannel);
         const contract: ethers.BaseContract =
             this.service.p2pManager.stateManager.stateChannelManagerContract;
+        const data =
+            AConsumerFacet__factory.createInterface().encodeFunctionData(
+                "deposit",
+                [joinChannel]
+            );
+        const runner = contract.runner;
+        if (!runner?.call) throw new Error("manager binding cannot call");
         try {
-            await contract.getFunction("deposit").staticCall(joinChannel);
+            await runner.call({ to: await contract.getAddress(), data });
         } catch (error) {
             if (ethers.isCallException(error) && error.reason !== null)
                 return error.reason;

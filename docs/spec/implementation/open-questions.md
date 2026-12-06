@@ -155,6 +155,8 @@ rejected alternative are recorded under [`REQ-ENFSM-2-G4HBKG` (Adapter confineme
 Residual: every other unregistered selector still reaches the consumer facet, so an integrator's
 own consumer operations, and keeping them off channel state, remain integrator-owned under
 [`REQ-CONTRACT-ARCH-5-QT17P1` (Complete operation ownership)](../specification/enforcement/contracts.md#req-contract-arch-5-qt17p1).
+Follow-up (2026-12-06, engineer decision by Luke): the SDK's manager binding leaves the hooks out
+of the consumer ABI it merges, rather than keeping them and documenting that they always revert.
 
 <a id="oq-19-y8fdqx"></a>
 

@@ -167,6 +167,8 @@ export async function assertCustomRpcRuntimeFlow(
         expect(
             clientManagerInterface.getFunction("consumerProbe")
         ).to.not.equal(null);
+        // the client binding leaves the consumer hooks out
+        expect(clientManagerInterface.getFunction("deposit")).to.equal(null);
         const consumerJoin = createJoinChannelTestObject(
             peer0Address,
             "custom-rpc-consumer-abi"
