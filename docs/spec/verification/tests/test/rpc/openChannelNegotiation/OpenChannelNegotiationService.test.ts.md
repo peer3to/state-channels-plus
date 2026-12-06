@@ -28,6 +28,10 @@ The worker-hosted component probes cover deferred replay, local channel-ID deriv
 - `tx wait rejection ends a targeted attempt as targeted-failed carrying the error while the target is unopened, with no detached rejection`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P32
 - `ordinary derived-ID receipt rejection does not become an observed-open handoff, retries, and leaves no detached rejection`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P25, REQ-NEG-4-ZQ0985.T1.P18
 - `a receipt that fails after its attempt ended is logged as not current and leaves no detached rejection`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P31
+- `an opening whose simulation reverts is never sent, closes with no strike, and retries`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P33
+- `a targeted opening whose simulation reverts while the target is unopened is never sent and carries the revert`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P34
+- `a simulation reporting the channel already open takes the already-open race branch unsent`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P35
+- `an attempt that ends while its simulation is in flight sends nothing`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P36
 - `clears the selected ID after an unsigned ordinary failure and resumes matching`: none
 - `matched negotiation ignores expired matchmaking timeout`: none
 - `submitted opening transaction ignores expired matchmaking timeout`: none

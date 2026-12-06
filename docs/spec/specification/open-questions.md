@@ -47,6 +47,7 @@ Existing `OQ-*` IDs are preserved; new questions use the layer-scoped namespace 
 | [`OQ-SPEC-LOBBY-1-D65YTT`](open-questions.md#oq-spec-lobby-1-d65ytt)                       | Per-transport cap and overflow outcome for deferred pre-readiness RPC admission                                                                             | Security hardening                            | [peer-communication/rpc.md](./peer-communication/rpc.md), [peer-communication/channel-negotiation.md](./peer-communication/channel-negotiation.md)                                                                         | Open                              |
 | [`OQ-SPEC-OPEN-1-12RH7A`](open-questions.md#oq-spec-open-1-12rh7a)                         | Whether the base-layer open operation must reject opening terms whose deadline has passed                                                                   | Security review                               | [enforcement/admission-and-funds.md](./enforcement/admission-and-funds.md), [settlement/lifecycle.md](./settlement/lifecycle.md), [peer-communication/channel-negotiation.md](./peer-communication/channel-negotiation.md) | Resolved                          |
 | [`OQ-SPEC-OPEN-2-YQTTTB`](open-questions.md#oq-spec-open-2-yqtttb)                         | Minimum time an opening proposal's deadline must leave before the higher peer signs and submits                                                             | Security review                               | [peer-communication/channel-negotiation.md](./peer-communication/channel-negotiation.md)                                                                                                                                   | Resolved                          |
+| [`OQ-SPEC-OPEN-3-1197S5`](open-questions.md#oq-spec-open-3-1197s5)                         | Repeated reverted openings against one counterparty                                                                                                         | Security review                               | [peer-communication/channel-negotiation.md](./peer-communication/channel-negotiation.md)                                                                                                                                   | Resolved                          |
 | [`OQ-SPEC-SPECTATOR-RELAY-1-V6F216`](open-questions.md#oq-spec-spectator-relay-1-v6f216)   | Future spectator relaying                                                                                                                                   | Plan                                          | Current queue admission and optional promotion                                                                                                                                                                             | Future; non-blocking              |
 | [`OQ-SPEC-JOIN-REJOIN-1-D506RT`](open-questions.md#oq-spec-join-rejoin-1-d506rt)           | Rejoin after eviction collects against the disputed snapshot                                                                                                | Shared poker client manager plan (2026-10-26) | [peer-communication/join-authorization.md](./peer-communication/join-authorization.md)                                                                                                                                     | Open (later)                      |
 | [`OQ-SPEC-REDUCE-SPECTATOR-1-1YWDC5`](open-questions.md#oq-spec-reduce-spectator-1-1ywdc5) | Spectator reduction without the reduced latest state snapshot                                                                                               | Shared poker client manager plan (2026-10-26) | [disputes/dispute-processing.md](./disputes/dispute-processing.md), [peer-communication/synchronization.md](./peer-communication/synchronization.md)                                                                       | Resolved                          |
@@ -663,6 +664,31 @@ before anything is signed or submitted. The rule is covered by
 [`INV-NEG-1-6FW90P.T1.P11`](peer-communication/channel-negotiation.md#inv-neg-1-6fw90p.t1.p11). Rejected
 alternatives: skip submission below the minimum as a no-strike decline, which saves gas but lets the
 proposer waste matches without limit; and accepting and documenting the risk.
+
+<a id="oq-spec-open-3-1197s5"></a>
+
+## OQ-SPEC-OPEN-3-1197S5 — Repeated reverted openings against one counterparty
+
+The higher peer sends `open` with a fixed gas limit, so a deterministic revert, for example a counterparty
+whose deposit cannot be pulled, is mined at the higher peer's cost. A failed opening is not the
+counterparty's fault, so it closes with no strike and the same two peers can rematch at once; the
+counterparty could make the higher peer pay for reverted openings without limit.
+
+Requested engineer decision: should a mined `open` revert stay a no-strike, immediately re-matchable
+outcome the higher peer pays for every time, or should the submitter avoid paying for repeated reverted
+openings against the same counterparty?
+
+**Resolved (2026-12-06, engineer decision, Luke):** simulate before sending. The higher peer runs
+`open` as a static call with the same arguments immediately before sending it. A simulated revert other
+than an already-open channel takes the failed-receipt outcome of
+[channel-negotiation.md](./peer-communication/channel-negotiation.md) without sending a transaction; fault
+rules are unchanged. A revert that appears only between the simulation and mining still costs gas; the
+Security considerations record it as residual risk, together with the no-strike rematches against a
+counterparty that cannot fund, which stay unbounded in time though no longer in gas. Covered by
+[`REQ-NEG-4-ZQ0985.T1.P21`](peer-communication/channel-negotiation.md#req-neg-4-zq0985.t1.p21). Rejected
+alternatives: keep the behaviour and document the unbounded cost, which leaves the attack open; and count
+a close against the peer when a mined receipt reverts, which bounds rematches but can strike an honest
+lower peer for the higher peer's own funding failure.
 
 <a id="oq-spec-spectator-relay-1-v6f216"></a>
 

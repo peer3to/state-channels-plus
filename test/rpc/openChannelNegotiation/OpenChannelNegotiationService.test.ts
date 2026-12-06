@@ -466,6 +466,57 @@ describe("OpenChannelNegotiationService", function () {
         ]);
     });
 
+    it("an opening whose simulation reverts is never sent, closes with no strike, and retries", async function () {
+        const result = await probeTargetedNegotiationRaces();
+
+        // A counterparty that cannot fund costs this node no reverted open
+        // transaction.
+        expect(result.unfundedOpeningsSent).to.equal(0);
+        expect(result.unfundedOutcome).to.equal("retry");
+        expect(result.unfundedError).to.equal("");
+        expect(result.unfundedWarnings).to.deep.equal([
+            {
+                peerAddress: result.unfundedPeerAddress,
+                mode: "ordinary",
+                attemptCurrent: true,
+                error: "simulated deposit failure"
+            }
+        ]);
+        expect(result.unfundedPeerBlacklisted).to.equal(false);
+        expect(result.unfundedStrikes).to.equal(0);
+        expect(result.unfundedTransportClosed).to.equal(true);
+    });
+
+    it("a targeted opening whose simulation reverts while the target is unopened is never sent and carries the revert", async function () {
+        const result = await probeTargetedNegotiationRaces();
+
+        expect(result.targetedUnfundedSent).to.equal(0);
+        expect(result.targetedUnfundedOutcome).to.equal("targeted-failed");
+        expect(result.targetedUnfundedOutcomeError).to.contain(
+            "simulated targeted deposit failure"
+        );
+        expect(result.targetedUnfundedError).to.equal("");
+        expect(result.targetedUnfundedPeerBlacklisted).to.equal(false);
+        expect(result.targetedUnfundedStrikes).to.equal(0);
+    });
+
+    it("a simulation reporting the channel already open takes the already-open race branch unsent", async function () {
+        const result = await probeTargetedNegotiationRaces();
+
+        expect(result.simulatedOpenSent).to.equal(0);
+        // As a send rejected as already open: an ordinary peer is excluded and
+        // the signed attempt keeps observing the chain.
+        expect(result.simulatedOpenPeerBlacklisted).to.equal(true);
+        expect(result.simulatedOpenAttemptRetained).to.equal(true);
+    });
+
+    it("an attempt that ends while its simulation is in flight sends nothing", async function () {
+        const result = await probeTargetedNegotiationRaces();
+
+        expect(result.inFlightOutcome).to.equal("retry");
+        expect(result.inFlightSent).to.equal(0);
+    });
+
     it("clears the selected ID after an unsigned ordinary failure and resumes matching", async function () {
         const result = await fixture
             .control()

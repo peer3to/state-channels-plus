@@ -48,6 +48,10 @@ Terms integrity and completion
 - [ ] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P30` — a silent initiator, a committed-peer loss, and an expired signed opening each record one strike and no verdict
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P31` — a receipt that fails after its attempt ended is logged as not current, changes no attempt, and leaves no detached rejection
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P32` — a targeted receipt failure while the target is unopened ends the attempt as targeted-failed carrying the error, with no detached rejection
+- [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P33` — an opening whose simulation reverts is never sent, closes with no strike, and retries
+- [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P34` — a targeted opening whose simulation reverts while the target is unopened is never sent and carries the revert
+- [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P35` — a simulation reporting the channel already open takes the already-open race branch unsent
+- [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P36` — an attempt that ends while its simulation is in flight sends nothing
 
 ## UNIT-TEST-OPEN-CHANNEL-NEGOTIATION-SERVICE-32-8V0VCD
 

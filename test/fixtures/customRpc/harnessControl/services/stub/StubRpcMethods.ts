@@ -1267,47 +1267,72 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
     }
 
     /**
-     * Park this peer's opening submission after it signed the opening, so a
-     * signed attempt can be aborted before the channel lands on chain.
+     * Park this peer's opening after it signed it, so a signed attempt can be
+     * aborted before the channel lands on chain. `send` parks the transaction
+     * after its simulation passed; `simulate` parks the simulation, so the
+     * chain can move before it runs. Every step is recorded and every sent
+     * opening counted from this call until `restoreOpeningSubmission`.
      */
-    public stubHoldOpeningSubmission(): boolean {
+    public stubHoldOpeningSubmission(
+        step: "send" | "simulate" = "send"
+    ): boolean {
         const service = this.p2pManager.localRpc.openChannelNegotiationService;
-        // `submitOpening` is private on the service; the stub patches it by name.
-        const target = service as unknown as {
-            submitOpening: (
-                ...parameters: unknown[]
-            ) => Promise<ContractTransactionResponse>;
-        };
-        if (!this.service.stubOriginals.has("openingSubmission")) {
-            this.service.stubOriginals.set(
-                "openingSubmission",
-                target.submitOpening
-            );
-        }
-        const original = this.service.stubOriginals.get(
-            "openingSubmission"
-        ) as typeof target.submitOpening;
+        // Both steps are private on the service; the stub patches them by name.
+        const target = service as unknown as Record<
+            "submitOpening" | "simulateOpening",
+            (...parameters: unknown[]) => Promise<unknown>
+        >;
         const stubService = this.service;
-        target.submitOpening = async (...parameters: unknown[]) => {
-            await new Promise<void>((resolve) => {
-                stubService.heldOpeningSubmissions.push(resolve);
-            });
-            // Record-only: the real submission and its outcome still reach
-            // the service unchanged.
-            try {
-                const tx = await original.apply(service, parameters);
-                DetachedPromises.collect(
-                    stubService.recordMinedOpeningRejection(tx.hash)
-                );
-                return tx;
-            } catch (error) {
-                stubService.openingSubmissionRejections.push(
-                    tryDecodeCustomError(error)?.name ?? "undecoded"
-                );
-                throw error;
+        stubService.openingHoldStep = step;
+        stubService.openingSubmissionRejections = [];
+        stubService.openingTransactionsSent = 0;
+        const patch = (
+            name: "submitOpening" | "simulateOpening",
+            patchStep: "send" | "simulate",
+            onSent?: (tx: ContractTransactionResponse) => void
+        ) => {
+            const key =
+                name === "submitOpening"
+                    ? "openingSubmission"
+                    : "openingSimulation";
+            if (!stubService.stubOriginals.has(key)) {
+                stubService.stubOriginals.set(key, target[name]);
             }
+            const original = stubService.stubOriginals.get(
+                key
+            ) as (typeof target)[typeof name];
+            target[name] = async (...parameters: unknown[]) => {
+                if (stubService.openingHoldStep === patchStep) {
+                    await new Promise<void>((resolve) => {
+                        stubService.heldOpeningSubmissions.push(resolve);
+                    });
+                }
+                // Record-only: the real step and its outcome still reach the
+                // service unchanged.
+                try {
+                    const result = await original.apply(service, parameters);
+                    onSent?.(result as ContractTransactionResponse);
+                    return result;
+                } catch (error) {
+                    stubService.openingSubmissionRejections.push(
+                        tryDecodeCustomError(error)?.name ?? "undecoded"
+                    );
+                    throw error;
+                }
+            };
         };
+        patch("simulateOpening", "simulate");
+        patch("submitOpening", "send", (tx) => {
+            stubService.openingTransactionsSent += 1;
+            DetachedPromises.collect(
+                stubService.recordMinedOpeningRejection(tx.hash)
+            );
+        });
         return true;
+    }
+
+    public getOpeningTransactionsSent(): number {
+        return this.service.openingTransactionsSent;
     }
 
     public getHeldOpeningSubmissionCount(): number {
@@ -1354,22 +1379,32 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return true;
     }
 
-    /** Restore the real submission and let the parked ones proceed. */
+    /**
+     * Stop holding and let the parked opening steps proceed. The record
+     * wrappers stay until `restoreOpeningSubmission`, so later steps are
+     * still recorded and counted.
+     */
     public releaseOpeningSubmission(): number {
-        const original = this.service.stubOriginals.get("openingSubmission");
+        this.service.openingHoldStep = undefined;
         const held = this.service.heldOpeningSubmissions.splice(0);
-        if (original !== undefined) {
-            const service =
-                this.p2pManager.localRpc.openChannelNegotiationService;
-            (
-                service as unknown as {
-                    submitOpening: unknown;
-                }
-            ).submitOpening = original;
-            this.service.stubOriginals.delete("openingSubmission");
-        }
         for (const release of held) release();
         return held.length;
+    }
+
+    /** Release any parked step and restore the real opening steps. */
+    public restoreOpeningSubmission(): number {
+        const released = this.releaseOpeningSubmission();
+        const service = this.p2pManager.localRpc.openChannelNegotiationService;
+        for (const [name, key] of [
+            ["submitOpening", "openingSubmission"],
+            ["simulateOpening", "openingSimulation"]
+        ] as const) {
+            const original = this.service.stubOriginals.get(key);
+            if (original === undefined) continue;
+            Reflect.set(service, name, original);
+            this.service.stubOriginals.delete(key);
+        }
+        return released;
     }
 
     public restoreHandshakeResponse(): boolean {

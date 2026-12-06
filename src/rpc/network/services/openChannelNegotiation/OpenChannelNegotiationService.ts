@@ -41,7 +41,7 @@ import type {
     BalanceStruct,
     OpenChannelStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
-import { ethers, ZeroHash, type BytesLike } from "ethers";
+import { ethers, isError, ZeroHash, type BytesLike } from "ethers";
 
 type MatchedAttempt = LobbyMatch & {
     mode: NegotiationMode;
@@ -78,6 +78,8 @@ export type NegotiationOutcome =
     | { status: "retry" | "targeted-failed"; error?: unknown };
 
 export type NegotiationMode = "ordinary" | "targeted";
+
+const OPEN_GAS_LIMIT = 3_000_000;
 
 export type MatchedNegotiationOptions = {
     mode?: NegotiationMode;
@@ -457,12 +459,36 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
             Number(decoded.deadlineTimestamp)
         );
         attempt.openingSubmissionStarted = true;
+        const opening = [
+            encodedOpenChannel,
+            lowerSignature,
+            attempt.acceptedProposal.higherSignature
+        ] as const;
         try {
-            const tx = await this.submitOpening(
-                encodedOpenChannel,
-                lowerSignature,
-                attempt.acceptedProposal.higherSignature
-            );
+            // An opening that reverts in simulation would revert when mined,
+            // at this node's cost: it takes the failed-receipt path unsent.
+            // Any other simulation failure is a local submission failure.
+            try {
+                await this.simulateOpening(...opening);
+            } catch (error) {
+                if (
+                    !isError(error, "CALL_EXCEPTION") ||
+                    tryDecodeCustomError(error)?.name ===
+                        "RaceConditionChannelAlreadyOpen"
+                ) {
+                    throw error;
+                }
+                await this.ownOpeningFailed(
+                    attempt,
+                    error,
+                    "The opening simulation reverted"
+                );
+                return { status: "submitted" };
+            }
+            if (this.state.attempt !== attempt || attempt.observedOpenHandoff) {
+                return { status: "submitted" };
+            }
+            const tx = await this.submitOpening(...opening);
             if (this.state.attempt !== attempt) {
                 return { status: "submitted" };
             }
@@ -668,6 +694,20 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
         this.p2pManager.stateManager.setStatus(Status.NOT_OPENED);
     }
 
+    private async simulateOpening(
+        encodedOpenChannel: string,
+        lowerSignature: string,
+        higherSignature: string
+    ): Promise<void> {
+        await this.p2pManager.stateManager.stateChannelManagerContract.open.staticCall(
+            {
+                encodedOpenChannel,
+                signatures: [lowerSignature, higherSignature]
+            },
+            { gasLimit: OPEN_GAS_LIMIT }
+        );
+    }
+
     private async submitOpening(
         encodedOpenChannel: string,
         lowerSignature: string,
@@ -678,7 +718,7 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
                 encodedOpenChannel,
                 signatures: [lowerSignature, higherSignature]
             },
-            { gasLimit: 3_000_000 }
+            { gasLimit: OPEN_GAS_LIMIT }
         );
     }
 
@@ -921,14 +961,6 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
         );
     }
 
-    /**
-     * A failed receipt (a revert, or a failure of our own chain provider) is
-     * logged, even when its attempt already ended, and ends a current attempt.
-     * Its outcome goes to the attempt's owner: an ordinary attempt retries, and
-     * a targeted attempt whose target stayed unopened carries the error to the
-     * connect call. It is never rethrown here: this runs detached, so a
-     * rejection would have no owner and would end the runtime.
-     */
     private async observeOpeningReceipt(
         attempt: MatchedAttempt,
         tx: { wait(): Promise<unknown> }
@@ -939,37 +971,55 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
             // handling; marking the founder OPENED here would make it an
             // observer.
         } catch (error) {
-            const attemptCurrent = this.state.attempt === attempt;
-            this.logger.warn("The opening transaction failed", {
-                peerAddress: attempt.peerAddress,
-                mode: attempt.mode,
-                attemptCurrent,
-                error: errorMessage(error)
-            });
-            if (!attemptCurrent) return;
-            if (attempt.mode === "targeted") {
-                await this.p2pManager.stateManager.refreshOpenedStatusFromChain();
-                if (this.p2pManager.stateManager.status !== Status.NOT_OPENED) {
-                    await this.completeObservedTargetOpen(attempt);
-                    return;
-                }
-                await this.clearAttempt(
-                    attempt,
-                    "targeted opening receipt failed",
-                    "targeted-failed",
-                    error
-                );
-                return;
-            }
-            // The receipt may have failed on our own chain provider, so the
-            // peer is closed without a strike.
-            this.closeAttemptPeer(attempt, DisconnectPolicy.ALLOW);
-            await this.clearAttempt(
+            await this.ownOpeningFailed(
                 attempt,
-                "ordinary opening receipt failed",
-                "retry"
+                error,
+                "The opening transaction failed"
             );
         }
+    }
+
+    /**
+     * This node's own opening failed: its simulation reverted, or its receipt
+     * failed (a revert, or a failure of our own chain provider). The failure
+     * is logged, even when its attempt already ended, and ends a current
+     * attempt. Its outcome goes to the attempt's owner: an ordinary attempt
+     * retries, and a targeted attempt whose target stayed unopened carries the
+     * error to the connect call. It is never rethrown: the receipt observer
+     * runs detached, so a rejection would have no owner and would end the
+     * runtime.
+     */
+    private async ownOpeningFailed(
+        attempt: MatchedAttempt,
+        error: unknown,
+        message: string
+    ): Promise<void> {
+        const attemptCurrent = this.state.attempt === attempt;
+        this.logger.warn(message, {
+            peerAddress: attempt.peerAddress,
+            mode: attempt.mode,
+            attemptCurrent,
+            error: errorMessage(error)
+        });
+        if (!attemptCurrent) return;
+        if (attempt.mode === "targeted") {
+            await this.p2pManager.stateManager.refreshOpenedStatusFromChain();
+            if (this.p2pManager.stateManager.status !== Status.NOT_OPENED) {
+                await this.completeObservedTargetOpen(attempt);
+                return;
+            }
+            await this.clearAttempt(
+                attempt,
+                "targeted opening failed",
+                "targeted-failed",
+                error
+            );
+            return;
+        }
+        // The failure may be our own chain provider's, so the peer is closed
+        // without a strike.
+        this.closeAttemptPeer(attempt, DisconnectPolicy.ALLOW);
+        await this.clearAttempt(attempt, "ordinary opening failed", "retry");
     }
 
     private findCommittedAttempt(

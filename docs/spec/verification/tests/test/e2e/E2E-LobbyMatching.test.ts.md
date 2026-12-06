@@ -79,6 +79,13 @@ same topic. It then requires no detached error: the reverted receipt is logged a
 runtime keeps running. When the receipt-failure close spends a strike instead, the case fails on the
 strike count.
 
+The simulated-revert case uses the same staging but parks the higher peer's simulation of its own
+opening instead of the send, so the simulation runs after the deadline on a live attempt. The test chain
+accepts every deposit, so expired terms stand in for a counterparty that cannot fund. The oracle is one
+recorded `RaceConditionOpenChannelExpired` from the simulation, zero sent opening transactions, the
+attempt ended with no strike or blacklist against the lower peer, and, after the lower peer's held expiry
+runs, a fresh channel opened on the same topic with exactly one sent opening and no detached error.
+
 The too-close-deadline case shortens the lower proposer's opening window to ten seconds, below the
 higher peer's 30-second minimum, without lowering that minimum, and installs the submission hold on the
 higher peer so that any submission would be parked and counted. It waits until the higher peer
@@ -114,6 +121,7 @@ deadline before leaving the lobby.
 - `keeps a signed attempt observing the chain after a remote abort and opens on the observed submission`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P16
 - `rejects retained opening signatures submitted on chain after the SDK expired the opening terms`: REQ-ENFADM-4-2NN96F.T1.P4
 - `closes the peer without a strike and rematches when a live attempt's own opening is mined after the deadline`: REQ-NEG-4-ZQ0985.T1.P19
+- `sends no opening whose simulation reverts, closes the peer without a strike, and rematches`: REQ-NEG-4-ZQ0985.T1.P21
 - `excludes a proposer whose opening deadline leaves less than the minimum window, without submitting`: INV-NEG-1-6FW90P.T1.P11
 - `retries a targeted connect on the same runtime after a remote abort`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P17
 

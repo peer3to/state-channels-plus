@@ -1405,6 +1405,11 @@ Specified in dispute-processing stage 5
 `clearAttempt` takes the attempt it ends and does nothing when that attempt is no longer current, so a
 late opening-hook failure cannot clear its replacement.
 
+The higher peer simulates each `open` immediately before sending it; a simulated revert other than an
+already-open channel takes the failed-receipt outcome unsent, so a counterparty that cannot fund costs no
+reverted transaction, though its no-strike rematches stay unbounded in time
+([`OQ-SPEC-OPEN-3-1197S5` (Repeated reverted openings against one counterparty)](../specification/open-questions.md#oq-spec-open-3-1197s5),
+[`REQ-NEG-4-ZQ0985.T1.P21`](../specification/peer-communication/channel-negotiation.md#req-neg-4-zq0985.t1.p21)).
 A failed opening receipt is never rethrown from the detached receipt observer, so a mined revert no
 longer ends the runtime. It is always logged; an ordinary attempt closes the peer with no strike and
 rematches, a targeted attempt whose target stays unopened carries the original error to its

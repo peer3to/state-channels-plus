@@ -901,7 +901,7 @@ describe("E2E: Targeted channel join", function () {
             // still alive.
             await TestSession.settleDetached();
         } finally {
-            await higher.stub.releaseOpeningSubmission().request();
+            await higher.stub.restoreOpeningSubmission().request();
             await higher.stub
                 .restoreHeldScheduledTasks(expiryTask, false)
                 .request();
