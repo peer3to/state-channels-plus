@@ -23,7 +23,7 @@ to have settled without errors. Teardown remains leak detection rather than feat
 
 Both manager-address connections use `connectStateChannelManager` with the ABI of a test consumer
 facet: the Math example plus one consumer-defined `consumerProbe`. The client can resolve
-`consumerProbe`. A host-side custom RPC calls that hook through `StateManager.stateChannelManagerContract`
+`consumerProbe`. A host-side custom RPC calls the consumer's `deposit` hook through `StateManager.stateChannelManagerContract`
 and gets back the manager's `onlySelf` refusal, which needs the consumer fragment on the binding to
 encode the call at all; a second one calls `consumerProbe` the same way and gets the decoded `true`,
 so a consumer-defined operation still routes through the manager to the consumer facet. The same worker/runtime boundary therefore proves both
