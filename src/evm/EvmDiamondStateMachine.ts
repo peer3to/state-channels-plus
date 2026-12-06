@@ -12,7 +12,7 @@ import LocalContractExecutorSigner from "./signer/LocalContractExecutorSigner";
 import ADiamondStateMachine from "@/ADiamondStateMachine";
 import type { P2pRuntimeHostRoot } from "@/rpc/internal/roots/P2pRuntimeHostRoot";
 import { TimeConfig } from "@/types";
-import { BalanceEthersType, MessageEthersType } from "@/types/ethers";
+import { BalanceEthersType } from "@/types/ethers";
 import { Address, Bytes } from "@/types/types";
 import {
     Codec,
@@ -22,7 +22,6 @@ import {
     type LocalDiamondContract
 } from "@/utils";
 import { errorMessage } from "@/utils/errorMessage";
-import { isInvalidStateTransitionError } from "@/utils/evmErrorHandler";
 import {
     StateChannelManagerInterface,
     AStateMachine as AStateMachineContract
@@ -133,40 +132,39 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
         }
     }
 
+    /**
+     * Runs `tx` as the canonical transition, as the chain replays it:
+     * `setState` of the current state, then `stateTransition`, in one call
+     * through the local diamond. Gas depends on what the transaction already
+     * accessed, so only this shape prices the transition as the replay does.
+     * The manager returns a failure inside the machine within its full budget
+     * as `success: false`; every error is a local failure and is thrown.
+     */
     async stateTransition(tx: TransactionStruct) {
-        const encodedData = this.getEncodedCalldata("stateTransition", [tx]);
-
-        try {
-            const result = await this.contractExecutor.executeCall(
-                encodedData,
-                this.stateMachineAddress
+        const preState = await this.getState();
+        const diamond = this.localDiamondContract;
+        const result = await this.contractExecutor.executeCall(
+            ethers.getBytes(
+                diamond.interface.encodeFunctionData("replayStateTransition", [
+                    this.stateMachineAddress,
+                    preState,
+                    tx
+                ])
+            ),
+            await diamond.getAddress()
+        );
+        const [success, outboundMessages] =
+            diamond.interface.decodeFunctionResult(
+                "replayStateTransition",
+                result.returnValue
             );
-            // Decode the return values: (bool success, Message[] outboundMessages)
-            const [success, outboundMessages] =
-                ethers.AbiCoder.defaultAbiCoder().decode(
-                    ["bool", `${MessageEthersType}[]`],
-                    result.returnValue
-                );
-            return {
-                success: Boolean(success),
-                successCallback: () => this.processLogs(result.logs),
-                outboundMessages: Codec.ethersResultToObjectRecursive(
-                    outboundMessages as ethers.Result
-                ) as unknown as MessageStruct[]
-            };
-        } catch (error) {
-            // Only a failure inside the EVM is an invalid transition (and may
-            // become a fraud proof). A refusal to run under-funded, an
-            // out-of-gas of the call's own frame, or an executor/transport
-            // failure is a local failure: it is thrown, so the caller restores
-            // its state instead of judging the block.
-            if (!isInvalidStateTransitionError(error)) throw error;
-            return {
-                success: false,
-                successCallback: () => {},
-                outboundMessages: []
-            };
-        }
+        return {
+            success: Boolean(success),
+            successCallback: () => this.processLogs(result.logs),
+            outboundMessages: Codec.ethersResultToObjectRecursive(
+                outboundMessages
+            ) as unknown as MessageStruct[]
+        };
     }
 
     async runView(tx: ethers.TransactionRequest): Promise<string> {

@@ -9,6 +9,7 @@
 - [`REQ-MIRROR-1-XCY9CB` (Constrained equivalence)](../../../../specification/enforcement/local-mirror.md#req-mirror-1-xcy9cb)
 - [`REQ-MIRROR-2-E9F3TM` (Unconditional replication)](../../../../specification/enforcement/local-mirror.md#req-mirror-2-e9f3tm)
 - [`REQ-ENFSM-1-DKJCY2` (Injected context, bounded gas)](../../../../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2)
+  Partial: `stateTransition` runs in the replay's shape on the local machine's storage, so pricing that depends on what the shared on-chain machine last stored is not reproduced ([`FIND-ENFSM-GAS-1-1PBRMH`](../../../../audit/open-findings.md#find-enfsm-gas-1-1pbrmh)).
 - [`INV-SM-1-J7BP6D` (Transitions deterministic)](../../../../specification/protocol-model/state-machines.md#inv-sm-1-j7bp6d)
 - [`INV-SM-2-0FTJ2T` (getState/\_setState exact inverses)](../../../../specification/protocol-model/state-machines.md#inv-sm-2-0ftj2t)
 - [`REQ-SM-2-PHCRFR` (Canonical, deterministic, lossless serialization)](../../../../specification/protocol-model/state-machines.md#req-sm-2-phcrfr)
@@ -34,12 +35,14 @@ Mirror equivalence
 
 Invalid transition versus local failure
 
-- Setup: Build `EvmDiamondStateMachine` over a Math machine on a real executor (inline, or SDK-owned with a corrupted request) and call `stateTransition` with a reverting, an under-funded and an executor-failed transition
-- Oracle: Only the in-EVM revert returns an invalid result; the other two throw and leave the machine sum unchanged
+- Setup: Build `EvmDiamondStateMachine` over a Math machine on a real executor (inline, or SDK-owned with a corrupted request) and call `stateTransition` with a passing transition that emits an exit message, a reverting, an under-funded, an input-heavy and an executor-failed transition
+- Oracle: The passing transition returns `success: true`, its message and its post-state; only the in-machine revert returns an invalid result with the state unchanged; the others throw and leave the machine sum unchanged
 
 - [x] `UNIT-TEST-EVM-DIAMOND-SM-2-D2B2BG.P1` — a transition that reverts inside the EVM returns `success: false` with no outbound messages
 - [x] `UNIT-TEST-EVM-DIAMOND-SM-2-D2B2BG.P2` — a refusal to run under-funded is thrown, not returned as an invalid transition, and the transition does not run
 - [x] `UNIT-TEST-EVM-DIAMOND-SM-2-D2B2BG.P3` — a failed executor connection is thrown, not returned as an invalid transition, and the transition does not run
+- [x] `UNIT-TEST-EVM-DIAMOND-SM-2-D2B2BG.P4` — a passing transition returns `success: true` with its outbound messages, and the machine holds its post-state
+- [x] `UNIT-TEST-EVM-DIAMOND-SM-2-D2B2BG.P5` — an out-of-gas of the call's own frame is thrown, not returned as an invalid transition, and the transition does not run
 
 ## UNIT-TEST-EVM-DIAMOND-SM-3-G1KMVC
 
@@ -74,7 +77,7 @@ ABI encoding/decoding
 Transition result
 
 - Setup: Call `stateTransition` with transactions that succeed with zero, one and many outbound messages, with one that reverts inside the EVM, and repeat each call from the same restored state.
-- Oracle: Success returns `success: true` with the contract's messages in emitted order; an error that `isInvalidStateTransitionError` accepts returns `success: false`, no messages and a no-op `successCallback`; any other error (under-funded refusal, executor failure) is thrown; repeated calls return the same result.
+- Oracle: Success returns `success: true` with the contract's messages in emitted order; a failure inside the machine within its full budget, as the replay-shaped call through the local diamond returns it, gives `success: false` and no messages; every error of that call (under-funded refusal, out-of-gas of its own frame, executor failure) is thrown; repeated calls return the same result.
 - Specification: [`INV-SM-1-J7BP6D` (Transitions deterministic)](../../../../specification/protocol-model/state-machines.md#inv-sm-1-j7bp6d)
 - Specification tests: [`INV-SM-1-J7BP6D.T1`](../../../../specification/protocol-model/state-machines.md#inv-sm-1-j7bp6d.t1)
 

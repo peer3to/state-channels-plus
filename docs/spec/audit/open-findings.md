@@ -514,7 +514,7 @@ The sync failure rule ([`INV-SYNC-3-A7A2ED` (Fail-closed with caller-owned conse
 and no valid reduction was demonstrated to exceed an on-chain block gas limit. Local out-of-gas does not
 prove on-chain impossibility: the chain transaction can receive a different gas grant. Conversely, increasing
 the local grant or rethrowing the exception is not proof of successful on-chain replay. Existing
-[local EVM gas tests](../verification/tests/test/evm/InvalidStateTransitionError.test.ts.md) concern transition/call-frame
+[local EVM gas tests](../verification/tests/test/evm/EvmDiamondStateMachineVerdicts.test.ts.md) concern transition/call-frame
 failures, not a complete reduction admission-to-settlement guarantee.
 
 **Engineer disposition (Luka, 2026-10-07).** Address this later, not in PR #520. A valid reduction must be
@@ -2845,6 +2845,39 @@ item on it instead of closing or deleting them.
   ([`OQ-SPEC-CLOCK-1-Z8TBFE` (Keeping runtime clocks in agreement over a session)](../specification/open-questions.md#oq-spec-clock-1-z8tbfe));
 - the join candidate rule "promote on the canonical event, roll back on reorg" in
   [`OQ-10-04YNC4` (Spectate/join failure-point details)](../specification/open-questions.md#oq-10-04ync4) has no rollback to call.
+
+<a id="find-enfsm-gas-1-1pbrmh"></a>
+
+### FIND-ENFSM-GAS-1-1PBRMH
+
+**Defect:** Known limit, accepted by Luke on 2026-12-06 (PR #637); the description below was
+corrected after that acceptance. The canonical local transition runs in the replay's shape (set the
+state, then run the transition, in one call), but on the local machine's storage, which already
+holds the pre-state, so setting it leaves every slot unchanged. On chain the shared machine holds
+whatever it last stored, and `setState` is external, so anyone can write that storage before a
+replay. Under EIP-2200 a write inside the budget to a slot that setting the state changed costs 100
+on chain, against 2,900, or 20,000 from zero, locally: local is always the stricter side, by up to
+about 19,900 gas per written slot. Consequences:
+
+- a Byzantine author can make every honest peer judge a block invalid while the chain's replay over
+  steered storage passes it; the honest disputer's fraud proof then fails and the disputer is
+  slashed;
+- a transition that caps an inner call's gas can reach a different post-state on chain than locally
+  at any distance from its limit, so a fraud proof replayed over steered storage can slash an honest
+  author.
+  Storage that setting the state clears costs gas outside the budget only, so it changes how much gas
+  a replay must carry, never the verdict
+  ([`REQ-ENFSM-1-DKJCY2` (Injected context, bounded gas)](../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2),
+  [`INV-ENFSM-1-762ACD` (Replay from supplied state only)](../specification/enforcement/execution-and-consumer.md#inv-enfsm-1-762acd),
+  [EvmDiamondStateMachine.ts](../implementation/source/src/evm/EvmDiamondStateMachine.ts.md),
+  [execution-and-consumer view](../implementation/views/enforcement/execution-and-consumer.md)).
+
+**Proposed direction:** Accepted residual (Luke, 2026-12-06); whether the acceptance stands on this
+corrected description is the engineer's call. The replay-shaped evaluation removes the gap that
+applies to every transition (the state's slots being unaccessed), and
+[`REQ-ENFSM-1-DKJCY2.T1.P3`](../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2.t1.p3)
+and [`REQ-ENFSM-1-DKJCY2.T1.P29`](../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2.t1.p29)
+check agreement when both machines hold the same storage.
 
 <a id="find-mirror-1-yecyeq"></a>
 

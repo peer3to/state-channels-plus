@@ -343,13 +343,8 @@ contract StateChannelManagerProxy is StateChannelCommon {
         returns (bool, bytes memory encodedModifiedState, Message[] memory outboundMessages)
     {
         //channelId not used currently since all channels have the same SM - later they can be mapped to different ones
-        stateMachineImplementation.setState(encodedState);
-        (bool success, bytes memory response) =
-            address(stateMachineImplementation).call(abi.encodeCall(stateMachineImplementation.stateTransition, _tx));
-        if (!success) _requireFundedReplay(response);
-        if (success && response.length > 0) {
-            (, outboundMessages) = abi.decode(response, (bool, Message[]));
-        }
+        bool success;
+        (success, outboundMessages) = _executeStateTransition(stateMachineImplementation, encodedState, _tx);
         return (success, stateMachineImplementation.getState(), outboundMessages);
     }
 
@@ -389,6 +384,20 @@ contract StateChannelManagerProxy is StateChannelCommon {
     }
 
     // ********** private/internal functions **********
+
+    /// @dev Sets `encodedState` on `stateMachine` and runs `_tx` on it, in this call.
+    function _executeStateTransition(AStateMachine stateMachine, bytes memory encodedState, Transaction memory _tx)
+        internal
+        returns (bool success, Message[] memory outboundMessages)
+    {
+        stateMachine.setState(encodedState);
+        bytes memory response;
+        (success, response) = address(stateMachine).call(abi.encodeCall(stateMachine.stateTransition, _tx));
+        if (!success) _requireFundedReplay(response);
+        if (success && response.length > 0) {
+            (, outboundMessages) = abi.decode(response, (bool, Message[]));
+        }
+    }
 
     /// @dev A transition the machine rejected is an invalid transition and stays a verdict for
     /// the caller. A machine frame that refused to run without its full stipend, or that ran out
