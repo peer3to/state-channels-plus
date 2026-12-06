@@ -24,11 +24,11 @@ apart, or 15 blocks whose first four intervals are 10 s and last ten 2 s; the or
 `getBlockSpanMs(3)` on the 4-block chain (6000 ms) and on the chain one block past genesis
 (3000 ms, one second per unmeasured block).
 
-Thirteen cases drive the clock model on a private chain whose new blocks the provider polls every
+Fourteen cases drive the clock model on a private chain whose new blocks the provider polls every
 100 ms, mining blocks at chosen timestamps (the chain is the test's own); the exact-boundary cases mine at the start of a wall second and announce the block at once, so the Clock checks it within that second. A start on a
 head that is 6 s old with a block mined one second in ends in under 2.5 s with an adjustment within
 one second of zero; when the node cannot serve that block's read, the start lasts past the next
-block (2.4 s or more) and takes it. With no block, the start lasts at least the two 2 s intervals and
+block (2.4 s or more) and takes it. On 6 s blocks with a head 8 s old, the start ends between 10 and 11.5 s with an adjustment of −7 or less. With no block, the start lasts at least the two 2 s intervals and
 keeps the head's adjustment (−5 or less), and a block mined at the wall clock then brings it within
 one second of zero and the clock at least 5 s forward. A fresh start keeps adjustment 0 without
 waiting, a block one second ahead leaves it, and a block five ahead moves it to 4 or 5 (one second of announcement slack). On 1 s blocks, +1
@@ -54,6 +54,7 @@ owner stays.
 - `takes its adjustment from the next block when it starts on a stale head`: REQ-TIME-7-P2RMVT.T1.P2, REQ-TIME-7-P2RMVT.T1.P14
 - `neither corrects nor ends a stale start on a failed block read, and takes the next block`: REQ-TIME-7-P2RMVT.T1.P13
 - `keeps a stale head's adjustment when no block comes within two block intervals and moves forward on the next block`: REQ-TIME-7-P2RMVT.T1.P3, REQ-TIME-7-P2RMVT.T1.P4
+- `waits at most ten seconds for a new block when two block intervals are longer`: REQ-TIME-7-P2RMVT.T1.P15
 - `keeps the wall clock on a fresh head and leaves it for a new block within one block interval`: REQ-TIME-7-P2RMVT.T1.P1, REQ-TIME-7-P2RMVT.T1.P5
 - `moves forward for a block more than one block interval ahead of it, not for one exactly one ahead`: REQ-TIME-7-P2RMVT.T1.P9
 - `moves back for a block more than two block intervals behind it, not for one exactly two behind`: REQ-TIME-7-P2RMVT.T1.P10

@@ -206,6 +206,19 @@ describe("Clock", () => {
         chain.destroy();
     });
 
+    it("waits at most ten seconds for a new block when two block intervals are longer", async () => {
+        // 6 s blocks: two intervals are 12 s; the head is 8 s old at start
+        const chain = await createWatchedChain([6, 6, 6, 6, 6, 6, 6, 6, 6, 6]);
+        await sleep(8_000);
+
+        const started = Date.now();
+        await Clock.init(chain);
+
+        expect(Date.now() - started).to.be.within(10_000, 11_500);
+        expect(Clock.getClockAdjustmentSeconds()).to.be.at.most(-7);
+        chain.destroy();
+    });
+
     it("keeps the wall clock on a fresh head and leaves it for a new block within one block interval", async () => {
         const chain = await createWatchedChain([2, 2, 2, 2, 2, 2, 2, 2, 2, 2]);
         const started = Date.now();

@@ -382,6 +382,12 @@ block read per new block per runtime, and a start on a head older than one block
 the next block (up to two intervals). An isolated contract executor follows: the runtime sends it
 the adjustment and the held time at configuration and at every correction.
 
+**Amended (2026-12-06, engineer decision by Luke):** the start's wait is
+`min(2 × average block time, 10 s)` (`NEW_BLOCK_WAIT_MAX_MS`), as the
+[specification question's amendment](../specification/open-questions.md#oq-spec-clock-1-z8tbfe) records, and a block read by an
+announced number answered with no block moves to the next RPC endpoint (`MultiRpcProvider`), so
+block checks keep working behind a lagging first endpoint.
+
 <a id="oq-impl-sync-boundary-1-4afpkm"></a>
 
 ## OQ-IMPL-SYNC-BOUNDARY-1-4AFPKM — Same-fork outbound range in the sync payload

@@ -1,3 +1,4 @@
+import type { Logger } from "@/utils/logging/Logger";
 import { ethers } from "ethers";
 
 /**
@@ -7,6 +8,11 @@ import { ethers } from "ethers";
  * within that time.
  */
 const NEW_BLOCK_WAIT_INTERVALS = 2;
+/**
+ * The most a start waits for that block: on a chain that mines only on
+ * demand, the measured block time is the idle time between transactions.
+ */
+const NEW_BLOCK_WAIT_MAX_MS = 10_000;
 
 const wallSeconds = () => Math.floor(Date.now() / 1000);
 
@@ -45,12 +51,18 @@ class Clock {
     private readonly onBlock = (blockNumber: number) =>
         void this.checkBlock(blockNumber);
 
-    private constructor(runner: ethers.Provider) {
+    private constructor(
+        runner: ethers.Provider,
+        private readonly logger?: Logger
+    ) {
         this.provider = runner;
         this.clockAdjustmentSeconds = 0;
     }
 
-    public static async init(provider: ethers.Provider): Promise<void> {
+    public static async init(
+        provider: ethers.Provider,
+        logger?: Logger
+    ): Promise<void> {
         // A fresh session brings a fresh provider and may have destroyed the
         // old one; re-initialize instead of serving stale chain reads. Keep
         // the old instance serving until the replacement has synced: code
@@ -61,7 +73,7 @@ class Clock {
             Clock.initialization = undefined;
         }
         if (!Clock.initialization) {
-            const instance = new Clock(provider);
+            const instance = new Clock(provider, logger);
             Clock.initialization = instance
                 .syncClock()
                 .then(() => {
@@ -197,7 +209,10 @@ class Clock {
             this.newBlockChecked = resolve;
             timer = setTimeout(
                 resolve,
-                NEW_BLOCK_WAIT_INTERVALS * this.averageBlockTime! * 1000
+                Math.min(
+                    NEW_BLOCK_WAIT_INTERVALS * this.averageBlockTime! * 1000,
+                    NEW_BLOCK_WAIT_MAX_MS
+                )
             );
         });
         clearTimeout(timer);
@@ -220,10 +235,20 @@ class Clock {
         this.checkedBlockNumber = blockNumber;
         const announcedAt = wallSeconds();
         // a failed read leaves the check to the next block
-        const block = await this.provider
-            .getBlock(blockNumber)
-            .catch(() => null);
-        if (!block) return;
+        let block: ethers.Block | null = null;
+        let readError: unknown;
+        try {
+            block = await this.provider.getBlock(blockNumber);
+        } catch (error) {
+            readError = error;
+        }
+        if (!block) {
+            this.logger?.debug("Clock skipped a block check: no block read", {
+                blockNumber,
+                error: readError
+            });
+            return;
+        }
         const difference =
             block.timestamp - announcedAt - this.clockAdjustmentSeconds;
         const tolerance = Math.max(this.averageBlockTime ?? 0, 1);

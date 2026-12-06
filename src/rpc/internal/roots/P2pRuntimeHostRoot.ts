@@ -469,7 +469,10 @@ export class P2pRuntimeHostRoot<
         // provider, and disposal leaves it to the Clock instead of destroying
         // it under the sync.
         const [clockSync, reads] = await Promise.allSettled([
-            Clock.init(signer.provider!),
+            Clock.init(
+                signer.provider!,
+                this.rootLogger.child({ component: "Clock" })
+            ),
             Promise.all([
                 connectedScmContract.getAllTimes(),
                 connectedScmContract.getGasLimit(),

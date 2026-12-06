@@ -1582,6 +1582,104 @@ export async function assertMissingNumberedBlockIsAnswer(): Promise<void> {
     });
 }
 
+/**
+ * A provider whose node sockets announced a freshly mined block, the
+ * block's height, and the proxies' block read counts before `stage`.
+ */
+async function withAnnouncedBlock(
+    stage: (context: {
+        provider: MultiRpcProvider;
+        proxies: readonly RpcNodeProxy[];
+        announced: number;
+        readCounts: () => number[];
+    }) => Promise<void>
+): Promise<void> {
+    await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
+        const provider = new MultiRpcProvider(nodes, logger);
+        const funder = await testAccount(node, 0);
+        const received: number[] = [];
+        await provider.on("block", (blockNumber: number) =>
+            received.push(blockNumber)
+        );
+        await waitFor(() =>
+            proxies.every((proxy) =>
+                proxy.forwardedMethods.includes("eth_subscribe")
+            )
+        );
+        const receipt = await (
+            await funder.sendTransaction({
+                to: Wallet.createRandom().address,
+                value: NEW_ACCOUNT_VALUE
+            })
+        ).wait();
+        if (!receipt) throw new Error("Expected a mined block");
+        await waitFor(() => received.includes(receipt.blockNumber));
+        const before = proxies.map((proxy) =>
+            proxy.forwardedCount("eth_getBlockByNumber")
+        );
+        try {
+            await stage({
+                provider,
+                proxies,
+                announced: receipt.blockNumber,
+                readCounts: () =>
+                    proxies.map(
+                        (proxy, index) =>
+                            proxy.forwardedCount("eth_getBlockByNumber") -
+                            before[index]
+                    )
+            });
+        } finally {
+            await provider.removeAllListeners("block");
+        }
+    });
+}
+
+export async function assertMissingAnnouncedBlockFailsOver(): Promise<void> {
+    await withAnnouncedBlock(
+        async ({ provider, proxies, announced, readCounts }) => {
+            // the first node lags the one that announced the block
+            proxies[0].answerNextRequest("eth_getBlockByNumber", null);
+
+            const block = await provider.getBlock(announced);
+
+            expect(block?.number).to.equal(announced);
+            expect(readCounts()).to.deep.equal([1, 1]);
+        }
+    );
+}
+
+export async function assertMissingAnnouncedBlockOfEveryNodeIsFinal(): Promise<void> {
+    await withAnnouncedBlock(
+        async ({ provider, proxies, announced, readCounts }) => {
+            for (const proxy of proxies)
+                proxy.answerRequests("eth_getBlockByNumber", null);
+
+            const error = await provider.getBlock(announced).then(
+                () => undefined,
+                (failure: unknown) => failure
+            );
+
+            expect(isError(error, "UNKNOWN_ERROR")).to.equal(true);
+            // one more pass after a pause, then the failure is final
+            expect(readCounts()).to.deep.equal([2, 2]);
+        }
+    );
+}
+
+export async function assertMissingBlockAboveAnnouncedIsAnswer(): Promise<void> {
+    await withAnnouncedBlock(
+        async ({ provider, proxies, announced, readCounts }) => {
+            proxies[0].answerNextRequest("eth_getBlockByNumber", null);
+
+            const block = await provider.getBlock(announced + 1);
+
+            expect(block).to.equal(null);
+            expect(readCounts()).to.deep.equal([1, 0]);
+        }
+    );
+}
+
 export async function assertOneWarningPerOutageOfEveryNode(): Promise<void> {
     await withIsolatedHardhatNode(async (node) => {
         const nodeUrl = node._getConnection().url;

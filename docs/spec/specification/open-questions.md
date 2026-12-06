@@ -750,6 +750,16 @@ node stays stalled past its start's wait and its peers' handshake retries is sti
 genuinely skewed one. Affected layers: the [Clock](../implementation/source/src/Clock.ts.md) report
 and [`OQ-IMPL-CLOCK-1-R6W7FM` (Runtime clock offset taken once at host start)](../implementation/open-questions.md#oq-impl-clock-1-r6w7fm), the Clock unit suite and the lobby matching suite.
 
+**Amended (2026-12-06, engineer decision by Luke):** the start's wait for a new block is
+`min(2 × average block time, 10 s)`. On a chain that mines only on demand the measured block time
+is the idle time between transactions, and an unbounded wait would hold every start for twice that
+gap. Rejected: keeping the wait unbounded and documenting it, which leaves such starts arbitrarily
+slow; and skipping the wait when the measured block time is above a threshold, which drops the
+stale-head protection on slow live chains. Consequence: on a live chain whose block time is above
+5 s, a stale start keeps the head's adjustment after 10 s and moves forward at the next block. Also
+decided: a block read by an announced number answered with no block moves to the next RPC endpoint
+([`REQ-CHAINOBS-2-2NCSQ3` (One endpoint per request, with failover)](runtime/chain-observation.md#req-chainobs-2-2ncsq3)), so block checks keep working behind a lagging first endpoint.
+
 <a id="oq-spec-evidence-race-1-tknwbj"></a>
 
 ## OQ-SPEC-EVIDENCE-RACE-1-TKNWBJ — Interpreting a lost evidence race

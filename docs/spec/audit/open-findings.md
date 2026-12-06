@@ -3017,12 +3017,20 @@ have pooled it. Regressions:
 [`REQ-CHAINOBS-2-2NCSQ3.T1.P16`](../specification/runtime/chain-observation.md#req-chainobs-2-2ncsq3.t1.p16),
 [`REQ-CHAINOBS-2-2NCSQ3.T1.P17`](../specification/runtime/chain-observation.md#req-chainobs-2-2ncsq3.t1.p17).
 
-**Open design point:** which other node errors are node faults that fail over to the next node (rate
-limits, a node behind the requested block) and which are answers every node gives (a real revert,
-invalid parameters). Until decided, those answers stay final and fatal for the runtime.
+**Narrowed (2026-12-06, Luke):** a block read by a number the provider already announced, answered
+with no block, is a node behind the requested block: it fails over like the latest block read, with
+the same second pass
+([`UNIT-TEST-MULTI-RPC-1-SVGGZ5.P34`](../implementation/source/src/evm/p2pRuntime/rpcNodes/MultiRpcProvider.ts.md#unit-test-multi-rpc-1-svggz5),
+[`REQ-CHAINOBS-2-2NCSQ3.T1.P22`](../specification/runtime/chain-observation.md#req-chainobs-2-2ncsq3.t1.p22)).
 
-**Disposition:** -32603 failover for reads fixed (Luka, 2026-11-08); the remaining design points are
-recorded, not addressed now (Luka, 2026-10-31).
+**Open design point:** which other node errors are node faults that fail over to the next node (rate
+limits, a node behind the requested block for any other read) and which are answers every node gives
+(a real revert, invalid parameters). Until decided, those answers stay final and fatal for the
+runtime.
+
+**Disposition:** -32603 failover for reads fixed (Luka, 2026-11-08); a block read by an announced
+number answered with no block fixed (Luke, 2026-12-06); the remaining design points are recorded,
+not addressed now (Luka, 2026-10-31).
 
 <a id="find-integrator-1-5mf8n9"></a>
 

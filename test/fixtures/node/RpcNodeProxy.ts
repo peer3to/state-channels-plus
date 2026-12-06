@@ -368,9 +368,10 @@ export class RpcNodeProxy {
 
     /**
      * Act as a node whose head stopped at `height` until the returned resume:
-     * the block number and the latest block read as that block, and no
-     * subscription notification passes. Notifications from the stall are
-     * dropped; other reads still reach the node.
+     * the block number and the latest block read as that block, a block
+     * above it reads as no block, and no subscription notification passes.
+     * Notifications from the stall are dropped; other reads still reach the
+     * node.
      */
     stallHead(height: number): () => void {
         this.answerRequests("eth_blockNumber", toQuantity(height));
@@ -491,6 +492,19 @@ export class RpcNodeProxy {
                 : undefined;
             if (heldReplies && id !== undefined)
                 this.heldReplyIds.set(id, heldReplies);
+            // a stalled node has no block above its head
+            if (
+                method === "eth_getBlockByNumber" &&
+                id !== undefined &&
+                this.stalledHeight !== undefined &&
+                Array.isArray(params) &&
+                typeof params[0] === "string" &&
+                params[0].startsWith("0x") &&
+                Number(params[0]) > this.stalledHeight
+            ) {
+                reply({ result: null });
+                return;
+            }
             if (
                 method === "eth_getBlockByNumber" &&
                 this.stalledHeight !== undefined &&

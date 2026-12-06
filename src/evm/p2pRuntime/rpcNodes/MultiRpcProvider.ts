@@ -16,6 +16,7 @@ import {
     type Listener,
     Log,
     isError,
+    isHexString,
     makeError,
     type PerformActionRequest,
     type ProviderEvent,
@@ -33,28 +34,11 @@ type LogId = string;
 const REMEMBERED_LOG_BLOCKS = 128;
 
 /**
- * Pause before a second pass over the nodes when each answered the latest
- * block read with no block: they import a new head at about the same time.
+ * Pause before a second pass over the nodes when each answered a block read
+ * with no block where one exists: they import a new head at about the same
+ * time.
  */
-const MISSING_LATEST_BLOCK_RETRY_MS = 100;
-
-/**
- * Whether a node answered the latest block read with no block. The latest
- * block always exists, so it is a node fault: Besu answers null for an
- * instant around importing a new head. A block read by number may be null:
- * that block is not mined yet.
- */
-function isMissingLatestBlock(
-    method: string,
-    params: unknown[],
-    result: unknown
-): boolean {
-    return (
-        result == null &&
-        method === "eth_getBlockByNumber" &&
-        params[0] === "latest"
-    );
-}
+const MISSING_BLOCK_RETRY_MS = 100;
 
 /**
  * Relays one subscription from every node's socket to the provider. Sockets
@@ -115,11 +99,18 @@ class RpcNodesBlockSubscriber extends RpcNodesSocketSubscriber {
     protected readonly onEvent = (blockNumber: BlockNumber) => {
         if (this.paused || blockNumber <= this.latestBlockNumber) return;
         this.latestBlockNumber = blockNumber;
+        this.multiRpcProvider.announcedBlockNumber = Math.max(
+            this.multiRpcProvider.announcedBlockNumber,
+            blockNumber
+        );
         void this.provider.emit("block", blockNumber);
     };
 
-    constructor(provider: AbstractProvider, nodes: readonly RpcNodeProvider[]) {
-        super(provider, nodes, "block");
+    constructor(
+        private readonly multiRpcProvider: MultiRpcProvider,
+        nodes: readonly RpcNodeProvider[]
+    ) {
+        super(multiRpcProvider, nodes, "block");
     }
 }
 
@@ -188,6 +179,11 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
     private reconnects = true;
     /** Whether this outage of every node was already warned about. */
     private allNodesDownWarned = false;
+    /**
+     * The highest block a node socket announced to a block listener: every
+     * node of the chain holds it or will shortly.
+     */
+    announcedBlockNumber = -1;
     /** Requests sent so far; a slow setup's step timings count them. */
     private sentRequestCount = 0;
 
@@ -229,7 +225,7 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
     // Implements JsonRpcApiProvider._send: each request goes to the first
     // connected node and fails over to the next one when that node drops,
     // answers a read with its internal error and no revert data, or answers
-    // the latest block read with no block.
+    // a block read with no block where one exists (isMissingBlock).
     async _send(
         payload: JsonRpcPayload | Array<JsonRpcPayload>
     ): Promise<Array<JsonRpcResult | JsonRpcError>> {
@@ -311,7 +307,7 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
                     );
                     if (!sent) continue;
                     if (
-                        !isMissingLatestBlock(
+                        !this.isMissingBlock(
                             request.method,
                             params,
                             sent.result
@@ -319,7 +315,7 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
                     )
                         return { id: request.id, result: sent.result };
                     fault = missingBlock = makeError(
-                        "RPC node answered the latest block read with no block",
+                        "RPC node answered a block read with no block where one exists",
                         "UNKNOWN_ERROR",
                         { request }
                     );
@@ -337,7 +333,7 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
             if (missingBlock) {
                 if (hasRetriedMissingBlock) throw missingBlock;
                 hasRetriedMissingBlock = true;
-                await sleep(MISSING_LATEST_BLOCK_RETRY_MS);
+                await sleep(MISSING_BLOCK_RETRY_MS);
                 continue;
             }
             // destroyed while the request was on a node
@@ -350,6 +346,28 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
                 );
             await this.waitForConnectedNode();
         }
+    }
+
+    /**
+     * Whether a node answered a block read with no block where one exists:
+     * the latest block always does (Besu answers null for an instant around
+     * importing a new head), and so does an announced height (the node lags
+     * the one that announced it). Any other block read by number may be
+     * null: that block is not mined yet.
+     */
+    private isMissingBlock(
+        method: string,
+        params: unknown[],
+        result: unknown
+    ): boolean {
+        if (result != null || method !== "eth_getBlockByNumber") return false;
+        const [block] = params;
+        return (
+            block === "latest" ||
+            (typeof block === "string" &&
+                isHexString(block) &&
+                Number(block) <= this.announcedBlockNumber)
+        );
     }
 
     private assertServing(method: string): void {

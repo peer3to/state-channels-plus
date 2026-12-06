@@ -1,6 +1,10 @@
 import { sleep } from "@/utils";
 import { RpcNodeProxy } from "@test/fixtures/node/RpcNodeProxy";
-import { MathTestSession as TestSession } from "@test/harness";
+import {
+    MathTestSession as TestSession,
+    resolveTestTimeConfig
+} from "@test/harness";
+import { slotAccountIndex } from "@test/harness/core/slotAccounts";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { AbiCoder, keccak256, toQuantity } from "ethers";
@@ -157,6 +161,43 @@ describe("E2E: Multiple RPC nodes", function () {
         expect(
             proxy.forwardedCount("eth_getLogs") - getLogsBeforeRestore
         ).to.be.at.least(2);
+    });
+
+    it("keeps a runtime's clock on chain time through the second RPC node when the first one's head stopped before the start", async function () {
+        const h = TestSession.getHarness();
+        const lagging = 2;
+        await h.setup(2, {
+            autoConnect: false,
+            rpcNodeProxiesByPeer: { [lagging]: 2 },
+            // each peer keeps its own Clock: inline peers share one process Clock
+            configOverrides: { RUN_SDK_IN_THREAD: true }
+        });
+        const { agreementTime } = resolveTestTimeConfig();
+        const [first, second] = await h.startRpcNodeProxies(lagging);
+        // the first node stops at the current head and ages past the
+        // agreement window; the second keeps announcing new blocks
+        first.stallHead(await h.provider.getBlockNumber());
+        await sleep(agreementTime * 3 * 1000);
+        await h.createPeer(lagging, h.signerFor(slotAccountIndex(lagging)));
+        const clockGap = async () =>
+            (await h
+                .control(h.peers[0])
+                .query.getClockTimeInSeconds()
+                .request()) -
+            (await h
+                .control(h.peers[lagging])
+                .query.getClockTimeInSeconds()
+                .request());
+
+        await waitFor(
+            async () => Math.abs(await clockGap()) <= 1,
+            h.event.protocolEventTimeoutMs(),
+            200
+        );
+        // the first node had no block above its head: the reads went on
+        expect(second.forwardedCount("eth_getBlockByNumber")).to.be.greaterThan(
+            0
+        );
     });
 
     it("delivers every event exactly once and keeps sending through the second RPC node when the first is cut", async function () {
