@@ -118,7 +118,8 @@ Clock-owned provider on dispose
 
 Own provider closed on dispose
 
-- Setup: Inline, init the Clock with another runtime's provider; an ethers transaction wait on this runtime's proxied provider whose head read is held at the proxy; hold the disposal inside the provider's close after its listeners are removed, then let it go on and release the head read
-- Oracle: No rejection is left unhandled, the disposal completes, and the provider and its nodes end destroyed
+- Setup: Inline, init the Clock with another runtime's provider; an ethers transaction wait on this runtime's proxied provider whose head read is held at the proxy; hold the disposal inside the provider's close after its listeners are removed, then let it go on and release the head read; or a read on that provider its node proxy swallows
+- Oracle: No rejection is left unhandled, the disposal completes, and the provider and its nodes end destroyed; with the swallowed read, the disposal completes no earlier than the 5 s close bound and before twice it, and the read rejects as cancelled
 
 - [x] `UNIT-TEST-HOST-CLOSED-PROVIDER-1-PSCC8X.P1` — inline: a transaction wait's head read in flight at the close is answered before the provider is destroyed
+- [x] `UNIT-TEST-HOST-CLOSED-PROVIDER-1-PSCC8X.P2` — inline: a read its node never answers is rejected and the disposal completes at the close bound

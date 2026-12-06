@@ -5,6 +5,7 @@ import {
     assertClockOwnedProviderReleasedOnDispose,
     assertDisposeAfterErrorUploadsVmLogs,
     assertDisposeClosesProviderAfterHeadRead,
+    assertDisposeEndsAtProviderCloseBound,
     assertDisposeFlushWithinDisposeBound,
     assertProviderShutdownOrder,
     assertVmThreadEndCancelsHeldUpload,
@@ -52,5 +53,8 @@ describe("StateManager abort", function () {
     });
     it("answers a transaction wait's head read in flight when disposal closes its own provider, then destroys it", async function () {
         await assertDisposeClosesProviderAfterHeadRead();
+    });
+    it("completes the disposal at the provider close bound when a node never answers a read on its own provider", async function () {
+        await assertDisposeEndsAtProviderCloseBound();
     });
 });

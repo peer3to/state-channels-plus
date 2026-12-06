@@ -5,7 +5,9 @@ import {
     runtimeIsClosed
 } from "./RuntimeRootObservation";
 import Clock from "@/Clock";
-import MultiRpcProvider from "@/evm/p2pRuntime/rpcNodes/MultiRpcProvider";
+import MultiRpcProvider, {
+    CLOSE_ANSWER_TIMEOUT_MS
+} from "@/evm/p2pRuntime/rpcNodes/MultiRpcProvider";
 import { Status } from "@/types";
 import { sleep } from "@/utils";
 import { config } from "@/utils/config";
@@ -24,7 +26,7 @@ import { slotAccountIndex } from "@test/harness/core/slotAccounts";
 import { deferred } from "@test/utils/deferred";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
-import { type WebSocketProvider } from "ethers";
+import { ethers, type WebSocketProvider } from "ethers";
 
 /** Longer than the first reconnect delay of a node that still reconnects. */
 const RECONNECT_ABSENCE_WINDOW_MS = 1_000;
@@ -558,6 +560,41 @@ export async function assertDisposeClosesProviderAfterHeadRead(): Promise<void> 
     expect(provider.nodes.map((rpcNode) => rpcNode.destroyed)).to.deep.equal(
         provider.nodes.map(() => true)
     );
+}
+
+/**
+ * A runtime whose provider the Clock does not read through is disposed
+ * while its node proxy swallows a read on that provider: the disposal
+ * completes at the close bound and the read is rejected as cancelled.
+ */
+export async function assertDisposeEndsAtProviderCloseBound(): Promise<void> {
+    const h = MathTestSession.getHarness();
+    const proxied = 2;
+    await h.lifecycle.start(3, 0, {
+        configOverrides: {
+            RUN_SDK_IN_THREAD: false,
+            VM_DEDICATED_THREAD: false
+        },
+        rpcNodeProxiesByPeer: { [proxied]: 1 }
+    });
+    const [proxy] = h.getRpcNodeProxies(proxied);
+    const provider = inlineProviderOf(h, proxied);
+    await Clock.init(inlineProviderOf(h, 0));
+    proxy.swallowRequests("eth_getBalance");
+    const read = provider.getBalance(ethers.ZeroAddress).then(
+        () => undefined,
+        (failure: unknown) => failure
+    );
+    await waitFor(() => proxy.forwardedMethods.includes("eth_getBalance"));
+    const startedAt = Date.now();
+
+    await h.getPeer(proxied).p2pInstance.dispose();
+
+    const disposedAfterMs = Date.now() - startedAt;
+    expect(disposedAfterMs).to.be.at.least(CLOSE_ANSWER_TIMEOUT_MS);
+    expect(disposedAfterMs).to.be.lessThan(CLOSE_ANSWER_TIMEOUT_MS * 2);
+    expect(provider.destroyed).to.equal(true);
+    expect(ethers.isError(await read, "UNSUPPORTED_OPERATION")).to.equal(true);
 }
 
 /**
