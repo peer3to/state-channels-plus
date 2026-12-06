@@ -46,6 +46,8 @@ Terms integrity and completion
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P28` — a remote abort ends a targeted attempt as targeted-failed with no strike
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P29` — a duplicate abort for an ended attempt is rejected
 - [ ] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P30` — a silent initiator, a committed-peer loss, and an expired signed opening each record one strike and no verdict
+- [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P31` — a receipt that fails after its attempt ended is logged as not current, changes no attempt, and leaves no detached rejection
+- [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P32` — a targeted receipt failure while the target is unopened ends the attempt as targeted-failed carrying the error, with no detached rejection
 
 ## UNIT-TEST-OPEN-CHANNEL-NEGOTIATION-SERVICE-32-8V0VCD
 

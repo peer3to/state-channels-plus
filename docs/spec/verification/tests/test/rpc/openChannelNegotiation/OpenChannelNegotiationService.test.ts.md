@@ -25,8 +25,9 @@ The worker-hosted component probes cover deferred replay, local channel-ID deriv
 - `targeted open during local signature wait skips transaction submission`: REQ-TJOIN-2-MFWADG.T1.P4
 - `negotiation probe settles at the observed-open handoff boundary`: none
 - `tx wait rejection becomes observed-open handoff when the targeted channel opened`: REQ-TJOIN-2-MFWADG.T1.P5
-- `tx wait rejection ends a targeted attempt as targeted-failed while the target is unopened, with no detached rejection`: none
+- `tx wait rejection ends a targeted attempt as targeted-failed carrying the error while the target is unopened, with no detached rejection`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P32
 - `ordinary derived-ID receipt rejection does not become an observed-open handoff, retries, and leaves no detached rejection`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P25, REQ-NEG-4-ZQ0985.T1.P18
+- `a receipt that fails after its attempt ended is logged as not current and leaves no detached rejection`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P31
 - `clears the selected ID after an unsigned ordinary failure and resumes matching`: none
 - `matched negotiation ignores expired matchmaking timeout`: none
 - `submitted opening transaction ignores expired matchmaking timeout`: none

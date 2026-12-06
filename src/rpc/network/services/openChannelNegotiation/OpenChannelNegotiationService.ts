@@ -71,7 +71,11 @@ type MatchedAttempt = LobbyMatch & {
 export type NegotiationOutcome =
     | { status: "opened"; result: LobbyJoinResult }
     | { status: "observed-target-open"; channelId: string }
-    | { status: "retry" | "targeted-failed" };
+    /**
+     * `error` is set only when a targeted attempt's own opening receipt failed
+     * while the target stayed unopened; the connect call rethrows it.
+     */
+    | { status: "retry" | "targeted-failed"; error?: unknown };
 
 export type NegotiationMode = "ordinary" | "targeted";
 
@@ -827,7 +831,8 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
     private async clearAttempt(
         attempt: MatchedAttempt,
         reason: string,
-        outcome: "retry" | "targeted-failed"
+        outcome: "retry" | "targeted-failed",
+        error?: unknown
     ): Promise<void> {
         if (this.state.attempt !== attempt) return;
         this.logger.info("Negotiation attempt cleared", { reason });
@@ -840,7 +845,7 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
                     : Status.NOT_OPENED
             );
         }
-        attempt.resolveOutcome({ status: outcome });
+        attempt.resolveOutcome({ status: outcome, error });
     }
 
     private completeOpenedAttempt(attempt: MatchedAttempt): void {
@@ -917,10 +922,12 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
     }
 
     /**
-     * A failed receipt (a revert, or a failure of our own chain provider) ends
-     * the attempt; its outcome goes to the attempt's owner and the error is
-     * logged. It is not rethrown: this runs detached, so a rejection here has
-     * no owner and would end the runtime instead of retrying.
+     * A failed receipt (a revert, or a failure of our own chain provider) is
+     * logged, even when its attempt already ended, and ends a current attempt.
+     * Its outcome goes to the attempt's owner: an ordinary attempt retries, and
+     * a targeted attempt whose target stayed unopened carries the error to the
+     * connect call. It is never rethrown here: this runs detached, so a
+     * rejection would have no owner and would end the runtime.
      */
     private async observeOpeningReceipt(
         attempt: MatchedAttempt,
@@ -932,12 +939,14 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
             // handling; marking the founder OPENED here would make it an
             // observer.
         } catch (error) {
-            if (this.state.attempt !== attempt) return;
+            const attemptCurrent = this.state.attempt === attempt;
             this.logger.warn("The opening transaction failed", {
                 peerAddress: attempt.peerAddress,
                 mode: attempt.mode,
+                attemptCurrent,
                 error: errorMessage(error)
             });
+            if (!attemptCurrent) return;
             if (attempt.mode === "targeted") {
                 await this.p2pManager.stateManager.refreshOpenedStatusFromChain();
                 if (this.p2pManager.stateManager.status !== Status.NOT_OPENED) {
@@ -947,7 +956,8 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
                 await this.clearAttempt(
                     attempt,
                     "targeted opening receipt failed",
-                    "targeted-failed"
+                    "targeted-failed",
+                    error
                 );
                 return;
             }

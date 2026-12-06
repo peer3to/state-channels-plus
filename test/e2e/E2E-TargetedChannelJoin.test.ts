@@ -819,6 +819,106 @@ describe("E2E: Targeted channel join", function () {
         ).to.deep.equal([true, true]);
     });
 
+    it("a targeted connect whose own opening reverts rejects with that error, strikes no one, and a fresh connect opens", async function () {
+        const { h, channelId, targeted } = await unopened(
+            "target-reverted-own-opening"
+        );
+        const [lowerIndex, higherIndex] = h.network.lobbyRoleIndices();
+        const lowerPeer = h.getPeer(lowerIndex);
+        const higherPeer = h.getPeer(higherIndex);
+        const lower = h.control(lowerPeer);
+        const higher = h.control(higherPeer);
+        const expiryTask = "opening payload expiry observation";
+
+        // The lower proposer's terms expire a few seconds after it signs
+        // them, the higher peer accepts that short window once and parks its
+        // submission, and both expiry observations are held, so the higher
+        // peer's own opening is mined after the deadline on a live attempt.
+        await lower.stub.stubShortOpeningDeadline(6).request();
+        await higher.stub.stubLowerOpeningMinimumWindow(1).request();
+        await higher.stub.stubHoldOpeningSubmission().request();
+        await lower.stub.stubHoldScheduledTasks(expiryTask).request();
+        await higher.stub.stubHoldScheduledTasks(expiryTask).request();
+        try {
+            const connects = [lowerPeer, higherPeer].map((peer) =>
+                targeted.connect(peer, channelId, { autoOpen: true })
+            );
+            const [lowerConnect, higherConnect] = connects.map((connect) =>
+                connect.then(
+                    (value) => ({ value }),
+                    (error: unknown) => ({ error })
+                )
+            );
+            await waitFor(
+                async () =>
+                    (await higher.stub
+                        .getHeldOpeningSubmissionCount()
+                        .request()) === 1,
+                h.event.protocolEventTimeoutMs({ withFirstBlockGrace: true })
+            );
+            const deadline = await lower.stub
+                .getShortOpeningDeadline()
+                .request();
+            if (deadline === null) expect.fail("terms were not shortened");
+            await h.event.waitForChainTimeAfter(deadline);
+            await higher.stub.releaseOpeningSubmission().request();
+
+            // The higher peer's connect call owns the revert.
+            const higherResult = await higherConnect;
+            if (!("error" in higherResult))
+                expect.fail("the reverted opening did not reject the connect");
+            // A mined receipt's error carries no revert data (ethers reports
+            // data=null), so the stub's replay below names the revert.
+            expect(String(higherResult.error)).to.contain(
+                "transaction execution reverted"
+            );
+            expect(
+                await higher.stub.getOpeningSubmissionRejections().request()
+            ).to.deep.equal(["RaceConditionOpenChannelExpired"]);
+            // The target stays selected and unopened, and the revert is not
+            // the lower peer's fault.
+            expect(await higher.query.getChannelId().request()).to.equal(
+                channelId
+            );
+            expect(await status(h, higherIndex)).to.equal(Status.NOT_OPENED);
+            expect(
+                await higher.query.getStrikes(lowerPeer.address).request()
+            ).to.equal(0);
+            expect(
+                await higher.query.isBlacklisted(lowerPeer.address).request()
+            ).to.equal(false);
+
+            // The lower peer's held expiry ends its signed attempt: its
+            // connect settles false.
+            await higher.stub
+                .restoreHeldScheduledTasks(expiryTask, false)
+                .request();
+            await lower.stub
+                .restoreHeldScheduledTasks(expiryTask, true)
+                .request();
+            expect(await lowerConnect).to.deep.equal({ value: false });
+            // No detached error: the runtime that paid for the revert is
+            // still alive.
+            await TestSession.settleDetached();
+        } finally {
+            await higher.stub.releaseOpeningSubmission().request();
+            await higher.stub
+                .restoreHeldScheduledTasks(expiryTask, false)
+                .request();
+            await lower.stub
+                .restoreHeldScheduledTasks(expiryTask, false)
+                .request();
+        }
+        // Another explicit same-ID connect opens the target.
+        expect(
+            await Promise.all(
+                [lowerPeer, higherPeer].map((peer) =>
+                    targeted.connect(peer, channelId, { autoOpen: true })
+                )
+            )
+        ).to.deep.equal([true, true]);
+    });
+
     it("starts a fresh same-ID targeted attempt only after another explicit call", async function () {
         const { h, channelId, targeted } = await unopened(
             "target-explicit-retry"

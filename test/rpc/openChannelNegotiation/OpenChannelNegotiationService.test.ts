@@ -403,13 +403,25 @@ describe("OpenChannelNegotiationService", function () {
         expect(result.detachedErrors).to.equal(0);
     });
 
-    it("tx wait rejection ends a targeted attempt as targeted-failed while the target is unopened, with no detached rejection", async function () {
+    it("tx wait rejection ends a targeted attempt as targeted-failed carrying the error while the target is unopened, with no detached rejection", async function () {
         const result = await probeTargetedNegotiationRaces();
 
         expect(result.unopenedReceiptOutcome).to.equal("targeted-failed");
-        // The outcome reaches the attempt's owner; a detached rejection would
-        // have no owner and end the runtime.
+        // The original error goes to the attempt's owner, which rethrows it
+        // from the connect call; a detached rejection would have no owner and
+        // end the runtime.
+        expect(result.unopenedReceiptOutcomeError).to.contain(
+            "targeted receipt failed while unopened"
+        );
         expect(result.unopenedReceiptError).to.equal("");
+        expect(result.unopenedReceiptWarnings).to.deep.equal([
+            {
+                peerAddress: result.unopenedReceiptPeerAddress,
+                mode: "targeted",
+                attemptCurrent: true,
+                error: "targeted receipt failed while unopened"
+            }
+        ]);
         expect(result.unopenedReceiptPeerBlacklisted).to.equal(false);
         expect(result.unopenedReceiptTargetRetained).to.equal(true);
     });
@@ -418,14 +430,40 @@ describe("OpenChannelNegotiationService", function () {
         const result = await probeTargetedNegotiationRaces();
 
         expect(result.ordinaryReceiptOutcome).to.equal("retry");
-        // A reverted opening (e.g. a participant that cannot pay its deposit)
-        // retries; a detached rejection would end the runtime instead.
+        // A reverted opening retries; a detached rejection would end the
+        // runtime instead.
         expect(result.ordinaryReceiptError).to.equal("");
+        expect(result.ordinaryReceiptWarnings).to.deep.equal([
+            {
+                peerAddress: result.ordinaryReceiptPeerAddress,
+                mode: "ordinary",
+                attemptCurrent: true,
+                error: "ordinary receipt failure"
+            }
+        ]);
         // The receipt may have failed on our own chain provider, so the peer
         // keeps its standing: no verdict and no strike.
         expect(result.ordinaryReceiptPeerBlacklisted).to.equal(false);
         expect(result.ordinaryReceiptStrikes).to.equal(0);
         expect(result.ordinaryReceiptChannelCleared).to.equal(true);
+    });
+
+    it("a receipt that fails after its attempt ended is logged as not current and leaves no detached rejection", async function () {
+        const result = await probeTargetedNegotiationRaces();
+
+        // The payload expiry ended the attempt first; the late failure
+        // changes nothing but is still logged.
+        expect(result.staleReceiptExpiryOutcome).to.equal("retry");
+        expect(result.staleReceiptAttemptCleared).to.equal(true);
+        expect(result.staleReceiptError).to.equal("");
+        expect(result.staleReceiptWarnings).to.deep.equal([
+            {
+                peerAddress: result.staleReceiptPeerAddress,
+                mode: "ordinary",
+                attemptCurrent: false,
+                error: "stale receipt failure"
+            }
+        ]);
     });
 
     it("clears the selected ID after an unsigned ordinary failure and resumes matching", async function () {
