@@ -134,6 +134,18 @@ class PingRpcMethods extends ANetworkRpcMethods<PingService> {
         throw new Error("consumer deposit hook was callable from outside");
     }
 
+    /** Calls the consumer-defined `consumerProbe` through the host's manager binding. */
+    public async callConsumerProbe(
+        encodedJoinChannel: string
+    ): Promise<boolean> {
+        const joinChannel = Codec.decode(encodedJoinChannel, Type.JoinChannel);
+        const contract: ethers.BaseContract =
+            this.service.p2pManager.stateManager.stateChannelManagerContract;
+        return Boolean(
+            await contract.getFunction("consumerProbe").staticCall(joinChannel)
+        );
+    }
+
     public never(): Promise<string> {
         return new Promise(() => {});
     }

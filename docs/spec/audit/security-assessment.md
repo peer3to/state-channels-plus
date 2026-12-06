@@ -814,7 +814,8 @@ Unit evidence uses a token-custody consumer and checks real balances for the ref
 [`UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P41`](../implementation/source/contracts/V1/StateChannelDiamondProxy/StateChannelManagerProxy.sol.md#unit-test-manager-proxy-2-kjrmb8), [`UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P42`](../implementation/source/contracts/V1/StateChannelDiamondProxy/StateChannelManagerProxy.sol.md#unit-test-manager-proxy-2-kjrmb8)), for the self-call
 that still passes ([`UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P43`](../implementation/source/contracts/V1/StateChannelDiamondProxy/StateChannelManagerProxy.sol.md#unit-test-manager-proxy-2-kjrmb8)) and for open, join, exit and close; a walk
 of the compiled hook ABI ([`UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P44`](../implementation/source/contracts/V1/StateChannelDiamondProxy/StateChannelManagerProxy.sol.md#unit-test-manager-proxy-2-kjrmb8)) fails if a new hook is left out of
-the refusal, and the custom-RPC E2E now sees the refusal through the SDK's manager binding.
+the refusal, and the custom-RPC E2E now sees the refusal through the SDK's manager binding and a
+consumer-defined operation still routing through it ([`REQ-ENFSM-2-G4HBKG.T1.P7`](../specification/enforcement/execution-and-consumer.md#req-enfsm-2-g4hbkg.t1.p7)).
 
 Residual risk: a self-call by the manager still reaches a hook, which is the manager's own code inside
 the same trust boundary. An integrator's own custom operation that moves funds under a different

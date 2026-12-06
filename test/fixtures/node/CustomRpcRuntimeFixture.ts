@@ -1,6 +1,6 @@
 // @spec-test-coverage-ignore: fixture support; executable evidence belongs to its calling test declarations.
-import MathConsumerFacetArtifact from "../../../artifacts/contracts/V1/examples/MathStateMachine/MathConsumerFacet.sol/MathConsumerFacet.json";
 import MathStateMachineArtifact from "../../../artifacts/contracts/V1/examples/MathStateMachine/MathStateMachine.sol/MathStateMachine.json";
+import ProbeConsumerFacetArtifact from "../../../artifacts/contracts/V1/helpers/ProbeConsumerFacet.sol/ProbeConsumerFacet.json";
 import { DEFAULT_MAX_CHANNEL_PARTICIPANTS } from "../../../scripts/V1/deploy";
 import { deployFullStack } from "../../../scripts/V1/deploy";
 import { EvmStateMachine } from "@/evm";
@@ -102,7 +102,7 @@ export async function assertCustomRpcRuntimeFlow(
         // Deploy the shared on-chain stack once.
         const scmDeployment = await deployFullStack(deployerSigner, {
             stateMachineArtifact: MathStateMachineArtifact,
-            consumerFacetArtifact: MathConsumerFacetArtifact,
+            consumerFacetArtifact: ProbeConsumerFacetArtifact,
             stateMachineArgs: [5_000_000, DEFAULT_MAX_CHANNEL_PARTICIPANTS],
             consumerFacetArgs: [],
             timeConfig: TEST_TIME_CONFIG,
@@ -124,7 +124,7 @@ export async function assertCustomRpcRuntimeFlow(
             const scm = connectStateChannelManager(
                 scmDeployment.address,
                 runtimeSigner,
-                MathConsumerFacetArtifact.abi
+                ProbeConsumerFacetArtifact.abi
             );
             const stateMachineTemplate = MathStateMachine__factory.connect(
                 ethers.ZeroAddress,
@@ -164,9 +164,9 @@ export async function assertCustomRpcRuntimeFlow(
 
         const clientManagerInterface: ethers.Interface =
             peer0.stateChannelManagerContract.interface;
-        expect(clientManagerInterface.getFunction("deposit")).to.not.equal(
-            null
-        );
+        expect(
+            clientManagerInterface.getFunction("consumerProbe")
+        ).to.not.equal(null);
         const consumerJoin = createJoinChannelTestObject(
             peer0Address,
             "custom-rpc-consumer-abi"
@@ -178,6 +178,14 @@ export async function assertCustomRpcRuntimeFlow(
                 )
                 .request({ timeoutMs: TEST_PROTOCOL_TIMEOUT_MS })
         ).to.equal("Only self (facet) can call this (diamond) function");
+        // A consumer-defined operation still routes through the manager to the consumer facet.
+        expect(
+            await peer0.hostRpc.pingService
+                .callConsumerProbe(
+                    ethers.hexlify(Codec.encode(consumerJoin, Type.JoinChannel))
+                )
+                .request({ timeoutMs: TEST_PROTOCOL_TIMEOUT_MS })
+        ).to.equal(true);
 
         // Open a channel with both participants, driven entirely from the
         // client side (connectToChannel forwards over the port; the host wires

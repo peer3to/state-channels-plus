@@ -21,13 +21,15 @@ dispatch).
 The test quiesces both runtime hosts before returning and requires the detached connect operations
 to have settled without errors. Teardown remains leak detection rather than feature cleanup.
 
-Both manager-address connections use `connectStateChannelManager` with the consumer facet ABI. The
-client can resolve `deposit`, and a host-side custom RPC calls that consumer hook through
-`StateManager.stateChannelManagerContract` and gets back the manager's `onlySelf` refusal, which
-needs the consumer fragment on the binding to encode the call at all. The same worker/runtime boundary therefore proves both
+Both manager-address connections use `connectStateChannelManager` with the ABI of a test consumer
+facet: the Math example plus one consumer-defined `consumerProbe`. The client can resolve
+`consumerProbe`. A host-side custom RPC calls that hook through `StateManager.stateChannelManagerContract`
+and gets back the manager's `onlySelf` refusal, which needs the consumer fragment on the binding to
+encode the call at all; a second one calls `consumerProbe` the same way and gets the decoded `true`,
+so a consumer-defined operation still routes through the manager to the consumer facet. The same worker/runtime boundary therefore proves both
 runtime sides keep SDK and consumer ABI fragments during a complete two-peer setup.
 
 ## Tests
 
-- `lets an inline client drive self and peer RPC with failure recovery`: REQ-RPC-1-FF89Z0.T1.P1, UNIT-TEST-RESOLVE-CUSTOM-RPC-1-TQ6BP6.P1, UNIT-TEST-RPC-HANDLER-1-8BP2K8.P4, UNIT-TEST-RPC-HANDLER-1-8BP2K8.P11, UNIT-TEST-RPC-HANDLER-1-8BP2K8.P15, INTEGRATION-TEST-RPC-5-ACP2QT.P4, UNIT-TEST-MANAGER-BINDING-1-WB503Z.P8
+- `lets an inline client drive self and peer RPC with failure recovery`: REQ-RPC-1-FF89Z0.T1.P1, UNIT-TEST-RESOLVE-CUSTOM-RPC-1-TQ6BP6.P1, UNIT-TEST-RPC-HANDLER-1-8BP2K8.P4, UNIT-TEST-RPC-HANDLER-1-8BP2K8.P11, UNIT-TEST-RPC-HANDLER-1-8BP2K8.P15, INTEGRATION-TEST-RPC-5-ACP2QT.P4, UNIT-TEST-MANAGER-BINDING-1-WB503Z.P8, REQ-ENFSM-2-G4HBKG.T1.P7
 - `lets a worker client drive self and peer RPC with failure recovery`: none
