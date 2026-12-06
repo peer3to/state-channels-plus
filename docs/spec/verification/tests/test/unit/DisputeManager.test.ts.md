@@ -52,7 +52,7 @@ sees no send.
 The `fraud-proof replay gas limit` describe (staging in `test/fixtures/ReplayGasLimitStaging.ts`)
 sends real fraud-proof transactions. A record-only stub scales the chain's `estimateGas` answer (the
 provider's, without the signer's headroom) for the fraud-proof sends (`stubScaleReplayGasEstimates`):
-to one tenth (the dispute) or one half (the refutation kill, about the gas it spends), standing in
+to one tenth (the dispute) or one fifth (the refutation kill, on a 2M transition budget), standing in
 for an estimator that reports only the gas a run spends, to a large multiple, or left at the real
 estimate. Another stub records or fails the
 `getStateTransitionReplayGas` reads (`stubRecordReplayGasReads`). Replaying kills refute a timeout
@@ -63,8 +63,11 @@ proof is a `TimeoutCalldataPosted` refutation, whose apply replays the posted bl
 the recorded estimate, the exact `gasLimit` of the recorded multicall or dispute-fraud-proof apply
 (the recorded estimate plus the replay gas; the block gas limit when a stubbed block read answers
 16M; `MAX_TRANSACTION_GAS` when the estimate is scaled past it), the apply mined without error, the
-disputer in the on-chain slash set and, for the timeout refutations, the timeout dispute no longer committed. The one-half kill
-shows that the sum still lands when the estimate misses the unused replay budget. One replaying kill runs
+disputer in the on-chain slash set and, for the timeout refutations, the timeout dispute no longer committed. The one-fifth kill
+shows that the sum still lands when the estimate misses the unused replay budget: the chain's
+estimate includes the replay requirement, so a fifth of it is below the gas the kill uses (about
+563k against 685k on Hardhat and 1.52M on the parachain), and the test asserts the kill's mined gas
+use from the peer's gas usage table is above its estimate. One replaying kill runs
 on a poker-sized 6.5M transition budget and asserts the declared limit is within
 `MAX_TRANSACTION_GAS` and the kill lands. A kill of a spam dispute, whose `InvalidDisputeReason`
 proof replays nothing, is sent at exactly its estimate plus the signer's headroom and slashes the
