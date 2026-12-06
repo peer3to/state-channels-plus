@@ -798,8 +798,9 @@ that rejects the zero receiver (for example an ERC-20 `safeTransfer`) blocks the
 and the last leaver's exit until it is fixed. The consumer cannot tell which channel a residual came
 from. A consumer without the caller check lets anyone move pooled custody to its residual destination
 through the fallback; that exposure predates the close-out, since participant exits are reachable the
-same way. All are the integrator's obligation, stated at the consumer-adapter boundary. The poker
-consumer routes the zero-address exit to its treasury with a non-reverting transfer.
+same way. All are the integrator's obligation, stated at the consumer-adapter boundary. The poker consumer,
+`PokerConsumerFacet.withdraw` in peer3to/poker-contracts, commit `06ce39b9603584f168e2d007455adb649266efc2` (`contracts/sdk/PokerConsumerFacet.sol`),
+routes `participant == address(0)` to its treasury with a non-reverting `trySafeTransfer`.
 
 ## Milestone-only proof update — current assessment
 

@@ -267,7 +267,8 @@ abstract contract DiamondHarness is Test {
         snapshots[0] = nextSnapshot;
     }
 
-    /// one outbound block after the chain snapshot's outbound head, holding one EXIT of `amount` to `participant`
+    /// one outbound block after the chain snapshot's outbound head, holding one EXIT of `amount` to `participant`;
+    /// its `totalBalance` is the running withdrawal total, as production builds it
     function _exitBlock(bytes32 channelId, address participant, uint256 amount)
         internal
         view
@@ -285,7 +286,7 @@ abstract contract DiamondHarness is Test {
             balance: balance,
             data: abi.encode(ExitChannel({participant: participant, balance: balance}))
         });
-        outbound[0].totalBalance = balance;
+        outbound[0].totalBalance = Balance({amount: head.totalWithdrawals.amount + amount, data: ""});
     }
 
     /// one-block milestone authored by `pks[0]` and co-signed by the rest
