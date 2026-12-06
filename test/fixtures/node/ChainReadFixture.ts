@@ -54,6 +54,16 @@ export function failureOfFixedNodeAnswer(): Promise<unknown> {
     );
 }
 
+/** The node answers the call with -32005 limit exceeded, as a rate-limiting endpoint does. */
+export function failureOfLimitExceeded(): Promise<unknown> {
+    return failureOfCall(({ proxies }) =>
+        proxies[0].rejectRequests("eth_call", {
+            code: -32005,
+            message: "limit exceeded"
+        })
+    );
+}
+
 /** The node answers the call with -32603 and no revert data. */
 export function failureOfInternalErrorWithoutData(): Promise<unknown> {
     return failureOfCall(({ proxies }) =>

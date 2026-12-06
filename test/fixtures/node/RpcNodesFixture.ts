@@ -1698,6 +1698,24 @@ export async function assertHeaderNotFoundFailsReadOver(): Promise<void> {
     });
 }
 
+/** The first node answers a read with the EIP-1474 code `code`, which asks to try later; the second node answers it. */
+export async function assertTryLaterFailsReadOver(
+    code: number,
+    message: string
+): Promise<void> {
+    await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
+        const provider = newProvider(nodes, logger);
+        const funded = (await testAccount(node, 0)).address;
+        proxies[0].rejectRequests("eth_getBalance", { code, message });
+
+        const balance = await provider.getBalance(funded);
+
+        expect(balance > 0n).to.equal(true);
+        expect(proxies[0].forwardedCount("eth_getBalance")).to.equal(1);
+        expect(proxies[1].forwardedCount("eth_getBalance")).to.equal(1);
+    });
+}
+
 export async function assertOtherServerErrorIsFinal(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
         const provider = newProvider(nodes, logger);

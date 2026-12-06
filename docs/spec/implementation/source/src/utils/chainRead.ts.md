@@ -10,7 +10,7 @@
 
 A read through `readChain` rethrows a revert that carries data, a node's error answer that the provider does not mark as "cannot answer now" (an execution failure the chain lists, such as out of gas, or an error the node gives every time) and a refusal of the chain access, and turns any other failure into a `ChainReadFailedError` that keeps the failure as its cause.
 
-- Setup: Read through a private node's provider whose node answers with a revert that carries data, with -32000 header not found, with another -32000 error, with -32603 and no data, with an out-of-gas message the provider lists, or has no node left to serve; or whose provider was destroyed before the read.
+- Setup: Read through a private node's provider whose node answers with a revert that carries data, with -32000 header not found, with another -32000 error, with -32005 limit exceeded, with -32603 and no data, with an out-of-gas message the provider lists, or has no node left to serve; or whose provider was destroyed before the read.
 - Oracle: The revert, the listed execution failure and the other -32000 error reach the caller as the contract exception they are, and the destroyed provider's refusal unchanged; every other failure reaches it as a `ChainReadFailedError` whose cause is the failure.
 
 - [x] `UNIT-TEST-CHAIN-READ-1-62SBGC.P1` — a revert that carries data passes through unchanged
@@ -20,3 +20,4 @@ A read through `readChain` rethrows a revert that carries data, a node's error a
 - [x] `UNIT-TEST-CHAIN-READ-1-62SBGC.P5` — a read on a destroyed chain access passes through unchanged
 - [x] `UNIT-TEST-CHAIN-READ-1-62SBGC.P6` — an out-of-gas answer the provider lists passes through as the chain's answer: a `CALL_EXCEPTION`, not a `ChainReadFailedError`, with no second pass
 - [x] `UNIT-TEST-CHAIN-READ-1-62SBGC.P7` — a -32000 answer other than header not found passes through unchanged as the node's answer, not as a `ChainReadFailedError`
+- [x] `UNIT-TEST-CHAIN-READ-1-62SBGC.P8` — a -32005 limit exceeded answer becomes a `ChainReadFailedError`

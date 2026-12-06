@@ -48,6 +48,7 @@ import {
     assertPrunedStateOfEveryNodeEndsAfterThreePasses,
     assertHeaderNotFoundFailsReadOver,
     assertOtherServerErrorIsFinal,
+    assertTryLaterFailsReadOver,
     assertUnknownBlockFailsReadOver,
     assertNodeInternalErrorWithoutConnectedNextNodeEndsAfterThreePasses,
     assertNodeInternalErrorOfEveryNodeEndsAfterThreePasses,
@@ -233,6 +234,14 @@ describe("MultiRpcProvider", () => {
 
     it("fails a read over to the next node when the first answers -32000 header not found", async () => {
         await assertHeaderNotFoundFailsReadOver();
+    });
+
+    it("fails a read over to the next node when the first answers -32005 limit exceeded", async () => {
+        await assertTryLaterFailsReadOver(-32005, "limit exceeded");
+    });
+
+    it("fails a read over to the next node when the first answers -32002 resource unavailable", async () => {
+        await assertTryLaterFailsReadOver(-32002, "resource unavailable");
     });
 
     it("passes another -32000 answer to the caller after one request without asking the next node", async () => {

@@ -4,6 +4,7 @@ import {
     failureOfFixedNodeAnswer,
     failureOfHeaderNotFound,
     failureOfInternalErrorWithoutData,
+    failureOfLimitExceeded,
     failureOfRevertWithData,
     failureOfStoppedProvider
 } from "@test/fixtures/node/ChainReadFixture";
@@ -41,6 +42,14 @@ describe("Unit: chainRead", function () {
         const failure = await failureOfFixedNodeAnswer();
         expect(failure).not.to.be.instanceOf(ChainReadFailedError);
         expect(isError(failure, "CALL_EXCEPTION")).to.equal(true);
+    });
+
+    it("a -32005 limit exceeded answer becomes a ChainReadFailedError that keeps its cause", async () => {
+        const failure = await failureOfLimitExceeded();
+        expect(failure).to.be.instanceOf(ChainReadFailedError);
+        expect(
+            isError((failure as ChainReadFailedError).cause, "CALL_EXCEPTION")
+        ).to.equal(true);
     });
 
     it("a -32603 answer without revert data becomes a ChainReadFailedError that keeps its cause", async () => {

@@ -154,6 +154,8 @@ socket's own detection.
 - `passes out of gas, which the chain lists, to the caller as the chain's answer without a second pass or node`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P46, UNIT-TEST-CHAIN-READ-1-62SBGC.P6, REQ-CHAINOBS-2-2NCSQ3.T1.P26
 - `fails a call that runs out of gas over to the next node while no node lists that message`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P47, REQ-CHAINOBS-2-2NCSQ3.T1.P27
 - `fails a read over to the next node when the first answers -32000 header not found`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P63, REQ-CHAINOBS-2-2NCSQ3.T1.P33
+- `fails a read over to the next node when the first answers -32005 limit exceeded`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P65, REQ-CHAINOBS-2-2NCSQ3.T1.P35
+- `fails a read over to the next node when the first answers -32002 resource unavailable`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P66, REQ-CHAINOBS-2-2NCSQ3.T1.P36
 - `passes another -32000 answer to the caller after one request without asking the next node`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P64, REQ-CHAINOBS-2-2NCSQ3.T1.P34
 - `fails a read over to the next node when the first answers with an unknown block`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P48, REQ-CHAINOBS-2-2NCSQ3.T1.P28
 - `fails a block read by number over to the next node when the first answers null at or below its pushed head`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P49, REQ-CHAINOBS-2-2NCSQ3.T1.P30

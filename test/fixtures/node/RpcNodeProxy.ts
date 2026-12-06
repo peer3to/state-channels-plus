@@ -310,7 +310,7 @@ export class RpcNodeProxy {
         this.swallowedReplyMethods.add(method);
     }
 
-    /** Answer the next `method` request with a JSON-RPC error, unforwarded. */
+    /** Answer the next `method` request with a final JSON-RPC error (-32000), unforwarded. */
     failNextRequest(method: JsonRpcMethod): void {
         this.failingMethods.set(method, 1);
     }
@@ -364,7 +364,7 @@ export class RpcNodeProxy {
         this.rejectedAtBlockTags.set(method, { blockTag, error });
     }
 
-    /** Answer every `method` request with an error until {@link stopFailingRequests}. */
+    /** Answer every `method` request with a final error (-32000) until {@link stopFailingRequests}. */
     failRequests(method: JsonRpcMethod): void {
         this.failingMethods.set(method, Number.POSITIVE_INFINITY);
     }
@@ -668,7 +668,9 @@ export class RpcNodeProxy {
                 if (failures === 1) this.failingMethods.delete(method);
                 else this.failingMethods.set(method, failures - 1);
                 this.failedRequests.push({ method, params });
-                reply({ error: { code: -32005, message: "request failed" } });
+                // -32000 with no "header not found": a final answer, not one to
+                // try later (EIP-1474's -32002 and -32005 fail a read over)
+                reply({ error: { code: -32000, message: "request failed" } });
                 return;
             }
             if (

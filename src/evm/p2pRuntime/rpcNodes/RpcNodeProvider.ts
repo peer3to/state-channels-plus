@@ -45,6 +45,12 @@ const HEADER_NOT_FOUND_MESSAGE = "header not found";
 const UNKNOWN_BLOCK_CODE = 4003;
 
 /**
+ * The EIP-1474 codes of a request to try later: the resource is unavailable
+ * now (-32002), or the endpoint limits its requests (-32005, rate limiting).
+ */
+const TRY_LATER_CODES: ReadonlySet<number> = new Set([-32002, -32005]);
+
+/**
  * Error codes of a node that does not serve a method: JSON-RPC's "method not
  * found", and the "method not supported" Hardhat answers with.
  */
@@ -75,7 +81,8 @@ const methodNotServedErrors = new WeakSet<Error>();
  * Whether `error` is a node's answer to a read that says it cannot answer
  * now, not an answer about the request: its internal error without revert
  * data (Besu sends it e.g. for a call at a head block whose state it has not
- * stored yet), "header not found", or an unknown block. Another node of the
+ * stored yet), "header not found", an unknown block, or an EIP-1474 code to
+ * try later (resource unavailable, limit exceeded). Another node of the
  * chain, or the same node later, can answer.
  */
 export function isCannotAnswerNow(error: unknown): boolean {
@@ -285,7 +292,8 @@ export class NodeSocket extends WebSocketProvider {
             } else if (
                 (code === JSON_RPC_SERVER_ERROR &&
                     message.includes(HEADER_NOT_FOUND_MESSAGE)) ||
-                code === UNKNOWN_BLOCK_CODE
+                code === UNKNOWN_BLOCK_CODE ||
+                TRY_LATER_CODES.has(code)
             )
                 unansweredErrors.add(converted);
         }

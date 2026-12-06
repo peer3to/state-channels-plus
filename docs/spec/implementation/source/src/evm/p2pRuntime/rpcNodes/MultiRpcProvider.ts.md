@@ -80,3 +80,5 @@ Request routing and failover
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P62` — a log query by block hash, or from the `latest` tag, is sent to a node that cannot serve a state read, with no state read
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P63` — a read answered with -32000 "header not found" by the first node is asked of the second node, and the first node is asked once
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P64` — a read answered with any other -32000 message by the first node rejects after one request, and the second node is not asked
+- [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P65` — a read answered with -32005 "limit exceeded" by the first node is asked of the second node, and the first node is asked once
+- [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P66` — a read answered with -32002 "resource unavailable" by the first node is asked of the second node, and the first node is asked once
