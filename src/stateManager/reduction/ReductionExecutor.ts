@@ -2,7 +2,6 @@ import type ReductionComputationService from "./ReductionComputationService";
 import type { ReductionComputation } from "./ReductionComputationService";
 import type StateManager from "../StateManager";
 import Clock from "@/Clock";
-import { isRefusedSubmission } from "@/evm/signer/HostNonceManager";
 import { StateSnapshot } from "@/models";
 import { Status } from "@/types";
 import { isCommittedParticipantStatus } from "@/types/flags";
@@ -13,6 +12,7 @@ import {
     type ContractErrorName,
     type CustomEvmError,
     type EvmErrorHandlers,
+    isRefusedSubmission,
     tryDecodeCustomError,
     tryHandleEvmError
 } from "@/utils/evmErrorHandler";
@@ -365,7 +365,11 @@ export default class ReductionExecutor {
         return { calldata: [reduceCalldata] };
     }
 
-    // a failed adoption post is retried once; a settled one is final
+    /**
+     * A failed adoption post is retried once; a settled one is final. One
+     * the node refuses at submission (e.g. the reduce spent the sender's
+     * last funds) is sent again on the next block, keeping the retry.
+     */
     private adoptReducedFork(forkId: ForkId, retries: number): void {
         DetachedPromises.collect(
             this.stateManager.snapshotUpdateService
@@ -376,6 +380,18 @@ export default class ReductionExecutor {
                             forkId,
                             error: errorMessage(error)
                         });
+                        return;
+                    }
+                    if (isRefusedSubmission(error)) {
+                        this.logger.info(
+                            "The node refused the fork adoption post at submission",
+                            { forkId, error: errorMessage(error) }
+                        );
+                        this.stateManager.timeoutManager.scheduleTaskOnce(
+                            () => this.adoptReducedFork(forkId, retries),
+                            Clock.getBlockSpanMs(1),
+                            `readoptReducedFork-${forkId}`
+                        );
                         return;
                     }
                     if (retries === 0) throw error;
@@ -447,12 +463,18 @@ export default class ReductionExecutor {
                 onMined();
             })
             .catch(async (error) => {
-                if (isRefusedSubmission(error)) {
+                // the first send, or tryHandleEvmError's resend, refused
+                let refused = false;
+                const onRefusedSubmission = (refusal: unknown) => {
+                    refused = true;
                     this.logger.info(
                         "The node refused the reduction at submission",
-                        { forkId, error: errorMessage(error) }
+                        { forkId, error: errorMessage(refusal) }
                     );
                     this.resubmitLater(forkId, candidate, submission);
+                };
+                if (isRefusedSubmission(error)) {
+                    onRefusedSubmission(error);
                     return;
                 }
                 let raceErrorName: ReductionRaceErrorName | undefined;
@@ -467,8 +489,10 @@ export default class ReductionExecutor {
                     forkId,
                     logger: this.logger,
                     signer: this.stateManager.signer,
-                    handlers
+                    handlers,
+                    onRefusedSubmission
                 });
+                if (refused) return;
                 // handled without a race: its resend of the reduce was mined
                 if (handled && !raceErrorName) {
                     onMined();
@@ -506,7 +530,7 @@ export default class ReductionExecutor {
         candidate: LocalReductionCandidate,
         submission: { calldata: string[] }
     ): void {
-        this.stateManager.timeoutManager.scheduleTask(
+        this.stateManager.timeoutManager.scheduleTaskOnce(
             () => {
                 const resend = this.readReducedForkOnChain(forkId).then(
                     (reducedForkId) => {

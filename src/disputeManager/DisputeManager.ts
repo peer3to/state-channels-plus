@@ -4,7 +4,6 @@ import DisputeBuilder, { type ConstructDisputeResult } from "./DisputeBuilder";
 import type { BuiltStateProof } from "../agreementManager/AgreementManager";
 import { Address, ChannelId, ForkId, Hash } from "../types/types";
 import Clock from "@/Clock";
-import { isRefusedSubmission } from "@/evm/signer/HostNonceManager";
 import P2pEventHooks from "@/P2pEventHooks";
 import {
     EARLY_TIMEOUT_RECHECK_REASON,
@@ -29,6 +28,7 @@ import {
     Type,
     Mutex,
     isReasonlessRevert,
+    isRefusedSubmission,
     Logger,
     multicallLastCallRevertData,
     tryDecodeCustomError,
@@ -317,18 +317,22 @@ class DisputeManager {
             }
         } catch (error) {
             uploadFailed = true;
-            refusedAtSubmission = isRefusedSubmission(error);
-            if (refusedAtSubmission)
+            // the first send, or tryHandleEvmError's resend, refused
+            const onRefusedSubmission = (refusal: unknown) => {
+                refusedAtSubmission = true;
                 this.logger.info(
                     "The node refused the dispute upload at submission",
-                    { forkId, error: errorMessage(error) }
+                    { forkId, error: errorMessage(refusal) }
                 );
+            };
+            if (isRefusedSubmission(error)) onRefusedSubmission(error);
             const success =
                 refusedAtSubmission ||
                 (await tryHandleEvmError(error, {
                     // a mined multicall is never resent: its kill already landed
                     tx: uploadRefusedInMulticall ? undefined : txResponse,
                     gasLimit: replayGasLimit,
+                    onRefusedSubmission,
                     logger: this.logger,
                     forkId,
                     signer: this.signer,
@@ -491,7 +495,7 @@ class DisputeManager {
         }
         if (rethrow !== undefined) throw rethrow;
         if (refusedAtSubmission)
-            this.stateManager.timeoutManager.scheduleTask(
+            this.stateManager.timeoutManager.scheduleTaskOnce(
                 () => this.requestDispute(forkId),
                 Clock.getBlockSpanMs(1),
                 `redispute-${forkId}`
@@ -565,6 +569,11 @@ class DisputeManager {
         let txResponse;
         // a replaying kill's capped limit, kept by a retry of its revert
         let replayGasLimit: bigint | undefined;
+        const logEndedWhileRefused = () =>
+            this.logger.error(
+                `killDispute: the kill period of dispute ${formattedHash} ended while the node refused the kill`,
+                { disputeMeta }
+            );
         try {
             // a mutex is not needed since we observe and validate a dispute only once and create only 1 disputeFraudProof for it
             const disputeFraudProof = this.getStoredDisputeFraudProof(dispute);
@@ -574,10 +583,7 @@ class DisputeManager {
                     dispute.input.forkId
                 );
             if (afterRefusal && windowExists && isExpired) {
-                this.logger.error(
-                    `killDispute: the kill period of dispute ${formattedHash} ended while the node refused the kill`,
-                    { disputeMeta }
-                );
+                logEndedWhileRefused();
                 return;
             }
             if (!windowExists || isExpired) {
@@ -616,14 +622,15 @@ class DisputeManager {
                 `✅ Dispute fraud-proof transaction accepted: ${formattedHash}`
             );
         } catch (error) {
-            if (isRefusedSubmission(error)) {
-                // nothing landed: sent again on the next block, while the
-                // kill period lasts (chainFallbackTime would outlast it)
+            // the first send, or tryHandleEvmError's resend, refused: nothing
+            // landed, so it is sent again on the next block while the kill
+            // period lasts (chainFallbackTime would outlast it)
+            const onRefusedSubmission = (refusal: unknown) => {
                 this.logger.info(
                     `killDispute: the node refused the kill of dispute ${formattedHash} at submission`,
-                    { disputeMeta, error: errorMessage(error) }
+                    { disputeMeta, error: errorMessage(refusal) }
                 );
-                this.stateManager.timeoutManager.scheduleTask(
+                this.stateManager.timeoutManager.scheduleTaskOnce(
                     () =>
                         DetachedPromises.observe(
                             this.killDispute(dispute, true),
@@ -634,17 +641,28 @@ class DisputeManager {
                     Clock.getBlockSpanMs(1),
                     `rekill-${disputeMeta.disputeHash}`
                 );
+            };
+            if (isRefusedSubmission(error)) {
+                onRefusedSubmission(error);
                 return;
             }
             const success = await tryHandleEvmError(error, {
                 tx: txResponse,
                 gasLimit: replayGasLimit,
+                onRefusedSubmission,
                 logger: this.logger,
                 forkId: dispute.input.forkId,
                 signer: this.signer,
                 handlers: {
-                    // a late challenge is fatal: no recovery after the kill period
+                    // a late challenge is fatal: no recovery after the kill
+                    // period. A resend of a refused kill can meet the period's
+                    // end between its expiry read and its block: the period
+                    // ended while the node refused the kill
                     RaceConditionDisputeKillPeriodExpired: (customError) => {
+                        if (afterRefusal) {
+                            logEndedWhileRefused();
+                            return;
+                        }
                         this.logger.error(
                             `killDispute: kill period expired before the challenge of dispute ${formattedHash} landed`,
                             { disputeMeta }

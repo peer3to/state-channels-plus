@@ -1,4 +1,3 @@
-import { isRefusedSubmission } from "@/evm/signer/HostNonceManager";
 import { StateSnapshot } from "@/models";
 import type { ParticipantChanges } from "@/stateManager/block/SnapshotAssemblyService";
 import type StateManager from "@/stateManager/StateManager";
@@ -8,7 +7,10 @@ import type { Address, ForkId } from "@/types/types";
 import { addressesEqual, DetachedPromises, Logger } from "@/utils";
 import { config } from "@/utils/config";
 import { errorMessage } from "@/utils/errorMessage";
-import { tryDecodeCustomError } from "@/utils/evmErrorHandler";
+import {
+    isRefusedSubmission,
+    tryDecodeCustomError
+} from "@/utils/evmErrorHandler";
 import type { StateSnapshotStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 
 /**

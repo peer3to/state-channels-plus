@@ -922,18 +922,23 @@ export async function stageExitReplacedBySeatingFork(h: MathPeerTestHarness) {
     return { leaver, forkId, exit };
 }
 
+/** A drained peer's balance: `refund` pays it back once. */
+export type DrainedBalance = { refund: () => Promise<void> };
+
 /**
  * Sends the peer's whole native balance to `payee` in one plain transfer
  * through its own chain signer (legacy fee at the node's price, so the fee is
  * exact and nothing is left): the node then refuses at submission every later
- * transaction of the peer, for want of its fee. Returns the amount sent, for
- * {@link refundNativeBalance}.
+ * transaction of the peer, for want of its fee. Returns the refund: the payee
+ * pays the amount back once, however often it is called. A test calls it in
+ * its `finally` too: the slot's accounts outlive the test on the shared node,
+ * and a later test of the slot needs this peer's funds.
  */
 export async function drainNativeBalance(
     h: MathPeerTestHarness,
     peer: HarnessPeer,
     payee: HarnessPeer = otherPeer(h, peer)
-): Promise<bigint> {
+): Promise<DrainedBalance> {
     const gasPrice = (await h.provider.getFeeData()).gasPrice!;
     const fee = gasPrice * 21_000n;
     // The node checks a transfer against the latest balance. Read with a
@@ -965,7 +970,19 @@ export async function drainNativeBalance(
             expect(
                 await h.provider.getBalance(peer.address, receipt!.blockNumber)
             ).to.equal(0n);
-            return amount;
+            let isRefunded = false;
+            return {
+                refund: async () => {
+                    if (isRefunded) return;
+                    isRefunded = true;
+                    await (
+                        await payee.p2pInstance.chainSigner.sendTransaction({
+                            to: peer.address,
+                            value: amount
+                        })
+                    ).wait();
+                }
+            };
         } catch (error) {
             if (attempt === 3 || !/enough funds/.test(String(error)))
                 throw error;
@@ -973,22 +990,7 @@ export async function drainNativeBalance(
     }
 }
 
-/** The payee of {@link drainNativeBalance} pays `amount` back in a plain transfer. */
-export async function refundNativeBalance(
-    h: MathPeerTestHarness,
-    peer: HarnessPeer,
-    amount: bigint,
-    payer: HarnessPeer = otherPeer(h, peer)
-): Promise<void> {
-    await (
-        await payer.p2pInstance.chainSigner.sendTransaction({
-            to: peer.address,
-            value: amount
-        })
-    ).wait();
-}
-
-/** The lowest-indexed peer other than `peer`: the default drain payee and refund payer. */
+/** The lowest-indexed peer other than `peer`: the default drain payee. */
 function otherPeer(h: MathPeerTestHarness, peer: HarnessPeer): HarnessPeer {
     return h.getPeer(peer.index === 0 ? 1 : 0);
 }

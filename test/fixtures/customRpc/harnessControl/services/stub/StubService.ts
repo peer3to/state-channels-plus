@@ -436,6 +436,11 @@ export type DisputeSubmissionFailureSpec = {
     message?: string;
     /** Whether the failure surfaces from the send or from `tx.wait()`. */
     at: "send" | "wait";
+    /**
+     * Kill applies only: with `at: "wait"`, tryHandleEvmError's preflight
+     * of the failed apply passes, so it resends the apply through the signer.
+     */
+    preflightPasses?: boolean;
 };
 
 export type DisputeSubmissionOriginals = {
@@ -5622,13 +5627,31 @@ export class StubService extends ANetworkRpcService<
                 };
                 // an injected failure replaces the send entirely - forwarding it
                 // would leave a landed transaction behind a "failed" apply
-                if (failure) {
+                const failing =
+                    failure &&
+                    (failure.times === undefined ||
+                        this.recordedFraudProofApplies.length <= failure.times);
+                if (failure && failing) {
                     const reject = () => {
                         const error = this.submissionFailure(failure);
                         fail(error);
                         throw error;
                     };
                     if (failure.at === "send") reject();
+                    if (failure.preflightPasses)
+                        // a mined failure without revert data whose replay
+                        // passes: tryHandleEvmError resends this apply
+                        return {
+                            to: await contract.getAddress(),
+                            from: await this.sm.signer.getAddress(),
+                            data: contract.interface.encodeFunctionData(
+                                "applyDisputeFraudProofs",
+                                [proofs]
+                            ),
+                            value: 0n,
+                            provider: { call: async () => "0x" },
+                            wait: async () => reject()
+                        };
                     return {
                         // a tx that reverts also reverts the preflight `call` that
                         // tryHandleEvmError retries through

@@ -1,11 +1,11 @@
 import { Status } from "@/types";
 import type { ForkId } from "@/types/types";
 import {
-    drainNativeBalance,
-    refundNativeBalance
+    type DrainedBalance,
+    drainNativeBalance
 } from "@test/fixtures/BotConnectionFixesStaging";
 import {
-    recordInfoLogs,
+    recordLogs,
     stageSilentWriter
 } from "@test/fixtures/RefusedSubmissionStaging";
 import { clientRootFor } from "@test/fixtures/RuntimeRootObservation";
@@ -290,18 +290,15 @@ describe("E2E: ReductionManager", function () {
         const REFUSED = "The node refused the reduction at submission";
         const logs = await Promise.all(
             members.map((member) =>
-                recordInfoLogs(h, member, [
-                    "reductionManager",
-                    "reductionExecutor"
-                ])
+                recordLogs(h, member, ["reductionManager", "reductionExecutor"])
             )
         );
+        const drained: DrainedBalance[] = [];
         try {
             await h.assert.dispute.initiatedWait({
                 peersIndices: members.map((member) => member.index)
             });
             // the uploads are sent; the members drain before the kill period ends
-            const drained: bigint[] = [];
             for (const member of members)
                 drained.push(await drainNativeBalance(h, member, silent));
             for (const log of logs)
@@ -314,7 +311,7 @@ describe("E2E: ReductionManager", function () {
             );
             expect(hostErrors).to.deep.equal([]);
 
-            await refundNativeBalance(h, members[0], drained[0], silent);
+            await drained[0].refund();
             const chainForkId = async () =>
                 (await h.channelManager.getStateSnapshot(h.channelId))
                     .forkId as ForkId;
@@ -333,6 +330,7 @@ describe("E2E: ReductionManager", function () {
             // no detached error: settleDetached throws on one
             await TestSession.settleDetached();
         } finally {
+            for (const balance of drained) await balance.refund();
             staged.stopRecordingHostErrors();
             for (const log of logs) await log.restore();
         }

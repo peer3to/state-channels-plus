@@ -2,7 +2,7 @@
 import type { ForkId } from "@/types";
 import { recordSnapshotPostWaitResults } from "@test/fixtures/BotConnectionFixesStaging";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
-import { recordInfoLogs } from "@test/fixtures/RefusedSubmissionStaging";
+import { recordLogs } from "@test/fixtures/RefusedSubmissionStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -57,7 +57,7 @@ async function stageTwoLeaverSelfRemovals(h: MathPeerTestHarness) {
     const reducerPosts = await recordSnapshotPostWaitResults(h, reducer);
     await reducerPosts.holdStarts();
     const leaverPosts = await recordSnapshotPostWaitResults(h, leaver);
-    const leaverLogs = await recordInfoLogs(h, leaver, ["leaveChannelService"]);
+    const leaverLogs = await recordLogs(h, leaver, ["leaveChannelService"]);
     const restore = async () => {
         for (const remove of removeHostErrorListeners) remove();
         await leaverAttempts.release();

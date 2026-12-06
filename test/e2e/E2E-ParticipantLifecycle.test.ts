@@ -3,9 +3,9 @@ import { Status } from "@/types";
 import type { Address, Bytes } from "@/types/types";
 import { Codec, SignatureUtils, Type } from "@/utils";
 import {
+    type DrainedBalance,
     drainNativeBalance,
-    recordSnapshotPostWaitResults,
-    refundNativeBalance
+    recordSnapshotPostWaitResults
 } from "@test/fixtures/BotConnectionFixesStaging";
 import {
     stageExitPostInFlightAcrossClose,
@@ -445,8 +445,9 @@ describe("E2E: Participant Lifecycle", function () {
                 (error) => hostErrors.push(error.message)
             );
             const posts = await recordSnapshotPostWaitResults(h, leaver);
+            let drained: DrainedBalance | undefined;
             try {
-                const drained = await drainNativeBalance(h, leaver);
+                drained = await drainNativeBalance(h, leaver);
                 await h.transition.participantLeaveStateTransition({
                     leaverIndex: leaver.index
                 });
@@ -460,7 +461,7 @@ describe("E2E: Participant Lifecycle", function () {
                 ).to.include(leaver.address);
                 expect(leaver.eventSpies.onLeftChannel?.called).to.equal(false);
 
-                await refundNativeBalance(h, leaver, drained);
+                await drained.refund();
                 await h.transition.advanceState({ waitForPeers: remaining });
                 await h.event.waitUntilLeftChannel(leaver.index);
                 // the chain event of the exit can come before the post's
@@ -476,6 +477,7 @@ describe("E2E: Participant Lifecycle", function () {
                 // no detached error: settleDetached throws on one
                 await TestSession.settleDetached();
             } finally {
+                await drained?.refund();
                 removeHostErrorListener();
                 await posts.restore();
             }

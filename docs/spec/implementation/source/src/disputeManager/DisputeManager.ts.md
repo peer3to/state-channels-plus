@@ -36,7 +36,7 @@
 Escalation guard: once per fork, rollback on failure, serialized
 
 - Setup: `dispute(forkId)` against a stubbed contract and populated storage
-- Oracle: Exactly one upload per fork while the flag holds; failed submission rolls the flag back and a retry submits; no double upload under concurrent calls; an upload the node refuses at submission is logged, not fatal, and disputed again on the next block
+- Oracle: Exactly one upload per fork while the flag holds; failed submission rolls the flag back and a retry submits; no double upload under concurrent calls; an upload the node refuses at submission is logged, not fatal, and disputed again on the next block, with one pending resend per fork however often it is refused
 
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P1` — first call submits, second skips
 - [ ] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P2` — failure rolls back, retry succeeds
@@ -89,6 +89,8 @@ Escalation guard: once per fork, rollback on failure, serialized
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P54` — the upload of a mined kill-and-dispute multicall is refused without revert data while its all-or-nothing estimate succeeded: nothing classifies the refusal, so `dispute` rejects, the marker rolls back, the kill landed once in the multicall and none is sent alone
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P56` — a snapshot that passes a stored forged-inbound proof's height between construction and mining reverts the multicall with `RaceConditionBlockHeightTooOld`: no rejection, and the dispute is rebuilt once and sent again
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P57` — an upload the node refuses at submission (the disputer cannot pay its fee) is logged with the node's reason, raises no detached error and is disputed again on the next block; once the disputer can pay, its dispute is committed
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P58` — a dispute the node refuses at submission while the resend of an earlier refused upload of the fork is pending schedules no second resend
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P59` — a kill-and-dispute multicall the node refuses at submission is logged and not fatal; the kill sent alone is refused too, and the upload and the kill are each sent again on the next block; once the auditor can pay, the spammer is slashed and the auditor's dispute is committed
 
 ## UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T
 
@@ -108,7 +110,7 @@ Submission composition
 Kill preconditions and races
 
 - Setup: `killDispute(dispute)` with/without a stored proof; window states open/expired/absent
-- Oracle: Submits only with a stored proof and an open window; expired/absent window is a logged no-op; three named race reverts are benign and a late kill (`RaceConditionDisputeKillPeriodExpired`) is fatal; missing proof is an error, never a bare submission; a kill the node refuses at submission is logged, resolves and is sent again on the next block; a resent kill whose kill period ends first is logged as an error
+- Oracle: Submits only with a stored proof and an open window; expired/absent window is a logged no-op; three named race reverts are benign and a late kill (`RaceConditionDisputeKillPeriodExpired`) is fatal; missing proof is an error, never a bare submission; a kill the node refuses at submission, first send or resend after a mined failure, is logged, resolves and is sent again on the next block; a resent kill whose kill period ends first is logged as an error
 
 - [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P1` — valid kill
 - [ ] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P2` — missing stored proof
@@ -125,6 +127,8 @@ Kill preconditions and races
 - [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P13` — An unrecognized kill receipt failure rejects with the original error after one apply attempt, without retry or slashing the submitter
 - [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P14` — a nested forged-inbound proof whose inbound block is at or below the snapshot's inbound head reverts `RaceConditionBlockHeightTooOld`: `killDispute` handles it as a no-op
 - [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P15` — a kill the node refuses at submission (the killer cannot pay its fee) is logged with the node's reason, `killDispute` resolves, and it is sent again on the next block; once the killer can pay, it lands within a kill period no longer than `chainFallbackTime` (the defaults' ratio) and slashes the spammer
+- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P16` — a kill refused until its kill period ends logs an error once, sends no kill after the period and schedules no further resend; each refusal scheduled exactly one resend
+- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P17` — a kill mined without revert data whose replay passes and whose resend the node refuses at submission is logged, `killDispute` resolves and the kill is sent again on the next block; once the killer can pay, it lands and slashes the spammer
 
 ## UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9
 

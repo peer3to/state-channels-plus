@@ -1,7 +1,6 @@
-import HostNonceManager, {
-    isRefusedSubmission
-} from "@/evm/signer/HostNonceManager";
+import HostNonceManager from "@/evm/signer/HostNonceManager";
 import { errorMessage } from "@/utils/errorMessage";
+import { isRefusedSubmission } from "@/utils/evmErrorHandler";
 import { withGasHeadroom } from "@/utils/gas";
 import {
     assertIsolatedBoundedReadCountsLaterReceipt,

@@ -87,4 +87,37 @@ describe("Unit: TimeoutManager", function () {
             clock.restore();
         }
     });
+
+    it("a task scheduled once while one under its name is pending shares that timer, which runs the latest task, and is scheduled again after it ran", async function () {
+        const clock = sinon.useFakeTimers();
+        try {
+            const manager = new TimeoutManager(logger);
+            const runs: string[] = [];
+            manager.scheduleTaskOnce(
+                () => void runs.push("first"),
+                1_000,
+                "resend"
+            );
+            manager.scheduleTaskOnce(
+                () => void runs.push("second"),
+                1_000,
+                "resend"
+            );
+            expect(clock.countTimers()).to.equal(1);
+            await clock.tickAsync(1_000);
+            expect(runs).to.deep.equal(["second"]);
+
+            manager.scheduleTaskOnce(
+                () => void runs.push("third"),
+                1_000,
+                "resend"
+            );
+            expect(clock.countTimers()).to.equal(1);
+            await clock.tickAsync(1_000);
+            expect(runs).to.deep.equal(["second", "third"]);
+            manager.dispose();
+        } finally {
+            clock.restore();
+        }
+    });
 });

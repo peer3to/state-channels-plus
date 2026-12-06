@@ -1,5 +1,6 @@
 import GasUsageRecorder from "@/evm/gasUsage/GasUsageRecorder";
 import { Mutex } from "@/utils";
+import { markRefusedSubmission } from "@/utils/evmErrorHandler";
 import { withGasHeadroom } from "@/utils/gas";
 import type { Logger } from "@/utils/logging/Logger";
 import {
@@ -11,18 +12,6 @@ import {
     assert,
     keccak256
 } from "ethers";
-
-/** The broadcast errors of transactions the node refused and does not hold. */
-const refusedSubmissions = new WeakSet<object>();
-
-/** Whether the node refused the transaction at submission and does not hold it. */
-export function isRefusedSubmission(error: unknown): boolean {
-    return (
-        typeof error === "object" &&
-        error !== null &&
-        refusedSubmissions.has(error)
-    );
-}
 
 /** Host-bound nonce owner for every real-chain transaction sent by one peer. */
 class HostNonceManager extends AbstractSigner {
@@ -221,8 +210,7 @@ class HostNonceManager extends AbstractSigner {
         }
 
         this.nextNonce = pendingNonce > nonce ? pendingNonce : nonce;
-        if (typeof broadcastError === "object" && broadcastError !== null)
-            refusedSubmissions.add(broadcastError);
+        markRefusedSubmission(broadcastError);
         throw broadcastError;
     }
 }

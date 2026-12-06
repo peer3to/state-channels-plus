@@ -7,11 +7,11 @@ import { timeoutWaitTime } from "@/types";
 import type { Hash } from "@/types/types";
 import { Codec, sleep, Type } from "@/utils";
 import {
-    drainNativeBalance,
-    refundNativeBalance
+    type DrainedBalance,
+    drainNativeBalance
 } from "@test/fixtures/BotConnectionFixesStaging";
 import {
-    recordInfoLogs,
+    recordLogs,
     stageSilentWriter
 } from "@test/fixtures/RefusedSubmissionStaging";
 import { MathTestSession as TestSession } from "@test/harness";
@@ -74,12 +74,12 @@ describe("E2E: Timeouts", function () {
             const REFUSED = "The node refused the dispute upload at submission";
             const logs = await Promise.all(
                 members.map((member) =>
-                    recordInfoLogs(h, member, ["disputeManager"])
+                    recordLogs(h, member, ["disputeManager"])
                 )
             );
+            const drained: DrainedBalance[] = [];
             try {
                 // the members drain before the writer's turn times out
-                const drained: bigint[] = [];
                 for (const member of members)
                     drained.push(await drainNativeBalance(h, member, silent));
                 for (const log of logs)
@@ -97,13 +97,7 @@ describe("E2E: Timeouts", function () {
                 ).to.deep.equal([]);
                 expect(hostErrors).to.deep.equal([]);
 
-                for (const [index, member] of members.entries())
-                    await refundNativeBalance(
-                        h,
-                        member,
-                        drained[index],
-                        silent
-                    );
+                for (const balance of drained) await balance.refund();
                 await h.assert.dispute.initiatedWait({
                     peersIndices: members.map((member) => member.index)
                 });
@@ -123,6 +117,7 @@ describe("E2E: Timeouts", function () {
                 // no detached error: settleDetached throws on one
                 await TestSession.settleDetached();
             } finally {
+                for (const balance of drained) await balance.refund();
                 staged.stopRecordingHostErrors();
                 for (const log of logs) await log.restore();
             }

@@ -7,7 +7,7 @@
 - [`REQ-DISPUTE-PIPE-3-PHE3SQ` (Deterministic reduction)](../../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-3-phe3sq)
 - [`REQ-ENFSNAP-4-ESP98F` (Disputed-fork advance rule)](../../../../../specification/enforcement/snapshot-adoption.md#req-enfsnap-4-esp98f)
 - [`REQ-DISPUTE-PIPE-4-3YVDSA` (Atomic recovery)](../../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-4-3yvdsa)
-  Partial: `resubmitLater` sends a refused reduce again without bound; a reduce the node will never admit (above its size limit) is refused on every resend ([`FIND-CALLDATA-1-SZ02TK`](../../../../../audit/open-findings.md#find-calldata-1-sz02tk))
+  Partial: `resubmitLater` sends a refused reduce, and `adoptReducedFork` a refused adoption post, again every block without bound; a reduce the node will never admit (above its size limit) is refused on every resend ([`FIND-CALLDATA-1-SZ02TK`](../../../../../audit/open-findings.md#find-calldata-1-sz02tk))
 - [`REQ-DISPUTE-PIPE-6-6FZB9M` (Minimal intervention and convergence)](../../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-6-6fzb9m)
 - [`REQ-LIF-10-QR8NQ9` (Terminal runtime departure)](../../../../../specification/settlement/lifecycle.md#req-lif-10-qr8nq9)
 - [`REQ-SDK-ARCH-5-AAM7YK` (Chain submissions survive concurrent inclusion)](../../../../../specification/runtime/sdk.md#req-sdk-arch-5-aam7yk)
@@ -42,3 +42,4 @@ Attempt discipline
 - [x] `UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P27` — a spectator behind the window's reduced head aborts cleanly at its reduction without a throw; the participants still reduce
 - [x] `UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P28` — a reduce the node refuses at submission (the reducer cannot pay its fee) is logged with the node's reason, raises no detached error and is sent again on the next block; once the reducer can pay, the resend lands and the chain adopts the reduced fork
 - [x] `UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P29` — a refused reduce whose result another reducer lands meanwhile is not sent again: every send was refused and none follows the landed result
+- [x] `UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P30` — a fork adoption post the node refuses at submission after the reduce left the reducer unable to pay is logged, raises no detached error and is sent again on the next block keeping its one retry; once the reducer can pay, the chain adopts the reduced fork

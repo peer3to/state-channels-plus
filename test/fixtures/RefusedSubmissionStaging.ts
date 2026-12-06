@@ -3,22 +3,23 @@ import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 
 type HarnessPeer = ReturnType<MathPeerTestHarness["getPeer"]>;
 
-/** One `info` entry of a component's logger: its message and metadata. */
-export type RecordedInfoLog = { message: string; meta: unknown[] };
+/** One entry of a component's logger: its message and metadata. */
+export type RecordedLog = { message: string; meta: unknown[] };
 
 /**
- * Record-only probe on the `info` entries of the logger of the component
- * `path` reaches from the peer's state manager (e.g.
+ * Record-only probe on the `level` entries (default `info`) of the logger of
+ * the component `path` reaches from the peer's state manager (e.g.
  * `["reductionManager", "reductionExecutor"]`): every entry is still logged.
  * Returns the entries in order, the count of those with `message`, and the
  * restore.
  */
-export async function recordInfoLogs(
+export async function recordLogs(
     h: MathPeerTestHarness,
     peer: HarnessPeer,
-    path: string[]
+    path: string[],
+    level: "info" | "error" = "info"
 ): Promise<{
-    entries: () => Promise<RecordedInfoLog[]>;
+    entries: () => Promise<RecordedLog[]>;
     count: (message: string) => Promise<number>;
     restore: () => Promise<void>;
 }> {
@@ -29,19 +30,34 @@ export async function recordInfoLogs(
                 (owner, key) => Reflect.get(owner as object, key),
                 sm
             );
-            const logger = Reflect.get(component as object, "logger") as {
-                info: (message: string, ...meta: unknown[]) => void;
-            };
-            const info = logger.info.bind(logger);
+            const logger = Reflect.get(component as object, "logger") as Record<
+                string,
+                (message: string, ...meta: unknown[]) => void
+            >;
+            const log = logger[args.level].bind(logger);
             const entries: { message: string; meta: unknown[] }[] = [];
-            Reflect.set(logger, "recordedInfoLogs", entries);
-            logger.info = (message: string, ...meta: unknown[]) => {
-                entries.push({ message, meta });
-                info(message, ...meta);
+            Reflect.set(logger, `recorded-${args.level}-logs`, entries);
+            logger[args.level] = (message: string, ...meta: unknown[]) => {
+                // a plain copy the RPC response can carry: metadata can
+                // hold bigints (a transaction's fields) and cycles
+                const seen = new WeakSet<object>();
+                const plain = JSON.stringify(meta, (_key, value: unknown) => {
+                    if (typeof value === "bigint") return value.toString();
+                    if (typeof value === "object" && value !== null) {
+                        if (seen.has(value)) return "[cycle]";
+                        seen.add(value);
+                    }
+                    return value;
+                });
+                entries.push({
+                    message,
+                    meta: plain === undefined ? [] : JSON.parse(plain)
+                });
+                log(message, ...meta);
             };
             return true;
         },
-        { path }
+        { path, level }
     );
     const entries = () =>
         h.execOnHost(
@@ -53,13 +69,13 @@ export async function recordInfoLogs(
                 );
                 const logger = Reflect.get(component as object, "logger");
                 return (
-                    Reflect.get(logger, "recordedInfoLogs") as {
+                    Reflect.get(logger, `recorded-${args.level}-logs`) as {
                         message: string;
                         meta: unknown[];
                     }[]
                 ).map((entry) => ({ ...entry }));
             },
-            { path }
+            { path, level }
         );
     return {
         entries,
@@ -76,11 +92,14 @@ export async function recordInfoLogs(
                     );
                     const logger = Reflect.get(component as object, "logger");
                     // the own property shadows the prototype's method
-                    Reflect.deleteProperty(logger, "info");
-                    Reflect.deleteProperty(logger, "recordedInfoLogs");
+                    Reflect.deleteProperty(logger, args.level);
+                    Reflect.deleteProperty(
+                        logger,
+                        `recorded-${args.level}-logs`
+                    );
                     return true;
                 },
-                { path }
+                { path, level }
             );
         }
     };

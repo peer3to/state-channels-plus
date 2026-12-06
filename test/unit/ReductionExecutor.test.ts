@@ -3,13 +3,13 @@ import { ForkId } from "@/types/types";
 import { sleep } from "@/utils";
 import { hash as randomHash } from "@test/factory";
 import {
-    drainNativeBalance,
-    refundNativeBalance
+    type DrainedBalance,
+    drainNativeBalance
 } from "@test/fixtures/BotConnectionFixesStaging";
 import { tryReduceAfterKillPeriod } from "@test/fixtures/DeferredReductionStaging";
 import {
     hostBlockSpanMs,
-    recordInfoLogs
+    recordLogs
 } from "@test/fixtures/RefusedSubmissionStaging";
 import { runtimeIsClosed } from "@test/fixtures/RuntimeRootObservation";
 import {
@@ -594,12 +594,13 @@ describe("Unit: ReductionExecutor", function () {
                 )
             );
             const reducer = h.getPeer(0);
-            const logs = await recordInfoLogs(h, reducer, EXECUTOR);
+            const logs = await recordLogs(h, reducer, EXECUTOR);
             let tasks:
                 | Awaited<ReturnType<typeof h.rpcStub.recordScheduledTasks>>
                 | undefined;
+            let drained: DrainedBalance | undefined;
             try {
-                const drained = await drainNativeBalance(h, reducer);
+                drained = await drainNativeBalance(h, reducer);
                 // only this peer reduces; the others keep their reduction timers held
                 await h
                     .control(reducer)
@@ -634,7 +635,7 @@ describe("Unit: ReductionExecutor", function () {
                 // no detached error: settleDetached throws on one
                 await TestSession.settleDetached();
 
-                await refundNativeBalance(h, reducer, drained);
+                await drained.refund();
                 const chainForkId = async () =>
                     (await h.channelManager.getStateSnapshot(h.channelId))
                         .forkId as ForkId;
@@ -647,6 +648,7 @@ describe("Unit: ReductionExecutor", function () {
                 );
                 await TestSession.settleDetached();
             } finally {
+                await drained?.refund();
                 await tasks?.restore();
                 await logs.restore();
             }
@@ -663,9 +665,10 @@ describe("Unit: ReductionExecutor", function () {
             );
             const refused = h.getPeer(0);
             const other = h.getPeer(1);
-            const logs = await recordInfoLogs(h, refused, EXECUTOR);
+            const logs = await recordLogs(h, refused, EXECUTOR);
+            let drained: DrainedBalance | undefined;
             try {
-                await drainNativeBalance(h, refused);
+                drained = await drainNativeBalance(h, refused);
                 await h
                     .control(refused)
                     .stub.restoreReductionTasks(true)
@@ -694,6 +697,71 @@ describe("Unit: ReductionExecutor", function () {
                 expect(await logs.count(REFUSED)).to.equal(submits);
                 await TestSession.settleDetached();
             } finally {
+                await drained?.refund();
+                await logs.restore();
+            }
+        });
+
+        it("a fork adoption post the node refuses at submission, the reduce having left the reducer unable to pay its fee, is logged and not fatal and is sent again on the next block keeping its retry; once the reducer can pay, the chain adopts the reduced fork", async function () {
+            const h = TestSession.getHarness();
+            const { sourceForkId } =
+                await h.scenario.stageReducibleDisputedFork();
+            await Promise.all(
+                h.peers.map((peer) =>
+                    h.rpcStub.suppressTimeoutCheck(peer.index)
+                )
+            );
+            const reducer = h.getPeer(0);
+            const logs = await recordLogs(h, reducer, EXECUTOR);
+            const ADOPTION_REFUSED =
+                "The node refused the fork adoption post at submission";
+            // the adoption post parks at its send, after the reduce is mined
+            const adoption = await h.rpcStub.holdSnapshotPostSend(
+                reducer.index,
+                { adoptionOnly: true }
+            );
+            let tasks:
+                | Awaited<ReturnType<typeof h.rpcStub.recordScheduledTasks>>
+                | undefined;
+            let drained: DrainedBalance | undefined;
+            try {
+                // only this peer reduces; the others keep their reduction timers held
+                await h
+                    .control(reducer)
+                    .stub.restoreReductionTasks(true)
+                    .request();
+                // after the reduction-task restore, which resets scheduleTask
+                tasks = await h.rpcStub.recordScheduledTasks(reducer.index);
+                await adoption.waitUntilHeld();
+                drained = await drainNativeBalance(h, reducer);
+                expect(await adoption.release()).to.match(
+                    /insufficient funds|enough funds/
+                );
+                await waitFor(
+                    async () => (await logs.count(ADOPTION_REFUSED)) >= 1,
+                    h.event.protocolEventTimeoutMs()
+                );
+                expect(
+                    (await tasks.tasks()).filter((task) =>
+                        task.taskName.startsWith("readoptReducedFork-")
+                    )[0]?.delayMs
+                ).to.equal(await hostBlockSpanMs(h, reducer));
+                // no detached error: settleDetached throws on one
+                await TestSession.settleDetached();
+
+                await drained.refund();
+                const reducedForkId =
+                    await h.query.reducedForkOnChain(sourceForkId);
+                await waitFor(
+                    async () =>
+                        (await h.channelManager.getStateSnapshot(h.channelId))
+                            .forkId === reducedForkId,
+                    h.event.protocolEventTimeoutMs()
+                );
+                await TestSession.settleDetached();
+            } finally {
+                await drained?.refund();
+                await tasks?.restore();
                 await logs.restore();
             }
         });
