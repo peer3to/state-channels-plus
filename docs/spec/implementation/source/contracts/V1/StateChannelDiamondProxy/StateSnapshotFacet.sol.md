@@ -77,9 +77,14 @@ Advance paths
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P53` — a routed same-fork final close (zero participants) deletes the snapshot's inbound head and the blocks below it and emits exactly one `ChannelStorageCleared`, naming the head
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P54` — a second open-channel storage clearing at the same snapshot head names the block the first one deleted, deletes nothing and keeps the head with its height
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P55` — a same-fork close of a channel holding deposits withdraws the residual once to the zero address, records it in `totalWithdrawals`, and emits a second `WithdrawalsUpdated` carrying it
-- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P56` — a same-fork close with no residual calls no withdrawal and emits only the outbound update
+- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P56` — a same-fork close whose outbound range exits every deposit withdraws only that exit, pays no residual and emits only the outbound update
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P57` — a same-fork advance that leaves participants withdraws no residual
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P58` — adopting a reduced fork whose genesis has no participants closes the channel and withdraws the residual once to the zero address
+- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P59` — a same-fork close whose outbound range exits part of the deposits pays that exit, then the rest once to the zero address; the two `WithdrawalsUpdated` carry the exit total and the full deposits
+- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P60` — a same-fork close after an earlier advance paid an exit withdraws only what that exit left to the zero address
+- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P61` — a consumer that returns false for the residual reverts the close with `ErrorResidualWithdrawalFailed` naming the channel and the residual; the snapshot, open state, inbound head and `totalWithdrawals` are unchanged, the closing exit included
+- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P62` — a consumer that reverts on the residual reverts the close with its own reason and the same unchanged state
+- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P63` — replaying a funded close's proofs is refused and calls no withdrawal; `totalWithdrawals` keeps the one residual
 
 ## INTEGRATION-TEST-OPEN-CHANNEL-REGISTRY-1-A8M2KP
 

@@ -774,6 +774,33 @@ A frame that arrives on a transport the participant already closed is now droppe
 ([`REQ-RPC-6-E60S4J` (Ordered ingress verification)](../specification/peer-communication/rpc.md#req-rpc-6-e60s4j)), so a late frame cannot reach a disposed
 runtime's services or logs.
 
+## Close-out of a channel's residual — 2026-12-06
+
+An advance that leaves zero participants now pays what custody still holds for the channel to the
+consumer as one exit to the zero address ([`REQ-ENFSNAP-5-WY8M4P` (Close-out of a channel's residual)](../specification/enforcement/snapshot-adoption.md#req-enfsnap-5-wy8m4p); decided by Luke, [`OQ-IMPL-CLOSE-RESIDUAL-1-W05638` (Resolved residual funds when a channel closes)](../implementation/open-questions.md#oq-impl-close-residual-1-w05638)).
+
+- Trust boundary: the consumer adapter, which chooses the destination. The close pays through the
+  self-only `withdrawAssetsComposable`, and the zero address is only the exit's label, never a caller,
+  so a chain bug that lets a caller act as `msg.sender == address(0)` gains no authority here. The
+  consumer's `withdraw` is also reachable directly through the proxy fallback ([`OQ-17-6Z5Q0J` (Consumer-facet functions are externally reachable)](../implementation/open-questions.md#oq-17-6z5q0j)), for a
+  zero-address exit as for any other, so a custody consumer must refuse a `withdraw` the manager did
+  not make (`msg.sender == address(this)` under the delegatecall).
+- Amount: deposits at the closing snapshot's inbound head minus every withdrawal, computed after the
+  closing outbound range, so it never exceeds custody and never repays an exit in that range. Joins
+  landed above that head are not part of it.
+- At most once: the close deletes the snapshot and the dispute data in the same transaction, so a
+  replayed same-fork post fails the fork check and a later fork adoption finds no genesis.
+- Atomicity: a consumer that refuses or reverts on the residual reverts the whole close
+  (`ErrorResidualWithdrawalFailed`), the last leaver's exit in that advance included.
+
+Residual risk: a consumer that pays the exit's participant as an address burns the residual, and one
+that rejects the zero receiver (for example an ERC-20 `safeTransfer`) blocks the channel's final close
+and the last leaver's exit until it is fixed. The consumer cannot tell which channel a residual came
+from. A consumer without the caller check lets anyone move pooled custody to its residual destination
+through the fallback; that exposure predates the close-out, since participant exits are reachable the
+same way. All are the integrator's obligation, stated at the consumer-adapter boundary. The poker
+consumer routes the zero-address exit to its treasury with a non-reverting transfer.
+
 ## Milestone-only proof update — current assessment
 
 The proof format now contains milestones only. Same-fork anchor clipping and explicit genesis

@@ -102,7 +102,9 @@ snapshot, its finality or successor-fork proof, and the linked outbound message-
 processed tip to the new committed tip. Validity: enforcement verifies the range's linkage, discards
 already-processed blocks, releases each withdrawal at most once, and keeps `totalWithdrawals ≤
 totalDeposits` ([`INV-MSG-3-PCR3KT`](settlement/cross-layer-messages.md#inv-msg-3-pcr3kt)/[`INV-MSG-4-6E5G7V`](settlement/cross-layer-messages.md#inv-msg-4-6e5g7v)](./settlement/cross-layer-messages.md)). Ordering: strictly
-by outbound linkage; any batch split of the same range MUST give the same final state. Trust
+by outbound linkage; any batch split of the same range MUST give the same final state. An advance
+that leaves zero participants then releases the channel's residual once, in the same operation, as an
+exit to the zero address that the consumer routes ([`REQ-ENFSNAP-5-WY8M4P` (Close-out of a channel's residual)](enforcement/snapshot-adoption.md#req-enfsnap-5-wy8m4p)). Trust
 boundary: adversarial submission against escrowed funds. Failure: a rejected advance leaves the prior
 snapshot and tip authoritative with no partial release.
 

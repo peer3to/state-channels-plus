@@ -287,17 +287,22 @@ window. Define the slash set's ownership and lifetime rules. See
 `StateChannelCommon`, which integrators do not extend, so the outbound stream is not yet
 general-purpose (inbound has a proper hook on `AStateMachine`). A failing consumer `withdraw`
 reverts the entire snapshot advance, wedging the stream. Define the custom-outbound registration
-point and per-message failure isolation. The close-out path is decided: a closing advance pays the
-residual as one exit to the zero address through the consumer
-([`REQ-ENFSNAP-5-WY8M4P` (Close-out of a channel's residual)](enforcement/snapshot-adoption.md#req-enfsnap-5-wy8m4p)). See
+point and per-message failure isolation. The close-out path is decided (Luke, 2026-12-06, PR #631): a
+closing advance pays the residual as one exit to the zero address through the consumer's ordinary
+withdrawal, and the consumer routes it
+([`REQ-ENFSNAP-5-WY8M4P` (Close-out of a channel's residual)](enforcement/snapshot-adoption.md#req-enfsnap-5-wy8m4p)); the decision record, its rejected alternatives
+and consequences are under [`OQ-IMPL-CLOSE-RESIDUAL-1-W05638` (Resolved residual funds when a channel closes)](../implementation/open-questions.md#oq-impl-close-residual-1-w05638). See
 [protocol/cross-layer-messages.md](./settlement/cross-layer-messages.md) §1–2, §5.
 
 The failure-isolation decision is really _atomic range vs.
 commit-a-prefix_ — prefix processing lowers retry cost but needs exact next-height semantics and
 per-message consumer-failure classification (including reentrancy, duplicate calls, and a
-consumer that succeeds then returns malformed data). Of the empty-channel terminal rule, pending
-inbound value landed after the closing snapshot's head, dispute-data retention, and who may submit
-final cleanup stay open.
+consumer that succeeds then returns malformed data). The empty-channel terminal rule had six items.
+The remaining balance's destination is decided above. Unresolved outbound value cannot exist at
+close: the closing outbound range is applied in the same advance, before the residual. Slash
+proceeds a state machine keeps are part of the residual and go to the consumer's destination.
+Pending inbound value landed after the closing snapshot's head, dispute-data retention, and who may
+submit final cleanup stay open.
 
 <a id="oq-26-xh59sp"></a>
 
