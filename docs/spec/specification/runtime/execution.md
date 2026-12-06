@@ -94,8 +94,9 @@ hook declaration.
 
 **<a id="req-runtime-6-6f4ssm"></a>`REQ-RUNTIME-6-6F4SSM` — Cross-context clock equivalence.** An isolated contract executor MUST
 observe the same estimated chain time as the inline executor of the same runtime
-([`REQ-TIME-5-S9NQXK`](../protocol-model/time.md#req-time-5-s9nqxk)): the host passes its Clock adjustment at initialization
-and the isolated context derives the time from its own wall clock, so both contexts agree within the
+([`REQ-TIME-5-S9NQXK`](../protocol-model/time.md#req-time-5-s9nqxk)): the host passes its Clock adjustment and held time at
+initialization, at every correction and at a Clock replacement, and the isolated context reads
+`max(held time, wallClock + adjustment)` from its own wall clock, so both contexts agree within the
 one-second sampling boundary on every platform.
 
 **<a id="req-runtime-7-a2var0"></a>`REQ-RUNTIME-7-A2VAR0` — Bounded isolated-context teardown.** After an isolated

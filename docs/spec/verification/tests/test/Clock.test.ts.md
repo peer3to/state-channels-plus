@@ -25,8 +25,7 @@ apart, or 15 blocks whose first four intervals are 10 s and last ten 2 s; the or
 (3000 ms, one second per unmeasured block).
 
 Thirteen cases drive the clock model on a private chain whose new blocks the provider polls every
-100 ms, mining blocks at chosen timestamps (the chain is the test's own); the exact-boundary cases
-mine at the start of a wall second, so the Clock sees the block within that second. A start on a
+100 ms, mining blocks at chosen timestamps (the chain is the test's own); the exact-boundary cases mine at the start of a wall second and announce the block at once, so the Clock checks it within that second. A start on a
 head that is 6 s old with a block mined one second in ends in under 2.5 s with an adjustment within
 one second of zero; when the node cannot serve that block's read, the start lasts past the next
 block (2.4 s or more) and takes it. With no block, the start lasts at least the two 2 s intervals and

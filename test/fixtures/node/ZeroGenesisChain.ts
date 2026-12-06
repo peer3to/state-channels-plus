@@ -23,6 +23,8 @@ export class WatchedChain extends BrowserProvider {
     /** Heights whose read by number answers no block, as a lagging node does. */
     readonly missingBlocks = new Set<number>();
 
+    // Overrides BrowserProvider.getBlock: a height in missingBlocks answers
+    // no block, as a lagging node does.
     override async getBlock(
         block: BlockTag,
         prefetchTxs?: boolean
@@ -39,8 +41,9 @@ export class WatchedChain extends BrowserProvider {
 
     /**
      * Mines a block `offset` seconds off the Clock at the start of a wall
-     * second, once that time is past the head: a listener polling every
-     * 100 ms sees it within the same second.
+     * second, once that time is past the head, and announces it at once:
+     * the Clock checks it within that second (the poll's later
+     * announcement of the same height is a no-op).
      */
     async mineAgainstClock(offset: number): Promise<void> {
         const head = await this.getBlock("latest");
@@ -52,6 +55,7 @@ export class WatchedChain extends BrowserProvider {
         );
         await untilWallSecond(second);
         await this.mineAt(second + adjustment + offset);
+        await this.emit("block", head.number + 1);
     }
 }
 
