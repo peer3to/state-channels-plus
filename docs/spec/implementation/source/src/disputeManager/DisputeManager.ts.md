@@ -91,6 +91,7 @@ Escalation guard: once per fork, rollback on failure, serialized
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P57` — an upload the node refuses at submission (the disputer cannot pay its fee) is logged with the node's reason, raises no detached error and is disputed again on the next block; once the disputer can pay, its dispute is committed
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P58` — a dispute the node refuses at submission while the resend of an earlier refused upload of the fork is pending schedules no second resend
 - [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P59` — a kill-and-dispute multicall the node refuses at submission is logged and not fatal; the kill sent alone is refused too, and the upload and the kill are each sent again on the next block; once the auditor can pay, the spammer is slashed and the auditor's dispute is committed
+- [x] `UNIT-TEST-DISPUTE-MANAGER-1-SQV6ZD.P60` — a lone upload mined without revert data whose resend the node refuses at submission (the disputer cannot pay its fee) is logged, raises no detached error, rolls the marker back and is disputed again on the next block; once the disputer can pay, its dispute is committed
 
 ## UNIT-TEST-DISPUTE-MANAGER-3-0KFW5T
 
@@ -110,7 +111,7 @@ Submission composition
 Kill preconditions and races
 
 - Setup: `killDispute(dispute)` with/without a stored proof; window states open/expired/absent
-- Oracle: Submits only with a stored proof and an open window; expired/absent window is a logged no-op; three named race reverts are benign and a late kill (`RaceConditionDisputeKillPeriodExpired`) is fatal; missing proof is an error, never a bare submission; a kill the node refuses at submission, first send or resend after a mined failure, is logged, resolves and is sent again on the next block; a resent kill whose kill period ends first is logged as an error
+- Oracle: Submits only with a stored proof and an open window; expired/absent window is a logged no-op; three named race reverts are benign and a late kill (`RaceConditionDisputeKillPeriodExpired`) is fatal; missing proof is an error, never a bare submission; a kill the node refuses at submission, first send or resend after a mined failure, is logged, resolves and is sent again on the next block; a resent kill whose kill period ends before the next block sends nothing and is logged as an error; a kill sent late is fatal, a resend included
 
 - [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P1` — valid kill
 - [ ] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P2` — missing stored proof
@@ -127,8 +128,9 @@ Kill preconditions and races
 - [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P13` — An unrecognized kill receipt failure rejects with the original error after one apply attempt, without retry or slashing the submitter
 - [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P14` — a nested forged-inbound proof whose inbound block is at or below the snapshot's inbound head reverts `RaceConditionBlockHeightTooOld`: `killDispute` handles it as a no-op
 - [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P15` — a kill the node refuses at submission (the killer cannot pay its fee) is logged with the node's reason, `killDispute` resolves, and it is sent again on the next block; once the killer can pay, it lands within a kill period no longer than `chainFallbackTime` (the defaults' ratio) and slashes the spammer
-- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P16` — a kill refused until its kill period ends logs an error once, sends no kill after the period and schedules no further resend; each refusal scheduled exactly one resend
+- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P16` — a kill refused until its kill period ends before the next block (the latest block's timestamp plus one block span) logs an error once, sends nothing then, raises no host error and schedules no further resend; each refusal scheduled exactly one resend
 - [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P17` — a kill mined without revert data whose replay passes and whose resend the node refuses at submission is logged, `killDispute` resolves and the kill is sent again on the next block; once the killer can pay, it lands and slashes the spammer
+- [x] `UNIT-TEST-DISPUTE-MANAGER-4-HC8ZRB.P18` — a resend of a refused kill whose expiry read finds the kill period open but ending before the next block (the latest block's timestamp plus one block span) sends no kill, logs the period's end as an error once and raises no host error
 
 ## UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9
 

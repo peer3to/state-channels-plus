@@ -2402,8 +2402,22 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
     }
 
     /** Fail this peer's first `failures` adopt-only snapshot posts at their send; record every multicall's call names. */
-    public stubFailFirstAdoptionPost(failures: number = 1): boolean {
-        this.service.installAdoptionPostFailure(failures);
+    public stubFailFirstAdoptionPost(
+        failures: number = 1,
+        skip: number = 0
+    ): boolean {
+        this.service.installAdoptionPostFailure(failures, skip);
+        return true;
+    }
+
+    /** Stand the first reduce in as mined and failed without revert data, with a passing replay. */
+    public stubMinedReduceFailure(): boolean {
+        this.service.installMinedReduceFailure();
+        return true;
+    }
+
+    public restoreMinedReduceFailure(): boolean {
+        this.service.restoreMinedReduceFailure();
         return true;
     }
 

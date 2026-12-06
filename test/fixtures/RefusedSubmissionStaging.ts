@@ -17,7 +17,7 @@ export async function recordLogs(
     h: MathPeerTestHarness,
     peer: HarnessPeer,
     path: string[],
-    level: "info" | "error" = "info"
+    level: "info" | "warn" | "error" = "info"
 ): Promise<{
     entries: () => Promise<RecordedLog[]>;
     count: (message: string) => Promise<number>;

@@ -556,9 +556,10 @@ class DisputeManager {
     }
 
     /**
-     * `afterRefusal`: a resend of a kill the node refused at submission. Its
-     * kill period ending first leaves the dispute standing, so that is
-     * logged as an error.
+     * `afterRefusal`: a resend of a kill the node refused at submission. It
+     * sends nothing once its kill period ends before the next block, where
+     * it would land: the dispute then stands, which is logged as an error.
+     * A kill sent late is fatal, a resend included.
      */
     public async killDispute(
         dispute: DisputeStruct,
@@ -569,21 +570,33 @@ class DisputeManager {
         let txResponse;
         // a replaying kill's capped limit, kept by a retry of its revert
         let replayGasLimit: bigint | undefined;
-        const logEndedWhileRefused = () =>
-            this.logger.error(
-                `killDispute: the kill period of dispute ${formattedHash} ended while the node refused the kill`,
-                { disputeMeta }
-            );
         try {
             // a mutex is not needed since we observe and validate a dispute only once and create only 1 disputeFraudProof for it
             const disputeFraudProof = this.getStoredDisputeFraudProof(dispute);
-            const { windowExists, isExpired, killPeriodEnd } =
+            const { windowExists, isExpired, killPeriodEnd, blockTimestamp } =
                 await this.stateChannelManagerContract.isKillPeriodExpired(
                     dispute.input.channelId,
                     dispute.input.forkId
                 );
-            if (afterRefusal && windowExists && isExpired) {
-                logEndedWhileRefused();
+            // the chain reads expiry at the latest block; the resend lands
+            // in the next one, one measured block span later (rounded up:
+            // block timestamps are whole seconds)
+            const nextBlockTimestamp =
+                Number(blockTimestamp) +
+                Math.ceil(Clock.getBlockSpanMs(1) / 1000);
+            if (
+                afterRefusal &&
+                windowExists &&
+                (isExpired || Number(killPeriodEnd) <= nextBlockTimestamp)
+            ) {
+                this.logger.error(
+                    `killDispute: the kill period of dispute ${formattedHash} ended while the node refused the kill`,
+                    {
+                        disputeMeta,
+                        killPeriodEnd: Number(killPeriodEnd),
+                        blockTimestamp: Number(blockTimestamp)
+                    }
+                );
                 return;
             }
             if (!windowExists || isExpired) {
@@ -654,15 +667,8 @@ class DisputeManager {
                 forkId: dispute.input.forkId,
                 signer: this.signer,
                 handlers: {
-                    // a late challenge is fatal: no recovery after the kill
-                    // period. A resend of a refused kill can meet the period's
-                    // end between its expiry read and its block: the period
-                    // ended while the node refused the kill
+                    // a late challenge is fatal: no recovery after the kill period
                     RaceConditionDisputeKillPeriodExpired: (customError) => {
-                        if (afterRefusal) {
-                            logEndedWhileRefused();
-                            return;
-                        }
                         this.logger.error(
                             `killDispute: kill period expired before the challenge of dispute ${formattedHash} landed`,
                             { disputeMeta }

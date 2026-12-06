@@ -129,6 +129,7 @@ export type StubKey =
     | "adoptionPostFailure"
     | "underfundedReducePost"
     | "underfundedReduceSends"
+    | "minedReduceFailure"
     | "expiredCalldataPost"
     | "broadcast"
     | "calldataPosting"
@@ -437,8 +438,8 @@ export type DisputeSubmissionFailureSpec = {
     /** Whether the failure surfaces from the send or from `tx.wait()`. */
     at: "send" | "wait";
     /**
-     * Kill applies only: with `at: "wait"`, tryHandleEvmError's preflight
-     * of the failed apply passes, so it resends the apply through the signer.
+     * With `at: "wait"`, tryHandleEvmError's preflight of the failed
+     * submission passes, so it resends the submission through the signer.
      */
     preflightPasses?: boolean;
 };
@@ -4729,10 +4730,11 @@ export class StubService extends ANetworkRpcService<
 
     /**
      * Fail this peer's first `failures` adopt-only snapshot posts (a multicall
-     * whose only call is `updateStateSnapshotFork`) at their send, and record
-     * the call names of every multicall the peer sends; later sends run for real.
+     * whose only call is `updateStateSnapshotFork`) after the first `skip`,
+     * at their send, and record the call names of every multicall the peer
+     * sends; the other sends run for real.
      */
-    public installAdoptionPostFailure(failures: number): void {
+    public installAdoptionPostFailure(failures: number, skip = 0): void {
         const contract = this.sm.stateChannelManagerContract;
         if (!this.stubOriginals.has("adoptionPostFailure")) {
             this.stubOriginals.set("adoptionPostFailure", contract.multicall);
@@ -4742,6 +4744,7 @@ export class StubService extends ANetworkRpcService<
         ) as StateChannelManagerInterface["multicall"];
         this.recordedMulticallNames = [];
         let failed = 0;
+        let skipped = 0;
         contract.multicall = new Proxy(original, {
             apply: (target, receiver, parameters) => {
                 const names = (parameters[0] as string[]).map(
@@ -4750,11 +4753,11 @@ export class StubService extends ANetworkRpcService<
                         "unknown"
                 );
                 this.recordedMulticallNames.push(names);
-                if (
-                    failed < failures &&
+                const isAdoption =
                     names.length === 1 &&
-                    names[0] === "updateStateSnapshotFork"
-                ) {
+                    names[0] === "updateStateSnapshotFork";
+                if (isAdoption && skipped < skip) skipped++;
+                else if (isAdoption && failed < failures) {
                     failed++;
                     return Promise.reject(
                         new Error("injected adoption post send failure")
@@ -4824,6 +4827,56 @@ export class StubService extends ANetworkRpcService<
                 this.reduceSendHashes.push(response.hash);
             return response;
         };
+    }
+
+    /**
+     * This peer's first reduce (a multicall carrying `reduceAndFinalize`) is
+     * not sent: it stands in as mined and failed without revert data, with a
+     * replay that passes, so tryHandleEvmError resends it through the
+     * signer. Later sends run for real.
+     */
+    public installMinedReduceFailure(): void {
+        const contract = this.sm.stateChannelManagerContract;
+        if (this.stubOriginals.has("minedReduceFailure"))
+            throw new Error("the mined reduce failure is already installed");
+        const original = contract.multicall;
+        this.stubOriginals.set("minedReduceFailure", original);
+        let hasFailed = false;
+        contract.multicall = new Proxy(original, {
+            apply: async (target, receiver, parameters) => {
+                const calls = parameters[0] as string[];
+                const carriesReduce = calls.some(
+                    (data) =>
+                        contract.interface.parseTransaction({ data })?.name ===
+                        "reduceAndFinalize"
+                );
+                if (!carriesReduce || hasFailed)
+                    return Reflect.apply(target, receiver, parameters);
+                hasFailed = true;
+                return {
+                    to: await contract.getAddress(),
+                    from: await this.sm.signer.getAddress(),
+                    data: contract.interface.encodeFunctionData("multicall", [
+                        calls
+                    ]),
+                    value: 0n,
+                    provider: { call: async () => "0x" },
+                    wait: async () => {
+                        throw new Error(
+                            "injected reduce mined without revert data"
+                        );
+                    }
+                };
+            }
+        });
+    }
+
+    public restoreMinedReduceFailure(): void {
+        const original = this.stubOriginals.get("minedReduceFailure");
+        if (original === undefined) return;
+        this.sm.stateChannelManagerContract.multicall =
+            original as StateChannelManagerInterface["multicall"];
+        this.stubOriginals.delete("minedReduceFailure");
     }
 
     /** Mined status of each recorded reduce send, in send order: 1 success, 0 failure, null not mined. */
@@ -5282,7 +5335,9 @@ export class StubService extends ANetworkRpcService<
                 RecordedDisputeSubmission,
                 "waited" | "revert" | "lastCallRevertData"
             >,
-            send: () => Promise<unknown>
+            send: () => Promise<unknown>,
+            // the submission's calldata, for a resend after a passed preflight
+            encode: () => string
         ) => {
             const entry: RecordedDisputeSubmission = {
                 ...submission,
@@ -5334,6 +5389,19 @@ export class StubService extends ANetworkRpcService<
                 }) as typeof tx.wait;
                 return tx;
             }
+            if (activeFailure?.at === "wait" && activeFailure.preflightPasses)
+                // a mined failure without revert data whose replay passes:
+                // tryHandleEvmError resends this submission
+                return {
+                    to: await contract.getAddress(),
+                    from: await this.sm.signer.getAddress(),
+                    data: encode(),
+                    value: 0n,
+                    provider: { call: async () => "0x" },
+                    wait: async () => {
+                        throw this.submissionFailure(activeFailure);
+                    }
+                };
             return {
                 // a tx that reverts also reverts the preflight `call` that
                 // tryHandleEvmError retries through
@@ -5374,6 +5442,10 @@ export class StubService extends ANetworkRpcService<
                         Reflect.apply(originals.uploadDispute, contract, [
                             confirmation,
                             ...(overrides ? [overrides] : [])
+                        ]),
+                    () =>
+                        contract.interface.encodeFunctionData("uploadDispute", [
+                            confirmation
                         ])
                 )
         );
@@ -5408,6 +5480,11 @@ export class StubService extends ANetworkRpcService<
                                 auditingData,
                                 ...(overrides ? [overrides] : [])
                             ]
+                        ),
+                    () =>
+                        contract.interface.encodeFunctionData(
+                            "uploadDisputeWithCalldata",
+                            [confirmation, auditingData]
                         )
                 )
         );
@@ -5434,6 +5511,11 @@ export class StubService extends ANetworkRpcService<
                                     : calls,
                                 ...(overrides ? [overrides] : [])
                             ]
+                        ),
+                    () =>
+                        contract.interface.encodeFunctionData(
+                            "multicallBestEffortLast",
+                            [calls]
                         )
                 )
         );
