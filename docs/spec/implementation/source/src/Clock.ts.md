@@ -23,6 +23,7 @@ Initialization and handover
 - [x] `UNIT-TEST-CLOCK-1-6K546K.P3` — failed replacement does not take ownership and a later live replacement succeeds
 - [ ] `UNIT-TEST-CLOCK-1-6K546K.P4` — reads during replacement continue through the previous initialized instance until atomic cutover
 - [x] `UNIT-TEST-CLOCK-1-6K546K.P5` — overlapping different-provider initializations settle on one usable owner
+- [x] `UNIT-TEST-CLOCK-1-6K546K.P6` — a start whose provider is destroyed while it waits for a new block fails without taking ownership; the previous owner stays
 
 ## UNIT-TEST-CLOCK-RELEASE-1-B836QF
 
@@ -33,6 +34,7 @@ Released provider lifecycle
 
 - [x] `UNIT-TEST-CLOCK-RELEASE-1-B836QF.P1` — released provider destroyed on replacement
 - [x] `UNIT-TEST-CLOCK-RELEASE-1-B836QF.P2` — owned provider kept on replacement
+- [x] `UNIT-TEST-CLOCK-RELEASE-1-B836QF.P3` — a replaced provider's new blocks no longer move the adjustment
 
 ## UNIT-TEST-CLOCK-AVERAGE-1-6PDVR0
 

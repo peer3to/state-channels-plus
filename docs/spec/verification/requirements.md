@@ -813,7 +813,7 @@ Specification cases tested: 2/6. Untested: T1.P1, T1.P2, T1.P3, T1.P4.
 Specification cases tested: 0/17.
 
 [`REQ-RUNTIME-6-6F4SSM` (Cross-context clock equivalence)](../specification/runtime/execution.md#req-runtime-6-6f4ssm)
-Specification cases tested: 2/2.
+Specification cases tested: 5/5.
 
 [`REQ-RUNTIME-7-A2VAR0` (Bounded isolated-context teardown)](../specification/runtime/execution.md#req-runtime-7-a2var0)
 Specification cases tested: 13/13.
@@ -975,13 +975,13 @@ Specification cases tested: 4/14. Untested: T1.P3, T1.P4, T1.P5, T1.P6, T1.P8, T
 Specification cases tested: 0/15.
 
 [`REQ-TIME-5-S9NQXK` (Every local contract execution observes the runtime's current estimated chain…)](../specification/protocol-model/time.md#req-time-5-s9nqxk)
-Specification cases tested: 3/3.
+Specification cases tested: 5/5.
 
 [`REQ-TIME-6-61C1EV` (The turn hook passes the runtime's current estimated chain time next to the…)](../specification/protocol-model/time.md#req-time-6-61c1ev)
 Specification cases tested: 2/2.
 
 [`REQ-TIME-7-P2RMVT` (A runtime's estimated chain time follows the blocks it sees arrive)](../specification/protocol-model/time.md#req-time-7-p2rmvt)
-Specification cases tested: 8/8.
+Specification cases tested: 14/14.
 
 [`REQ-TJOIN-1-5VGR1F` (Independent public options)](../specification/peer-communication/targeted-channel-join.md#req-tjoin-1-5vgr1f)
 Specification cases tested: 8/8.

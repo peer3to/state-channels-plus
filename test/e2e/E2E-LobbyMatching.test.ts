@@ -343,7 +343,9 @@ describe("E2E: lobby matching", function () {
         const stalled = 2;
         await h.setup(2, {
             autoConnect: false,
-            rpcNodeProxiesByPeer: { [stalled]: 1 }
+            rpcNodeProxiesByPeer: { [stalled]: 1 },
+            // each peer keeps its own Clock: inline peers share one process Clock
+            configOverrides: { RUN_SDK_IN_THREAD: true }
         });
         const { agreementTime } = resolveTestTimeConfig();
         const [proxy] = await h.startRpcNodeProxies(stalled);

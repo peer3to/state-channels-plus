@@ -86,7 +86,7 @@ higher peer parked no submission, and that no opening rejection was recorded: th
 before the higher peer signs or submits anything. It then waits until the lower peer's own signed attempt ends at its
 deadline before leaving the lobby.
 
-The stalled-start case stages a third peer behind an RPC node proxy whose head stopped: block number and
+The stalled-start case runs every peer's SDK in its own worker, so each keeps its own Clock, and stages a third peer behind an RPC node proxy whose head stopped: block number and
 latest block read as the block current at the stall, and no subscription notification passes. The peer's
 runtime starts after the head has aged three agreement windows, and its protocol clock trails peer 0's by
 more than `agreementTime`. Once the proxy resumes, the two clocks come within one second, the two peers

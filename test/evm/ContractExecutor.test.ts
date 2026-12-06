@@ -1,5 +1,6 @@
 import {
     assertRuntimeClock,
+    assertDedicatedExecutorFollowsClock,
     assertLiveInlineClock,
     deployTimestampStorage,
     timestampReader
@@ -578,6 +579,34 @@ describe("ContractExecutor", function () {
 
         it("the runtime dedicated executor observes the adjusted Clock and advances", async function () {
             await assertRuntimeClock(true, ethers.provider);
+        });
+
+        it("the runtime dedicated executor follows a forward block correction of the Clock", async function () {
+            await assertDedicatedExecutorFollowsClock(
+                "forward",
+                ethers.provider
+            );
+        });
+
+        it("the runtime dedicated executor follows a backward block correction of the Clock without going back", async function () {
+            await assertDedicatedExecutorFollowsClock(
+                "backward",
+                ethers.provider
+            );
+        });
+
+        it("the runtime dedicated executor follows a replacement Clock's own time", async function () {
+            await assertDedicatedExecutorFollowsClock(
+                "replacement",
+                ethers.provider
+            );
+        });
+
+        it("a closed runtime dedicated executor no longer follows the Clock", async function () {
+            await assertDedicatedExecutorFollowsClock(
+                "closed",
+                ethers.provider
+            );
         });
 
         it("deployment records the supplied timestamp in constructor storage", async function () {

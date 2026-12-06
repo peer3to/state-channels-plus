@@ -10,9 +10,23 @@ const NEW_BLOCK_WAIT_INTERVALS = 2;
 
 const wallSeconds = () => Math.floor(Date.now() / 1000);
 
+/**
+ * Takes the Clock's adjustment and the time it holds: a context without
+ * the Clock reads `max(held, floor(wallTime / 1000) + adjustment)`, and
+ * never less than a time it read before unless `startsSequence` (a new
+ * Clock, which starts its own sequence).
+ */
+type AdjustmentFollower = (
+    adjustmentSeconds: number,
+    heldTimeInSeconds: number,
+    startsSequence: boolean
+) => void;
+
 class Clock {
     private static instance: Clock | undefined;
     private static initialization: Promise<void> | undefined;
+    /** Called with the installed Clock's adjustment each time it changes. */
+    private static readonly adjustmentFollowers = new Set<AdjustmentFollower>();
     private clockAdjustmentSeconds: number;
     private provider: ethers.Provider;
     private averageBlockTime: number | undefined; // in seconds
@@ -53,6 +67,7 @@ class Clock {
                 .then(() => {
                     const replaced = Clock.instance;
                     Clock.instance = instance;
+                    instance.announceAdjustment(true);
                     if (replaced) void replaced.stopBlockChecks();
                     // a provider only the Clock still used is now unused
                     if (
@@ -86,20 +101,27 @@ class Clock {
     }
     /** Estimated chain time; never earlier than a time it returned before. */
     public static getTimeInSeconds(): number {
-        const clock = Clock.getInstance();
-        clock.latestTimeInSeconds = Math.max(
-            clock.latestTimeInSeconds,
-            wallSeconds() + clock.clockAdjustmentSeconds
-        );
-        return clock.latestTimeInSeconds;
+        return Clock.getInstance().timeInSeconds();
     }
     /**
-     * The adjustment from wall time to estimated chain time, for a context
-     * without this singleton (a contract-executor worker) to keep the same
-     * perception: `floor(wallTime / 1000) + adjustment`.
+     * The adjustment from wall time to estimated chain time: estimated chain
+     * time is `floor(wallTime / 1000) + adjustment`, never earlier than a
+     * time the Clock returned before.
      */
     public static getClockAdjustmentSeconds(): number {
         return Clock.getInstance().clockAdjustmentSeconds;
+    }
+    /**
+     * For a context without this singleton (a contract-executor worker) to
+     * keep the same time: calls `follower` now and each time a block check
+     * or a replacement Clock changes the adjustment; returns the call that
+     * stops this.
+     */
+    public static followAdjustment(follower: AdjustmentFollower): () => void {
+        const clock = Clock.getInstance();
+        follower(clock.clockAdjustmentSeconds, clock.timeInSeconds(), true);
+        Clock.adjustmentFollowers.add(follower);
+        return () => void Clock.adjustmentFollowers.delete(follower);
     }
     public static getAverageOnChainBlockTime(): number {
         const averageBlockTime = Clock.getInstance().averageBlockTime;
@@ -167,7 +189,6 @@ class Clock {
             this.clockAdjustmentSeconds = difference;
             return;
         }
-        //TODO - think - should it be 2* or 1* or something else?
         if (Math.abs(difference) <= this.averageBlockTime) return;
         // the head may be stale: it stands unless a new block corrects it in time
         this.clockAdjustmentSeconds = difference;
@@ -180,6 +201,10 @@ class Clock {
             );
         });
         clearTimeout(timer);
+        // a runtime disposed during the wait destroyed the provider: fail
+        // as a failed read does, instead of installing a dead instance
+        if ("destroyed" in this.provider && this.provider.destroyed === true)
+            throw new Error("Clock provider destroyed during the start");
     }
 
     /**
@@ -188,7 +213,7 @@ class Clock {
      * one second), or ahead of it by more than two. Forward is safe: the
      * chain already holds that time. A late-announced block looks older
      * than it is, so a backward step needs the wider margin, and
-     * `getTimeInSeconds` holds still instead of going back.
+     * `getTimeInSeconds` holds the time of the step instead of going back.
      */
     private async checkBlock(blockNumber: number): Promise<void> {
         if (blockNumber <= this.checkedBlockNumber) return;
@@ -202,9 +227,32 @@ class Clock {
         const difference =
             block.timestamp - announcedAt - this.clockAdjustmentSeconds;
         const tolerance = Math.max(this.averageBlockTime ?? 0, 1);
-        if (difference > tolerance || difference < -2 * tolerance)
+        if (difference > tolerance || difference < -2 * tolerance) {
+            // a backward step holds the time the clock shows at the step
+            this.timeInSeconds();
             this.clockAdjustmentSeconds += difference;
+            this.announceAdjustment(false);
+        }
         this.newBlockChecked();
+    }
+
+    private timeInSeconds(): number {
+        this.latestTimeInSeconds = Math.max(
+            this.latestTimeInSeconds,
+            wallSeconds() + this.clockAdjustmentSeconds
+        );
+        return this.latestTimeInSeconds;
+    }
+
+    /** An instance not installed yet announces once it is. */
+    private announceAdjustment(startsSequence: boolean): void {
+        if (Clock.instance !== this) return;
+        for (const follower of Clock.adjustmentFollowers)
+            follower(
+                this.clockAdjustmentSeconds,
+                this.timeInSeconds(),
+                startsSequence
+            );
     }
 
     private async stopBlockChecks(): Promise<void> {

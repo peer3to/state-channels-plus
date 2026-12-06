@@ -377,10 +377,10 @@ specification question records ([`REQ-TIME-7-P2RMVT` (A runtime's estimated chai
 block intervals for a new block when the head is off the wall clock by more than one; the Clock
 then listens to the provider's `block` events until its runtime releases the provider or a
 replacement takes over, reads each new block once, and corrects the adjustment by the rule of the
-requirement. `getTimeInSeconds` holds its latest value after a backward correction. Costs: one
+requirement. `getTimeInSeconds` holds the time it showed at a backward correction. Costs: one
 block read per new block per runtime, and a start on a head older than one block interval waits for
-the next block (up to two intervals). An isolated contract executor keeps the adjustment it was
-configured with.
+the next block (up to two intervals). An isolated contract executor follows: the runtime sends it
+the adjustment and the held time at configuration and at every correction.
 
 <a id="oq-impl-sync-boundary-1-4afpkm"></a>
 

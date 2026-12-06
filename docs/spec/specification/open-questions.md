@@ -165,9 +165,8 @@ responsiveness against false time-based failures. The concrete values are a conf
 that must be chosen and validated empirically under representative delay, skew, reorganization,
 and block-production conditions.
 
-Code-derived specifics: the sync tolerance factor is unresolved in code (1× vs. 2× average block
-time, a live TODO); the clock syncs once per session (at init and on provider replacement) with no
-periodic re-sync cadence defined; no explicit maximum-skew constant exists anywhere; and the
+Code-derived specifics: the clock re-syncs on every new block with decided margins (one block
+interval forward and for a stale head, two back; [`REQ-TIME-7-P2RMVT`](protocol-model/time.md#req-time-7-p2rmvt)); no explicit maximum-skew constant exists anywhere; and the
 default window values (15/5/30/30 s) are development defaults. See
 [protocol/time.md](./protocol-model/time.md) §2–3. Also covers the unquantified underlying-chain
 timestamp-manipulation bounds relative to the protocol windows (inherited from
