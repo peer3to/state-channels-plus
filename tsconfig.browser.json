@@ -13,6 +13,9 @@
             "@platform/contractExecutorRootUrl": [
                 "src/rpc/internal/browser/ContractExecutorRootUrl"
             ],
+            "@platform/lightClientRootUrl": [
+                "src/rpc/internal/browser/LightClientRootUrl"
+            ],
             "@platform/p2pRuntimeHostRootUrl": [
                 "src/rpc/internal/browser/P2pRuntimeHostRootUrl"
             ],

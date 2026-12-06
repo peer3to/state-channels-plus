@@ -49,8 +49,8 @@ and is disposed.
 - `defaults to the EVM's call gas`: UNIT-TEST-CONTRACT-EXECUTOR-2-XTM118.P1
 - `raises the call gas to the dispute-execution budget`: UNIT-TEST-CONTRACT-EXECUTOR-2-XTM118.P2
 - `raises the call gas to twice the replay gas`: UNIT-TEST-CONTRACT-EXECUTOR-2-XTM118.P3
-- `refuses a transition above the default call gas when not raised`: UNIT-TEST-CONTRACT-EXECUTOR-2-XTM118.P4, REQ-MIRROR-4-H9C4YS.T1.P11
-- `runs a transition above the default call gas when raised to its requirement`: UNIT-TEST-CONTRACT-EXECUTOR-2-XTM118.P5, REQ-MIRROR-4-H9C4YS.T1.P10
+- `refuses a transition above the default call gas when not raised`: UNIT-TEST-CONTRACT-EXECUTOR-2-XTM118.P4, REQ-MIRROR-4-YFM94G.T1.P11
+- `runs a transition above the default call gas when raised to its requirement`: UNIT-TEST-CONTRACT-EXECUTOR-2-XTM118.P5, REQ-MIRROR-4-YFM94G.T1.P10
 - `an inline executor runs a transition whose replay requirement exceeds the default call gas`: UNIT-TEST-P2P-RUNTIME-HOST-33-W7YA4J.P1
 - `a dedicated executor thread runs a transition whose replay requirement exceeds the default call gas`: UNIT-TEST-P2P-RUNTIME-HOST-33-W7YA4J.P2
 - `a rejected startup replay requirement read rejects readiness, ends the inline executor it started, and closes the runtime`: UNIT-TEST-P2P-RUNTIME-HOST-33-W7YA4J.P3

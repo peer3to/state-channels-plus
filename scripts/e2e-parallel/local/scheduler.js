@@ -33,7 +33,12 @@ function resolveMode(flag, envVar, fallback) {
 function resolveThreadModes(cli) {
     return {
         sdkThread: resolveMode(cli.sdkThread, "RUN_SDK_IN_THREAD", true),
-        vmThread: resolveMode(cli.vmThread, "VM_DEDICATED_THREAD", true)
+        vmThread: resolveMode(cli.vmThread, "VM_DEDICATED_THREAD", true),
+        lcThread: resolveMode(
+            cli.lcThread,
+            "LIGHT_CLIENT_DEDICATED_THREAD",
+            true
+        )
     };
 }
 

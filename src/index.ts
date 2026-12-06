@@ -5,7 +5,7 @@ import {
     AContractExecutor,
     ContractExecutor,
     EvmStateMachine,
-    LocalDiamondSigner,
+    LocalContractExecutorSigner,
     P2pSigner
 } from "@/evm";
 import P2pEventHooks from "@/P2pEventHooks";
@@ -54,7 +54,7 @@ export {
     Clock,
     ContractExecutor,
     EvmStateMachine,
-    LocalDiamondSigner,
+    LocalContractExecutorSigner,
     P2pSigner,
     P2PManager,
     P2pEventHooks,
@@ -83,6 +83,12 @@ export type { default as P2pInstance } from "@/evm/P2pInstance";
 export type { P2pSetupOptions } from "@/evm/p2pRuntime/setupP2pRuntime";
 export { createRpcNodesProvider } from "@/evm/p2pRuntime/RuntimeChainContext";
 export type { default as MultiRpcProvider } from "@/evm/p2pRuntime/rpcNodes/MultiRpcProvider";
+export {
+    default as LightClientRpcProvider,
+    type LightClientCounters,
+    type PushedBlockTiming,
+    type PushedStateCounters
+} from "@/evm/p2pRuntime/rpcNodes/LightClientRpcProvider";
 export {
     EventBus,
     attachContractEvents,
