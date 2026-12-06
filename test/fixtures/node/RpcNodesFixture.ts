@@ -1668,16 +1668,18 @@ export async function assertMissingAnnouncedBlockOfEveryNodeIsFinal(): Promise<v
 }
 
 export async function assertMissingBlockAboveAnnouncedIsAnswer(): Promise<void> {
-    await withAnnouncedBlock(
-        async ({ provider, proxies, announced, readCounts }) => {
-            proxies[0].answerNextRequest("eth_getBlockByNumber", null);
+    await withAnnouncedBlock(async ({ provider, proxies, readCounts }) => {
+        proxies[0].answerNextRequest("eth_getBlockByNumber", null);
 
-            const block = await provider.getBlock(announced + 1);
+        // the node may make blocks of its own: read one above the highest
+        // announced so far
+        const block = await provider.getBlock(
+            provider.announcedBlockNumber + 1
+        );
 
-            expect(block).to.equal(null);
-            expect(readCounts()).to.deep.equal([1, 0]);
-        }
-    );
+        expect(block).to.equal(null);
+        expect(readCounts()).to.deep.equal([1, 0]);
+    });
 }
 
 export async function assertOneWarningPerOutageOfEveryNode(): Promise<void> {
