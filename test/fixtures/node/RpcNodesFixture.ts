@@ -1326,8 +1326,14 @@ export async function assertCloseAnswersReadSentAfterAnAnswer(): Promise<void> {
                 // time is the input: close is waiting for the held read by
                 // then, so the head read comes only after its first look
                 await sleep(CLOSE_STARTED_MS);
+                const headReads = proxy.forwardedCount("eth_blockNumber");
                 receiptReads.release();
                 await closed;
+                // the wait counts its confirmations from a head read sent
+                // after the receipt answer; close stopped the heartbeat
+                expect(
+                    proxy.forwardedCount("eth_blockNumber")
+                ).to.be.greaterThan(headReads);
             });
 
             expect(rejections).to.deep.equal([]);
