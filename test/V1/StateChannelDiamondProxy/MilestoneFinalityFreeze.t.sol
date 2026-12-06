@@ -14,6 +14,7 @@ import {
     DisputeLastMilestoneNotFinalAndNoAuditingData
 } from "../../../contracts/V1/types/DisputeFraudProofTypes.sol";
 import {InboundSeeding} from "../harness/InboundSeeding.sol";
+import {DisputeWindowSeeding} from "../harness/DisputeWindowSeeding.sol";
 import "../../../contracts/V1/StateChannelDiamondProxy/Errors.sol";
 import "../../../contracts/V1/types/DataTypes.sol";
 import "../../../contracts/V1/types/ProofTypes.sol";
@@ -64,7 +65,8 @@ contract MilestoneFinalityFreezeHarness is
     DisputeFraudProofFacet,
     DisputeVerificationFacet,
     StateSnapshotFacet,
-    InboundSeeding
+    InboundSeeding,
+    DisputeWindowSeeding
 {
     constructor() {
         evidenceTime = 10;
@@ -98,25 +100,12 @@ contract MilestoneFinalityFreezeHarness is
         returns (uint256 genesisTimestamp)
     {
         stateSnapshots[channelId].forkId = fromForkId;
-        DisputeWindow storage window = disputeData[channelId].disputeWindowMap[fromForkId];
-        window.forkId = fromForkId;
-        window.evidence.creationTimestamp = block.timestamp - 2 * evidenceTime;
-        window.evidence.lastEvidenceSubmissionTimestamp = block.timestamp - 2 * evidenceTime;
-        window.reducedResult.forkId = toForkId;
-        window.reducedResult.timestamp = block.timestamp - evidenceTime;
-        disputeData[channelId].disputedForks.push(fromForkId);
-        return block.timestamp - evidenceTime;
+        return _seedExpiredReducedWindow(channelId, fromForkId, toForkId);
     }
 
     /// `forkId`'s window expired and reduced to `toForkId` a challenge period ago; the chain snapshot stays put
     function seedExpiredReducedWindow(bytes32 channelId, bytes32 forkId, bytes32 toForkId) external {
-        DisputeWindow storage window = disputeData[channelId].disputeWindowMap[forkId];
-        window.forkId = forkId;
-        window.evidence.creationTimestamp = block.timestamp - 2 * evidenceTime;
-        window.evidence.lastEvidenceSubmissionTimestamp = block.timestamp - 2 * evidenceTime;
-        window.reducedResult.forkId = toForkId;
-        window.reducedResult.timestamp = block.timestamp - evidenceTime;
-        disputeData[channelId].disputedForks.push(forkId);
+        _seedExpiredReducedWindow(channelId, forkId, toForkId);
     }
 
     /// `forkId`'s window expired and was reduced to `toForkId` just now: its challenge period is still open

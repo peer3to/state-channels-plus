@@ -62,6 +62,8 @@ error ErrorNoInboundMessagesProvided();
 
 //Exit channel
 error ErrorWithdrawalFailed(uint256 blockIndex, uint256 messageIndex, address participant);
+// The consumer refused a closing channel's residual, its exit to address(0).
+error ErrorResidualWithdrawalFailed(bytes32 channelId, uint256 residualAmount);
 error CantWithdrawMoreThanDeposits(uint256 totalDepositAmount, uint256 totalWithdrawalAmount);
 
 //Dispute errors

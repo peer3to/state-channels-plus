@@ -127,7 +127,7 @@ contract StateSnapshotFacet is StateChannelCommon {
             if (!stateMachineImplementation.areBalancesEqual(residual, stateMachineImplementation.getZeroBalance())) {
                 bool success = StateChannelManagerInterface(address(this))
                     .withdrawAssetsComposable(ExitChannel({participant: address(0), balance: residual}));
-                require(success, ErrorWithdrawalFailed(0, 0, address(0)));
+                require(success, ErrorResidualWithdrawalFailed(channelId, residual.amount));
                 cb.totalWithdrawals = stateMachineImplementation.addBalance(cb.totalWithdrawals, residual);
                 emit WithdrawalsUpdated(channelId, cb.totalWithdrawals);
             }

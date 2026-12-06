@@ -5,27 +5,11 @@ import {DiamondHarness} from "../harness/DiamondHarness.sol";
 import {StateChannelManagerInterface} from "../../../contracts/V1/StateChannelManagerInterface.sol";
 import {StateChannelManagerEvents} from "../../../contracts/V1/StateChannelManagerEvents.sol";
 import {AConsumerFacet} from "../../../contracts/V1/StateChannelDiamondProxy/AConsumerFacet.sol";
-import {StateChannelCommon} from "../../../contracts/V1/StateChannelDiamondProxy/StateChannelCommon.sol";
+import {ErrorResidualWithdrawalFailed} from "../../../contracts/V1/StateChannelDiamondProxy/Errors.sol";
+import {ReducedForkSeeder} from "../harness/DisputeWindowSeeding.sol";
+import {ResidualRefusingConsumerFacet} from "../harness/ResidualRefusingConsumerFacet.sol";
 import "../../../contracts/V1/types/DataTypes.sol";
 import "../../../contracts/V1/types/ProofTypes.sol";
-
-/// Etched over the diamond for one call: writes what an expired dispute window that reduced the channel's current
-/// fork leaves in storage.
-contract ReducedForkSeeder is StateChannelCommon {
-    /// the current fork's window expired and reduced to `toForkId` a challenge period ago; returns the genesis time
-    function seedReducedFork(bytes32 channelId, bytes32 toForkId) external returns (uint256 genesisTimestamp) {
-        bytes32 fromForkId = stateSnapshots[channelId].forkId;
-        DisputeWindow storage window = disputeData[channelId].disputeWindowMap[fromForkId];
-        uint256 evidence = _getEvidenceTime();
-        window.forkId = fromForkId;
-        window.evidence.creationTimestamp = block.timestamp - 2 * evidence;
-        window.evidence.lastEvidenceSubmissionTimestamp = block.timestamp - 2 * evidence;
-        window.reducedResult.forkId = toForkId;
-        window.reducedResult.timestamp = block.timestamp - evidence;
-        disputeData[channelId].disputedForks.push(fromForkId);
-        return block.timestamp - evidence;
-    }
-}
 
 contract StateSnapshotFacetOpenChannelRegistryTest is DiamondHarness {
     StateChannelManagerInterface internal diamond;
@@ -128,15 +112,86 @@ contract StateSnapshotFacetOpenChannelRegistryTest is DiamondHarness {
         assertEq(updates[1].amount, 5, "the last update carries the residual");
     }
 
-    function test_updateStateSnapshotSameFork_finalCloseWithNoResidualPaysNothing() public {
+    function test_updateStateSnapshotSameFork_finalCloseWithAnExitPaysTheExitThenTheResidual() public {
         _openChannel(CHANNEL_A, _privateKeys());
+        _deposit(CHANNEL_A, ALICE_PK, 5);
+        address alice = vm.addr(ALICE_PK);
+        MessageBlock[] memory outbound = _exitBlock(CHANNEL_A, alice, 3);
+        (MilestoneProof[] memory proofs, StateSnapshot[] memory snapshots) =
+            _makeSameForkSnapshot(CHANNEL_A, new address[](0), _privateKeys(), outbound);
 
-        vm.expectCall(address(consumerFacet), abi.encodeWithSelector(AConsumerFacet.withdraw.selector), 0);
+        vm.expectCall(address(consumerFacet), abi.encodeCall(AConsumerFacet.withdraw, (_exit(alice, 3))), 1);
+        vm.expectCall(address(consumerFacet), abi.encodeCall(AConsumerFacet.withdraw, (_exit(address(0), 2))), 1);
         vm.recordLogs();
+        diamond.updateStateSnapshotSameFork(CHANNEL_A, proofs, snapshots, outbound);
+
+        ChannelBalance memory balance = diamond.getChannelBalance(CHANNEL_A);
+        assertEq(balance.totalWithdrawals.amount, 5, "the exit and the residual are withdrawn");
+        Balance[] memory updates = _withdrawalUpdates(vm.getRecordedLogs(), CHANNEL_A);
+        assertEq(updates.length, 2, "the outbound update, then the residual");
+        assertEq(updates[0].amount, 3, "the outbound range pays the exit first");
+        assertEq(updates[1].amount, 5, "the residual is what the exit left");
+    }
+
+    function test_updateStateSnapshotSameFork_finalCloseAfterAnEarlierExitPaysWhatIsLeft() public {
+        _openChannel(CHANNEL_A, _privateKeys());
+        _deposit(CHANNEL_A, ALICE_PK, 5);
+        address alice = vm.addr(ALICE_PK);
+        address[] memory participants = new address[](2);
+        participants[0] = alice;
+        participants[1] = vm.addr(BOB_PK);
+        MessageBlock[] memory outbound = _exitBlock(CHANNEL_A, alice, 3);
+        (MilestoneProof[] memory proofs, StateSnapshot[] memory snapshots) =
+            _makeSameForkSnapshot(CHANNEL_A, participants, _privateKeys(), outbound);
+        diamond.updateStateSnapshotSameFork(CHANNEL_A, proofs, snapshots, outbound);
+
+        vm.expectCall(address(consumerFacet), abi.encodeCall(AConsumerFacet.withdraw, (_exit(address(0), 2))), 1);
         _closeChannel(CHANNEL_A);
 
-        assertEq(diamond.getChannelBalance(CHANNEL_A).totalWithdrawals.amount, 0);
-        assertEq(_withdrawalUpdates(vm.getRecordedLogs(), CHANNEL_A).length, 1, "only the outbound update");
+        assertEq(diamond.getChannelBalance(CHANNEL_A).totalWithdrawals.amount, 5, "the earlier exit and the residual");
+    }
+
+    function test_updateStateSnapshotSameFork_finalCloseThatExitsEveryDepositPaysNoResidual() public {
+        _openChannel(CHANNEL_A, _privateKeys());
+        _deposit(CHANNEL_A, ALICE_PK, 5);
+        address alice = vm.addr(ALICE_PK);
+        MessageBlock[] memory outbound = _exitBlock(CHANNEL_A, alice, 5);
+        (MilestoneProof[] memory proofs, StateSnapshot[] memory snapshots) =
+            _makeSameForkSnapshot(CHANNEL_A, new address[](0), _privateKeys(), outbound);
+
+        vm.expectCall(address(consumerFacet), abi.encodeWithSelector(AConsumerFacet.withdraw.selector), 1);
+        vm.expectCall(address(consumerFacet), abi.encodeCall(AConsumerFacet.withdraw, (_exit(alice, 5))), 1);
+        vm.recordLogs();
+        diamond.updateStateSnapshotSameFork(CHANNEL_A, proofs, snapshots, outbound);
+
+        assertEq(diamond.getChannelBalance(CHANNEL_A).totalWithdrawals.amount, 5);
+        Balance[] memory updates = _withdrawalUpdates(vm.getRecordedLogs(), CHANNEL_A);
+        assertEq(updates.length, 1, "only the outbound update");
+        assertEq(updates[0].amount, 5);
+    }
+
+    function test_updateStateSnapshotSameFork_replayedFundedCloseDoesNotPayTheResidualAgain() public {
+        _openChannel(CHANNEL_A, _privateKeys());
+        _deposit(CHANNEL_A, ALICE_PK, 5);
+        (MilestoneProof[] memory proofs, StateSnapshot[] memory snapshots) =
+            _makeSameForkSnapshot(CHANNEL_A, new address[](0), _privateKeys());
+        diamond.updateStateSnapshotSameFork(CHANNEL_A, proofs, snapshots, new MessageBlock[](0));
+
+        vm.expectCall(address(consumerFacet), abi.encodeWithSelector(AConsumerFacet.withdraw.selector), 0);
+        vm.expectRevert();
+        diamond.updateStateSnapshotSameFork(CHANNEL_A, proofs, snapshots, new MessageBlock[](0));
+
+        assertEq(diamond.getChannelBalance(CHANNEL_A).totalWithdrawals.amount, 5, "the residual was paid once");
+    }
+
+    function test_updateStateSnapshotSameFork_refusedResidualRevertsTheWholeClose() public {
+        _assertRefusedResidualRevertsTheClose(
+            false, abi.encodeWithSelector(ErrorResidualWithdrawalFailed.selector, CHANNEL_A, uint256(2))
+        );
+    }
+
+    function test_updateStateSnapshotSameFork_revertingResidualRevertsTheWholeClose() public {
+        _assertRefusedResidualRevertsTheClose(true, abi.encodeWithSignature("Error(string)", "residual refused"));
     }
 
     function test_updateStateSnapshotFork_adoptingAZeroParticipantForkPaysTheResidualToAddressZero() public {
@@ -216,6 +271,29 @@ contract StateSnapshotFacetOpenChannelRegistryTest is DiamondHarness {
         for (uint256 i = 0; i < liveCount; i++) {
             assertEq(registry[i], live[i]);
         }
+    }
+
+    function _assertRefusedResidualRevertsTheClose(bool consumerReverts, bytes memory expectedRevert) internal {
+        _openChannel(CHANNEL_A, _privateKeys());
+        bytes32 headInboundHash = keccak256(abi.encode(_deposit(CHANNEL_A, ALICE_PK, 5)));
+        MessageBlock[] memory outbound = _exitBlock(CHANNEL_A, vm.addr(ALICE_PK), 3);
+        (MilestoneProof[] memory proofs, StateSnapshot[] memory snapshots) =
+            _makeSameForkSnapshot(CHANNEL_A, new address[](0), _privateKeys(), outbound);
+        bytes32 snapshotBefore = keccak256(abi.encode(diamond.getStateSnapshot(CHANNEL_A)));
+        vm.etch(address(consumerFacet), address(new ResidualRefusingConsumerFacet(consumerReverts)).code);
+
+        vm.expectRevert(expectedRevert);
+        diamond.updateStateSnapshotSameFork(CHANNEL_A, proofs, snapshots, outbound);
+
+        assertEq(keccak256(abi.encode(diamond.getStateSnapshot(CHANNEL_A))), snapshotBefore, "snapshot unchanged");
+        (bool open,) = diamond.isChannelOpen(CHANNEL_A);
+        assertTrue(open, "the channel stays open");
+        assertTrue(diamond.hasInboundMessageBlock(CHANNEL_A, headInboundHash), "the inbound head stays stored");
+        assertEq(diamond.getChannelBalance(CHANNEL_A).totalWithdrawals.amount, 0, "the leaver's exit rolls back too");
+    }
+
+    function _exit(address participant, uint256 amount) internal pure returns (ExitChannel memory) {
+        return ExitChannel({participant: participant, balance: Balance({amount: amount, data: ""})});
     }
 
     function _openThreeChannels() internal {
