@@ -2985,7 +2985,7 @@ one when the last transport closes`
 
 ### FIND-RPC-9-MC24YM
 
-**Defect:** Open (2026-12-06). A disposing runtime closes its own chain provider with `close`, which
+**Defect:** Accepted (2026-12-06). A disposing runtime closes its own chain provider with `close`, which
 stops node reconnects and waits at most `CLOSE_ANSWER_TIMEOUT_MS` (5 s) for the requests queued or
 sent, then destroys the provider
 ([MultiRpcProvider.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/MultiRpcProvider.ts.md),
@@ -2998,9 +2998,12 @@ Regressions for the bounded behaviour:
 [`UNIT-TEST-MULTI-RPC-1-SVGGZ5.P37`](../implementation/source/src/evm/p2pRuntime/rpcNodes/MultiRpcProvider.ts.md#unit-test-multi-rpc-1-svggz5),
 [`UNIT-TEST-MULTI-RPC-1-SVGGZ5.P38`](../implementation/source/src/evm/p2pRuntime/rpcNodes/MultiRpcProvider.ts.md#unit-test-multi-rpc-1-svggz5).
 
-**Open design point:** keep this as a residual of node failure at disposal (the RPC nodes are
-trusted), or leave the requests close cancels unsettled, which departs from "every request settles"
-in the same requirement. Awaiting Luke.
+**Disposition:** Closed, accepted (Luke, 2026-12-06): the rejection is a residual of node failure
+during the bounded close, stated as an exception in
+[`REQ-RUNTIME-3-VQXW59` (Lifecycle convergence)](../specification/runtime/execution.md#req-runtime-3-vqxw59),
+consistent with his standing decision that the RPC nodes are trusted. Rejected alternative: leave the
+requests the close cancels unsettled, which hangs every caller of such a read and breaks "every
+request settles" in the same requirement.
 
 <a id="find-rpc-8-59fks6"></a>
 

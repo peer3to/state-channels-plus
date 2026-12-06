@@ -8,7 +8,6 @@
   Partial: `forward` fails over only on a dropped socket, on a read's internal error without revert data and on the latest block read answered with no block (one more pass after `MISSING_LATEST_BLOCK_RETRY_MS` when every node answers it so); a node's rate-limit answer or an answer from a node behind the requested block is final, and fatal for the runtime ([`FIND-RPC-8-59FKS6`](../../../../../../audit/open-findings.md#find-rpc-8-59fks6)).
 - [`REQ-CHAINOBS-4-JA3YF8` (Application chain access over the same endpoint set)](../../../../../../specification/runtime/chain-observation.md#req-chainobs-4-ja3yf8)
 - [`REQ-RUNTIME-3-VQXW59` (Lifecycle convergence)](../../../../../../specification/runtime/execution.md#req-runtime-3-vqxw59)
-  Partial: `close` stops reconnects and waits at most `CLOSE_ANSWER_TIMEOUT_MS` (5 s); a read waiting for a node, or on a socket that drops while no other node is connected or stays silent past that bound, is rejected, and when it is an ethers transaction wait's head read that rejection is unhandled ([`FIND-RPC-9-MC24YM`](../../../../../../audit/open-findings.md#find-rpc-9-mc24ym)).
 
 ## UNIT-TEST-MULTI-RPC-1-SVGGZ5
 
