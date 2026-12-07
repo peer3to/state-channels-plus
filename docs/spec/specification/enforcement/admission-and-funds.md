@@ -71,9 +71,7 @@ the other side had abandoned the attempt.
 **<a id="req-enfadm-5-4bc624"></a>`REQ-ENFADM-5-4BC624` — Open, join and top-up refuse the zero address as a participant.** Open, join and top-up
 MUST refuse the zero address as a participant with a named error: in the open's signed terms and in
 the join's terms before any signature is checked, and in the genesis participant set the consumer
-adapter returns. A refusal leaves no deposit, inbound block, or channel state. A signature recovery that
-fails is reported as the zero address, so a failed recovery never counts as a participant's signature,
-even for a caller that can act as the zero address. A consumer's own off-chain participant insertion
+adapter returns. A refusal leaves no deposit, inbound block, or channel state. A consumer's own off-chain participant insertion
 ([`REQ-SM-11-VVP01C` (Application-defined participant insertion)](../protocol-model/state-machines.md#req-sm-11-vvp01c)) is not one of these entries: refusing the zero address
 there is the integrator's obligation, and no on-chain entry checks a participant set the state
 machine produces. _Provenance:_ engineer
@@ -96,7 +94,7 @@ decisions (Luke, 2026-12-06 and 2026-12-07).
 This module guards the channel's front door: forged admission (defeated by unanimity + self-
 submission + identity binding), race-condition admission against a moved state (pinned-state rule),
 late opening with retained signatures after the other side abandoned the attempt (the
-opening deadline of [`REQ-ENFADM-4-2NN96F`](admission-and-funds.md#req-enfadm-4-2nn96f)), veto by an already-slashed participant (slash-excluding eligibility), a caller acting as the zero address, whose identity a failed signature recovery would match ([`REQ-ENFADM-5-4BC624`](admission-and-funds.md#req-enfadm-5-4bc624)), deposits by slashed
+opening deadline of [`REQ-ENFADM-4-2NN96F`](admission-and-funds.md#req-enfadm-4-2nn96f)), veto by an already-slashed participant (slash-excluding eligibility), a zero-address participant, refused by name at open, join and top-up in place of later, less specific reverts ([`REQ-ENFADM-5-4BC624`](admission-and-funds.md#req-enfadm-5-4bc624)), deposits by slashed
 participants, double-entry (membership split), and unbacked balances ([`INV-ENFADM-1-H53AQY`](admission-and-funds.md#inv-enfadm-1-h53aqy) ties every claimed deposit
 to an inbound block whose totals the balance invariant later audits). The adapter is the riskiest
 dependency: it executes integrator code during deposit composition; atomicity rules bound the blast

@@ -25,8 +25,9 @@ contract UtilityFacet is UtilityFacetInterface, StateChannelCommon {
     /// they were supplied. A signature that fails to recover yields
     /// `address(0)` in its slot rather than reverting, so a rejection can
     /// report the whole supplied set. Open, join and top-up refuse `address(0)`
-    /// as a participant; a consumer's own off-chain insertion must refuse it too
-    /// (integrator-owned, REQ-SM-11).
+    /// as a participant, so that placeholder matches no participant they admit;
+    /// a consumer's own off-chain insertion must refuse it too (integrator-owned,
+    /// REQ-SM-11).
     function retrieveSignerAddresses(bytes memory encodedData, bytes[] memory signatures)
         public
         pure

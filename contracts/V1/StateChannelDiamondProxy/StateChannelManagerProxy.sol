@@ -259,9 +259,7 @@ contract StateChannelManagerProxy is StateChannelCommon {
         );
         (bytes memory genesisState, address[] memory participants) = abi.decode(result, (bytes, address[]));
         // the consumer builds the genesis participants, so they are checked again
-        for (uint256 i = 0; i < participants.length; i++) {
-            require(participants[i] != address(0), ErrorZeroAddressParticipant());
-        }
+        require(!_isAddressInArray(participants, address(0)), ErrorZeroAddressParticipant());
 
         SnapshotData memory genesisSnapshotData = SnapshotData({
             originForkId: bytes32(0),
