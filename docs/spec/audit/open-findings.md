@@ -3010,8 +3010,8 @@ while no other node is connected, is rejected with `NETWORK_ERROR` since no node
 the bound is rejected by the destroy. When that request is the head read of an ethers transaction
 wait's listener (the gas-usage recorder's `wait(1)`), ethers leaves the rejection unhandled.
 Regressions for the bounded behaviour:
-[`UNIT-TEST-MULTI-RPC-1-SVGGZ5.P37`](../implementation/source/src/evm/p2pRuntime/rpcNodes/MultiRpcProvider.ts.md#unit-test-multi-rpc-1-svggz5),
-[`UNIT-TEST-MULTI-RPC-1-SVGGZ5.P38`](../implementation/source/src/evm/p2pRuntime/rpcNodes/MultiRpcProvider.ts.md#unit-test-multi-rpc-1-svggz5).
+[`UNIT-TEST-MULTI-RPC-1-SVGGZ5.P77`](../implementation/source/src/evm/p2pRuntime/rpcNodes/MultiRpcProvider.ts.md#unit-test-multi-rpc-1-svggz5),
+[`UNIT-TEST-MULTI-RPC-1-SVGGZ5.P78`](../implementation/source/src/evm/p2pRuntime/rpcNodes/MultiRpcProvider.ts.md#unit-test-multi-rpc-1-svggz5).
 
 **Disposition:** Closed, accepted (Luke, 2026-12-06): the rejection is a residual of node failure
 during the bounded close, stated as an exception in
