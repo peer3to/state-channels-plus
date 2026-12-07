@@ -1654,6 +1654,21 @@ Specified in dispute-processing stage 5
 `clearAttempt` takes the attempt it ends and does nothing when that attempt is no longer current, so a
 late opening-hook failure cannot clear its replacement.
 
+The higher peer simulates each `open` immediately before sending it; a simulated revert other than an
+already-open channel takes the failed-receipt outcome unsent, so a counterparty that cannot fund costs no
+reverted transaction, though its no-strike rematches stay unbounded in time
+([`OQ-SPEC-OPEN-3-1197S5` (Repeated reverted openings against one counterparty)](../specification/open-questions.md#oq-spec-open-3-1197s5),
+[`REQ-NEG-4-ZQ0985.T1.P21`](../specification/peer-communication/channel-negotiation.md#req-neg-4-zq0985.t1.p21)).
+A failed opening receipt is never rethrown from the detached receipt observer, so a mined revert no
+longer ends the runtime. It is always logged; an ordinary attempt closes the peer with no strike and
+rematches, a targeted attempt whose target stays unopened carries the original error to its
+`connectToChannel` call, which rejects with it, and a receipt that fails after its attempt ended is logged
+only ([`REQ-NEG-4-ZQ0985.T1.P18`](../specification/peer-communication/channel-negotiation.md#req-neg-4-zq0985.t1.p18), [`REQ-NEG-4-ZQ0985.T1.P20`](../specification/peer-communication/channel-negotiation.md#req-neg-4-zq0985.t1.p20)).
+Only a proven receipt failure (`isProvenSubmissionFailure`: a mined failed receipt or a decoded revert)
+takes that path. A receipt read that fails without proof, such as a `ChainReadFailedError`, is logged and
+the signed attempt keeps observing until ChannelOpened or its payload expiry (Luke's decision, 2026-12-07;
+[`REQ-NEG-4-ZQ0985.T1.P22`](../specification/peer-communication/channel-negotiation.md#req-neg-4-zq0985.t1.p22)).
+
 ## Host-only guard, local owners, parentless workers, and executor drain — 2026-09-29
 
 Conformance: `LocalOnlyGuard` (removed 2026-10-16 by the application host root) implemented the host-only part of [`REQ-RPC-7-9CBSHK` (Guard semantics)](../specification/peer-communication/rpc.md#req-rpc-7-9cbshk) with an always-failing check, a normal-return

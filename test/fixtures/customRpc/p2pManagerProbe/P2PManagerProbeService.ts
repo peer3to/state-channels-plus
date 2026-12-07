@@ -41,6 +41,7 @@ import {
     Type,
     getChecksumAddress
 } from "@/utils";
+import { ChainReadFailedError } from "@/utils/chainRead";
 import { errorMessage } from "@/utils/errorMessage";
 import type { Logger } from "@/utils/logging";
 import type { TimeoutManager } from "@/utils/TimeoutManager";
@@ -57,6 +58,17 @@ import sinon from "sinon";
 
 const HyperDHT = require("hyperdht");
 const Hyperswarm = require("hyperswarm");
+
+/**
+ * A contract `open` stub: `send` answers the transaction and `simulate` its
+ * static call, which passes unless given.
+ */
+function openStub<T>(
+    send: (...args: never[]) => Promise<unknown>,
+    simulate: () => Promise<unknown> = async () => undefined
+): T {
+    return Object.assign(send, { staticCall: simulate }) as unknown as T;
+}
 
 /** Holepunch log messages a logger spy recorded, in order. */
 function holepunchMessages(spy: sinon.SinonSpy): string[] {
@@ -455,14 +467,88 @@ export type TargetedNegotiationRaceProbe = {
     receiptTargetRetained: boolean;
     detachedErrors: number;
     unopenedReceiptOutcome: string;
+    /** The error the outcome carries to the connect call, "" for none. */
+    unopenedReceiptOutcomeError: string;
+    /** The detached rejection the receipt failure left, "" for none. */
     unopenedReceiptError: string;
+    /** Metadata of each "The opening transaction failed" warning. */
+    unopenedReceiptWarnings: Record<string, unknown>[];
+    unopenedReceiptPeerAddress: string;
     unopenedReceiptPeerBlacklisted: boolean;
     unopenedReceiptTargetRetained: boolean;
     ordinaryReceiptOutcome: string;
+    /** The detached rejection the receipt failure left, "" for none. */
     ordinaryReceiptError: string;
+    ordinaryReceiptWarnings: Record<string, unknown>[];
+    ordinaryReceiptPeerAddress: string;
     ordinaryReceiptPeerBlacklisted: boolean;
     ordinaryReceiptStrikes: number;
     ordinaryReceiptChannelCleared: boolean;
+    /** Outcome of an attempt its payload expiry ended before its receipt failed. */
+    staleReceiptExpiryOutcome: string;
+    staleReceiptAttemptCleared: boolean;
+    staleReceiptError: string;
+    staleReceiptWarnings: Record<string, unknown>[];
+    staleReceiptPeerAddress: string;
+    /** An ordinary attempt whose opening simulation reverted. */
+    unfundedOutcome: string;
+    unfundedOpeningsSent: number;
+    unfundedError: string;
+    unfundedWarnings: Record<string, unknown>[];
+    unfundedPeerAddress: string;
+    unfundedPeerBlacklisted: boolean;
+    unfundedStrikes: number;
+    unfundedTransportClosed: boolean;
+    /** An ordinary attempt whose simulation reports the channel already open. */
+    simulatedOpenAttemptRetained: boolean;
+    simulatedOpenSent: number;
+    simulatedOpenPeerBlacklisted: boolean;
+    /** An ordinary attempt whose simulation failed without a revert. */
+    transientRejection: string;
+    transientSent: number;
+    transientAttemptRetained: boolean;
+    transientTransportClosed: boolean;
+    transientPeerBlacklisted: boolean;
+    transientStrikes: number;
+    /** An opening receipt read that failed without proof (no node answered). */
+    unprovenAttemptRetained: boolean;
+    unprovenChannelRetained: boolean;
+    unprovenTransportClosed: boolean;
+    unprovenPeerBlacklisted: boolean;
+    unprovenStrikes: number;
+    unprovenError: string;
+    unprovenFailureWarnings: Record<string, unknown>[];
+    unprovenUnknownWarnings: Record<string, unknown>[];
+    unprovenPeerAddress: string;
+    /** Outcome once ChannelOpened arrived for the retained attempt. */
+    unprovenOpenedOutcome: string;
+    /** An unproven failure whose opening never lands, ended by its expiry. */
+    unprovenUnopenedRetained: boolean;
+    /** The expiry read got no answer: the attempt stays and is checked again. */
+    unprovenExpiryUnansweredRetained: boolean;
+    unprovenExpiryRechecked: boolean;
+    /** A signed attempt seen open whose participants read got no answer. */
+    seenOpenRetainedAfterNoAnswer: boolean;
+    seenOpenRecheckWarnings: number;
+    /** Its recheck read "unopened" from a lagging node before the expiry. */
+    seenOpenRetainedAfterLaggingRead: boolean;
+    seenOpenTransportClosed: boolean;
+    seenOpenStrikes: number;
+    seenOpenOutcome: string;
+    /** An unsigned attempt whose participants read got no answer. */
+    unsignedObservationArmed: boolean;
+    unsignedRetained: boolean;
+    unprovenUnopenedOutcome: string;
+    /** An ordinary attempt its payload expiry ended during its simulation. */
+    inFlightOutcome: string;
+    inFlightSent: number;
+    /** A targeted attempt whose simulation reverted, target unopened. */
+    targetedUnfundedOutcome: string;
+    targetedUnfundedOutcomeError: string;
+    targetedUnfundedSent: number;
+    targetedUnfundedError: string;
+    targetedUnfundedPeerBlacklisted: boolean;
+    targetedUnfundedStrikes: number;
 };
 
 export type ForeignResponseProbe = {
@@ -5696,13 +5782,15 @@ export class P2PManagerProbeService extends ANetworkRpcService<
         let submittedOpen:
             | { encodedOpenChannel: string; signatures: string[] }
             | undefined;
-        manager.open = (async (request: unknown) => {
-            submittedOpen = request as {
-                encodedOpenChannel: string;
-                signatures: string[];
-            };
-            throw new Error("forced opening submission failure");
-        }) as unknown as typeof manager.open;
+        manager.open = openStub<typeof manager.open>(
+            async (request: unknown) => {
+                submittedOpen = request as {
+                    encodedOpenChannel: string;
+                    signatures: string[];
+                };
+                throw new Error("forced opening submission failure");
+            }
+        );
         let submissionFailureThrew = false;
         try {
             await service.acceptOpenProposal(
@@ -5863,9 +5951,9 @@ export class P2PManagerProbeService extends ANetworkRpcService<
             outcomeResolved = true;
             return result;
         });
-        manager.open = (async () => ({
+        manager.open = openStub<typeof manager.open>(async () => ({
             wait: async () => undefined
-        })) as unknown as typeof manager.open;
+        }));
         await openService.acceptOpenProposal(
             openTransport,
             openMatch.attemptNonce,
@@ -5989,10 +6077,10 @@ export class P2PManagerProbeService extends ANetworkRpcService<
         const manager = stateManager.stateChannelManagerContract;
         const originalOpen = manager.open;
         let signatureSubmitCalls = 0;
-        manager.open = (async () => {
+        manager.open = openStub<typeof manager.open>(async () => {
             signatureSubmitCalls += 1;
             return { wait: async () => undefined };
-        }) as unknown as typeof manager.open;
+        });
         const originalSign = SignatureUtils.signOpenChannel;
         let releaseSign!: () => void;
         const signGate = new Promise<void>((resolve) => {
@@ -6057,16 +6145,23 @@ export class P2PManagerProbeService extends ANetworkRpcService<
         manager.getParticipants = originalGetParticipants;
         manager.open = originalOpen;
 
+        // A mined opening whose receipt failed: the proven failure ethers
+        // reports from `wait()`.
+        const minedFailure = (message: string) =>
+            Object.assign(new Error(message), {
+                code: "CALL_EXCEPTION",
+                receipt: { status: 0 }
+            });
         const receipt = await prepare("92");
         let receiptSubmitCalls = 0;
-        manager.open = (async () => {
+        manager.open = openStub<typeof manager.open>(async () => {
             receiptSubmitCalls += 1;
             return {
                 wait: async () => {
-                    throw new Error("injected targeted receipt failure");
+                    throw minedFailure("injected targeted receipt failure");
                 }
             };
-        }) as unknown as typeof manager.open;
+        });
         const originalRefresh =
             stateManager.refreshOpenedStatusFromChain.bind(stateManager);
         stateManager.refreshOpenedStatusFromChain = async () => {
@@ -6089,11 +6184,15 @@ export class P2PManagerProbeService extends ANetworkRpcService<
         manager.open = originalOpen;
 
         const unopenedReceipt = await prepare("95");
-        manager.open = (async () => ({
+        const unopenedReceiptWarn = sinon.spy(
+            Reflect.get(unopenedReceipt.service, "logger") as Logger,
+            "warn"
+        );
+        manager.open = openStub<typeof manager.open>(async () => ({
             wait: async () => {
-                throw new Error("targeted receipt failed while unopened");
+                throw minedFailure("targeted receipt failed while unopened");
             }
-        })) as unknown as typeof manager.open;
+        }));
         await unopenedReceipt.service.acceptOpenProposal(
             unopenedReceipt.transport,
             unopenedReceipt.match.attemptNonce,
@@ -6103,7 +6202,12 @@ export class P2PManagerProbeService extends ANetworkRpcService<
             unopenedReceipt.signed.signature.toString()
         );
         const unopenedSettled = await DetachedPromises.awaitAllAndClear();
-        const unopenedReceiptOutcome = (await unopenedReceipt.outcome).status;
+        const unopenedOutcome = await unopenedReceipt.outcome;
+        const unopenedReceiptOutcome = unopenedOutcome.status;
+        const unopenedReceiptOutcomeError =
+            "error" in unopenedOutcome && unopenedOutcome.error !== undefined
+                ? String(unopenedOutcome.error)
+                : "";
         const unopenedRejected = unopenedSettled.find(
             (entry): entry is PromiseRejectedResult =>
                 entry.status === "rejected"
@@ -6115,70 +6219,414 @@ export class P2PManagerProbeService extends ANetworkRpcService<
             String(stateManager.channelId) === unopenedReceipt.channelId;
         manager.open = originalOpen;
 
-        const ordinaryWallet = lowerWallet();
-        const ordinaryPeer = getChecksumAddress(ordinaryWallet.address);
-        const ordinaryTransport = this.transport(ordinaryPeer);
-        const ordinaryProfile = this.registerProfile(
-            ordinaryTransport,
-            ordinaryPeer
+        // An ordinary attempt signed by this (higher) peer: `simulate` answers
+        // the opening's simulation and `wait` the sent opening's receipt.
+        const startOrdinary = async (
+            seed: string,
+            wait: () => Promise<unknown>,
+            simulate?: () => Promise<unknown>
+        ) => {
+            const wallet = lowerWallet();
+            const peer = getChecksumAddress(wallet.address);
+            const transport = this.transport(peer);
+            const profile = this.registerProfile(transport, peer);
+            await stateManager.clearChannelId();
+            stateManager.setStatus(Status.DISCOVERING);
+            const service = new OpenChannelNegotiationService(this.p2pManager);
+            const warn = sinon.spy(
+                Reflect.get(service, "logger") as Logger,
+                "warn"
+            );
+            const match = this.makeMatch(peer, seed, localAddress, "e1", "f1");
+            const { outcome } = await this.startNegotiation(service, match);
+            await service.acceptTerms(
+                transport,
+                match.attemptNonce,
+                match.selectorChallenge,
+                match.advertiserChallenge,
+                this.encodeBalance(500, "0x5678")
+            );
+            const signed = await SignatureUtils.signOpenChannel(
+                {
+                    channelId: service.state.attempt!.channelId,
+                    participants: [peer, localAddress],
+                    balances: [
+                        { amount: 500n, data: "0x5678" },
+                        { amount: 500n, data: "0x" }
+                    ],
+                    deadlineTimestamp: Clock.getTimeInSeconds() + 60,
+                    isAtomic: true,
+                    data: "0x"
+                },
+                wallet
+            );
+            let sent = 0;
+            manager.open = openStub<typeof manager.open>(async () => {
+                sent += 1;
+                return { wait };
+            }, simulate);
+            const accepting = service.acceptOpenProposal(
+                transport,
+                match.attemptNonce,
+                match.selectorChallenge,
+                match.advertiserChallenge,
+                signed.encoded.toString(),
+                signed.signature.toString()
+            );
+            return {
+                peer,
+                profile,
+                transport,
+                service,
+                outcome,
+                warn,
+                accepting,
+                sent: () => sent
+            };
+        };
+        const submitOrdinary = async (
+            ...args: Parameters<typeof startOrdinary>
+        ) => {
+            const started = await startOrdinary(...args);
+            await started.accepting;
+            return started;
+        };
+        const revert = (message: string, data?: string) =>
+            Object.assign(new Error(message), { code: "CALL_EXCEPTION", data });
+        const receiptWarnings = (
+            warn: sinon.SinonSpy,
+            text = "The opening transaction failed"
+        ) =>
+            warn.args
+                .filter(([message]) => message === text)
+                .map(([, metadata]) => metadata as Record<string, unknown>);
+        const firstRejection = (settled: PromiseSettledResult<unknown>[]) => {
+            const rejected = settled.find(
+                (entry): entry is PromiseRejectedResult =>
+                    entry.status === "rejected"
+            );
+            return rejected ? String(rejected.reason) : "";
+        };
+
+        const ordinary = await submitOrdinary("96", async () => {
+            throw minedFailure("ordinary receipt failure");
+        });
+        const ordinarySettled = await DetachedPromises.awaitAllAndClear();
+        const ordinaryReceiptOutcome = (await ordinary.outcome).status;
+        const ordinaryReceiptChannelCleared =
+            String(stateManager.channelId) === ethers.ZeroHash;
+
+        // The attempt ends at its payload expiry while its receipt is still
+        // pending; the receipt then fails on an attempt that is no longer
+        // current.
+        const capture = this.captureScheduledTasks();
+        let failStaleReceipt!: () => void;
+        const staleWait = new Promise<void>((resolve) => {
+            failStaleReceipt = resolve;
+        });
+        const stale = await submitOrdinary("97", async () => {
+            await staleWait;
+            throw minedFailure("stale receipt failure");
+        }).finally(() => capture.restore());
+        const expiry = capture.scheduled.find(
+            ({ taskName }) => taskName === "opening payload expiry observation"
         );
+        if (!expiry) throw new Error("no opening payload expiry observation");
+        this.p2pManager.stateManager.timeoutManager.cancelTask(expiry.handle);
+        await expiry.task();
+        const staleReceiptExpiryOutcome = (await stale.outcome).status;
+        failStaleReceipt();
+        const staleSettled = await DetachedPromises.awaitAllAndClear();
+
+        // The counterparty's deposit cannot be pulled: the simulation
+        // reverts, so nothing is sent.
+        const unfunded = await submitOrdinary(
+            "98",
+            async () => undefined,
+            async () => {
+                throw revert("simulated deposit failure");
+            }
+        );
+        const unfundedSettled = await DetachedPromises.awaitAllAndClear();
+
+        // The simulation reports the channel already open: the existing
+        // already-open race branch decides, and nothing is sent.
+        const alreadyOpenData = new ethers.Interface([
+            "error RaceConditionChannelAlreadyOpen(bytes32 channelId)"
+        ]).encodeErrorResult("RaceConditionChannelAlreadyOpen", [
+            ethers.ZeroHash
+        ]);
+        const simulatedOpen = await submitOrdinary(
+            "99",
+            async () => undefined,
+            async () => {
+                throw revert("simulated already open", alreadyOpenData);
+            }
+        );
+        await DetachedPromises.awaitAllAndClear();
+        // The signed attempt keeps observing the chain; end it here.
+        const simulatedOpenAttemptRetained = Boolean(
+            simulatedOpen.service.state.attempt
+        );
+        await this.endNegotiation(simulatedOpen.service);
+
+        // A simulation that fails without a revert is a local submission
+        // failure: the proposal fails, nothing is sent, and the signed attempt
+        // keeps observing the chain.
+        const transient = await startOrdinary(
+            "9c",
+            async () => undefined,
+            async () => {
+                throw new Error("simulation transport failure");
+            }
+        );
+        const transientRejection = await transient.accepting.then(
+            () => "",
+            (error: unknown) => errorMessage(error)
+        );
+        await DetachedPromises.awaitAllAndClear();
+        const transientAttemptRetained = Boolean(
+            transient.service.state.attempt?.localOpeningSignatureIssued
+        );
+        await this.endNegotiation(transient.service);
+
+        // The receipt read fails without proof (no node answered): the sent
+        // opening may still land, so the signed attempt keeps observing.
+        const unproven = await submitOrdinary("9d", async () => {
+            throw new ChainReadFailedError(new Error("no node answered"));
+        });
+        const unprovenSettled = await DetachedPromises.awaitAllAndClear();
+        const unprovenAttemptRetained = unproven.service.state.attempt;
+        const unprovenChannelRetained =
+            unprovenAttemptRetained !== undefined &&
+            String(stateManager.channelId) ===
+                unprovenAttemptRetained.channelId;
+        const unprovenTransportClosed = unproven.transport.isClosed;
+        // ChannelOpened for its channel completes the retained attempt.
+        if (unprovenAttemptRetained) {
+            const openedChannelId = unprovenAttemptRetained.channelId;
+            const participantsBeforeOpen = manager.getParticipants;
+            manager.getParticipants = (async (channelId: string) =>
+                channelId === openedChannelId
+                    ? [unproven.peer, localAddress]
+                    : participantsBeforeOpen(
+                          channelId
+                      )) as unknown as typeof manager.getParticipants;
+            stateManager.events.emit("eventHandler", "onChannelOpened", [
+                openedChannelId
+            ]);
+            await unproven.outcome;
+            manager.getParticipants = participantsBeforeOpen;
+        }
+
+        // An unproven failure of an opening that never lands: its payload
+        // expiry ends the attempt.
+        const unprovenExpiryCapture = this.captureScheduledTasks();
+        const unprovenUnopened = await submitOrdinary("9e", async () => {
+            throw new ChainReadFailedError(new Error("no node answered"));
+        }).finally(() => unprovenExpiryCapture.restore());
+        await DetachedPromises.awaitAllAndClear();
+        const unprovenUnopenedRetained = Boolean(
+            unprovenUnopened.service.state.attempt
+        );
+        const unprovenExpiry = unprovenExpiryCapture.scheduled.find(
+            ({ taskName }) => taskName === "opening payload expiry observation"
+        );
+        if (!unprovenExpiry) {
+            throw new Error("no opening payload expiry observation");
+        }
+        this.p2pManager.stateManager.timeoutManager.cancelTask(
+            unprovenExpiry.handle
+        );
+        // The expiry read gets no answer either: nothing is decided and the
+        // observation is armed again.
+        const isChannelOpenBeforeOutage = manager.isChannelOpen;
+        manager.isChannelOpen = (async () => {
+            throw new ChainReadFailedError(new Error("no node answered"));
+        }) as unknown as typeof manager.isChannelOpen;
+        const expiryRecheckCapture = this.captureScheduledTasks();
+        try {
+            await unprovenExpiry.task();
+        } finally {
+            expiryRecheckCapture.restore();
+        }
+        manager.isChannelOpen = isChannelOpenBeforeOutage;
+        const unprovenExpiryUnansweredRetained = Boolean(
+            unprovenUnopened.service.state.attempt
+        );
+        const expiryRecheck = expiryRecheckCapture.scheduled.find(
+            ({ taskName }) => taskName === "opening payload expiry observation"
+        );
+        const unprovenExpiryRechecked = expiryRecheck !== undefined;
+        if (expiryRecheck) {
+            this.p2pManager.stateManager.timeoutManager.cancelTask(
+                expiryRecheck.handle
+            );
+            await expiryRecheck.task();
+        }
+
+        // A signed attempt whose channel is seen open but whose participants
+        // read gets no answer: it checks again, and a lagging node's
+        // "unopened" before the payload expiry ends nothing.
+        const noAnswer = () => {
+            throw new ChainReadFailedError(new Error("no node answered"));
+        };
+        const participantsBeforeOutage = manager.getParticipants;
+        const isChannelOpenBeforeLag = manager.isChannelOpen;
+        const seenOpen = await submitOrdinary("9f", async () => undefined);
+        await DetachedPromises.awaitAllAndClear();
+        const seenOpenAttempt = seenOpen.service.state.attempt;
+        if (!seenOpenAttempt) throw new Error("signed attempt ended");
+        manager.getParticipants = (async () =>
+            noAnswer()) as unknown as typeof manager.getParticipants;
+        const seenOpenCapture = this.captureScheduledTasks();
+        try {
+            stateManager.events.emit("eventHandler", "onChannelOpened", [
+                seenOpenAttempt.channelId
+            ]);
+            await seenOpenAttempt.classifyObservedOpening;
+        } finally {
+            seenOpenCapture.restore();
+        }
+        const seenOpenRecheck = seenOpenCapture.scheduled.find(
+            ({ taskName }) => taskName === "opening payload expiry observation"
+        );
+        if (!seenOpenRecheck) throw new Error("no participants recheck");
+        const seenOpenRetainedAfterNoAnswer =
+            seenOpen.service.state.attempt === seenOpenAttempt;
+        const seenOpenRecheckWarnings = receiptWarnings(
+            seenOpen.warn,
+            "The opening observation read got no answer; checking again"
+        ).length;
+        // The recheck reaches a node that has not seen the opening yet.
+        this.p2pManager.stateManager.timeoutManager.cancelTask(
+            seenOpenRecheck.handle
+        );
+        manager.isChannelOpen = (async () => [
+            false
+        ]) as unknown as typeof manager.isChannelOpen;
+        const laggingCapture = this.captureScheduledTasks();
+        try {
+            await seenOpenRecheck.task();
+        } finally {
+            laggingCapture.restore();
+        }
+        const laggingObservation = laggingCapture.scheduled.find(
+            ({ taskName }) => taskName === "opening payload expiry observation"
+        );
+        if (!laggingObservation) throw new Error("no expiry observation");
+        const seenOpenRetainedAfterLaggingRead =
+            seenOpen.service.state.attempt === seenOpenAttempt;
+        const seenOpenTransportClosed = seenOpen.transport.isClosed;
+        const seenOpenStrikes = this.strikesOf(seenOpen.profile);
+        // Then the chain answers: open, with both founders.
+        this.p2pManager.stateManager.timeoutManager.cancelTask(
+            laggingObservation.handle
+        );
+        manager.isChannelOpen = (async () => [
+            true
+        ]) as unknown as typeof manager.isChannelOpen;
+        manager.getParticipants = (async () => [
+            seenOpen.peer,
+            localAddress
+        ]) as unknown as typeof manager.getParticipants;
+        await laggingObservation.task();
+        const seenOpenOutcome = (await seenOpen.outcome).status;
+        manager.isChannelOpen = isChannelOpenBeforeLag;
+
+        // Before a local signature no observation exists yet: a participants
+        // read with no answer arms none and keeps the attempt.
+        const unsignedWallet = lowerWallet();
+        const unsignedPeer = getChecksumAddress(unsignedWallet.address);
+        const unsignedTransport = this.transport(unsignedPeer);
+        this.registerProfile(unsignedTransport, unsignedPeer);
         await stateManager.clearChannelId();
         stateManager.setStatus(Status.DISCOVERING);
-        const ordinaryService = new OpenChannelNegotiationService(
+        const unsignedService = new OpenChannelNegotiationService(
             this.p2pManager
         );
-        const ordinaryMatch = this.makeMatch(
-            ordinaryPeer,
-            "96",
-            localAddress,
-            "e1",
-            "f1"
+        await this.startNegotiation(
+            unsignedService,
+            this.makeMatch(unsignedPeer, "a0", localAddress, "e1", "f1")
         );
-        const { outcome: ordinaryOutcome } = await this.startNegotiation(
-            ordinaryService,
-            ordinaryMatch
+        const unsignedAttempt = unsignedService.state.attempt;
+        if (!unsignedAttempt) throw new Error("unsigned attempt ended");
+        manager.getParticipants = (async () =>
+            noAnswer()) as unknown as typeof manager.getParticipants;
+        const unsignedCapture = this.captureScheduledTasks();
+        try {
+            unsignedService["observeChannelOpened"](unsignedAttempt.channelId);
+            await unsignedAttempt.classifyObservedOpening;
+        } finally {
+            unsignedCapture.restore();
+        }
+        manager.getParticipants = participantsBeforeOutage;
+        const unsignedObservationArmed = unsignedCapture.scheduled.some(
+            ({ taskName }) => taskName === "opening payload expiry observation"
         );
-        await ordinaryService.acceptTerms(
-            ordinaryTransport,
-            ordinaryMatch.attemptNonce,
-            ordinaryMatch.selectorChallenge,
-            ordinaryMatch.advertiserChallenge,
-            this.encodeBalance(500, "0x5678")
-        );
-        const ordinaryProposal = {
-            channelId: ordinaryService.state.attempt!.channelId,
-            participants: [ordinaryPeer, localAddress],
-            balances: [
-                { amount: 500n, data: "0x5678" },
-                { amount: 500n, data: "0x" }
-            ],
-            deadlineTimestamp: Clock.getTimeInSeconds() + 60,
-            isAtomic: true,
-            data: "0x"
-        };
-        const ordinarySigned = await SignatureUtils.signOpenChannel(
-            ordinaryProposal,
-            ordinaryWallet
-        );
-        manager.open = (async () => ({
-            wait: async () => {
-                throw new Error("ordinary receipt failure");
+        const unsignedRetained =
+            unsignedService.state.attempt === unsignedAttempt;
+        await this.endNegotiation(unsignedService);
+
+        // The attempt ends at its payload expiry while its simulation is in
+        // flight: the passing simulation sends nothing for the ended attempt.
+        const inFlightCapture = this.captureScheduledTasks();
+        let passSimulation!: () => void;
+        const simulationGate = new Promise<void>((resolve) => {
+            passSimulation = resolve;
+        });
+        let enterSimulation!: () => void;
+        const simulationEntered = new Promise<void>((resolve) => {
+            enterSimulation = resolve;
+        });
+        const inFlight = await startOrdinary(
+            "9a",
+            async () => undefined,
+            async () => {
+                enterSimulation();
+                await simulationGate;
             }
-        })) as unknown as typeof manager.open;
-        await ordinaryService.acceptOpenProposal(
-            ordinaryTransport,
-            ordinaryMatch.attemptNonce,
-            ordinaryMatch.selectorChallenge,
-            ordinaryMatch.advertiserChallenge,
-            ordinarySigned.encoded.toString(),
-            ordinarySigned.signature.toString()
         );
-        const ordinarySettled = await DetachedPromises.awaitAllAndClear();
-        const ordinaryReceiptOutcome = (await ordinaryOutcome).status;
-        const ordinaryRejected = ordinarySettled.find(
-            (entry): entry is PromiseRejectedResult =>
-                entry.status === "rejected"
+        await simulationEntered;
+        inFlightCapture.restore();
+        const inFlightExpiry = inFlightCapture.scheduled.find(
+            ({ taskName }) => taskName === "opening payload expiry observation"
         );
+        if (!inFlightExpiry) {
+            throw new Error("no opening payload expiry observation");
+        }
+        this.p2pManager.stateManager.timeoutManager.cancelTask(
+            inFlightExpiry.handle
+        );
+        await inFlightExpiry.task();
+        passSimulation();
+        await inFlight.accepting;
+        await DetachedPromises.awaitAllAndClear();
+
+        // A targeted attempt whose simulation reverts while the target stays
+        // unopened carries the revert to its connect call, unsent.
+        const targetedUnfunded = await prepare("9b");
+        let targetedUnfundedSent = 0;
+        manager.open = openStub<typeof manager.open>(
+            async () => {
+                targetedUnfundedSent += 1;
+                return { wait: async () => undefined };
+            },
+            async () => {
+                throw revert("simulated targeted deposit failure");
+            }
+        );
+        await targetedUnfunded.service.acceptOpenProposal(
+            targetedUnfunded.transport,
+            targetedUnfunded.match.attemptNonce,
+            targetedUnfunded.match.selectorChallenge,
+            targetedUnfunded.match.advertiserChallenge,
+            targetedUnfunded.signed.encoded.toString(),
+            targetedUnfunded.signed.signature.toString()
+        );
+        const targetedUnfundedSettled =
+            await DetachedPromises.awaitAllAndClear();
+        const targetedUnfundedOutcome = await targetedUnfunded.outcome;
         manager.open = originalOpen;
 
         return {
@@ -6197,18 +6645,83 @@ export class P2PManagerProbeService extends ANetworkRpcService<
                 (entry) => entry.status === "rejected"
             ).length,
             unopenedReceiptOutcome,
+            unopenedReceiptOutcomeError,
             unopenedReceiptError,
+            unopenedReceiptWarnings: receiptWarnings(unopenedReceiptWarn),
+            unopenedReceiptPeerAddress: unopenedReceipt.peerAddress,
             unopenedReceiptPeerBlacklisted:
                 unopenedReceipt.profile.isBlackListed,
             unopenedReceiptTargetRetained,
             ordinaryReceiptOutcome,
-            ordinaryReceiptError: ordinaryRejected
-                ? String(ordinaryRejected.reason)
-                : "",
-            ordinaryReceiptPeerBlacklisted: ordinaryProfile.isBlackListed,
-            ordinaryReceiptStrikes: this.strikesOf(ordinaryProfile),
-            ordinaryReceiptChannelCleared:
-                String(stateManager.channelId) === ethers.ZeroHash
+            ordinaryReceiptError: firstRejection(ordinarySettled),
+            ordinaryReceiptWarnings: receiptWarnings(ordinary.warn),
+            ordinaryReceiptPeerAddress: ordinary.peer,
+            ordinaryReceiptPeerBlacklisted: ordinary.profile.isBlackListed,
+            ordinaryReceiptStrikes: this.strikesOf(ordinary.profile),
+            ordinaryReceiptChannelCleared,
+            staleReceiptExpiryOutcome,
+            staleReceiptAttemptCleared: !stale.service.state.attempt,
+            staleReceiptError: firstRejection(staleSettled),
+            staleReceiptWarnings: receiptWarnings(stale.warn),
+            staleReceiptPeerAddress: stale.peer,
+            unfundedOutcome: (await unfunded.outcome).status,
+            unfundedOpeningsSent: unfunded.sent(),
+            unfundedError: firstRejection(unfundedSettled),
+            unfundedWarnings: receiptWarnings(
+                unfunded.warn,
+                "The opening simulation reverted"
+            ),
+            unfundedPeerAddress: unfunded.peer,
+            unfundedPeerBlacklisted: unfunded.profile.isBlackListed,
+            unfundedStrikes: this.strikesOf(unfunded.profile),
+            unfundedTransportClosed: unfunded.transport.isClosed,
+            simulatedOpenAttemptRetained,
+            simulatedOpenSent: simulatedOpen.sent(),
+            simulatedOpenPeerBlacklisted: simulatedOpen.profile.isBlackListed,
+            transientRejection,
+            transientSent: transient.sent(),
+            transientAttemptRetained,
+            transientTransportClosed: transient.transport.isClosed,
+            transientPeerBlacklisted: transient.profile.isBlackListed,
+            transientStrikes: this.strikesOf(transient.profile),
+            unprovenAttemptRetained: unprovenAttemptRetained !== undefined,
+            unprovenChannelRetained,
+            unprovenTransportClosed,
+            unprovenPeerBlacklisted: unproven.profile.isBlackListed,
+            unprovenStrikes: this.strikesOf(unproven.profile),
+            unprovenError: firstRejection(unprovenSettled),
+            unprovenFailureWarnings: receiptWarnings(unproven.warn),
+            unprovenUnknownWarnings: receiptWarnings(
+                unproven.warn,
+                "The opening transaction outcome is unknown"
+            ),
+            unprovenPeerAddress: unproven.peer,
+            unprovenOpenedOutcome: (await unproven.outcome).status,
+            unprovenUnopenedRetained,
+            unprovenExpiryUnansweredRetained,
+            seenOpenRetainedAfterNoAnswer,
+            seenOpenRecheckWarnings,
+            seenOpenRetainedAfterLaggingRead,
+            seenOpenTransportClosed,
+            seenOpenStrikes,
+            seenOpenOutcome,
+            unsignedObservationArmed,
+            unsignedRetained,
+            unprovenExpiryRechecked,
+            unprovenUnopenedOutcome: (await unprovenUnopened.outcome).status,
+            inFlightOutcome: (await inFlight.outcome).status,
+            inFlightSent: inFlight.sent(),
+            targetedUnfundedOutcome: targetedUnfundedOutcome.status,
+            targetedUnfundedOutcomeError:
+                "error" in targetedUnfundedOutcome &&
+                targetedUnfundedOutcome.error !== undefined
+                    ? String(targetedUnfundedOutcome.error)
+                    : "",
+            targetedUnfundedSent,
+            targetedUnfundedError: firstRejection(targetedUnfundedSettled),
+            targetedUnfundedPeerBlacklisted:
+                targetedUnfunded.profile.isBlackListed,
+            targetedUnfundedStrikes: this.strikesOf(targetedUnfunded.profile)
         };
     }
 

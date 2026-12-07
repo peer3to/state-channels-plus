@@ -231,7 +231,8 @@ export type StubKey =
     | "lobbyRoleDuration"
     | "handshakeRequestSkew"
     | "dropHandshakeAcks"
-    | "openingSubmission";
+    | "openingSubmission"
+    | "openingSimulation";
 
 /** A follow or unfollow call of the runtime's chain access: the contract in lower case and the channel's key. */
 export type RecordedChainFollow = {
@@ -757,8 +758,12 @@ export class StubService extends ANetworkRpcService<
     capturedInitHandshakeTransport?: NetworkTransport;
     /** Opening submissions parked by the hold stub, released together. */
     heldOpeningSubmissions: (() => void)[] = [];
-    /** Decoded contract error names of opening submissions the chain rejected. */
+    /** Decoded contract error names of opening steps the chain rejected. */
     openingSubmissionRejections: string[] = [];
+    /** Opening transactions sent while the opening hold stub is set. */
+    openingTransactionsSent = 0;
+    /** The opening step the hold stub parks; none after its release. */
+    openingHoldStep?: "send" | "simulate";
     /** Deadline the short-opening-deadline stub gave this proposer's terms. */
     shortOpeningDeadline: Timestamp | null = null;
     /** Real init-handshake calls observed by the counting wrapper. */
