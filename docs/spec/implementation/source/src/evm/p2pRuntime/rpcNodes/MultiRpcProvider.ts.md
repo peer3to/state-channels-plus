@@ -59,6 +59,7 @@ Request routing and failover
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P41` — the latest block read answered with no block by both nodes in three passes rejects with a `ChainReadFailedError` whose cause is `UNKNOWN_ERROR`
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P42` — a block read by an unmined number answered with no block is returned, and the second node is not asked, while no node's head is known
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P68` — a block read answered with no block by a node that pushed no head, at or below the head another node pushed, fails over to that node
+- [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P69` — a block read answered with no block by a node that pushed no head, above every head any node pushed, is returned, and the other node is not asked
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P43` — a latest block read answered with no block by the first node and with the internal error by the second ends after three passes in a `ChainReadFailedError` that carries the internal error
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P44` — a call answered with the internal error by both nodes on the first pass is answered on the second pass
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P45` — a read at a block whose state both nodes discarded makes three passes over the nodes and rejects with a `ChainReadFailedError`

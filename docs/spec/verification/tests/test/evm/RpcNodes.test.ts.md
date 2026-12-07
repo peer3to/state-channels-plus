@@ -37,7 +37,7 @@ that the latest block read answered with no block
 so and then rejects, and ends after three passes with the internal error as its cause when the other node answers with that
 error, while a block read by an unmined number answered with no block is returned without asking the second proxy when no
 node's head is known, and fails over when the node's pushed head is at or above the number, or when the node pushed no head
-and another node's pushed head is, that the provider warns
+and another node's pushed head is, and answers no block from a node that pushed none above every pushed head, that the provider warns
 once per outage of every node, that malformed endpoints, an invalid signer secret and a `LOG_QUERY_MAX_BLOCKS` of zero or a fraction open no node,
 and that `readLogPages` reads a private chain longer than three windows through a proxy that rejects
 wider reads, window by window, and answers the failed window for a retry.
@@ -141,6 +141,7 @@ socket's own detection.
 - `rejects a latest block read with the internal error as the cause when the other node answers with no block`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P43
 - `answers a block read by an unmined number with no block when no node's head is known`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P42, REQ-CHAINOBS-2-2NCSQ3.T1.P31, REQ-CHAINOBS-5-CKK3ZN.T1.P10
 - `fails a block read over to the next node when the first, with no head known, answers no block at or below another node's pushed head`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P68, REQ-CHAINOBS-2-2NCSQ3.T1.P38
+- `answers a block read with no block from a node with no head known when the number is above every node's pushed head`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P69, REQ-CHAINOBS-2-2NCSQ3.T1.P39
 - `warns once per outage of every node and again after a reconnect`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P14, REQ-CHAINOBS-2-2NCSQ3.T1.P12
 - `rejects startup over a malformed endpoint before any node opens and without its secret`: UNIT-TEST-RUNTIME-CHAIN-URLS-1-VRHEVW.P10, REQ-CHAINOBS-1-5JTHY8.T1.P9
 - `rejects startup over an invalid signer secret without opening a node`: UNIT-TEST-RUNTIME-CHAIN-URLS-1-VRHEVW.P11, REQ-CHAINOBS-1-5JTHY8.T1.P10
