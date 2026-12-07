@@ -3,6 +3,7 @@ import AgreementManager from "../agreementManager";
 import DisputeBuilder, { type ConstructDisputeResult } from "./DisputeBuilder";
 import type { BuiltStateProof } from "../agreementManager/AgreementManager";
 import { Address, ChannelId, ForkId, Hash } from "../types/types";
+import Clock from "@/Clock";
 import P2pEventHooks from "@/P2pEventHooks";
 import {
     EARLY_TIMEOUT_RECHECK_REASON,
@@ -26,6 +27,7 @@ import {
     Type,
     Mutex,
     isReasonlessRevert,
+    isRefusedSubmission,
     Logger,
     multicallLastCallRevertData,
     tryDecodeCustomError,
@@ -138,7 +140,10 @@ class DisputeManager {
      * and that refusal is handled as a refused lone upload. A refusal because
      * the chain's inbound head is newer than our anchor loads the missing
      * inbound run and disputes again; `refusedInboundHead` is that head, so a
-     * retry refused at the same head made no progress and is fatal. Without
+     * retry refused at the same head made no progress and is fatal. An upload
+     * the node refuses at submission (e.g. the sender cannot pay its fee)
+     * lands nothing and is disputed again on the next block, inside the
+     * evidence period that `chainFallbackTime` would outlast. Without
      * an error, `lostEvidenceRace` is the refusal of an upload whose evidence
      * period had already closed: a no-op, reported to the caller.
      */
@@ -169,6 +174,7 @@ class DisputeManager {
         // the refusal the multicall's all-or-nothing estimate reverted with
         let estimatedUploadRefusal: CustomEvmError | undefined;
         let lostEvidenceRace: CustomEvmError | undefined;
+        let refusedAtSubmission = false;
         try {
             await this.mutex.lock({ taskName: "dispute" });
             if (this.storage.disputes.didIDispute(forkId)) {
@@ -311,109 +317,125 @@ class DisputeManager {
             }
         } catch (error) {
             uploadFailed = true;
-            const success = await tryHandleEvmError(error, {
-                // a mined multicall is never resent: its kill already landed
-                tx: uploadRefusedInMulticall ? undefined : txResponse,
-                gasLimit: replayGasLimit,
-                logger: this.logger,
-                forkId,
-                signer: this.signer,
-                handlers: {
-                    RaceConditionDisputeWindowNotOpen: () => {
-                        refreshSlashes = true;
-                    },
-                    ErrorCantParticipateInDispute: () => {
-                        this.logger.warn(
-                            "dispute: signer cannot participate in dispute",
-                            { forkId, channelId: this.channelId }
-                        );
-                    },
-                    RaceConditionDisputeTimeoutNotMinTimestamp: (error) => {
-                        const [minimum, current] = error.errorDescription.args;
-                        timeoutRetry = {
-                            delayMs: Math.max(
-                                TIMEOUT_RECHECK_DELAY_MS,
-                                (Number(minimum) - Number(current)) * 1000
-                            ),
-                            reason: EARLY_TIMEOUT_RECHECK_REASON
-                        };
-                    },
-                    // the predecessor's posting state moved the deadline ->
-                    // drop the refused claim so later disputes on the fork do
-                    // not carry it; the recheck rebuilds it from current evidence
-                    RaceConditionDisputeTimeoutPreviousBlockProducerPostedCalldataMismatch:
-                        () => {
-                            if (submittedTimeout)
-                                this.storage.timeout.deleteTimeout(
-                                    forkId,
-                                    submittedTimeout
-                                );
+            // the first send, or tryHandleEvmError's resend, refused
+            const onRefusedSubmission = (refusal: unknown) => {
+                refusedAtSubmission = true;
+                this.logger.info(
+                    "The node refused the dispute upload at submission",
+                    { forkId, error: errorMessage(refusal) }
+                );
+            };
+            if (isRefusedSubmission(error)) onRefusedSubmission(error);
+            const success =
+                refusedAtSubmission ||
+                (await tryHandleEvmError(error, {
+                    // a mined multicall is never resent: its kill already landed
+                    tx: uploadRefusedInMulticall ? undefined : txResponse,
+                    gasLimit: replayGasLimit,
+                    onRefusedSubmission,
+                    logger: this.logger,
+                    forkId,
+                    signer: this.signer,
+                    handlers: {
+                        RaceConditionDisputeWindowNotOpen: () => {
+                            refreshSlashes = true;
+                        },
+                        ErrorCantParticipateInDispute: () => {
+                            this.logger.warn(
+                                "dispute: signer cannot participate in dispute",
+                                { forkId, channelId: this.channelId }
+                            );
+                        },
+                        RaceConditionDisputeTimeoutNotMinTimestamp: (error) => {
+                            const [minimum, current] =
+                                error.errorDescription.args;
                             timeoutRetry = {
-                                delayMs: TIMEOUT_RECHECK_DELAY_MS,
-                                reason: MISMATCH_TIMEOUT_RECHECK_REASON
+                                delayMs: Math.max(
+                                    TIMEOUT_RECHECK_DELAY_MS,
+                                    (Number(minimum) - Number(current)) * 1000
+                                ),
+                                reason: EARLY_TIMEOUT_RECHECK_REASON
                             };
                         },
-                    // the writer posted first -> drop the refused timeout so
-                    // later disputes on the fork do not carry it
-                    RaceConditionDisputeTimeoutCalldataPosted: () => {
-                        postedTimeout = submittedTimeout;
-                        if (postedTimeout)
-                            this.storage.timeout.deleteTimeout(
-                                forkId,
-                                postedTimeout
+                        // the predecessor's posting state moved the deadline ->
+                        // drop the refused claim so later disputes on the fork do
+                        // not carry it; the recheck rebuilds it from current evidence
+                        RaceConditionDisputeTimeoutPreviousBlockProducerPostedCalldataMismatch:
+                            () => {
+                                if (submittedTimeout)
+                                    this.storage.timeout.deleteTimeout(
+                                        forkId,
+                                        submittedTimeout
+                                    );
+                                timeoutRetry = {
+                                    delayMs: TIMEOUT_RECHECK_DELAY_MS,
+                                    reason: MISMATCH_TIMEOUT_RECHECK_REASON
+                                };
+                            },
+                        // the writer posted first -> drop the refused timeout so
+                        // later disputes on the fork do not carry it
+                        RaceConditionDisputeTimeoutCalldataPosted: () => {
+                            postedTimeout = submittedTimeout;
+                            if (postedTimeout)
+                                this.storage.timeout.deleteTimeout(
+                                    forkId,
+                                    postedTimeout
+                                );
+                        },
+                        RaceConditionDisputeTimeoutWindowCreatedTooEarly:
+                            () => {
+                                this.logger.info(
+                                    "dispute no-op: existing window predates timeout deadline",
+                                    { forkId, channelId: this.channelId }
+                                );
+                            },
+                        // the snapshot passed a stored forged-inbound proof's height, or moved its fork past
+                        // the genesis a WrongGenesis proof needs -> rebuild: construction reads the chain and leaves it out
+                        RaceConditionBlockHeightTooOld: () => {
+                            this.logger.info(
+                                "dispute retry: a fraud proof the chain no longer judges",
+                                { forkId, channelId: this.channelId }
                             );
-                    },
-                    RaceConditionDisputeTimeoutWindowCreatedTooEarly: () => {
-                        this.logger.info(
-                            "dispute no-op: existing window predates timeout deadline",
-                            { forkId, channelId: this.channelId }
-                        );
-                    },
-                    // the snapshot passed a stored forged-inbound proof's height, or moved its fork past
-                    // the genesis a WrongGenesis proof needs -> rebuild: construction reads the chain and leaves it out
-                    RaceConditionBlockHeightTooOld: () => {
-                        this.logger.info(
-                            "dispute retry: a fraud proof the chain no longer judges",
-                            { forkId, channelId: this.channelId }
-                        );
-                        retryWithoutStaleProof = true;
-                    },
-                    // the chain inbound head moved past our anchor (a join landed
-                    // after construction, or our inbound store lags): the marker
-                    // rolls back below and we retry from the chain's head
-                    RaceConditionDisputeInboundNotLatest: (customError) => {
-                        const [chainHead, anchor] =
-                            customError.errorDescription.args;
-                        if (
-                            chainHead === anchor ||
-                            chainHead === options?.refusedInboundHead
-                        )
+                            retryWithoutStaleProof = true;
+                        },
+                        // the chain inbound head moved past our anchor (a join landed
+                        // after construction, or our inbound store lags): the marker
+                        // rolls back below and we retry from the chain's head
+                        RaceConditionDisputeInboundNotLatest: (customError) => {
+                            const [chainHead, anchor] =
+                                customError.errorDescription.args;
+                            if (
+                                chainHead === anchor ||
+                                chainHead === options?.refusedInboundHead
+                            )
+                                rethrow = customError;
+                            else inboundRetry = { chainHead, anchor };
+                        },
+                        // a late kill in the multicall is fatal, as in killDispute
+                        RaceConditionDisputeKillPeriodExpired: (
+                            customError
+                        ) => {
+                            this.logger.error(
+                                "dispute: kill period expired before the kill and dispute landed",
+                                { forkId, channelId: this.channelId }
+                            );
                             rethrow = customError;
-                        else inboundRetry = { chainHead, anchor };
-                    },
-                    // a late kill in the multicall is fatal, as in killDispute
-                    RaceConditionDisputeKillPeriodExpired: (customError) => {
-                        this.logger.error(
-                            "dispute: kill period expired before the kill and dispute landed",
-                            { forkId, channelId: this.channelId }
-                        );
-                        rethrow = customError;
-                    },
-                    // Another participant's evidence closed the evidence
-                    // period first. The marker below rolls back and the
-                    // refusal is returned to the caller.
-                    // TODO(OQ-SPEC-EVIDENCE-RACE-1-TKNWBJ): revisit how a lost evidence race is interpreted
-                    RaceConditionDisputeEvidencePeriodExpired: (
-                        customError
-                    ) => {
-                        this.logger.info(
-                            "dispute no-op: the evidence period closed before our evidence landed",
-                            { forkId, channelId: this.channelId }
-                        );
-                        lostEvidenceRace = customError;
+                        },
+                        // Another participant's evidence closed the evidence
+                        // period first. The marker below rolls back and the
+                        // refusal is returned to the caller.
+                        // TODO(OQ-SPEC-EVIDENCE-RACE-1-TKNWBJ): revisit how a lost evidence race is interpreted
+                        RaceConditionDisputeEvidencePeriodExpired: (
+                            customError
+                        ) => {
+                            this.logger.info(
+                                "dispute no-op: the evidence period closed before our evidence landed",
+                                { forkId, channelId: this.channelId }
+                            );
+                            lostEvidenceRace = customError;
+                        }
                     }
-                }
-            });
+                }));
             if (!success) {
                 this.logger.error("Error uploading dispute", {
                     forkId,
@@ -472,6 +494,12 @@ class DisputeManager {
                 );
         }
         if (rethrow !== undefined) throw rethrow;
+        if (refusedAtSubmission)
+            this.stateManager.timeoutManager.scheduleTaskOnce(
+                () => this.requestDispute(forkId),
+                Clock.getBlockSpanMs(1),
+                `redispute-${forkId}`
+            );
         if (refreshSlashes && this.stateManager.forkId === forkId) {
             const changed = await this.eventSyncService.recoverOnChainSlashes(
                 this.channelId,
@@ -527,7 +555,16 @@ class DisputeManager {
         this.disputeBuilder.clearCache(forkId);
     }
 
-    public async killDispute(dispute: DisputeStruct): Promise<void> {
+    /**
+     * `afterRefusal`: a resend of a kill the node refused at submission. It
+     * sends nothing once its kill period ends before the next block, where
+     * it would land: the dispute then stands, which is logged as an error.
+     * A kill sent late is fatal, a resend included.
+     */
+    public async killDispute(
+        dispute: DisputeStruct,
+        afterRefusal = false
+    ): Promise<void> {
         const disputeMeta = LoggerUtils.getDisputeMetadata(dispute);
         const formattedHash = LoggerUtils.formatHash(disputeMeta.disputeHash);
         let txResponse;
@@ -536,11 +573,32 @@ class DisputeManager {
         try {
             // a mutex is not needed since we observe and validate a dispute only once and create only 1 disputeFraudProof for it
             const disputeFraudProof = this.getStoredDisputeFraudProof(dispute);
-            const { windowExists, isExpired, killPeriodEnd } =
+            const { windowExists, isExpired, killPeriodEnd, blockTimestamp } =
                 await this.stateChannelManagerContract.isKillPeriodExpired(
                     dispute.input.channelId,
                     dispute.input.forkId
                 );
+            // the chain reads expiry at the latest block; the resend lands
+            // in the next one, one measured block span later (rounded up:
+            // block timestamps are whole seconds)
+            const nextBlockTimestamp =
+                Number(blockTimestamp) +
+                Math.ceil(Clock.getBlockSpanMs(1) / 1000);
+            if (
+                afterRefusal &&
+                windowExists &&
+                (isExpired || Number(killPeriodEnd) <= nextBlockTimestamp)
+            ) {
+                this.logger.error(
+                    `killDispute: the kill period of dispute ${formattedHash} ended while the node refused the kill`,
+                    {
+                        disputeMeta,
+                        killPeriodEnd: Number(killPeriodEnd),
+                        blockTimestamp: Number(blockTimestamp)
+                    }
+                );
+                return;
+            }
             if (!windowExists || isExpired) {
                 this.logger.warn(
                     "killDispute no-op: dispute kill period is unavailable or expired",
@@ -577,9 +635,34 @@ class DisputeManager {
                 `✅ Dispute fraud-proof transaction accepted: ${formattedHash}`
             );
         } catch (error) {
+            // the first send, or tryHandleEvmError's resend, refused: nothing
+            // landed, so it is sent again on the next block while the kill
+            // period lasts (chainFallbackTime would outlast it)
+            const onRefusedSubmission = (refusal: unknown) => {
+                this.logger.info(
+                    `killDispute: the node refused the kill of dispute ${formattedHash} at submission`,
+                    { disputeMeta, error: errorMessage(refusal) }
+                );
+                this.stateManager.timeoutManager.scheduleTaskOnce(
+                    () =>
+                        DetachedPromises.observe(
+                            this.killDispute(dispute, true),
+                            (killError) => {
+                                throw killError;
+                            }
+                        ),
+                    Clock.getBlockSpanMs(1),
+                    `rekill-${disputeMeta.disputeHash}`
+                );
+            };
+            if (isRefusedSubmission(error)) {
+                onRefusedSubmission(error);
+                return;
+            }
             const success = await tryHandleEvmError(error, {
                 tx: txResponse,
                 gasLimit: replayGasLimit,
+                onRefusedSubmission,
                 logger: this.logger,
                 forkId: dispute.input.forkId,
                 signer: this.signer,

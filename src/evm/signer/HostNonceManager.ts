@@ -1,5 +1,6 @@
 import GasUsageRecorder from "@/evm/gasUsage/GasUsageRecorder";
 import { Mutex } from "@/utils";
+import { markRefusedSubmission } from "@/utils/evmErrorHandler";
 import { withGasHeadroom } from "@/utils/gas";
 import type { Logger } from "@/utils/logging/Logger";
 import {
@@ -209,6 +210,7 @@ class HostNonceManager extends AbstractSigner {
         }
 
         this.nextNonce = pendingNonce > nonce ? pendingNonce : nonce;
+        markRefusedSubmission(broadcastError);
         throw broadcastError;
     }
 }

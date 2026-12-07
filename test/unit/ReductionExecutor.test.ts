@@ -1,7 +1,16 @@
 import { Status } from "@/types";
 import { ForkId } from "@/types/types";
+import { sleep } from "@/utils";
 import { hash as randomHash } from "@test/factory";
+import {
+    type DrainedBalance,
+    drainNativeBalance
+} from "@test/fixtures/BotConnectionFixesStaging";
 import { tryReduceAfterKillPeriod } from "@test/fixtures/DeferredReductionStaging";
+import {
+    hostBlockSpanMs,
+    recordLogs
+} from "@test/fixtures/RefusedSubmissionStaging";
 import { runtimeIsClosed } from "@test/fixtures/RuntimeRootObservation";
 import {
     assertSettledAdoptionRefusal,
@@ -564,6 +573,329 @@ describe("Unit: ReductionExecutor", function () {
                 );
             } finally {
                 await held.release();
+            }
+        });
+    });
+
+    // FIND-CALLDATA-1-SZ02TK: the node refuses a reduce it will not admit
+    // (e.g. the reducer cannot pay its fee, or the transaction is too large)
+    describe("reduce refused by the node at submission", function () {
+        const REFUSED = "The node refused the reduction at submission";
+        const SUBMIT = "Reduction transaction submit";
+        const EXECUTOR = ["reductionManager", "reductionExecutor"];
+
+        it("a reduce the node refuses at submission, the reducer unable to pay its fee, is logged and not fatal and is sent again on the next block; once the reducer can pay, the resend lands and the chain adopts the reduced fork", async function () {
+            const h = TestSession.getHarness();
+            const { sourceForkId } =
+                await h.scenario.stageReducibleDisputedFork();
+            await Promise.all(
+                h.peers.map((peer) =>
+                    h.rpcStub.suppressTimeoutCheck(peer.index)
+                )
+            );
+            const reducer = h.getPeer(0);
+            const logs = await recordLogs(h, reducer, EXECUTOR);
+            let tasks:
+                | Awaited<ReturnType<typeof h.rpcStub.recordScheduledTasks>>
+                | undefined;
+            let drained: DrainedBalance | undefined;
+            try {
+                drained = await drainNativeBalance(h, reducer);
+                // only this peer reduces; the others keep their reduction timers held
+                await h
+                    .control(reducer)
+                    .stub.restoreReductionTasks(true)
+                    .request();
+                // after the reduction-task restore, which resets scheduleTask
+                tasks = await h.rpcStub.recordScheduledTasks(reducer.index);
+                // refused, then refused again on the resend
+                await waitFor(
+                    async () => (await logs.count(REFUSED)) >= 2,
+                    h.event.protocolEventTimeoutMs()
+                );
+                const [refusal] = (await logs.entries()).filter(
+                    (entry) => entry.message === REFUSED
+                );
+                expect(JSON.stringify(refusal.meta)).to.match(
+                    /insufficient funds|enough funds/
+                );
+                // the resend goes on the next block. The first refusal may
+                // schedule before the recorder; the second (the resend's)
+                // schedules after it, in the same step as its log
+                expect(
+                    (await tasks.tasks()).filter(
+                        (task) =>
+                            task.taskName ===
+                            `resubmitReduction-${sourceForkId}`
+                    )[0]?.delayMs
+                ).to.equal(await hostBlockSpanMs(h, reducer));
+                expect(await h.query.reducedForkOnChain(sourceForkId)).to.equal(
+                    ZeroHash
+                );
+                // no detached error: settleDetached throws on one
+                await TestSession.settleDetached();
+
+                await drained.refund();
+                const chainForkId = async () =>
+                    (await h.channelManager.getStateSnapshot(h.channelId))
+                        .forkId as ForkId;
+                await waitFor(
+                    async () => (await chainForkId()) !== sourceForkId,
+                    h.event.protocolEventTimeoutMs()
+                );
+                expect(await chainForkId()).to.equal(
+                    await h.query.reducedForkOnChain(sourceForkId)
+                );
+                await TestSession.settleDetached();
+            } finally {
+                await drained?.refund();
+                await tasks?.restore();
+                await logs.restore();
+            }
+        });
+
+        it("a reduce the node refuses at submission whose result another reducer lands meanwhile → the resend is not sent, and nothing fails", async function () {
+            const h = TestSession.getHarness();
+            const { sourceForkId } =
+                await h.scenario.stageReducibleDisputedFork();
+            await Promise.all(
+                h.peers.map((peer) =>
+                    h.rpcStub.suppressTimeoutCheck(peer.index)
+                )
+            );
+            const refused = h.getPeer(0);
+            const other = h.getPeer(1);
+            const logs = await recordLogs(h, refused, EXECUTOR);
+            let drained: DrainedBalance | undefined;
+            try {
+                drained = await drainNativeBalance(h, refused);
+                await h
+                    .control(refused)
+                    .stub.restoreReductionTasks(true)
+                    .request();
+                await waitFor(
+                    async () => (await logs.count(REFUSED)) >= 1,
+                    h.event.protocolEventTimeoutMs()
+                );
+                await h
+                    .control(other)
+                    .stub.restoreReductionTasks(true)
+                    .request();
+                await waitFor(
+                    async () =>
+                        (await h.query.reducedForkOnChain(sourceForkId)) !==
+                        ZeroHash,
+                    h.event.protocolEventTimeoutMs()
+                );
+                // a resend already past its chain read may still be refused once
+                const blockSpanMs = await hostBlockSpanMs(h, refused);
+                await sleep(3 * blockSpanMs);
+                const submits = await logs.count(SUBMIT);
+                await sleep(3 * blockSpanMs);
+                // every send was refused, and none followed the landed result
+                expect(await logs.count(SUBMIT)).to.equal(submits);
+                expect(await logs.count(REFUSED)).to.equal(submits);
+                await TestSession.settleDetached();
+            } finally {
+                await drained?.refund();
+                await logs.restore();
+            }
+        });
+
+        it("a fork adoption post the node refuses at submission, the reduce having left the reducer unable to pay its fee, is logged and not fatal and is sent again on the next block keeping its retry: the resend fails for another reason and is retried once after chainFallbackTime; once the reducer can pay, the chain adopts the reduced fork", async function () {
+            const h = TestSession.getHarness();
+            const { sourceForkId } =
+                await h.scenario.stageReducibleDisputedFork();
+            await Promise.all(
+                h.peers.map((peer) =>
+                    h.rpcStub.suppressTimeoutCheck(peer.index)
+                )
+            );
+            const reducer = h.getPeer(0);
+            const logs = await recordLogs(h, reducer, EXECUTOR);
+            const warnings = await recordLogs(h, reducer, EXECUTOR, "warn");
+            const ADOPTION_REFUSED =
+                "The node refused the fork adoption post at submission";
+            const ADOPTION_RETRY = "Fork adoption post failed, retrying once";
+            // the adoption post after the refused one fails for another reason
+            const failure = await h.rpcStub.failFirstAdoptionPost(
+                reducer.index,
+                1,
+                1
+            );
+            let tasks:
+                | Awaited<ReturnType<typeof h.rpcStub.recordScheduledTasks>>
+                | undefined;
+            let drained: DrainedBalance | undefined;
+            let adoption:
+                | Awaited<ReturnType<typeof h.rpcStub.holdSnapshotPostSend>>
+                | undefined;
+            try {
+                // the adoption post parks at its send, after the reduce is mined
+                adoption = await h.rpcStub.holdSnapshotPostSend(reducer.index, {
+                    adoptionOnly: true
+                });
+                // only this peer reduces; the others keep their reduction timers held
+                await h
+                    .control(reducer)
+                    .stub.restoreReductionTasks(true)
+                    .request();
+                // after the reduction-task restore, which resets scheduleTask
+                tasks = await h.rpcStub.recordScheduledTasks(reducer.index);
+                await adoption.waitUntilHeld();
+                drained = await drainNativeBalance(h, reducer);
+                expect(await adoption.release()).to.match(
+                    /insufficient funds|enough funds/
+                );
+                await waitFor(
+                    async () => (await logs.count(ADOPTION_REFUSED)) >= 1,
+                    h.event.protocolEventTimeoutMs()
+                );
+                expect(
+                    (await tasks.tasks()).filter((task) =>
+                        task.taskName.startsWith("readoptReducedFork-")
+                    )[0]?.delayMs
+                ).to.equal(await hostBlockSpanMs(h, reducer));
+                // no detached error: settleDetached throws on one
+                await TestSession.settleDetached();
+
+                // the resend fails for another reason: the refusal kept
+                // its one retry, which posts after chainFallbackTime
+                await waitFor(
+                    async () => (await warnings.count(ADOPTION_RETRY)) >= 1,
+                    h.event.protocolEventTimeoutMs()
+                );
+                const chainFallbackTime = await h.execOnHost(
+                    reducer,
+                    (sm) => sm.timeConfig.chainFallbackTime
+                );
+                expect(
+                    (await tasks.tasks()).filter((task) =>
+                        task.taskName.startsWith("adoptReducedFork-")
+                    )[0]?.delayMs
+                ).to.equal(Number(chainFallbackTime) * 1000);
+                await TestSession.settleDetached();
+
+                await drained.refund();
+                const reducedForkId =
+                    await h.query.reducedForkOnChain(sourceForkId);
+                await waitFor(
+                    async () =>
+                        (await h.channelManager.getStateSnapshot(h.channelId))
+                            .forkId === reducedForkId,
+                    h.event.protocolEventTimeoutMs()
+                );
+                // the retry posted once more and adopted
+                expect(await logs.count(ADOPTION_REFUSED)).to.equal(1);
+                expect(await warnings.count(ADOPTION_RETRY)).to.equal(1);
+                await TestSession.settleDetached();
+            } finally {
+                // a second release is a no-op
+                await adoption?.release();
+                await failure.restore();
+                await drained?.refund();
+                await tasks?.restore();
+                await warnings.restore();
+                await logs.restore();
+            }
+        });
+
+        it("a reduce mined without revert data whose resend the node refuses at submission, the reducer unable to pay its fee, is logged and not fatal: no fork adoption post follows, and the reduce is sent again on the next block; once the reducer can pay, the chain adopts the reduced fork", async function () {
+            const h = TestSession.getHarness();
+            const { sourceForkId } =
+                await h.scenario.stageReducibleDisputedFork();
+            await Promise.all(
+                h.peers.map((peer) =>
+                    h.rpcStub.suppressTimeoutCheck(peer.index)
+                )
+            );
+            const reducer = h.getPeer(0);
+            const logs = await recordLogs(h, reducer, EXECUTOR);
+            // records the call names of every multicall the reducer sends
+            const multicalls = await h.rpcStub.failFirstAdoptionPost(
+                reducer.index,
+                0
+            );
+            let minedFailure: { restore: () => Promise<void> } | undefined;
+            let tasks:
+                | Awaited<ReturnType<typeof h.rpcStub.recordScheduledTasks>>
+                | undefined;
+            let drained: DrainedBalance | undefined;
+            try {
+                // the first reduce stands in as mined without revert data with
+                // a passing replay, so tryHandleEvmError resends it
+                minedFailure =
+                    await h.rpcStub.failFirstReduceMinedWithoutRevertData(
+                        reducer.index
+                    );
+                drained = await drainNativeBalance(h, reducer);
+                // only this peer reduces; the others keep their reduction timers held
+                await h
+                    .control(reducer)
+                    .stub.restoreReductionTasks(true)
+                    .request();
+                // after the reduction-task restore, which resets scheduleTask
+                tasks = await h.rpcStub.recordScheduledTasks(reducer.index);
+                // the first send was never broadcast: the first refusal is
+                // the resend's, and every later send follows a refusal
+                await waitFor(
+                    async () => (await logs.count(REFUSED)) >= 1,
+                    h.event.protocolEventTimeoutMs()
+                );
+                const [refusal] = (await logs.entries()).filter(
+                    (entry) => entry.message === REFUSED
+                );
+                expect(JSON.stringify(refusal.meta)).to.match(
+                    /insufficient funds|enough funds/
+                );
+                await waitFor(
+                    async () =>
+                        (await tasks!.tasks()).some(
+                            (task) =>
+                                task.taskName ===
+                                `resubmitReduction-${sourceForkId}`
+                        ),
+                    h.event.protocolEventTimeoutMs()
+                );
+                expect(
+                    (await tasks.tasks()).filter(
+                        (task) =>
+                            task.taskName ===
+                            `resubmitReduction-${sourceForkId}`
+                    )[0]?.delayMs
+                ).to.equal(await hostBlockSpanMs(h, reducer));
+                // the refused resend did not count as mined
+                expect(
+                    (await multicalls.recorded()).filter(
+                        (names) =>
+                            names.length === 1 &&
+                            names[0] === "updateStateSnapshotFork"
+                    )
+                ).to.deep.equal([]);
+                expect(await h.query.reducedForkOnChain(sourceForkId)).to.equal(
+                    ZeroHash
+                );
+                // no detached error: settleDetached throws on one
+                await TestSession.settleDetached();
+
+                await drained.refund();
+                const chainForkId = async () =>
+                    (await h.channelManager.getStateSnapshot(h.channelId))
+                        .forkId as ForkId;
+                await waitFor(
+                    async () => (await chainForkId()) !== sourceForkId,
+                    h.event.protocolEventTimeoutMs()
+                );
+                expect(await chainForkId()).to.equal(
+                    await h.query.reducedForkOnChain(sourceForkId)
+                );
+                await TestSession.settleDetached();
+            } finally {
+                await minedFailure?.restore();
+                await multicalls.restore();
+                await drained?.refund();
+                await tasks?.restore();
+                await logs.restore();
             }
         });
     });

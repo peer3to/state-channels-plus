@@ -204,57 +204,6 @@ export async function recordSnapshotPostWaitResults(
     };
 }
 
-/** One `info` entry of the peer's leave-channel logger: its message and metadata. */
-export type RecordedLeaveLog = { message: string; meta: unknown[] };
-
-/**
- * Record-only probe on the `info` entries of the peer's `LeaveChannelService`
- * logger: every entry is still logged. Returns the entries in order and the
- * restore.
- */
-export async function recordLeaveChannelLogs(
-    h: MathPeerTestHarness,
-    peer: HarnessPeer
-): Promise<{
-    entries: () => Promise<RecordedLeaveLog[]>;
-    restore: () => Promise<void>;
-}> {
-    await h.execOnHost(peer, (sm) => {
-        const logger = Reflect.get(sm.leaveChannelService, "logger") as {
-            info: (message: string, ...meta: unknown[]) => void;
-        };
-        const info = logger.info.bind(logger);
-        const entries: { message: string; meta: unknown[] }[] = [];
-        Reflect.set(logger, "recordedLeaveLogs", entries);
-        logger.info = (message: string, ...meta: unknown[]) => {
-            entries.push({ message, meta });
-            info(message, ...meta);
-        };
-        return true;
-    });
-    return {
-        entries: () =>
-            h.execOnHost(peer, (sm) => {
-                const logger = Reflect.get(sm.leaveChannelService, "logger");
-                return (
-                    Reflect.get(logger, "recordedLeaveLogs") as {
-                        message: string;
-                        meta: unknown[];
-                    }[]
-                ).map((entry) => ({ ...entry }));
-            }),
-        restore: async () => {
-            await h.execOnHost(peer, (sm) => {
-                const logger = Reflect.get(sm.leaveChannelService, "logger");
-                // the own property shadows the prototype's method
-                Reflect.deleteProperty(logger, "info");
-                Reflect.deleteProperty(logger, "recordedLeaveLogs");
-                return true;
-            });
-        }
-    };
-}
-
 /**
  * The leaver sends its exit on its leave turn, as a bot does. Returns the
  * exit transaction promise once the turn came (undefined before).
@@ -971,4 +920,77 @@ export async function stageExitReplacedBySeatingFork(h: MathPeerTestHarness) {
         await h.dispute.restoreDisputeInitiation([offender.index]);
     }
     return { leaver, forkId, exit };
+}
+
+/** A drained peer's balance: `refund` pays it back once. */
+export type DrainedBalance = { refund: () => Promise<void> };
+
+/**
+ * Sends the peer's whole native balance to `payee` in one plain transfer
+ * through its own chain signer (legacy fee at the node's price, so the fee is
+ * exact and nothing is left): the node then refuses at submission every later
+ * transaction of the peer, for want of its fee. Returns the refund: the payee
+ * pays the amount back once, however often it is called. A test calls it in
+ * its `finally` too: the slot's accounts outlive the test on the shared node,
+ * and a later test of the slot needs this peer's funds.
+ */
+export async function drainNativeBalance(
+    h: MathPeerTestHarness,
+    peer: HarnessPeer,
+    payee: HarnessPeer = otherPeer(h, peer)
+): Promise<DrainedBalance> {
+    const gasPrice = (await h.provider.getFeeData()).gasPrice!;
+    const fee = gasPrice * 21_000n;
+    // The node checks a transfer against the latest balance. Read with a
+    // transaction of the peer still pooled, the transfer outlives what that
+    // transaction leaves, stays in the shared node's pool and breaks its
+    // "pending" reads: drain with nothing pooled, and read again on a refusal.
+    for (let attempt = 1; ; attempt++) {
+        await waitFor(
+            async () =>
+                (await h.provider.getTransactionCount(
+                    peer.address,
+                    "pending"
+                )) === (await h.provider.getTransactionCount(peer.address)),
+            h.event.protocolEventTimeoutMs()
+        );
+        const amount = (await h.provider.getBalance(peer.address)) - fee;
+        try {
+            const receipt = await (
+                await peer.p2pInstance.chainSigner.sendTransaction({
+                    type: 0,
+                    to: payee.address,
+                    value: amount,
+                    gasPrice,
+                    gasLimit: 21_000n
+                })
+            ).wait();
+            // at the drain's block: a "latest" read repeats the one above,
+            // and ethers answers a repeat within 250 ms from its cache
+            expect(
+                await h.provider.getBalance(peer.address, receipt!.blockNumber)
+            ).to.equal(0n);
+            let isRefunded = false;
+            return {
+                refund: async () => {
+                    if (isRefunded) return;
+                    isRefunded = true;
+                    await (
+                        await payee.p2pInstance.chainSigner.sendTransaction({
+                            to: peer.address,
+                            value: amount
+                        })
+                    ).wait();
+                }
+            };
+        } catch (error) {
+            if (attempt === 3 || !/enough funds/.test(String(error)))
+                throw error;
+        }
+    }
+}
+
+/** The lowest-indexed peer other than `peer`: the default drain payee. */
+function otherPeer(h: MathPeerTestHarness, peer: HarnessPeer): HarnessPeer {
+    return h.getPeer(peer.index === 0 ? 1 : 0);
 }

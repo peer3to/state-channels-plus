@@ -1,0 +1,146 @@
+// @spec-test-coverage-ignore: info-log probe of a peer component, and the resend delay of a submission the node refuses
+import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
+
+type HarnessPeer = ReturnType<MathPeerTestHarness["getPeer"]>;
+
+/** One entry of a component's logger: its message and metadata. */
+export type RecordedLog = { message: string; meta: unknown[] };
+
+/**
+ * Record-only probe on the `level` entries (default `info`) of the logger of
+ * the component `path` reaches from the peer's state manager (e.g.
+ * `["reductionManager", "reductionExecutor"]`): every entry is still logged.
+ * Returns the entries in order, the count of those with `message`, and the
+ * restore.
+ */
+export async function recordLogs(
+    h: MathPeerTestHarness,
+    peer: HarnessPeer,
+    path: string[],
+    level: "info" | "warn" | "error" = "info"
+): Promise<{
+    entries: () => Promise<RecordedLog[]>;
+    count: (message: string) => Promise<number>;
+    restore: () => Promise<void>;
+}> {
+    await h.execOnHost(
+        peer,
+        (sm, args) => {
+            const component = args.path.reduce<unknown>(
+                (owner, key) => Reflect.get(owner as object, key),
+                sm
+            );
+            const logger = Reflect.get(component as object, "logger") as Record<
+                string,
+                (message: string, ...meta: unknown[]) => void
+            >;
+            const log = logger[args.level].bind(logger);
+            const entries: { message: string; meta: unknown[] }[] = [];
+            Reflect.set(logger, `recorded-${args.level}-logs`, entries);
+            logger[args.level] = (message: string, ...meta: unknown[]) => {
+                // a plain copy the RPC response can carry: metadata can
+                // hold bigints (a transaction's fields) and cycles
+                const seen = new WeakSet<object>();
+                const plain = JSON.stringify(meta, (_key, value: unknown) => {
+                    if (typeof value === "bigint") return value.toString();
+                    if (typeof value === "object" && value !== null) {
+                        if (seen.has(value)) return "[cycle]";
+                        seen.add(value);
+                    }
+                    return value;
+                });
+                entries.push({
+                    message,
+                    meta: plain === undefined ? [] : JSON.parse(plain)
+                });
+                log(message, ...meta);
+            };
+            return true;
+        },
+        { path, level }
+    );
+    const entries = () =>
+        h.execOnHost(
+            peer,
+            (sm, args) => {
+                const component = args.path.reduce<unknown>(
+                    (owner, key) => Reflect.get(owner as object, key),
+                    sm
+                );
+                const logger = Reflect.get(component as object, "logger");
+                return (
+                    Reflect.get(logger, `recorded-${args.level}-logs`) as {
+                        message: string;
+                        meta: unknown[];
+                    }[]
+                ).map((entry) => ({ ...entry }));
+            },
+            { path, level }
+        );
+    return {
+        entries,
+        count: async (message) =>
+            (await entries()).filter((entry) => entry.message === message)
+                .length,
+        restore: async () => {
+            await h.execOnHost(
+                peer,
+                (sm, args) => {
+                    const component = args.path.reduce<unknown>(
+                        (owner, key) => Reflect.get(owner as object, key),
+                        sm
+                    );
+                    const logger = Reflect.get(component as object, "logger");
+                    // the own property shadows the prototype's method
+                    Reflect.deleteProperty(logger, args.level);
+                    Reflect.deleteProperty(
+                        logger,
+                        `recorded-${args.level}-logs`
+                    );
+                    return true;
+                },
+                { path, level }
+            );
+        }
+    };
+}
+
+/** The peer's span of one chain block: the delay of a refused submission's resend. */
+export function hostBlockSpanMs(
+    h: MathPeerTestHarness,
+    peer: HarnessPeer
+): Promise<number> {
+    return h.execOnHost(peer, (_sm, _args, { Clock }) =>
+        Clock.getBlockSpanMs(1)
+    );
+}
+
+/**
+ * A three-peer table whose next writer stays silent, so the two other
+ * members time it out. The silent peer's reduction timers are held: only the
+ * members reduce. Records the members' host errors.
+ */
+export async function stageSilentWriter(h: MathPeerTestHarness) {
+    await h.lifecycle.timeoutSetup(3, 2);
+    const sourceForkId = h.activeForkId!;
+    const writer = await h
+        .control(h.getPeer(0))
+        .query.getNextToWrite()
+        .request();
+    const silent = h.peers.find((peer) => peer.address === writer)!;
+    await h.control(silent).stub.stubHoldReductionTasks().request();
+    const members = h.peers.filter((peer) => peer.address !== writer);
+    const hostErrors: string[] = [];
+    const removeListeners = members.map((member) =>
+        member.p2pInstance.onHostError((error) =>
+            hostErrors.push(error.message)
+        )
+    );
+    return {
+        sourceForkId,
+        silent,
+        members,
+        hostErrors,
+        stopRecordingHostErrors: () => removeListeners.forEach((r) => r())
+    };
+}

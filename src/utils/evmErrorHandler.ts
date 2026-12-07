@@ -211,6 +211,24 @@ export function isCustomEvmError(error: any): error is CustomEvmError {
     return !!error && error.isCustomError === true;
 }
 
+/** The broadcast errors of transactions the node refused and does not hold. */
+const refusedSubmissions = new WeakSet<object>();
+
+/** Marks `error` as the node's refusal of a broadcast it does not hold. */
+export function markRefusedSubmission(error: unknown): void {
+    if (typeof error === "object" && error !== null)
+        refusedSubmissions.add(error);
+}
+
+/** Whether the node refused the transaction at submission and does not hold it. */
+export function isRefusedSubmission(error: unknown): boolean {
+    return (
+        typeof error === "object" &&
+        error !== null &&
+        refusedSubmissions.has(error)
+    );
+}
+
 export type HandleEvmErrorOptions = {
     tx?: TransactionResponse;
     logger?: Logger;
@@ -221,6 +239,9 @@ export type HandleEvmErrorOptions = {
     // and the resend keep it; without it the preflight is unlimited and the
     // resend takes a fresh estimate
     gasLimit?: bigint;
+    // the node refused the resend of `tx` at submission: nothing landed, and
+    // the caller sends it again as it does a refused first send
+    onRefusedSubmission?: (refusal: unknown) => void;
 };
 
 export async function tryHandleEvmError(
@@ -295,6 +316,10 @@ async function _tryHandleEvmError(
             );
             return true;
         } catch (callError) {
+            if (options.onRefusedSubmission && isRefusedSubmission(callError)) {
+                options.onRefusedSubmission(callError);
+                return true;
+            }
             // if call reverts, do nothing here
             return await _tryHandleEvmError(
                 callError,

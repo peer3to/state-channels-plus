@@ -11,13 +11,14 @@ import {
     chainNonceReader,
     countFinalizedBlocks,
     disputeOmittedJoin,
+    type DrainedBalance,
+    drainNativeBalance,
     exitOnLeaveTurn,
     latestRequestToResponderBehindChainFork,
     latestSyncFromResponderBehindDerivedFork,
     prepareJoinWithAuthorization,
     readForceExit,
     recordDiscoveryKeyJoins,
-    recordLeaveChannelLogs,
     recordedForceJoinDeadlineDelays,
     recordHostErrors,
     recordSnapshotPostWaitResults,
@@ -51,6 +52,7 @@ import {
     stageLeavePostClosingBeforeAdoption
 } from "@test/fixtures/NonFinalZeroParticipantReductionStaging";
 import { postSnapshotFrom } from "@test/fixtures/ProofOwnerStaging";
+import { recordLogs } from "@test/fixtures/RefusedSubmissionStaging";
 import {
     MathTestSession as TestSession,
     MIN_TEST_TIME_CONFIG
@@ -517,7 +519,7 @@ describe("Unit: bot-connection fixes", function () {
                 expireWatchdog
             } = await stageInboundBlockedExit(h, { holdWatchdog: true });
             const hostErrors = recordHostErrors(leaver);
-            const logs = await recordLeaveChannelLogs(h, leaver);
+            const logs = await recordLogs(h, leaver, ["leaveChannelService"]);
             // blind to gossip: the leaver stays behind the posted snapshot
             const restoreConfirmations =
                 await h.rpcStub.dropNetworkConfirmations(leaver.index);
@@ -576,7 +578,7 @@ describe("Unit: bot-connection fixes", function () {
             } = await stageInboundBlockedExit(h, { holdWatchdog: true });
             const forkId = h.activeForkId!;
             const hostErrors = recordHostErrors(leaver);
-            const logs = await recordLeaveChannelLogs(h, leaver);
+            const logs = await recordLogs(h, leaver, ["leaveChannelService"]);
             // blind to gossip: the leaver stays behind the posted snapshot
             const restoreConfirmations =
                 await h.rpcStub.dropNetworkConfirmations(leaver.index);
@@ -639,7 +641,7 @@ describe("Unit: bot-connection fixes", function () {
                 expireWatchdog
             } = await stageInboundBlockedExit(h, { holdWatchdog: true });
             const hostErrors = recordHostErrors(leaver);
-            const logs = await recordLeaveChannelLogs(h, leaver);
+            const logs = await recordLogs(h, leaver, ["leaveChannelService"]);
             // blind to gossip: the leaver stays behind the posted snapshot
             const restoreConfirmations =
                 await h.rpcStub.dropNetworkConfirmations(leaver.index);
@@ -855,7 +857,7 @@ describe("Unit: bot-connection fixes", function () {
                 });
             const forkId = h.activeForkId!;
             const hostErrors = recordHostErrors(leaver);
-            const logs = await recordLeaveChannelLogs(h, leaver);
+            const logs = await recordLogs(h, leaver, ["leaveChannelService"]);
             try {
                 // the observed dispute makes the leaver submit its own
                 await disputeOmittedJoin(h, joiner.index);
@@ -1055,7 +1057,7 @@ describe("Unit: bot-connection fixes", function () {
             const h = TestSession.getHarness();
             const { leaver, remainingPeerIndices, posts, disputes } =
                 await stageInboundBlockedExit(h);
-            const logs = await recordLeaveChannelLogs(h, leaver);
+            const logs = await recordLogs(h, leaver, ["leaveChannelService"]);
             const refused = {
                 message: "The chain refused the exit snapshot post",
                 meta: [{ refusal: "RaceConditionPendingInboundNotConsumed" }]
@@ -1126,6 +1128,65 @@ describe("Unit: bot-connection fixes", function () {
                     .control(leaver)
                     .stub.restoreStateSnapshotPost()
                     .request();
+            }
+        });
+
+        it("U72: an exit post the node refuses at submission, the leaver unable to pay its fee, is logged and not fatal: once the leaver can pay, a later finalized block's post lands the exit with no dispute", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 0);
+            const leaver = h.getPeer(1);
+            const disputes = await h.rpcStub.recordDisputeSubmissions(
+                leaver.index
+            );
+            const posts = await recordSnapshotPostWaitResults(h, leaver);
+            const logs = await recordLogs(h, leaver, ["leaveChannelService"]);
+            const exit = exitOnLeaveTurn(leaver);
+            const refusedLogs = async () =>
+                (await logs.entries()).filter(
+                    (entry) =>
+                        entry.message ===
+                        "The node refused the exit snapshot post at submission"
+                );
+            let drained: DrainedBalance | undefined;
+            try {
+                drained = await drainNativeBalance(h, leaver);
+                await leaver.p2pInstance.p2pSigner.leaveChannel();
+                await h.transition.keepAuthoringUntil({
+                    until: () => exit() !== undefined,
+                    waitForPeers: [0, 1, 2],
+                    maximumBlocks: 6
+                });
+                await exit();
+                // the finalized exit block makes the leaver post, and the
+                // node refuses the post: no custom error, nothing mined
+                expect((await posts.resultsWait(1))[0]).to.equal("failed");
+                await waitFor(
+                    async () => (await refusedLogs()).length >= 1,
+                    h.event.protocolEventTimeoutMs()
+                );
+                expect(JSON.stringify((await refusedLogs())[0].meta)).to.match(
+                    /insufficient funds|enough funds/
+                );
+                // no detached error: settleDetached throws on one
+                await TestSession.settleDetached();
+                expect(leaver.eventSpies.onLeftChannel?.called).to.equal(false);
+
+                await drained.refund();
+                await h.transition.advanceState({ waitForPeers: [0, 2] });
+                await h.event.waitUntilLeftChannel(leaver.index);
+                // the chain event of the exit can come before the post's
+                // own receipt wait returns: wait for every started post
+                const results = await posts.resultsWait(await posts.started());
+                expect(results.at(-1)).to.equal("posted");
+                expect(
+                    await h.channelManager.getParticipants(h.channelId)
+                ).to.not.include(leaver.address);
+                expect(await disputes.submissions()).to.deep.equal([]);
+                await TestSession.settleDetached();
+            } finally {
+                await drained?.refund();
+                await logs.restore();
+                await posts.restore();
             }
         });
 

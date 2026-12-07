@@ -17,7 +17,7 @@
 Terminal leave state machine
 
 - Setup: Enter through `P2pInstance.leaveChannel` or the internal signer route from every commitment state, or through the signer's own exit block with no leave call; block, fail or hold the exit's snapshot posts.
-- Oracle: Hook substitution, the one watchdog bound, self-removal dispute input, one exit post per finalized block with at most one in flight and one follow-up post per queued trigger (an exit block posts again), one post in flight of an installed reduction that leaves no participant (threshold-final, or once its reduced result is committed; a post queued while one runs is replayed through the membership check), an expected refusal of that post when another post closed the channel first, one `onLeftChannel` per drop to `SYNCED`, one terminal disposal and fatal errors for a stopped leave are exact; no cross-channel work starts.
+- Oracle: Hook substitution, the one watchdog bound, self-removal dispute input, one exit post per finalized block with at most one in flight and one follow-up post per queued trigger (an exit block posts again), one post in flight of an installed reduction that leaves no participant (threshold-final, or once its reduced result is committed; a post queued while one runs is replayed through the membership check), an expected refusal of that post when another post closed the channel first, a node refusal of an exit post at submission handled as an expected refusal, one `onLeftChannel` per drop to `SYNCED`, one terminal disposal and fatal errors for a stopped leave are exact; no cross-channel work starts.
 
 - [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P1` — immediate non-committed leave
 - [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P2` — authored exit
@@ -79,3 +79,4 @@ Terminal leave state machine
 - [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P65` — a removal check of a peer with an exit reads nothing and arms no recheck
 - [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P66` — a removal check of a peer no longer `PARTICIPATING` reads nothing and arms no recheck
 - [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P67` — a removal check of a peer that tracks a join reads nothing and arms no recheck
+- [x] `UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P68` — an exit post the node refuses at submission (the leaver cannot pay its fee) is logged, raises no runtime error and starts no dispute; once the leaver can pay, a later finalized block's post lands the exit and the leaver gets `onLeftChannel`

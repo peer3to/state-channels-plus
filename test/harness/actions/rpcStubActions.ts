@@ -1554,21 +1554,40 @@ export class RpcStubActions<
     }
 
     /**
-     * Fail a peer's first `failures` adopt-only snapshot posts at their send;
-     * later sends run for real. `restore` returns every multicall's call names.
+     * Fail a peer's first `failures` adopt-only snapshot posts after the first
+     * `skip` at their send; the other sends run for real. `restore` returns
+     * every multicall's call names.
      */
     async failFirstAdoptionPost(
         peerIndex: number,
-        failures: number = 1
+        failures: number = 1,
+        skip: number = 0
     ): Promise<{
         recorded: () => Promise<string[][]>;
         restore: () => Promise<string[][]>;
     }> {
         const ctl = () => this.peerStub(peerIndex);
-        await ctl().stubFailFirstAdoptionPost(failures).request();
+        await ctl().stubFailFirstAdoptionPost(failures, skip).request();
         return {
             recorded: () => ctl().getRecordedMulticallNames().request(),
             restore: () => ctl().restoreAdoptionPost().request()
+        };
+    }
+
+    /**
+     * A peer's first reduce is not sent: it stands in as mined and failed
+     * without revert data, with a replay that passes, so tryHandleEvmError
+     * resends it through the signer. Later sends run for real.
+     */
+    async failFirstReduceMinedWithoutRevertData(
+        peerIndex: number
+    ): Promise<{ restore: () => Promise<void> }> {
+        const ctl = () => this.peerStub(peerIndex);
+        await ctl().stubMinedReduceFailure().request();
+        return {
+            restore: async () => {
+                await ctl().restoreMinedReduceFailure().request();
+            }
         };
     }
 
