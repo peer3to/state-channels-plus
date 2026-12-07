@@ -54,6 +54,9 @@ Optional store coordination, generations, cleanup and context
 - [x] `UNIT-TEST-LOGGER-GOSSIP-1-MGTRF0.P32` — does not pass peer identity between inline roots
 - [x] `UNIT-TEST-LOGGER-GOSSIP-1-MGTRF0.P33` — rapid channel changes at a worker root reach parent and child with the final value and produce no context echo to the sender
 - [x] `UNIT-TEST-LOGGER-GOSSIP-1-MGTRF0.P34` — updates the channel of every local store attached to the service
+- [x] `UNIT-TEST-LOGGER-GOSSIP-1-MGTRF0.P35` — a context update by one logger of a shared family reaches a worker of another service
+- [x] `UNIT-TEST-LOGGER-GOSSIP-1-MGTRF0.P36` — a relayed context update does not return to the logger that made it
+- [x] `UNIT-TEST-LOGGER-GOSSIP-1-MGTRF0.P37` — an update that changes nothing is relayed to no worker
 
 ## UNIT-TEST-LOGGER-FLUSH-1-GW82M3
 

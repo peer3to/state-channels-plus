@@ -22,6 +22,7 @@ import {
     uploadsInclude,
     threadStream
 } from "@test/fixtures/logging/LogUploader.fixture";
+import { startProxyWithoutLightClient } from "@test/fixtures/node/RpcNodeWithoutLightClient";
 import { RootCreationControl } from "@test/fixtures/runtimeRpc/RootCreationControl";
 import { MathTestSession } from "@test/harness";
 import {
@@ -59,6 +60,12 @@ export async function prepareRuntimeSetup(options: {
     crashLogUploadEndpoint?: string;
     /** The contract the manager is deployed over, instead of the Math machine. */
     managerStateMachine?: { artifact: Artifact; args: unknown[] };
+    /**
+     * The runtime reaches the node through a proxy that lists no light client
+     * method, so it runs without a light client; the caller closes the
+     * returned `rpcNodeProxy`.
+     */
+    withoutLightClient?: boolean;
 }) {
     const {
         runSdkInThread,
@@ -66,7 +73,8 @@ export async function prepareRuntimeSetup(options: {
         generateSigner,
         readyOptions,
         crashLogUploadEndpoint,
-        managerStateMachine
+        managerStateMachine,
+        withoutLightClient
     } = options;
     if (!hardhatNodeUrl) throw new Error("Hardhat node URL is not initialized");
     const provider = new ethers.JsonRpcProvider(hardhatNodeUrl);
@@ -120,9 +128,12 @@ export async function prepareRuntimeSetup(options: {
         return receipt.contractAddress;
     };
 
+    const rpcNodeProxy = withoutLightClient
+        ? await startProxyWithoutLightClient(hardhatNodeUrl)
+        : undefined;
     const setupOptions: P2pSetupOptions = {
         config: {
-            PROVIDER_URL: hardhatNodeUrl,
+            PROVIDER_URL: rpcNodeProxy?.url ?? hardhatNodeUrl,
             RUN_SDK_IN_THREAD: runSdkInThread,
             VM_DEDICATED_THREAD: vmDedicatedThread,
             ...(crashLogUploadEndpoint
@@ -145,7 +156,8 @@ export async function prepareRuntimeSetup(options: {
         scm: connectStateChannelManager(scmDeployment.address, runtimeSigner),
         deployedStateMachine,
         deployStateMachine,
-        setupOptions
+        setupOptions,
+        rpcNodeProxy
     };
 }
 

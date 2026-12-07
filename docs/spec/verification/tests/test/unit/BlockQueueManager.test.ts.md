@@ -77,6 +77,11 @@ the still-absent spectator is blacklisted.
 - `an absent sender's gossip whose sync meets a window the chain has not reduced stays pending through the kill period, then the sender is asked again after the reduction and blacklisted`: REQ-SYNC-4-AWHFPA.T1.P19
 - `sync succeeds but the sender is still absent: blacklisted with no queue entry`: UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P36
 - `an intake-gate sync whose payload fails validation blacklists the sender through the sync with no queue entry`: UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P59, REQ-GOSSIP-4-J5Z4DF.T1.P48
+- `a disputed-fork check that fails in the queue executor puts the dequeued blocks back, each under its queue timeout`: UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P62
+- `a disputed-fork check that fails in a queue timeout puts the block back and runs the timeout again after the recheck delay`: UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P63
+- `a disputed-fork check that passes in the queue executor and fails in the block's validation puts the dequeued block back under its queue timeout`: UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P64, REQ-MIRROR-6-0WSB4V.T2.P12
+- `a block confirmation that fails with an error that is no chain read leaves the dequeued block out of the queue and the executor throws`: UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P66
+- `a stale-fork check that fails in a queue timeout after the disputed-fork check passed puts the block back and runs the timeout again after the recheck delay`: UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P65, REQ-MIRROR-6-0WSB4V.T2.P13
 - `a drain that dequeues a stored copy still drains the queued next block`: UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P47
 - `an oversized verified eligibility cache does not expand the N-source allowance`: REQ-QSTORE-2-VYWJAQ.T1.P39, UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P14
 - `an explicit validation strategy stays outside the queued storage clone boundary`: UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P16
@@ -97,3 +102,15 @@ the still-absent spectator is blacklisted.
 - `dispute replay at a free height below the next height → not past: validation reaches the linkage guard`: REQ-BLOCK-PIPE-1-SS24D1.T1.P10, REQ-BLOCK-PIPE-3-WW2SB7.T2.P1, UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P51
 - `queue expiry: a queued block whose height became free below the next height → dropped: no sync probe, no queue entry or stored block, no source cut, no fraud proof`: REQ-BLOCK-PIPE-1-SS24D1.T1.P11, UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P52
 - `restore: a dequeued entry whose height became free below the next height → settled as past: processed, not queued again, no new queue timeout`: REQ-BLOCK-PIPE-1-SS24D1.T1.P12, UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P53
+- `a head read of the block's validation that fails puts the dequeued block back under its queue timeout, and the block is applied when the read answers`: REQ-MIRROR-7-W4ADP7.T1.P5
+- `a commitment read of the block's validation that fails puts the dequeued block back under its queue timeout, and the block is applied when the read answers`: REQ-MIRROR-7-W4ADP7.T1.P6
+- `a timestamp check of the block's validation that fails puts the dequeued block back under its queue timeout, and the block is applied when the read answers`: REQ-MIRROR-7-W4ADP7.T1.P7
+- `a calldata recovery read of the block's validation that fails puts the dequeued block back under its queue timeout, and the block is applied when the read answers`: REQ-MIRROR-7-W4ADP7.T1.P17
+- `an author check whose chain read of the participants fails throws a chain read failure, and answers when the read does`: REQ-MIRROR-7-W4ADP7.T1.P41
+- `an author check whose chain read of the participants reverts is an answer: the revert propagates`: REQ-MIRROR-7-W4ADP7.T1.P42
+- `the participant strategy's wrong-genesis read of the chain's snapshot that gets no answer fails with the chain read failure`: REQ-MIRROR-7-W4ADP7.T1.P47
+- `the participant strategy's wrong-genesis read of the chain's snapshot that reverts is an answer: the revert propagates`: REQ-MIRROR-7-W4ADP7.T1.P48
+- `the spectating strategy's wrong-genesis read of the chain's snapshot that gets no answer fails with the chain read failure`: REQ-MIRROR-7-W4ADP7.T1.P49
+- `the spectating strategy's wrong-genesis read of the chain's snapshot that reverts is an answer: the revert propagates`: REQ-MIRROR-7-W4ADP7.T1.P50
+- `an inbound message block check of the block's validation whose chain read fails puts the dequeued block back under its queue timeout, and the block is judged when the read answers`: REQ-MIRROR-7-W4ADP7.T1.P40
+- `a timestamp check of the block's validation that reverts is an answer: the dequeued block stays out of the queue and the executor throws`: REQ-MIRROR-7-W4ADP7.T1.P8

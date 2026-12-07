@@ -12,7 +12,7 @@
 - [`REQ-BLOCK-PIPE-10-PHAKE2` (Counter-signing policy)](../../../../specification/block-progression/block-processing.md#req-block-pipe-10-phake2)
 - [`REQ-BLOCK-PIPE-11-DCHAJ2` (Signature admission by participant union)](../../../../specification/block-progression/block-processing.md#req-block-pipe-11-dchaj2)
 - [`INV-SDK-ARCH-1-KNAX7F` (Coherent participant state)](../../../../specification/runtime/sdk.md#inv-sdk-arch-1-knax7f)
-- [`REQ-SDK-ARCH-1-7H14H6` (Explicit ownership)](../../../../specification/runtime/sdk.md#req-sdk-arch-1-7h14h6)
+- [`REQ-SDK-ARCH-1-RB8R22` (Explicit ownership)](../../../../specification/runtime/sdk.md#req-sdk-arch-1-rb8r22)
 - [`REQ-SDK-ARCH-4-GTN7QN` (Execution isolation)](../../../../specification/runtime/sdk.md#req-sdk-arch-4-gtn7qn)
 - [`REQ-DIS-10-SAHJBN` (Timeout claims MUST satisfy the deadline, linkage, schedule, and existence…)](../../../../specification/disputes/disputes.md#req-dis-10-sahjbn)
 - [`REQ-JOINSIG-2-RR2G4Q` (All-or-nothing unanimity)](../../../../specification/peer-communication/join-authorization.md#req-joinsig-2-rr2g4q)

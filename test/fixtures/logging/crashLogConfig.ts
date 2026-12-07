@@ -34,11 +34,16 @@ export function crashLogUploadOverrides(uploadEndpoint: string) {
  *  the setup payload. */
 export function crashLogConfigOverrides(
     uploadEndpoint: string,
-    threads: { runSdkInThread: boolean; vmDedicatedThread: boolean }
+    threads: {
+        runSdkInThread: boolean;
+        vmDedicatedThread: boolean;
+        lightClientDedicatedThread: boolean;
+    }
 ) {
     return {
         ...crashLogUploadOverrides(uploadEndpoint),
         RUN_SDK_IN_THREAD: threads.runSdkInThread,
-        VM_DEDICATED_THREAD: threads.vmDedicatedThread
+        VM_DEDICATED_THREAD: threads.vmDedicatedThread,
+        LIGHT_CLIENT_DEDICATED_THREAD: threads.lightClientDedicatedThread
     };
 }

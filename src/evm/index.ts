@@ -27,7 +27,7 @@ export {
     ContractExecutor,
     P2pInstance,
     LocalP2pSigner as P2pSigner,
-    LocalContractExecutorSigner as LocalDiamondSigner,
+    LocalContractExecutorSigner,
     ClientChainSigner,
     EvmDiamondStateMachine as EvmStateMachine,
     createEvm,
