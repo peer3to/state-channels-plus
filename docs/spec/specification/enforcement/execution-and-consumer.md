@@ -63,6 +63,11 @@ application operations surfaced through the manager. The protocol constrains it 
 - It executes in the manager's storage context; a misbehaving adapter is inside the trust boundary
   of the channel's funds and is the integrator's declared responsibility
   ([state-machines.md](../protocol-model/state-machines.md) integration contract).
+- Its withdraw also receives a closing channel's residual, as an exit whose participant is the zero
+  address ([`REQ-ENFSNAP-5-WY8M4P` (Close-out of a channel's residual)](snapshot-adoption.md#req-enfsnap-5-wy8m4p)). The adapter must route that exit to a destination it
+  owns, such as a treasury, and accept it: paying the zero address burns the residual, and refusing it
+  blocks the close and the last leaver's exit in the same advance. Like every withdraw, it must accept
+  only the manager's own call.
 
 ## Requirements and invariants
 

@@ -58,7 +58,7 @@ stateDiagram-v2
     Disputing --> Executing: reduction produces the canonical successor fork — valid state carried forward
     Executing --> Settling: finalized snapshot submitted on-chain (tx 2)
     Disputing --> Settling: successor-fork snapshot adopted after the reduce challenge period
-    Settling --> [*]: outbound stream processed incrementally — withdrawals released, storage cleared at 0 participants
+    Settling --> [*]: outbound stream processed incrementally — withdrawals released; at 0 participants the residual leaves as one exit and storage is cleared
 ```
 
 Fraud proofs run on a separate, immediate path beside this lifecycle: an objective violation seen
@@ -194,8 +194,11 @@ standalone withdrawal call. `_updateStateSnapshot`:
    `withdraw`), accumulating `totalWithdrawals`,
 4. **[`INV-LIF-5-ENQB91`](lifecycle.md#inv-lif-5-enqb91):** requires `totalWithdrawals <= totalDeposits` after every message
    (`CantWithdrawMoreThanDeposits`) — settlement conserves value,
-5. stores the new snapshot and advances the outbound accounting; at 0 remaining participants the
-   channel's storage is cleared and its ID is removed from the enumerable open-channel set.
+5. stores the new snapshot and advances the outbound accounting,
+6. at 0 remaining participants, withdraws the residual, what custody still holds for the channel, as
+   one exit to the zero address that the application boundary routes to its own destination, and adds
+   it to `totalWithdrawals` ([`REQ-ENFSNAP-5-WY8M4P` (Close-out of a channel's residual)](../enforcement/snapshot-adoption.md#req-enfsnap-5-wy8m4p)); then the channel's storage is cleared and its ID is removed
+   from the enumerable open-channel set.
 
 ```mermaid
 sequenceDiagram
@@ -210,6 +213,10 @@ sequenceDiagram
         SS->>SS: totalWithdrawals += balance, require ≤ totalDeposits
     end
     SS->>SS: store new snapshot, advance outbound marker
+    opt 0 participants and a non-zero residual
+        SS->>CF: withdraw(ExitChannel{address(0), residual})
+        SS->>SS: totalWithdrawals += residual, emit WithdrawalsUpdated
+    end
     SS-->>Submitter: StateSnapshotUpdated / WithdrawalsUpdated
 ```
 
@@ -361,6 +368,5 @@ _Non-normative._
 - Alternative data-availability designs to cut the calldata fallback's fees and recovery latency;
   every candidate must state its new trust assumptions
   ([security/data-availability.md](../security/data-availability.md)).
-- Define the destination of funds stranded in a channel that closes with zero participants.
 - Batch settlement UX: `multicall` on the proxy already allows combining snapshot updates with
   other calls; document recommended patterns for integrators.

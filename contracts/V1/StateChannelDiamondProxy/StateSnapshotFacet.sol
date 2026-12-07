@@ -117,12 +117,25 @@ contract StateSnapshotFacet is StateChannelCommon {
 
         // Check if channel should be closed (0 participants remaining)
         if (newSnapshot.snapshotData.participants.length == 0) {
+            // what custody still holds belongs to no participant: it leaves as one exit to address(0), which the
+            // consumer pays where it decides. Deposits count up to the snapshot's inbound head, as for every exit
+            ChannelBalance storage cb = channelBalances[channelId];
+            Balance memory residual = stateMachineImplementation.subtractBalance(
+                _resolveTotalDeposits(channelId, newSnapshot.snapshotData.latestInboundMessageBlockHash),
+                cb.totalWithdrawals
+            );
+            if (!stateMachineImplementation.areBalancesEqual(residual, stateMachineImplementation.getZeroBalance())) {
+                bool success = StateChannelManagerInterface(address(this))
+                    .withdrawAssetsComposable(ExitChannel({participant: address(0), balance: residual}));
+                require(success, ErrorResidualWithdrawalFailed(channelId, residual.amount));
+                cb.totalWithdrawals = stateMachineImplementation.addBalance(cb.totalWithdrawals, residual);
+                emit WithdrawalsUpdated(channelId, cb.totalWithdrawals);
+            }
             _removeOpenChannel(channelId);
             // Clear storage when channel is closed (0 participants)
             _clearStorage(channelId, newSnapshot.snapshotData.latestInboundMessageBlockHash, true);
             // Clear the state snapshot
             delete stateSnapshots[channelId];
-            // TODO! send all remaining funds to the treasury
         } else if (
             disputeData[channelId].disputeWindowMap[newSnapshot.forkId].evidence.creationTimestamp == 0
                 && shouldClearStorage

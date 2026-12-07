@@ -30,7 +30,7 @@ Existing `OQ-*` IDs are preserved; new questions use the layer-scoped namespace 
 | [`OQ-12-B45Q7N`](open-questions.md#oq-12-b45q7n)                                           | Book-like overview vs. tree as the authoritative reference                                                                                                  | Specification analysis                         | [README.md](../README.md), [governance.md](../governance.md)                                                                                                                                                               | Provisionally resolved            |
 | [`OQ-16-6AVF5B`](open-questions.md#oq-16-6avf5b)                                           | Slash-set lifetime: cleared on channel-storage clear, questioned in code                                                                                    | Code                                           | [protocol/fraud-proofs.md](./disputes/fraud-proofs.md)                                                                                                                                                                     | Open                              |
 | [`OQ-18-2NK97T`](open-questions.md#oq-18-2nk97t)                                           | Whether removal and slashing use the same canonical exit-recording behavior                                                                                 | Specification analysis                         | [concepts/state-machines.md](./protocol-model/state-machines.md)                                                                                                                                                           | Resolved (implemented 2026-09-07) |
-| [`OQ-20-Z9361V`](open-questions.md#oq-20-z9361v)                                           | Outbound stream is not yet general-purpose; withdraw failure wedges snapshot advance; residual funds on close                                               | Code                                           | [protocol/cross-layer-messages.md](./settlement/cross-layer-messages.md)                                                                                                                                                   | Open                              |
+| [`OQ-20-Z9361V`](open-questions.md#oq-20-z9361v)                                           | Outbound stream is not yet general-purpose; withdraw failure wedges snapshot advance                                                                        | Code                                           | [protocol/cross-layer-messages.md](./settlement/cross-layer-messages.md)                                                                                                                                                   | Open                              |
 | [`OQ-26-XH59SP`](open-questions.md#oq-26-xh59sp)                                           | Whether every adjudication path generically enforces next-author authorization                                                                              | Specification analysis                         | [concepts/state-machines.md](./protocol-model/state-machines.md)                                                                                                                                                           | Open                              |
 | [`OQ-27-GT4W09`](open-questions.md#oq-27-gt4w09)                                           | Reducer eligibility check is disabled in `reduceAndFinalize` — anyone can reduce                                                                            | Code                                           | [protocol/disputes.md](./disputes/disputes.md)                                                                                                                                                                             | Open                              |
 | [`OQ-28-RP46PW`](open-questions.md#oq-28-rp46pw)                                           | Equal-height reduction tie-break by smaller block hash — unapproved rule, hash-grinding surface                                                             | Code                                           | [protocol/disputes.md](./disputes/disputes.md)                                                                                                                                                                             | Open                              |
@@ -289,17 +289,23 @@ window. Define the slash set's ownership and lifetime rules. See
 `_processCustomOutboundMessage` unconditionally reverts and its override point sits on
 `StateChannelCommon`, which integrators do not extend, so the outbound stream is not yet
 general-purpose (inbound has a proper hook on `AStateMachine`). A failing consumer `withdraw`
-reverts the entire snapshot advance, wedging the stream. Residual funds on channel close are a
-live `TODO` (treasury). Define the custom-outbound registration point, per-message failure
-isolation, and the close-out path. See
+reverts the entire snapshot advance, wedging the stream. Define the custom-outbound registration
+point and per-message failure isolation. The close-out path is decided (Luke, 2026-12-06, PR #631): a
+closing advance pays the residual as one exit to the zero address through the consumer's ordinary
+withdrawal, and the consumer routes it
+([`REQ-ENFSNAP-5-WY8M4P` (Close-out of a channel's residual)](enforcement/snapshot-adoption.md#req-enfsnap-5-wy8m4p)); the decision record, its rejected alternatives
+and consequences are under [`OQ-IMPL-CLOSE-RESIDUAL-1-W05638` (Resolved residual funds when a channel closes)](../implementation/open-questions.md#oq-impl-close-residual-1-w05638). See
 [protocol/cross-layer-messages.md](./settlement/cross-layer-messages.md) §1–2, §5.
 
 The failure-isolation decision is really _atomic range vs.
 commit-a-prefix_ — prefix processing lowers retry cost but needs exact next-height semantics and
 per-message consumer-failure classification (including reentrancy, duplicate calls, and a
-consumer that succeeds then returns malformed data). The close-out decision should cover the full
-empty-channel terminal rule: remaining balance destination, pending inbound value, unresolved
-outbound value, slash proceeds, dispute-data retention, and who may submit final cleanup.
+consumer that succeeds then returns malformed data). The empty-channel terminal rule had six items.
+The remaining balance's destination is decided above. Unresolved outbound value cannot exist at
+close: the closing outbound range is applied in the same advance, before the residual. Slash
+proceeds a state machine keeps are part of the residual and go to the consumer's destination.
+Pending inbound value landed after the closing snapshot's head, dispute-data retention, and who may
+submit final cleanup stay open.
 
 <a id="oq-26-xh59sp"></a>
 

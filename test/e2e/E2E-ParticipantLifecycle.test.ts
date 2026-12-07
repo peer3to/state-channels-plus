@@ -511,6 +511,10 @@ describe("E2E: Participant Lifecycle", function () {
             expect(
                 (await h.channelManager.getParticipants(h.channelId)).length
             ).to.equal(0);
+            // conservation: the leaver's exit took every deposit (a Math leaver takes its whole balance, so no residual)
+            const { totalDeposits, totalWithdrawals } =
+                await h.channelManager.getChannelBalance(h.channelId);
+            expect(totalWithdrawals.amount).to.equal(totalDeposits.amount);
             // the channel close lands after the membership drop that reports the leave
             await h.event.waitUntilPeerStatus(lone.index, Status.NOT_OPENED);
             expect(lone.eventSpies.onLeftChannel?.callCount).to.equal(1);
