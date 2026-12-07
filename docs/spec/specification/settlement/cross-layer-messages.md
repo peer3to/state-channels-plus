@@ -337,7 +337,8 @@ able to block later admissions. The flow:
    timeout is `min(agreementTime, deadline − chainTime)`.
 3. **Submit + deposit (on-chain).** The joiner submits
    `joinChannel(confirmation, expectedSnapshotHash, expectedForkId)`; `msg.sender` must be the
-   joiner. the adjudicator checks the deadline, the pinned snapshot/fork (race guards), that the joiner
+   joiner. the adjudicator checks that the participant is not the zero address
+   ([`REQ-ENFADM-5-4BC624`](../enforcement/admission-and-funds.md#req-enfadm-5-4bc624)), the deadline, the pinned snapshot/fork (race guards), that the joiner
    is not already in the threshold set, that the fork is not disputed, the joiner's signature,
    and the threshold signatures; then `depositAssetsComposable` pulls the deposit through the
    application boundary and appends a `JOIN` message block to the **inbound stream** (§1.2). Deposit

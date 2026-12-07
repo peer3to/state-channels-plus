@@ -63,6 +63,12 @@ genesis snapshot of that fork carries the chain's inbound head hash and height. 
 snapshot is on the reduced fork, a spectator joins
 while the two founders author, and a block seats it as `PARTICIPATING`.
 
+On a started two-peer channel, a join for the zero address countersigned by every participant (its
+own slot carries peer 0's signature) and an open listing both peers and the zero address (whose slot
+carries a fresh outsider key's signature) are each sent to the chain and must reject with
+`ErrorZeroAddressParticipant`. The open's channel stays closed, the live channel's participants are
+unchanged with none pending, and the channel then advances one block.
+
 ## Tests
 
 - `slash and removal are idempotent after local leave while the chain snapshot still lists the leaver`: REQ-SM-10-JD8TSF.T1.P3
@@ -78,6 +84,7 @@ while the two founders author, and a block seats it as `PARTICIPATING`.
 - `a lone participant's leave that falls back to its self-removal dispute posts the reduced fork that has no participant: the channel closes and the leaver gets onLeftChannel once`: REQ-LIF-10-QR8NQ9.T1.P29
 - `every participant leaves and a JOIN lands before any exit snapshot is posted: the refused exit posts fall back to the leave watchdogs' self-removal disputes, whose reduction seats the joiner as the only participant and keeps the channel open; each leaver gets onLeftChannel once with no abort, the exits and the deposit are counted once, and the joiner authors the next block`: REQ-LIF-10-QR8NQ9.T1.P35
 - `should set PENDING_PARTICIPANT on join broadcast, then PARTICIPATING once joiner appears in a block`: UNIT-TEST-STATE-MANAGER-2-WSMPYS.P4
+- `a join and an open that name the zero address revert on the chain with ErrorZeroAddressParticipant, and the live channel keeps its members and its block production`: REQ-ENFADM-5-4BC624.T1.P6
 - `a spectator joins after a timeout reduction that followed a snapshot post pruning the inbound history: the reduced fork keeps the chain's inbound height and the joiner is seated`: REQ-MSG-3-YY569F.T1.P13
 - `pending join fault survives until a failed receipt restores SYNCED`: INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P1, INV-TJOIN-2-H7JSQM.T1.P1, UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P8
 - `pending join fault preserves the successful on-chain join and inbound message`: INV-MEMBERSHIP-PENDING-1-2H1T75.T1.P2, INV-TJOIN-2-H7JSQM.T1.P2, UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P9

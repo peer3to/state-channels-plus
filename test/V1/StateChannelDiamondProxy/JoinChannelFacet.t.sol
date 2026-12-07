@@ -11,6 +11,7 @@ import {
     ErrorJoinChannelParticipantAlreadyExists,
     ErrorTopUpBalanceParticipantNotFound,
     ErrorTopUpBalanceParticipantSlashed,
+    ErrorZeroAddressParticipant,
     RaceConditionJoinChannelForkDisputed,
     RaceConditionSnapshotForkMismatch
 } from "../../../contracts/V1/StateChannelDiamondProxy/Errors.sol";
@@ -230,6 +231,30 @@ contract JoinChannelFacetTest is Test {
         );
         vm.prank(joinChannel.participant);
         harness.joinChannel(confirmation, keccak256(abi.encode(snapshot)), FORK_ID);
+
+        assertFalse(harness.depositCalled());
+    }
+
+    // A caller that can act as the zero address is refused before the
+    // submitter and signature checks.
+    function test_joinChannel_zeroAddressParticipantRejected() public {
+        JoinChannelConfirmation memory confirmation = _zeroAddressConfirmation(500);
+
+        StateSnapshot memory snapshot = harness.getStateSnapshot(CHANNEL_ID);
+        vm.expectRevert(abi.encodeWithSelector(ErrorZeroAddressParticipant.selector));
+        vm.prank(address(0));
+        harness.joinChannel(confirmation, keccak256(abi.encode(snapshot)), FORK_ID);
+
+        assertFalse(harness.depositCalled());
+    }
+
+    function test_topUpBalance_zeroAddressParticipantRejected() public {
+        JoinChannelConfirmation memory confirmation = _zeroAddressConfirmation(125);
+
+        StateSnapshot memory snapshot = harness.getStateSnapshot(CHANNEL_ID);
+        vm.expectRevert(abi.encodeWithSelector(ErrorZeroAddressParticipant.selector));
+        vm.prank(address(0));
+        harness.topUpBalance(confirmation, keccak256(abi.encode(snapshot)), FORK_ID);
 
         assertFalse(harness.depositCalled());
     }
@@ -479,6 +504,25 @@ contract JoinChannelFacetTest is Test {
         participants = new address[](2);
         participants[0] = vm.addr(ELIGIBLE_PK);
         participants[1] = vm.addr(SLASHED_PK);
+    }
+
+    /// A join for the zero address. The signatures do not recover to it: none can.
+    function _zeroAddressConfirmation(uint256 amount)
+        internal
+        view
+        returns (JoinChannelConfirmation memory confirmation)
+    {
+        bytes memory encoded = abi.encode(
+            JoinChannel({
+                channelId: CHANNEL_ID,
+                participant: address(0),
+                deadlineTimestamp: block.timestamp + 120,
+                balance: Balance({amount: amount, data: ""})
+            })
+        );
+        confirmation.signedJoinChannel = SignedJoinChannel({encodedJoinChannel: encoded, signature: new bytes(65)});
+        confirmation.signatures = new bytes[](1);
+        confirmation.signatures[0] = _sign(ELIGIBLE_PK, encoded);
     }
 
     function _sign(uint256 privateKey, bytes memory encodedData) internal pure returns (bytes memory) {
