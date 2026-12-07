@@ -4,6 +4,12 @@ import {
     authorUntilForceJoinCountingStarted,
     readForceJoinBounds
 } from "@test/fixtures/ForceJoinCountingStaging";
+import {
+    authorWhileMiningPast,
+    discardJoinerStateAhead,
+    joinDeadlineIn,
+    readLandedJoinBlock
+} from "@test/fixtures/PinnedPendingSetExitStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -115,6 +121,83 @@ describe("E2E: Force Join Dispute", function () {
             true,
             "the reduced joiner must receive and complete an authoring turn"
         );
+    });
+
+    it("an omitted join whose pin the joiner's node no longer holds is still observed through the chain membership synchronization, and its force-join dispute ends in the reduced fork", async function () {
+        const h = TestSession.getHarness();
+        await h.lifecycle.start(2, 0);
+        const { peer: joiner } = await h.join.addSpectatorAuthoring({
+            authoringPeerIndices: [0, 1],
+            minimumBlocks: 2,
+            maximumBlocks: 20,
+            statusTimeoutMessage: "Joiner did not reach SYNCED"
+        });
+        await h.assert.sync.peersInSyncWait();
+        const restoreInboundInclusion0 =
+            await h.byzantine.stubPendingInboundInclusion(0);
+        const restoreInboundInclusion1 =
+            await h.byzantine.stubPendingInboundInclusion(1);
+
+        // the joiner's node discards the state at every block its JOIN can
+        // land in, so its read at the pin of the JOIN's event never answers
+        const discardedUpTo = await discardJoinerStateAhead(h, joiner);
+        // a short authorization: the join check waits for it, so the chain's
+        // later blocks are already there when it runs again
+        await h.join.joinChannelWait({
+            joiner,
+            jcOverrides: { deadlineTimestamp: await joinDeadlineIn(30) }
+        });
+        const joinBlock = await readLandedJoinBlock(h);
+        expect(joinBlock, "the JOIN landed in a discarded block").to.be.lte(
+            discardedUpTo
+        );
+
+        const forkId = h.activeForkId!;
+        // the writers keep authoring while blocks are mined past the
+        // discarded range, so no setup idles their window
+        const head = await authorWhileMiningPast(
+            h,
+            joiner.index,
+            [0, 1],
+            discardedUpTo
+        );
+        expect(head, "the chain's head holds its state").to.be.gt(
+            discardedUpTo
+        );
+        const bounds = await readForceJoinBounds(h, h.getPeer(joiner.index));
+        const remaining =
+            bounds.countingFromHeight! +
+            bounds.participantCount +
+            1 -
+            bounds.latestBlockHeight;
+        expect(remaining, "the dispute height is still ahead").to.be.gte(1);
+        await h.transition.advanceState({ count: remaining });
+        await restoreInboundInclusion0();
+        await restoreInboundInclusion1();
+
+        await h.dispute.resolveDisputeWait({ forkId });
+
+        expect(
+            await h.control(h.getPeer(joiner.index)).query.getStatus().request()
+        ).to.equal(
+            Status.PARTICIPATING,
+            "Joiner should be PARTICIPATING after force-join dispute resolves via reduction"
+        );
+        const expected = new Set([
+            h.peers[0].address,
+            h.peers[1].address,
+            joiner.address
+        ]);
+        for (const peer of h.peers) {
+            const actual = await h
+                .control(peer)
+                .query.getParticipants()
+                .request();
+            expect(new Set(actual)).to.deep.equal(
+                expected,
+                `Peer ${peer.index} on-chain participants should match 3-player fork after reduction`
+            );
+        }
     });
 
     it("late leave waits for the submitted force-join dispute before retrying on its successor", async function () {

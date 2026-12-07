@@ -1,8 +1,10 @@
 // @spec-test-coverage-ignore: force-join and join-check staging shared by the join unit and E2E cases
+import { holdReductions } from "./DisputeWindowWorkflowStaging";
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
 import type { JoinRecord } from "@/storage/ForceJoinStorage";
 import type { ForkId } from "@/types/types";
 import { waitFor } from "@test/utils/waitFor";
+import { expect } from "chai";
 
 type HarnessPeer = ReturnType<MathPeerTestHarness["getPeer"]>;
 
@@ -451,4 +453,74 @@ export async function observeDisputeRequests(
                 return true;
             })
     };
+}
+
+/**
+ * A pending joiner's force-join deadline runs after a dispute window whose
+ * evidence time has expired: the check retains the join and submits no
+ * dispute.
+ */
+export async function assertForceJoinDeadlineSeesExpiredWindow(
+    h: MathPeerTestHarness
+): Promise<void> {
+    const prepared = await h.scenario.syncSpectatorAndPrepareJoin();
+    const joiner = h.getPeer(prepared.joiner.index);
+    const deadline = await h.rpcStub.holdScheduledTasks(
+        joiner.index,
+        "force join deadline"
+    );
+    const recorder = await h.rpcStub.recordDisputeSubmissions(joiner.index);
+    await holdReductions(h);
+    await h.dispute.suppressDisputeInitiation(
+        h.peers.map((peer) => peer.index)
+    );
+    let released = false;
+    try {
+        expect(
+            await prepared.joiner.p2pInstance.p2pSigner.joinChannel(
+                prepared.confirmation,
+                prepared.expectedSnapshotHash,
+                prepared.expectedForkId
+            )
+        ).to.equal(true);
+        await waitFor(async () => (await deadline.heldCount()) === 1);
+        await h.control(h.getPeer(0)).dispute.setForceExit(true).request();
+        const opening = await h.dispute.fetchConstructedDispute(0);
+        await (
+            await h
+                .getPeer(0)
+                .p2pInstance.stateChannelManagerContract.uploadDisputeWithCalldata(
+                    opening.disputeConfirmation,
+                    opening.auditingData
+                )
+        ).wait();
+        const created = Number(
+            await h.channelManager.getDisputeWindowCreationTimestamp(
+                h.channelId,
+                prepared.expectedForkId
+            )
+        );
+        expect(created).to.be.greaterThan(0);
+        const bounds = await readForceJoinBounds(h, joiner);
+        await h.event.waitUntilTimestamp(
+            created + bounds.timeConfig.evidenceTime + 1
+        );
+        // the joiner's dispute handler has seen the window
+        await h.event.waitForEventCounts(
+            "onDisputeCommitted",
+            [{ peerId: joiner.index, expectedCount: 1 }],
+            undefined,
+            { mode: "atLeast" }
+        );
+        released = true;
+        await deadline.release(true);
+        await waitForJoinChecks(h, joiner);
+        expect(await recorder.submissions()).to.deep.equal([]);
+        const after = await readForceJoinBounds(h, joiner);
+        expect(after.submissionHeight).to.equal(bounds.submissionHeight);
+        expect(after.disputeStarted).to.equal(false);
+    } finally {
+        if (!released) await deadline.release(false);
+        await recorder.restore();
+    }
 }

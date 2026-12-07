@@ -21,7 +21,6 @@
 - [`REQ-DISPUTE-PIPE-10-BT8YAR` (Recheck an early timeout submission)](../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-10-bt8yar)
 - [`REQ-DISPUTE-PIPE-11-HRGJ43` (Release a timeout refused for posted calldata)](../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-11-hrgj43)
 - [`REQ-DISPUTE-PIPE-9-TDWQPV` (Existing-window state contributions)](../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-9-tdwqpv)
-- [`REQ-MIRROR-4-H9C4YS` (Local-first evaluation, adverse answer confirmed)](../../../../specification/enforcement/local-mirror.md#req-mirror-4-h9c4ys)
 - [`REQ-ENFSM-1-DKJCY2` (Injected context, bounded gas)](../../../../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2)
   Partial: `fraudProofGasLimit` funds one replay per transaction within `MAX_TRANSACTION_GAS`, but `dispute` bundles every fraud proof into one multicall, so a dispute carrying several replays can need more than the cap; it is then sent at the cap and fails on-chain ([`FIND-GASEST-2-94YFZ6`](../../../../audit/open-findings.md#find-gasest-2-94yfz6)).
 - [`REQ-DISPUTE-PIPE-8-BVR8XV` (Dispute admission orders block signatures)](../../../../specification/disputes/dispute-processing.md#req-dispute-pipe-8-bvr8xv)
@@ -141,7 +140,7 @@ Replay sends funded upfront
 
 - [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P3` — an upload without fraud proofs (plain or calldata) carries no gas limit and reads no replay gas
 - [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P14` — a dispute whose `multicall` estimate is a fraction of the real one is sent at that estimate plus the replay gas
-- [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P15` — a replaying kill whose `applyDisputeFraudProofs` estimate is a fraction of the real one is sent at that estimate plus the replay gas, is mined, and slashes the disputer
+- [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P15` — a replaying kill whose `applyDisputeFraudProofs` estimate is a fraction of the real one, below the gas the kill uses, is sent at that estimate plus the replay gas, is mined, and slashes the disputer
 - [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P10` — a dispute and a later kill share one replay-gas read
 - [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P11` — concurrent replay sends share the one in-flight replay-gas read
 - [x] `UNIT-TEST-DISPUTE-MANAGER-6-YRBGQ9.P12` — a rejected replay-gas read on the dispute path sends no dispute, is not kept, and the next dispute reads again and sends

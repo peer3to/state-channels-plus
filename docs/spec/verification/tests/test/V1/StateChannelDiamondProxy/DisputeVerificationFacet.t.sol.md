@@ -47,7 +47,7 @@ has since been atomized into single-scenario IDs (per proof family, per gate rev
 one this suite reaches in full is assigned below; families and gates the suite does not exercise
 stay unassigned.
 
-Two cases deploy a real `LocalDiamond` over the suite's MathStateMachine (`_deployLocalDiamond`,
+Two cases deploy a real `LocalDisputeExecutor` over the suite's MathStateMachine (`_deployLocalDisputeExecutor`,
 with a chosen dispute execution gas limit; 0 keeps the default) and call the gas-capped dispute
 computations on a seeded state with a timeout against the third participant. With a 30,000-gas
 budget, `computeDisputeOutputState` reverts with `ErrorDisputeExecutionOutOfGas` (selector match).
@@ -58,7 +58,11 @@ the timed-out participant's exit. Three more cases use the 3,000,000 default bud
 out-of-gas happens inside the state machine's `setState`, where the facet keeps the 1/64 the nested call
 leaves it; the call still reverts with `ErrorDisputeExecutionOutOfGas`. An inbound message of a type the
 state machine does not handle reverts with the exact `ErrorDisputeStateMachineInboundProcessingFailed`
-bytes. A state the state machine cannot decode reverts with empty data, which stays empty.
+bytes. A state the state machine cannot decode reverts with empty data, which stays empty. Three more
+cases call the executor's plain delegations: `reduceOutputToSnapshotData` with a fork id the genesis
+snapshot data does not hash to re-throws `ErrorSnapshotDataForkMismatch` carrying both ids, and
+`isInvalidBlockStructureInStateProof` answers false for a linked two-block proof and true once the
+second block's link is broken.
 
 ## Tests
 
@@ -74,11 +78,14 @@ bytes. A state the state machine cannot decode reverts with empty data, which st
 - `test_slashRepeatedRecordsOnlySuccessfulExit`: REQ-SM-10-JD8TSF.T1.P7
 - `test_computeDisputeOutputState_selfRemovalOnly_removesDisputerAndEmitsExit`: UNIT-TEST-SM-DISPUTE-VERIFICATION-2-DKTKDF.P3
 - `test_computeDisputeOutputState_timeoutOnly_removesTimedOutParticipantAndEmitsExit`: none
-- `test_computeDisputeOutputState_localDiamondBudgetUsedUp_revertsDisputeExecutionOutOfGas`: UNIT-TEST-LOCAL-DIAMOND-3-H2MQE5.P1
-- `test_computeDisputeOutputState_localDiamondNestedCallUsesUpBudget_revertsDisputeExecutionOutOfGas`: UNIT-TEST-LOCAL-DIAMOND-3-H2MQE5.P4
-- `test_computeDisputeOutputState_localDiamondFacetRevertWithinBudget_keepsRevertBytes`: UNIT-TEST-LOCAL-DIAMOND-3-H2MQE5.P3
-- `test_computeDisputeOutputState_localDiamondEmptyRevertWithinBudget_staysEmpty`: UNIT-TEST-LOCAL-DIAMOND-3-H2MQE5.P5
-- `test_computeDisputeOutputSnapshotData_localDiamondWithinBudget_readsParticipantsOfOutputState`: UNIT-TEST-LOCAL-DIAMOND-3-H2MQE5.P2
+- `test_computeDisputeOutputState_localDisputeExecutorBudgetUsedUp_revertsDisputeExecutionOutOfGas`: UNIT-TEST-LOCAL-DISPUTE-EXECUTOR-2-C88SAJ.P1
+- `test_computeDisputeOutputState_localDisputeExecutorNestedCallUsesUpBudget_revertsDisputeExecutionOutOfGas`: UNIT-TEST-LOCAL-DISPUTE-EXECUTOR-2-C88SAJ.P4
+- `test_computeDisputeOutputState_localDisputeExecutorFacetRevertWithinBudget_keepsRevertBytes`: UNIT-TEST-LOCAL-DISPUTE-EXECUTOR-2-C88SAJ.P3
+- `test_computeDisputeOutputState_localDisputeExecutorEmptyRevertWithinBudget_staysEmpty`: UNIT-TEST-LOCAL-DISPUTE-EXECUTOR-2-C88SAJ.P5
+- `test_computeDisputeOutputSnapshotData_localDisputeExecutorWithinBudget_readsParticipantsOfOutputState`: UNIT-TEST-LOCAL-DISPUTE-EXECUTOR-2-C88SAJ.P2
+- `test_reduceOutputToSnapshotData_localDisputeExecutorFacetRevert_keepsRevertBytes`: UNIT-TEST-LOCAL-DISPUTE-EXECUTOR-2-C88SAJ.P6
+- `test_isInvalidBlockStructureInStateProof_localDisputeExecutorValidChain_returnsFalse`: UNIT-TEST-LOCAL-DISPUTE-EXECUTOR-2-C88SAJ.P7
+- `test_isInvalidBlockStructureInStateProof_localDisputeExecutorBrokenLink_returnsTrue`: UNIT-TEST-LOCAL-DISPUTE-EXECUTOR-2-C88SAJ.P8
 - `test_computeDisputeOutputState_selfRemovalAndTimeout_removesBothInOrderAndEmitsExits`: UNIT-TEST-SM-DISPUTE-VERIFICATION-2-DKTKDF.P4
 - `test_computeDisputeOutputState_slashSuppressesTimeout_keepsTimeoutTargetAndExitsSlashOnly`: none
 - `test_staleSnapshotRecordsSlashThenAbsentStateApplicationIsNoOp`: UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3.P18

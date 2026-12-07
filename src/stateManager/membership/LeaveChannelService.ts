@@ -5,12 +5,19 @@ import { Status } from "@/types";
 import { isCommittedParticipantStatus } from "@/types/flags";
 import type { Address, ForkId } from "@/types/types";
 import { addressesEqual, DetachedPromises, Logger } from "@/utils";
+import {
+    CHAIN_READ_RECHECK_MAX_DELAY_MS,
+    ChainReadFailedError,
+    readChain,
+    TIMEOUT_RECHECK_DELAY_MS
+} from "@/utils/chainRead";
 import { config } from "@/utils/config";
 import { errorMessage } from "@/utils/errorMessage";
 import {
     isRefusedSubmission,
     tryDecodeCustomError
 } from "@/utils/evmErrorHandler";
+import { getDoublingDelayMs } from "@/utils/retry";
 import type { StateSnapshotStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 
 /**
@@ -60,6 +67,8 @@ export default class LeaveChannelService {
     // one membership check runs at a time; at most one more waits behind it
     private checks: Promise<void> = Promise.resolve();
     private isCheckQueued = false;
+    // the recheck of the removal read that got no answer; one at a time, the newest snapshot's
+    private removalRecheckTimer?: ReturnType<typeof setTimeout>;
 
     constructor(
         private readonly stateManager: StateManager,
@@ -188,7 +197,8 @@ export default class LeaveChannelService {
      * locally is deferred (FIND-RUNTIME-4-5ZZD5T).
      */
     private async dropIfRemovedWhileAway(
-        snapshot: StateSnapshotStruct
+        snapshot: StateSnapshotStruct,
+        failedReads = 0
     ): Promise<void> {
         const sm = this.stateManager;
         // a pending joiner is not listed until its join lands: its join
@@ -201,20 +211,56 @@ export default class LeaveChannelService {
             return;
         const hash = StateSnapshot.from(snapshot).hash;
         if (sm.storage.stateSnapshots.getStateSnapshotByHash(hash)) return;
-        // an older snapshot the mirror already replaced decides nothing: a
-        // local read spares the chain reads below
-        const mirrored = StateSnapshot.from(
-            await sm.diamondStateMachine.localDiamondContract.getStateSnapshot(
-                sm.channelId
-            )
-        );
-        if (mirrored.hash !== hash) return;
-        if (await sm.membershipService.isSignerOnChain()) return;
+        let isOnChain: boolean;
+        try {
+            isOnChain = await readChain(() =>
+                sm.membershipService.isSignerOnChain()
+            );
+        } catch (error) {
+            // a read with no answer is no verdict on the removal: ask again
+            if (!(error instanceof ChainReadFailedError)) throw error;
+            this.logger.warn(
+                "The removal check got no answer from the chain; checking again",
+                { error: errorMessage(error) }
+            );
+            this.armRemovalRecheck(snapshot, failedReads);
+            return;
+        }
+        if (isOnChain) return;
         this.logger.warn(
             "Removed by a snapshot this peer never installed: leaving",
             { forkId: sm.forkId, snapshotForkId: snapshot.forkId }
         );
         sm.membershipService.dropMembership();
+    }
+
+    /**
+     * Runs the removal check again after a read that got no answer, with a
+     * doubling delay. The check itself ends the retries: it returns at once
+     * once the runtime has an exit, is no longer PARTICIPATING, or tracks a
+     * join. A newer snapshot's recheck replaces this one.
+     */
+    private armRemovalRecheck(
+        snapshot: StateSnapshotStruct,
+        failedReads: number
+    ): void {
+        const timeoutManager = this.stateManager.timeoutManager;
+        if (this.removalRecheckTimer)
+            timeoutManager.cancelTask(this.removalRecheckTimer);
+        this.removalRecheckTimer = timeoutManager.scheduleTask(
+            () => {
+                this.removalRecheckTimer = undefined;
+                this.enqueue(() =>
+                    this.dropIfRemovedWhileAway(snapshot, failedReads + 1)
+                );
+            },
+            getDoublingDelayMs(
+                TIMEOUT_RECHECK_DELAY_MS,
+                CHAIN_READ_RECHECK_MAX_DELAY_MS,
+                failedReads
+            ),
+            "removal check recheck"
+        );
     }
 
     /** Ends the membership once it is gone from the local state and the chain. */

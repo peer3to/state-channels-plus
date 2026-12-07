@@ -63,13 +63,18 @@ export class LifecycleActions<
             };
             configOverrides?: HarnessOptions["configOverrides"];
             stateMachineGasLimit?: number;
+            rpcNodeProxiesByPeer?: HarnessOptions["rpcNodeProxiesByPeer"];
+            rpcNodeProxiesWithoutLightClient?: HarnessOptions["rpcNodeProxiesWithoutLightClient"];
         }
     ) {
         const timeConfig = resolveTestTimeConfig(options?.timeConfig);
         await this.start(peerCount, transitionCount, {
             timeConfig,
             configOverrides: options?.configOverrides,
-            stateMachineGasLimit: options?.stateMachineGasLimit
+            stateMachineGasLimit: options?.stateMachineGasLimit,
+            rpcNodeProxiesByPeer: options?.rpcNodeProxiesByPeer,
+            rpcNodeProxiesWithoutLightClient:
+                options?.rpcNodeProxiesWithoutLightClient
         });
     }
 

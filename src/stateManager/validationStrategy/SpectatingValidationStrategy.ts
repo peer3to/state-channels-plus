@@ -14,6 +14,7 @@ import {
 import { BlockValidationResult, Signature } from "@/types";
 import { isCommittedParticipantStatus } from "@/types/flags";
 import { Logger } from "@/utils";
+import { readChain } from "@/utils/chainRead";
 import {
     BlockConfirmationStruct,
     MessageBlockStruct
@@ -193,8 +194,10 @@ export default class SpectatingValidationStrategy extends AValidationStrategy {
         // one chain read decides: a second one could disagree and reach the proof and dispute code
         if (
             await stateManager.diamondStateMachine.isForkPastGenesis(
-                await stateManager.stateChannelManagerContract.getStateSnapshot(
-                    block.channelId
+                await readChain(() =>
+                    stateManager.stateChannelManagerContract.getStateSnapshot(
+                        block.channelId
+                    )
                 ),
                 block.forkId
             )

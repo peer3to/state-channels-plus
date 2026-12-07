@@ -3,6 +3,10 @@ import { LoggerUtils } from "@/utils/LoggerUtils";
 import { LogStore } from "@/utils/logging/logStore";
 import { NodeLogger } from "@/utils/logging/node/NodeLogger";
 import * as factory from "@test/factory";
+import {
+    LocalDisputeExecutor__factory,
+    UtilityFacet__factory
+} from "@typechain-types";
 import { expect } from "chai";
 import { ethers } from "ethers";
 
@@ -189,6 +193,28 @@ describe("LoggerUtils", function () {
         expect(
             LoggerUtils.getContractCallMetadata(functionSelector).functionName
         ).to.equal("postBlockCalldata");
+    });
+
+    it("names a function only the local dispute executor declares", function () {
+        const functionSelector =
+            LocalDisputeExecutor__factory.createInterface().getFunction(
+                "computeDisputeOutputState"
+            )!.selector;
+
+        expect(
+            LoggerUtils.getContractCallMetadata(functionSelector).functionName
+        ).to.equal("computeDisputeOutputState");
+    });
+
+    it("names a pure check only the local UtilityFacet declares", function () {
+        const functionSelector =
+            UtilityFacet__factory.createInterface().getFunction(
+                "hasDisputeReason"
+            )!.selector;
+
+        expect(
+            LoggerUtils.getContractCallMetadata(functionSelector).functionName
+        ).to.equal("hasDisputeReason");
     });
 
     describe("getCustomEvmErrorMetadata", function () {

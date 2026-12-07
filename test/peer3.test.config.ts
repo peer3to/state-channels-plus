@@ -11,6 +11,7 @@ const testConfig: Partial<Config> = {
     DEBUG_CHANNEL_CONTRACT: false,
     DEBUG_LOCAL_TRANSPORT: true,
     VM_DEDICATED_THREAD: true,
+    LIGHT_CLIENT_DEDICATED_THREAD: true,
     EVENT_LOOP_DELAY_ERROR_THRESHOLD_SECONDS: 1
 };
 

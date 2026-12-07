@@ -175,6 +175,14 @@ export type HarnessOptions<
      * down. Restore them through `PeerTestHarness.getRpcNodeProxies`.
      */
     rpcNodeProxiesCutAtStart?: Record<number, number[]>;
+    /**
+     * Proxies of `rpcNodeProxiesByPeer` that list no light client method
+     * (peer index -> proxy positions), as a node without the light client
+     * endpoints does. They answer that way from the peer's first
+     * `rpc_methods`, so a peer whose proxies all do runs without a light
+     * client and its node answers every chain read.
+     */
+    rpcNodeProxiesWithoutLightClient?: Record<number, number[]>;
 };
 
 export type TestPeer<
@@ -219,7 +227,6 @@ export type EventSpies = {
     onDisputeCommitted?: sinon.SinonSpy;
     onChainSlashed?: sinon.SinonSpy;
     onDisputeReducedResultCommitted?: sinon.SinonSpy;
-    onWithdrawalsUpdated?: sinon.SinonSpy;
     onChannelStorageCleared?: sinon.SinonSpy;
     onDisputeKilled?: sinon.SinonSpy;
     onInboundMessagesProcessed?: sinon.SinonSpy;
