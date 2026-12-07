@@ -823,3 +823,31 @@ Per-step checking does not prove constant total gas. Other existing findings rem
 unless separately revalidated. Documentation and mappings remain pending engineer review; this
 assessment grants no human approval and does not claim the repository's baseline coverage queues
 are empty.
+
+## Consumer hooks off the external surface — 2026-12-06
+
+The proxy's fallback sent every unregistered selector to the consumer facet, so the
+`AConsumerFacet` hooks the manager delegatecalls for custody were also reachable by any caller:
+`withdraw` could pay the caller out of pooled deposits and `deposit` could pull an approving
+wallet's tokens into custody with no credit. Whether this was safe depended on each integrator's
+facet checking its own caller, which the reference consumers did not. Luke decided on a framework-level
+guard ([`OQ-17-6Z5Q0J` (Consumer-facet functions are externally reachable)](../implementation/open-questions.md#oq-17-6z5q0j)):
+the fallback now refuses an external call naming `deposit`, `withdraw` or `openChannelGenesis`
+with the `onlySelf` reason, which also covers a hook named as a `multicall` leg (the batch reverts)
+or as the final leg of `multicallBestEffortLast` (the leg fails and is reported, nothing is paid).
+The manager's own delegatecalls to the hooks do not pass through the fallback and are unchanged
+([`REQ-ENFSM-2-G4HBKG` (Adapter confinement)](../specification/enforcement/execution-and-consumer.md#req-enfsm-2-g4hbkg)).
+Unit evidence uses a token-custody consumer and checks real balances for the refused calls
+([`REQ-ENFSM-2-G4HBKG.T1.P1`](../specification/enforcement/execution-and-consumer.md#req-enfsm-2-g4hbkg.t1.p1), [`REQ-ENFSM-2-G4HBKG.T1.P5`](../specification/enforcement/execution-and-consumer.md#req-enfsm-2-g4hbkg.t1.p5), [`UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P40`](../implementation/source/contracts/V1/StateChannelDiamondProxy/StateChannelManagerProxy.sol.md#unit-test-manager-proxy-2-kjrmb8),
+[`UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P41`](../implementation/source/contracts/V1/StateChannelDiamondProxy/StateChannelManagerProxy.sol.md#unit-test-manager-proxy-2-kjrmb8), [`UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P42`](../implementation/source/contracts/V1/StateChannelDiamondProxy/StateChannelManagerProxy.sol.md#unit-test-manager-proxy-2-kjrmb8)), for the self-call
+that still passes ([`UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P43`](../implementation/source/contracts/V1/StateChannelDiamondProxy/StateChannelManagerProxy.sol.md#unit-test-manager-proxy-2-kjrmb8)) and for open, join, exit and close; a walk
+of the compiled hook ABI ([`UNIT-TEST-MANAGER-PROXY-2-KJRMB8.P44`](../implementation/source/contracts/V1/StateChannelDiamondProxy/StateChannelManagerProxy.sol.md#unit-test-manager-proxy-2-kjrmb8)) fails if a new hook is left out of
+the refusal, and the custom-RPC E2E sends raw `deposit` calldata to the manager address and sees the refusal, while a
+consumer-defined operation still routes through the SDK's manager binding ([`REQ-ENFSM-2-G4HBKG.T1.P7`](../specification/enforcement/execution-and-consumer.md#req-enfsm-2-g4hbkg.t1.p7)). Luke also decided
+that the SDK's manager binding leaves the hooks out ([`REQ-ENFSM-2-G4HBKG.T1.P8`](../specification/enforcement/execution-and-consumer.md#req-enfsm-2-g4hbkg.t1.p8)), so a client cannot
+encode a call the manager always refuses.
+
+Residual risk: a self-call by the manager still reaches a hook, which is the manager's own code inside
+the same trust boundary. An integrator's own custom operation that moves funds under a different
+selector is outside the hook set and must authorize its caller itself. Deployed managers keep
+the old routing until they are redeployed. This assessment grants no human approval.

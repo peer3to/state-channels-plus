@@ -1,6 +1,7 @@
-import { mergeAbis } from "@/utils/contractAbi";
+import { fragmentKey, mergeAbis } from "@/utils/contractAbi";
 import { errorAbis } from "@/utils/GeneratedArtifacts";
 import {
+    AConsumerFacet__factory,
     StateChannelManagerInterface,
     StateChannelManagerInterface__factory
 } from "@typechain-types";
@@ -12,12 +13,24 @@ export const stateChannelManagerAbi: Fragment[] = mergeAbis(
     errorAbis as InterfaceAbi
 );
 
-/** SDK-owned manager fragments first, followed by consumer-only extensions. */
+/** The consumer facet's hook functions: the manager refuses them to outside callers, so no binding carries them. */
+const consumerHookKeys = new Set(
+    AConsumerFacet__factory.createInterface()
+        .fragments.filter(ethers.FunctionFragment.isFragment)
+        .map(fragmentKey)
+);
+
+/** SDK-owned manager fragments first, followed by consumer-only extensions without the consumer hooks. */
 export function mergeStateChannelManagerAbi(
     consumerAbi?: InterfaceAbi
 ): Fragment[] {
     return consumerAbi
-        ? mergeAbis(stateChannelManagerAbi, consumerAbi)
+        ? mergeAbis(
+              stateChannelManagerAbi,
+              mergeAbis(consumerAbi).filter(
+                  (fragment) => !consumerHookKeys.has(fragmentKey(fragment))
+              )
+          )
         : stateChannelManagerAbi;
 }
 

@@ -11,6 +11,8 @@ import {
     fragmentKeysOfType
 } from "@test/fixtures/ContractAbiFixture";
 import {
+    AConsumerFacet__factory,
+    MathConsumerFacet__factory,
     StateChannelManagerInterface__factory,
     StateChannelManagerProxy__factory
 } from "@typechain-types";
@@ -126,6 +128,48 @@ describe("stateChannelManager binding", function () {
         expect(decodedError?.name).to.equal("ConsumerError");
         expect(decodedError?.args[0]).to.equal(7n);
         expect(duplicateFragmentKeys(merged)).to.deep.equal([]);
+    });
+
+    it("leaves the consumer hooks out of the merged binding and keeps the consumer's own functions", function () {
+        const consumerAbi = [
+            ...MathConsumerFacet__factory.abi,
+            "function consumerValue(uint256 input) view returns (uint256)",
+            // shares a hook's name, not its signature, so the manager routes it to the consumer
+            "function deposit(uint256 amount) returns (bool)"
+        ] as InterfaceAbi;
+        const bindingInterface: ethers.Interface = connectStateChannelManager(
+            MANAGER_ADDRESS,
+            null,
+            consumerAbi
+        ).interface;
+        const hooks =
+            AConsumerFacet__factory.createInterface().fragments.filter(
+                ethers.FunctionFragment.isFragment
+            );
+
+        expect(hooks.map((hook) => hook.name).sort()).to.deep.equal([
+            "deposit",
+            "openChannelGenesis",
+            "withdraw"
+        ]);
+        for (const hook of hooks) {
+            expect(bindingInterface.getFunction(hook.selector)).to.equal(null);
+        }
+        expect(bindingInterface.getFunction("consumerValue")).to.not.equal(
+            null
+        );
+        expect(bindingInterface.getFunction("deposit(uint256)")).to.not.equal(
+            null
+        );
+        expect(bindingInterface.getFunction("getP2pTime")).to.not.equal(null);
+        // only the hook functions are dropped: the SDK's events and errors stay whole
+        for (const type of ["event", "error"] as const) {
+            expect(
+                fragmentKeysOfType(bindingInterface.fragments, type)
+            ).to.include.members(
+                fragmentKeysOfType(stateChannelManagerAbi, type)
+            );
+        }
     });
 
     it("connects a read-only binding when no runner is given", function () {
