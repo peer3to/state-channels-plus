@@ -1,4 +1,16 @@
 /**
+ * The delay before attempt `failedAttempts + 1`: doubling from `initialMs`,
+ * bounded by `maxMs`.
+ */
+export function getDoublingDelayMs(
+    initialMs: number,
+    maxMs: number,
+    failedAttempts: number
+): number {
+    return Math.min(maxMs, initialMs * 2 ** Math.max(0, failedAttempts));
+}
+
+/**
  * Configuration options for the retry function
  */
 export interface RetryConfig {

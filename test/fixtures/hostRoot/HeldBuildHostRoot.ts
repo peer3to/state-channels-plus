@@ -1,5 +1,5 @@
 // @spec-test-coverage-ignore: fixture support; executable evidence belongs to its calling test declarations.
-import LocalDiamondArtifact from "../../../artifacts/contracts/V1/StateChannelDiamondProxy/LocalDiamond.sol/LocalDiamond.json";
+import LocalDisputeExecutorArtifact from "../../../artifacts/contracts/V1/StateChannelDiamondProxy/LocalDisputeExecutor.sol/LocalDisputeExecutor.json";
 import type { AContractExecutor } from "@/evm/contractExecutor";
 import { createContractExecutor } from "@/evm/contractExecutor/createContractExecutor";
 import type { SetupPayload } from "@/evm/p2pRuntime/types";
@@ -48,7 +48,7 @@ function released(): Promise<void> {
 }
 
 /**
- * The real executor, whose deployment of the local diamond (the build's last
+ * The real executor, whose deployment of the local dispute executor (the build's last
  * executor call before the runtime is constructed) returns only on release.
  */
 async function holdDiamondDeploy(
@@ -57,7 +57,11 @@ async function holdDiamondDeploy(
     const deploy = executor.deploy.bind(executor);
     executor.deploy = async (data: Bytes) => {
         const result = await deploy(data);
-        if (ethers.hexlify(data).startsWith(LocalDiamondArtifact.bytecode)) {
+        if (
+            ethers
+                .hexlify(data)
+                .startsWith(LocalDisputeExecutorArtifact.bytecode)
+        ) {
             const release = released();
             post({ type: "held" });
             await release;

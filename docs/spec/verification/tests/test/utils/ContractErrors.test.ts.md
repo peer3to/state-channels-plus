@@ -9,7 +9,7 @@ The suite exercises the custom-EVM-error path at three levels. First, it sanity-
 `GeneratedArtifacts`: `artifacts` load with abi/contractName/bytecode, include every canonical
 routed facet, and `errorAbis` contains only `type: "error"` entries (the ABI set
 `evmErrorHandler`'s parser is built from). It also proves the union contains all three reachable ECDSA errors and decodes
-`ECDSAInvalidSignatureS(bytes32)`. Second, it
+`ECDSAInvalidSignatureS(bytes32)`, and `ErrorDisputeExecutionOutOfGas(uint256,uint256)`, which only the local dispute executor raises, so that the generated artifact list must include the executor. Second, it
 drives `tryDecodeCustomError`/`tryHandleEvmError` with synthetic errors whose revert data is
 encoded from each error's own ABI fragment: five named race-condition/error selectors — a mix of
 argument-less and argument-bearing errors — decode to the right `errorDescription.name`, a plain
@@ -46,6 +46,7 @@ and
 - `includes every routed facet in generated artifacts`: UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P30
 - `includes every ECDSA error reachable through manager facets`: UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P28
 - `decodes ECDSAInvalidSignatureS with its argument`: UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P29
+- `decodes ErrorDisputeExecutionOutOfGas, which only the local dispute executor raises, with its arguments`: UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P47
 - `should decode  contract errors correctly`: UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P7, UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P13, UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P20
 - `should pass through regular errors unchanged`: none
 - `passes the decoded custom error to its handler`: UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P11
@@ -56,3 +57,5 @@ and
 - `encodes an argument-less error as its bare selector`: none
 - `encodes an argument-bearing error with a zero value per parameter`: none
 - `throws for a name that is not a contract error`: none
+- `runs the call again at the block its failed receipt names`: UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P45
+- `runs the call again at the latest block when the error names no receipt`: UNIT-TEST-EVM-ERROR-HANDLER-1-DP1MJF.P46

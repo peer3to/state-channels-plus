@@ -27,11 +27,11 @@ describe("Unit: EventHandler committed dispute on a spectator", function () {
         // events only
         await h.network.blacklistAndDisconnectPeer(spectatorIndex);
         // the audit's first chain-backed check (DisputeValidationService)
-        const spectatorAudit = await h.mirror.observe(
+        const spectatorAudit = await h.chainReads.observe(
             spectatorIndex,
             "isDisputeInboundHashValid"
         );
-        const observerAudit = await h.mirror.observe(
+        const observerAudit = await h.chainReads.observe(
             observerIndex,
             "isDisputeInboundHashValid"
         );

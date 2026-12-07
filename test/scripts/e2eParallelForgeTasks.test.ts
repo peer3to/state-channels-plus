@@ -478,7 +478,6 @@ describe("parallel forge task discovery", function () {
             "InvalidStateProofStepTest",
             "JoinChannelFacetTest",
             "JoinChannelSnapshotGuardTest",
-            "LocalDiamondInboundMirrorTest",
             "MilestoneFinalityFreezeTest",
             "SameForkSnapshotKillPeriodTest",
             "StateChannelManagerProxyConsumerHooksTest",
@@ -495,7 +494,7 @@ describe("parallel forge task discovery", function () {
             "TimeoutSupersededByFinalStateTest",
             "UtilityFacetTest"
         ]);
-        expect(tasks).to.have.lengthOf(32);
+        expect(tasks).to.have.lengthOf(31);
     });
 
     it("includes a test contract declared in a .test.sol file", function () {
@@ -1532,6 +1531,32 @@ describe("parallel forge tier guards", function () {
                 expect(result.stdout).to.include("1 task(s)");
                 expect(result.stdout).to.match(/0 forge|forge tasks\s+: 0/);
             }
+        } finally {
+            fs.rmSync(root, { recursive: true, force: true });
+        }
+    });
+
+    it("selects light client tests only with --lc-tests", function () {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), "lc-tests-"));
+        try {
+            fs.mkdirSync(path.join(root, "test"));
+            fs.writeFileSync(
+                path.join(root, "test", "Plain.ts"),
+                'it("runs", function () {});'
+            );
+            fs.writeFileSync(
+                path.join(root, "test", "Pushed.ts"),
+                '// @distributed-requires: lightClient\nit("proves", function () {});'
+            );
+            const withoutFlag = runParallelDryEntry(["--dry-run"], root);
+            expect(withoutFlag.status, withoutFlag.stderr).to.equal(0);
+            expect(withoutFlag.stdout).to.include("1 task(s)");
+            const withFlag = runParallelDryEntry(
+                ["--dry-run", "--lc-tests"],
+                root
+            );
+            expect(withFlag.status, withFlag.stderr).to.equal(0);
+            expect(withFlag.stdout).to.include("2 task(s)");
         } finally {
             fs.rmSync(root, { recursive: true, force: true });
         }

@@ -1,3 +1,4 @@
+import Block from "@/models/Block";
 import { SourceEligibility } from "@/stateManager/membership/MembershipService";
 import { BlockOrigin } from "@/storage/QueueStorage";
 import { BlockConfirmationEthersType } from "@/types/ethers";
@@ -17,13 +18,19 @@ import {
 } from "@test/fixtures/QueueDrainStaging";
 import {
     QueueIntakeFixture,
-    receiveWithExplicitStrategy
+    receiveWithExplicitStrategy,
+    runExecutorWithFailingConfirmation
 } from "@test/fixtures/QueueIntakeFixture";
 import {
     assertOutsiderProofDoesNotAdmitCopy,
     assertSyncingAbsentSenderTakesOneStrike,
     stageAbsentGossipAcrossUnreducedWindow
 } from "@test/fixtures/QueueNetworkRetentionFixture";
+import {
+    runAuthorCheckWithFailingChainRead,
+    runExecutorWithFailingValidationRead,
+    runWrongGenesisWithFailingChainRead
+} from "@test/fixtures/ValidationReadFailureStaging";
 import { MathTestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -103,6 +110,527 @@ describe("Unit: BlockQueueManager", () => {
         } finally {
             await releaseDisposal();
         }
+    });
+
+    it("a disputed-fork check that fails in the queue executor puts the dequeued blocks back, each under its queue timeout", async () => {
+        const f = new QueueIntakeFixture();
+        await f.start();
+        const observer = f.h.getPeer(0);
+        const nextHeight = await f.h
+            .control(observer)
+            .query.getNextBlockHeight(f.h.activeForkId!)
+            .request();
+        const { encoded, hash } = await f.encodeFutureBlock(nextHeight);
+        // the intake read passes, the next chain read fails
+        const observed = await f.h.chainReads.observe(0, "isForkDisputed");
+        await f.h.chainReads.failNextChainRead(
+            0,
+            "isForkDisputed",
+            "transport",
+            1
+        );
+        const r = await f.h.execOnHost(
+            observer,
+            async (sm, args, { ethers }) => {
+                const queue = sm.blockQueueManager;
+                const schedule = sm.timeoutManager.scheduleTask.bind(
+                    sm.timeoutManager
+                );
+                const scheduled: string[] = [];
+                // the executor runs once, by hand, below
+                sm.timeoutManager.scheduleTask = (task, delay, name) => {
+                    scheduled.push(name ?? "");
+                    return name?.startsWith(
+                        "BlockQueueManager.tryExecuteFromQueue"
+                    )
+                        ? schedule(() => undefined, delay, name)
+                        : schedule(task, delay, name);
+                };
+                try {
+                    const block = ethers.AbiCoder.defaultAbiCoder().decode(
+                        [args.blockType],
+                        args.encoded
+                    )[0];
+                    await queue.ingestBlockConfirmation(block, {
+                        origin: args.origin,
+                        senderAddress: args.source
+                    });
+                    const queuedBefore = !!sm.storage.queues.getQueuedEntry(
+                        args.hash
+                    );
+                    const scheduledBefore = scheduled.length;
+                    let threw = false;
+                    try {
+                        await queue.tryExecuteFromQueue();
+                    } catch {
+                        threw = true;
+                    }
+                    return {
+                        queuedBefore,
+                        threw,
+                        queuedAfter: !!sm.storage.queues.getQueuedEntry(
+                            args.hash
+                        ),
+                        scheduledAfter: scheduled.slice(scheduledBefore)
+                    };
+                } finally {
+                    sm.timeoutManager.scheduleTask = schedule;
+                }
+            },
+            {
+                blockType: BlockConfirmationEthersType,
+                encoded,
+                hash,
+                origin: BlockOrigin.NETWORK as const,
+                source: f.h.getPeer(1).address
+            }
+        );
+        const observation = await observed.observation();
+        await observed.restore();
+        // the intake read passed and the executor's read failed
+        expect(observation.chain.reads).to.equal(2);
+        expect(observation.chain.failures).to.have.length(1);
+        // premise: the block waited in the queue for the executor
+        expect(r.queuedBefore).to.equal(true);
+        expect(r.threw).to.equal(false);
+        expect(r.queuedAfter).to.equal(true);
+        expect(
+            r.scheduledAfter.filter((name) =>
+                name.startsWith("BlockQueueManager.queueTimeout -")
+            )
+        ).to.have.length(1);
+    });
+
+    it("a disputed-fork check that fails in a queue timeout puts the block back and runs the timeout again after the recheck delay", async () => {
+        const f = new QueueIntakeFixture();
+        await f.start();
+        const observer = f.h.getPeer(0);
+        const nextHeight = await f.h
+            .control(observer)
+            .query.getNextBlockHeight(f.h.activeForkId!)
+            .request();
+        const { encoded, hash } = await f.encodeFutureBlock(nextHeight);
+        // the intake read passes, the next chain read fails
+        const observed = await f.h.chainReads.observe(0, "isForkDisputed");
+        await f.h.chainReads.failNextChainRead(
+            0,
+            "isForkDisputed",
+            "transport",
+            1
+        );
+        const r = await f.h.execOnHost(
+            observer,
+            async (sm, args, { ethers }) => {
+                const queue = sm.blockQueueManager;
+                const schedule = sm.timeoutManager.scheduleTask.bind(
+                    sm.timeoutManager
+                );
+                const scheduled: { name: string; delay: number }[] = [];
+                let queueTimeout: (() => void | Promise<void>) | undefined;
+                let recheckRan!: () => void;
+                const recheck = new Promise<void>((resolve) => {
+                    recheckRan = resolve;
+                });
+                // the block's timeout is kept back and run by hand below;
+                // the executor stays off so the block waits in the queue
+                sm.timeoutManager.scheduleTask = (task, delay, name) => {
+                    scheduled.push({ name: name ?? "", delay });
+                    if (name?.startsWith("BlockQueueManager.queueTimeout -")) {
+                        queueTimeout ??= task;
+                        return schedule(() => undefined, delay, name);
+                    }
+                    if (
+                        name?.startsWith(
+                            "BlockQueueManager.tryExecuteFromQueue"
+                        )
+                    )
+                        return schedule(() => undefined, delay, name);
+                    if (
+                        name?.startsWith(
+                            "BlockQueueManager.queueTimeout (recheck"
+                        )
+                    )
+                        return schedule(
+                            async () => {
+                                await task();
+                                recheckRan();
+                            },
+                            delay,
+                            name
+                        );
+                    return schedule(task, delay, name);
+                };
+                try {
+                    const block = ethers.AbiCoder.defaultAbiCoder().decode(
+                        [args.blockType],
+                        args.encoded
+                    )[0];
+                    await queue.ingestBlockConfirmation(block, {
+                        origin: args.origin,
+                        senderAddress: args.source
+                    });
+                    if (!queueTimeout)
+                        throw new Error("the block armed no queue timeout");
+                    const scheduledBefore = scheduled.length;
+                    let threw = false;
+                    try {
+                        await queueTimeout();
+                    } catch {
+                        threw = true;
+                    }
+                    const queuedAfterFailure =
+                        !!sm.storage.queues.getQueuedEntry(args.hash);
+                    const rechecks = scheduled
+                        .slice(scheduledBefore)
+                        .filter(({ name }) =>
+                            name.startsWith(
+                                "BlockQueueManager.queueTimeout (recheck"
+                            )
+                        );
+                    if (rechecks.length > 0) await recheck;
+                    return { threw, queuedAfterFailure, rechecks };
+                } finally {
+                    sm.timeoutManager.scheduleTask = schedule;
+                }
+            },
+            {
+                blockType: BlockConfirmationEthersType,
+                encoded,
+                hash,
+                origin: BlockOrigin.NETWORK as const,
+                source: f.h.getPeer(1).address
+            }
+        );
+        const observation = await observed.observation();
+        await observed.restore();
+        expect(r.threw).to.equal(false);
+        expect(r.queuedAfterFailure).to.equal(true);
+        expect(r.rechecks.map(({ delay }) => delay)).to.deep.equal([1000]);
+        // the intake read passed, the timeout's read failed, and the
+        // recheck asked again and passed
+        expect(observation.chain.reads).to.equal(3);
+        expect(observation.chain.failures).to.have.length(1);
+    });
+
+    it("a disputed-fork check that passes in the queue executor and fails in the block's validation puts the dequeued block back under its queue timeout", async () => {
+        const r = await runExecutorWithFailingConfirmation("chain");
+        // premise: the drain's check passed, and the validation's check failed
+        expect(r.dequeued).to.equal(true);
+        expect(r.checks).to.equal(2);
+        expect(r.threw).to.equal(false);
+        expect(r.queuedAfter).to.equal(true);
+        expect(
+            r.scheduledAfter.filter((name) =>
+                name.startsWith("BlockQueueManager.queueTimeout -")
+            )
+        ).to.have.length(1);
+        // no drain at once: it would retry the failed read with no pause
+        expect(
+            r.scheduledAfter.filter((name) =>
+                name.startsWith("BlockQueueManager.tryExecuteFromQueue")
+            )
+        ).to.have.length(0);
+    });
+
+    it("a block confirmation that fails with an error that is no chain read leaves the dequeued block out of the queue and the executor throws", async () => {
+        const r = await runExecutorWithFailingConfirmation("other");
+        expect(r.dequeued).to.equal(true);
+        expect(r.threw).to.equal(true);
+        expect(r.queuedAfter).to.equal(false);
+        expect(
+            r.scheduledAfter.filter((name) =>
+                name.startsWith("BlockQueueManager.queueTimeout -")
+            )
+        ).to.have.length(0);
+        // the next height still drains at once
+        expect(
+            r.scheduledAfter.filter((name) =>
+                name.startsWith("BlockQueueManager.tryExecuteFromQueue")
+            )
+        ).to.have.length(1);
+    });
+
+    it("a head read of the block's validation that fails puts the dequeued block back under its queue timeout, and the block is applied when the read answers", async () => {
+        const r = await runExecutorWithFailingValidationRead(
+            "head",
+            "transport"
+        );
+        expect(r.dequeued).to.equal(true);
+        expect(r.afterFailure.threw).to.equal(false);
+        expect(r.afterFailure.isQueued).to.equal(true);
+        expect(r.afterFailure.queueTimeoutsArmed).to.equal(1);
+        expect(r.afterFailure.nextHeight).to.equal(r.startHeight);
+        expect(r.isQueuedAfterRetry).to.equal(false);
+        expect(r.nextHeightAfterRetry).to.equal(r.startHeight + 1);
+    });
+
+    it("a commitment read of the block's validation that fails puts the dequeued block back under its queue timeout, and the block is applied when the read answers", async () => {
+        const r = await runExecutorWithFailingValidationRead(
+            "getBlockCallDataCommitment",
+            "transport"
+        );
+        // the first read was refused at the transport; the retry answered
+        expect(r.observation!.chain.failureCodes).to.deep.equal([
+            "ECONNREFUSED"
+        ]);
+        expect(r.observation!.chain.reads).to.equal(2);
+        expect(r.dequeued).to.equal(true);
+        expect(r.afterFailure.threw).to.equal(false);
+        expect(r.afterFailure.isQueued).to.equal(true);
+        expect(r.afterFailure.queueTimeoutsArmed).to.equal(1);
+        expect(r.afterFailure.nextHeight).to.equal(r.startHeight);
+        expect(r.isQueuedAfterRetry).to.equal(false);
+        expect(r.nextHeightAfterRetry).to.equal(r.startHeight + 1);
+    });
+
+    it("a timestamp check of the block's validation that fails puts the dequeued block back under its queue timeout, and the block is applied when the read answers", async () => {
+        const r = await runExecutorWithFailingValidationRead(
+            "hasInvalidTimestamp",
+            "transport"
+        );
+        // the first read was refused at the transport; the retry answered
+        expect(r.observation!.chain.failureCodes).to.deep.equal([
+            "ECONNREFUSED"
+        ]);
+        expect(r.observation!.chain.reads).to.equal(2);
+        expect(r.dequeued).to.equal(true);
+        expect(r.afterFailure.threw).to.equal(false);
+        expect(r.afterFailure.isQueued).to.equal(true);
+        expect(r.afterFailure.queueTimeoutsArmed).to.equal(1);
+        expect(r.afterFailure.nextHeight).to.equal(r.startHeight);
+        expect(r.isQueuedAfterRetry).to.equal(false);
+        expect(r.nextHeightAfterRetry).to.equal(r.startHeight + 1);
+    });
+
+    it("a calldata recovery read of the block's validation that fails puts the dequeued block back under its queue timeout, and the block is applied when the read answers", async () => {
+        const r = await runExecutorWithFailingValidationRead(
+            "recovery",
+            "transport"
+        );
+        // the validation's read passed, the recovery's was refused at the transport, then both answered
+        expect(r.observation!.chain.failureCodes).to.deep.equal([
+            "ECONNREFUSED"
+        ]);
+        expect(r.observation!.chain.reads).to.equal(4);
+        expect(r.dequeued).to.equal(true);
+        expect(r.afterFailure.threw).to.equal(false);
+        expect(r.afterFailure.isQueued).to.equal(true);
+        expect(r.afterFailure.queueTimeoutsArmed).to.equal(1);
+        expect(r.afterFailure.nextHeight).to.equal(r.startHeight);
+        expect(r.isQueuedAfterRetry).to.equal(false);
+        expect(r.nextHeightAfterRetry).to.equal(r.startHeight + 1);
+    });
+
+    it("an author check whose chain read of the participants fails throws a chain read failure, and answers when the read does", async () => {
+        const r = await runAuthorCheckWithFailingChainRead("transport");
+        expect(r.runs).to.deep.equal(["ChainReadFailedError", "true"]);
+        expect(r.observation.chain.failureCodes).to.deep.equal([
+            "ECONNREFUSED"
+        ]);
+    });
+
+    it("an author check whose chain read of the participants reverts is an answer: the revert propagates", async () => {
+        const r = await runAuthorCheckWithFailingChainRead("revert");
+        expect(r.runs[0]).to.not.equal("ChainReadFailedError");
+        expect(r.observation.chain.failureCodes).to.deep.equal([
+            "CALL_EXCEPTION"
+        ]);
+    });
+
+    it("the participant strategy's wrong-genesis read of the chain's snapshot that gets no answer fails with the chain read failure", async () => {
+        const r = await runWrongGenesisWithFailingChainRead(
+            "participant",
+            "transport"
+        );
+        expect(r.outcome).to.equal("ChainReadFailedError:");
+        expect(r.observation.chain.failureCodes).to.deep.equal([
+            "ECONNREFUSED"
+        ]);
+    });
+
+    it("the participant strategy's wrong-genesis read of the chain's snapshot that reverts is an answer: the revert propagates", async () => {
+        const r = await runWrongGenesisWithFailingChainRead(
+            "participant",
+            "revert"
+        );
+        expect(r.outcome).to.equal("Error:CALL_EXCEPTION");
+        expect(r.observation.chain.failureCodes).to.deep.equal([
+            "CALL_EXCEPTION"
+        ]);
+    });
+
+    it("the spectating strategy's wrong-genesis read of the chain's snapshot that gets no answer fails with the chain read failure", async () => {
+        const r = await runWrongGenesisWithFailingChainRead(
+            "spectating",
+            "transport"
+        );
+        expect(r.outcome).to.equal("ChainReadFailedError:");
+        expect(r.observation.chain.failureCodes).to.deep.equal([
+            "ECONNREFUSED"
+        ]);
+    });
+
+    it("the spectating strategy's wrong-genesis read of the chain's snapshot that reverts is an answer: the revert propagates", async () => {
+        const r = await runWrongGenesisWithFailingChainRead(
+            "spectating",
+            "revert"
+        );
+        expect(r.outcome).to.equal("Error:CALL_EXCEPTION");
+        expect(r.observation.chain.failureCodes).to.deep.equal([
+            "CALL_EXCEPTION"
+        ]);
+    });
+
+    it("an inbound message block check of the block's validation whose chain read fails puts the dequeued block back under its queue timeout, and the block is judged when the read answers", async () => {
+        const r = await runExecutorWithFailingValidationRead(
+            "isUncommittedInboundMessageBlock",
+            "transport"
+        );
+        expect(r.observation!.chain.failureCodes).to.deep.equal([
+            "ECONNREFUSED"
+        ]);
+        expect(r.observation!.chain.reads).to.equal(2);
+        expect(r.dequeued).to.equal(true);
+        expect(r.afterFailure.threw).to.equal(false);
+        expect(r.afterFailure.isQueued).to.equal(true);
+        expect(r.afterFailure.queueTimeoutsArmed).to.equal(1);
+        expect(r.afterFailure.nextHeight).to.equal(r.startHeight);
+        // the chain never committed the inbound block: the answered check rejects the block, it is not applied
+        expect(r.isQueuedAfterRetry).to.equal(false);
+        expect(r.nextHeightAfterRetry).to.equal(r.startHeight);
+    });
+
+    it("a timestamp check of the block's validation that reverts is an answer: the dequeued block stays out of the queue and the executor throws", async () => {
+        const r = await runExecutorWithFailingValidationRead(
+            "hasInvalidTimestamp",
+            "revert"
+        );
+        expect(r.observation!.chain.failureCodes).to.deep.equal([
+            "CALL_EXCEPTION"
+        ]);
+        expect(r.dequeued).to.equal(true);
+        expect(r.afterFailure.threw).to.equal(true);
+        expect(r.afterFailure.isQueued).to.equal(false);
+        expect(r.afterFailure.queueTimeoutsArmed).to.equal(0);
+        expect(r.nextHeightAfterRetry).to.equal(r.startHeight);
+    });
+
+    it("a stale-fork check that fails in a queue timeout after the disputed-fork check passed puts the block back and runs the timeout again after the recheck delay", async () => {
+        const f = new QueueIntakeFixture();
+        await f.start();
+        const observer = f.h.getPeer(0);
+        const otherForkId = id("a fork the observer is not on");
+        const encoded = await factory.buildAndEncodeBlock(
+            f.h.getPeer(1).signer,
+            {
+                header: {
+                    channelId: f.h.channelId,
+                    forkId: otherForkId,
+                    transactionCnt: 0,
+                    participant: f.h.getPeer(1).address
+                }
+            }
+        );
+        const hash = Block.fromBlockConfirmation(
+            Codec.decode(encoded, Type.BlockConfirmation)
+        ).hash;
+        const r = await f.h.execOnHost(
+            observer,
+            async (sm, args, { ethers }) => {
+                const queue = sm.blockQueueManager;
+                const validation = sm.validationService;
+                const isKnownStaleFork =
+                    validation.isKnownStaleFork.bind(validation);
+                const schedule = sm.timeoutManager.scheduleTask.bind(
+                    sm.timeoutManager
+                );
+                const scheduled: { name: string; delay: number }[] = [];
+                let queueTimeout: (() => void | Promise<void>) | undefined;
+                let recheckRan!: () => void;
+                const recheck = new Promise<void>((resolve) => {
+                    recheckRan = resolve;
+                });
+                // the block's timeout is kept back and run by hand below
+                sm.timeoutManager.scheduleTask = (task, delay, name) => {
+                    scheduled.push({ name: name ?? "", delay });
+                    if (name?.startsWith("BlockQueueManager.queueTimeout -")) {
+                        queueTimeout ??= task;
+                        return schedule(() => undefined, delay, name);
+                    }
+                    if (
+                        name?.startsWith(
+                            "BlockQueueManager.tryExecuteFromQueue"
+                        )
+                    )
+                        return schedule(() => undefined, delay, name);
+                    if (
+                        name?.startsWith(
+                            "BlockQueueManager.queueTimeout (recheck"
+                        )
+                    )
+                        return schedule(
+                            async () => {
+                                await task();
+                                recheckRan();
+                            },
+                            delay,
+                            name
+                        );
+                    return schedule(task, delay, name);
+                };
+                let checks = 0;
+                try {
+                    const block = ethers.AbiCoder.defaultAbiCoder().decode(
+                        [args.blockType],
+                        args.encoded
+                    )[0];
+                    await queue.ingestBlockConfirmation(block, {
+                        origin: args.origin,
+                        senderAddress: args.source
+                    });
+                    validation.isKnownStaleFork = async (...parameters) => {
+                        checks += 1;
+                        if (checks === 1) throw new Error("chain read failed");
+                        return await isKnownStaleFork(...parameters);
+                    };
+                    if (!queueTimeout)
+                        throw new Error("the block armed no queue timeout");
+                    const scheduledBefore = scheduled.length;
+                    let threw = false;
+                    try {
+                        await queueTimeout();
+                    } catch {
+                        threw = true;
+                    }
+                    const queuedAfterFailure =
+                        !!sm.storage.queues.getQueuedEntry(args.hash);
+                    const rechecks = scheduled
+                        .slice(scheduledBefore)
+                        .filter(({ name }) =>
+                            name.startsWith(
+                                "BlockQueueManager.queueTimeout (recheck"
+                            )
+                        );
+                    if (rechecks.length > 0) await recheck;
+                    return { threw, queuedAfterFailure, rechecks, checks };
+                } finally {
+                    validation.isKnownStaleFork = isKnownStaleFork;
+                    sm.timeoutManager.scheduleTask = schedule;
+                }
+            },
+            {
+                blockType: BlockConfirmationEthersType,
+                encoded,
+                hash,
+                origin: BlockOrigin.NETWORK as const,
+                source: f.h.getPeer(1).address
+            }
+        );
+        expect(r.threw).to.equal(false);
+        expect(r.queuedAfterFailure).to.equal(true);
+        expect(r.rechecks.map(({ delay }) => delay)).to.deep.equal([1000]);
+        // the recheck asked again, and the check passed this time
+        expect(r.checks).to.equal(2);
     });
 
     it("a drain that dequeues a stored copy still drains the queued next block", async () => {

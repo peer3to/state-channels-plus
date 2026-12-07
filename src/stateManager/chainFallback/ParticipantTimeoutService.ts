@@ -5,13 +5,18 @@ import Clock from "@/Clock";
 import { timeoutWaitTime as timeoutWaitTimeSeconds } from "@/types";
 import { Address, BlockHeight, Bytes, ForkId, Timestamp } from "@/types/types";
 import { Logger } from "@/utils";
+import {
+    asChainReadError,
+    ChainReadFailedError,
+    readChain,
+    TIMEOUT_RECHECK_DELAY_MS
+} from "@/utils/chainRead";
 import { errorMessage } from "@/utils/errorMessage";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import type { StateChannelManagerInterface } from "@typechain-types";
 import type { TimeoutStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import { ethers } from "ethers";
 
-export const TIMEOUT_RECHECK_DELAY_MS = 1000;
 // scheduleCheck reasons for a check re-armed after a refused timeout upload
 export const EARLY_TIMEOUT_RECHECK_REASON =
     "timeoutParticipantAfterEarlySubmission";
@@ -141,13 +146,20 @@ export default class ParticipantTimeoutService {
         // window's original creation time, not the new transaction timestamp.
         // Do not submit if that window opened before this timeout became valid;
         // the on-chain race-condition guard repeats this check authoritatively.
-        if (
-            await this.doesWindowPredateTimeout(
-                sm.diamondStateMachine.localDiamondContract,
-                forkId,
-                timeoutMinTimestamp
-            )
-        ) {
+        const doesWindowPredate = await this.readOrRecheck(
+            (contract) =>
+                this.doesWindowPredateTimeout(
+                    contract,
+                    forkId,
+                    timeoutMinTimestamp
+                ),
+            forkId,
+            blockHeight,
+            participantAddress,
+            isForced
+        );
+        if (doesWindowPredate === undefined) return;
+        if (doesWindowPredate) {
             this.logger.info(
                 "tryTimeoutParticipant - existing dispute window predates timeout deadline; not submitting",
                 { forkId, blockHeight, participantAddress, timeoutMinTimestamp }
@@ -235,14 +247,23 @@ export default class ParticipantTimeoutService {
         }
         // No race condition on previous block on-chain calldata
 
-        // (local) check if current block calldata slot is occupied on-chain
-        let commitment =
-            await sm.diamondStateMachine.localDiamondContract.getBlockCallDataCommitment(
-                sm.channelId,
+        // check if the current block's calldata slot is occupied on-chain
+        const readCommitment = () =>
+            this.readOrRecheck(
+                (contract) =>
+                    contract.getBlockCallDataCommitment(
+                        sm.channelId,
+                        forkId,
+                        blockHeight,
+                        participantAddress
+                    ),
                 forkId,
                 blockHeight,
-                participantAddress
+                participantAddress,
+                isForced
             );
+        let commitment = await readCommitment();
+        if (!commitment) return;
         if (commitment.found) {
             // Commitment found, but block not accepted by BlockConfirmation pipeline
             return await this.onPostedCommitment(
@@ -289,14 +310,9 @@ export default class ParticipantTimeoutService {
         if (updatedBlock?.onChainTimestamp) {
             return; // block found and accepted
         }
-        // Check locally again - if scheduled on-chain validation found a block -> local evm is synced
-        commitment =
-            await sm.diamondStateMachine.localDiamondContract.getBlockCallDataCommitment(
-                sm.channelId,
-                forkId,
-                blockHeight,
-                participantAddress
-            );
+        // Check again - the scheduled on-chain validation may have found a block
+        commitment = await readCommitment();
+        if (!commitment) return;
         if (commitment.found) {
             // commitment exists on-chain, but block confirmation pipeline didn't accept it
             return await this.onPostedCommitment(
@@ -375,16 +391,46 @@ export default class ParticipantTimeoutService {
     ): Promise<void> {
         const sm = this.stateManager;
         if (!isForced) {
-            this.logger.info(
-                "tryTimeoutParticipant - posted block handed to the pipeline",
-                { forkId, blockHeight, participantAddress }
-            );
             const posted = sm.storage.blockCalldata.getBlockCalldata(
                 forkId,
                 blockHeight,
                 participantAddress
             );
-            if (posted) await sm.blockQueueManager.ingestPostedBlock(posted);
+            if (posted) {
+                this.logger.info(
+                    "tryTimeoutParticipant - posted block handed to the pipeline",
+                    { forkId, blockHeight, participantAddress }
+                );
+                await sm.blockQueueManager.ingestPostedBlock(posted);
+                return;
+            }
+            // the chain shows the commitment before its event stored the
+            // calldata: recover it and check again,
+            // never time out a participant who did post
+            const recovery = await this.tryRecoverCalldata(
+                forkId,
+                blockHeight,
+                participantAddress,
+                isForced,
+                { forkId, height: blockHeight, author: participantAddress }
+            );
+            if (!recovery) return;
+            // re-check only while the post is on its way into the pipeline;
+            // the participant did post, so no timeout is due
+            if (!recovery.validationScheduled && !recovery.blockCalldata) {
+                this.logger.warn(
+                    "tryTimeoutParticipant - posted commitment's calldata not found; no timeout",
+                    { forkId, blockHeight, participantAddress }
+                );
+                return;
+            }
+            this.scheduleTimeoutParticipantRetry(
+                forkId,
+                blockHeight,
+                participantAddress,
+                "currentOnChainBlockValidation",
+                isForced
+            );
             return;
         }
         const isWritersTurn = await sm.withMutex(
@@ -462,7 +508,7 @@ export default class ParticipantTimeoutService {
                     );
                     return;
                 }
-                // the mirror may not have the window yet, so ask the chain
+                // the window as the chain records it
                 if (
                     await this.doesWindowPredateTimeout(
                         sm.stateChannelManagerContract,
@@ -532,9 +578,11 @@ export default class ParticipantTimeoutService {
     }
 
     /**
-     * Calldata recovery of `target` for this check. Its chain read throws on
-     * failure -> re-arm the check and return `undefined`, so a due timeout
-     * survives an RPC outage.
+     * Calldata recovery of `target` for this check. A recovery that gets no
+     * answer from the chain -> re-arm the check and return `undefined`, so a
+     * due timeout survives an RPC outage. A revert with data or a refusal of
+     * the chain access is an answer and propagates; any other error (not a
+     * chain read) re-arms as it always did.
      */
     private async tryRecoverCalldata(
         forkId: ForkId,
@@ -550,6 +598,38 @@ export default class ParticipantTimeoutService {
                 target.author
             );
         } catch (error) {
+            const classified = asChainReadError(error);
+            if (!(classified instanceof ChainReadFailedError)) throw classified;
+            this.recheckAfterFailedChainRead(
+                error,
+                forkId,
+                blockHeight,
+                participantAddress,
+                isForced
+            );
+            return undefined;
+        }
+    }
+
+    /**
+     * `read` of chain state. A chain read that gets no answer
+     * (`ChainReadFailedError`) re-arms the check and gives `undefined`, so a
+     * due timeout survives an RPC outage; a revert with data or a refusal of
+     * the chain access is an answer and propagates.
+     */
+    private async readOrRecheck<T>(
+        read: (contract: StateChannelManagerInterface) => Promise<T>,
+        forkId: ForkId,
+        blockHeight: BlockHeight,
+        participantAddress: Address,
+        isForced: boolean
+    ): Promise<T | undefined> {
+        try {
+            return await readChain(() =>
+                read(this.stateManager.stateChannelManagerContract)
+            );
+        } catch (error) {
+            if (!(error instanceof ChainReadFailedError)) throw error;
             this.recheckAfterFailedChainRead(
                 error,
                 forkId,

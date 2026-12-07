@@ -15,6 +15,7 @@ import {
 } from "@/storage/QueueStorage";
 import { BlockValidationResult, Signature, Status } from "@/types";
 import { Logger } from "@/utils";
+import { readChain } from "@/utils/chainRead";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import {
     BlockConfirmationStruct,
@@ -211,8 +212,10 @@ export default class BlockValidationStrategy extends AValidationStrategy {
         const stateManager = this.p2pManager.stateManager;
         if (
             await stateManager.diamondStateMachine.isForkPastGenesis(
-                await stateManager.stateChannelManagerContract.getStateSnapshot(
-                    block.channelId
+                await readChain(() =>
+                    stateManager.stateChannelManagerContract.getStateSnapshot(
+                        block.channelId
+                    )
                 ),
                 block.forkId
             )

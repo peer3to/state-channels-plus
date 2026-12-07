@@ -1,5 +1,7 @@
+import { errorMessage } from "@/utils/errorMessage";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import type { Logger } from "@/utils/logging/Logger";
+import { getDoublingDelayMs } from "@/utils/retry";
 import {
     isHexString,
     JsonRpcApiProvider,
@@ -9,11 +11,13 @@ import {
     type JsonRpcPayload,
     type JsonRpcResult,
     makeError,
-    WebSocketProvider
+    type Network,
+    WebSocketProvider,
+    ZeroAddress
 } from "ethers";
 
 /** First reconnect delay after a dropped or refused socket. */
-const RECONNECT_INITIAL_DELAY_MS = 250;
+export const RECONNECT_INITIAL_DELAY_MS = 250;
 /** Upper bound of the doubling reconnect delay. */
 const RECONNECT_MAX_DELAY_MS = 5_000;
 /** How long one connection attempt may take before it counts as failed. */
@@ -31,23 +35,147 @@ const SOCKET_ENDED = Symbol("socket ended");
 /** JSON-RPC's error code for a node that failed to process a request. */
 const JSON_RPC_INTERNAL_ERROR = -32603;
 
+/** Geth's code for a read the node could not serve, e.g. "header not found". */
+const JSON_RPC_SERVER_ERROR = -32000;
+
+/** The message of a node that does not have the block a read names. */
+const HEADER_NOT_FOUND_MESSAGE = "header not found";
+
+/** The code of a Substrate node that does not know the block a read names (`UnknownBlock`). */
+const UNKNOWN_BLOCK_CODE = 4003;
+
+/**
+ * The EIP-1474 codes of a request to try later: the resource is unavailable
+ * now (-32002), or the endpoint limits its requests (-32005, rate limiting).
+ */
+const TRY_LATER_CODES: ReadonlySet<number> = new Set([-32002, -32005]);
+
+/**
+ * Error codes of a node that does not serve a method: JSON-RPC's "method not
+ * found", and the "method not supported" Hardhat answers with.
+ */
+const METHOD_NOT_SERVED_CODES: ReadonlySet<number> = new Set([-32601, -32004]);
+
 /**
  * Sends a signed transaction. Its internal error never fails over: the node
  * may have pooled the transaction, and a second send can fail it twice.
  */
 const SEND_TRANSACTION_METHOD = "eth_sendRawTransaction";
 
-/** The errors of reads a node answered with its internal error. */
-const nodeInternalErrors = new WeakSet<Error>();
+/** The method of a log read; the state check of its first block goes with it. */
+const GET_LOGS_METHOD = "eth_getLogs";
+
+/** The errors a node sent as its JSON-RPC answer to a request, of any kind. */
+const nodeAnswerErrors = new WeakSet<Error>();
+
+/** The errors of reads a node could not answer now: no answer about the request. */
+const unansweredErrors = new WeakSet<Error>();
+
+/** The errors of reads a node answered with a failed execution: the chain's answer. */
+const executionFailureErrors = new WeakSet<Error>();
+
+/** The errors of requests a node answered that it does not serve the method. */
+const methodNotServedErrors = new WeakSet<Error>();
 
 /**
- * Whether `error` is a node's answer to a read that it failed internally,
- * not an answer about the request. Besu sends it e.g. for a call at a head
- * block whose state it has not stored yet; another node of the chain can
- * answer.
+ * The errors of reads a node answered with an error no rule here names: no
+ * revert data, no listed execution failure, not "cannot answer now" and not
+ * an unserved method. It may be fixed or temporary.
  */
-export function isNodeInternalError(error: unknown): boolean {
-    return error instanceof Error && nodeInternalErrors.has(error);
+const unlistedAnswerErrors = new WeakSet<Error>();
+
+/**
+ * Whether `error` is a node's answer to a read that says it cannot answer
+ * now, not an answer about the request: its internal error without revert
+ * data (Besu sends it e.g. for a call at a head block whose state it has not
+ * stored yet), "header not found", an unknown block, or an EIP-1474 code to
+ * try later (resource unavailable, limit exceeded). Another node of the
+ * chain, or the same node later, can answer.
+ */
+export function isCannotAnswerNow(error: unknown): boolean {
+    return error instanceof Error && unansweredErrors.has(error);
+}
+
+/**
+ * Whether `error` is a node's answer that the call's execution failed
+ * without reverting (e.g. out of gas), recognized by the chain's listed
+ * messages. The chain's answer: another node gives the same one.
+ */
+export function isExecutionFailure(error: unknown): boolean {
+    return error instanceof Error && executionFailureErrors.has(error);
+}
+
+/**
+ * Whether `error` is a node's answer to a read that says more than that it
+ * cannot answer now (see {@link isCannotAnswerNow}): the node gives the same
+ * answer to the same read again, so reading again cannot help.
+ */
+export function isFixedNodeAnswer(error: unknown): boolean {
+    return (
+        error instanceof Error &&
+        nodeAnswerErrors.has(error) &&
+        !unansweredErrors.has(error)
+    );
+}
+
+/** Whether `error` is a node's answer that it does not serve the method. */
+export function isMethodNotServed(error: unknown): boolean {
+    return error instanceof Error && methodNotServedErrors.has(error);
+}
+
+/**
+ * Whether `error` is a node's answer to a read that no rule here names (see
+ * `unlistedAnswerErrors`). The provider asks again for its remaining passes,
+ * and passes the answer on as final after the last one.
+ */
+export function isUnlistedNodeAnswer(error: unknown): boolean {
+    return error instanceof Error && unlistedAnswerErrors.has(error);
+}
+
+/**
+ * Marks `converted`, the error ethers made of the JSON-RPC `error` answering
+ * `payload`, as a node's answer of its kind. A read's answer that says the
+ * node cannot serve it now marks a node fault, and one that carries a listed
+ * execution failure marks the chain's answer. The light client marks its
+ * local answers here too, so callers see them as they see the node's.
+ */
+export function markNodeAnswer(
+    payload: JsonRpcPayload,
+    error: JsonRpcError,
+    converted: Error,
+    executionFailureMessages: readonly string[]
+): void {
+    nodeAnswerErrors.add(converted);
+    if (payload.method !== SEND_TRANSACTION_METHOD) {
+        const { code, message = "" } = error.error;
+        if (code === JSON_RPC_INTERNAL_ERROR && !hasRevertData(error)) {
+            // out of gas arrives as an internal error without data, as
+            // pruned state does: the chain's listed messages tell them apart
+            if (isExecutionFailureMessage(message, executionFailureMessages))
+                executionFailureErrors.add(converted);
+            else unansweredErrors.add(converted);
+        } else if (
+            (code === JSON_RPC_SERVER_ERROR &&
+                message.includes(HEADER_NOT_FOUND_MESSAGE)) ||
+            code === UNKNOWN_BLOCK_CODE ||
+            TRY_LATER_CODES.has(code)
+        )
+            unansweredErrors.add(converted);
+        else if (!hasRevertData(error) && !METHOD_NOT_SERVED_CODES.has(code))
+            unlistedAnswerErrors.add(converted);
+    }
+    if (METHOD_NOT_SERVED_CODES.has(error.error.code))
+        methodNotServedErrors.add(converted);
+}
+
+/** Whether `message` starts with one of the chain's listed execution failures. */
+function isExecutionFailureMessage(
+    message: string,
+    executionFailureMessages: readonly string[]
+): boolean {
+    return executionFailureMessages.some((listed) =>
+        message.startsWith(listed)
+    );
 }
 
 /**
@@ -67,18 +195,42 @@ function hasRevertData({ error }: JsonRpcError): boolean {
 }
 
 /**
+ * The first block a log read covers, as the hex quantity the read names, or
+ * undefined when the filter names no number there (a `blockHash` filter, a
+ * tag such as `latest`).
+ */
+function logWindowStartOf(params: unknown[]): string | undefined {
+    const [filter] = params;
+    if (typeof filter !== "object" || filter === null) return undefined;
+    const fromBlock = "fromBlock" in filter ? filter.fromBlock : undefined;
+    return typeof fromBlock === "string" &&
+        isHexString(fromBlock) &&
+        fromBlock.length > 2
+        ? fromBlock
+        : undefined;
+}
+
+/**
  * Called with each open socket of a node. `reopened` is false for the call
  * made at registration on an already open socket, and true for every socket
  * opened after registration: events may have been missed before it.
  */
 export type RpcNodeSocketWatcher = (
-    socket: WebSocketProvider,
+    socket: NodeSocket,
     reopened: boolean
 ) => void;
 
+/** The method of a JSON-RPC notification a node pushes, e.g. `lightClient_storage`. */
+type NotificationMethod = string;
+
+/** Called with the `params` of each notification of one method. */
+export type NodeNotificationListener = (params: unknown) => void;
+
 /** One open socket and the end of its life. */
 type NodeConnection = {
-    socket: WebSocketProvider;
+    socket: NodeSocket;
+    /** The chain the socket's own network detection found it serving. */
+    network: Network;
     ended: Promise<typeof SOCKET_ENDED>;
     hasEnded: boolean;
     /** Ends the connection, e.g. after a failed heartbeat. */
@@ -92,8 +244,78 @@ type NodeConnection = {
  */
 export type ExpectedChain = { chainId?: bigint };
 
+/** The method and params of `message` when it is a notification: a frame with a method and no id. */
+function readNotification(
+    message: string
+): { method: NotificationMethod; params: unknown } | undefined {
+    const frame: unknown = JSON.parse(message);
+    if (typeof frame !== "object" || frame === null || "id" in frame)
+        return undefined;
+    if (!("method" in frame) || typeof frame.method !== "string")
+        return undefined;
+    return {
+        method: frame.method,
+        params: "params" in frame ? frame.params : undefined
+    };
+}
+
 /** A node's WebSocket. */
-class NodeSocket extends WebSocketProvider {
+export class NodeSocket extends WebSocketProvider {
+    /** The chain's messages of a failed execution that arrives as an internal error without data. */
+    private readonly executionFailureMessages: readonly string[];
+    /** Who listens to the notifications ethers does not know, by their method. */
+    private readonly notificationListeners = new Map<
+        NotificationMethod,
+        Set<NodeNotificationListener>
+    >();
+
+    constructor(url: string, executionFailureMessages: readonly string[]) {
+        super(url);
+        this.executionFailureMessages = executionFailureMessages;
+    }
+
+    /**
+     * Calls `listener` with each notification of `method` this socket
+     * receives. Returns the function that stops the calls.
+     */
+    watchNotifications(
+        method: NotificationMethod,
+        listener: NodeNotificationListener
+    ): () => void {
+        const listeners = this.notificationListeners.get(method) ?? new Set();
+        listeners.add(listener);
+        this.notificationListeners.set(method, listeners);
+        return () => {
+            listeners.delete(listener);
+            if (listeners.size === 0) this.notificationListeners.delete(method);
+        };
+    }
+
+    // Overrides SocketProvider._processMessage: a notification of a watched
+    // method goes to its listeners. ethers knows eth_subscription only and
+    // reports any other notification as an unexpected message.
+    override async _processMessage(message: string): Promise<void> {
+        // only a frame that names a watched method is parsed here; ethers
+        // parses every frame again
+        if (
+            this.notificationListeners.size > 0 &&
+            [...this.notificationListeners.keys()].some((method) =>
+                message.includes(method)
+            )
+        ) {
+            const notification = readNotification(message);
+            const listeners = notification
+                ? this.notificationListeners.get(notification.method)
+                : undefined;
+            if (notification && listeners) {
+                for (const listener of [...listeners])
+                    listener(notification.params);
+                return;
+            }
+        }
+        await super._processMessage(message);
+    }
+
     // Overrides JsonRpcApiProvider.send: ethers sends a removed subscription's
     // eth_unsubscribe unawaited, so any failure (e.g. the socket destroyed
     // before the answer) is settled here; the subscription ends with the socket.
@@ -115,16 +337,15 @@ class NodeSocket extends WebSocketProvider {
 
     // Overrides JsonRpcApiProvider.getRpcError: ethers turns every error
     // answer to a call into a CALL_EXCEPTION, so the answer's code is read
-    // here, where the node's own answer is still at hand. Only a read's
-    // internal error without revert data marks a node fault.
+    // here, where the node's own answer is still at hand (see markNodeAnswer).
     override getRpcError(payload: JsonRpcPayload, error: JsonRpcError): Error {
         const converted = super.getRpcError(payload, error);
-        if (
-            error.error.code === JSON_RPC_INTERNAL_ERROR &&
-            payload.method !== SEND_TRANSACTION_METHOD &&
-            !hasRevertData(error)
-        )
-            nodeInternalErrors.add(converted);
+        markNodeAnswer(
+            payload,
+            error,
+            converted,
+            this.executionFailureMessages
+        );
         return converted;
     }
 }
@@ -134,9 +355,12 @@ class NodeSocket extends WebSocketProvider {
  * that names the endpoint by scheme and host only: its text would carry the
  * whole URL, credentials included.
  */
-function openSocket(url: string): WebSocketProvider {
+function openSocket(
+    url: string,
+    executionFailureMessages: readonly string[]
+): NodeSocket {
     try {
-        return new NodeSocket(url);
+        return new NodeSocket(url, executionFailureMessages);
     } catch {
         throw new Error(
             `Cannot open a WebSocket to ${LoggerUtils.getRpcNodeMetadata(url).rpcNode}`
@@ -158,9 +382,10 @@ function deadline(ms: number, message: string) {
  * {@link RECONNECT_INITIAL_DELAY_MS}, bounded by {@link RECONNECT_MAX_DELAY_MS}.
  */
 export function getReconnectDelayMs(failedAttempts: number): number {
-    return Math.min(
+    return getDoublingDelayMs(
+        RECONNECT_INITIAL_DELAY_MS,
         RECONNECT_MAX_DELAY_MS,
-        RECONNECT_INITIAL_DELAY_MS * 2 ** Math.max(0, failedAttempts)
+        failedAttempts
     );
 }
 
@@ -175,6 +400,11 @@ function getSocketConnectionError(event: unknown): Error {
         return event.error;
     }
     return new Error("WebSocket connection failed");
+}
+
+/** The params of a JSON-RPC `request` as a list. */
+export function paramsOf(request: JsonRpcPayload): unknown[] {
+    return Array.isArray(request.params) ? request.params : [request.params];
 }
 
 /**
@@ -257,7 +487,10 @@ export default class RpcNodeProvider extends JsonRpcApiProvider {
     /** Requests waiting for this node to reconnect. */
     private readonly connectionWaiters = new Set<() => void>();
     private readonly expectedChain: ExpectedChain;
+    private readonly executionFailureMessages: readonly string[];
     private connection?: NodeConnection;
+    /** The chain the first connection served; every later one serves it too. */
+    private network?: Network;
     private failedAttempts = 0;
     private lastReconnectWarningAt?: number;
     private reconnectTimer?: ReturnType<typeof setTimeout>;
@@ -269,7 +502,8 @@ export default class RpcNodeProvider extends JsonRpcApiProvider {
     constructor(
         url: string,
         logger: Logger,
-        expectedChain: ExpectedChain = {}
+        expectedChain: ExpectedChain = {},
+        executionFailureMessages: readonly string[] = []
     ) {
         // cacheTimeout -1: ethers keeps a failed answer for 250 ms and would
         // hand it to a retry of the same request without asking the node
@@ -281,6 +515,7 @@ export default class RpcNodeProvider extends JsonRpcApiProvider {
         this.url = url;
         this.logger = logger.child({ component: "RpcNode" });
         this.expectedChain = expectedChain;
+        this.executionFailureMessages = executionFailureMessages;
         this.firstAttempt = this.connect();
     }
 
@@ -349,6 +584,16 @@ export default class RpcNodeProvider extends JsonRpcApiProvider {
         return Promise.all(requests.map((request) => this.forward(request)));
     }
 
+    // Overrides JsonRpcApiProvider._detectNetwork: each connection attempt
+    // already asked the node for its chain id and checked it, so that network
+    // is taken instead of sending eth_chainId on the socket again. Before the
+    // first connection it waits for one, as a request would.
+    override async _detectNetwork(): Promise<Network> {
+        return (
+            this.network ?? (await this.awaitConnection("eth_chainId")).network
+        );
+    }
+
     // Overrides JsonRpcApiProvider.destroy: also stops reconnecting, closes
     // the current socket and fails the requests waiting for a reconnect.
     override destroy(): void {
@@ -374,9 +619,7 @@ export default class RpcNodeProvider extends JsonRpcApiProvider {
     private async forward(request: JsonRpcPayload): Promise<JsonRpcResult> {
         for (;;) {
             const connection = await this.awaitConnection(request.method);
-            const params = Array.isArray(request.params)
-                ? request.params
-                : [request.params];
+            const params = paramsOf(request);
             const outcome = await this.sendOn(
                 connection,
                 request.method,
@@ -394,6 +637,16 @@ export default class RpcNodeProvider extends JsonRpcApiProvider {
         params: unknown[]
     ): Promise<unknown> {
         try {
+            const windowStart =
+                method === GET_LOGS_METHOD
+                    ? logWindowStartOf(params)
+                    : undefined;
+            if (
+                windowStart !== undefined &&
+                (await this.readStateAt(connection, windowStart)) ===
+                    SOCKET_ENDED
+            )
+                return SOCKET_ENDED;
             return await Promise.race([
                 connection.socket.send(method, params),
                 connection.ended
@@ -402,6 +655,36 @@ export default class RpcNodeProvider extends JsonRpcApiProvider {
             // a destroyed socket rejects what it still held
             if (connection.hasEnded) return SOCKET_ENDED;
             throw error;
+        }
+    }
+
+    /**
+     * A node that has pruned a block's state answers a log read over it with
+     * no logs and no error, so a read of one state value at the window's
+     * first block (the zero address's balance) comes first: a node that
+     * cannot serve it cannot answer the log read now.
+     */
+    private async readStateAt(
+        connection: NodeConnection,
+        blockTag: string
+    ): Promise<undefined | typeof SOCKET_ENDED> {
+        try {
+            const outcome = await Promise.race([
+                connection.socket.send("eth_getBalance", [
+                    ZeroAddress,
+                    blockTag
+                ]),
+                connection.ended
+            ]);
+            return outcome === SOCKET_ENDED ? SOCKET_ENDED : undefined;
+        } catch (error) {
+            if (connection.hasEnded) return SOCKET_ENDED;
+            const block = Number(blockTag);
+            const unanswered = new Error(
+                `RPC node holds no state for block ${block}; the SDK's RPC nodes must keep archive state (${errorMessage(error)})`
+            );
+            unansweredErrors.add(unanswered);
+            throw unanswered;
         }
     }
 
@@ -433,13 +716,13 @@ export default class RpcNodeProvider extends JsonRpcApiProvider {
 
     // never rejects: a failed attempt schedules the next one
     private async connect(): Promise<Error | undefined> {
-        let socket: WebSocketProvider | undefined;
+        let socket: NodeSocket | undefined;
         const attemptDeadline = deadline(
             CONNECT_TIMEOUT_MS,
             "RPC node connection attempt timed out"
         );
         try {
-            socket = openSocket(this.url);
+            socket = openSocket(this.url, this.executionFailureMessages);
             const socketEnd = watchSocketEnd(socket);
             const network = await Promise.race([
                 socket.getNetwork(),
@@ -456,7 +739,8 @@ export default class RpcNodeProvider extends JsonRpcApiProvider {
                 return undefined;
             }
             this.expectedChain.chainId = network.chainId;
-            this.attach(socket, socketEnd);
+            this.network ??= network;
+            this.attach(socket, socketEnd, network);
             return undefined;
         } catch (error) {
             await socket?.destroy();
@@ -492,7 +776,11 @@ export default class RpcNodeProvider extends JsonRpcApiProvider {
         }
     }
 
-    private attach(socket: WebSocketProvider, socketEnd: Promise<Error>) {
+    private attach(
+        socket: NodeSocket,
+        socketEnd: Promise<Error>,
+        network: Network
+    ) {
         let end!: (reason: Error) => void;
         const endReason = new Promise<Error>((resolve) => {
             end = resolve;
@@ -500,6 +788,7 @@ export default class RpcNodeProvider extends JsonRpcApiProvider {
         void socketEnd.then(end);
         const connection: NodeConnection = {
             socket,
+            network,
             ended: endReason.then(() => SOCKET_ENDED),
             hasEnded: false,
             end,
