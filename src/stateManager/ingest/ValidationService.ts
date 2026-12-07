@@ -22,6 +22,7 @@ import {
     Signature
 } from "@/types/types";
 import { Codec, hash, Logger, Type } from "@/utils";
+import { readChain } from "@/utils/chainRead";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import { StateChannelManagerInterface } from "@typechain-types";
 import type { MessageBlockStruct } from "@typechain-types/contracts/V1/types/DataTypes";
@@ -214,16 +215,32 @@ export default class ValidationService {
         return forkId !== ZeroHash;
     }
 
+    /**
+     * The per-block ingest gate: this peer disputed the fork, or the chain
+     * holds its dispute. That chain read runs under the state mutex, so it can
+     * wait for the light client's block, and its failure propagates to the
+     * caller as a `ChainReadFailedError`.
+     */
     public async isDisputedFork(
         forkId: ForkId,
         channelId: ChannelId
     ): Promise<boolean> {
-        return (
-            this.storage.disputes.didIDispute(forkId) ||
-            (await this.diamondStateMachine.localDiamondContract.isForkDisputed(
-                channelId,
-                forkId
-            ))
+        if (this.storage.disputes.didIDispute(forkId)) return true;
+        return readChain(() =>
+            this.stateChannelManagerContract.isForkDisputed(channelId, forkId)
+        );
+    }
+
+    /**
+     * Whether the chain holds a dispute of `forkId`.
+     */
+    public async isForkDisputedOnChain(
+        channelId: ChannelId,
+        forkId: ForkId
+    ): Promise<boolean> {
+        return await this.stateChannelManagerContract.isForkDisputed(
+            channelId,
+            forkId
         );
     }
 
@@ -271,11 +288,12 @@ export default class ValidationService {
                 continue;
             }
 
-            const isUncommitted =
-                await this.stateChannelManagerContract.isUncommittedInboundMessageBlock(
+            const isUncommitted = await readChain(() =>
+                this.stateChannelManagerContract.isUncommittedInboundMessageBlock(
                     this.stateManager.channelId,
                     inboundBlock
-                );
+                )
+            );
 
             if (isUncommitted) {
                 return inboundBlock;
@@ -340,12 +358,16 @@ export default class ValidationService {
         if (!previousSnapshot) {
             // No local anchor to bind against - fall back to the on-chain union.
             const [participantsFromChain, pendingParticipants] =
-                await Promise.all([
-                    this.stateChannelManagerContract.getParticipants(channelId),
-                    this.stateChannelManagerContract.getPendingParticipants(
-                        channelId
-                    )
-                ]);
+                await readChain(() =>
+                    Promise.all([
+                        this.stateChannelManagerContract.getParticipants(
+                            channelId
+                        ),
+                        this.stateChannelManagerContract.getPendingParticipants(
+                            channelId
+                        )
+                    ])
+                );
             return new Set<Address>([
                 ...participantsFromChain,
                 ...pendingParticipants
@@ -360,21 +382,32 @@ export default class ValidationService {
             );
         // No declared snapshot in storage -> an empty snapshot contributes no
         // participants, so the check degrades to the previous snapshot alone.
-        return await this.diamondStateMachine.localDiamondContract.isBlockAuthorParticipant(
+        return await this.diamondStateMachine.localUtilityChecks.isBlockAuthorParticipant(
             block.blockStruct,
             previousSnapshot.toStruct(),
             (resultingSnapshot ?? StateSnapshot.empty()).toStruct()
         );
     }
 
+    /**
+     * When the block's calldata was posted on chain, against its deadline.
+     * Without a stored on-chain timestamp it is recovered from the chain only
+     * when `recoversFromChain`: for a block received within agreementTime a
+     * post found now is never too late, so the read cannot change its verdict.
+     */
     private async getOnChainPostTiming(
         previousTimestamp: Timestamp,
-        block: Block
+        block: Block,
+        recoversFromChain: boolean
     ): Promise<OnChainPostTiming> {
         const storedOnChainTimestamp = this.getStoredOnChainTimestamp(block);
         if (storedOnChainTimestamp !== undefined) {
             block.onChainTimestamp = storedOnChainTimestamp;
         }
+
+        // a block received in time is not posted too late: nothing to fetch
+        if (block.onChainTimestamp === undefined && !recoversFromChain)
+            return OnChainPostTiming.NOT_POSTED;
 
         // if doesn't have on-chain timestamp try and fetch it
         if (block.onChainTimestamp === undefined) {
@@ -484,6 +517,31 @@ export default class ValidationService {
     }
 
     /**
+     * Recover the previous block's calldata from the chain and, when it
+     * matches, record its on-chain timestamp on the block and in storage.
+     */
+    private async recoverPreviousOnChainTimestamp(
+        previousBlock: Block
+    ): Promise<void> {
+        await this.eventSyncService.tryRecoverBlockCalldataAndScheduleValidation(
+            previousBlock.forkId,
+            previousBlock.height,
+            previousBlock.author
+        );
+
+        const recoveredPreviousCalldata =
+            this.storage.blockCalldata.getMatchingBlockCalldata(previousBlock);
+        if (recoveredPreviousCalldata) {
+            previousBlock.onChainTimestamp =
+                recoveredPreviousCalldata.onChainTimestamp;
+            this.storage.blocks.setOnChainTimestamp(
+                previousBlock.hash,
+                recoveredPreviousCalldata.onChainTimestamp
+            );
+        }
+    }
+
+    /**
      * Ensure block.timestamp is within the allowed
      * p2pTime window of the previous timestamp, optionally
      * fetching a better on-chain timestamp if needed.
@@ -495,32 +553,76 @@ export default class ValidationService {
         const { block } = entry;
         const nowSeconds = Clock.getTimeInSeconds();
 
-        // Calculate previousTimestamp
-        let previousTimestamp: Timestamp;
-        let previousOriginalTimestamp: Timestamp;
-        let previousBlock: Block | undefined;
-        let previousStateSnapshot: StateSnapshot | undefined;
-        // previous block or snapshot
-        const previous = this.previousOf(entry);
-        if (previous.block) {
-            previousBlock = previous.block;
-            previousTimestamp = previousBlock.getRelevantTimestamp(
-                block.author
-            );
-            previousOriginalTimestamp = previousBlock.timestamp;
-        } else {
-            previousStateSnapshot = previous.snapshot;
-            previousTimestamp = previousStateSnapshot!.timestamp;
-            previousOriginalTimestamp = previousStateSnapshot!.timestamp;
-        }
+        // one head for the commitment read and the chain's timestamp check:
+        // reads at different heads can see the calldata appear between them
+        const { value: read } = await this.eventSyncService.readAtHead(
+            async (blockTag) => {
+                // Calculate previousTimestamp
+                let previousTimestamp: Timestamp;
+                let previousOriginalTimestamp: Timestamp;
+                let previousBlock: Block | undefined;
+                let previousStateSnapshot: StateSnapshot | undefined;
+                // previous block or snapshot
+                const previous = this.previousOf(entry);
+                // The chain reads the previous block's on-chain timestamp from the
+                // proof (0 = unknown): when the chain holds that block's calldata
+                // but this peer has not recovered it, recover it before asking.
+                const chainPrevious = previous.block;
+                if (
+                    chainPrevious &&
+                    chainPrevious.onChainTimestamp === undefined &&
+                    (
+                        await readChain(() =>
+                            this.stateChannelManagerContract.getBlockCallDataCommitment(
+                                block.channelId,
+                                chainPrevious.forkId,
+                                chainPrevious.height,
+                                chainPrevious.author,
+                                { blockTag }
+                            )
+                        )
+                    ).found
+                )
+                    await this.recoverPreviousOnChainTimestamp(chainPrevious);
+                if (previous.block) {
+                    previousBlock = previous.block;
+                    previousTimestamp = previousBlock.getRelevantTimestamp(
+                        block.author
+                    );
+                    previousOriginalTimestamp = previousBlock.timestamp;
+                } else {
+                    previousStateSnapshot = previous.snapshot;
+                    previousTimestamp = previousStateSnapshot!.timestamp;
+                    previousOriginalTimestamp =
+                        previousStateSnapshot!.timestamp;
+                }
 
-        // OBJECTIVE: isValidTimestamp check
-        const invalidTimestampProof =
-            this.fraudProofService.buildInvalidTimestampProof(block, previous);
-        const isValidTimestamp =
-            !(await this.diamondStateMachine.localDiamondContract.hasInvalidTimestamp.staticCall(
-                invalidTimestampProof
-            ));
+                // OBJECTIVE: isValidTimestamp check
+                const invalidTimestampProof =
+                    this.fraudProofService.buildInvalidTimestampProof(
+                        block,
+                        previous
+                    );
+                const isValidTimestamp = !(await readChain(() =>
+                    this.stateChannelManagerContract.hasInvalidTimestamp.staticCall(
+                        invalidTimestampProof,
+                        { blockTag }
+                    )
+                ));
+                return {
+                    previousTimestamp,
+                    previousOriginalTimestamp,
+                    previousBlock,
+                    isValidTimestamp
+                };
+            }
+        );
+        const {
+            previousTimestamp,
+            previousOriginalTimestamp,
+            previousBlock,
+            isValidTimestamp
+        } = read;
 
         if (!isValidTimestamp) {
             const graceSeconds = firstBlockGrace(this.timeConfig, block.height);
@@ -551,24 +653,7 @@ export default class ValidationService {
             }
 
             // Try on-chain query to schedule validation for the previous block.
-            await this.eventSyncService.tryRecoverBlockCalldataAndScheduleValidation(
-                previousBlock.forkId,
-                previousBlock.height,
-                previousBlock.author
-            );
-
-            const recoveredPreviousCalldata =
-                this.storage.blockCalldata.getMatchingBlockCalldata(
-                    previousBlock
-                );
-            if (recoveredPreviousCalldata) {
-                previousBlock.onChainTimestamp =
-                    recoveredPreviousCalldata.onChainTimestamp;
-                this.storage.blocks.setOnChainTimestamp(
-                    previousBlock.hash,
-                    recoveredPreviousCalldata.onChainTimestamp
-                );
-            }
+            await this.recoverPreviousOnChainTimestamp(previousBlock);
 
             const previousBlockOnChainTimestamp =
                 this.storage.blocks.getBlock(previousBlock.hash)
@@ -605,10 +690,15 @@ export default class ValidationService {
             return this.validateTimeLogic(entry, strategy);
         }
 
+        const receivedWithinAgreementTime =
+            Math.abs(nowSeconds - block.timestamp) <=
+            this.timeConfig.agreementTime;
+
         // OBJECTIVE: Check if block was posted too late on-chain
         const onChainPostTiming = await this.getOnChainPostTiming(
             previousTimestamp,
-            block
+            block,
+            !receivedWithinAgreementTime
         );
         if (onChainPostTiming === OnChainPostTiming.TOO_LATE) {
             // Block posted too late - create InvalidTimestamp fraud proof
@@ -646,10 +736,6 @@ export default class ValidationService {
         // verified synchronization proof is proven history, not a live
         // arrival: the agreement-window judgment does not apply to it, or a
         // suffix older than one window could never be applied.
-        const receivedWithinAgreementTime =
-            Math.abs(nowSeconds - block.timestamp) <=
-            this.timeConfig.agreementTime;
-
         if (!receivedWithinAgreementTime) {
             return await strategy.subjectiveInvalidTimestampDetected(block);
         }

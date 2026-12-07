@@ -21,6 +21,10 @@ import {
     Timestamp
 } from "@/types/types";
 import { DetachedPromises, Logger } from "@/utils";
+import {
+    ChainReadFailedError,
+    TIMEOUT_RECHECK_DELAY_MS
+} from "@/utils/chainRead";
 import { channelKey } from "@/utils/channelKey";
 import { errorMessage } from "@/utils/errorMessage";
 import { LoggerUtils } from "@/utils/LoggerUtils";
@@ -252,12 +256,28 @@ export default class BlockQueueManager {
 
         if (entries.length === 0) return;
 
-        if (
-            await this.stateManager.validationService.isDisputedFork(
-                entries[0].block.forkId,
-                entries[0].block.channelId
-            )
-        ) {
+        let isDisputed: boolean;
+        try {
+            isDisputed =
+                await this.stateManager.validationService.isDisputedFork(
+                    entries[0].block.forkId,
+                    entries[0].block.channelId
+                );
+        } catch (error) {
+            // a failed chain read is no verdict: the entries go back to the
+            // queue, each under its own timeout, which runs them again
+            for (const entry of entries) this.restoreQueuedEntry(entry);
+            this.logger.warn(
+                "tryExecuteFromQueue - disputed-fork check failed; queued blocks restored",
+                {
+                    forkId: entries[0].block.forkId,
+                    restoredCount: entries.length,
+                    error: errorMessage(error)
+                }
+            );
+            return;
+        }
+        if (isDisputed) {
             for (const entry of entries) {
                 this.cancelQueueTimeout(entry.block.hash);
             }
@@ -403,7 +423,8 @@ export default class BlockQueueManager {
     /**
      * Consult the kill-period cache BEFORE scheduling (avoid task-queue pressure
      * under a junk flood), then hand off to the coalescing gate. Awaited from
-     * ingest, but only cheap mirror/cache reads - never the reduction itself.
+     * ingest, but only cheap reads (cache, or the light client's proven
+     * chain state) - never the reduction itself.
      */
     private async maybeScheduleForkRecovery(
         channelId: ChannelId
@@ -479,6 +500,34 @@ export default class BlockQueueManager {
         }
     }
 
+    private restoreEntryForRecheck(
+        entry: QueuedBlockEntry,
+        error: unknown,
+        message: string
+    ): void {
+        const blockHash = entry.block.hash;
+        // a failed chain read is no verdict: the entry goes back and its
+        // timeout runs again shortly, as a participant timeout's check does
+        this.stateManager.storage.queues.restoreEntry(entry);
+        // a copy that arrived meanwhile armed its own timeout
+        this.cancelQueueTimeout(blockHash);
+        this.timeoutHandles.set(
+            blockHash,
+            this.timeoutManager.scheduleTask(
+                () => this.queueTimeout(blockHash),
+                TIMEOUT_RECHECK_DELAY_MS,
+                `BlockQueueManager.queueTimeout (recheck after a failed chain read) - ${blockHash}`
+            )
+        );
+        this.logger.warn(message, {
+            block: LoggerUtils.getBlockMetadata(
+                entry.block,
+                this.stateManager.storage
+            ),
+            error: errorMessage(error)
+        });
+    }
+
     private async queueTimeout(blockHash: Hash): Promise<void> {
         this.timeoutHandles.delete(blockHash);
         // Dequeue first: the timeout owns the entry it sees - no race with
@@ -487,12 +536,22 @@ export default class BlockQueueManager {
         const entry = this.stateManager.storage.queues.removeBlock(blockHash);
         if (!entry) return;
 
-        if (
-            await this.stateManager.validationService.isDisputedFork(
-                entry.block.forkId,
-                entry.block.channelId
-            )
-        ) {
+        let isDisputed: boolean;
+        try {
+            isDisputed =
+                await this.stateManager.validationService.isDisputedFork(
+                    entry.block.forkId,
+                    entry.block.channelId
+                );
+        } catch (error) {
+            this.restoreEntryForRecheck(
+                entry,
+                error,
+                "queueTimeout - disputed-fork check failed; rechecking"
+            );
+            return;
+        }
+        if (isDisputed) {
             this.clearFork(entry.block.forkId);
             return;
         }
@@ -506,11 +565,22 @@ export default class BlockQueueManager {
         }
 
         if (entry.block.forkId !== this.stateManager.forkId) {
-            if (
-                await this.stateManager.validationService.isKnownStaleFork(
-                    entry.block.forkId
-                )
-            ) {
+            let isKnownStaleFork: boolean;
+            try {
+                isKnownStaleFork =
+                    await this.stateManager.validationService.isKnownStaleFork(
+                        entry.block.forkId
+                    );
+            } catch (error) {
+                // the same failed read as the disputed-fork check above
+                this.restoreEntryForRecheck(
+                    entry,
+                    error,
+                    "queueTimeout - stale-fork check failed; rechecking"
+                );
+                return;
+            }
+            if (isKnownStaleFork) {
                 // A known-past fork (disputed, or one we hold a genesis snapshot
                 // for): we are ahead, and a sync request would blacklist honest
                 // stragglers. Drop silently.
@@ -642,6 +712,7 @@ export default class BlockQueueManager {
     }
 
     private async executeQueuedEntry(entry: QueuedBlockEntry): Promise<void> {
+        let restoredAfterFailedRead = false;
         try {
             if (this.isBlockStored(entry.block)) {
                 await this.handleStoredBlockConfirmationMerge(
@@ -655,10 +726,32 @@ export default class BlockQueueManager {
             // side effect: it restores the entry for a timeout sync, or drops it if
             // we've moved past it) - see `onBlockConfirmation`. A `false` here is a
             // genuine validation failure on the current fork.
-            const shouldKeepConnection =
-                await this.stateManager.blockIngestService.onBlockConfirmation(
-                    entry
+            let shouldKeepConnection: boolean;
+            try {
+                shouldKeepConnection =
+                    await this.stateManager.blockIngestService.onBlockConfirmation(
+                        entry
+                    );
+            } catch (error) {
+                // any other error is not ours to handle here
+                if (!(error instanceof ChainReadFailedError)) throw error;
+                // a failed chain read of the validation is no verdict: the
+                // entry goes back to the queue, as at the first gate read in
+                // `tryExecuteFromQueue`
+                this.restoreQueuedEntry(entry);
+                restoredAfterFailedRead = true;
+                this.logger.warn(
+                    "executeQueuedEntry - block confirmation failed; queued block restored",
+                    {
+                        block: LoggerUtils.getBlockMetadata(
+                            entry.block,
+                            this.stateManager.storage
+                        ),
+                        error: errorMessage(error)
+                    }
                 );
+                return;
+            }
 
             if (!shouldKeepConnection) {
                 this.logger.warn(
@@ -674,8 +767,12 @@ export default class BlockQueueManager {
             }
         } finally {
             // a drain takes one height: whatever this entry did, the next
-            // queued height drains now, not at its queue timeout
-            this.scheduleQueueExecution(entry.block.forkId);
+            // queued height drains now, not at its queue timeout. A block put
+            // back after a failed chain read waits for its queue timeout, as at
+            // the first gate read: draining it again now would retry the read
+            // with no pause.
+            if (!restoredAfterFailedRead)
+                this.scheduleQueueExecution(entry.block.forkId);
         }
     }
 

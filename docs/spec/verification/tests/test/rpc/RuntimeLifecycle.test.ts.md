@@ -19,7 +19,7 @@ placement. The chain-read cases hold every `eth_call` of the host at a proxy in 
 and release the reads after the disposal began (for a worker, once the host's port closed): the
 disposal settles within five seconds of the release. The build cases load
 [HeldBuildHostRoot](../../../../../../test/fixtures/hostRoot/HeldBuildHostRoot.ts) by manifest; it holds the result of the
-local diamond deployment, the build's last executor call before the runtime is constructed. The
+local dispute executor deployment, the build's last executor call before the runtime is constructed. The
 disposal settles within five seconds while the build is held. A worker host lets the
 build through at its own cut, an inline host only after the disposal settled; the host then
 reports, when the setup request settles, that the runtime the build constructed is cut and
@@ -52,6 +52,9 @@ The two root diagnostic cases retain service and method metadata without contrac
 - `collects new host errors after an earlier inline drain`: UNIT-TEST-RUNTIME-LIFECYCLE-1-GRZ48T.P11
 - `collects new host errors after an earlier worker drain`: UNIT-TEST-RUNTIME-LIFECYCLE-1-GRZ48T.P12
 - `shares concurrent child quiescence and drains again after completion`: REQ-RUNTIME-3-VQXW59.T1.P23, UNIT-TEST-RUNTIME-LIFECYCLE-1-GRZ48T.P6
+- `quiesces a same-realm child without waiting on the realm's other detached work, which the top root drains`: UNIT-TEST-RUNTIME-LIFECYCLE-1-GRZ48T.P13, REQ-RUNTIME-3-VQXW59.T1.P102
+- `leaves the realm's other detached failures unadopted when a same-realm child disposes, and adopts the realm's detached work when the top root disposes`: UNIT-TEST-ROOT-DISPOSAL-1-NMS66W.P11, REQ-RUNTIME-3-VQXW59.T1.P103, REQ-RUNTIME-3-VQXW59.T1.P104
+- `drains the client realm's detached work at quiescence when the host is inline, and leaves it pending when the host is a worker`: UNIT-TEST-RUNTIME-LIFECYCLE-1-GRZ48T.P14, REQ-RUNTIME-3-VQXW59.T1.P105
 - `finishes final cleanup when the parent closes during an admitted disposal`: REQ-RUNTIME-3-VQXW59.T1.P51, REQ-RUNTIME-3-VQXW59.T1.P84, UNIT-TEST-RUNTIME-LIFECYCLE-1-GRZ48T.P15
 - `exits the SDK worker after its parent is lost during disposal`: REQ-RUNTIME-3-VQXW59.T1.P52, UNIT-TEST-RUNTIME-LIFECYCLE-1-GRZ48T.P16
 - `exits the SDK worker after its failed setup loses the error reply`: REQ-RUNTIME-3-VQXW59.T1.P53, UNIT-TEST-RUNTIME-LIFECYCLE-1-GRZ48T.P17

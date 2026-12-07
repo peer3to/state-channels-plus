@@ -212,7 +212,7 @@ describe("Unit: DisputeManager", function () {
                 h.getPeer(honestPeerIndices[0]!),
                 async (sm, args) => {
                     const onChain =
-                        await sm.diamondStateMachine.localDiamondContract.getOnChainSlashedParticipants(
+                        await sm.stateChannelManagerContract.getOnChainSlashedParticipants(
                             sm.channelId
                         );
                     const { dispute } =
@@ -467,7 +467,7 @@ describe("Unit: DisputeManager", function () {
                     // real oracle: the honest peer's own dispute must not be
                     // provably slashable by the proof the auditors run
                     const slashable =
-                        await sm.diamondStateMachine.localDiamondContract.isDisputeInboundAnchorBehindLatestState.staticCall(
+                        await sm.diamondStateMachine.localUtilityChecks.isDisputeInboundAnchorBehindLatestState.staticCall(
                             dispute,
                             auditingData.latestStateSnapshot
                         );
@@ -1735,7 +1735,7 @@ describe("Unit: DisputeManager", function () {
                 await waitFor(
                     async () =>
                         !(
-                            await h.query.getLocalStateSnapshot(leaver)
+                            await h.query.getOnChainStateSnapshot()
                         ).snapshotData.participants.includes(leaver.address),
                     h.event.protocolEventTimeoutMs()
                 );
@@ -2938,6 +2938,26 @@ describe("Unit: DisputeManager", function () {
             );
         });
 
+        it("a participant observing the kill's slash → its slash handler asks the chain whether the fork is disputed, not its local diamond", async function () {
+            const h = TestSession.getHarness();
+            const { killer } = await h.scenario.stageUnkilledSpamDispute();
+            const observer = h.getPeer(2);
+            const reads = await h.chainReads.observe(
+                observer.index,
+                "isForkDisputed"
+            );
+
+            await killStoredDisputeOnHost(h, killer.index);
+            await h.event.waitForPeers("onChainSlashed", [observer.index], 1, {
+                mode: "atLeast"
+            });
+
+            const { local, chain } = await reads.observation();
+            await reads.restore();
+            expect(local.reads).to.equal(0);
+            expect(chain.answers).to.include(true);
+        });
+
         it("two killDispute calls inside one live kill window → one slash, the loser lands as a no-op", async function () {
             const h = TestSession.getHarness();
             const { killer, spammer } =
@@ -3048,12 +3068,17 @@ describe("Unit: DisputeManager", function () {
         });
 
         it("a kill whose estimate covers only part of the work still lands at its estimate plus the replay requirement", async function () {
-            const { applies, estimates, replayGas, slashed, disputer } =
+            const { applies, estimates, replayGas, slashed, disputer, sends } =
                 await killTimeoutCalldataRefutationWithScaledEstimate(
                     TestSession.getHarness(),
-                    // half the chain's estimate still covers the work
-                    // before the replay; the replay requirement funds the rest
-                    { numerator: 1, denominator: 2 }
+                    // The chain's estimate includes the replay requirement.
+                    // With a 2M transition budget, a fifth of it (about
+                    // 563k) is below what the kill uses on Hardhat (685k)
+                    // and on the parachain (1.52M), and still covers the
+                    // work before the replay; the replay requirement funds
+                    // the rest.
+                    { numerator: 1, denominator: 5 },
+                    { stateMachineGasLimit: 2_000_000 }
                 );
             expect(estimates.map((e) => e.method)).to.deep.equal([
                 "applyDisputeFraudProofs"
@@ -3065,6 +3090,12 @@ describe("Unit: DisputeManager", function () {
             expect(applies[0].error).to.equal(null);
             expect(applies[0].waited).to.equal(true);
             expect(slashed).to.include(disputer);
+            // the kill used more than its scaled estimate, so the replay
+            // requirement funded the rest
+            expect(sends.succeeded).to.equal(1);
+            expect(
+                sends.succeededGasUsed > BigInt(estimates[0].answer)
+            ).to.equal(true);
         });
 
         it("a kill whose proof replays no transition is sent at its estimate plus the signer's headroom, without the replay requirement, and lands", async function () {
@@ -3287,6 +3318,7 @@ describe("Unit: DisputeManager", function () {
             // the resend keeps the replay gas: both sends run out of it
             expect(sends).to.deep.equal({
                 succeeded: 0,
+                succeededGasUsed: 0n,
                 reverted: 2,
                 revertedGasUsed: 2n * replayGas
             });

@@ -61,29 +61,24 @@ describe("E2E: dispute validation / anchor counters and block-challenge boundary
             await h.dispute.resolveDisputeWait({ forkId });
         });
 
-        it("E02 ext: an auditor whose local mirror never applied the block-zero snapshot post kills the stale empty-proof genesis dispute from the chain's anchor", async function () {
+        it("E02 ext: an auditor whose own finalized state is below the chain anchor kills the stale empty-proof genesis dispute from the chain's anchor, and the auditor on its own finalized state stays out of the kill", async function () {
             const h = TestSession.getHarness();
-            const lagging = 2;
-            const { stale, genesisHash } = await stageStaleGenesisClaim(h, {
-                laggingIndex: lagging
+            const cutOff = 0;
+            const { stale } = await stageStaleGenesisClaim(h, {
+                belowAnchorIndex: cutOff
             });
-            const [other] = await onlyAuditorKills(h, lagging, [0, lagging]);
+            const [other] = await onlyAuditorKills(h, cutOff, [cutOff, 2]);
 
             await uploadStaleDispute(h, 1, stale);
 
             await expectKilledByChallenge(h, {
                 proofType:
                     DisputeFraudProofType.DisputeStateProofBelowOnChainAnchor,
-                auditorIndices: [lagging, other.index],
+                auditorIndices: [cutOff, other.index],
                 slashedIndices: [1]
             });
-            // the current auditor reached the same verdict and stayed out of the kill
+            // the other auditor reached the same verdict and stayed out of the kill
             await other.kill.waitUntilSkipped();
-            // the counter was decided from the chain's anchor: this mirror
-            // still holds the genesis snapshot
-            expect(
-                (await h.query.getLocalStateSnapshot(h.getPeer(lagging))).hash
-            ).to.equal(genesisHash);
         });
     });
 

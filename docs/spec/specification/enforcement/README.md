@@ -61,12 +61,11 @@ semantics to their owning protocol systems without restating their algorithms.
 | [dispute-window.md](./dispute-window.md) | Dispute windows on-chain: upload bookkeeping, throttles, commitment-exact reduction, challenge, kill. |
 | [fraud-slashing.md](./fraud-slashing.md) | Fraud-proof application and the append-only on-chain slash set. |
 | [execution-and-consumer.md](./execution-and-consumer.md) | Contract-side deterministic replay and the consumer-adapter delegation boundary. |
-| [local-mirror.md](./local-mirror.md) | Dual execution: the same contract logic as the client's local check engine and read cache — equivalence constraints, unconditional sync, cache-never-authority with RPC fallback. |
+| [local-mirror.md](./local-mirror.md) | Dual execution: the same contract logic as the client's local check engine — equivalence constraints, and channel state read from the chain. |
 
 ## Interaction contracts
 
 Consumer end of [`REQ-IX-5-6XHJJB` (On-chain adjudication)](../interactions.md#req-ix-5-6xhjjb) (dispute adjudication) and
 [`REQ-IX-6-A4Y7KB` (Snapshot adoption and outbound processing)](../interactions.md#req-ix-6-a4y7kb) (snapshot adoption); producer of the chain-observation edge
-[`REQ-IX-7-A004VZ` (Chain observation)](../interactions.md#req-ix-7-a004vz) that feeds every node. The [local mirror](./local-mirror.md)
-is how consumers of [`REQ-IX-7-A004VZ` (Chain observation)](../interactions.md#req-ix-7-a004vz) avoid re-querying the chain for every read without ever trusting the
-cache as authority.
+[`REQ-IX-7-A004VZ` (Chain observation)](../interactions.md#req-ix-7-a004vz) that feeds every node. The [local deployment](./local-mirror.md)
+holds no copy of that state: consumers of [`REQ-IX-7-A004VZ` (Chain observation)](../interactions.md#req-ix-7-a004vz) read it from the chain.

@@ -1,0 +1,10 @@
+phase arm   rep   step  delivered/expected  miss  e2e ms p50/p95/max   arrival ms p50/p95/max  hostCPU% mean/max  thr  nodeCPU% mean/p95  verdict
+(per run; latency of verifying peers (e2e) and of all peers (arrival); CPU 1 core = 100% for the node)
+ramp  lean    r1   3000     90000/90000         0    305    456    613    236    398    610      8     9   0.19     96   202 -
+ramp  lean    r1   6000    180000/180000        0    546    880   5380    450    840   7212     15    17   0.36    193   349 -
+ramp  lean    r1   8000    215961/240000    24039   1861  16351  58509   1755  14405  60348     21    24   0.48    251   401 not sustained,e2e p95>2s,misses [limit hint: ?]
+
+AGGREGATE over repeats (median of each repeat's figure; max of max; counts summed)
+ramp  lean    x1   3000     90000/90000         0    305    456    613    236    398    610      8     9   0.19     96   202 -
+ramp  lean    x1   6000    180000/180000        0    546    880   5380    450    840   7212     15    17   0.36    193   349 -
+ramp  lean    x1   8000    215961/240000    24039   1861  16351  58509   1755  14405  60348     21    24   0.48    251   401 e2e p95>2s,misses,not sustained [limit hint: ?]

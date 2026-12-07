@@ -1,9 +1,14 @@
 import {
-    isNodeInternalError,
-    NodeSocketSubscriptions
+    isCannotAnswerNow,
+    isUnlistedNodeAnswer,
+    type NodeSocket,
+    NodeSocketSubscriptions,
+    paramsOf
 } from "./RpcNodeProvider";
 import type RpcNodeProvider from "./RpcNodeProvider";
+import type { ChannelId } from "@/types/types";
 import { sleep } from "@/utils";
+import { ChainReadFailedError } from "@/utils/chainRead";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import type { Logger } from "@/utils/logging/Logger";
 import {
@@ -18,6 +23,7 @@ import {
     isError,
     isHexString,
     makeError,
+    type Network,
     type PerformActionRequest,
     type ProviderEvent,
     type Subscriber,
@@ -33,12 +39,87 @@ type LogId = string;
 /** Block heights below the highest delivered log whose log ids are kept. */
 const REMEMBERED_LOG_BLOCKS = 128;
 
+/** Passes over the nodes a read makes while no node can answer it, the first one included. */
+const CHAIN_READ_PASSES = 3;
+
 /**
- * Pause before a second pass over the nodes when each answered a block read
- * with no block where one exists: they import a new head at about the same
- * time.
+ * Whether a node answered a block read with no block that it must have. The
+ * latest block always exists, so null is a node fault: Besu answers null for
+ * an instant around importing a new head. A block read by number is null
+ * for a block not mined yet, so it is a fault only at or below the head the
+ * node's own socket pushed, or, while it pushed none, the highest head any
+ * node pushed: it lags the node that announced that block.
  */
-const MISSING_BLOCK_RETRY_MS = 100;
+function isMissingBlock(
+    method: string,
+    params: unknown[],
+    result: unknown,
+    nodeHead: BlockNumber | undefined
+): boolean {
+    if (result != null || method !== "eth_getBlockByNumber") return false;
+    const [tag] = params;
+    if (tag === "latest") return true;
+    return (
+        nodeHead !== undefined &&
+        typeof tag === "string" &&
+        isHexString(tag) &&
+        Number(tag) <= nodeHead
+    );
+}
+
+/**
+ * Whether `params` read at the pending block: a block no node has pinned, so
+ * it is not waited for. The block tag is the last param, the first for a
+ * block read.
+ */
+function isPendingRead(method: string, params: unknown[]): boolean {
+    return (
+        (method === "eth_getBlockByNumber" ? params[0] : params.at(-1)) ===
+        "pending"
+    );
+}
+
+/** Where each routed method puts its block tag in its params; `eth_getLogs` carries it as the filter's `toBlock`. */
+const BLOCK_TAG_POSITIONS: ReadonlyMap<string, number> = new Map([
+    ["eth_call", 1],
+    ["eth_getStorageAt", 2],
+    ["eth_getBalance", 1],
+    ["eth_getCode", 1],
+    ["eth_getTransactionCount", 1],
+    ["eth_getBlockByNumber", 0]
+]);
+
+/** How many block times a read waits for a node to reach its block. */
+const HEAD_WAIT_BLOCK_TIMES = 4;
+
+/**
+ * The block number a read is pinned to, or undefined when it is not pinned
+ * to a number: `latest`, `safe`, `finalized`, `pending`, a block hash and a
+ * `blockHash` log filter are not routed. A number is a hex quantity or an
+ * EIP-1898 `{ blockNumber }`.
+ */
+export function pinnedBlockOf(
+    method: string,
+    params: unknown[]
+): BlockNumber | undefined {
+    let tag: unknown;
+    if (method === "eth_getLogs") {
+        const [filter] = params;
+        tag =
+            typeof filter === "object" && filter !== null && "toBlock" in filter
+                ? filter.toBlock
+                : undefined;
+    } else {
+        const position = BLOCK_TAG_POSITIONS.get(method);
+        if (position === undefined) return undefined;
+        tag = params[position];
+    }
+    if (typeof tag === "object" && tag !== null && "blockNumber" in tag)
+        tag = tag.blockNumber;
+    return typeof tag === "string" && isHexString(tag) && tag.length > 2
+        ? Number(tag)
+        : undefined;
+}
 
 /**
  * Relays one subscription from every node's socket to the provider. Sockets
@@ -68,12 +149,18 @@ abstract class RpcNodesSocketSubscriber implements Subscriber {
 
     start(): void {
         for (const node of this.nodes) {
+            const listener = this.listenerFor(node);
             this.unwatchNodes.push(
                 node.watchSockets((socket) => {
-                    void this.sockets.add(socket, this.event, this.onEvent);
+                    void this.sockets.add(socket, this.event, listener);
                 })
             );
         }
+    }
+
+    /** The listener for the events of `node`'s sockets. */
+    protected listenerFor(_node: RpcNodeProvider): Listener {
+        return this.onEvent;
     }
 
     stop(): void {
@@ -99,18 +186,11 @@ class RpcNodesBlockSubscriber extends RpcNodesSocketSubscriber {
     protected readonly onEvent = (blockNumber: BlockNumber) => {
         if (this.paused || blockNumber <= this.latestBlockNumber) return;
         this.latestBlockNumber = blockNumber;
-        this.multiRpcProvider.announcedBlockNumber = Math.max(
-            this.multiRpcProvider.announcedBlockNumber,
-            blockNumber
-        );
         void this.provider.emit("block", blockNumber);
     };
 
-    constructor(
-        private readonly multiRpcProvider: MultiRpcProvider,
-        nodes: readonly RpcNodeProvider[]
-    ) {
-        super(multiRpcProvider, nodes, "block");
+    constructor(provider: AbstractProvider, nodes: readonly RpcNodeProvider[]) {
+        super(provider, nodes, "block");
     }
 }
 
@@ -121,6 +201,8 @@ class RpcNodesBlockSubscriber extends RpcNodesSocketSubscriber {
  */
 class RpcNodesLogSubscriber extends RpcNodesSocketSubscriber {
     private readonly filter: EventFilter;
+    /** Told of each log a node delivers, before duplicates are dropped. */
+    private readonly onNodeLog: (node: RpcNodeProvider, log: Log) => void;
     /** The ids of the delivered logs, per block height. */
     private readonly deliveredLogs = new Map<BlockNumber, Set<LogId>>();
     private highestBlockNumber = -1;
@@ -140,10 +222,21 @@ class RpcNodesLogSubscriber extends RpcNodesSocketSubscriber {
     constructor(
         provider: AbstractProvider,
         nodes: readonly RpcNodeProvider[],
-        filter: EventFilter
+        filter: EventFilter,
+        onNodeLog: (node: RpcNodeProvider, log: Log) => void
     ) {
         super(provider, nodes, filter);
         this.filter = filter;
+        this.onNodeLog = onNodeLog;
+    }
+
+    // Overrides RpcNodesSocketSubscriber.listenerFor: also tells which node
+    // delivered each log, a duplicate included.
+    protected override listenerFor(node: RpcNodeProvider): Listener {
+        return (log: Log) => {
+            this.onNodeLog(node, log);
+            this.onEvent(log);
+        };
     }
 
     private forgetLogsBelow(blockNumber: BlockNumber): void {
@@ -172,26 +265,50 @@ class RpcNodesLogSubscriber extends RpcNodesSocketSubscriber {
  */
 export default class MultiRpcProvider extends JsonRpcApiProvider {
     readonly nodes: readonly RpcNodeProvider[];
-    private readonly logger: Logger;
+    protected readonly logger: Logger;
     /** Requests waiting for any node to connect. */
     private readonly connectionWaiters = new Set<() => void>();
     /** False once the owning runtime is gone; waiting requests are rejected. */
     private reconnects = true;
     /** Whether this outage of every node was already warned about. */
     private allNodesDownWarned = false;
-    /**
-     * The highest block a node socket announced to a block listener: every
-     * node of the chain holds it or will shortly.
-     */
-    announcedBlockNumber = -1;
     /** Requests sent so far; a slow setup's step timings count them. */
     private sentRequestCount = 0;
+    /**
+     * Per node, the newest head its own open socket pushed. Absent until the
+     * socket pushed one and again once the socket ended.
+     */
+    private readonly nodeHeads = new Map<RpcNodeProvider, BlockNumber>();
+    /** The pause between two passes over the nodes of a read no node can answer. */
+    private readonly passDelayMs: number;
+    /** Reads waiting for a node's head to move. */
+    private readonly headWaiters = new Set<() => void>();
 
     get requestCount(): number {
         return this.sentRequestCount;
     }
 
-    constructor(nodes: readonly RpcNodeProvider[], logger: Logger) {
+    /**
+     * Whether a request can no longer be answered: the provider is destroyed,
+     * or no node is connected and none reconnects.
+     */
+    protected get isClosed(): boolean {
+        return (
+            this.destroyed ||
+            (!this.reconnects && !this.nodes.some((node) => node.isConnected))
+        );
+    }
+
+    constructor(
+        nodes: readonly RpcNodeProvider[],
+        logger: Logger,
+        {
+            passDelayMs
+        }: {
+            /** How long a read waits before another pass over the nodes: the chain's block time. */
+            passDelayMs: number;
+        }
+    ) {
         // cacheTimeout -1: ethers keeps a failed answer for 250 ms and would
         // hand it to a retry of the same request without asking a node
         super(undefined, {
@@ -200,15 +317,34 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
             cacheTimeout: -1
         });
         this.nodes = nodes;
+        this.passDelayMs = passDelayMs;
         this.logger = logger.child({ component: "RpcNodes" });
         for (const node of nodes) {
-            node.watchConnectionLoss(() => this.onNodeLost());
-            node.watchSockets(() => {
+            node.watchConnectionLoss(() => {
+                this.nodeHeads.delete(node);
+                this.releaseHeadWaiters();
+                this.onNodeLost();
+            });
+            node.watchSockets((socket) => {
                 this.allNodesDownWarned = false;
+                // a node with no head known yet is asked: waiting reads look again
+                this.releaseHeadWaiters();
+                this.trackNodeHead(node, socket);
             });
         }
         // network detection and the request queue start now
         this._start();
+    }
+
+    /**
+     * The newest head the serving node's own open socket pushed, or
+     * `undefined` when that socket pushed none since it (re)connected. Heads
+     * pushed by other nodes never count, so it is the head the serving node
+     * itself reached.
+     */
+    servingNodeHead(): BlockNumber | undefined {
+        const node = this.servingNode();
+        return node ? this.nodeHeads.get(node) : undefined;
     }
 
     /**
@@ -222,17 +358,51 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
         this.releaseConnectionWaiters();
     }
 
+    /**
+     * Tells the provider that the runtime follows the channel `channelId` of
+     * the contract at `contract` from now on. Plain chain access has no use
+     * for it; a subclass may.
+     */
+    followChannel(_contract: string, _channelId: ChannelId): void {
+        // nothing to do
+    }
+
+    /**
+     * Tells the provider that the runtime reads the contract at `contract`
+     * from now on, whichever channel it follows. Plain chain access has no
+     * use for it; a subclass may.
+     */
+    followContract(_contract: string): void {
+        // nothing to do
+    }
+
+    /** Tells the provider that the runtime no longer follows the channel. */
+    unfollowChannel(_contract: string, _channelId: ChannelId): void {
+        // nothing to do
+    }
+
     // Implements JsonRpcApiProvider._send: each request goes to the first
     // connected node and fails over to the next one when that node drops,
-    // answers a read with its internal error and no revert data, or answers
-    // a block read with no block where one exists (isMissingBlock).
+    // cannot answer a read now (see isCannotAnswerNow), answers a read with
+    // an error no rule names (see isUnlistedNodeAnswer) or answers a block
+    // read with a block it must have as null. When no node answers, the nodes
+    // are tried again after a block time, CHAIN_READ_PASSES passes in all.
     async _send(
         payload: JsonRpcPayload | Array<JsonRpcPayload>
     ): Promise<Array<JsonRpcResult | JsonRpcError>> {
         // batchMaxCount is 1, so the request queue never batches
         const requests = Array.isArray(payload) ? payload : [payload];
         this.sentRequestCount += requests.length;
-        return Promise.all(requests.map((request) => this.forward(request)));
+        return Promise.all(requests.map((request) => this.answer(request)));
+    }
+
+    // Overrides JsonRpcApiProvider._detectNetwork: the serving node already
+    // knows the chain its socket served, so its network is taken instead of
+    // sending eth_chainId through it again. With no node connected the
+    // default asks the first node that connects.
+    override async _detectNetwork(): Promise<Network> {
+        const node = this.servingNode();
+        return node ? await node.getNetwork() : await super._detectNetwork();
     }
 
     // Overrides AbstractProvider.estimateGas: a revert at the pending block is
@@ -245,12 +415,16 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
         try {
             return await super.estimateGas(tx);
         } catch (error) {
-            if (!isError(error, "CALL_EXCEPTION") || tx.blockTag != null)
+            const hasNoVerdict = error instanceof ChainReadFailedError;
+            if (
+                !(isError(error, "CALL_EXCEPTION") || hasNoVerdict) ||
+                tx.blockTag != null
+            )
                 throw error;
             try {
                 return await super.estimateGas({ ...tx, blockTag: "latest" });
             } catch (latestError) {
-                throw isNodeInternalError(error) ? latestError : error;
+                throw hasNoVerdict ? latestError : error;
             }
         }
     }
@@ -277,7 +451,12 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
         if (sub.type === "block")
             return new RpcNodesBlockSubscriber(this, this.nodes);
         if (sub.type === "event")
-            return new RpcNodesLogSubscriber(this, this.nodes, sub.filter);
+            return new RpcNodesLogSubscriber(
+                this,
+                this.nodes,
+                sub.filter,
+                (node, log) => this.noteDeliveredLog(node, log.blockNumber)
+            );
         return super._getSubscriber(sub);
     }
 
@@ -287,18 +466,90 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
         for (const node of this.nodes) node.destroy();
         super.destroy();
         this.releaseConnectionWaiters();
+        this.releaseHeadWaiters();
     }
 
-    private async forward(request: JsonRpcPayload): Promise<JsonRpcResult> {
-        const params = Array.isArray(request.params)
-            ? request.params
-            : [request.params];
-        let hasRetriedMissingBlock = false;
-        for (;;) {
+    /** The highest head any node's open socket pushed, or undefined when none did. */
+    private highestNodeHead(): BlockNumber | undefined {
+        return this.nodeHeads.size === 0
+            ? undefined
+            : Math.max(...this.nodeHeads.values());
+    }
+
+    /** Records the heads `socket` pushes as `node`'s own, from a clean slate. */
+    private trackNodeHead(node: RpcNodeProvider, socket: NodeSocket): void {
+        this.nodeHeads.delete(node);
+        socket
+            .on("block", (blockNumber: BlockNumber) => {
+                // a head of a socket that has since ended is not the node's
+                if (socket.destroyed || !node.isConnected) return;
+                if (blockNumber > (this.nodeHeads.get(node) ?? -1)) {
+                    this.nodeHeads.set(node, blockNumber);
+                    this.releaseHeadWaiters();
+                }
+            })
+            .catch(() => undefined);
+    }
+
+    /** Answers one request by forwarding it to the nodes; a subclass may answer it itself. */
+    protected async answer(
+        request: JsonRpcPayload
+    ): Promise<JsonRpcResult | JsonRpcError> {
+        return (await this.forward(request)).answer;
+    }
+
+    /** Called with each log a node's socket delivers, at its block; a subclass may track it. */
+    protected noteDeliveredLog(
+        _node: RpcNodeProvider,
+        _blockNumber: BlockNumber
+    ): void {}
+
+    /** Sends one request to the nodes as {@link forward} does; a node's rejection is thrown. */
+    protected requestNode(method: string, params: unknown[]): Promise<unknown> {
+        return this.send(method, params);
+    }
+
+    /** The node a request goes to now: the first with an open socket. */
+    protected servingNode(): RpcNodeProvider | undefined {
+        return this.nodes.find((node) => node.isConnected);
+    }
+
+    /**
+     * The answer to `request` from the first node that gives one, and that
+     * node. A pass over the nodes in which none could answer is repeated
+     * after the pass delay; after {@link CHAIN_READ_PASSES} passes (one for a
+     * read at the pending block) the read fails with a `ChainReadFailedError`.
+     * A node's answer no rule names (see `isUnlistedNodeAnswer`) counts as no
+     * answer until the last pass, which throws it as the node gave it.
+     */
+    protected async forward(
+        request: JsonRpcPayload
+    ): Promise<{ answer: JsonRpcResult; answeredBy: RpcNodeProvider }> {
+        const params = paramsOf(request);
+        // a read at the pending block makes one pass: it is no pinned read,
+        // and its caller (a gas estimate) falls back to the latest block
+        const passes = isPendingRead(request.method, params)
+            ? 1
+            : CHAIN_READ_PASSES;
+        const pinnedBlock = pinnedBlockOf(request.method, params);
+        // the read gives up on a node reaching its block at this time
+        let headWaitDeadline: number | undefined;
+        for (let pass = 1; ; ) {
             this.assertServing(request.method);
-            let internalError: unknown;
+            let unanswered: unknown;
+            let unlistedAnswer: unknown;
             let missingBlock: Error | undefined;
+            let isBehind = false;
             for (const node of this.nodes) {
+                // a node whose own pushed head has not reached the block is
+                // skipped; one with no head known yet is asked
+                if (
+                    pinnedBlock !== undefined &&
+                    (this.nodeHeads.get(node) ?? pinnedBlock) < pinnedBlock
+                ) {
+                    isBehind ||= node.isConnected;
+                    continue;
+                }
                 let fault: unknown;
                 try {
                     const sent = await node.trySendOnCurrentSocket(
@@ -307,21 +558,28 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
                     );
                     if (!sent) continue;
                     if (
-                        !this.isMissingBlock(
+                        !isMissingBlock(
                             request.method,
                             params,
-                            sent.result
+                            sent.result,
+                            this.nodeHeads.get(node) ?? this.highestNodeHead()
                         )
                     )
-                        return { id: request.id, result: sent.result };
+                        return {
+                            answer: { id: request.id, result: sent.result },
+                            answeredBy: node
+                        };
                     fault = missingBlock = makeError(
-                        "RPC node answered a block read with no block where one exists",
+                        "RPC node answered a block read with no block",
                         "UNKNOWN_ERROR",
                         { request }
                     );
                 } catch (error) {
-                    if (!isNodeInternalError(error)) throw error;
-                    fault = internalError = error;
+                    if (isUnlistedNodeAnswer(error))
+                        fault = unlistedAnswer = error;
+                    else if (isCannotAnswerNow(error))
+                        fault = unanswered = error;
+                    else throw error;
                 }
                 this.logger.warn("RPC node failed a request", {
                     method: request.method,
@@ -329,15 +587,32 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
                     ...LoggerUtils.getRpcNodeMetadata(node.url)
                 });
             }
-            if (internalError) throw internalError;
-            if (missingBlock) {
-                if (hasRetriedMissingBlock) throw missingBlock;
-                hasRetriedMissingBlock = true;
-                await sleep(MISSING_BLOCK_RETRY_MS);
+            const failure = unlistedAnswer ?? unanswered ?? missingBlock;
+            if (failure) {
+                if (pass++ >= passes)
+                    throw unlistedAnswer ?? new ChainReadFailedError(failure);
+                await sleep(this.passDelayMs);
                 continue;
             }
             // destroyed while the request was on a node
             this.assertServing(request.method);
+            if (isBehind && pinnedBlock !== undefined) {
+                if (headWaitDeadline === undefined) {
+                    headWaitDeadline =
+                        Date.now() + HEAD_WAIT_BLOCK_TIMES * this.passDelayMs;
+                    this.logger.warn(
+                        "RPC read waits for a node to reach its block",
+                        { method: request.method, block: pinnedBlock }
+                    );
+                }
+                if (!(await this.waitForHead(headWaitDeadline - Date.now())))
+                    throw new ChainReadFailedError(
+                        new Error(
+                            `no RPC node reached block ${pinnedBlock} in ${HEAD_WAIT_BLOCK_TIMES} block times`
+                        )
+                    );
+                continue;
+            }
             if (!this.reconnects)
                 throw makeError(
                     "no RPC node is connected and none reconnects",
@@ -346,28 +621,6 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
                 );
             await this.waitForConnectedNode();
         }
-    }
-
-    /**
-     * Whether a node answered a block read with no block where one exists:
-     * the latest block always does (Besu answers null for an instant around
-     * importing a new head), and so does an announced height (the node lags
-     * the one that announced it). Any other block read by number may be
-     * null: that block is not mined yet.
-     */
-    private isMissingBlock(
-        method: string,
-        params: unknown[],
-        result: unknown
-    ): boolean {
-        if (result != null || method !== "eth_getBlockByNumber") return false;
-        const [block] = params;
-        return (
-            block === "latest" ||
-            (typeof block === "string" &&
-                isHexString(block) &&
-                Number(block) <= this.announcedBlockNumber)
-        );
     }
 
     private assertServing(method: string): void {
@@ -411,6 +664,27 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
             if (resumed)
                 for (const unwatch of unwatchNodes.splice(0)) unwatch();
         });
+    }
+
+    /** Resolves true once a node's head moves or a node is lost, false after `ms`. */
+    private waitForHead(ms: number): Promise<boolean> {
+        if (ms <= 0) return Promise.resolve(false);
+        return new Promise<boolean>((resolve) => {
+            const timer = setTimeout(() => {
+                this.headWaiters.delete(release);
+                resolve(false);
+            }, ms);
+            const release = () => {
+                clearTimeout(timer);
+                this.headWaiters.delete(release);
+                resolve(true);
+            };
+            this.headWaiters.add(release);
+        });
+    }
+
+    private releaseHeadWaiters(): void {
+        for (const release of [...this.headWaiters]) release();
     }
 
     private releaseConnectionWaiters(): void {

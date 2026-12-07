@@ -1,8 +1,11 @@
 import { Hash } from "@/types/types";
 import {
     assertDirectSlashRecovery,
-    assertRecoveredSlashTimestampAndDedup
+    assertHandledSlashesClearedWithStorage,
+    assertRecoveredSlashTimestampAndDedup,
+    assertRecoveredSlashQueriesExhausted
 } from "@test/fixtures/DisputeSlashRecoveryStaging";
+import { readPinnedMembershipOutcome } from "@test/fixtures/PinnedPendingSetExitStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -23,8 +26,13 @@ describe("EventSyncService", function () {
     it("authoritative slash recovery exposes a failed source read", async function () {
         await assertDirectSlashRecovery(TestSession.getHarness(), true);
     });
+
     it("authoritative slash recovery preserves the kill timestamp and deduplicates a repeated query", async function () {
         await assertRecoveredSlashTimestampAndDedup(TestSession.getHarness());
+    });
+
+    it("a recovered slash counts as handled, and the chain clearing the channel's storage empties the handled slashes", async function () {
+        await assertHandledSlashesClearedWithStorage(TestSession.getHarness());
     });
 
     it("authoritative slash recovery rejects a missing chain head", async function () {
@@ -38,19 +46,52 @@ describe("EventSyncService", function () {
                 await sm.eventSyncService.recoverOnChainSlashes(sm.channelId);
                 return null;
             } catch (error) {
-                return error instanceof Error ? error.message : String(error);
+                return error instanceof Error
+                    ? { name: error.name, message: error.message }
+                    : null;
             } finally {
                 provider.getBlock = original;
             }
         });
-        expect(error).to.equal("Membership read could not read the chain head");
+        expect(error?.name).to.equal("ChainReadFailedError");
+        expect(error?.message).to.contain(
+            "Membership read could not read the chain head"
+        );
+    });
+
+    it("the pinned membership read rejects a failed head block read with a ChainReadFailedError that carries the cause", async function () {
+        const h = TestSession.getHarness();
+        await h.lifecycle.start(2, 0);
+        const error = await readPinnedMembershipOutcome(h, {
+            fault: "headBlock"
+        });
+        expect(error?.name).to.equal("ChainReadFailedError");
+        expect(error?.message).to.contain("stubbed head block read failure");
+    });
+
+    it("the pinned membership read rejects a failed multicall with a ChainReadFailedError that carries the cause", async function () {
+        const h = TestSession.getHarness();
+        await h.lifecycle.start(2, 0);
+        const error = await readPinnedMembershipOutcome(h, {
+            fault: "multicall"
+        });
+        expect(error?.name).to.equal("ChainReadFailedError");
+        expect(error?.message).to.contain("stubbed multicall read failure");
+    });
+
+    it("the pinned membership read passes a revert with data through unchanged", async function () {
+        const h = TestSession.getHarness();
+        await h.lifecycle.start(2, 0);
+        const error = await readPinnedMembershipOutcome(h, {
+            fault: "multicallRevert"
+        });
+        expect(error?.name).to.not.equal("ChainReadFailedError");
+        expect(error?.code).to.equal("CALL_EXCEPTION");
+        expect(error?.hasRevertData).to.equal(true);
     });
 
     it("authoritative slash recovery rejects exhausted chain log queries", async function () {
-        await assertRecoveredSlashTimestampAndDedup(
-            TestSession.getHarness(),
-            true
-        );
+        await assertRecoveredSlashQueriesExhausted(TestSession.getHarness());
     });
 
     it("joins concurrent calldata recovery onto one chain query", async function () {
@@ -275,31 +316,32 @@ describe("EventSyncService", function () {
             await held.release({ replay: false });
         });
 
-        it("local diamond failure applying a recovered log → recovery rejects with it", async function () {
+        it("handler failure applying a recovered log → recovery rejects with it", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 0);
             const lagging = 2;
             const dropped = await h.rpcStub.dropInboundMessageLogs(lagging);
             const inboundHead = await stageInboundHead(h, lagging);
             await dropped.waitUntilDropped();
-            await h.mirror.failNextUpdate(
-                lagging,
-                "onInboundMessagesProcessed"
-            );
+            const failing =
+                await h.rpcStub.failInboundMessagesProcessedHandler(lagging);
 
-            const probe = await h
-                .control(h.getPeer(lagging))
-                .validation.probeInboundRunRecovery(inboundHead)
-                .request();
+            try {
+                const probe = await h
+                    .control(h.getPeer(lagging))
+                    .validation.probeInboundRunRecovery(inboundHead)
+                    .request();
 
-            expect(probe.threw).to.match(
-                /^Local contract call failed: Error: Local EVM execution failed: revert/
-            );
-            expect(probe.heldBefore).to.equal(false);
-            expect(probe.queryCount).to.equal(1);
-            expect(probe.blockCount).to.equal(null);
-
-            await dropped.release();
+                expect(probe.threw).to.contain(
+                    "stubbed onInboundMessagesProcessed failure"
+                );
+                expect(probe.heldBefore).to.equal(false);
+                expect(probe.queryCount).to.equal(1);
+                expect(probe.blockCount).to.equal(null);
+            } finally {
+                await failing.restore();
+                await dropped.release();
+            }
         });
     });
 
@@ -459,13 +501,15 @@ describe("EventSyncService", function () {
                     .request(),
                 "the held log must not have stored its dispute yet"
             ).to.equal(false);
-            // the handler's first step, before the dispute is stored
-            await h.mirror.failNextUpdate(observerIndex, "onDisputeCommitted");
+            // the in-flight handling fails before the dispute is stored
+            await held.failHandling();
 
             try {
                 await expect(
                     observer.dispute.recoverCommittedDisputes(forkId).request()
-                ).to.be.rejectedWith(/Local EVM execution failed: revert/);
+                ).to.be.rejectedWith(
+                    /stubbed in-flight onDisputeCommitted failure/
+                );
             } finally {
                 await held.release();
             }
@@ -473,14 +517,17 @@ describe("EventSyncService", function () {
             // same failure instead of reporting the window unreadable
             await expect(
                 observer.dispute.recoverCommittedDisputes(forkId).request()
-            ).to.be.rejectedWith(/Local EVM execution failed: revert/);
+            ).to.be.rejectedWith(
+                /stubbed in-flight onDisputeCommitted failure/
+            );
             expect(
                 await observer.query
                     .hasDisputeConfirmation(commitments[0])
                     .request()
             ).to.equal(false);
             await TestSession.settleDetached({
-                expectedErrorIncludes: "Local EVM execution failed: revert"
+                expectedErrorIncludes:
+                    "stubbed in-flight onDisputeCommitted failure"
             });
         });
 
@@ -700,7 +747,7 @@ describe("EventSyncService", function () {
             expect(r).to.deep.equal({ reached: false, headReads: 0 });
         });
 
-        it("a failed head read rejects with its error, no block listener left", async function () {
+        it("a failed head read rejects with a ChainReadFailedError that carries its error, no block listener left", async function () {
             const h = TestSession.getHarness();
             await h.lifecycle.start(3, 0);
             const r = await h.execOnHost(h.getPeer(0), async (sm) => {
@@ -732,7 +779,7 @@ describe("EventSyncService", function () {
                     listenersAfter: await provider.listenerCount("block")
                 };
             });
-            expect(r.error).to.equal("head read failed");
+            expect(r.error).to.equal("chain read failed: head read failed");
             expect(r.listenersAfter).to.equal(r.listenersBefore);
         });
 
@@ -1057,7 +1104,6 @@ describe("EventSyncService", function () {
             "DisputeCommittedWithAuditingData",
             "ChainSlashed",
             "DisputeReducedResultCommitted",
-            "WithdrawalsUpdated",
             "ChannelStorageCleared",
             "DisputeKilled",
             "InboundMessagesProcessed"

@@ -7,7 +7,20 @@ import type {
 } from "./customRpc/harnessControl/HarnessControlRpc";
 
 import { HarnessDebug } from "./HarnessDebug";
+import {
+    FLOW_BENCH_FIRST_ADDRESS_SLOT,
+    FLOW_BENCH_LAST_ADDRESS_SLOT,
+    flowBenchConfig,
+    flowBenchFile,
+    type FlowBenchLabels,
+    flowBenchPeer,
+    type FlowBenchPeer,
+    flowBenchProxies,
+    provenAddresses,
+    writeFlowBench
+} from "./lightClient/node/flowBench";
 import { RpcNodeProxy } from "./node/RpcNodeProxy";
+import { startProxyWithoutLightClient } from "./node/RpcNodeWithoutLightClient";
 import { RootCreationControl } from "./runtimeRpc/RootCreationControl";
 import { DEFAULT_MAX_CHANNEL_PARTICIPANTS } from "../../scripts/V1/deploy";
 import {
@@ -50,13 +63,13 @@ import { connectStateChannelManager } from "@/utils/stateChannelManager";
 import type { HostExecModules } from "@test/fixtures/customRpc/harnessControl/services/scenario/ScenarioRpcMethods";
 import { AssertActions } from "@test/harness/actions/assert/AssertActions";
 import { ByzantineActions } from "@test/harness/actions/ByzantineActions";
+import { ChainReadsActions } from "@test/harness/actions/ChainReadsActions";
 import { ContextActions } from "@test/harness/actions/ContextActions";
 import { DisputeOrchestrator } from "@test/harness/actions/DisputeOrchestrator";
 import { DisputeTamperingActions } from "@test/harness/actions/DisputeTamperingActions";
 import { EventActions } from "@test/harness/actions/EventActions";
 import { JoinActions } from "@test/harness/actions/JoinActions";
 import { LifecycleActions } from "@test/harness/actions/lifecycle/LifecycleActions";
-import { MirrorActions } from "@test/harness/actions/MirrorActions";
 import { NetworkController } from "@test/harness/actions/NetworkController";
 import { RPCActions } from "@test/harness/actions/RPCActions";
 import { RpcStubActions } from "@test/harness/actions/rpcStubActions";
@@ -152,7 +165,7 @@ export class PeerTestHarness<
     public tamper!: DisputeTamperingActions<THost>;
     public rpc!: RPCActions<THost>;
     public rpcStub!: RpcStubActions<THost>;
-    public mirror!: MirrorActions<THost>;
+    public chainReads!: ChainReadsActions<THost>;
     public contextApi!: ContextActions<THost>;
     public scenario!: ScenarioActions<THost>;
     public readonly debug: HarnessDebug<THost>;
@@ -269,7 +282,7 @@ export class PeerTestHarness<
         this.tamper = new DisputeTamperingActions(this, this.logger);
         this.rpc = new RPCActions(this, this.logger);
         this.rpcStub = new RpcStubActions(this, this.logger);
-        this.mirror = new MirrorActions(this);
+        this.chainReads = new ChainReadsActions(this);
         this.contextApi = new ContextActions(this, this.logger);
         this.scenario = new ScenarioActions(this, this.logger);
         this.debug = new HarnessDebug(this);
@@ -288,10 +301,8 @@ export class PeerTestHarness<
         // LOCAL_DISCOVERY_REGISTRY_URL, …) and any explicit `configOverrides`
         // still win over it — and the merged result flows into the worker's
         // setup payload.
-        this.harnessConfig = createConfig(
-            options?.configOverrides || {},
-            testConfig
-        );
+        const configOverrides = flowBenchConfig(options?.configOverrides || {});
+        this.harnessConfig = createConfig(configOverrides, testConfig);
 
         const resolvedTimeConfig: TimeConfig = resolveTestTimeConfig(
             options?.timeConfig
@@ -314,13 +325,17 @@ export class PeerTestHarness<
                 DEFAULT_HARNESS_DISPUTE_EXECUTION_GAS_LIMIT,
             autoConnect: options?.autoConnect !== false,
             peerSetupConcurrency: options?.peerSetupConcurrency,
-            configOverrides: options?.configOverrides || {},
+            configOverrides,
             customPrecompiles: options?.customPrecompiles || [],
             customRpcManifest: options?.customRpcManifest,
             hostRootManifest: options?.hostRootManifest,
             executorCallGasLimitByPeer: options?.executorCallGasLimitByPeer,
-            rpcNodeProxiesByPeer: options?.rpcNodeProxiesByPeer,
-            rpcNodeProxiesCutAtStart: options?.rpcNodeProxiesCutAtStart
+            rpcNodeProxiesByPeer: flowBenchProxies(
+                options?.rpcNodeProxiesByPeer
+            ),
+            rpcNodeProxiesCutAtStart: options?.rpcNodeProxiesCutAtStart,
+            rpcNodeProxiesWithoutLightClient:
+                options?.rpcNodeProxiesWithoutLightClient
         };
         if (
             !this.options.timeConfig?.agreementTime ||
@@ -697,7 +712,6 @@ export class PeerTestHarness<
             onDisputeCommitted: sinon.spy(),
             onChainSlashed: sinon.spy(),
             onDisputeReducedResultCommitted: sinon.spy(),
-            onWithdrawalsUpdated: sinon.spy(),
             onChannelStorageCleared: sinon.spy(),
             onDisputeKilled: sinon.spy(),
             onInboundMessagesProcessed: sinon.spy()
@@ -1004,6 +1018,9 @@ export class PeerTestHarness<
         this.connectionBarrier.clear();
         this.eventCountsBarrier.clear();
 
+        const benchFile = flowBenchFile();
+        if (benchFile) await this.writeFlowBench(benchFile);
+
         const disposePromises = this.peers.map(async (peer) => {
             try {
                 peer.logger.verbose("Cleaning up peer", {
@@ -1090,14 +1107,72 @@ export class PeerTestHarness<
         if (count === 0) return [];
         if (!nodeUrl)
             throw new Error("RPC node proxies need the test node URL");
+        const withoutLightClient =
+            this.options.rpcNodeProxiesWithoutLightClient?.[index] ?? [];
         const proxies = await Promise.all(
-            Array.from({ length: count }, () => RpcNodeProxy.start(nodeUrl))
+            Array.from({ length: count }, (_, position) =>
+                withoutLightClient.includes(position)
+                    ? startProxyWithoutLightClient(nodeUrl)
+                    : RpcNodeProxy.start(nodeUrl)
+            )
         );
         for (const position of this.options.rpcNodeProxiesCutAtStart?.[index] ??
             [])
             proxies[position].cut();
         this.rpcNodeProxies.set(index, proxies);
         return proxies;
+    }
+
+    /** What each peer's runtime asked the node and how its light client answered, before the peers go. */
+    private async writeFlowBench(file: string): Promise<void> {
+        const peers = await Promise.all(
+            this.peers.map(async (peer) =>
+                flowBenchPeer(
+                    peer.index,
+                    peer.address,
+                    this.rpcNodeProxies.get(peer.index) ?? [],
+                    await this.control(peer)
+                        .lightClient.getCounts()
+                        .request()
+                        .catch(() => null),
+                    await this.control(peer)
+                        .lightClient.getHostLoop()
+                        .request()
+                        .catch(() => null)
+                )
+            )
+        );
+        writeFlowBench(
+            file,
+            peers,
+            await this.flowBenchLabels(peers).catch(() => null),
+            this.harnessConfig
+        );
+    }
+
+    /** What the chain holds for the addresses the peers' proofs name, while the node still runs. */
+    private async flowBenchLabels(
+        peers: FlowBenchPeer[]
+    ): Promise<FlowBenchLabels> {
+        const stateChannelManager = (
+            await this.channelManager.getAddress()
+        ).toLowerCase();
+        const managerAddressSlots: Record<number, string> = {};
+        for (
+            let slot = FLOW_BENCH_FIRST_ADDRESS_SLOT;
+            slot <= FLOW_BENCH_LAST_ADDRESS_SLOT;
+            slot++
+        )
+            managerAddressSlots[slot] = ethers
+                .dataSlice(
+                    await this.provider.getStorage(stateChannelManager, slot),
+                    12
+                )
+                .toLowerCase();
+        const hasCode: Record<string, boolean> = {};
+        for (const address of provenAddresses(peers))
+            hasCode[address] = (await this.provider.getCode(address)) !== "0x";
+        return { stateChannelManager, managerAddressSlots, hasCode };
     }
 
     /** The RPC node proxies of a peer set up with `rpcNodeProxiesByPeer`, in PROVIDER_URLS order. */
