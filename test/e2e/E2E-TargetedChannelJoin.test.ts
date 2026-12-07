@@ -872,9 +872,18 @@ describe("E2E: Targeted channel join", function () {
             expect(String(higherResult.error)).to.contain(
                 "transaction execution reverted"
             );
-            expect(
-                await higher.stub.getOpeningSubmissionRejections().request()
-            ).to.deep.equal(["RaceConditionOpenChannelExpired"]);
+            // the replay that names the revert runs detached from the connect
+            let rejections: string[] = [];
+            await waitFor(
+                async () =>
+                    (rejections = await higher.stub
+                        .getOpeningSubmissionRejections()
+                        .request()).length > 0,
+                h.event.protocolEventTimeoutMs()
+            );
+            expect(rejections).to.deep.equal([
+                "RaceConditionOpenChannelExpired"
+            ]);
             // The target stays selected and unopened, and the revert is not
             // the lower peer's fault.
             expect(await higher.query.getChannelId().request()).to.equal(
