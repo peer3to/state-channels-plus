@@ -1985,12 +1985,20 @@ async function withHeadOnlyOnSecondNode(
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
         proxies[0].holdNotifications("eth_subscription");
         const provider = newProvider(nodes, logger);
+        let pushedHead = -1;
+        await provider.on("block", (blockNumber: number) => {
+            pushedHead = Math.max(pushedHead, blockNumber);
+        });
         await untilHeadSubscribed(proxies);
-        const pushedBefore = proxies[1].sentNotifications.length;
         const block = await mineTransferBlock(node);
-        await waitFor(() => proxies[1].sentNotifications.length > pushedBefore);
+        // only the second node pushes, so its head reached the block
+        await waitFor(() => pushedHead >= block);
         proxies[0].answerRequests("eth_getBlockByNumber", null);
-        await stage({ provider, proxies, block });
+        try {
+            await stage({ provider, proxies, block });
+        } finally {
+            await provider.removeAllListeners("block");
+        }
     });
 }
 
@@ -2008,7 +2016,8 @@ export async function assertBlockMissingOnNodeWithNoHeadFailsOverBelowAnotherNod
 
 export async function assertBlockMissingOnNodeWithNoHeadAboveEveryHeadIsAnswer(): Promise<void> {
     await withHeadOnlyOnSecondNode(async ({ provider, proxies, block }) => {
-        const read = await provider.getBlock(block + 1);
+        // far above any head: a node that seals on an interval mines the next ones
+        const read = await provider.getBlock(block + 1_000_000);
 
         // above every pushed head the block is not mined yet: no failover
         expect(read).to.equal(null);
