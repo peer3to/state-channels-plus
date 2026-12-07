@@ -16,7 +16,8 @@ current snapshot hash and fork id. The oracles are receipt events (`ChannelOpene
 `getChannelBalance`, `getPendingParticipants`). Signature-order independence, threshold
 shortfalls, duplicate and zero channel ids, a zero-amount open, and the join deadline expiry are
 each covered; the deepest test extracts the forced inbound JOIN message from the join receipt and
-replays it against a raw `MathStateMachine` to confirm membership and balance effects.
+replays it against a fresh `MathStateMachine` no manager is bound to (the manager's own machine
+takes writes only from the manager) to confirm membership and balance effects.
 Deposit-adapter composition (atomic vs partial), calldata posting, and disputed-fork join gates
 are out of scope. The permutation pool has since been atomized: the former two-scenario bundles
 are now single-scenario IDs (duplicate vs zero channel id, per-gate join reverts), and each half

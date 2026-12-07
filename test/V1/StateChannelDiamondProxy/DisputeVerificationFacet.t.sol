@@ -247,7 +247,10 @@ contract DisputeVerificationFacetTest is DiamondHarness {
     function setUp() public {
         diamond = deployDiamond();
         verificationHarness = new InboundVerificationHarness();
-        outputHarness = new DisputeOutputStateHarness(stateMachine, address(utilityFacet));
+        // The diamond's machine takes writes only from the diamond: the harness gets one of its own.
+        outputHarness = new DisputeOutputStateHarness(
+            new MathStateMachine(SM_GAS_LIMIT, MAX_CHANNEL_PARTICIPANTS), address(utilityFacet)
+        );
     }
 
     // reduce() reads no participant set: the disputes' listed slashes stay candidates, deduplicated, even with no
@@ -1542,10 +1545,11 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         participants[2] = address(0xA3);
     }
 
-    /// A local executor over the suite's machine; `gasLimit` 0 keeps the default dispute budget.
+    /// A local executor over a Math machine of its own (the diamond's machine takes writes only from
+    /// the diamond); `gasLimit` 0 keeps the default dispute budget.
     function _deployLocalDisputeExecutor(uint256 gasLimit) internal returns (LocalDisputeExecutor) {
         return new LocalDisputeExecutor(
-            address(stateMachine),
+            address(new MathStateMachine(SM_GAS_LIMIT, MAX_CHANNEL_PARTICIPANTS)),
             address(new DisputeVerificationFacet()),
             address(new StateProofFacet()),
             address(utilityFacet),

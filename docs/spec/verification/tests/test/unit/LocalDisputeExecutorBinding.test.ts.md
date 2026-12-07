@@ -6,7 +6,7 @@ Exercises: [LocalDisputeExecutor.sol](../../../../implementation/source/contract
 ## Overview
 
 Twelve cases over the two local contracts the runtime binds. Two read the generated
-`LocalDisputeExecutor__factory.abi`: it declares exactly the seven functions that run the state
+`LocalDisputeExecutor__factory.abi`: it declares exactly the eight functions that run the state
 machine, and neither `getStateSnapshot` nor `getParticipants`, so no chain getter is offered against
 the executor's empty storage.
 
@@ -26,7 +26,7 @@ the forge suite of the dispute verification facet.
 
 ## Tests
 
-- `declares exactly the seven functions that run the state machine`: UNIT-TEST-LOCAL-DISPUTE-EXECUTOR-3-RMWJ6M.P1
+- `declares exactly the eight functions that run the state machine`: UNIT-TEST-LOCAL-DISPUTE-EXECUTOR-3-RMWJ6M.P1
 - `declares no chain getter, which would read the executor's empty storage`: UNIT-TEST-LOCAL-DISPUTE-EXECUTOR-3-RMWJ6M.P2
 - `every check the binding offers is a pure function of the UtilityFacet ABI`: UNIT-TEST-UTILITY-FACET-4-FQS5FG.P7
 - `hasDisputeReason: a self-removal dispute has a reason`: UNIT-TEST-UTILITY-FACET-4-FQS5FG.P1

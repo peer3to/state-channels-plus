@@ -10,12 +10,16 @@ import "./utils/GeneralUtils.sol";
 
 /**
  * @title LocalDisputeExecutor
- * @dev Local-only executor of the checks that run the state machine: the dispute computations and the outbound
- * and block-structure verifications. It runs the facets' code over supplied data against its own state machine
- * instance; it holds no copy of the chain's channel state and is never deployed on chain.
+ * @dev Local-only executor of the checks that run the state machine: the canonical local transition, the dispute
+ * computations and the outbound and block-structure verifications. It runs the facets' code over supplied data
+ * against its own state machine instance (the canonical transition, against the replicated machine it is given);
+ * it holds no copy of the chain's channel state and is never deployed on chain.
  * It has no routes, no fallback and no chain getters; the SDK binds it with its own ABI.
  */
 contract LocalDisputeExecutor is StateChannelCommon {
+    /// Marks where a replayed transition starts, after its state was set.
+    event StateTransitionStarted();
+
     constructor(
         address _stateMachineImplementation,
         address _disputeVerificationFacet,
@@ -28,6 +32,19 @@ contract LocalDisputeExecutor is StateChannelCommon {
         stateProofFacetAddress = _stateProofFacet;
         utilityFacetAddress = _utilityFacet;
         gasLimit = _disputeExecutionGasLimitOrDefault(_disputeExecutionGasLimit);
+    }
+
+    /// Every canonical local transition of the replicated `stateMachine` runs here, as the chain
+    /// replays it: `setState` of its current state, then `stateTransition(_tx)`, in one call, so
+    /// what `setState` touched is warm as on chain. The logs after `StateTransitionStarted` are the
+    /// transition's own.
+    function replayStateTransition(AStateMachine stateMachine, Transaction memory _tx)
+        external
+        returns (bool, Message[] memory)
+    {
+        stateMachine.setState(stateMachine.getState());
+        emit StateTransitionStarted();
+        return _runStateTransition(stateMachine, _tx);
     }
 
     function computeDisputeOutputSnapshotData(

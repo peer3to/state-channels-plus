@@ -12,7 +12,7 @@ import Clock from "@/Clock";
 import { ContractExecutor, type AContractExecutor } from "@/evm";
 import { tryDecodeCustomError } from "@/utils/evmErrorHandler";
 import { EVM } from "@ethereumjs/evm";
-import { Address } from "@ethereumjs/util";
+import { Address, bytesToBigInt } from "@ethereumjs/util";
 import { expect } from "chai";
 import { ethers } from "hardhat";
 
@@ -39,13 +39,23 @@ describe("ContractExecutor", function () {
         contractExecutor.executeCall(data, getMixedCaseContractAddress());
     const simulateContractCall = (data: string | Uint8Array) =>
         contractExecutor.simulateCall(data, getMixedCaseContractAddress());
-    const createLogOnlyInitCode = (topic: string) => {
-        const runtime = `0x602a6000527f${topic.slice(2)}60206000a160006000f3`;
-        const runtimeBytes = ethers.getBytes(runtime);
-        const runtimeSize = runtimeBytes.length.toString(16).padStart(2, "0");
+    // Init code that deploys `runtime` (under 256 bytes) as the contract's code.
+    const createInitCode = (runtime: string) => {
+        const runtimeSize = ethers
+            .dataLength(runtime)
+            .toString(16)
+            .padStart(2, "0");
         const header = `0x60${runtimeSize}600c60003960${runtimeSize}6000f3`;
         return `${header}${runtime.slice(2)}`;
     };
+    const createLogOnlyInitCode = (topic: string) =>
+        createInitCode(`0x602a6000527f${topic.slice(2)}60206000a160006000f3`);
+    // Runs `probe` between two GAS readings and returns the gas it spent,
+    // with the PUSH/POP/GAS around it.
+    const createGasProbeInitCode = (probe: string) =>
+        createInitCode(`0x5a${probe}5a900360005260206000f3`);
+    const probeGas = async (address: string) =>
+        BigInt((await contractExecutor.executeCall("0x", address)).returnValue);
 
     // Deploy the SimpleNumberStorage contract
     before(async function () {
@@ -200,6 +210,162 @@ describe("ContractExecutor", function () {
         )[0];
 
         expect(afterValue).to.equal(beforeValue);
+    });
+
+    it("keeps the EVM journal the same size over many calls and simulations", async function () {
+        const setValueFunction =
+            SimpleNumberStorage.interface.getFunction("setValue");
+        const journal = evm.journal as any;
+        const journalSize = () => ({
+            diffs: journal.journalDiff.length,
+            touched: journal.touched.size,
+            journalHeight: journal.journalHeight
+        });
+        await executeContractCall(
+            SimpleNumberStorage.interface.encodeFunctionData(setValueFunction, [
+                1n
+            ])
+        );
+        const afterOneCall = journalSize();
+
+        for (let i = 2n; i < 50n; i++) {
+            const data = SimpleNumberStorage.interface.encodeFunctionData(
+                setValueFunction,
+                [i]
+            );
+            await executeContractCall(data);
+            await simulateContractCall(data);
+        }
+
+        expect(journalSize()).to.deep.equal(afterOneCall);
+        expect(afterOneCall).to.deep.equal({
+            diffs: 1,
+            touched: 0,
+            journalHeight: 0
+        });
+
+        await contractExecutor.deploy(
+            createLogOnlyInitCode(ethers.id("Deployed()"))
+        );
+        expect(journalSize()).to.deep.equal(afterOneCall);
+    });
+
+    it("starts every call with the slots an earlier call read cold", async function () {
+        // PUSH1 0, SLOAD, POP: a cold SLOAD costs 2,100 and a warm one 100,
+        // plus 3 + 2 + 2 for PUSH1, POP and the closing GAS.
+        const probe = await contractExecutor.deploy(
+            createGasProbeInitCode("60005450")
+        );
+
+        expect(await probeGas(String(probe.createdAddress))).to.equal(2_107n);
+        expect(await probeGas(String(probe.createdAddress))).to.equal(2_107n);
+    });
+
+    it("starts every call with its origin, its target and the built-in precompiles warm", async function () {
+        // ORIGIN, BALANCE, POP; ADDRESS, BALANCE, POP; then a STATICCALL to
+        // sha256 (0x02) with no input and POP. Warm, each BALANCE and the
+        // call's access cost 100 and sha256 60; the opcodes around them cost
+        // 2 + 2 + 2 + 2 + 4 * 3 + 3 + 2 + 2 + 2 (ORIGIN, POP, ADDRESS, POP,
+        // the four zero PUSH1, PUSH1 2, GAS, POP and the closing GAS). Each
+        // cold one would cost 2,500 more.
+        const probe = await contractExecutor.deploy(
+            createGasProbeInitCode("323150303150600060006000600060025afa50")
+        );
+
+        expect(await probeGas(String(probe.createdAddress))).to.equal(389n);
+        expect(await probeGas(String(probe.createdAddress))).to.equal(389n);
+    });
+
+    it("leaves an integrator's custom precompile cold in every call", async function () {
+        const executor = new ContractExecutor(
+            await EVM.create({
+                customPrecompiles: [
+                    {
+                        address: Address.fromString(
+                            "0x0000000000000000000000000000000000001000"
+                        ),
+                        function: async () => ({
+                            executionGasUsed: 0n,
+                            returnValue: new Uint8Array()
+                        })
+                    }
+                ]
+            })
+        );
+        // A STATICCALL to 0x1000 with no input and POP: the cold access costs
+        // 2,600, and the four zero PUSH1, PUSH2, GAS, POP and the closing GAS
+        // 4 * 3 + 3 + 2 + 2 + 2.
+        const address = String(
+            (
+                await executor.deploy(
+                    createGasProbeInitCode("60006000600060006110005afa50")
+                )
+            ).createdAddress
+        );
+        const gas = async () =>
+            BigInt((await executor.executeCall("0x", address)).returnValue);
+
+        expect(await gas()).to.equal(2_621n);
+        expect(await gas()).to.equal(2_621n);
+    });
+
+    it("drops the writes of a call or simulation an EVM-thrown error ended and keeps working", async function () {
+        const precompileAddress = Address.fromString(
+            "0x0000000000000000000000000000000000001000"
+        );
+        let rejectPrecompile = false;
+        const throwingEvm = await EVM.create({
+            customPrecompiles: [
+                {
+                    address: precompileAddress,
+                    function: async () => {
+                        if (rejectPrecompile)
+                            throw new Error("precompile rejected");
+                        return {
+                            executionGasUsed: 0n,
+                            returnValue: new Uint8Array()
+                        };
+                    }
+                }
+            ]
+        });
+        const executor = new ContractExecutor(throwingEvm);
+        // SSTORE(0, CALLDATALOAD(0)), then CALL the precompile with no input.
+        const runtime = `0x600035600055600060006000600060007300${"00".repeat(17)}10005af15000`;
+        const address = String(
+            (await executor.deploy(createInitCode(runtime))).createdAddress
+        );
+        const word = (value: bigint) =>
+            ethers.AbiCoder.defaultAbiCoder().encode(["uint256"], [value]);
+        const slot = async () =>
+            bytesToBigInt(
+                await throwingEvm.stateManager.getContractStorage(
+                    Address.fromString(address),
+                    new Uint8Array(32)
+                )
+            );
+
+        await executor.executeCall(word(7n), address);
+        rejectPrecompile = true;
+        let error: unknown;
+        await executor.executeCall(word(9n), address).catch((e) => {
+            error = e;
+        });
+
+        expect(String(error)).to.contain("precompile rejected");
+        expect(await slot()).to.equal(7n);
+        expect((throwingEvm.journal as any).journalHeight).to.equal(0);
+        // a simulation's open frames sit above its own checkpoint
+        error = undefined;
+        await executor.simulateCall(word(10n), address).catch((e) => {
+            error = e;
+        });
+        expect(String(error)).to.contain("precompile rejected");
+        expect(await slot()).to.equal(7n);
+        expect((throwingEvm.journal as any).journalHeight).to.equal(0);
+        rejectPrecompile = false;
+        await executor.executeCall(word(11n), address);
+        expect(await slot()).to.equal(11n);
     });
 
     it("should not expand the underlying EVM DB on simulated mutating calls", async function () {

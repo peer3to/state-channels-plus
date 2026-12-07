@@ -7,8 +7,15 @@ import "./types/MessageTypeHashes.sol";
 /// transition runs, so an under-funded replay never produces a verdict.
 error ErrorInsufficientGasForStateTransition(uint256 required, uint256 granted);
 
+/// Only the manager bound to this machine may write its state.
+error ErrorOnlyStateChannelManager(address caller);
+
+/// The machine is already bound to a manager.
+error ErrorStateChannelManagerAlreadyBound(address manager);
+
 abstract contract AStateMachine {
     Transaction _tx; // This should be used instead of msg.sender at least for now
+    // The manager that writes this machine's state; unset until one binds it.
     address _stateChannelManager;
     bool _nonreentrant;
     uint256 gasLimit;
@@ -131,6 +138,15 @@ abstract contract AStateMachine {
         delete _outboundMessages;
     }
 
+    /// @notice Binds the calling manager: from then on only it may write this machine's state.
+    /// @dev The manager binds its machine when it is deployed. An unbound machine (a peer's local
+    /// replica) accepts any caller. The gas a replay is priced depends on what the machine stored
+    /// before it, so nobody else may write that storage.
+    function bindStateChannelManager() external {
+        if (_stateChannelManager != address(0)) revert ErrorStateChannelManagerAlreadyBound(_stateChannelManager);
+        _stateChannelManager = msg.sender;
+    }
+
     function setState(bytes memory encodedState) external _nonReentrant {
         _setState(encodedState);
         // emit SetStateA(encodedState);
@@ -211,7 +227,27 @@ abstract contract AStateMachine {
         return (success, getOutboundMessages());
     }
 
+    /// Guards an application transition function. A transition reaches it through the machine's own
+    /// call from `stateTransition`, so a bound machine takes it only from itself; every transition
+    /// function that writes the state MUST carry it. An unbound machine accepts any caller.
+    /// The check runs inside the transition's budget, so it costs the same whether the machine is
+    /// bound (on chain) or not (a peer's local replica): both conditions are always evaluated.
+    modifier _onlyTransition() {
+        bool bound = _stateChannelManager != address(0);
+        bool rejected;
+        assembly ("memory-safe") {
+            rejected := and(bound, iszero(eq(caller(), address())))
+        }
+        if (rejected) revert ErrorOnlyStateChannelManager(msg.sender);
+        _;
+    }
+
+    /// Guards every entry point that writes the machine's state: only the bound manager may call
+    /// it (any caller while unbound), and not reentrantly.
     modifier _nonReentrant() {
+        if (_stateChannelManager != address(0) && msg.sender != _stateChannelManager) {
+            revert ErrorOnlyStateChannelManager(msg.sender);
+        }
         require(!_nonreentrant, "ReentrancyGuard: reentrant call");
         _nonreentrant = true;
         _;

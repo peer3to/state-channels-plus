@@ -5,7 +5,7 @@ Exercises: [ContractExecutor.ts](../../../../implementation/source/src/evm/contr
 
 ## Overview
 
-Covers inline execution, dedicated Node workers, supplied and runtime clocks, constructor time, simulation rollback, and the factory before Clock initialization.
+Covers inline execution, dedicated Node workers, supplied and runtime clocks, constructor time, simulation rollback, the factory before Clock initialization, and each call as one transaction: journal bookkeeping that stays bounded, cold slots, a warm origin, target and built-in precompiles and a cold custom precompile in every call, and the unwinding of a call an EVM-thrown error ended.
 
 ## Tests
 
@@ -14,6 +14,11 @@ Covers inline execution, dedicated Node workers, supplied and runtime clocks, co
 - `should successfully set state using bytes`: none
 - `should return RPC-style logs`: none
 - `should simulate a mutating call without persisting it`: none
+- `keeps the EVM journal the same size over many calls and simulations`: UNIT-TEST-CONTRACT-EXECUTOR-4-77QXWA.P1, UNIT-TEST-CONTRACT-EXECUTOR-4-77QXWA.P2
+- `starts every call with the slots an earlier call read cold`: UNIT-TEST-CONTRACT-EXECUTOR-4-77QXWA.P3, REQ-ENFSM-1-DKJCY2.T1.P27
+- `starts every call with its origin, its target and the built-in precompiles warm`: UNIT-TEST-CONTRACT-EXECUTOR-4-77QXWA.P4, REQ-ENFSM-1-DKJCY2.T1.P28
+- `leaves an integrator's custom precompile cold in every call`: UNIT-TEST-CONTRACT-EXECUTOR-4-77QXWA.P6
+- `drops the writes of a call or simulation an EVM-thrown error ended and keeps working`: UNIT-TEST-CONTRACT-EXECUTOR-4-77QXWA.P5, UNIT-TEST-CONTRACT-EXECUTOR-4-77QXWA.P7
 - `should not expand the underlying EVM DB on simulated mutating calls`: none
 - `should expand the underlying EVM DB on canonical mutating calls`: none
 - `should make simulations wait while a canonical call holds the mutex`: none

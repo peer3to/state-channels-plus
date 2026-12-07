@@ -525,16 +525,21 @@ budget, and twice the manager's replay requirement, all read once at host start 
 2026-09-27). The replay requirement funds the transition's stipend and the machine's fixed setup
 only; deleting the previous transition's outbound messages and copying the input come on top and
 cost at most about one more budget, so twice the requirement keeps a local transition from being
-refused where a funded chain replay runs it, within the chain's block gas limit. The rest of a
+refused where a funded chain replay runs it, within the chain's block gas limit. Since 2026-12-06
+the local transition also sets its pre-state in the same call, as the replay does; that cost grows
+with the state and must fit in what the grant leaves, so a state too large for it is refused
+locally (a raised error, never a verdict) where a chain replay funded by its own estimate could
+still run. The rest of a
 dispute call (proof checks, restoring the machine's state) is funded on chain through the sender's
 estimate, and the local call gets no such addition. A local predicate whose work does not fit the
 granted gas fails locally; the error propagates without a chain fallback ([`REQ-MIRROR-4-YFM94G` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-yfm94g)), so the consequence is failed local audit work, not a false verdict. A local state transition has no chain answer to fall back to. Until
 2026-09-27 every failed local `stateTransition` was read as an invalid transition, so a node whose
 local call was under-funded, whose call frame ran out of gas outside the transition, or whose
 executor failed would build a fraud proof against an honest author, and could start a dispute on
-it. Now only a failure inside the EVM within the full budget is an invalid transition
-(`isInvalidStateTransitionError`); every other failure is thrown, the block ingest restores its
-state, and no fraud proof or dispute follows
+it. Now the local transition runs in the replay's shape through the local dispute executor, and only a
+failure inside the machine within the full budget, as that call returns it, is an invalid
+transition; every error of the call is thrown, the block ingest restores its state, and no fraud
+proof or dispute follows
 ([`REQ-ENFSM-1-DKJCY2` (Injected context, bounded gas)](../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2)). Residual: a node whose local environment
 keeps failing cannot judge that block and falls behind until it is fixed; the other peers judge it,
 so this is a liveness cost for that node, never a wrong slash. The floor can exceed a dispute transaction's budget, so a local call can do
