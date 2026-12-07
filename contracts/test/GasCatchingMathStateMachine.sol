@@ -11,7 +11,7 @@ contract GasCatchingMathStateMachine is MathStateMachine {
         MathStateMachine(_gasLimit, _maxChannelParticipants)
     {}
 
-    function addIfCheap(uint256 readGas) public {
+    function addIfCheap(uint256 readGas) public _onlyTransition {
         require(_tx.header.participant == getNextToWrite(), "GasCatchingMathStateMachine: only next player");
         try this.readNumber{gas: readGas}() {
             add(1);

@@ -3200,7 +3200,9 @@ join.
 [`AStateMachine`](../implementation/source/contracts/V1/AStateMachine.sol.md) hooks (no ambient
 context, canonical serialization and round-trip, complete mapping enumeration, deterministic
 transitions, balance algebra, admission and top-up, and routing `getNextToWriteOf(bytes)` through a
-state-machine diamond, without which every timeout audit throws) have no generic conformance check.
+state-machine diamond, without which every timeout audit throws, and guarding every transition function
+with `_onlyTransition`, without which anyone can write a bound machine's storage) have no generic
+conformance check.
 The protocol trusts every application contract to meet them.
 
 **Proposed direction:** Ship a reusable conformance suite an integrator runs against its own state

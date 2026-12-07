@@ -8,5 +8,5 @@ Compares the canonical local transition (`EvmDiamondStateMachine.stateTransition
 
 ## Tests
 
-- `classifies a transition as the chain does just below, at and above its on-chain cost`: REQ-ENFSM-1-DKJCY2.T1.P2, REQ-ENFSM-1-DKJCY2.T1.P3, INTEGRATION-TEST-ENFSM-1-4MEQ8R.P1
+- `classifies a transition as the chain does just below, at and above its on-chain cost`: REQ-ENFSM-1-DKJCY2.T1.P2, REQ-ENFSM-1-DKJCY2.T1.P3, INTEGRATION-TEST-ENFSM-1-4MEQ8R.P1, INV-ENFSM-1-762ACD.T2.P13
 - `leaves the chain's post-state after a transition whose result depends on gas`: REQ-ENFSM-1-DKJCY2.T1.P29

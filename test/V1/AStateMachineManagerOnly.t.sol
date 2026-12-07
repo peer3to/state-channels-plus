@@ -94,6 +94,23 @@ contract AStateMachineManagerOnlyTest is DiamondHarness {
         stateMachine.removeParticipant(address(0xA11CE));
     }
 
+    function test_add_rejectsAnOutsider() public {
+        vm.prank(address(diamond));
+        stateMachine.setState(_encodedState());
+        _expectOutsiderRejected();
+        stateMachine.add(1);
+    }
+
+    // With no participants `getNextToWrite` names the transaction's own author, so the turn check
+    // alone would let anyone write.
+    function test_add_rejectsAnOutsiderWhenTheStateHasNoParticipants() public {
+        MathState memory empty;
+        vm.prank(address(diamond));
+        stateMachine.setState(abi.encode(empty));
+        _expectOutsiderRejected();
+        stateMachine.add(1);
+    }
+
     function test_executeStateTransition_managerStillWritesTheMachine() public {
         vm.prank(address(diamond));
         (bool success, bytes memory encodedModifiedState,) =

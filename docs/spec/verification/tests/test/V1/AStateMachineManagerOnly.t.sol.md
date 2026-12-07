@@ -10,7 +10,9 @@ A Foundry suite for the rule that only the manager writes its machine's state. I
 again from another account reverts with `ErrorStateChannelManagerAlreadyBound`. Each entry point
 that writes the machine's state (`setState`, `getNextToWriteOf`, `stateTransition`,
 `processInboundMessage`, `joinChannel`, `slashParticipant`, `removeParticipant`), called from
-another account, reverts with `ErrorOnlyStateChannelManager` naming that account. The manager's
+another account, reverts with `ErrorOnlyStateChannelManager` naming that account, and so does a
+direct call of the application transition `add(1)` from another account, both over a state with
+participants and over one with none (where the turn check alone would pass). The manager's
 `executeStateTransition` (pranked as the diamond, as its fraud-proof facets call it) still sets the
 state and runs `add(1)`, and the machine holds the sum 1 afterwards. A fresh Math machine no manager
 is bound to takes `setState` from any account.
@@ -27,3 +29,5 @@ is bound to takes `setState` from any account.
 - `test_removeParticipant_rejectsAnOutsider`: INV-ENFSM-1-762ACD.T2.P8
 - `test_executeStateTransition_managerStillWritesTheMachine`: INV-ENFSM-1-762ACD.T2.P9
 - `test_setState_unboundMachineAcceptsAnyCaller`: INV-ENFSM-1-762ACD.T2.P10
+- `test_add_rejectsAnOutsider`: INV-ENFSM-1-762ACD.T2.P11
+- `test_add_rejectsAnOutsiderWhenTheStateHasNoParticipants`: INV-ENFSM-1-762ACD.T2.P12

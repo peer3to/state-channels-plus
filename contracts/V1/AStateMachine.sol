@@ -227,6 +227,21 @@ abstract contract AStateMachine {
         return (success, getOutboundMessages());
     }
 
+    /// Guards an application transition function. A transition reaches it through the machine's own
+    /// call from `stateTransition`, so a bound machine takes it only from itself; every transition
+    /// function that writes the state MUST carry it. An unbound machine accepts any caller.
+    /// The check runs inside the transition's budget, so it costs the same whether the machine is
+    /// bound (on chain) or not (a peer's local replica): both conditions are always evaluated.
+    modifier _onlyTransition() {
+        bool bound = _stateChannelManager != address(0);
+        bool rejected;
+        assembly ("memory-safe") {
+            rejected := and(bound, iszero(eq(caller(), address())))
+        }
+        if (rejected) revert ErrorOnlyStateChannelManager(msg.sender);
+        _;
+    }
+
     /// Guards every entry point that writes the machine's state: only the bound manager may call
     /// it (any caller while unbound), and not reentrantly.
     modifier _nonReentrant() {
