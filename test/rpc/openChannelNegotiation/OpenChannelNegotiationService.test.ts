@@ -475,6 +475,15 @@ describe("OpenChannelNegotiationService", function () {
         expect(result.unprovenUnopenedOutcome).to.equal("retry");
     });
 
+    it("an opening expiry check whose read gets no answer keeps the attempt and checks again", async function () {
+        const result = await probeTargetedNegotiationRaces();
+
+        expect(result.unprovenExpiryUnansweredRetained).to.equal(true);
+        expect(result.unprovenExpiryRechecked).to.equal(true);
+        // The answered recheck finds the channel unopened and ends it.
+        expect(result.unprovenUnopenedOutcome).to.equal("retry");
+    });
+
     it("a receipt that fails after its attempt ended is logged as not current and leaves no detached rejection", async function () {
         const result = await probeTargetedNegotiationRaces();
 

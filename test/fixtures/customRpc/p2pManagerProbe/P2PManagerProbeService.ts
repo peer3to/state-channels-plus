@@ -524,6 +524,9 @@ export type TargetedNegotiationRaceProbe = {
     unprovenOpenedOutcome: string;
     /** An unproven failure whose opening never lands, ended by its expiry. */
     unprovenUnopenedRetained: boolean;
+    /** The expiry read got no answer: the attempt stays and is checked again. */
+    unprovenExpiryUnansweredRetained: boolean;
+    unprovenExpiryRechecked: boolean;
     unprovenUnopenedOutcome: string;
     /** An ordinary attempt its payload expiry ended during its simulation. */
     inFlightOutcome: string;
@@ -6424,7 +6427,32 @@ export class P2PManagerProbeService extends ANetworkRpcService<
         this.p2pManager.stateManager.timeoutManager.cancelTask(
             unprovenExpiry.handle
         );
-        await unprovenExpiry.task();
+        // The expiry read gets no answer either: nothing is decided and the
+        // observation is armed again.
+        const isChannelOpenBeforeOutage = manager.isChannelOpen;
+        manager.isChannelOpen = (async () => {
+            throw new ChainReadFailedError(new Error("no node answered"));
+        }) as unknown as typeof manager.isChannelOpen;
+        const expiryRecheckCapture = this.captureScheduledTasks();
+        try {
+            await unprovenExpiry.task();
+        } finally {
+            expiryRecheckCapture.restore();
+        }
+        manager.isChannelOpen = isChannelOpenBeforeOutage;
+        const unprovenExpiryUnansweredRetained = Boolean(
+            unprovenUnopened.service.state.attempt
+        );
+        const expiryRecheck = expiryRecheckCapture.scheduled.find(
+            ({ taskName }) => taskName === "opening payload expiry observation"
+        );
+        const unprovenExpiryRechecked = expiryRecheck !== undefined;
+        if (expiryRecheck) {
+            this.p2pManager.stateManager.timeoutManager.cancelTask(
+                expiryRecheck.handle
+            );
+            await expiryRecheck.task();
+        }
 
         // The attempt ends at its payload expiry while its simulation is in
         // flight: the passing simulation sends nothing for the ended attempt.
@@ -6556,6 +6584,8 @@ export class P2PManagerProbeService extends ANetworkRpcService<
             unprovenPeerAddress: unproven.peer,
             unprovenOpenedOutcome: (await unproven.outcome).status,
             unprovenUnopenedRetained,
+            unprovenExpiryUnansweredRetained,
+            unprovenExpiryRechecked,
             unprovenUnopenedOutcome: (await unprovenUnopened.outcome).status,
             inFlightOutcome: (await inFlight.outcome).status,
             inFlightSent: inFlight.sent(),

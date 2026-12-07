@@ -55,6 +55,7 @@ Terms integrity and completion
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P36` — an attempt that ends while its simulation is in flight sends nothing
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P37` — a simulation that fails without a revert is a local submission failure: nothing is sent and the signed attempt keeps observing
 - [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P38` — an opening receipt read that fails without proof (no mined failed receipt, no decoded revert) is logged, closes no peer, strikes no one, and keeps the signed attempt until ChannelOpened completes it or its payload expiry ends it
+- [x] `UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P39` — an opening expiry check whose chain read gets no answer keeps the attempt and checks again; the answered recheck ends an unopened attempt
 
 ## UNIT-TEST-OPEN-CHANNEL-NEGOTIATION-SERVICE-32-8V0VCD
 

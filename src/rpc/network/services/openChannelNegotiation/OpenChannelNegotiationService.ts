@@ -37,8 +37,14 @@ import {
     tryDecodeCustomError
 } from "@/utils";
 import { requireBytes32 } from "@/utils/bytes32";
-import { ChainReadFailedError } from "@/utils/chainRead";
+import {
+    CHAIN_READ_RECHECK_MAX_DELAY_MS,
+    ChainReadFailedError,
+    readChain,
+    TIMEOUT_RECHECK_DELAY_MS
+} from "@/utils/chainRead";
 import { errorMessage } from "@/utils/errorMessage";
+import { getDoublingDelayMs } from "@/utils/retry";
 import type {
     BalanceStruct,
     OpenChannelStruct
@@ -736,21 +742,55 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
         attempt: MatchedAttempt,
         deadlineTimestamp: number
     ): void {
-        this.clearAttemptTimeout(attempt);
         const delayMs =
             Math.max(0, deadlineTimestamp - Clock.getTimeInSeconds()) * 1000 +
             this.p2pManager.stateManager.timeConfig.agreementTime * 1000;
+        this.armOpeningObservation(attempt, delayMs, 0);
+    }
+
+    /**
+     * Checks the chain for the attempt's opening after `delayMs`: an open
+     * channel is classified, and an unopened one ends the attempt. The first
+     * check runs at payload expiry. A read with no answer
+     * (`ChainReadFailedError`) decides nothing and checks again, so the
+     * attempt survives an RPC outage: at payload expiry, or for the
+     * participants of a channel already seen open.
+     */
+    private armOpeningObservation(
+        attempt: MatchedAttempt,
+        delayMs: number,
+        failedReads: number
+    ): void {
+        this.clearAttemptTimeout(attempt);
         attempt.timeoutHandle =
             this.p2pManager.stateManager.timeoutManager.scheduleTask(
                 async () => {
                     if (this.state.attempt !== attempt) return;
-                    const [isOpen] =
-                        await this.p2pManager.stateManager.stateChannelManagerContract.isChannelOpen(
-                            attempt.channelId
+                    let isOpen: boolean;
+                    try {
+                        [isOpen] = await readChain(() =>
+                            this.p2pManager.stateManager.stateChannelManagerContract.isChannelOpen(
+                                attempt.channelId
+                            )
                         );
+                    } catch (error) {
+                        if (!(error instanceof ChainReadFailedError)) {
+                            throw error;
+                        }
+                        this.recheckOpeningObservation(
+                            attempt,
+                            error,
+                            failedReads
+                        );
+                        return;
+                    }
+                    if (this.state.attempt !== attempt) return;
                     if (isOpen) {
                         this.state.channelOpened = true;
-                        await this.classifyObservedOpening(attempt);
+                        await this.classifyObservedOpening(
+                            attempt,
+                            failedReads
+                        );
                         return;
                     }
                     const me =
@@ -772,6 +812,30 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
                 delayMs,
                 "opening payload expiry observation"
             );
+    }
+
+    private recheckOpeningObservation(
+        attempt: MatchedAttempt,
+        error: ChainReadFailedError,
+        failedReads: number
+    ): void {
+        this.logger.warn(
+            "The opening observation read got no answer; checking again",
+            {
+                peerAddress: attempt.peerAddress,
+                mode: attempt.mode,
+                error: errorMessage(error)
+            }
+        );
+        this.armOpeningObservation(
+            attempt,
+            getDoublingDelayMs(
+                TIMEOUT_RECHECK_DELAY_MS,
+                CHAIN_READ_RECHECK_MAX_DELAY_MS,
+                failedReads
+            ),
+            failedReads + 1
+        );
     }
 
     private onCommittedPeerDisconnected(attempt: MatchedAttempt): void {
@@ -929,17 +993,29 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
     }
 
     private async classifyObservedOpening(
-        attempt: MatchedAttempt
+        attempt: MatchedAttempt,
+        failedReads = 0
     ): Promise<void> {
         if (this.state.attempt !== attempt) return;
         let participants: string[];
         try {
             participants = (
-                await this.p2pManager.stateManager.stateChannelManagerContract.getParticipants(
-                    attempt.channelId
+                await readChain(() =>
+                    this.p2pManager.stateManager.stateChannelManagerContract.getParticipants(
+                        attempt.channelId
+                    )
                 )
             ).map((participant) => getChecksumAddress(String(participant)));
-        } catch {
+        } catch (error) {
+            // A read with no answer checks again once the attempt observes
+            // its signed terms; before that, signing arms the observation.
+            if (
+                error instanceof ChainReadFailedError &&
+                this.state.attempt === attempt &&
+                attempt.localOpeningSignatureIssued
+            ) {
+                this.recheckOpeningObservation(attempt, error, failedReads);
+            }
             return;
         }
         if (this.state.attempt !== attempt) return;

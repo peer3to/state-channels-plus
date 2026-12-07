@@ -126,7 +126,8 @@ that fails after its attempt already ended (payload expiry settled the connect `
 Only a proven receipt failure (a mined failed receipt or a decoded revert) is a failed receipt. A receipt
 read that fails without proof, such as a chain read no node answered, leaves the sent opening possibly
 landing: it is logged, and the signed attempt keeps observing until the channel opens or the payload
-deadline expires.
+deadline expires. A chain check of the attempt (the payload-expiry read, or the participants of a channel
+seen open) that gets no answer decides nothing and is repeated until it gets one.
 **Decision (Luke, 2026-12-07):** an unproven receipt failure keeps the signed attempt observing, as a
 chain read with no answer gives no verdict. Rejected alternatives: ending the attempt on any receipt
 failure, which can abandon an opening that later lands, and retrying the receipt read before deciding,
