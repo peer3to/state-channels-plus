@@ -527,6 +527,17 @@ export type TargetedNegotiationRaceProbe = {
     /** The expiry read got no answer: the attempt stays and is checked again. */
     unprovenExpiryUnansweredRetained: boolean;
     unprovenExpiryRechecked: boolean;
+    /** A signed attempt seen open whose participants read got no answer. */
+    seenOpenRetainedAfterNoAnswer: boolean;
+    seenOpenRecheckWarnings: number;
+    /** Its recheck read "unopened" from a lagging node before the expiry. */
+    seenOpenRetainedAfterLaggingRead: boolean;
+    seenOpenTransportClosed: boolean;
+    seenOpenStrikes: number;
+    seenOpenOutcome: string;
+    /** An unsigned attempt whose participants read got no answer. */
+    unsignedObservationArmed: boolean;
+    unsignedRetained: boolean;
     unprovenUnopenedOutcome: string;
     /** An ordinary attempt its payload expiry ended during its simulation. */
     inFlightOutcome: string;
@@ -6454,6 +6465,109 @@ export class P2PManagerProbeService extends ANetworkRpcService<
             await expiryRecheck.task();
         }
 
+        // A signed attempt whose channel is seen open but whose participants
+        // read gets no answer: it checks again, and a lagging node's
+        // "unopened" before the payload expiry ends nothing.
+        const noAnswer = () => {
+            throw new ChainReadFailedError(new Error("no node answered"));
+        };
+        const participantsBeforeOutage = manager.getParticipants;
+        const isChannelOpenBeforeLag = manager.isChannelOpen;
+        const seenOpen = await submitOrdinary("9f", async () => undefined);
+        await DetachedPromises.awaitAllAndClear();
+        const seenOpenAttempt = seenOpen.service.state.attempt;
+        if (!seenOpenAttempt) throw new Error("signed attempt ended");
+        manager.getParticipants = (async () =>
+            noAnswer()) as unknown as typeof manager.getParticipants;
+        const seenOpenCapture = this.captureScheduledTasks();
+        try {
+            stateManager.events.emit("eventHandler", "onChannelOpened", [
+                seenOpenAttempt.channelId
+            ]);
+            await seenOpenAttempt.classifyObservedOpening;
+        } finally {
+            seenOpenCapture.restore();
+        }
+        const seenOpenRecheck = seenOpenCapture.scheduled.find(
+            ({ taskName }) => taskName === "opening payload expiry observation"
+        );
+        if (!seenOpenRecheck) throw new Error("no participants recheck");
+        const seenOpenRetainedAfterNoAnswer =
+            seenOpen.service.state.attempt === seenOpenAttempt;
+        const seenOpenRecheckWarnings = receiptWarnings(
+            seenOpen.warn,
+            "The opening observation read got no answer; checking again"
+        ).length;
+        // The recheck reaches a node that has not seen the opening yet.
+        this.p2pManager.stateManager.timeoutManager.cancelTask(
+            seenOpenRecheck.handle
+        );
+        manager.isChannelOpen = (async () => [
+            false
+        ]) as unknown as typeof manager.isChannelOpen;
+        const laggingCapture = this.captureScheduledTasks();
+        try {
+            await seenOpenRecheck.task();
+        } finally {
+            laggingCapture.restore();
+        }
+        const laggingObservation = laggingCapture.scheduled.find(
+            ({ taskName }) => taskName === "opening payload expiry observation"
+        );
+        if (!laggingObservation) throw new Error("no expiry observation");
+        const seenOpenRetainedAfterLaggingRead =
+            seenOpen.service.state.attempt === seenOpenAttempt;
+        const seenOpenTransportClosed = seenOpen.transport.isClosed;
+        const seenOpenStrikes = this.strikesOf(seenOpen.profile);
+        // Then the chain answers: open, with both founders.
+        this.p2pManager.stateManager.timeoutManager.cancelTask(
+            laggingObservation.handle
+        );
+        manager.isChannelOpen = (async () => [
+            true
+        ]) as unknown as typeof manager.isChannelOpen;
+        manager.getParticipants = (async () => [
+            seenOpen.peer,
+            localAddress
+        ]) as unknown as typeof manager.getParticipants;
+        await laggingObservation.task();
+        const seenOpenOutcome = (await seenOpen.outcome).status;
+        manager.isChannelOpen = isChannelOpenBeforeLag;
+
+        // Before a local signature no observation exists yet: a participants
+        // read with no answer arms none and keeps the attempt.
+        const unsignedWallet = lowerWallet();
+        const unsignedPeer = getChecksumAddress(unsignedWallet.address);
+        const unsignedTransport = this.transport(unsignedPeer);
+        this.registerProfile(unsignedTransport, unsignedPeer);
+        await stateManager.clearChannelId();
+        stateManager.setStatus(Status.DISCOVERING);
+        const unsignedService = new OpenChannelNegotiationService(
+            this.p2pManager
+        );
+        await this.startNegotiation(
+            unsignedService,
+            this.makeMatch(unsignedPeer, "a0", localAddress, "e1", "f1")
+        );
+        const unsignedAttempt = unsignedService.state.attempt;
+        if (!unsignedAttempt) throw new Error("unsigned attempt ended");
+        manager.getParticipants = (async () =>
+            noAnswer()) as unknown as typeof manager.getParticipants;
+        const unsignedCapture = this.captureScheduledTasks();
+        try {
+            unsignedService["observeChannelOpened"](unsignedAttempt.channelId);
+            await unsignedAttempt.classifyObservedOpening;
+        } finally {
+            unsignedCapture.restore();
+        }
+        manager.getParticipants = participantsBeforeOutage;
+        const unsignedObservationArmed = unsignedCapture.scheduled.some(
+            ({ taskName }) => taskName === "opening payload expiry observation"
+        );
+        const unsignedRetained =
+            unsignedService.state.attempt === unsignedAttempt;
+        await this.endNegotiation(unsignedService);
+
         // The attempt ends at its payload expiry while its simulation is in
         // flight: the passing simulation sends nothing for the ended attempt.
         const inFlightCapture = this.captureScheduledTasks();
@@ -6585,6 +6699,14 @@ export class P2PManagerProbeService extends ANetworkRpcService<
             unprovenOpenedOutcome: (await unproven.outcome).status,
             unprovenUnopenedRetained,
             unprovenExpiryUnansweredRetained,
+            seenOpenRetainedAfterNoAnswer,
+            seenOpenRecheckWarnings,
+            seenOpenRetainedAfterLaggingRead,
+            seenOpenTransportClosed,
+            seenOpenStrikes,
+            seenOpenOutcome,
+            unsignedObservationArmed,
+            unsignedRetained,
             unprovenExpiryRechecked,
             unprovenUnopenedOutcome: (await unprovenUnopened.outcome).status,
             inFlightOutcome: (await inFlight.outcome).status,

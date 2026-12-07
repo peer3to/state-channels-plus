@@ -69,6 +69,8 @@ type MatchedAttempt = LobbyMatch & {
     /** This runtime's ChannelOpened handling (genesis install) finished. */
     ownGenesisInstalled: boolean;
     classifyObservedOpening?: Promise<void>;
+    /** When the signed terms' payload expiry is due (`Date.now()` time). */
+    payloadExpiryDueAtMs?: number;
     timeoutHandle?: ReturnType<typeof setTimeout>;
     unsubscribeDisconnected?: () => void;
     unsubscribeChannelOpened?: () => void;
@@ -745,6 +747,7 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
         const delayMs =
             Math.max(0, deadlineTimestamp - Clock.getTimeInSeconds()) * 1000 +
             this.p2pManager.stateManager.timeConfig.agreementTime * 1000;
+        attempt.payloadExpiryDueAtMs = Date.now() + delayMs;
         this.armOpeningObservation(attempt, delayMs, 0);
     }
 
@@ -791,6 +794,14 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
                             attempt,
                             failedReads
                         );
+                        return;
+                    }
+                    // A channel already seen open that a lagging node reads
+                    // as unopened is not expired before its payload expiry.
+                    const untilExpiryMs =
+                        (attempt.payloadExpiryDueAtMs ?? 0) - Date.now();
+                    if (this.state.channelOpened && untilExpiryMs > 0) {
+                        this.armOpeningObservation(attempt, untilExpiryMs, 0);
                         return;
                     }
                     const me =

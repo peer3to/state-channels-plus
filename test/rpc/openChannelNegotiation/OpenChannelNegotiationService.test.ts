@@ -475,6 +475,24 @@ describe("OpenChannelNegotiationService", function () {
         expect(result.unprovenUnopenedOutcome).to.equal("retry");
     });
 
+    it("a participants read with no answer on a channel seen open checks again, and a lagging unopened read before the payload expiry ends nothing", async function () {
+        const result = await probeTargetedNegotiationRaces();
+
+        expect(result.seenOpenRetainedAfterNoAnswer).to.equal(true);
+        expect(result.seenOpenRecheckWarnings).to.equal(1);
+        expect(result.seenOpenRetainedAfterLaggingRead).to.equal(true);
+        expect(result.seenOpenTransportClosed).to.equal(false);
+        expect(result.seenOpenStrikes).to.equal(0);
+        expect(result.seenOpenOutcome).to.equal("opened");
+    });
+
+    it("a participants read with no answer before the local signature arms no observation and keeps the attempt", async function () {
+        const result = await probeTargetedNegotiationRaces();
+
+        expect(result.unsignedObservationArmed).to.equal(false);
+        expect(result.unsignedRetained).to.equal(true);
+    });
+
     it("an opening expiry check whose read gets no answer keeps the attempt and checks again", async function () {
         const result = await probeTargetedNegotiationRaces();
 
