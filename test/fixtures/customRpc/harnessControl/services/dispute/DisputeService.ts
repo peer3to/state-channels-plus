@@ -184,9 +184,7 @@ export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
         return walk.finalizedSnapshot.hash !== start.hash;
     }
     getLatestBlockFromStateProof(stateProof: StateProofStruct) {
-        return this.sm.diamondStateMachine.localDiamondContract.getLatestBlockFromStateProof(
-            stateProof
-        );
+        return this.agreementManager.getLatestBlockFromStateProof(stateProof);
     }
 
     /** Author of the block at `height` within `stateProof`, or null. */
@@ -523,21 +521,6 @@ export class DisputeService extends ANetworkRpcService<DisputeRpcMethods> {
         this.disputeManager.constructDispute = this.originalConstructDispute;
         this.originalConstructDispute = undefined;
         return true;
-    }
-
-    /** Both sources the audit's inbound-hash check consults, read separately. */
-    async probeDisputeInboundHashSources(
-        encodedDispute: string
-    ): Promise<{ local: boolean; rpc: boolean }> {
-        const dispute = Codec.decode(encodedDispute, Type.Dispute);
-        return {
-            local: await this.sm.diamondStateMachine.localDiamondContract.isDisputeInboundHashValid.staticCall(
-                dispute
-            ),
-            rpc: await this.sm.stateChannelManagerContract.isDisputeInboundHashValid.staticCall(
-                dispute
-            )
-        };
     }
 
     /** Run the real dispute audit; project verdict + the stored fraud proof. */

@@ -63,6 +63,7 @@
     "@ethereumjs/trie": "^6.2.1",
     "@ganache/console.log": "^0.4.2",
     "@hyperswarm/dht-relay": "github:peer3to/hyperswarm-dht-relay#d723fbad74d64e4cd083db9f73fd72f16ef94fb7",
+    "@noble/hashes": "1.4.0",
     "@nomiclabs/hardhat-ethers": "2.2.3",
     "@nomiclabs/hardhat-waffle": "2.0.6",
     "@openzeppelin/contracts": "^5.0.2",
@@ -87,7 +88,7 @@
     "ws": "^8.18.0"
   },
   "engines": {
-    "node": ">=20",
+    "node": ">=22.17",
     "yarn": ">=1.15"
   },
   "scripts": {
@@ -100,8 +101,9 @@
     "generate-artifacts": "node scripts/generate-artifacts.js",
     "get-logs": "ts-node scripts/logging/fetch-logs.ts",
     "logs:clean": "node scripts/clean-test-run-logs.js",
-    "test": "yarn hardhat test --no-compile $(find test -name '*.test.ts' -not -path 'test/e2e/*')",
+    "test": "yarn hardhat test --no-compile $(find test -name '*.test.ts' -not -path 'test/e2e/*' -not -path 'test/lightClient/*')",
     "test:browser:worker": "yarn build:browser && node test/browser/run-worker-contract-executor.mjs",
+    "test:browser:light-client": "node test/browser/run-worker-light-client.mjs",
     "test:browser:webrtc": "node test/browser/run-p2p-webrtc-e2e.mjs",
     "test:browser:transport:local": "node test/browser/run-transport-local-e2e.mjs",
     "test:browser:transport:holepunch": "node test/browser/run-transport-holepunch-e2e.mjs",
@@ -127,6 +129,9 @@
     "test:parallel": "node scripts/test-e2e-parallel.js",
     "test:parallel:distributed": "node scripts/test-e2e-parallel.js --distributed",
     "test:costs:snapshot": "node scripts/e2e-parallel/snapshotTestCosts.js",
+    "bench:light-client": "hardhat run scripts/bench/lightClientCalls.ts",
+    "bench:light-client:capacity": "hardhat run scripts/bench/lightClientCapacity.ts",
+    "bench:light-client:flows": "ts-node scripts/bench/lightClientFlows.ts",
     "distributed:identity": "node scripts/e2e-parallel/distributed/distributedIdentity.js",
     "distributed:admin": "node scripts/e2e-parallel/distributed/distributedAdmin.js",
     "test:parallel:image": "node scripts/e2e-parallel/distributed/buildRunnerImage.js",

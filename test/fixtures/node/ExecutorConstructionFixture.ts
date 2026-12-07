@@ -32,7 +32,9 @@ export async function assertExecutorInitializationOrder(
                 received = control.holdNextMessage("ready");
                 connected();
             });
-        }
+        },
+        // the light client's child connection would overwrite the held `ready`
+        true
     ).then((executor) => {
         resolved = true;
         return executor;

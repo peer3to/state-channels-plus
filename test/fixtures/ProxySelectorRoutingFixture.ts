@@ -41,13 +41,13 @@ const notRoutedByFacet: Record<
 > = {
     DisputeVerificationFacet: {
         checkDisputeAuditingDataCommitment:
-            "internal verification step - reached by facets and LocalDiamond, never through the proxy",
+            "internal verification step - reached by facets, never through the proxy",
         computeDisputeOutputSnapshotData:
-            "dispute computation helper - LocalDiamond delegatecalls it with its own gas budget",
+            "dispute computation helper - LocalDisputeExecutor delegatecalls it with its own gas budget",
         computeDisputeOutputState:
-            "dispute computation helper - LocalDiamond delegatecalls it with its own gas budget",
+            "dispute computation helper - LocalDisputeExecutor delegatecalls it with its own gas budget",
         isDisputeOutputCorrect:
-            "dispute verification helper - LocalDiamond delegatecalls it with its own gas budget",
+            "dispute verification helper - LocalDisputeExecutor delegatecalls it with its own gas budget",
         killDispute:
             "invoked from within the dispute pipeline; exposing it externally would widen the attack surface"
     },
@@ -67,10 +67,16 @@ const notRoutedByFacet: Record<
         concatExitChannelArrays:
             "stateless helper called on the facet directly",
         decodeBlock: "stateless helper called on the facet directly",
+        hasDisputeReason:
+            "local pure check: the SDK calls it on its local UtilityFacet; no chain caller",
         insertBytesInByteArray: "stateless helper called on the facet directly",
         insertIntoAddressArrayNoDuplicates:
             "stateless helper called on the facet directly",
         isAddressInArray: "stateless helper called on the facet directly",
+        isBlockAuthorParticipant:
+            "local pure check: the SDK calls it on its local UtilityFacet; no chain caller",
+        isDisputeInboundAnchorBehindLatestState:
+            "local pure check: the SDK calls it on its local UtilityFacet; no chain caller",
         retrieveSignerAddress: "stateless helper called on the facet directly",
         retrieveSignerAddresses:
             "stateless helper called on the facet directly",

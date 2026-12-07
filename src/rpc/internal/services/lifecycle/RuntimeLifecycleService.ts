@@ -209,6 +209,9 @@ export class RuntimeLifecycleService extends AInternalRpcService<RuntimeLifecycl
     }
 
     private async quiesceOwnRuntime(): Promise<SerializedError[]> {
+        // An inline child shares the registry with its parent; the realm's
+        // top root drains it after its children have quiesced.
+        if (!this.router.rpcRoot.ownsRealmDetachedWork) return [];
         // Drain this host realm's detached promises and report the
         // ones that rejected, so the orchestrator can settle and
         // surface host-side async work over the port.

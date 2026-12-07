@@ -15,13 +15,18 @@ export type ContractSizeExemption = {
 export const contractSizeExemptions: readonly ContractSizeExemption[] = [
     {
         fullyQualifiedName:
-            "contracts/V1/StateChannelDiamondProxy/LocalDiamond.sol:LocalDiamond",
-        reason: "local-only mirror deployed on allowUnlimitedContractSize networks"
+            "contracts/V1/StateChannelDiamondProxy/LocalDisputeExecutor.sol:LocalDisputeExecutor",
+        reason: "local-only executor deployed on allowUnlimitedContractSize networks"
     },
     {
         fullyQualifiedName:
             "contracts/V1/helpers/LibraryTestContract.sol:LibraryTestContract",
         reason: "contract test helper"
+    },
+    {
+        fullyQualifiedName:
+            "contracts/test/OversizedFacetUnion.sol:OversizedFacetUnion",
+        reason: "contract test helper, oversized on purpose for the production rejection case"
     },
     {
         fullyQualifiedName:

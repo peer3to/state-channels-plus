@@ -98,7 +98,7 @@ class LocalContractExecutorSigner implements Signer {
                 );
             }
 
-            // Return a simple mock TransactionResponse since LocalDiamond doesn't return one
+            // Return a simple mock TransactionResponse since LocalDisputeExecutor doesn't return one
             const mockResponse = {
                 hash: ethers.keccak256(tx.data as string),
                 to: tx.to ? tx.to.toString() : null,

@@ -14,10 +14,14 @@ describe("StateManager timeout", function () {
         // The opener needs its own reason before a dispute window exists. It
         // uploads through its SDK, so it holds its own dispute marker and does
         // not dispute again on its own commitment.
-        await h
+        // The request returns only after its dispute is confirmed, which can
+        // outlast the request's budget; the wait below asserts the commitment,
+        // so the request may time out.
+        const opening = h
             .control(h.getPeer(0))
             .dispute.startSelfRemovalDispute(h.activeForkId!)
-            .request();
+            .request()
+            .catch(() => undefined);
         await h.assert.dispute.committedWait({
             peersIndices: [0],
             expectedCount: 1
@@ -30,5 +34,7 @@ describe("StateManager timeout", function () {
             .request();
 
         expect(timeout).to.equal(null);
+        // let the request settle before the session resets
+        await opening;
     });
 });

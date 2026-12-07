@@ -167,12 +167,14 @@ export async function assertTransferredPort(inline: boolean): Promise<void> {
 export async function withRuntimeRpc(
     operation: (sdk: LoggerSdkFixture) => Promise<void>,
     inline = true,
-    customRpcManifest?: CustomRpcManifest
+    customRpcManifest?: CustomRpcManifest,
+    withoutLightClient = false
 ): Promise<void> {
     const receiver = await startLogReceiver();
     const sdk = await createLoggerSdkFixture(receiver, {
         inlineSdk: inline,
-        customRpcManifest
+        customRpcManifest,
+        withoutLightClient
     });
     try {
         await operation(sdk);
@@ -421,30 +423,38 @@ export async function assertInlineCleanupAfterDomainFailure(): Promise<void> {
 }
 
 export async function assertCommonLifecycleComposition(): Promise<void> {
-    await withRuntimeRpc(async (sdk) => {
-        const host = [...sdk.roots].find(
-            (root): root is P2pRuntimeHostRoot =>
-                root instanceof P2pRuntimeHostRoot
-        );
-        if (!host) throw new Error("Expected actual inline SDK host");
-        expect(sdk.roots.size).to.equal(3);
-        for (const root of sdk.roots) {
-            expect(root.lifecycle.router === root.router).to.equal(true);
-            for (const transport of root.connections.keys()) {
-                await root.router.sendRpcRequest(
-                    { service: "lifecycle", method: "ready", params: [] },
-                    transport
-                );
+    // the SDK roots counted below are the runtime's own, not a light client's
+    await withRuntimeRpc(
+        async (sdk) => {
+            const host = [...sdk.roots].find(
+                (root): root is P2pRuntimeHostRoot =>
+                    root instanceof P2pRuntimeHostRoot
+            );
+            if (!host) throw new Error("Expected actual inline SDK host");
+            expect(sdk.roots.size).to.equal(3);
+            for (const root of sdk.roots) {
+                expect(root.lifecycle.router === root.router).to.equal(true);
+                for (const transport of root.connections.keys()) {
+                    await root.router.sendRpcRequest(
+                        { service: "lifecycle", method: "ready", params: [] },
+                        transport
+                    );
+                }
             }
-        }
-        // Cleanup cannot be requested upward.
-        for (const connection of host.connections.values()) {
-            if (connection.remoteRelation !== "child") continue;
-            await connection.dispose();
-        }
-        expect(host.children.size).to.equal(0);
-        expect(await sdk.remote.runtimeProbe.sum(2, 3).request()).to.equal(5);
-    });
+            // Cleanup cannot be requested upward.
+            for (const connection of host.connections.values()) {
+                if (connection.remoteRelation !== "child") continue;
+                await connection.dispose();
+            }
+            expect(host.children.size).to.equal(0);
+            expect(await sdk.remote.runtimeProbe.sum(2, 3).request()).to.equal(
+                5
+            );
+        },
+        true,
+        undefined,
+        true
+    );
 }
 
 export async function assertLoopbackRegistration(): Promise<void> {

@@ -21,5 +21,5 @@ Real SDK abort closes the host and executor in inline and worker placement, reje
 - `stops host work before provider destruction and final listener removal`: UNIT-TEST-STATE-MANAGER-ABORT-1-ZDYEFE.P4
 - `keeps a Clock-owned provider open on dispose without reconnects until the Clock replaces it`: UNIT-TEST-HOST-RELEASED-PROVIDER-1-H172F6.P1
 - `keeps the provider its worker's Clock reads through open on dispose, with no listener left and no reconnects`: UNIT-TEST-HOST-RELEASED-PROVIDER-1-H172F6.P2
-- `answers a transaction wait's head read in flight when disposal closes its own provider, then destroys it`: UNIT-TEST-HOST-CLOSED-PROVIDER-1-PSCC8X.P1, REQ-RUNTIME-3-VQXW59.T1.P102
-- `completes the disposal at the provider close bound when a node never answers a read on its own provider`: UNIT-TEST-HOST-CLOSED-PROVIDER-1-PSCC8X.P2, REQ-RUNTIME-3-VQXW59.T1.P103
+- `answers a transaction wait's head read in flight when disposal closes its own provider, then destroys it`: UNIT-TEST-HOST-CLOSED-PROVIDER-1-PSCC8X.P1, REQ-RUNTIME-3-VQXW59.T1.P106
+- `completes the disposal at the provider close bound when a node never answers a read on its own provider`: UNIT-TEST-HOST-CLOSED-PROVIDER-1-PSCC8X.P2, REQ-RUNTIME-3-VQXW59.T1.P107

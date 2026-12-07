@@ -6,7 +6,8 @@ const ENV_KEYS = [
     "HOLEPUNCH_RELAYER_URLS",
     "DEBUG_LOCAL_TRANSPORT",
     "LOG_LEVEL",
-    "RUN_SDK_IN_THREAD"
+    "RUN_SDK_IN_THREAD",
+    "LIGHT_CLIENT_DEDICATED_THREAD"
 ] as const;
 
 describe("config env parsing", () => {
@@ -44,6 +45,18 @@ describe("config env parsing", () => {
 
         const cfg = createConfig({}, {});
         expect(cfg.RUN_SDK_IN_THREAD).to.equal(true);
+    });
+
+    it("runs the light client in a worker thread when nothing sets LIGHT_CLIENT_DEDICATED_THREAD, and in the host thread when it is false", () => {
+        delete process.env.LIGHT_CLIENT_DEDICATED_THREAD;
+
+        const unset = createConfig({}, {});
+        expect(unset.LIGHT_CLIENT_DEDICATED_THREAD, "unset").to.equal(true);
+
+        process.env.LIGHT_CLIENT_DEDICATED_THREAD = "false";
+
+        const disabled = createConfig({}, {});
+        expect(disabled.LIGHT_CLIENT_DEDICATED_THREAD, "false").to.equal(false);
     });
 
     it("applies peer3.config.ts as baseConfig", () => {

@@ -146,7 +146,12 @@ export class P2pRuntimeClientRoot<
         const hostRemoteRoot = this.p2pRuntimeHostRemoteRoot!;
         if (this.hostAborted && hostRemoteRoot.isClosed) return [];
         try {
-            const serialized = await hostRemoteRoot.quiesce();
+            // An inline host shares this realm's detached-work registry and
+            // does not drain it; this root, the realm's top, drains it after
+            // its children. A worker host drains its own realm.
+            const serialized = hostRemoteRoot.sameRealm
+                ? await this.lifecycle.quiesce()
+                : await hostRemoteRoot.quiesce();
             return serialized.map(deserializeError);
         } catch (error) {
             if (this.hostAborted && hostRemoteRoot.isClosed) return [];
