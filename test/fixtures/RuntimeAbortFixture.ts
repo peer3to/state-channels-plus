@@ -580,12 +580,15 @@ export async function assertDisposeEndsAtProviderCloseBound(): Promise<void> {
     const [proxy] = h.getRpcNodeProxies(proxied);
     const provider = inlineProviderOf(h, proxied);
     await Clock.init(inlineProviderOf(h, 0));
-    proxy.swallowRequests("eth_getBalance");
-    const read = provider.getBalance(ethers.ZeroAddress).then(
+    // a read the light client always sends to the node, whether it is on or not
+    proxy.swallowRequests("eth_getTransactionByHash");
+    const read = provider.getTransaction(ethers.ZeroHash).then(
         () => undefined,
         (failure: unknown) => failure
     );
-    await waitFor(() => proxy.forwardedMethods.includes("eth_getBalance"));
+    await waitFor(() =>
+        proxy.forwardedMethods.includes("eth_getTransactionByHash")
+    );
     const startedAt = Date.now();
 
     await h.getPeer(proxied).p2pInstance.dispose();
