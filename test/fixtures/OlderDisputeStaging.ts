@@ -488,7 +488,7 @@ export async function assertNewerStateAnswersOlderDispute(
     }
 
     let submittedHeight: number | undefined;
-    const balanceReads = await h.mirror.observe(
+    const balanceReads = await h.chainReads.observe(
         auditorIndex,
         "verifyBalanceInvariantCheckSnapshot"
     );

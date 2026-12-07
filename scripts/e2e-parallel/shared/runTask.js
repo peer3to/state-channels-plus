@@ -93,8 +93,15 @@ async function runTask(
 
         const childEnv = {
             // node's own compile cache is checksummed and written via temp
-            // file + rename -> safe to share across parallel children
-            NODE_COMPILE_CACHE: path.resolve("cache", "node-compile-cache"),
+            // file + rename -> safe to share across parallel children. It lives
+            // under node_modules, which yarn pack never walks: a pack of the
+            // workspace (the packed-tools test) stats every other directory
+            // and fails on a temp file another child renamed meanwhile
+            NODE_COMPILE_CACHE: path.resolve(
+                "node_modules",
+                ".cache",
+                "node-compile-cache"
+            ),
             ...process.env,
             ...env,
             // Parallel Hardhat processes can read v8-compile-cache's shared

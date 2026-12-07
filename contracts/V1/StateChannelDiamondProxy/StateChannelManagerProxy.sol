@@ -27,7 +27,6 @@ contract StateChannelManagerProxy is StateChannelCommon {
     uint256 private constant DEFAULT_AGREEMENT_TIME = 5;
     uint256 private constant DEFAULT_CHAIN_FALLBACK_TIME = 30;
     uint256 private constant DEFAULT_EVIDENCE_TIME = 30;
-    uint256 private constant DEFAULT_DISPUTE_EXECUTION_GAS_LIMIT = 3_000_000;
     uint256 private constant DEFAULT_MAX_CHANNEL_PARTICIPANTS = 32;
 
     constructor(
@@ -87,6 +86,7 @@ contract StateChannelManagerProxy is StateChannelCommon {
         _registerRoute(StateProofFacet.isDisputeOutboundRunInvalid.selector, _stateProofFacet);
         _registerRoute(StateProofFacet.isInvalidBlockStructureInStateProof.selector, _stateProofFacet);
         _registerRoute(StateProofFacet.verifyMilestones.selector, _stateProofFacet);
+        _registerRoute(StateProofFacet.verifyMilestonesFromTrustedStart.selector, _stateProofFacet);
         _registerRoute(StateProofFacet.isMilestoneFinal.selector, _stateProofFacet);
         _registerRoute(UtilityFacet.getParticipants.selector, _utilityFacet);
         _registerRoute(UtilityFacet.getSnapshotParticipants.selector, _utilityFacet);
@@ -129,7 +129,7 @@ contract StateChannelManagerProxy is StateChannelCommon {
         agreementTime = _agreementTime == 0 ? DEFAULT_AGREEMENT_TIME : _agreementTime;
         chainFallbackTime = _chainFallbackTime == 0 ? DEFAULT_CHAIN_FALLBACK_TIME : _chainFallbackTime;
         evidenceTime = _evidenceTime == 0 ? DEFAULT_EVIDENCE_TIME : _evidenceTime;
-        gasLimit = _disputeExecutionGasLimit == 0 ? DEFAULT_DISPUTE_EXECUTION_GAS_LIMIT : _disputeExecutionGasLimit;
+        gasLimit = _disputeExecutionGasLimitOrDefault(_disputeExecutionGasLimit);
         maxChannelParticipants =
             _maxChannelParticipants == 0 ? DEFAULT_MAX_CHANNEL_PARTICIPANTS : _maxChannelParticipants;
         // Only this manager may write the machine's state from now on.
@@ -387,38 +387,6 @@ contract StateChannelManagerProxy is StateChannelCommon {
     }
 
     // ********** private/internal functions **********
-
-    /// @dev Runs `_tx` on `stateMachine`'s current state. A failure of the transition inside the
-    /// machine is `success == false`; a replay that is no verdict reverts.
-    function _runStateTransition(AStateMachine stateMachine, Transaction memory _tx)
-        internal
-        returns (bool success, Message[] memory outboundMessages)
-    {
-        bytes memory response;
-        (success, response) = address(stateMachine).call(abi.encodeCall(stateMachine.stateTransition, _tx));
-        if (!success) _requireFundedReplay(response);
-        if (success && response.length > 0) {
-            (, outboundMessages) = abi.decode(response, (bool, Message[]));
-        }
-    }
-
-    /// @dev A transition the machine rejected is an invalid transition and stays a verdict for
-    /// the caller. A machine frame that refused to run without its full stipend, or that ran out
-    /// of gas outright (empty returndata), is no verdict at all: the sender under-funded the
-    /// transaction, and adjudicating on it would let the gas attached decide a fraud proof.
-    /// Fail the whole call instead so the sender retries with enough gas.
-    function _requireFundedReplay(bytes memory response) internal pure {
-        if (response.length == 0) revert ErrorStateTransitionFrameOutOfGas();
-        bytes4 selector;
-        assembly ("memory-safe") {
-            selector := mload(add(response, 32))
-        }
-        if (selector == ErrorInsufficientGasForStateTransition.selector) {
-            assembly ("memory-safe") {
-                revert(add(response, 32), mload(response))
-            }
-        }
-    }
 
     /// @dev Registers a compiler-derived selector once during construction.
     function _registerRoute(bytes4 selector, address facet) internal {

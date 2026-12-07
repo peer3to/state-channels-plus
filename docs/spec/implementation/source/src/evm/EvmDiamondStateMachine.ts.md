@@ -7,7 +7,6 @@
 - [`REQ-RPC-9-8FFE6S` (Application host root)](../../../../specification/peer-communication/rpc.md#req-rpc-9-8ffe6s)
 - [`INV-MIRROR-1-VAF778` (Single implementation)](../../../../specification/enforcement/local-mirror.md#inv-mirror-1-vaf778)
 - [`REQ-MIRROR-1-XCY9CB` (Constrained equivalence)](../../../../specification/enforcement/local-mirror.md#req-mirror-1-xcy9cb)
-- [`REQ-MIRROR-2-E9F3TM` (Unconditional replication)](../../../../specification/enforcement/local-mirror.md#req-mirror-2-e9f3tm)
 - [`REQ-ENFSM-1-DKJCY2` (Injected context, bounded gas)](../../../../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2)
   Partial: `stateTransition` runs in the replay's shape on the local machine's storage, so pricing that depends on what the shared on-chain machine last stored is not reproduced ([`FIND-ENFSM-GAS-1-1PBRMH`](../../../../audit/open-findings.md#find-enfsm-gas-1-1pbrmh)).
 - [`INV-SM-1-J7BP6D` (Transitions deterministic)](../../../../specification/protocol-model/state-machines.md#inv-sm-1-j7bp6d)
@@ -21,14 +20,13 @@
 
 ## UNIT-TEST-EVM-DIAMOND-SM-1-Q8XJV1
 
-Mirror equivalence
+Local and chain equivalence
 
 - Setup: Evaluate window/proof predicates locally vs on-chain under controlled and drifted local time
 - Oracle: Agreement under controlled context; drift produces detectably non-equivalent results
 
 - [ ] `UNIT-TEST-EVM-DIAMOND-SM-1-Q8XJV1.P1` — window-predicate agreement
 - [ ] `UNIT-TEST-EVM-DIAMOND-SM-1-Q8XJV1.P2` — time-drift divergence
-- [ ] `UNIT-TEST-EVM-DIAMOND-SM-1-Q8XJV1.P3` — replication convergence
 - [ ] `UNIT-TEST-EVM-DIAMOND-SM-1-Q8XJV1.P4` — proof-predicate agreement
 
 ## UNIT-TEST-EVM-DIAMOND-SM-2-D2B2BG
@@ -44,19 +42,6 @@ Invalid transition versus local failure
 - [x] `UNIT-TEST-EVM-DIAMOND-SM-2-D2B2BG.P4` — a passing transition returns `success: true` with its outbound messages, and the machine holds its post-state
 - [x] `UNIT-TEST-EVM-DIAMOND-SM-2-D2B2BG.P5` — an out-of-gas of the call's own frame is thrown, not returned as an invalid transition, and the transition does not run
 - [x] `UNIT-TEST-EVM-DIAMOND-SM-2-D2B2BG.P6` — a passing transition's success callback publishes only the events of the transition, not those of setting its state
-
-## UNIT-TEST-EVM-DIAMOND-SM-3-G1KMVC
-
-Local reduction outcome
-
-- Setup: Teleport a session to an expired, unreduced dispute window, persist the chain window into the requester's local diamond, and call `reduceAndFinalizeLocally` with the served window inputs (altered per permutation)
-- Oracle: The returned flag is true only when this call committed the reduction; the local window records the committed fork; a revert throws and commits nothing
-
-- [x] `UNIT-TEST-EVM-DIAMOND-SM-3-G1KMVC.P1` — served inputs on an unreduced window return true and the local window records the expected fork
-- [x] `UNIT-TEST-EVM-DIAMOND-SM-3-G1KMVC.P2` — a repeat on the window already reduced to the expected fork returns false and keeps that fork
-- [x] `UNIT-TEST-EVM-DIAMOND-SM-3-G1KMVC.P3` — a repeat expecting another fork throws `RaceConditionReductionExpectationDoesntMatch` and keeps the committed fork
-- [x] `UNIT-TEST-EVM-DIAMOND-SM-3-G1KMVC.P4` — disputes naming a fork without a dispute window return false and leave the local window unreduced
-- [x] `UNIT-TEST-EVM-DIAMOND-SM-3-G1KMVC.P5` — an inbound list with a fabricated successor throws `ErrorDisputeInboundMessageBlocksInvalid` and leaves the local window unreduced
 
 ## UNIT-TEST-SM-EVM-ADAPTER-1-4TTJSC
 
@@ -78,7 +63,7 @@ ABI encoding/decoding
 Transition result
 
 - Setup: Call `stateTransition` with transactions that succeed with zero, one and many outbound messages, with one that reverts inside the EVM, and repeat each call from the same restored state.
-- Oracle: Success returns `success: true` with the contract's messages in emitted order; a failure inside the machine within its full budget, as the replay-shaped call through the local diamond returns it, gives `success: false` and no messages; every error of that call (under-funded refusal, out-of-gas of its own frame, executor failure) is thrown; repeated calls return the same result.
+- Oracle: Success returns `success: true` with the contract's messages in emitted order; a failure inside the machine within its full budget, as the replay-shaped call through the local dispute executor returns it, gives `success: false` and no messages; every error of that call (under-funded refusal, out-of-gas of its own frame, executor failure) is thrown; repeated calls return the same result.
 - Specification: [`INV-SM-1-J7BP6D` (Transitions deterministic)](../../../../specification/protocol-model/state-machines.md#inv-sm-1-j7bp6d)
 - Specification tests: [`INV-SM-1-J7BP6D.T1`](../../../../specification/protocol-model/state-machines.md#inv-sm-1-j7bp6d.t1)
 

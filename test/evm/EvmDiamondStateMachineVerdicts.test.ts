@@ -9,7 +9,7 @@ import {
 } from "../fixtures/LocalEvmCallGas.fixture";
 import { ContractExecutor } from "@/evm";
 import { ContractExecutionLog } from "@/evm/contractExecutor/AContractExecutor";
-import { isLocalEvmExecutionFailure } from "@/utils/evmErrorHandler";
+import { LOCAL_EVM_EXECUTION_FAILED } from "@/utils/evmErrorHandler";
 import { EVM } from "@ethereumjs/evm";
 import {
     corruptNextSdkExecutorRequest,
@@ -32,7 +32,7 @@ const DEFAULT_BUDGET = 500_000n;
 describe("stateTransition verdicts", function () {
     afterEach(disposeSdkExecutorFixtures);
 
-    // the runtime's EVM options: the local diamond exceeds EIP-170/3860
+    // the runtime's EVM options
     const runtimeEvm = () =>
         EVM.create({
             allowUnlimitedContractSize: true,
@@ -80,7 +80,7 @@ describe("stateTransition verdicts", function () {
                 () => undefined,
                 (e: unknown) => e
             );
-        expect(isLocalEvmExecutionFailure(error)).to.equal(true);
+        expect((error as Error).message).to.include(LOCAL_EVM_EXECUTION_FAILED);
         expect(await machine.sum()).to.equal(0n);
     });
 
@@ -143,7 +143,9 @@ describe("stateTransition verdicts", function () {
                     (e: unknown) => e
                 );
             expect(error).to.be.instanceOf(Error);
-            expect(isLocalEvmExecutionFailure(error)).to.equal(false);
+            expect((error as Error).message).to.not.include(
+                LOCAL_EVM_EXECUTION_FAILED
+            );
         } finally {
             control.dispose();
         }

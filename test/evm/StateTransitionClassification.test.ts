@@ -5,11 +5,12 @@ import {
     encodeMathState,
     replayOnChain
 } from "../fixtures/LocalEvmCallGas.fixture";
+import type { LocalUtilityChecks } from "@/ADiamondStateMachine";
 import { ContractExecutor, EvmStateMachine } from "@/evm";
-import type { LocalDiamondContract } from "@/utils";
 import { EVM } from "@ethereumjs/evm";
 import {
     GasCatchingMathStateMachine__factory,
+    LocalDisputeExecutor,
     MathStateMachine__factory
 } from "@typechain-types";
 import { expect } from "chai";
@@ -45,7 +46,8 @@ describe("canonical transition classification", function () {
 
     let facets: string[];
     let executor: ContractExecutor;
-    let localDiamondContract: LocalDiamondContract;
+    let localDisputeExecutor: LocalDisputeExecutor;
+    let localUtilityChecks: LocalUtilityChecks;
 
     before(async function () {
         const [signer] = await ethers.getSigners();
@@ -54,18 +56,19 @@ describe("canonical transition classification", function () {
 
     beforeEach(async function () {
         executor = new ContractExecutor(
-            // the runtime's EVM options: the local diamond exceeds EIP-170/3860
+            // the runtime's EVM options
             await EVM.create({
                 allowUnlimitedContractSize: true,
                 allowUnlimitedInitCodeSize: true
             })
         );
-        // One local diamond serves every local machine of the test.
-        ({ localDiamondContract } = await createDiamondStateMachine(
-            executor,
-            ethers.ZeroAddress,
-            500_000n
-        ));
+        // One local dispute executor serves every local machine of the test.
+        ({ localDisputeExecutor, localUtilityChecks } =
+            await createDiamondStateMachine(
+                executor,
+                ethers.ZeroAddress,
+                500_000n
+            ));
     });
 
     afterEach(async function () {
@@ -85,7 +88,8 @@ describe("canonical transition classification", function () {
                         state
                     ),
                     machineInterface,
-                    localDiamondContract
+                    localDisputeExecutor,
+                    localUtilityChecks
                 ).stateTransition(addOne)
             ).success;
 
@@ -143,7 +147,8 @@ describe("canonical transition classification", function () {
             executor,
             await deployMachine(),
             machineInterface,
-            localDiamondContract
+            localDisputeExecutor,
+            localUtilityChecks
         );
         const { success } = await local.stateTransition(addIfCheap);
         const onChain = await replayOnChain(

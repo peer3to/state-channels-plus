@@ -11,6 +11,8 @@ import "./utils/BlockUtils.sol";
 import "./UtilityFacetInterface.sol";
 
 contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEvents {
+    uint256 internal constant DEFAULT_DISPUTE_EXECUTION_GAS_LIMIT = 3_000_000;
+
     /// The walk state before a milestone.
     struct WalkCursor {
         /// the walk starts from the same-fork non-genesis anchor `start`, else from the fork genesis `start`
@@ -240,6 +242,43 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
 
     function _getMaxChannelParticipants() internal view virtual returns (uint256) {
         return maxChannelParticipants;
+    }
+
+    /// The dispute execution gas limit a constructor stores: 0 means the default.
+    function _disputeExecutionGasLimitOrDefault(uint256 limit) internal pure returns (uint256) {
+        return limit == 0 ? DEFAULT_DISPUTE_EXECUTION_GAS_LIMIT : limit;
+    }
+
+    /// @dev Runs `_tx` on `stateMachine`'s current state. A failure of the transition inside the
+    /// machine is `success == false`; a replay that is no verdict reverts.
+    function _runStateTransition(AStateMachine stateMachine, Transaction memory _tx)
+        internal
+        returns (bool success, Message[] memory outboundMessages)
+    {
+        bytes memory response;
+        (success, response) = address(stateMachine).call(abi.encodeCall(stateMachine.stateTransition, _tx));
+        if (!success) _requireFundedReplay(response);
+        if (success && response.length > 0) {
+            (, outboundMessages) = abi.decode(response, (bool, Message[]));
+        }
+    }
+
+    /// @dev A transition the machine rejected is an invalid transition and stays a verdict for
+    /// the caller. A machine frame that refused to run without its full stipend, or that ran out
+    /// of gas outright (empty returndata), is no verdict at all: the sender under-funded the
+    /// transaction, and adjudicating on it would let the gas attached decide a fraud proof.
+    /// Fail the whole call instead so the sender retries with enough gas.
+    function _requireFundedReplay(bytes memory response) internal pure {
+        if (response.length == 0) revert ErrorStateTransitionFrameOutOfGas();
+        bytes4 selector;
+        assembly ("memory-safe") {
+            selector := mload(add(response, 32))
+        }
+        if (selector == ErrorInsufficientGasForStateTransition.selector) {
+            assembly ("memory-safe") {
+                revert(add(response, 32), mload(response))
+            }
+        }
     }
 
     function _getGasLimit() internal view virtual returns (uint256) {

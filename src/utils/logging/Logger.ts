@@ -99,16 +99,18 @@ export abstract class Logger {
         return child;
     }
 
-    public updateSharedContext(update: SharedLoggerContext): void {
+    /** Returns whether the update changed anything here. */
+    public updateSharedContext(update: SharedLoggerContext): boolean {
         const changes = Object.entries(update).filter(
             ([key, value]) =>
                 value !== undefined &&
                 this.sharedContext[key as keyof SharedLoggerContext] !== value
         );
         // real changes only -> an update that bounces back stops here
-        if (changes.length === 0) return;
+        if (changes.length === 0) return false;
         Object.assign(this.sharedContext, Object.fromEntries(changes));
         this.sharedResources.loggerService?.postContext(update);
+        return true;
     }
 
     /** The current parent at the top of this logger's graph. */

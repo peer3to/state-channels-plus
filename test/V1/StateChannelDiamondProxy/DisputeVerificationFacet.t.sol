@@ -51,7 +51,7 @@ import {
 import {BlockInvalidStateTransitionProof, BlockDoubleSignProof} from "../../../contracts/V1/types/FraudProofTypes.sol";
 import {MathState, MathStateMachine} from "../../../contracts/V1/examples/MathStateMachine/MathStateMachine.sol";
 import {AStateMachine} from "../../../contracts/V1/AStateMachine.sol";
-import {LocalDiamond} from "../../../contracts/V1/StateChannelDiamondProxy/LocalDiamond.sol";
+import {LocalDisputeExecutor} from "../../../contracts/V1/StateChannelDiamondProxy/LocalDisputeExecutor.sol";
 import {DisputeManagerFacet} from "../../../contracts/V1/StateChannelDiamondProxy/DisputeManagerFacet.sol";
 import {StateSnapshotFacet} from "../../../contracts/V1/StateChannelDiamondProxy/StateSnapshotFacet.sol";
 import {JoinChannelFacet} from "../../../contracts/V1/StateChannelDiamondProxy/JoinChannelFacet.sol";
@@ -428,9 +428,9 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         _assertExactExitMessages(out, _oneAddress(participants[2]), _oneAmount(30));
     }
 
-    // ---- LocalDiamond gas-capped dispute computation ----
+    // ---- LocalDisputeExecutor gas-capped dispute computation ----
 
-    function test_computeDisputeOutputState_localDiamondBudgetUsedUp_revertsDisputeExecutionOutOfGas() public {
+    function test_computeDisputeOutputState_localDisputeExecutorBudgetUsedUp_revertsDisputeExecutionOutOfGas() public {
         address[] memory participants = _participantsWithZeroSentinel();
         (bytes memory encodedState, StateSnapshot memory snapshot) = _seededMathState(participants);
         DisputeInput memory input;
@@ -438,15 +438,15 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         input.forkId = FORK_ID;
         input.disputer = participants[0];
         input.timeout.participant = participants[2];
-        LocalDiamond localDiamond = _deployLocalDiamond(30_000);
+        LocalDisputeExecutor executor = _deployLocalDisputeExecutor(30_000);
 
         vm.expectPartialRevert(ErrorDisputeExecutionOutOfGas.selector);
-        localDiamond.computeDisputeOutputState(input, snapshot, encodedState, new MessageBlock[](0));
+        executor.computeDisputeOutputState(input, snapshot, encodedState, new MessageBlock[](0));
     }
 
     // The out-of-gas happens inside the state machine's `setState`; the facet keeps the 1/64 that the nested call
     // leaves it and bubbles an empty revert.
-    function test_computeDisputeOutputState_localDiamondNestedCallUsesUpBudget_revertsDisputeExecutionOutOfGas()
+    function test_computeDisputeOutputState_localDisputeExecutorNestedCallUsesUpBudget_revertsDisputeExecutionOutOfGas()
         public
     {
         address[] memory participants = new address[](150);
@@ -458,13 +458,13 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         input.channelId = CHANNEL_ID;
         input.forkId = FORK_ID;
         input.disputer = participants[0];
-        LocalDiamond localDiamond = _deployLocalDiamond(3_000_000);
+        LocalDisputeExecutor executor = _deployLocalDisputeExecutor(3_000_000);
 
         vm.expectPartialRevert(ErrorDisputeExecutionOutOfGas.selector);
-        localDiamond.computeDisputeOutputState(input, snapshot, encodedState, new MessageBlock[](0));
+        executor.computeDisputeOutputState(input, snapshot, encodedState, new MessageBlock[](0));
     }
 
-    function test_computeDisputeOutputState_localDiamondFacetRevertWithinBudget_keepsRevertBytes() public {
+    function test_computeDisputeOutputState_localDisputeExecutorFacetRevertWithinBudget_keepsRevertBytes() public {
         address[] memory participants = _participantsWithZeroSentinel();
         (bytes memory encodedState, StateSnapshot memory snapshot) = _seededMathState(participants);
         bytes32 unsupportedMessageType = keccak256("a message type the state machine does not handle");
@@ -476,7 +476,7 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         input.channelId = CHANNEL_ID;
         input.forkId = FORK_ID;
         input.disputer = participants[0];
-        LocalDiamond localDiamond = _deployLocalDiamond(3_000_000);
+        LocalDisputeExecutor executor = _deployLocalDisputeExecutor(3_000_000);
 
         vm.expectRevert(
             abi.encodeWithSelector(
@@ -488,24 +488,26 @@ contract DisputeVerificationFacetTest is DiamondHarness {
                 keccak256(encodedState)
             )
         );
-        localDiamond.computeDisputeOutputState(input, snapshot, encodedState, inboundMessageBlocks);
+        executor.computeDisputeOutputState(input, snapshot, encodedState, inboundMessageBlocks);
     }
 
     // A state the state machine cannot decode reverts without data long before the budget is used up.
-    function test_computeDisputeOutputState_localDiamondEmptyRevertWithinBudget_staysEmpty() public {
+    function test_computeDisputeOutputState_localDisputeExecutorEmptyRevertWithinBudget_staysEmpty() public {
         address[] memory participants = _participantsWithZeroSentinel();
         (, StateSnapshot memory snapshot) = _seededMathState(participants);
         DisputeInput memory input;
         input.channelId = CHANNEL_ID;
         input.forkId = FORK_ID;
         input.disputer = participants[0];
-        LocalDiamond localDiamond = _deployLocalDiamond(3_000_000);
+        LocalDisputeExecutor executor = _deployLocalDisputeExecutor(3_000_000);
 
         vm.expectRevert(bytes(""));
-        localDiamond.computeDisputeOutputState(input, snapshot, hex"01", new MessageBlock[](0));
+        executor.computeDisputeOutputState(input, snapshot, hex"01", new MessageBlock[](0));
     }
 
-    function test_computeDisputeOutputSnapshotData_localDiamondWithinBudget_readsParticipantsOfOutputState() public {
+    function test_computeDisputeOutputSnapshotData_localDisputeExecutorWithinBudget_readsParticipantsOfOutputState()
+        public
+    {
         address[] memory participants = _participantsWithZeroSentinel();
         (bytes memory encodedState, StateSnapshot memory snapshot) = _seededMathState(participants);
         DisputeInput memory input;
@@ -513,12 +515,12 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         input.forkId = FORK_ID;
         input.disputer = participants[0];
         input.timeout.participant = participants[2];
-        LocalDiamond localDiamond = _deployLocalDiamond(0);
+        LocalDisputeExecutor executor = _deployLocalDisputeExecutor(0);
 
         DisputeOutputState memory out =
-            localDiamond.computeDisputeOutputState(input, snapshot, encodedState, new MessageBlock[](0));
+            executor.computeDisputeOutputState(input, snapshot, encodedState, new MessageBlock[](0));
         SnapshotData memory outputSnapshot =
-            localDiamond.computeDisputeOutputSnapshotData(input, snapshot, encodedState, new MessageBlock[](0));
+            executor.computeDisputeOutputSnapshotData(input, snapshot, encodedState, new MessageBlock[](0));
 
         assertEq(outputSnapshot.stateMachineStateHash, keccak256(out.encodedModifiedState));
         assertEq(outputSnapshot.participants.length, 3);
@@ -526,6 +528,47 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         assertEq(outputSnapshot.participants[1], participants[1]);
         assertEq(outputSnapshot.participants[2], address(0));
         _assertExactExitMessages(out, _oneAddress(participants[2]), _oneAmount(30));
+    }
+
+    // the executor's plain delegatecalls: no gas budget, the facet's revert bytes bubble unchanged
+    function test_reduceOutputToSnapshotData_localDisputeExecutorFacetRevert_keepsRevertBytes() public {
+        MathState memory state;
+        state.participants = _participants();
+        state.balances = new uint256[](state.participants.length);
+        bytes memory encodedState = abi.encode(state);
+
+        StateSnapshot memory snapshot;
+        snapshot.snapshotData.stateMachineStateHash = keccak256(encodedState);
+        snapshot.snapshotData.latestInboundMessageBlockHash = SNAPSHOT_HEAD;
+
+        ReduceOutput memory reducedOutput;
+        reducedOutput.latestInboundMessageBlockHash = SNAPSHOT_HEAD;
+        LocalDisputeExecutor executor = _deployLocalDisputeExecutor(0);
+
+        bytes32 expectedForkId = keccak256("a fork the snapshot data does not hash to");
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                ErrorSnapshotDataForkMismatch.selector, expectedForkId, keccak256(abi.encode(snapshot.snapshotData))
+            )
+        );
+        executor.reduceOutputToSnapshotData(
+            expectedForkId, reducedOutput, snapshot, encodedState, new MessageBlock[](0)
+        );
+    }
+
+    function test_isInvalidBlockStructureInStateProof_localDisputeExecutorValidChain_returnsFalse() public {
+        LocalDisputeExecutor executor = _deployLocalDisputeExecutor(0);
+
+        assertFalse(executor.isInvalidBlockStructureInStateProof(_twoBlockStateProof(), 1));
+    }
+
+    function test_isInvalidBlockStructureInStateProof_localDisputeExecutorBrokenLink_returnsTrue() public {
+        StateProof memory stateProof = _twoBlockStateProof();
+        stateProof.milestones[0].blockConfirmations[1].signedBlock =
+            _makeSignedBlock(2, CHANNEL_ID, FORK_ID, 1, 2, keccak256("wrong"));
+        LocalDisputeExecutor executor = _deployLocalDisputeExecutor(0);
+
+        assertTrue(executor.isInvalidBlockStructureInStateProof(stateProof, 1));
     }
 
     function test_computeDisputeOutputState_selfRemovalAndTimeout_removesBothInOrderAndEmitsExits() public {
@@ -1502,24 +1545,15 @@ contract DisputeVerificationFacetTest is DiamondHarness {
         participants[2] = address(0xA3);
     }
 
-    /// A local diamond over a Math machine of its own; `gasLimit` 0 keeps the default dispute budget.
-    function _deployLocalDiamond(uint256 gasLimit) internal returns (LocalDiamond) {
-        return new LocalDiamond(
+    /// A local executor over a Math machine of its own (the diamond's machine takes writes only from
+    /// the diamond); `gasLimit` 0 keeps the default dispute budget.
+    function _deployLocalDisputeExecutor(uint256 gasLimit) internal returns (LocalDisputeExecutor) {
+        return new LocalDisputeExecutor(
             address(new MathStateMachine(SM_GAS_LIMIT, MAX_CHANNEL_PARTICIPANTS)),
-            address(new DisputeManagerFacet()),
             address(new DisputeVerificationFacet()),
-            address(fraudProofFacet),
-            address(new DisputeFraudProofFacet()),
-            address(new StateSnapshotFacet()),
-            address(new JoinChannelFacet()),
             address(new StateProofFacet()),
             address(utilityFacet),
-            P2P_TIME,
-            0,
-            0,
-            0,
-            gasLimit,
-            MAX_CHANNEL_PARTICIPANTS
+            gasLimit
         );
     }
 

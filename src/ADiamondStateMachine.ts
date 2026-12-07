@@ -1,14 +1,28 @@
 import { Address, Bytes, ForkId } from "./types/types";
 
-import type { LocalDiamondContract } from "./utils/localDiamond";
+import type { LocalDisputeExecutor, UtilityFacet } from "@typechain-types";
 import {
     BalanceStruct,
-    MessageBlockStruct,
     MessageStruct,
     StateSnapshotStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
-import type { DisputeStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
-import type { BytesLike } from "ethers";
+/**
+ * The pure checks the runtime calls on its local UtilityFacet. The binding
+ * offers only these: every other UtilityFacet function reads storage that the
+ * local copy does not hold.
+ */
+export const LOCAL_UTILITY_CHECKS = [
+    "hasDisputeReason",
+    "isDisputeInboundAnchorBehindLatestState",
+    "isBlockAuthorParticipant",
+    "isGenesisSnapshotWithoutTimeCheck",
+    "pruneOutboundMessageBlocks"
+] as const satisfies readonly (keyof UtilityFacet)[];
+export type LocalUtilityChecks = Pick<
+    UtilityFacet,
+    (typeof LOCAL_UTILITY_CHECKS)[number]
+>;
+
 type TransitionResponse = {
     success: boolean;
     outboundMessages: MessageStruct[];
@@ -16,10 +30,15 @@ type TransitionResponse = {
 };
 
 abstract class ADiamondStateMachine {
-    localDiamondContract: LocalDiamondContract;
+    localDisputeExecutor: LocalDisputeExecutor;
+    localUtilityChecks: LocalUtilityChecks;
 
-    constructor(localDiamondContract: LocalDiamondContract) {
-        this.localDiamondContract = localDiamondContract;
+    constructor(
+        localDisputeExecutor: LocalDisputeExecutor,
+        localUtilityChecks: LocalUtilityChecks
+    ) {
+        this.localDisputeExecutor = localDisputeExecutor;
+        this.localUtilityChecks = localUtilityChecks;
     }
 
     public abstract stateTransition(tx: any): Promise<TransitionResponse>;
@@ -54,21 +73,6 @@ abstract class ADiamondStateMachine {
 
     public abstract getTotalStateBalance(): Promise<BalanceStruct>;
 
-    /**
-     * Run `reduceAndFinalize` on the local diamond. True only when this call
-     * committed the window's reduction, so it validated the inputs; false
-     * when the window was already reduced to `expectedReducedForkId` or does
-     * not exist. The window is the one `disputes[0]` names, so a caller must
-     * check that the disputes name the window it means to reduce.
-     */
-    public abstract reduceAndFinalizeLocally(
-        disputes: DisputeStruct[],
-        stateSnapshot: StateSnapshotStruct,
-        encodedStateMachineState: BytesLike,
-        inboundMessageBlocks: MessageBlockStruct[],
-        expectedReducedForkId: BytesLike
-    ): Promise<boolean>;
-
     public abstract getZeroBalance(): Promise<BalanceStruct>;
 
     public async requirePositiveBalance(
@@ -91,7 +95,7 @@ abstract class ADiamondStateMachine {
     ): Promise<boolean> {
         return (
             String(chainSnapshot.forkId) === forkId &&
-            !(await this.localDiamondContract.isGenesisSnapshotWithoutTimeCheck(
+            !(await this.localUtilityChecks.isGenesisSnapshotWithoutTimeCheck(
                 chainSnapshot
             ))
         );

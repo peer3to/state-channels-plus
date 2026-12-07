@@ -6,7 +6,7 @@
 
 Local and on-chain transition agreement
 
-- Setup: A machine holding a state in the local EVM, evaluated through `EvmDiamondStateMachine.stateTransition` (which runs `LocalDiamond.replayStateTransition` on `ContractExecutor`), with its budget searched around the cost of `add(1)`; the manager's `executeStateTransition` on chain over a machine holding the same state.
+- Setup: A machine holding a state in the local EVM, evaluated through `EvmDiamondStateMachine.stateTransition` (which runs `LocalDisputeExecutor.replayStateTransition` on `ContractExecutor`), with its budget searched around the cost of `add(1)`; the manager's `executeStateTransition` on chain over a machine holding the same state.
 - Oracle: The local evaluation gives the verdict the manager's replay gives at each budget.
 
 - [x] `INTEGRATION-TEST-ENFSM-1-4MEQ8R.P1` — the local evaluation passes and fails at the same budgets as the manager's replay

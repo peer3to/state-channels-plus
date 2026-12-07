@@ -178,8 +178,9 @@ export async function assertBackgroundDisputeFailure(
         );
         if (diagnostics) {
             const errors = await diagnostics;
+            // the read that got no answer reaches top-level handling as a chain read failure
             expect(errors.map((error) => error.message)).to.include(
-                "authoritative slash read failed"
+                "chain read failed: authoritative slash read failed"
             );
         }
     }

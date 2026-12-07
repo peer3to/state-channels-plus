@@ -78,14 +78,16 @@ export async function createSdkOwnedExecutor(
     dependencies: ScriptedExecutorOptions = {},
     beforeConfigure?: () => Promise<void>,
     silenceScriptedReports = false,
-    onRuntimeRoot?: (root: AInternalRpcRoot) => void
+    onRuntimeRoot?: (root: AInternalRpcRoot) => void,
+    withoutLightClient = false
 ): Promise<AContractExecutor> {
     const uploadEndpoint = config.CRASH_LOG_UPLOAD_ENDPOINT;
     await startRuntimeTransportModesFixture();
     const setup = await prepareRuntimeSetup({
         runSdkInThread: false,
         vmDedicatedThread: options.dedicatedThread,
-        crashLogUploadEndpoint: uploadEndpoint
+        crashLogUploadEndpoint: uploadEndpoint,
+        withoutLightClient
     });
     if (silenceScriptedReports)
         setup.setupOptions.config = {
@@ -141,6 +143,7 @@ export async function createSdkOwnedExecutor(
     instance.onHostError((error) => reported.push(error));
     cleanups.add(async () => {
         await instance.dispose();
+        await setup.rpcNodeProxy?.close();
         if (reported.length) throw reported[0];
     });
     if (!executor) throw new Error("SDK did not construct its executor");
