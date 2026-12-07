@@ -1172,18 +1172,38 @@ then.
 
 **Proposed direction:** When inbound consumption runs out of gas, retry the transition with a shorter prefix of the pending run, and leave the rest pending for a later transition. Validators already accept any prefix that chains from the previous snapshot tip ([`REQ-MSG-3-YY569F` (Packaged inbound blocks MUST chain from the previous snapshot tip and exist…)](../specification/settlement/cross-layer-messages.md#req-msg-3-yy569f)). Define the gas budget for inbound consumption and how an out-of-gas failure is told apart from a refusal; a refusal stays a non-conforming state machine. Cover it with [`REQ-SM-12-J6QD9B.T1.P5`](../specification/protocol-model/state-machines.md#req-sm-12-j6qd9b.t1.p5) and [`REQ-SM-12-J6QD9B.T1.P6`](../specification/protocol-model/state-machines.md#req-sm-12-j6qd9b.t1.p6). Deferred by Luka on 2026-10-16.
 
+<a id="find-zero-participant-1-ym9rj6"></a>
+
+### FIND-ZERO-PARTICIPANT-1-YM9RJ6
+
+**Defect:** _Open (2026-12-07, engineer: integrator-owned for now)._ The contracts refuse the zero
+address as a participant at open, join and top-up
+([`REQ-ENFADM-5-4BC624` (Open, join and top-up refuse the zero address as a participant)](../specification/enforcement/admission-and-funds.md#req-enfadm-5-4bc624)), but not in a participant set the
+state machine produces. A consumer's off-chain insertion
+([`REQ-SM-11-VVP01C` (Application-defined participant insertion)](../specification/protocol-model/state-machines.md#req-sm-11-vvp01c)) that admits the zero address can seat it
+through a dispute reduction, which stores the state machine's participants as they are; every later
+join, top-up and threshold-proven snapshot post then fails. Refusing it there is the integrator's
+obligation by Luke's decision (2026-12-07); it is one of the unchecked integrator obligations of
+[`FIND-INTEGRATOR-1-5MF8N9`](open-findings.md#find-integrator-1-5mf8n9).
+
+**Proposed direction:** Planned follow-up: treat a transition whose resulting participants contain
+the zero address as an invalid state transition, checked at the transition output, so honest peers
+refuse to sign it and the invalid-transition fraud proof slashes its author.
+
 <a id="def-1-92ntag"></a>
 
 ### DEF-1-92NTAG
 
 **Defect:** _Withdrawn (2026-10-26)._ Not a defect: `open()` still takes parallel `participants` and
-`balances` arrays without a length or zero-address check
+`balances` arrays without a length check
 ([`StateChannelManagerProxy.sol`](../../../contracts/V1/StateChannelDiamondProxy/StateChannelManagerProxy.sol)),
 but no input harms anyone beyond the submitter's gas. Fewer balances than participants reads out of
 bounds and reverts the whole open. Extra balances are never read, and every listed participant signs
 the same `encodedOpenChannel` (unanimous `verifyThresholdSigned`), so each join uses the balance its
 participant signed. An `address(0)` participant can never sign: OpenZeppelin `ECDSA.recover` reverts
-rather than return `address(0)`, so the unanimous check fails. Was: the missing checks were read as
+rather than return `address(0)`, so the unanimous check fails; since 2026-12-06 `open()` refuses an
+`address(0)` participant by name before that check
+([`REQ-ENFADM-5-4BC624` (Open, join and top-up refuse the zero address as a participant)](../specification/enforcement/admission-and-funds.md#req-enfadm-5-4bc624)). Was: the missing checks were read as
 out-of-bounds or silently ignored extras and an accepted `address(0)` participant.
 
 **Proposed direction:** No change.
@@ -3157,7 +3177,8 @@ join.
 **Defect:** Open (2026-10-08). The state-machine obligations an integrator implements through the
 [`AStateMachine`](../implementation/source/contracts/V1/AStateMachine.sol.md) hooks (no ambient
 context, canonical serialization and round-trip, complete mapping enumeration, deterministic
-transitions, balance algebra, admission and top-up, and routing `getNextToWriteOf(bytes)` through a
+transitions, balance algebra, admission and top-up, refusing the zero address in its own participant
+insertion ([`FIND-ZERO-PARTICIPANT-1-YM9RJ6`](open-findings.md#find-zero-participant-1-ym9rj6)), and routing `getNextToWriteOf(bytes)` through a
 state-machine diamond, without which every timeout audit throws) have no generic conformance check.
 The protocol trusts every application contract to meet them.
 

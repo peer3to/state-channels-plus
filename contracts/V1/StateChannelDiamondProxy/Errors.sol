@@ -5,6 +5,10 @@ error ErrorInvalidJoinChannel();
 error ErrorAtLeastTwoParticipantsRequired(uint256 participantCount);
 error ErrorTooManyParticipants(uint256 requested, uint256 maximum);
 error ErrorDuplicateParticipant(address participant);
+// Open, join and top-up refuse the zero address as a participant by name, as defence in depth:
+// retrieveSignerAddresses fills a failed slot with the zero address, which then matches no participant
+// open, join or top-up admits.
+error ErrorZeroAddressParticipant();
 
 //State transition replay
 error ErrorStateTransitionFrameOutOfGas();

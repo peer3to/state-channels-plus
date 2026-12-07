@@ -242,6 +242,34 @@ describe("StateChannelManagerProxy", function () {
             );
         });
 
+        it("refuses an open whose first participant is the zero address and leaves the channel closed", async function () {
+            const zeroOpen = createOpenChannelTestObject([
+                ethers.ZeroAddress,
+                firstSigner.address
+            ]);
+            // the zero address can never sign; its slot carries an outsider's signature
+            const [outsider, first] = await Promise.all([
+                SignatureUtils.signOpenChannel(zeroOpen, secondSigner),
+                SignatureUtils.signOpenChannel(zeroOpen, firstSigner)
+            ]);
+            await expect(
+                mathChannelManager.open({
+                    encodedOpenChannel: first.encoded,
+                    signatures: [
+                        outsider.signature as Bytes,
+                        first.signature as Bytes
+                    ]
+                })
+            ).to.be.revertedWithCustomError(
+                mathChannelManager,
+                "ErrorZeroAddressParticipant"
+            );
+            const [isOpen] = await mathChannelManager.isChannelOpen(
+                zeroOpen.channelId
+            );
+            expect(isOpen).to.equal(false);
+        });
+
         it("2 participants wrong encoded openChannel msg - fail", async function () {
             const res = mathChannelManager.open({
                 encodedOpenChannel: openChannelSigned.encoded + "00", // Corrupt the encoded data
@@ -463,6 +491,33 @@ describe("StateChannelManagerProxy", function () {
                     "ErrorJoinChannelInvalidSubmitter"
                 )
                 .withArgs(firstSigner.address, secondSigner.address);
+        });
+
+        it("refuses a join for the zero address before checking its submitter", async function () {
+            const snapshot = StateSnapshot.from(
+                await mathChannelManager.getStateSnapshot(jc1.channelId)
+            );
+            const zeroJoin = createJoinChannelTestObject(ethers.ZeroAddress);
+            const signed = await SignatureUtils.signJoinChannel(
+                zeroJoin,
+                firstSigner
+            );
+            await expect(
+                mathChannelManager.connect(firstSigner).joinChannel(
+                    {
+                        signedJoinChannel: {
+                            encodedJoinChannel: signed.encoded,
+                            signature: String(signed.signature)
+                        },
+                        signatures: []
+                    },
+                    snapshot.hash,
+                    snapshot.forkID
+                )
+            ).to.be.revertedWithCustomError(
+                mathChannelManager,
+                "ErrorZeroAddressParticipant"
+            );
         });
 
         it("tops up an existing participant without duplicating membership", async function () {

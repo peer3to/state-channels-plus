@@ -5,7 +5,7 @@ Exercises: [JoinChannelFacet.sol](../../../../../implementation/source/contracts
 
 ## Overview
 
-Eleven direct Foundry component tests deploy `JoinChannelFacet` with a real `UtilityFacet` and a
+Fourteen direct Foundry component tests deploy `JoinChannelFacet` with a real `UtilityFacet` and a
 harness-only manager boundary. They seed two snapshot participants and record one as slashed
 on-chain. The join case submits a later join carrying only the remaining participant's
 countersignature; it must reach the composable-deposit boundary, and the shared threshold set must
@@ -27,6 +27,11 @@ revert is matched against that channel and that fork — two constants with diff
 not match. Every gate rejection proves the deposit boundary was not reached; the
 deposit-failure case proves the attempted admission leaves no recorded deposit effect.
 
+Two cases submit a join and a top-up for the zero address with `vm.prank(address(0))`, so the
+submitter matches the declared participant. The joiner slot carries 65 zero bytes, which recover to
+no signer, and an eligible member countersigns. Each must revert with
+`ErrorZeroAddressParticipant` and never reach the deposit boundary.
+
 ## Tests
 
 - `test_joinChannel_slashedParticipantCannotVetoLaterJoin`: REQ-ENFADM-1-V926CA.T1.P5, UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P13
@@ -34,6 +39,8 @@ deposit-failure case proves the attempted admission leaves no recorded deposit e
 - `test_joinChannel_wrongForkPinRejected`: REQ-ENFADM-1-V926CA.T1.P6, UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P4
 - `test_topUpBalance_unknownParticipantRejected`: REQ-ENFADM-2-K6K9SP.T1.P2, UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P9
 - `test_joinChannel_invalidParticipantSignatureRejected`: UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P10
+- `test_joinChannel_zeroAddressParticipantRejected`: REQ-ENFADM-5-4BC624.T1.P3, UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P29
+- `test_topUpBalance_zeroAddressParticipantRejected`: REQ-ENFADM-5-4BC624.T1.P4, UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P30
 - `test_joinChannel_snapshotParticipantRejected`: REQ-ENFADM-2-K6K9SP.T1.P1, UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P8
 - `test_joinChannel_exactDeadlineAccepted`: REQ-ENFADM-1-V926CA.T1.P3, UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P18
 - `test_joinChannel_depositRevertBubblesUnchanged`: UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P20

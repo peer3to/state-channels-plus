@@ -38,6 +38,7 @@ contract JoinChannelFacet is StateChannelCommon {
         JoinChannel memory jc = abi.decode(sjc.encodedJoinChannel, (JoinChannel));
         bytes32 channelId = jc.channelId;
         require(channelId != bytes32(0), ErrorInvalidChannelId());
+        require(jc.participant != address(0), ErrorZeroAddressParticipant());
         require(msg.sender == jc.participant, ErrorJoinChannelInvalidSubmitter(jc.participant, msg.sender));
 
         // Check deadline

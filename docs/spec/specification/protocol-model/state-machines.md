@@ -455,7 +455,8 @@ Until those gaps close, engineer review of an integrator contract remains a secu
 
 **<a id="req-sm-11-vvp01c"></a>`REQ-SM-11-VVP01C` — Application-defined participant insertion.** A consumer MAY expose an
 ordinary deterministic transition that adds a participant without an inbound message. If it does, its
-authorization and configured roster limit MUST apply, and value assigned to the new participant MUST
+authorization and configured roster limit MUST apply, the zero address MUST be refused as an invalid
+target ([`REQ-ENFADM-5-4BC624`](../enforcement/admission-and-funds.md#req-enfadm-5-4bc624)), and value assigned to the new participant MUST
 come from existing balances so total value and message-chain anchors remain unchanged. Invalid targets,
 unauthorized authors, and insufficient funds MUST fail without partially changing the roster or balances.
 A valid request at capacity MAY succeed as a roster/balance no-op with the application's normal turn

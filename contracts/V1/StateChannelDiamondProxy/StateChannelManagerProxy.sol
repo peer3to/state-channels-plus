@@ -208,8 +208,9 @@ contract StateChannelManagerProxy is StateChannelCommon {
             ErrorTooManyParticipants(openChannelData.participants.length, _getMaxChannelParticipants())
         );
 
-        // reject duplicate participants
+        // reject zero-address and duplicate participants
         for (uint256 i = 0; i < openChannelData.participants.length; i++) {
+            require(openChannelData.participants[i] != address(0), ErrorZeroAddressParticipant());
             for (uint256 j = i + 1; j < openChannelData.participants.length; j++) {
                 require(
                     openChannelData.participants[i] != openChannelData.participants[j],
@@ -257,6 +258,8 @@ contract StateChannelManagerProxy is StateChannelCommon {
             abi.encodeCall(AConsumerFacet.openChannelGenesis, (processedJoins, openChannelData.data))
         );
         (bytes memory genesisState, address[] memory participants) = abi.decode(result, (bytes, address[]));
+        // the consumer builds the genesis participants, so they are checked again
+        require(!_isAddressInArray(participants, address(0)), ErrorZeroAddressParticipant());
 
         SnapshotData memory genesisSnapshotData = SnapshotData({
             originForkId: bytes32(0),

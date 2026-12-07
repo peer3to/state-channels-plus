@@ -54,7 +54,16 @@ deadline check.
 The duplicate-participant, successful-join-count and deadline gates are exercised here. The other `open()`
 gates — zero channel id, threshold shortfall, deposit composition — are covered by the Hardhat suite
 [OpenChannel.test.ts](../DiamondProxy/StateChannelManager/OpenChannel.test.ts.md). The
-`DEF-1-92NTAG` short-balances and zero-address reverts are planned but not yet tested.
+`DEF-1-92NTAG` short-balances revert is planned but not yet tested.
+
+Three cases cover the zero-address participant. The first lists `address(0)` beside a real
+participant; the real participant signs and the zero slot carries a signature from a key outside the
+list, and `open()` must revert with `ErrorZeroAddressParticipant` rather than at the signature
+check. The second etches the harness `ZeroGenesisParticipantConsumerFacet`, which accepts every
+deposit and appends `address(0)` to the genesis participants it returns, and submits a unanimously
+signed two-party open; it must revert with `ErrorZeroAddressParticipant`. The third lists one real
+participant and the zero address twice, each slot signed by a distinct key, and must revert with
+`ErrorZeroAddressParticipant` rather than `ErrorDuplicateParticipant`.
 
 A genesis-record case opens the same two-party channel, decodes the emitted genesis inbound block and
 asserts the chain finds it under the hash of that full block, the snapshot's inbound head is that
@@ -64,6 +73,9 @@ as uncommitted.
 ## Tests
 
 - `test_open_duplicateParticipants_reverts`: UNIT-TEST-MANAGER-PROXY-1-NTYR71.P12
+- `test_open_zeroAddressParticipant_reverts`: REQ-ENFADM-5-4BC624.T1.P1, UNIT-TEST-MANAGER-PROXY-1-NTYR71.P11
+- `test_open_twoZeroAddressParticipants_revertsAsZeroAddress`: UNIT-TEST-MANAGER-PROXY-1-NTYR71.P28
+- `test_open_zeroAddressGenesisParticipant_reverts`: REQ-ENFADM-5-4BC624.T1.P2, UNIT-TEST-MANAGER-PROXY-1-NTYR71.P26
 - `test_open_inboundJoinMessageDataIsCanonicalJoinEncoding`: UNIT-TEST-MANAGER-PROXY-1-NTYR71.P24, REQ-DATA-1-1KNRQS.T1.P15
 - `test_open_fewerThanTwoSuccessfulJoins_revertsWithSuccessfulJoinCount`: UNIT-TEST-MANAGER-PROXY-1-NTYR71.P13
 - `test_open_participantsAboveMaximum_reverts`: UNIT-TEST-MANAGER-PROXY-1-NTYR71.P16
