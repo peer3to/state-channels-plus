@@ -2898,10 +2898,13 @@ the gap that applies to every transition (the state's slots being unaccessed), a
 and [`REQ-ENFSM-1-DKJCY2.T1.P29`](../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2.t1.p29)
 check agreement when both machines hold the same storage;
 [`INV-ENFSM-1-762ACD.T2`](../specification/enforcement/execution-and-consumer.md#inv-enfsm-1-762acd.t2)
-checks that only the manager writes the shared machine. Planned fix, decided by Luke as a separate
-follow-up PR: a fresh minimal-proxy clone of the machine per replay, on chain and locally, so every
-replay starts from empty storage. That also closes the residual-storage gap under
-[`INV-ENFSM-1-762ACD` (Replay from supplied state only)](../specification/enforcement/execution-and-consumer.md#inv-enfsm-1-762acd).
+checks that only the manager writes the shared machine. Luke rejected running each replay on a
+fresh EIP-1167 clone of the machine on 2026-12-07, so the residual stays accepted:
+
+- a clone starts with empty storage, so a machine configured in storage, such as poker's
+  `PokerDiamond` (its routing, facet addresses and gas limit), cannot run as a clone without a refactor;
+- a replay on a clone cost about 7 times as much: 354k gas against 51.6k for MathStateMachine, and an
+  estimated few million for poker, as every state slot is written from zero.
 
 <a id="find-mirror-1-yecyeq"></a>
 
