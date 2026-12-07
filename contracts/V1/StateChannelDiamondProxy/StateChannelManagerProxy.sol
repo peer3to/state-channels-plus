@@ -132,6 +132,8 @@ contract StateChannelManagerProxy is StateChannelCommon {
         gasLimit = _disputeExecutionGasLimit == 0 ? DEFAULT_DISPUTE_EXECUTION_GAS_LIMIT : _disputeExecutionGasLimit;
         maxChannelParticipants =
             _maxChannelParticipants == 0 ? DEFAULT_MAX_CHANNEL_PARTICIPANTS : _maxChannelParticipants;
+        // Only this manager may write the machine's state from now on.
+        stateMachineImplementation.bindStateChannelManager();
     }
 
     fallback() external {
@@ -344,7 +346,8 @@ contract StateChannelManagerProxy is StateChannelCommon {
     {
         //channelId not used currently since all channels have the same SM - later they can be mapped to different ones
         bool success;
-        (success, outboundMessages) = _executeStateTransition(stateMachineImplementation, encodedState, _tx);
+        stateMachineImplementation.setState(encodedState);
+        (success, outboundMessages) = _runStateTransition(stateMachineImplementation, _tx);
         return (success, stateMachineImplementation.getState(), outboundMessages);
     }
 
@@ -385,12 +388,12 @@ contract StateChannelManagerProxy is StateChannelCommon {
 
     // ********** private/internal functions **********
 
-    /// @dev Sets `encodedState` on `stateMachine` and runs `_tx` on it, in this call.
-    function _executeStateTransition(AStateMachine stateMachine, bytes memory encodedState, Transaction memory _tx)
+    /// @dev Runs `_tx` on `stateMachine`'s current state. A failure of the transition inside the
+    /// machine is `success == false`; a replay that is no verdict reverts.
+    function _runStateTransition(AStateMachine stateMachine, Transaction memory _tx)
         internal
         returns (bool success, Message[] memory outboundMessages)
     {
-        stateMachine.setState(encodedState);
         bytes memory response;
         (success, response) = address(stateMachine).call(abi.encodeCall(stateMachine.stateTransition, _tx));
         if (!success) _requireFundedReplay(response);

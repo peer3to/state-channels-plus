@@ -12,7 +12,7 @@ gas-hungry Math variant: `burn` never finishes, `guardedAdd` runs `add(1)` only 
 15M-gas sub-call succeeds (so an under-funded run would advance the turn without adding; deployed
 with a 16M budget), and `bareRevert`/`failWithReason` fail with empty and non-empty returndata.
 
-Directly on the machine, `stateTransition` is called with two thirds of the budget, exactly the
+Directly on the machine, as the diamond (only the manager may write its machine), `stateTransition` is called with two thirds of the budget, exactly the
 budget, exactly `getStateTransitionGasRequirement()`, and three times the budget. Below the
 requirement `add`, `guardedAdd`, and `burn` all revert with `ErrorInsufficientGasForStateTransition`
 (the refused `add` leaves `getSum` at 0); exactly the requirement runs `add`; funded, `guardedAdd`

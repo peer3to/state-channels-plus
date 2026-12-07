@@ -11,14 +11,15 @@ import {StateChannelManagerProxy} from "../../../contracts/V1/StateChannelDiamon
 import {StateChannelManagerInterface} from "../../../contracts/V1/StateChannelManagerInterface.sol";
 import {ErrorNonCanonicalEncoding} from "../../../contracts/V1/StateChannelDiamondProxy/Errors.sol";
 import {UtilityFacet} from "../../../contracts/V1/StateChannelDiamondProxy/UtilityFacet.sol";
+import {MathStateMachine} from "../../../contracts/V1/examples/MathStateMachine/MathStateMachine.sol";
 import {Block, SignedBlock} from "../../../contracts/V1/types/DataTypes.sol";
 
 contract RouteTarget {}
 
 contract DuplicateRouteRegistrationHarness is StateChannelManagerProxy {
-    constructor(address routeTarget)
+    constructor(address machine, address routeTarget)
         StateChannelManagerProxy(
-            address(1),
+            machine,
             routeTarget,
             routeTarget,
             routeTarget,
@@ -44,7 +45,7 @@ contract StateChannelManagerProxyRegistrationTest is Test {
     function _deployUtilityProxy() internal returns (StateChannelManagerProxy proxy) {
         UtilityFacet utilityFacet = new UtilityFacet();
         proxy = new StateChannelManagerProxy(
-            address(1),
+            address(new MathStateMachine(3_000_000, 32)),
             address(utilityFacet),
             address(utilityFacet),
             address(utilityFacet),
@@ -111,12 +112,13 @@ contract StateChannelManagerProxyRegistrationTest is Test {
 
     function test_constructor_duplicateSelectorRegistration_reverts() public {
         RouteTarget routeTarget = new RouteTarget();
+        MathStateMachine machine = new MathStateMachine(3_000_000, 32);
         vm.expectRevert(
             abi.encodeWithSelector(
                 ErrorDuplicateSelectorRegistration.selector, DisputeManagerFacet.uploadDispute.selector
             )
         );
-        new DuplicateRouteRegistrationHarness(address(routeTarget));
+        new DuplicateRouteRegistrationHarness(address(machine), address(routeTarget));
     }
 
     function test_constructor_codelessRouteTarget_reverts() public {

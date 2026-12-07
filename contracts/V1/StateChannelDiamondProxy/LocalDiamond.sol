@@ -31,6 +31,9 @@ contract LocalDiamond is StateChannelManagerProxy {
 
     mapping(bytes32 => mapping(bytes32 => EventCoordinate)) private latestEventCoordinates;
 
+    /// Marks where a replayed transition starts, after its state was set.
+    event StateTransitionStarted();
+
     constructor(
         address _stateMachineImplementation,
         address _disputeManagerFacet,
@@ -289,14 +292,17 @@ contract LocalDiamond is StateChannelManagerProxy {
         _disputeWindow.reducedResult.reducer = disputeWindow.reducedResult.reducer;
     }
 
-    /// The canonical transition of the replicated `stateMachine`, run as the chain replays it:
-    /// `setState(encodedState)`, then `stateTransition(_tx)`, in one call. A transition that
-    /// failed in a call of its own is judged here, with what `setState` touched warm as on chain.
-    function replayStateTransition(AStateMachine stateMachine, bytes memory encodedState, Transaction memory _tx)
+    /// Every canonical local transition of the replicated `stateMachine` runs here, as the chain
+    /// replays it: `setState` of its current state, then `stateTransition(_tx)`, in one call, so
+    /// what `setState` touched is warm as on chain. The logs after `StateTransitionStarted` are the
+    /// transition's own.
+    function replayStateTransition(AStateMachine stateMachine, Transaction memory _tx)
         external
         returns (bool, Message[] memory)
     {
-        return _executeStateTransition(stateMachine, encodedState, _tx);
+        stateMachine.setState(stateMachine.getState());
+        emit StateTransitionStarted();
+        return _runStateTransition(stateMachine, _tx);
     }
 
     function getLatestJoinChannelBlockHash(bytes32 channelId) public view returns (bytes32) {

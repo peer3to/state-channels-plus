@@ -3,9 +3,12 @@ import {
     INPUT_ABOVE_DEFAULT_CALL_GAS,
     addOneCalldata,
     createDiamondStateMachine,
-    deployMathMachine
+    deployLocalMachineWithState,
+    deployMathMachine,
+    encodeMathState
 } from "../fixtures/LocalEvmCallGas.fixture";
 import { ContractExecutor } from "@/evm";
+import { ContractExecutionLog } from "@/evm/contractExecutor/AContractExecutor";
 import { isLocalEvmExecutionFailure } from "@/utils/evmErrorHandler";
 import { EVM } from "@ethereumjs/evm";
 import {
@@ -13,7 +16,10 @@ import {
     createSdkOwnedExecutor,
     disposeSdkExecutorFixtures
 } from "@test/fixtures/node/SdkExecutorFixture";
-import { MathStateMachine__factory } from "@typechain-types";
+import {
+    MathStateMachine__factory,
+    SetStateLoggingMathStateMachine__factory
+} from "@typechain-types";
 import { expect } from "chai";
 import { ethers } from "ethers";
 
@@ -142,5 +148,47 @@ describe("stateTransition verdicts", function () {
             control.dispose();
         }
         expect(await machine.sum()).to.equal(0n);
+    });
+
+    it("stateTransition publishes only the events of the transition, not those of setting its state", async function () {
+        const executor = new ContractExecutor(await runtimeEvm());
+        const participant = ethers.Wallet.createRandom().address;
+        const address = await deployLocalMachineWithState(
+            executor,
+            new SetStateLoggingMathStateMachine__factory(),
+            DEFAULT_BUDGET,
+            encodeMathState({
+                number: 0n,
+                participants: [participant],
+                balances: [0n],
+                currentTurnIndex: 0n
+            })
+        );
+        const stateMachine = await createDiamondStateMachine(
+            executor,
+            address,
+            DEFAULT_BUDGET
+        );
+        const published: ContractExecutionLog[] = [];
+        stateMachine.processLogs = (logs) => published.push(...(logs ?? []));
+        const result = await stateMachine.stateTransition({
+            header: {
+                channelId: ethers.ZeroHash,
+                participant,
+                forkId: ethers.ZeroHash,
+                transactionCnt: 0n,
+                timestamp: 0n
+            },
+            body: { data: addOneCalldata() }
+        });
+        expect(result.success).to.equal(true);
+        result.successCallback();
+
+        const machineInterface =
+            SetStateLoggingMathStateMachine__factory.createInterface();
+        const names = published.map(
+            (log) => machineInterface.parseLog(log)?.name
+        );
+        expect(names).to.deep.equal(["Addition", "Roster"]);
     });
 });

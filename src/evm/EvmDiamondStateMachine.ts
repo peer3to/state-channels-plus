@@ -138,29 +138,47 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
      * through the local diamond. Gas depends on what the transaction already
      * accessed, so only this shape prices the transition as the replay does.
      * The manager returns a failure inside the machine within its full budget
-     * as `success: false`; every error is a local failure and is thrown.
+     * as `success: false`; every error is a local failure and is thrown. The
+     * events published are those after the diamond's `StateTransitionStarted`
+     * marker, so nothing setting the state emits is published.
      */
     async stateTransition(tx: TransactionStruct) {
-        const preState = await this.getState();
         const diamond = this.localDiamondContract;
+        const diamondAddress = (await diamond.getAddress()).toLowerCase();
         const result = await this.contractExecutor.executeCall(
             ethers.getBytes(
                 diamond.interface.encodeFunctionData("replayStateTransition", [
                     this.stateMachineAddress,
-                    preState,
                     tx
                 ])
             ),
-            await diamond.getAddress()
+            diamondAddress
         );
         const [success, outboundMessages] =
             diamond.interface.decodeFunctionResult(
                 "replayStateTransition",
                 result.returnValue
             );
+        const startedTopic = diamond.interface.getEvent(
+            "StateTransitionStarted"
+        ).topicHash;
+        const logs = result.logs ?? [];
+        const started = logs.findIndex(
+            (log) =>
+                String(log.address).toLowerCase() === diamondAddress &&
+                log.topics[0]?.toLowerCase() === startedTopic
+        );
+        // Without the marker the transition's events cannot be told apart
+        // from those of setting the state: a local failure, never a verdict.
+        if (started < 0) {
+            throw this.createContextError(
+                "stateTransition",
+                new Error("the replay emitted no StateTransitionStarted marker")
+            );
+        }
         return {
             success: Boolean(success),
-            successCallback: () => this.processLogs(result.logs),
+            successCallback: () => this.processLogs(logs.slice(started + 1)),
             outboundMessages: Codec.ethersResultToObjectRecursive(
                 outboundMessages
             ) as unknown as MessageStruct[]

@@ -25,7 +25,10 @@ contract LocalDiamondInboundMirrorTest is DiamondHarness {
             payable(vm.deployCode(
                     "LocalDiamond.sol:LocalDiamond",
                     abi.encode(
-                        address(stateMachine),
+                        // a machine of its own, as each peer's local diamond has
+                        vm.deployCode(
+                            "MathStateMachine.sol:MathStateMachine", abi.encode(SM_GAS_LIMIT, MAX_CHANNEL_PARTICIPANTS)
+                        ),
                         vm.deployCode("DisputeManagerFacet.sol:DisputeManagerFacet"),
                         vm.deployCode("DisputeVerificationFacet.sol:DisputeVerificationFacet"),
                         address(fraudProofFacet),

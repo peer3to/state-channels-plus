@@ -35,14 +35,15 @@ Mirror equivalence
 
 Invalid transition versus local failure
 
-- Setup: Build `EvmDiamondStateMachine` over a Math machine on a real executor (inline, or SDK-owned with a corrupted request) and call `stateTransition` with a passing transition that emits an exit message, a reverting, an under-funded, an input-heavy and an executor-failed transition
-- Oracle: The passing transition returns `success: true`, its message and its post-state; only the in-machine revert returns an invalid result with the state unchanged; the others throw and leave the machine sum unchanged
+- Setup: Build `EvmDiamondStateMachine` over a Math machine on a real executor (inline, or SDK-owned with a corrupted request) and call `stateTransition` with a passing transition that emits an exit message, a reverting, an under-funded, an input-heavy and an executor-failed transition, and a passing transition over a machine that emits an event when its state is set
+- Oracle: The passing transition returns `success: true`, its message and its post-state, and its success callback publishes only the transition's events; only the in-machine revert returns an invalid result with the state unchanged; the others throw and leave the machine sum unchanged
 
 - [x] `UNIT-TEST-EVM-DIAMOND-SM-2-D2B2BG.P1` — a transition that reverts inside the EVM returns `success: false` with no outbound messages
 - [x] `UNIT-TEST-EVM-DIAMOND-SM-2-D2B2BG.P2` — a refusal to run under-funded is thrown, not returned as an invalid transition, and the transition does not run
 - [x] `UNIT-TEST-EVM-DIAMOND-SM-2-D2B2BG.P3` — a failed executor connection is thrown, not returned as an invalid transition, and the transition does not run
 - [x] `UNIT-TEST-EVM-DIAMOND-SM-2-D2B2BG.P4` — a passing transition returns `success: true` with its outbound messages, and the machine holds its post-state
 - [x] `UNIT-TEST-EVM-DIAMOND-SM-2-D2B2BG.P5` — an out-of-gas of the call's own frame is thrown, not returned as an invalid transition, and the transition does not run
+- [x] `UNIT-TEST-EVM-DIAMOND-SM-2-D2B2BG.P6` — a passing transition's success callback publishes only the events of the transition, not those of setting its state
 
 ## UNIT-TEST-EVM-DIAMOND-SM-3-G1KMVC
 

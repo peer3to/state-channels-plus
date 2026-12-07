@@ -203,7 +203,8 @@ describe("Universal Deployment", () => {
         let mathStateMachineAddress: string;
         let consumerFacetAddress: string;
 
-        before(async () => {
+        // a manager binds its machine, so each deployment gets a machine of its own
+        beforeEach(async () => {
             const { address: mathAddress } = await deployArtifact(
                 MathStateMachineArtifact,
                 deployer,

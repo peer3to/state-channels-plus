@@ -10,6 +10,7 @@
   Partial: canonical serialization in the integrator's `getState`/`_setState` is integrator-owned and not generically enforced ([`FIND-INTEGRATOR-1-5MF8N9`](../../../../audit/open-findings.md#find-integrator-1-5mf8n9)).
 - [`REQ-SM-5-3GS7A7` (getNextToWrite authorizes the next block author)](../../../../specification/protocol-model/state-machines.md#req-sm-5-3gs7a7)
 - [`INV-ENFSM-1-762ACD` (Replay from supplied state only)](../../../../specification/enforcement/execution-and-consumer.md#inv-enfsm-1-762acd)
+  Partial: the entry points that write the machine's state take calls only from the manager bound by `bindStateChannelManager`, but the storage the last replay left still prices the next replay's writes ([`FIND-ENFSM-GAS-1-1PBRMH`](../../../../audit/open-findings.md#find-enfsm-gas-1-1pbrmh)).
 - [`REQ-ENFSM-1-DKJCY2` (Injected context, bounded gas)](../../../../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2)
 - [`REQ-SM-8-8CHSQ8` (A successful slash or removal MUST return and record exactly one corresponding…)](../../../../specification/protocol-model/state-machines.md#req-sm-8-8chsq8)
 - [`REQ-SM-10-JD8TSF` (Slashing or removal of a participant absent from the state being transformed…)](../../../../specification/protocol-model/state-machines.md#req-sm-10-jd8tsf)
@@ -25,7 +26,7 @@
 - [`REQ-SM-7-Y38NTY` (\_joinChannel handles admission and top-up)](../../../../specification/protocol-model/state-machines.md#req-sm-7-y38nty)
   Partial: admission and top-up in the integrator's `_joinChannel` are integrator-owned and not generically enforced ([`FIND-INTEGRATOR-1-5MF8N9`](../../../../audit/open-findings.md#find-integrator-1-5mf8n9)).
 - [`REQ-SM-9-QK86SJ` (A conforming state machine MUST provide the complete interface above)](../../../../specification/protocol-model/state-machines.md#req-sm-9-qk86sj)
-  Partial: state-machine diamonds MUST route `getNextToWriteOf(bytes)`; it sets the given state and must only be called as a simulated call. An unrouted selector makes every timeout audit throw (`EvmDiamondStateMachine.peekNextToWrite`). Routing is integrator-owned and not checked ([`FIND-INTEGRATOR-1-5MF8N9`](../../../../audit/open-findings.md#find-integrator-1-5mf8n9)).
+  Partial: state-machine diamonds MUST route `getNextToWriteOf(bytes)`; it sets the given state and must only be called as a simulated call. An unrouted selector makes every timeout audit throw (`EvmDiamondStateMachine.peekNextToWrite`). They MUST also route `bindStateChannelManager()`, which the manager calls when it is deployed; an unrouted selector makes that deployment revert. Routing is integrator-owned and not checked ([`FIND-INTEGRATOR-1-5MF8N9`](../../../../audit/open-findings.md#find-integrator-1-5mf8n9)).
 - [`REQ-FIN-5-DH29VZ` (Block authoring is deterministic)](../../../../specification/protocol-model/finality.md#req-fin-5-dh29vz)
 - [`REQ-LIF-3-PDRTPY` (A normal state transition MAY produce an outbound message)](../../../../specification/settlement/lifecycle.md#req-lif-3-pdrtpy)
 - [`INV-DIS-7-9GGZSD` (In a fork whose reduction applies an on-chain slash of a participant of the…)](../../../../specification/disputes/disputes.md#inv-dis-7-9ggzsd)

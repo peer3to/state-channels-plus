@@ -16,7 +16,9 @@ call's own frame and is thrown as a local EVM failure with the sum unchanged. An
 address that is not the next writer returns `success: false` with no messages and the sum unchanged.
 A machine whose 17M budget needs more than the executor's default call gas throws
 `ErrorInsufficientGasForStateTransition`, and the corrupted executor request throws an error without
-the revert marker; in both the sum stays 0.
+the revert marker; in both the sum stays 0. Over `SetStateLoggingMathStateMachine`, which emits
+`StateSet` whenever its state is set, a passing `add(1)` hands its success callback only the
+transition's `Addition` and `Roster` events.
 
 ## Tests
 
@@ -25,3 +27,4 @@ the revert marker; in both the sum stays 0.
 - `stateTransition returns an invalid transition for a transition that reverts`: UNIT-TEST-EVM-DIAMOND-SM-2-D2B2BG.P1, REQ-ENFSM-1-DKJCY2.T1.P16
 - `stateTransition throws a refusal to run under-funded instead of returning an invalid transition`: UNIT-TEST-EVM-DIAMOND-SM-2-D2B2BG.P2
 - `stateTransition throws a failed executor connection instead of returning an invalid transition`: UNIT-TEST-EVM-DIAMOND-SM-2-D2B2BG.P3, REQ-ENFSM-1-DKJCY2.T1.P15
+- `stateTransition publishes only the events of the transition, not those of setting its state`: UNIT-TEST-EVM-DIAMOND-SM-2-D2B2BG.P6, REQ-ENFSM-1-DKJCY2.T1.P30

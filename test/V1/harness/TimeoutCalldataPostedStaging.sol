@@ -200,10 +200,12 @@ abstract contract TimeoutCalldataPostedStaging is DiamondHarness {
         (, encodedModifiedState, outboundMessages) =
             diamond.executeStateTransition(channelId, base.encodedLatestState, _block.transaction);
         assertEq(outboundMessages.length, 0, "the staged transition emits no outbound messages");
+        vm.prank(address(diamond));
         stateMachine.setState(encodedModifiedState);
         for (uint256 i = 0; i < _block.messageBlocks.length; i++) {
             Message[] memory messages = _block.messageBlocks[i].messages;
             for (uint256 j = 0; j < messages.length; j++) {
+                vm.prank(address(diamond));
                 stateMachine.processInboundMessage(messages[j]);
                 next.snapshotData.totalDeposits =
                     stateMachine.addBalance(next.snapshotData.totalDeposits, messages[j].balance);

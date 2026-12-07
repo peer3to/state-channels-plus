@@ -57,7 +57,7 @@ Specification cases tested: 13/23. Untested: T1.P1, T1.P2, T1.P4, T1.P5, T1.P6, 
 Specification cases tested: 0/8.
 
 [`INV-ENFSM-1-762ACD` (Replay from supplied state only)](../specification/enforcement/execution-and-consumer.md#inv-enfsm-1-762acd)
-Specification cases tested: 0/3.
+Specification cases tested: 10/13. Untested: T1.P1, T1.P2, T1.P3.
 
 [`INV-ENFSNAP-1-9VZ2HE` (Single monotone snapshot)](../specification/enforcement/snapshot-adoption.md#inv-enfsnap-1-9vz2he)
 Specification cases tested: 14/19. Untested: T1.P2, T1.P3, T1.P4, T1.P5, T1.P6.
@@ -462,7 +462,7 @@ Specification cases tested: 2/5. Untested: T1.P2, T1.P3, T1.P4.
 Specification cases tested: 0/5.
 
 [`REQ-ENFSM-1-DKJCY2` (Injected context, bounded gas)](../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2)
-Specification cases tested: 28/29. Untested: T1.P1.
+Specification cases tested: 29/30. Untested: T1.P1.
 
 [`REQ-ENFSM-2-G4HBKG` (Adapter confinement)](../specification/enforcement/execution-and-consumer.md#req-enfsm-2-g4hbkg)
 Specification cases tested: 0/4.

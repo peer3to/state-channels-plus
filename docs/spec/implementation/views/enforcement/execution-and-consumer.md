@@ -14,4 +14,4 @@ Local and on-chain transition agreement
 ## Gaps
 
 - [`INV-ENFSM-1-762ACD` (Replay from supplied state only)](../../../specification/enforcement/execution-and-consumer.md#inv-enfsm-1-762acd)
-  Partial: `executeStateTransition` prices writes inside the budget by what the shared machine stored before the replay, so two replays of the same pair over different leftover storage can differ near the limit or for a transition that catches an inner out-of-gas ([`FIND-ENFSM-GAS-1-1PBRMH`](../../../audit/open-findings.md#find-enfsm-gas-1-1pbrmh)).
+  Partial: `executeStateTransition` prices writes inside the budget by what the shared machine stored before the replay; only the manager writes it, but the last replay in any channel decides it, so two replays of the same pair over different leftover storage can differ near the limit or for a transition that catches an inner out-of-gas ([`FIND-ENFSM-GAS-1-1PBRMH`](../../../audit/open-findings.md#find-enfsm-gas-1-1pbrmh)).
