@@ -47,13 +47,14 @@ function functionNames(abi: ethers.InterfaceAbi): string[] {
 }
 
 describe("local dispute executor binding", function () {
-    it("declares exactly the seven functions that run the state machine", function () {
+    it("declares exactly the eight functions that run the state machine", function () {
         expect(functionNames(LocalDisputeExecutor__factory.abi)).to.deep.equal([
             "computeDisputeOutputSnapshotData",
             "computeDisputeOutputState",
             "isDisputeOutputCorrect",
             "isInvalidBlockStructureInStateProof",
             "reduceOutputToSnapshotData",
+            "replayStateTransition",
             "verifyOutboundMessageBlocks",
             "verifyOutboundRunAboveAnchor"
         ]);

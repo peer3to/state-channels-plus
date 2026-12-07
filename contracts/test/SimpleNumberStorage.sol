@@ -29,6 +29,10 @@ contract SimpleNumberStorage {
         return abi.encode(value);
     }
 
+    /// Lets a manager be deployed over this contract, as over a state machine it binds; the manager's
+    /// other reads of a state machine still revert here.
+    function bindStateChannelManager() external {}
+
     function revertWithMessage(string calldata _errorMessage) public pure {
         revert(_errorMessage);
     }
