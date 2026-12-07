@@ -46,6 +46,7 @@ const {
 } = require("./e2e-parallel/local/scheduler");
 const {
     provisionSlots,
+    readGivenSlot,
     teardownInfra,
     startGasMonitor
 } = require("../test/utils/nodeInfra");
@@ -205,6 +206,19 @@ function resolveSlotCount(tasks, requestedSlotCount, maxSlots) {
     return Math.min(requestedSlotCount, maxSlots);
 }
 
+/**
+ * The local run's slots: the one `useSlot` names, started and kept by the
+ * caller (nothing to tear down, its cache dir kept), or `slotCount` new ones.
+ */
+async function resolveLocalSlots(useSlot, slotCount, logDir) {
+    if (useSlot !== undefined && slotCount > 0)
+        return {
+            slots: [readGivenSlot(useSlot)],
+            infra: { nodes: [], discoveries: [] }
+        };
+    return provisionSlots(slotCount, logDir);
+}
+
 function resolveDistributedExecutionProfile(profile, slotCount) {
     if (slotCount !== 0) return profile;
     return { ...profile, slots: 0 };
@@ -242,7 +256,8 @@ function buildBaseEnv(threadModes) {
         TERM: process.env.TERM || "xterm-256color",
         // Thread modes are uniform across the whole run.
         RUN_SDK_IN_THREAD: threadModes.sdkThread ? "true" : "false",
-        VM_DEDICATED_THREAD: threadModes.vmThread ? "true" : "false"
+        VM_DEDICATED_THREAD: threadModes.vmThread ? "true" : "false",
+        LIGHT_CLIENT_DEDICATED_THREAD: threadModes.lcThread ? "true" : "false"
         // Timing diagnostics are enabled via peer3.test.config
         // (EVENT_LOOP_DELAY_ERROR_THRESHOLD_SECONDS > 0), not env.
     };
@@ -339,7 +354,8 @@ async function main(options = {}) {
                 {
                     compiled: compiledAvailable,
                     includeParallelScript: cli.testParallelScript,
-                    includeBrowser
+                    includeBrowser,
+                    includeLightClient: cli.lightClient
                 }
             );
         } catch (e) {
@@ -565,6 +581,9 @@ async function main(options = {}) {
                                 : "false",
                             VM_DEDICATED_THREAD: threadModes.vmThread
                                 ? "true"
+                                : "false",
+                            LIGHT_CLIENT_DEDICATED_THREAD: threadModes.lcThread
+                                ? "true"
                                 : "false"
                         }
                     )
@@ -607,12 +626,18 @@ async function main(options = {}) {
             }
         }
 
-        const provisioned = await provisionSlots(slotCount, logDir);
+        const provisioned = await resolveLocalSlots(
+            cli.useSlot,
+            slotCount,
+            logDir
+        );
         infra = provisioned.infra;
         const slots = provisioned.slots;
         if (slotCount > 0) {
             console.log(
-                `Provisioned ${slotCount} slot(s). Starting scheduler.`
+                cli.useSlot !== undefined
+                    ? `Using the given slot (node ${slots[0].nodeUrl}). Starting scheduler.`
+                    : `Provisioned ${slotCount} slot(s). Starting scheduler.`
             );
         }
 
@@ -700,5 +725,6 @@ module.exports = {
     resolveDistributedExecutionProfile,
     resolveDistributedOrchestratorKeyPair,
     resolveSlotCount,
+    resolveLocalSlots,
     main
 };

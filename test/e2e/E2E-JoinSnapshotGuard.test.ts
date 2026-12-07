@@ -24,10 +24,10 @@ import {
     remoteThresholdPeerIndices,
     waitForHeldJoins
 } from "@test/fixtures/JoinSnapshotRetryStaging";
-import { rejectionOf } from "@test/fixtures/ProvenSubmissionFailureStaging";
 import { runtimeIsClosed } from "@test/fixtures/RuntimeRootObservation";
 import { MathTestSession as TestSession } from "@test/harness";
 import { expectDecodedError } from "@test/test_utils/customErrorAssertions";
+import { rejectionOf } from "@test/utils/rejectionOf";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 
@@ -1261,6 +1261,37 @@ describe("E2E: join snapshot guard", function () {
         expect(joiner.eventSpies.onLeftChannel?.callCount ?? 0).to.equal(0);
     });
 
+    it("a connect's join whose mined submission reverts with no revert data in a block its receipt names is replayed at that block, and submitted again when the replay passes: true after two submissions, one replay tagged with the receipt's block", async function () {
+        const h = TestSession.getHarness();
+        const joiner = await h.scenario.syncSpectator();
+        await h.rpcStub.failMembershipReceipt(joiner.index, "joinChannel", {
+            once: true,
+            isReplayPassing: true,
+            isReceiptBlockNamed: true
+        });
+
+        expect(
+            await joiner.p2pInstance.p2pSigner.connectToChannel(h.channelId!, {
+                shouldJoin: true,
+                balance: { amount: 5n, data: "0x00" }
+            })
+        ).to.equal(true);
+
+        const replays = await h
+            .control(joiner)
+            .stub.getMembershipReplays()
+            .request();
+        expect(replays).to.have.length(1);
+        expect(replays[0].receiptBlock).to.be.a("number");
+        expect(replays[0].blockTag).to.equal(replays[0].receiptBlock);
+        expect(
+            await h
+                .control(joiner)
+                .stub.getHeldMembershipReceiptCount()
+                .request()
+        ).to.equal(2);
+    });
+
     it("a connect's join whose mined submission reverts with no revert data while its replay passes is submitted again, and that resubmission, estimated before another join lands and mined after it, is refused for the widened threshold set: it is collected again, countersigned by the landed joiner, and lands on its third submission with no abort", async function () {
         const h = TestSession.getHarness();
         const first = await h.scenario.syncSpectator();
@@ -1521,6 +1552,13 @@ describe("E2E: join snapshot guard", function () {
             expect(
                 await stub.getJoinRetryDecisionRefusals().request()
             ).to.deep.equal(["ErrorTooManyParticipants"]);
+            // read before the release: the abort it causes disposes the
+            // runtime, and a control read after that rejects. A retry would
+            // keep the runtime alive, so the abort check below still fails
+            // the test if the decision is retried.
+            expect(
+                await stub.getHeldMembershipReceiptCount().request()
+            ).to.equal(2);
             // before the retry is decided, the snapshot moves to one the
             // joiner stores: a snapshot race would now be retried
             await moveChainSnapshot(h);
@@ -1539,13 +1577,6 @@ describe("E2E: join snapshot guard", function () {
             h.event.protocolEventTimeoutMs()
         );
         expect(race.joiner.eventSpies.onAbort?.callCount).to.equal(1);
-        // later submissions stay held: the count read below is the total
-        expect(
-            await h
-                .control(race.joiner)
-                .stub.getHeldMembershipReceiptCount()
-                .request()
-        ).to.equal(2);
         expect(await race.countersignedByFirst()).to.equal(0);
         expect(await race.countersignedBySecond()).to.equal(0);
         expect(

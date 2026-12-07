@@ -16,9 +16,11 @@ import type {
     PausedConstructDisputeStatus,
     PausedReductionStatus,
     RecordedBestEffortEstimate,
+    RecordedChainFollow,
     RecordedDisputeSubmission,
     RecordedFraudProofApply,
     RecordedGasEstimate,
+    RecordedMembershipReplay,
     RecordedReplayGasRead,
     ReductionSimulationErrorName,
     RefusedUploadKind,
@@ -26,6 +28,7 @@ import type {
     HeldLobbyReplyKind,
     HeldNegotiationReplyKind,
     HeldMembershipReceiptKind,
+    MembershipReceiptFailure,
     HeldOpenedStatusRead,
     ParticipantCheckAnswer,
     ReductionApplicationControl,
@@ -33,6 +36,8 @@ import type {
     ReductionAttemptResume,
     DetachedCallOutcome,
     BlockWorkHoldPoint,
+    PendingSetPinAtEvent,
+    ReductionNodeFailure,
     StubService,
     SignatureBlockMatch,
     SnapshotPostHoldPoint,
@@ -72,7 +77,6 @@ import {
     tryDecodeCustomError,
     Type
 } from "@/utils";
-import { errorMessage } from "@/utils/errorMessage";
 import { encodedCustomErrorRevert } from "@test/factory";
 import { protocolEventTimeoutMs } from "@test/harness/core/testTimeConfig";
 import type { ContractTransactionResponse } from "ethers";
@@ -111,6 +115,20 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
     }
     public restoreBlacklistWriteFailure(): boolean {
         this.service.restoreBlacklistWriteFailure();
+        return true;
+    }
+
+    public observeParticipantTimeoutWarnings(): boolean {
+        this.service.observeParticipantTimeoutWarnings();
+        return true;
+    }
+
+    public getParticipantTimeoutWarnings() {
+        return this.service.getParticipantTimeoutWarnings();
+    }
+
+    public restoreParticipantTimeoutWarnings(): boolean {
+        this.service.restoreParticipantTimeoutWarnings();
         return true;
     }
 
@@ -1431,52 +1449,17 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
      * by its own restore call.
      */
     public stubHoldScheduledTasks(prefix: string): boolean {
-        const timeoutManager = this.service.sm.timeoutManager;
-        if (this.service.heldScheduledTasks.has(prefix)) return false;
-        this.service.heldScheduledTasks.set(prefix, []);
-        if (this.service.heldScheduledTaskBase) return true;
-        // One dispatcher for every active prefix: a task is held by the first
-        // prefix it matches, everything else reaches the real scheduler.
-        const base = timeoutManager.scheduleTask.bind(timeoutManager);
-        const cancelBase = timeoutManager.cancelTask.bind(timeoutManager);
-        this.service.heldScheduledTaskBase = base;
-        this.service.heldScheduledTaskCancelBase = cancelBase;
-        timeoutManager.scheduleTask = (task, delayMs, taskName = "unnamed") => {
-            for (const [held, tasks] of this.service.heldScheduledTasks) {
-                if (taskName.startsWith(held)) {
-                    const handle = {} as ReturnType<typeof setTimeout>;
-                    tasks.push({ taskName, task, handle, isCancelled: false });
-                    return handle;
-                }
-            }
-            return base(task, delayMs, taskName);
-        };
-        // A cancel of a held task is recorded; the task stays held.
-        timeoutManager.cancelTask = (timeoutId) => {
-            for (const tasks of this.service.heldScheduledTasks.values()) {
-                const held = tasks.find((entry) => entry.handle === timeoutId);
-                if (held) {
-                    held.isCancelled = true;
-                    return;
-                }
-            }
-            cancelBase(timeoutId);
-        };
-        return true;
+        return this.service.stubHoldScheduledTasks(prefix);
     }
 
     /** Held task count for `prefix` so far. */
     public getHeldScheduledTaskCount(prefix: string): number {
-        return this.service.heldScheduledTasks.get(prefix)?.length ?? 0;
+        return this.service.getHeldScheduledTaskCount(prefix);
     }
 
     /** Held tasks for `prefix` their owner cancelled so far. */
     public getCancelledHeldScheduledTaskCount(prefix: string): number {
-        return (
-            this.service.heldScheduledTasks
-                .get(prefix)
-                ?.filter((entry) => entry.isCancelled).length ?? 0
-        );
+        return this.service.getCancelledHeldScheduledTaskCount(prefix);
     }
 
     /**
@@ -1487,23 +1470,7 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         prefix: string,
         runHeld: boolean
     ): boolean {
-        const timeoutManager = this.service.sm.timeoutManager;
-        const held = this.service.heldScheduledTasks.get(prefix);
-        if (held === undefined) return false;
-        this.service.heldScheduledTasks.delete(prefix);
-        if (
-            this.service.heldScheduledTasks.size === 0 &&
-            this.service.heldScheduledTaskBase
-        ) {
-            timeoutManager.scheduleTask = this.service.heldScheduledTaskBase;
-            this.service.heldScheduledTaskBase = undefined;
-            if (this.service.heldScheduledTaskCancelBase)
-                timeoutManager.cancelTask =
-                    this.service.heldScheduledTaskCancelBase;
-            this.service.heldScheduledTaskCancelBase = undefined;
-        }
-        if (runHeld) for (const { task } of held) void task();
-        return true;
+        return this.service.restoreHeldScheduledTasks(prefix, runHeld);
     }
 
     /**
@@ -1514,19 +1481,20 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
     public async runHeldScheduledTasks(
         prefix: string
     ): Promise<{ ran: number; errors: string[] }> {
-        const held = this.service.heldScheduledTasks.get(prefix) ?? [];
-        this.restoreHeldScheduledTasks(prefix, false);
-        const errors: string[] = [];
-        for (const { task } of held) {
-            try {
-                await task();
-            } catch (error) {
-                errors.push(errorMessage(error));
-            }
-        }
-        return { ran: held.length, errors };
+        return this.service.runHeldScheduledTasks(prefix);
     }
 
+    /**
+     * Run the oldest held task for `prefix` its owner has not cancelled, wait
+     * for it to finish and remove it; the hold stays, so later tasks of the
+     * prefix stay held. Like `runHeldScheduledTasks`, a failing task does not
+     * reject the call: its error is returned.
+     */
+    public async runNextHeldScheduledTask(
+        prefix: string
+    ): Promise<{ ran: number; errors: string[] }> {
+        return this.service.runNextHeldScheduledTask(prefix);
+    }
     /**
      * Count this runtime's streamed chain logs and arm one timer task due
      * after `timerDelayMs`; read with `getRuntimeCallbacks`.
@@ -1729,6 +1697,20 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return true;
     }
 
+    public recordChainFollows(): boolean {
+        this.service.recordChainFollows();
+        return true;
+    }
+
+    public getRecordedChainFollows(): RecordedChainFollow[] {
+        return this.service.getRecordedChainFollows();
+    }
+
+    public restoreChainFollows(): boolean {
+        this.service.restoreChainFollows();
+        return true;
+    }
+
     public recordChainMembershipReads(hold = false): boolean {
         this.service.recordChainMembershipReads(hold);
         return true;
@@ -1749,6 +1731,15 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return true;
     }
 
+    /** The next `times` `isSignerOnChain` reads get no answer (or, with `isOtherError`, a refusal of the chain access, which is no read failure); the reads after them run. */
+    public failNextSignerOnChainReads(
+        times: number,
+        isOtherError = false
+    ): boolean {
+        this.service.failNextSignerOnChainReads(times, isOtherError);
+        return true;
+    }
+
     public getMembershipEndChecks(): {
         signerOnChainAnswers: boolean[];
         dropCount: number;
@@ -1756,22 +1747,18 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return this.service.getMembershipEndChecks();
     }
 
-    /** Hold a sync's chain-window step before its fetch or after its persist. */
-    public holdSyncWindowPersistence(
-        at: "beforeFetch" | "afterPersist"
-    ): boolean {
-        if (at !== "beforeFetch" && at !== "afterPersist")
-            throw new Error("Invalid sync window hold point");
-        this.service.holdSyncWindowPersistence(at);
+    /** Hold a sync's chain-window fetch, after its finality read. */
+    public holdSyncWindowFetch(): boolean {
+        this.service.holdSyncWindowFetch();
         return true;
     }
 
-    public getSyncWindowPersistenceEntered(): number {
-        return this.service.getSyncWindowPersistenceEntered();
+    public getSyncWindowFetchEntered(): number {
+        return this.service.getSyncWindowFetchEntered();
     }
 
-    public releaseSyncWindowPersistence(): boolean {
-        this.service.releaseSyncWindowPersistence();
+    public releaseSyncWindowFetch(): boolean {
+        this.service.releaseSyncWindowFetch();
         return true;
     }
 
@@ -2272,24 +2259,6 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
             sm.abort();
             if (repeat) sm.abort();
         }, 0);
-        return true;
-    }
-
-    /**
-     * Stop applying processed inbound messages to the local diamond -> its
-     * in-memory EVM falls behind the RPC node while storage stays whole.
-     */
-    public stubLocalDiamondInboundMessages(): boolean {
-        const localDiamond =
-            this.service.sm.diamondStateMachine.localDiamondContract;
-        if (!this.service.stubOriginals.has("localDiamondInboundMessages")) {
-            this.service.stubOriginals.set(
-                "localDiamondInboundMessages",
-                localDiamond.onInboundMessagesProcessed
-            );
-        }
-        localDiamond.onInboundMessagesProcessed = (async () =>
-            undefined) as unknown as typeof localDiamond.onInboundMessagesProcessed;
         return true;
     }
 
@@ -3457,6 +3426,26 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return true;
     }
 
+    /** Make onInboundMessagesProcessed throw for every dispatched inbound log. */
+    public stubFailInboundMessagesProcessedHandler(): boolean {
+        this.service.failInboundMessagesProcessedHandler();
+        return true;
+    }
+
+    /** Make onChainSlashed and onDisputeKilled throw for every dispatched slash or kill log. */
+    public stubFailSlashHandlers(): boolean {
+        this.service.failSlashHandlers();
+        return true;
+    }
+
+    public restoreSlashHandlers(): boolean {
+        return this.service.restoreSlashHandlers();
+    }
+
+    public restoreInboundMessagesProcessedHandler(): boolean {
+        return this.service.restoreInboundMessagesProcessedHandler();
+    }
+
     public restoreDisputeCommittedHandler(): boolean {
         return this.service.restoreDisputeCommittedHandler();
     }
@@ -3468,6 +3457,12 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
     /** Hold onDisputeCommitted until the next dispute log query answered. */
     public stubHoldDisputeCommittedHandlingUntilLogQuery(): boolean {
         this.service.holdDisputeCommittedHandlingUntilLogQuery();
+        return true;
+    }
+
+    /** The held dispute handlings fail instead of running the real handler. */
+    public failHeldDisputeCommittedHandling(): boolean {
+        this.service.failHeldDisputeCommittedHandling();
         return true;
     }
 
@@ -4097,7 +4092,9 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return this.service.startTimeoutConstruction(writer, height);
     }
 
-    public holdTimeoutBuild(seam: "chain" | "mirror" = "chain"): boolean {
+    public holdTimeoutBuild(
+        seam: "predecessor" | "slot" = "predecessor"
+    ): boolean {
         this.service.holdTimeoutBuild(seam);
         return true;
     }
@@ -4120,10 +4117,13 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         method:
             | "getBlockCallDataCommitment"
             | "getDisputeWindowCreationTimestamp"
-            | "getReducedResult",
-        times: number
+            | "getPendingParticipants"
+            | "getReducedResult"
+            | "getStateSnapshot",
+        times: number,
+        options: { pinnedOnly?: boolean; atOrBelowBlock?: number } = {}
     ): boolean {
-        this.service.stubFailChainReads(method, times);
+        this.service.stubFailChainReads(method, times, options);
         return true;
     }
 
@@ -4133,6 +4133,122 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
 
     public restoreChainReadFailures(): boolean {
         this.service.restoreChainReadFailures();
+        return true;
+    }
+
+    public stubRecordMembershipWarnings(): boolean {
+        this.service.stubRecordMembershipWarnings();
+        return true;
+    }
+
+    public getMembershipWarningCount(): number {
+        return this.service.getMembershipWarningCount();
+    }
+
+    public restoreMembershipWarningRecording(): boolean {
+        this.service.restoreMembershipWarningRecording();
+        return true;
+    }
+
+    public stubRecordPendingReadRechecks(): boolean {
+        this.service.stubRecordPendingReadRechecks();
+        return true;
+    }
+
+    public getPendingReadRecheckDelays(): number[] {
+        return this.service.getPendingReadRecheckDelays();
+    }
+
+    public restorePendingReadRecheckRecording(): boolean {
+        this.service.restorePendingReadRecheckRecording();
+        return true;
+    }
+
+    public stubRecordChainReadWaits(): boolean {
+        this.service.stubRecordChainReadWaits();
+        return true;
+    }
+
+    public getChainReadWaits(): { delayMs: number; isWarning: boolean }[] {
+        return this.service.getChainReadWaits();
+    }
+
+    public restoreChainReadWaitRecording(): boolean {
+        this.service.restoreChainReadWaitRecording();
+        return true;
+    }
+
+    public stubRecordClearedForks(): boolean {
+        this.service.stubRecordClearedForks();
+        return true;
+    }
+
+    public getClearedForks(): ForkId[] {
+        return this.service.getClearedForks();
+    }
+
+    public restoreClearedForkRecording(): boolean {
+        this.service.restoreClearedForkRecording();
+        return true;
+    }
+
+    public stubRecordDisputeRequests(): boolean {
+        this.service.stubRecordDisputeRequests();
+        return true;
+    }
+
+    public getRecordedDisputeRequests(): string[] {
+        return this.service.getRecordedDisputeRequests();
+    }
+
+    public restoreDisputeRequestRecording(): boolean {
+        this.service.restoreDisputeRequestRecording();
+        return true;
+    }
+
+    public stubRecordPendingSetPinAtEvents(): boolean {
+        this.service.stubRecordPendingSetPinAtEvents();
+        return true;
+    }
+
+    public getPendingSetPinAtEvents(): PendingSetPinAtEvent[] {
+        return this.service.getPendingSetPinAtEvents();
+    }
+
+    public restorePendingSetPinRecording(): boolean {
+        this.service.restorePendingSetPinRecording();
+        return true;
+    }
+
+    public stubNodeFailureOnReductionCalls(
+        failure: ReductionNodeFailure
+    ): boolean {
+        this.service.stubNodeFailureOnReductionCalls(failure);
+        return true;
+    }
+
+    public stubRecordChainCallBlocks(
+        functionNames: ("getBlockCallDataCommitment" | "hasInvalidTimestamp")[]
+    ): boolean {
+        this.service.stubRecordChainCallBlocks(functionNames);
+        return true;
+    }
+
+    public getChainCallBlocks(): [string, unknown, number | null][] {
+        return this.service.getChainCallBlocks();
+    }
+
+    public restoreChainCallBlocks(): boolean {
+        this.service.restoreChainCallBlocks();
+        return true;
+    }
+
+    public getReductionCallObservation(): { failed: number } {
+        return this.service.getReductionCallObservation();
+    }
+
+    public restoreNodeFailureOnReductionCalls(): boolean {
+        this.service.restoreNodeFailureOnReductionCalls();
         return true;
     }
 
@@ -4291,11 +4407,14 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
     /** Fail `kind` submissions with a failed receipt (only the first with `once`; a passing replay with `isReplayPassing`); counted, never held. */
     public failMembershipReceipt(
         kind: HeldMembershipReceiptKind,
-        once?: boolean,
-        isReplayPassing?: boolean
+        failure?: MembershipReceiptFailure
     ): boolean {
-        this.service.failMembershipReceipt(kind, once, isReplayPassing);
+        this.service.failMembershipReceipt(kind, failure);
         return true;
+    }
+
+    public getMembershipReplays(): RecordedMembershipReplay[] {
+        return this.service.getMembershipReplays();
     }
 
     public landMembershipSubmissionThenFail(

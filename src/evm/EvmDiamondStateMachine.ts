@@ -9,37 +9,30 @@ import {
     type P2pSetupOptions
 } from "./p2pRuntime/setupP2pRuntime";
 import LocalContractExecutorSigner from "./signer/LocalContractExecutorSigner";
-import ADiamondStateMachine from "@/ADiamondStateMachine";
+import ADiamondStateMachine, {
+    type LocalUtilityChecks
+} from "@/ADiamondStateMachine";
 import type { P2pRuntimeHostRoot } from "@/rpc/internal/roots/P2pRuntimeHostRoot";
-import { TimeConfig } from "@/types";
 import { BalanceEthersType, MessageEthersType } from "@/types/ethers";
 import { Address, Bytes } from "@/types/types";
-import {
-    Codec,
-    convertEthersValue,
-    createEthersResultProxy,
-    connectLocalDiamond,
-    type LocalDiamondContract
-} from "@/utils";
+import { Codec, convertEthersValue, createEthersResultProxy } from "@/utils";
 import { errorMessage } from "@/utils/errorMessage";
 import { isInvalidStateTransitionError } from "@/utils/evmErrorHandler";
 import {
+    LocalDisputeExecutor,
+    LocalDisputeExecutor__factory,
     StateChannelManagerInterface,
+    UtilityFacet__factory,
     AStateMachine as AStateMachineContract
 } from "@typechain-types";
 import {
     BalanceStruct,
     MessageStruct
 } from "@typechain-types/contracts/V1/AStateMachine";
+import { TransactionStruct } from "@typechain-types/contracts/V1/types/DataTypes";
+import { ethers, Signer } from "ethers";
 import {
-    MessageBlockStruct,
-    StateSnapshotStruct,
-    TransactionStruct
-} from "@typechain-types/contracts/V1/types/DataTypes";
-import type { DisputeStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
-import { BytesLike, ethers, Signer } from "ethers";
-import {
-    deployLocalDiamondWithStateMachineAddress,
+    deployLocalDisputeExecutorWithStateMachineAddress,
     DeploymentResult,
     LocalStateMachineDeployer
 } from "scripts/V1/deploy";
@@ -58,9 +51,10 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
         contractExecutor: AContractExecutor,
         stateMachineAddress: Address,
         contractInterface: ethers.Interface,
-        localDiamondContract: LocalDiamondContract
+        localDisputeExecutor: LocalDisputeExecutor,
+        localUtilityChecks: LocalUtilityChecks
     ) {
-        super(localDiamondContract);
+        super(localDisputeExecutor, localUtilityChecks);
         this.contractExecutor = contractExecutor;
         this.stateMachineAddress = stateMachineAddress;
         this.contractInterface = contractInterface;
@@ -387,40 +381,6 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
         }
     }
 
-    async reduceAndFinalizeLocally(
-        disputes: DisputeStruct[],
-        stateSnapshot: StateSnapshotStruct,
-        encodedStateMachineState: BytesLike,
-        inboundMessageBlocks: MessageBlockStruct[],
-        expectedReducedForkId: BytesLike
-    ): Promise<boolean> {
-        const contract = this.localDiamondContract;
-        const diamondAddress = await contract.getAddress();
-        // executed directly: the signer path discards the call's logs
-        const result = await this.contractExecutor.executeCall(
-            ethers.getBytes(
-                contract.interface.encodeFunctionData("reduceAndFinalize", [
-                    disputes,
-                    stateSnapshot,
-                    encodedStateMachineState,
-                    inboundMessageBlocks,
-                    expectedReducedForkId
-                ])
-            ),
-            diamondAddress
-        );
-        // only a reduction this call commits emits the event; an early return does not
-        const committedTopic = contract.interface.getEvent(
-            "DisputeReducedResultCommitted"
-        ).topicHash;
-        return (result.logs ?? []).some(
-            (log) =>
-                String(log.address).toLowerCase() ===
-                    diamondAddress.toLowerCase() &&
-                log.topics[0]?.toLowerCase() === committedTopic
-        );
-    }
-
     async getTotalStateBalance(): Promise<BalanceStruct> {
         const callData = this.getEncodedCalldata("getTotalStateBalance");
 
@@ -450,7 +410,6 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
         diamondStateMachineAddress: Address,
         contractInterface: ethers.Interface,
         signer: Signer,
-        timeConfig: TimeConfig,
         disputeExecutionGasLimit: number
     ): Promise<{
         evmDiamondStateMachine: EvmDiamondStateMachine;
@@ -464,27 +423,33 @@ class EvmDiamondStateMachine extends ADiamondStateMachine {
         // The diamond gets its own dedicated state machine instance so its
         // dispute execution never mutates the replicated working state held at
         // `localStateMachineAddress`.
-        const diamondResult = await deployLocalDiamondWithStateMachineAddress(
-            diamondStateMachineAddress,
-            localSigner,
-            timeConfig,
-            disputeExecutionGasLimit
-        );
+        const diamondResult =
+            await deployLocalDisputeExecutorWithStateMachineAddress(
+                diamondStateMachineAddress,
+                localSigner,
+                disputeExecutionGasLimit
+            );
 
-        const localDiamondContract = connectLocalDiamond(
-            diamondResult.address.toString(),
-            localSigner
+        const localDisputeExecutor = createEthersResultProxy(
+            LocalDisputeExecutor__factory.connect(
+                diamondResult.address.toString(),
+                localSigner
+            )
         );
-
-        const proxiedLocalDiamond =
-            createEthersResultProxy(localDiamondContract);
+        const localUtilityChecks = createEthersResultProxy(
+            UtilityFacet__factory.connect(
+                diamondResult.utilityFacetAddress.toString(),
+                localSigner
+            )
+        );
 
         return {
             evmDiamondStateMachine: new EvmDiamondStateMachine(
                 contractExecutor,
                 localStateMachineAddress,
                 contractInterface,
-                proxiedLocalDiamond
+                localDisputeExecutor,
+                localUtilityChecks
             ),
             deploymentResult: diamondResult
         };

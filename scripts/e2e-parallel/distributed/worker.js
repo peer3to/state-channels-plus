@@ -177,6 +177,10 @@ async function start(config) {
     // processes preload
     if (config.baseEnv.PARACHAIN) {
         process.env.PARACHAIN = config.baseEnv.PARACHAIN;
+        // the slot nodes serve the light client endpoints when the run forwards it
+        if (config.baseEnv.PEER3_NODE_LIGHT_CLIENT)
+            process.env.PEER3_NODE_LIGHT_CLIENT =
+                config.baseEnv.PEER3_NODE_LIGHT_CLIENT;
         config.baseEnv.NODE_OPTIONS = feeQuoteNodeOptions(
             config.baseEnv.NODE_OPTIONS,
             config.runnerRoot

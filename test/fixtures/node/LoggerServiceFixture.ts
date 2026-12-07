@@ -72,13 +72,16 @@ export async function createLoggerSdkFixture(
         signerSecret?: string;
         customRpcManifest?: CustomRpcManifest;
         config?: Partial<Config>;
+        /** The SDK runs without a light client: its node proxy lists no light client method. */
+        withoutLightClient?: boolean;
     } = {}
 ): Promise<LoggerSdkFixture> {
     await startRuntimeTransportModesFixture();
     const setup = await prepareRuntimeSetup({
         runSdkInThread: !options.inlineSdk,
         vmDedicatedThread: Boolean(options.vmWorker),
-        readyOptions: {}
+        readyOptions: {},
+        withoutLightClient: options.withoutLightClient
     });
     const ownLogger = options.peerLogger
         ? undefined
@@ -194,6 +197,7 @@ export async function createLoggerSdkFixture(
         gossipUpload: (reason: string) => logger.upload(reason),
         async dispose() {
             await instance.dispose();
+            await setup.rpcNodeProxy?.close();
             ownLogger?.logger.dispose();
             stopRuntimeTransportModesFixture();
         }

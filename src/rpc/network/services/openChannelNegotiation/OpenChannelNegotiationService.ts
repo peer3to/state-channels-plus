@@ -36,6 +36,7 @@ import {
     tryDecodeCustomError
 } from "@/utils";
 import { requireBytes32 } from "@/utils/bytes32";
+import { ChainReadFailedError } from "@/utils/chainRead";
 import { errorMessage } from "@/utils/errorMessage";
 import type {
     BalanceStruct,
@@ -643,6 +644,14 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
                             peerAddress: attempt.peerAddress,
                             error: errorMessage(error)
                         }
+                    );
+                } else if (error instanceof ChainReadFailedError) {
+                    // A failed read of this runtime's own chain access is not
+                    // the peer's fault: no blame, as for the opening data.
+                    await this.clearAttempt(
+                        attempt,
+                        `chain read failed: ${errorMessage(error)}`,
+                        this.failureOutcome(attempt)
                     );
                 } else {
                     if (attempt.mode === "targeted") {

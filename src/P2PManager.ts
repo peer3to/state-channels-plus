@@ -279,10 +279,9 @@ class P2PManager<TCustomRpc extends MainRpcService = MainRpcService> {
         const stateManager = this.stateManager;
         this.participantChecksInFlight += 1;
         try {
-            // the chain, not the local mirror: a fresh peer's mirror can
-            // miss a slash (the chain's set excludes slashed peers), and
-            // its own slash recovery would then cut the initial sync it
-            // depends on
+            // read the chain: it excludes slashed peers, and a stale answer
+            // would let the peer's own slash recovery cut the initial sync
+            // it depends on
             const isPeerParticipant =
                 await stateManager.stateChannelManagerContract.canParticipateInDisputes(
                     stateManager.channelId,

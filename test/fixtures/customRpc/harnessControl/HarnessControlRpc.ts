@@ -2,10 +2,11 @@
 
 import { BalanceService } from "./services/balance/BalanceService";
 import { ByzantineService } from "./services/byzantine/ByzantineService";
+import { ChainReadsService } from "./services/chainReads/ChainReadsService";
 import { DisputeService } from "./services/dispute/DisputeService";
 import { HandshakeService } from "./services/handshake/HandshakeService";
 import { LifecycleService } from "./services/lifecycle/LifecycleService";
-import { MirrorService } from "./services/mirror/MirrorService";
+import { LightClientControlService } from "./services/lightClient/LightClientControlService";
 import { NetworkService } from "./services/network/NetworkService";
 import { QueryService } from "./services/query/QueryService";
 import { RuntimeRpcControlService } from "./services/runtimeRpc/RuntimeRpcControlService";
@@ -38,7 +39,8 @@ export interface HarnessControlServices {
     lifecycle: LifecycleService;
     validation: ValidationProbeService;
     runtimeRpc: RuntimeRpcControlService;
-    mirror: MirrorService;
+    chainReads: ChainReadsService;
+    lightClient: LightClientControlService;
 }
 
 /**
@@ -99,7 +101,8 @@ export function withHarnessControl<
         lifecycle: LifecycleService;
         validation: ValidationProbeService;
         runtimeRpc: RuntimeRpcControlService;
-        mirror: MirrorService;
+        chainReads: ChainReadsService;
+        lightClient: LightClientControlService;
 
         // TypeScript requires a mixin constructor to take `...args: any[]`. The
         // runtime constructs the custom RPC as `CustomRpcConstructor` does:
@@ -122,7 +125,8 @@ export function withHarnessControl<
             this.lifecycle = new LifecycleService(p2pManager);
             this.validation = new ValidationProbeService(p2pManager);
             this.runtimeRpc = new RuntimeRpcControlService(p2pManager);
-            this.mirror = new MirrorService(p2pManager);
+            this.chainReads = new ChainReadsService(p2pManager);
+            this.lightClient = new LightClientControlService(p2pManager);
             // Release every paused host call staged by the stub service
             // before the runtime tears down (its first release step), so an
             // abort during a staged hold never leaves a paused drain behind.

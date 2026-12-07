@@ -18,7 +18,7 @@ case). `getMessageBlockMetadata` surfaces each message block's `previousBlockHas
 snapshot's inbound head with the computed reduction target plus per-block metadata. The logger
 itself, encoding, and upload are out of scope. `getContractCallMetadata` is checked on both sides of
 selector naming: calldata for a function no SDK contract declares keeps the selector hex as the
-name, and a selector the merged contract surface declares comes back named. A third case feeds it
+name, and a selector the SDK contract surface declares comes back named, as does one only the local dispute executor declares and one only the local UtilityFacet declares. A third case feeds it
 the shapes peer-authored calldata can actually take — `"0x"`, a single byte, and an unknown
 four-byte selector — and requires each to come back as its own name with nothing thrown, since
 this helper runs on every block validation.
@@ -31,6 +31,8 @@ One test calls `getBlockConfirmationStructMetadata` with block bytes that do not
 - `builds contract-call metadata from encoded calldata`: UNIT-TEST-LOGGER-UTILS-33-A11YBZ.P1
 - `names any calldata a peer can author without throwing`: UNIT-TEST-LOGGER-UTILS-33-A11YBZ.P3
 - `names a selector the SDK contract surface declares`: UNIT-TEST-LOGGER-UTILS-33-A11YBZ.P2
+- `names a function only the local dispute executor declares`: UNIT-TEST-LOGGER-UTILS-33-A11YBZ.P4
+- `names a pure check only the local UtilityFacet declares`: UNIT-TEST-LOGGER-UTILS-33-A11YBZ.P5
 - `names every revert arg from the error ABI`: none
 - `keeps numeric revert args as bigints`: none
 - `an error without args still reports its name`: none

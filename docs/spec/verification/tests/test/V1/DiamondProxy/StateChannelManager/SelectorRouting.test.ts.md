@@ -23,8 +23,8 @@ address. A facet function added, renamed or re-signed without a matching routing
 fails here — this is the drift-catcher for the compiler-derived routing table.
 
 The three `notRouted` cases assert the other direction: each excluded function (each carrying a
-written reason in the fixture — internal dispute steps, `LocalDiamond`-delegatecalled computation
-helpers, and the stateless helpers `StateChannelCommon` calls on the facet directly) resolves to
+written reason in the fixture — internal dispute steps, `LocalDisputeExecutor`-delegatecalled computation
+helpers, the local pure checks the SDK calls on its local `UtilityFacet`, and the stateless helpers `StateChannelCommon` calls on the facet directly) resolves to
 the consumer facet, i.e. really is off the diamond's routed surface. Two further on-chain cases
 cover the unknown-selector fallback of last resort and the proxy's own declared selectors being
 absent from the table because they dispatch before the fallback.

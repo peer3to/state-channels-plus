@@ -215,7 +215,12 @@ export async function eligibilityAppearsDuringRefresh() {
     }
 }
 
-export async function missingInboundEligibility() {
+/**
+ * The observer cannot read the joiner's inbound log. With `syncMembership` it
+ * then runs a chain membership sync, which cannot recover the run: the
+ * result and the pending-set pin before and after it are returned too.
+ */
+export async function missingInboundEligibility(syncMembership = false) {
     const h = MathTestSession.getHarness();
     const prepared = await h.scenario.syncSpectatorAndPrepareJoin(0);
     const observer = h.getPeer(0);
@@ -236,12 +241,30 @@ export async function missingInboundEligibility() {
                 const before = args.sources.map((source) =>
                     sm.membershipService.getCachedSourceEligibility(source)
                 );
+                const pinBefore = Reflect.get(
+                    sm.membershipService,
+                    "lastPendingSetChangeBlock"
+                );
                 const result =
                     await sm.membershipService.resolveSourceEligibility(
                         args.joiner
                     );
+                const synchronized = args.syncMembership
+                    ? await sm.eventSyncService.synchronizeChainMembership(
+                          sm.channelId,
+                          await sm.eventSyncService.readPinnedChainMembership(
+                              sm.channelId
+                          )
+                      )
+                    : null;
                 return {
                     before,
+                    pinBefore,
+                    synchronized,
+                    pinAfter: Reflect.get(
+                        sm.membershipService,
+                        "lastPendingSetChangeBlock"
+                    ),
                     result,
                     after: args.sources.map((source) =>
                         sm.membershipService.getCachedSourceEligibility(source)
@@ -254,7 +277,8 @@ export async function missingInboundEligibility() {
                     h.getPeer(0).address,
                     h.getPeer(1).address,
                     prepared.joiner.address
-                ]
+                ],
+                syncMembership
             }
         );
         return {

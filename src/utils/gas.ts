@@ -13,8 +13,17 @@
  * the honest dispute was refused (RaceConditionDisputeEvidencePeriodExpired).
  *
  * No fixed limit is used: consumer state machines make costs vary.
+ *
+ * Changed from 50 to 30 on 3 Dec 2026 with the light client's local estimates.
+ * Not checked under local estimates: the dispute race test (honest peers racing
+ * on one invalid block) sends uploads that replay a transition, and their limit
+ * is the estimate plus the replay requirement, not this headroom
+ * (DisputeManager.fraudProofGasLimit). Uploads that replay nothing rely on this
+ * headroom alone: UploadRaceHeadroom.test.ts races 31 of them behind each other
+ * on one window, against the node's estimates. The last to land used 1.170
+ * times its estimate on hardhat and 1.019 on the peer3 chain (6 Dec 2026).
  */
-export const GAS_ESTIMATE_HEADROOM_PERCENT = 50n;
+export const GAS_ESTIMATE_HEADROOM_PERCENT = 30n;
 
 /** A gas limit with GAS_ESTIMATE_HEADROOM_PERCENT headroom over `estimate`. */
 export function withGasHeadroom(estimate: bigint): bigint {

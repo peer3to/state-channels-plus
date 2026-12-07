@@ -428,7 +428,9 @@ export class P2pRuntimeHostRoot<
         this.chainContext = await createRuntimeChainContext(
             payload.config,
             payload.signerSecret,
-            logger
+            logger,
+            this,
+            payload.customPrecompiles
         );
         steps.mark("provider");
         const { signer } = this.chainContext;
@@ -463,6 +465,10 @@ export class P2pRuntimeHostRoot<
             JSON.parse(payload.stateMachine.abiJson),
             signer
         );
+
+        // The SCM's subscription is kept from here on, so that the keys its
+        // reads prove are pushed current instead of proven again each block.
+        this.chainContext.provider.followContract(payload.scm.address);
 
         // Sync clock to DLT while the SCM proxy's configuration is read. A
         // failed read still waits for the sync: the Clock then owns the
@@ -509,7 +515,13 @@ export class P2pRuntimeHostRoot<
             throw new Error(
                 `State transition replay requirement ${stateTransitionReplayGas} exceeds MAX_TRANSACTION_GAS ${payload.config.MAX_TRANSACTION_GAS}`
             );
-        await LoggerUtils.logTimestamp(logger, "info", timeConfig);
+        // against the block the clock sync just read, not a second read of it
+        await LoggerUtils.logTimestamp(
+            logger,
+            "info",
+            timeConfig,
+            Clock.getSyncedBlockchainTime()
+        );
         steps.mark("clockAndChannelManagerReads");
         return localEvmCallGasLimit(
             disputeExecutionGasLimit,
@@ -549,7 +561,6 @@ export class P2pRuntimeHostRoot<
                 diamondStateMachineAddress,
                 stateMachineContract.interface,
                 signer,
-                timeConfig,
                 disputeExecutionGasLimit
             );
         steps.mark("stateMachine");

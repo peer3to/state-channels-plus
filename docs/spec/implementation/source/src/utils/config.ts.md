@@ -13,3 +13,6 @@
 - [`REQ-ENFSM-1-DKJCY2` (Injected context, bounded gas)](../../../../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2)
 - [`REQ-RUN-13-27YE2T` (Isolated placement is the default)](../../../../specification/runtime/execution.md#req-run-13-27ye2t)
 - [`REQ-RUNTIME-3-VQXW59` (Lifecycle convergence)](../../../../specification/runtime/execution.md#req-runtime-3-vqxw59)
+- [`REQ-LC-4-E29Y46` (The light client is on when the endpoint serves it)](../../../../specification/runtime/light-client.md#req-lc-4-e29y46)
+- [`REQ-LC-11-MTCBF9` (With the reads compared, each answer is checked against the endpoint's at its…)](../../../../specification/runtime/light-client.md#req-lc-11-mtcbf9)
+- [`REQ-LC-13-A4P3HJ` (The light client runs in a root of its own, one per participant, in the thread…)](../../../../specification/runtime/light-client.md#req-lc-13-a4p3hj)

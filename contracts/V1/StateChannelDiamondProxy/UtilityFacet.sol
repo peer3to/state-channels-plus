@@ -490,4 +490,30 @@ contract UtilityFacet is UtilityFacetInterface, StateChannelCommon {
     {
         return _pruneOutboundMessageBlocks(outboundMessageBlocks, lowerHash);
     }
+
+    // ********** local pure checks - called on the SDK's local UtilityFacet, never routed by the proxy **********
+
+    function hasDisputeReason(DisputeInput memory input, StateSnapshot memory latestStateSnapshot)
+        public
+        pure
+        returns (bool)
+    {
+        return _hasDisputeReason(input, latestStateSnapshot);
+    }
+
+    function isDisputeInboundAnchorBehindLatestState(Dispute memory dispute, StateSnapshot memory latestStateSnapshot)
+        public
+        pure
+        returns (bool)
+    {
+        return _isDisputeInboundAnchorBehindLatestState(dispute, latestStateSnapshot);
+    }
+
+    function isBlockAuthorParticipant(
+        Block memory _block,
+        StateSnapshot memory previousSnapshot,
+        StateSnapshot memory resultingSnapshot
+    ) public pure returns (bool) {
+        return _isBlockAuthorParticipant(_block, previousSnapshot, resultingSnapshot);
+    }
 }

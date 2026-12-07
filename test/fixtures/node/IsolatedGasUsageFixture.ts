@@ -133,7 +133,7 @@ async function mineUntilBlockEvent(provider: JsonRpcProvider): Promise<void> {
  * empty receipt. The extra empty blocks are harmless: the first mined block
  * already carries the pending transaction, and no assertion counts blocks.
  */
-async function withBackgroundMining<T>(
+export async function withBackgroundMining<T>(
     provider: JsonRpcProvider,
     section: () => Promise<T>
 ): Promise<T> {
