@@ -41,6 +41,7 @@ import {
     Type,
     getChecksumAddress
 } from "@/utils";
+import { ChainReadFailedError } from "@/utils/chainRead";
 import { errorMessage } from "@/utils/errorMessage";
 import type { Logger } from "@/utils/logging";
 import type { TimeoutManager } from "@/utils/TimeoutManager";
@@ -509,6 +510,21 @@ export type TargetedNegotiationRaceProbe = {
     transientTransportClosed: boolean;
     transientPeerBlacklisted: boolean;
     transientStrikes: number;
+    /** An opening receipt read that failed without proof (no node answered). */
+    unprovenAttemptRetained: boolean;
+    unprovenChannelRetained: boolean;
+    unprovenTransportClosed: boolean;
+    unprovenPeerBlacklisted: boolean;
+    unprovenStrikes: number;
+    unprovenError: string;
+    unprovenFailureWarnings: Record<string, unknown>[];
+    unprovenUnknownWarnings: Record<string, unknown>[];
+    unprovenPeerAddress: string;
+    /** Outcome once ChannelOpened arrived for the retained attempt. */
+    unprovenOpenedOutcome: string;
+    /** An unproven failure whose opening never lands, ended by its expiry. */
+    unprovenUnopenedRetained: boolean;
+    unprovenUnopenedOutcome: string;
     /** An ordinary attempt its payload expiry ended during its simulation. */
     inFlightOutcome: string;
     inFlightSent: number;
@@ -6115,13 +6131,20 @@ export class P2PManagerProbeService extends ANetworkRpcService<
         manager.getParticipants = originalGetParticipants;
         manager.open = originalOpen;
 
+        // A mined opening whose receipt failed: the proven failure ethers
+        // reports from `wait()`.
+        const minedFailure = (message: string) =>
+            Object.assign(new Error(message), {
+                code: "CALL_EXCEPTION",
+                receipt: { status: 0 }
+            });
         const receipt = await prepare("92");
         let receiptSubmitCalls = 0;
         manager.open = openStub<typeof manager.open>(async () => {
             receiptSubmitCalls += 1;
             return {
                 wait: async () => {
-                    throw new Error("injected targeted receipt failure");
+                    throw minedFailure("injected targeted receipt failure");
                 }
             };
         });
@@ -6153,7 +6176,7 @@ export class P2PManagerProbeService extends ANetworkRpcService<
         );
         manager.open = openStub<typeof manager.open>(async () => ({
             wait: async () => {
-                throw new Error("targeted receipt failed while unopened");
+                throw minedFailure("targeted receipt failed while unopened");
             }
         }));
         await unopenedReceipt.service.acceptOpenProposal(
@@ -6272,7 +6295,7 @@ export class P2PManagerProbeService extends ANetworkRpcService<
         };
 
         const ordinary = await submitOrdinary("96", async () => {
-            throw new Error("ordinary receipt failure");
+            throw minedFailure("ordinary receipt failure");
         });
         const ordinarySettled = await DetachedPromises.awaitAllAndClear();
         const ordinaryReceiptOutcome = (await ordinary.outcome).status;
@@ -6289,7 +6312,7 @@ export class P2PManagerProbeService extends ANetworkRpcService<
         });
         const stale = await submitOrdinary("97", async () => {
             await staleWait;
-            throw new Error("stale receipt failure");
+            throw minedFailure("stale receipt failure");
         }).finally(() => capture.restore());
         const expiry = capture.scheduled.find(
             ({ taskName }) => taskName === "opening payload expiry observation"
@@ -6352,6 +6375,56 @@ export class P2PManagerProbeService extends ANetworkRpcService<
             transient.service.state.attempt?.localOpeningSignatureIssued
         );
         await this.endNegotiation(transient.service);
+
+        // The receipt read fails without proof (no node answered): the sent
+        // opening may still land, so the signed attempt keeps observing.
+        const unproven = await submitOrdinary("9d", async () => {
+            throw new ChainReadFailedError(new Error("no node answered"));
+        });
+        const unprovenSettled = await DetachedPromises.awaitAllAndClear();
+        const unprovenAttemptRetained = unproven.service.state.attempt;
+        const unprovenChannelRetained =
+            unprovenAttemptRetained !== undefined &&
+            String(stateManager.channelId) ===
+                unprovenAttemptRetained.channelId;
+        const unprovenTransportClosed = unproven.transport.isClosed;
+        // ChannelOpened for its channel completes the retained attempt.
+        if (unprovenAttemptRetained) {
+            const openedChannelId = unprovenAttemptRetained.channelId;
+            const participantsBeforeOpen = manager.getParticipants;
+            manager.getParticipants = (async (channelId: string) =>
+                channelId === openedChannelId
+                    ? [unproven.peer, localAddress]
+                    : participantsBeforeOpen(
+                          channelId
+                      )) as unknown as typeof manager.getParticipants;
+            stateManager.events.emit("eventHandler", "onChannelOpened", [
+                openedChannelId
+            ]);
+            await unproven.outcome;
+            manager.getParticipants = participantsBeforeOpen;
+        }
+
+        // An unproven failure of an opening that never lands: its payload
+        // expiry ends the attempt.
+        const unprovenExpiryCapture = this.captureScheduledTasks();
+        const unprovenUnopened = await submitOrdinary("9e", async () => {
+            throw new ChainReadFailedError(new Error("no node answered"));
+        }).finally(() => unprovenExpiryCapture.restore());
+        await DetachedPromises.awaitAllAndClear();
+        const unprovenUnopenedRetained = Boolean(
+            unprovenUnopened.service.state.attempt
+        );
+        const unprovenExpiry = unprovenExpiryCapture.scheduled.find(
+            ({ taskName }) => taskName === "opening payload expiry observation"
+        );
+        if (!unprovenExpiry) {
+            throw new Error("no opening payload expiry observation");
+        }
+        this.p2pManager.stateManager.timeoutManager.cancelTask(
+            unprovenExpiry.handle
+        );
+        await unprovenExpiry.task();
 
         // The attempt ends at its payload expiry while its simulation is in
         // flight: the passing simulation sends nothing for the ended attempt.
@@ -6469,6 +6542,21 @@ export class P2PManagerProbeService extends ANetworkRpcService<
             transientTransportClosed: transient.transport.isClosed,
             transientPeerBlacklisted: transient.profile.isBlackListed,
             transientStrikes: this.strikesOf(transient.profile),
+            unprovenAttemptRetained: unprovenAttemptRetained !== undefined,
+            unprovenChannelRetained,
+            unprovenTransportClosed,
+            unprovenPeerBlacklisted: unproven.profile.isBlackListed,
+            unprovenStrikes: this.strikesOf(unproven.profile),
+            unprovenError: firstRejection(unprovenSettled),
+            unprovenFailureWarnings: receiptWarnings(unproven.warn),
+            unprovenUnknownWarnings: receiptWarnings(
+                unproven.warn,
+                "The opening transaction outcome is unknown"
+            ),
+            unprovenPeerAddress: unproven.peer,
+            unprovenOpenedOutcome: (await unproven.outcome).status,
+            unprovenUnopenedRetained,
+            unprovenUnopenedOutcome: (await unprovenUnopened.outcome).status,
             inFlightOutcome: (await inFlight.outcome).status,
             inFlightSent: inFlight.sent(),
             targetedUnfundedOutcome: targetedUnfundedOutcome.status,

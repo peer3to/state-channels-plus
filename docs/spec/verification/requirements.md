@@ -810,7 +810,7 @@ Specification cases tested: 3/7. Untested: T1.P1, T1.P2, T1.P3, T1.P5.
 Specification cases tested: 3/7. Untested: T1.P1, T1.P2, T1.P3, T1.P4.
 
 [`REQ-NEG-4-ZQ0985` (Committed-attempt admission and recovery)](../specification/peer-communication/channel-negotiation.md#req-neg-4-zq0985)
-Specification cases tested: 19/20. Untested: T1.P6.
+Specification cases tested: 20/21. Untested: T1.P6.
 
 [`REQ-PSCSTORE-1-7BDTEV` (Complete ordered change points)](../specification/storage/participant-changes.md#req-pscstore-1-7bdtev)
 Specification cases tested: 7/7.

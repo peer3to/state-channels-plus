@@ -27,6 +27,7 @@ The worker-hosted component probes cover deferred replay, local channel-ID deriv
 - `tx wait rejection becomes observed-open handoff when the targeted channel opened`: REQ-TJOIN-2-MFWADG.T1.P5
 - `tx wait rejection ends a targeted attempt as targeted-failed carrying the error while the target is unopened, with no detached rejection`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P32
 - `ordinary derived-ID receipt rejection does not become an observed-open handoff, retries, and leaves no detached rejection`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P25, REQ-NEG-4-ZQ0985.T1.P18
+- `a receipt read that fails without proof keeps the signed attempt observing until ChannelOpened or its payload expiry`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P38, REQ-NEG-4-ZQ0985.T1.P22
 - `a receipt that fails after its attempt ended is logged as not current and leaves no detached rejection`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P31
 - `an opening whose simulation reverts is never sent, closes with no strike, and retries`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P33
 - `a targeted opening whose simulation reverts while the target is unopened is never sent and carries the revert`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P34

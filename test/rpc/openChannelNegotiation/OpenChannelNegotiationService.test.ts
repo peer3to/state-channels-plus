@@ -448,6 +448,33 @@ describe("OpenChannelNegotiationService", function () {
         expect(result.ordinaryReceiptChannelCleared).to.equal(true);
     });
 
+    it("a receipt read that fails without proof keeps the signed attempt observing until ChannelOpened or its payload expiry", async function () {
+        const result = await probeTargetedNegotiationRaces();
+
+        // No mined failed receipt and no decoded revert: the opening may
+        // still land, so nothing ends and no one is struck.
+        expect(result.unprovenError).to.equal("");
+        expect(result.unprovenFailureWarnings).to.deep.equal([]);
+        expect(result.unprovenUnknownWarnings).to.deep.equal([
+            {
+                peerAddress: result.unprovenPeerAddress,
+                mode: "ordinary",
+                attemptCurrent: true,
+                error: "chain read failed: no node answered"
+            }
+        ]);
+        expect(result.unprovenAttemptRetained).to.equal(true);
+        expect(result.unprovenChannelRetained).to.equal(true);
+        expect(result.unprovenTransportClosed).to.equal(false);
+        expect(result.unprovenPeerBlacklisted).to.equal(false);
+        expect(result.unprovenStrikes).to.equal(0);
+        // The retained attempt completes when its channel opens, or ends at
+        // its payload expiry when it never does.
+        expect(result.unprovenOpenedOutcome).to.equal("opened");
+        expect(result.unprovenUnopenedRetained).to.equal(true);
+        expect(result.unprovenUnopenedOutcome).to.equal("retry");
+    });
+
     it("a receipt that fails after its attempt ended is logged as not current and leaves no detached rejection", async function () {
         const result = await probeTargetedNegotiationRaces();
 

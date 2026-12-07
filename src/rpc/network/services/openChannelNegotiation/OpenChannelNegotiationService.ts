@@ -33,6 +33,7 @@ import {
     SignatureUtils,
     Type,
     getChecksumAddress,
+    isProvenSubmissionFailure,
     tryDecodeCustomError
 } from "@/utils";
 import { requireBytes32 } from "@/utils/bytes32";
@@ -980,19 +981,33 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
             // handling; marking the founder OPENED here would make it an
             // observer.
         } catch (error) {
-            await this.ownOpeningFailed(
-                attempt,
-                error,
-                "The opening transaction failed"
-            );
+            // Only a proven failure (a mined failed receipt or a decoded
+            // revert) ends the attempt. Any other failure, such as a chain
+            // read no node answered, leaves the opening possibly landing: the
+            // signed attempt keeps observing until ChannelOpened or its
+            // payload expiry.
+            if (isProvenSubmissionFailure(error, tryDecodeCustomError(error))) {
+                await this.ownOpeningFailed(
+                    attempt,
+                    error,
+                    "The opening transaction failed"
+                );
+                return;
+            }
+            this.logger.warn("The opening transaction outcome is unknown", {
+                peerAddress: attempt.peerAddress,
+                mode: attempt.mode,
+                attemptCurrent: this.state.attempt === attempt,
+                error: errorMessage(error)
+            });
         }
     }
 
     /**
      * This node's own opening failed: its simulation reverted, or its receipt
-     * failed (a revert, or a failure of our own chain provider). The failure
-     * is logged, even when its attempt already ended, and ends a current
-     * attempt. Its outcome goes to the attempt's owner: an ordinary attempt
+     * proved the failure (a mined failed receipt or a decoded revert). The
+     * failure is logged, even when its attempt already ended, and ends a
+     * current attempt. Its outcome goes to the attempt's owner: an ordinary attempt
      * retries, and a targeted attempt whose target stayed unopened carries the
      * error to the connect call. It is never rethrown: the receipt observer
      * runs detached, so a rejection would have no owner and would end the
@@ -1025,8 +1040,8 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
             );
             return;
         }
-        // The failure may be our own chain provider's, so the peer is closed
-        // without a strike.
+        // The revert may come from this node's own stale view or funds, so
+        // the peer is closed without a strike.
         this.closeAttemptPeer(attempt, DisconnectPolicy.ALLOW);
         await this.clearAttempt(attempt, "ordinary opening failed", "retry");
     }
