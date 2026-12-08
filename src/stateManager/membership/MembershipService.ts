@@ -26,6 +26,17 @@ export enum SourceEligibility {
     ABSENT
 }
 
+/** The players whose JOIN `block` carries. */
+export function getJoiners(block: MessageBlockStruct): ChecksumAddress[] {
+    return block.messages
+        .filter((message) => message.messageType === id("JOIN_CHANNEL_MESSAGE"))
+        .map((message) =>
+            getChecksumAddress(
+                Codec.decode(message.data, Type.JoinChannel).participant
+            )
+        );
+}
+
 /**
  * The membership domain: the channel's participant union (on-chain current +
  * pending), source eligibility, and whether this signer is in it.
@@ -109,10 +120,8 @@ export default class MembershipService {
     }
 
     public observeInboundMembership(block: MessageBlockStruct): void {
-        for (const message of block.messages) {
-            if (message.messageType !== id("JOIN_CHANNEL_MESSAGE")) continue;
-            const join = Codec.decode(message.data, Type.JoinChannel);
-            this.onChainEligibility.add(getChecksumAddress(join.participant));
+        for (const joiner of getJoiners(block)) {
+            this.onChainEligibility.add(joiner);
             // this signer's own join is observed by ChannelJoinService: it
             // subscribes to the inbound and snapshot events and reads the
             // chain's pending set
@@ -135,6 +144,11 @@ export default class MembershipService {
 
     public observeOnChainSlash(participant: Address): void {
         this.knownSlashes.add(getChecksumAddress(participant));
+    }
+
+    /** The chain dropped the slash: the participant joined after it. */
+    public forgetOnChainSlash(participant: Address): void {
+        this.knownSlashes.delete(getChecksumAddress(participant));
     }
 
     public resetEligibility(): void {

@@ -265,7 +265,18 @@ export class EventHandler {
         firstPrunedInboundMessageBlockHash: Hash,
         coordinate: EventCoordinate
     ): Promise<void> {
-        this.stateManager.membershipService.resetEligibility();
+        const { membershipService, eventSyncService } = this.stateManager;
+        membershipService.resetEligibility();
+        // the chain keeps the slash of a player still in the channel
+        for (const participant of eventSyncService
+            .getHandledSlashes(channelId)
+            .keys())
+            membershipService.observeOnChainSlash(participant);
+    }
+
+    /** The chain dropped the slash: the participant joined after it. */
+    public forgetOnChainSlash(participant: Address): void {
+        this.stateManager.membershipService.forgetOnChainSlash(participant);
     }
 
     async onDisputeKilled(

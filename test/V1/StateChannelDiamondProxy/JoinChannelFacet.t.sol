@@ -80,6 +80,14 @@ contract JoinChannelFacetHarness is JoinChannelFacet, DisputeWindowSeeding {
     function getOnChainThresholdSet(bytes32 channelId) external view returns (address[] memory) {
         return _getOnChainThresholdSet(channelId);
     }
+
+    function slash(bytes32 channelId, address participant) external {
+        addOnChainSlashedParticipant(channelId, participant);
+    }
+
+    function getOnChainSlashes(bytes32 channelId) external view returns (OnChainSlash[] memory) {
+        return disputeData[channelId].onChainSlashes;
+    }
 }
 
 // test naming: test_<targetFunction>_<property>
@@ -130,6 +138,66 @@ contract JoinChannelFacetTest is Test {
         assertEq(thresholdSet[0], vm.addr(ELIGIBLE_PK));
         assertTrue(harness.depositCalled());
         assertEq(harness.depositedParticipant(), joinChannel.participant);
+    }
+
+    /// The joiner was slashed and removed earlier: its old slash goes, every other one stays in time order.
+    function test_joinChannel_dropsOnlyTheJoinersOldSlash() public {
+        address later = address(0x1A7E);
+        uint256 seededAt = harness.getOnChainSlashes(CHANNEL_ID)[0].timestamp;
+        vm.warp(seededAt + 1);
+        harness.slash(CHANNEL_ID, vm.addr(JOINER_PK));
+        vm.warp(seededAt + 2);
+        harness.slash(CHANNEL_ID, later);
+
+        _join(CHANNEL_ID, FORK_ID);
+
+        OnChainSlash[] memory slashes = harness.getOnChainSlashes(CHANNEL_ID);
+        assertEq(slashes.length, 2);
+        assertEq(slashes[0].participant, vm.addr(SLASHED_PK));
+        assertEq(slashes[0].timestamp, seededAt);
+        assertEq(slashes[1].participant, later);
+        assertEq(slashes[1].timestamp, seededAt + 2);
+        assertTrue(harness.depositCalled());
+    }
+
+    function test_joinChannel_rejoinedPlayerCanBeSlashedAgain() public {
+        harness.slash(CHANNEL_ID, vm.addr(JOINER_PK));
+        _join(CHANNEL_ID, FORK_ID);
+
+        vm.warp(block.timestamp + 5);
+        harness.slash(CHANNEL_ID, vm.addr(JOINER_PK));
+
+        OnChainSlash[] memory slashes = harness.getOnChainSlashes(CHANNEL_ID);
+        assertEq(slashes.length, 2);
+        assertEq(slashes[1].participant, vm.addr(JOINER_PK));
+        assertEq(slashes[1].timestamp, block.timestamp);
+    }
+
+    function test_joinChannel_joinerWithoutSlash_keepsTheSlashes() public {
+        _join(CHANNEL_ID, FORK_ID);
+
+        OnChainSlash[] memory slashes = harness.getOnChainSlashes(CHANNEL_ID);
+        assertEq(slashes.length, 1);
+        assertEq(slashes[0].participant, vm.addr(SLASHED_PK));
+    }
+
+    function test_joinChannel_failedDeposit_keepsTheJoinersOldSlash() public {
+        harness.slash(CHANNEL_ID, vm.addr(JOINER_PK));
+        harness.setDepositShouldFail(true);
+        JoinChannelConfirmation memory confirmation = _joinConfirmation(CHANNEL_ID);
+        bytes32 snapshotHash = keccak256(abi.encode(harness.getStateSnapshot(CHANNEL_ID)));
+
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                ErrorJoinChannelAtomicFailure.selector, harness.STUB_FAILURE_INDEX(), harness.STUB_FAILURE_PARTICIPANT()
+            )
+        );
+        vm.prank(vm.addr(JOINER_PK));
+        harness.joinChannel(confirmation, snapshotHash, FORK_ID);
+
+        OnChainSlash[] memory slashes = harness.getOnChainSlashes(CHANNEL_ID);
+        assertEq(slashes.length, 2);
+        assertEq(slashes[1].participant, vm.addr(JOINER_PK));
     }
 
     function test_topUpBalance_slashedParticipantRejected() public {
@@ -479,6 +547,30 @@ contract JoinChannelFacetTest is Test {
         participants = new address[](2);
         participants[0] = vm.addr(ELIGIBLE_PK);
         participants[1] = vm.addr(SLASHED_PK);
+    }
+
+    /// JOINER_PK's join, countersigned by the one unslashed member.
+    function _joinConfirmation(bytes32 channelId) internal view returns (JoinChannelConfirmation memory confirmation) {
+        bytes memory encodedJoinChannel = abi.encode(
+            JoinChannel({
+                channelId: channelId,
+                participant: vm.addr(JOINER_PK),
+                deadlineTimestamp: block.timestamp + 120,
+                balance: Balance({amount: 500, data: ""})
+            })
+        );
+        confirmation.signedJoinChannel = SignedJoinChannel({
+            encodedJoinChannel: encodedJoinChannel, signature: _sign(JOINER_PK, encodedJoinChannel)
+        });
+        confirmation.signatures = new bytes[](1);
+        confirmation.signatures[0] = _sign(ELIGIBLE_PK, encodedJoinChannel);
+    }
+
+    function _join(bytes32 channelId, bytes32 forkId) internal {
+        JoinChannelConfirmation memory confirmation = _joinConfirmation(channelId);
+        bytes32 snapshotHash = keccak256(abi.encode(harness.getStateSnapshot(channelId)));
+        vm.prank(vm.addr(JOINER_PK));
+        harness.joinChannel(confirmation, snapshotHash, forkId);
     }
 
     function _sign(uint256 privateKey, bytes memory encodedData) internal pure returns (bytes memory) {

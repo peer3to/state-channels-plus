@@ -52,7 +52,8 @@ MUST NOT be able to veto a later admission.
 **<a id="req-enfadm-2-k6k9sp"></a>`REQ-ENFADM-2-K6K9SP` — Membership-split correctness.** Join requires the participant absent from
 snapshot ∪ pending; top-up requires it present and not on-chain-slashed. Both MUST be refused while
 the fork is disputed. A slashed participant remains recorded as a member but MUST NOT top up. The two cases MUST NOT be
-interchangeable through either entry point.
+interchangeable through either entry point. An accepted join drops the joiner's own earlier slash
+([`REQ-FP-10-P8EG4H`](../disputes/fraud-proofs.md#req-fp-10-p8eg4h)).
 
 **<a id="req-enfadm-3-6a3beb"></a>`REQ-ENFADM-3-6A3BEB` — Custody through the adapter only.** Asset custody is delegated to the integrator's
 consumer adapter through the internal composition path exclusively; a failing adapter call MUST

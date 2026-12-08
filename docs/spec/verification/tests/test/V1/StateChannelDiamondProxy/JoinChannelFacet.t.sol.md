@@ -5,7 +5,7 @@ Exercises: [JoinChannelFacet.sol](../../../../../implementation/source/contracts
 
 ## Overview
 
-Eleven direct Foundry component tests deploy `JoinChannelFacet` with a real `UtilityFacet` and a
+Sixteen direct Foundry component tests deploy `JoinChannelFacet` with a real `UtilityFacet` and a
 harness-only manager boundary. They seed two snapshot participants and record one as slashed
 on-chain. The join case submits a later join carrying only the remaining participant's
 countersignature; it must reach the composable-deposit boundary, and the shared threshold set must
@@ -27,6 +27,10 @@ revert is matched against that channel and that fork — two constants with diff
 not match. Every gate rejection proves the deposit boundary was not reached; the
 deposit-failure case proves the attempted admission leaves no recorded deposit effect.
 
+Four cases record slashes before a join. The join drops the joiner's own slash and leaves the others with
+their timestamps and order, a joiner without a slash changes nothing, a rejoined participant can be slashed
+again with the new timestamp, and a join whose deposit fails keeps the joiner's slash.
+
 ## Tests
 
 - `test_joinChannel_slashedParticipantCannotVetoLaterJoin`: REQ-ENFADM-1-V926CA.T1.P5, UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P13
@@ -41,3 +45,7 @@ deposit-failure case proves the attempted admission leaves no recorded deposit e
 - `test_joinChannel_confirmationSignedByOutsiderNamesTheRecoveredSigner`: UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P22
 - `test_joinChannel_disputedForkRejectionNamesChannelAndFork`: UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P24
 - `test_topUpBalance_disputedForkRejected`: UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P26
+- `test_joinChannel_dropsOnlyTheJoinersOldSlash`: REQ-FP-10-P8EG4H.T1.P7, UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P29
+- `test_joinChannel_rejoinedPlayerCanBeSlashedAgain`: REQ-FP-10-P8EG4H.T1.P8, UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P30
+- `test_joinChannel_joinerWithoutSlash_keepsTheSlashes`: UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P31
+- `test_joinChannel_failedDeposit_keepsTheJoinersOldSlash`: REQ-FP-10-P8EG4H.T1.P9, UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P32

@@ -34,7 +34,7 @@ The recovery rejects with that failure after its first query.
 
 One slash recovery case loses a kill's slash logs on the target while another peer kills
 a spam dispute: the recovery dispatches the slash once (the node's handled slashes then hold it), the
-chain keeps the kill timestamp, and a repeated recovery finds the slash handled and reports no change. A second case recovers the slash the same way, then has an honest peer dispute the window so the fork is reduced and adopted, posts a same-fork snapshot on the undisputed successor, and requires the chain's `ChannelStorageCleared` log and the target's handled slashes emptied.
+chain keeps the kill timestamp, and a repeated recovery finds the slash handled and reports no change. A second case recovers the slash the same way, then has an honest peer dispute the window so the fork is reduced and adopted, posts a same-fork snapshot on the undisputed successor, and requires the chain's `ChannelStorageCleared` event: the chain dropped the evicted spammer's slash, the target still holds it as handled and as slashed eligibility, and a new recovery reports no change. A third case evicts the spammer the same way and lets it join again before any clearing: the chain and the target drop its slash and it is eligible. A fourth holds a peer's contract logs while another participant tops up and is then slashed, releases the slash first and the older JOIN last, and requires the slash kept.
 
 Two inbound-run cases lose live inbound logs and run the real synchronized load. One loses a
 single top-up's log after the peer already holds the run below it; the load queries the chain and
@@ -91,5 +91,7 @@ listener is left behind.
 - `holds at the given start block before any block completed, and publishes the channel's first block on release`: UNIT-TEST-EVENT-CATCH-UP-1-JV263P.P9
 - `authoritative slash recovery preserves the kill timestamp and deduplicates a repeated query`: REQ-DISPUTE-PIPE-9-TDWQPV.T1.P36, UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P7, REQ-DISPUTE-PIPE-9-TDWQPV.T1.P42, UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P27, REQ-DISPUTE-PIPE-9-TDWQPV.T1.P43
 - `handler failure applying a recovered log → recovery rejects with it`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P20, REQ-CHAINOBS-3-N137ZP.T1.P23
-- `a recovered slash counts as handled, and the chain clearing the channel's storage empties the handled slashes`: REQ-DISPUTE-PIPE-9-TDWQPV.T1.P43, UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P28
+- `a recovered slash counts as handled and stays handled when the chain clears the channel's storage`: REQ-DISPUTE-PIPE-9-TDWQPV.T1.P43, UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P28, UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P101
+- `a slashed player's rejoin drops its old slash on the chain and from the handled slashes`: REQ-FP-10-P8EG4H.T1.P10, UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P34
+- `a JOIN log handled after a newer slash of the same player keeps the slash`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P35
 - `in-flight dispute log fails before storing its dispute → recovery rejects with that failure, also on a second call`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P23, REQ-CHAINOBS-3-N137ZP.T1.P23

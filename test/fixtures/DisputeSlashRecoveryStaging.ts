@@ -1,5 +1,7 @@
 // @spec-test-coverage-ignore: real kill and authoritative event recovery staging
+import { slashByRejectedProof } from "./InvalidTransitionPredecessorStaging";
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
+import { SourceEligibility } from "@/stateManager/membership/MembershipService";
 import {
     DisputeFraudProofType,
     toSolidityDisputeFraudProofType
@@ -358,9 +360,11 @@ export async function assertRecoveredSlashTimestampAndDedup(
         const result = await h.execOnHost(
             target,
             async (sm, args) => {
-                // private: the slashes this node's event pipeline handled
+                // the slashes this node's event pipeline handled
                 const handled = () => [
-                    ...sm.eventSyncService["getHandledSlashes"](sm.channelId)
+                    ...sm.eventSyncService
+                        .getHandledSlashes(sm.channelId)
+                        .keys()
                 ];
                 const before = handled();
                 const changed = await sm.eventSyncService.recoverOnChainSlashes(
@@ -404,28 +408,46 @@ export async function assertRecoveredSlashTimestampAndDedup(
     }
 }
 
+/** What the peer holds about the slash of `address`, next to the chain's set. */
+async function readSlashView(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    address: string
+) {
+    return h.execOnHost(
+        h.getPeer(peerIndex),
+        async (sm, args) => ({
+            handled: [
+                ...sm.eventSyncService.getHandledSlashes(sm.channelId).keys()
+            ] as string[],
+            eligibility: sm.membershipService.getCachedSourceEligibility(
+                args.address
+            ),
+            onChain: (
+                await sm.stateChannelManagerContract.getOnChainSlashedParticipants(
+                    sm.channelId
+                )
+            ).map(String)
+        }),
+        { address }
+    );
+}
+
 /**
- * The target recovers the lost slash, so its handled slashes hold it. The
- * peers then reduce the spam fork away and post a same-fork snapshot on the
- * undisputed successor: the chain clears the channel's storage
- * (`ChannelStorageCleared`), and the target's handled slashes are emptied.
+ * The target recovers the lost slash, then the peers reduce the spam fork away
+ * and adopt the reduced fork on chain: the spammer is out of the channel and
+ * the chain still records its slash.
  */
-export async function assertHandledSlashesClearedWithStorage(
-    h: MathPeerTestHarness
-): Promise<void> {
+async function evictSpammerAfterRecoveredSlash(h: MathPeerTestHarness) {
     const { forkId, spammer, target, dropped } =
         await killSpammerWhileTargetLosesSlashLogs(h);
     try {
-        // private: the slashes this node's event pipeline handled
-        const handledSlashes = () =>
-            h.execOnHost(target, (sm) => [
-                ...sm.eventSyncService["getHandledSlashes"](sm.channelId)
-            ]);
-        expect(await handledSlashes()).to.not.include(spammer.address);
+        expect(
+            (await readSlashView(h, target.index, spammer.address)).handled
+        ).to.not.include(spammer.address);
         await h.execOnHost(target, (sm) =>
             sm.eventSyncService.recoverOnChainSlashes(sm.channelId)
         );
-        expect(await handledSlashes()).to.include(spammer.address);
 
         // an honest peer adds its dispute to the window, so the fork is reduced
         const honest = h.getActiveHonestPeers();
@@ -440,21 +462,140 @@ export async function assertHandledSlashesClearedWithStorage(
         await h.dispute.resolveDisputeWait({ forkId });
         // the peers' adoption post moves the chain to the reduced fork
         await h.assert.sync.onChainSnapshotAndPeersSameForkWait();
-        await h.transition.advanceState({
-            count: 2,
-            waitForFinalization: true
-        });
-        const posted = await h.transition.postSnapshotWait();
-        expect(posted, "the same-fork snapshot post must land").to.not.equal(
-            undefined
-        );
-
-        const cleared = await h.channelManager.queryFilter(
-            h.channelManager.filters.ChannelStorageCleared(h.channelId)
-        );
-        expect(cleared.length).to.be.greaterThan(0);
-        await waitFor(async () => (await handledSlashes()).length === 0);
     } finally {
         await dropped.release();
     }
+    const view = await readSlashView(h, target.index, spammer.address);
+    expect(view.handled).to.include(spammer.address);
+    expect(view.onChain).to.include(spammer.address);
+    return { spammer, target };
+}
+
+/**
+ * A same-fork snapshot on the successor clears the channel's storage. The
+ * target keeps the slash it handled, and a later recovery finds nothing new.
+ */
+export async function assertHandledSlashesKeptWithStorageCleared(
+    h: MathPeerTestHarness
+): Promise<void> {
+    const { spammer, target } = await evictSpammerAfterRecoveredSlash(h);
+    await h.transition.advanceState({ count: 2, waitForFinalization: true });
+    const posted = await h.transition.postSnapshotWait();
+    expect(posted, "the same-fork snapshot post must land").to.not.equal(
+        undefined
+    );
+    await h.event.waitForPeers("onChannelStorageCleared", [target.index], 1, {
+        mode: "atLeast"
+    });
+
+    const view = await readSlashView(h, target.index, spammer.address);
+    expect(view.onChain, "the spammer left the channel").to.deep.equal([]);
+    expect(view.handled).to.deep.equal([spammer.address]);
+    expect(view.eligibility).to.equal(SourceEligibility.SLASHED);
+    expect(
+        await h.execOnHost(target, (sm) =>
+            sm.eventSyncService.recoverOnChainSlashes(sm.channelId)
+        )
+    ).to.equal(false);
+}
+
+/** The evicted spammer joins again: the chain and the target drop its old slash. */
+export async function assertRejoinDropsOldSlash(
+    h: MathPeerTestHarness
+): Promise<void> {
+    const { spammer, target } = await evictSpammerAfterRecoveredSlash(h);
+    await h.join.forceInboundJoinWait({ participant: spammer.address });
+
+    const view = await readSlashView(h, target.index, spammer.address);
+    expect(view.onChain).to.deep.equal([]);
+    expect(view.handled).to.deep.equal([]);
+    expect(view.eligibility).to.equal(SourceEligibility.ELIGIBLE);
+}
+
+/**
+ * Peer 1 tops up and is slashed afterwards. Peer 0 handles the slash first and
+ * the older JOIN log last: the slash is newer, so it stays.
+ */
+export async function assertOlderJoinKeepsNewerSlash(
+    h: MathPeerTestHarness
+): Promise<void> {
+    await h.lifecycle.start(3, 2);
+    await h.dispute.suppressDisputeInitiation(h.peers.map((p) => p.index));
+    const target = h.getPeer(0);
+    const offender = h.getPeer(1);
+    const release = await h.rpcStub.holdContractLogs(target.index);
+    await h.join.forceInboundJoinWait({
+        participant: offender.address,
+        observePeerIndices: [1, 2]
+    });
+    await slashByRejectedProof(h, offender.index);
+
+    expect(await release(["ChainSlashed"])).to.deep.equal([]);
+    expect(
+        (await readSlashView(h, target.index, offender.address)).handled
+    ).to.deep.equal([offender.address]);
+    expect(await release()).to.deep.equal([]);
+
+    const view = await readSlashView(h, target.index, offender.address);
+    expect(view.onChain).to.deep.equal([offender.address]);
+    expect(view.handled).to.deep.equal([offender.address]);
+    expect(view.eligibility).to.equal(SourceEligibility.SLASHED);
+}
+
+/**
+ * Peer 1 is slashed and peer 2's dispute lists that slash. A snapshot that
+ * clears the channel's storage lands before the dispute does: the slash stays,
+ * the dispute stands, and only peer 1 is removed.
+ */
+export async function assertSnapshotBeforeDisputeKeepsListedSlash(
+    h: MathPeerTestHarness
+): Promise<void> {
+    await h.lifecycle.start(4, 4);
+    const forkId = h.activeForkId!;
+    const offender = h.getPeer(1);
+    const disputer = h.getPeer(2);
+    await h.dispute.suppressDisputeInitiation(h.peers.map((p) => p.index));
+    await slashByRejectedProof(h, offender.index);
+
+    const recording = await h.rpcStub.recordDisputeSubmissions(disputer.index, {
+        hold: true,
+        forward: true
+    });
+    const disputed = h.rpcStub.restoreDisputeInitiationAndDispute(
+        disputer.index,
+        forkId
+    );
+    // awaited below; keeps a failure from being an unhandled rejection meanwhile
+    disputed.catch(() => {});
+    try {
+        await recording.waitUntilHeld();
+        const [submission] = await recording.submissions();
+        expect(
+            Codec.decode(submission.encodedDispute, Type.Dispute).input
+                .onChainSlashes
+        ).to.deep.equal([offender.address]);
+
+        expect(
+            await h.transition.postSnapshotWait({ peerIndex: 0 }),
+            "the snapshot must land before the dispute"
+        ).to.not.equal(undefined);
+        expect(
+            await h.channelManager.queryFilter(
+                h.channelManager.filters.ChannelStorageCleared(h.channelId)
+            )
+        ).to.have.length(1);
+        await h.assert.dispute.slashedOnChainExactly([offender.address]);
+    } finally {
+        await recording.release();
+    }
+    await disputed;
+    await h.dispute.resolveDisputeWait({ forkId });
+
+    await h.assert.dispute.slashedOnChainExactly([offender.address]);
+    expect(
+        await h.channelManager.queryFilter(
+            h.channelManager.filters.DisputeKilled(h.channelId)
+        ),
+        "the honest dispute stands"
+    ).to.have.length(0);
 }

@@ -1,10 +1,12 @@
 import Clock from "@/Clock";
 import {
     END_OF_BLOCK_LOG_INDEX,
+    type EventCoordinate,
     EventHandler
 } from "@/eventHandlers/EventHandler";
 import MultiRpcProvider from "@/evm/p2pRuntime/rpcNodes/MultiRpcProvider";
 import { StateSnapshot } from "@/models";
+import { getJoiners } from "@/stateManager/membership/MembershipService";
 import Storage from "@/storage";
 import { TimeConfig, timeoutWaitTime } from "@/types";
 import {
@@ -56,8 +58,14 @@ export type BlockCalldataRecoveryResult = {
     validationScheduled: boolean;
 };
 type BlockStates = Map<BlockNumber, BlockState>;
-/** The participants whose slash event this service handed to its handler. */
-type HandledSlashes = Set<ChecksumAddress>;
+/** The participants whose slash event this service handed to its handler, with their latest slash's log. */
+type HandledSlashes = Map<ChecksumAddress, EventCoordinate>;
+
+function isEarlierLog(a: EventCoordinate, b: EventCoordinate): boolean {
+    return a.blockNumber === b.blockNumber
+        ? a.logIndex < b.logIndex
+        : a.blockNumber < b.blockNumber;
+}
 type StateChannelManagerEventName =
     keyof StateChannelManagerInterface["filters"];
 const STATE_CHANNEL_MANAGER_EVENT_NAMES = [
@@ -149,7 +157,9 @@ export default class EventSyncService {
     /**
      * Per channel, the slashes this service's handlers took in (ChainSlashed,
      * DisputeKilled): what slash recovery compares the chain's set with. A
-     * channel's storage clearing empties it, as it empties the chain's set.
+     * storage clearing keeps them, as the chain keeps the slashes of the
+     * players still in the channel. A player's later join drops its slash here
+     * and on the chain.
      */
     private readonly handledSlashes = new Map<ChannelKey, HandledSlashes>();
     private readonly logger: Logger;
@@ -580,7 +590,7 @@ export default class EventSyncService {
     ): Promise<boolean> {
         const membership = await this.readPinnedChainMembership(channelId);
         const previous = previouslyObserved ?? [
-            ...this.getHandledSlashes(channelId)
+            ...this.getHandledSlashes(channelId).keys()
         ];
         if (!(await this.recoverSlashes(channelId, membership)))
             throw new Error(
@@ -819,14 +829,44 @@ export default class EventSyncService {
         return missing;
     }
 
-    private getHandledSlashes(channelId: ChannelId): HandledSlashes {
+    public getHandledSlashes(channelId: ChannelId): HandledSlashes {
         const key = toChannelKey(channelId);
         let handled = this.handledSlashes.get(key);
         if (!handled) {
-            handled = new Set();
+            handled = new Map();
             this.handledSlashes.set(key, handled);
         }
         return handled;
+    }
+
+    private addHandledSlash(
+        channelId: ChannelId,
+        participant: Address,
+        coordinate: EventCoordinate
+    ): void {
+        const handled = this.getHandledSlashes(channelId);
+        const address = getChecksumAddress(participant);
+        const latest = handled.get(address);
+        if (!latest || isEarlierLog(latest, coordinate))
+            handled.set(address, coordinate);
+    }
+
+    /**
+     * The chain drops a joiner's earlier slash. Logs can be handled out of
+     * order, so a slash after the join stays.
+     */
+    private dropSlashesBeforeJoin(
+        channelId: ChannelId,
+        messageBlock: MessageBlockStruct,
+        coordinate: EventCoordinate
+    ): void {
+        const handled = this.getHandledSlashes(channelId);
+        for (const joiner of getJoiners(messageBlock)) {
+            const slash = handled.get(joiner);
+            if (slash && !isEarlierLog(slash, coordinate)) continue;
+            handled.delete(joiner);
+            this.eventHandler.forgetOnChainSlash(joiner);
+        }
     }
 
     /** The key one contract log is scheduled under. */
@@ -1051,8 +1091,10 @@ export default class EventSyncService {
                 );
                 break;
             case "ChainSlashed":
-                this.getHandledSlashes(scheduledChannelId).add(
-                    getChecksumAddress(args.participant)
+                this.addHandledSlash(
+                    scheduledChannelId,
+                    args.participant,
+                    coordinate
                 );
                 await this.eventHandler.onChainSlashed(
                     args.channelId,
@@ -1071,7 +1113,6 @@ export default class EventSyncService {
                 );
                 break;
             case "ChannelStorageCleared":
-                this.getHandledSlashes(scheduledChannelId).clear();
                 await this.eventHandler.onChannelStorageCleared(
                     args.channelId,
                     args.firstPrunedInboundMessageBlockHash,
@@ -1081,8 +1122,10 @@ export default class EventSyncService {
             case "DisputeKilled": {
                 const block = await this.getProvider().getBlock(log.blockHash);
                 if (!block) throw new Error(`Block ${log.blockHash} not found`);
-                this.getHandledSlashes(scheduledChannelId).add(
-                    getChecksumAddress(args.disputer)
+                this.addHandledSlash(
+                    scheduledChannelId,
+                    args.disputer,
+                    coordinate
                 );
                 await this.eventHandler.onDisputeKilled(
                     args.channelId,
@@ -1096,6 +1139,11 @@ export default class EventSyncService {
             case "InboundMessagesProcessed":
                 this.eventHandler.observePendingSetChangedAt(
                     coordinate.blockNumber
+                );
+                this.dropSlashesBeforeJoin(
+                    scheduledChannelId,
+                    args.messageBlock,
+                    coordinate
                 );
                 await this.eventHandler.onInboundMessagesProcessed(
                     args.channelId,

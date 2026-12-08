@@ -3,6 +3,20 @@
 > **Agent assessment:** In progress.
 > **Engineer disposition:** Pending.
 
+## Slashes survive a storage clear — 2026-12-08
+
+For [`REQ-FP-10-P8EG4H` (A recorded slash MUST stay recorded while its participant stays in the channel)](../specification/disputes/fraud-proofs.md#req-fp-10-p8eg4h). `_clearDisputeData` deleted every
+recorded slash on a storage-clearing snapshot update. It now keeps the slashes of the stored snapshot's
+participants through `_retainOnChainSlashes`, which preserves the time order that
+`_getOnChainSlashedParticipantsUpToTimestamp` relies on. `JoinChannelFacet._processJoinChannel` drops the
+joiner's own slash; a top-up does not, because a slashed participant's top-up is refused. `EventSyncService`
+no longer empties its handled slashes on `ChannelStorageCleared`: it keeps each with its log position, and a
+later JOIN of the same participant drops it. `EventHandler.onChannelStorageCleared` restores the slashed
+eligibility of the handled slashes after the reset, so a slash of a participant that left stays known to the
+node until that participant joins again.
+
+Not covered: a peer blacklists a slashed participant's address, and a rejoin does not lift that.
+
 ## LocalDiamond is deleted — 2026-12-01
 
 For [`INV-MIRROR-1-VAF778` (Single implementation)](../specification/enforcement/local-mirror.md#inv-mirror-1-vaf778)

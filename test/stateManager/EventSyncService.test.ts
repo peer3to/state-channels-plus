@@ -1,9 +1,11 @@
 import { Hash } from "@/types/types";
 import {
     assertDirectSlashRecovery,
-    assertHandledSlashesClearedWithStorage,
+    assertHandledSlashesKeptWithStorageCleared,
+    assertOlderJoinKeepsNewerSlash,
     assertRecoveredSlashTimestampAndDedup,
-    assertRecoveredSlashQueriesExhausted
+    assertRecoveredSlashQueriesExhausted,
+    assertRejoinDropsOldSlash
 } from "@test/fixtures/DisputeSlashRecoveryStaging";
 import { readPinnedMembershipOutcome } from "@test/fixtures/PinnedPendingSetExitStaging";
 import { MathTestSession as TestSession } from "@test/harness";
@@ -31,8 +33,18 @@ describe("EventSyncService", function () {
         await assertRecoveredSlashTimestampAndDedup(TestSession.getHarness());
     });
 
-    it("a recovered slash counts as handled, and the chain clearing the channel's storage empties the handled slashes", async function () {
-        await assertHandledSlashesClearedWithStorage(TestSession.getHarness());
+    it("a recovered slash counts as handled and stays handled when the chain clears the channel's storage", async function () {
+        await assertHandledSlashesKeptWithStorageCleared(
+            TestSession.getHarness()
+        );
+    });
+
+    it("a slashed player's rejoin drops its old slash on the chain and from the handled slashes", async function () {
+        await assertRejoinDropsOldSlash(TestSession.getHarness());
+    });
+
+    it("a JOIN log handled after a newer slash of the same player keeps the slash", async function () {
+        await assertOlderJoinKeepsNewerSlash(TestSession.getHarness());
     });
 
     it("authoritative slash recovery rejects a missing chain head", async function () {

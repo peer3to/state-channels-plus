@@ -34,7 +34,7 @@ Source eligibility and membership facts
 - [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P30` — publishing a real snapshot preserves unconsumed pending JOINs and performs no membership read
 - [ ] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P31` — concurrent cache misses share one refresh and decide from chain membership
 - [ ] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P32` — unavailable inbound recovery leaves cached membership unchanged and does not blacklist the source
-- [ ] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P33` — the storage-clear event clears chain, off-chain and slashed eligibility
+- [ ] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P33` — the storage-clear event clears chain and off-chain eligibility, and the slashed eligibility of a source whose slash the node did not handle
 - [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P34` — an unopened channel refresh on a fresh runtime has no eligible source
 - [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P52` — a snapshot participant missing from the cache while a JOIN is pending is admitted by the refresh, with no spectate sync and no blacklist, even when its sync would fail
 - [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P67` — a local diamond failure while the refresh applies a slash log it recovered from the chain rejects the refresh with that failure, not `false`
@@ -68,3 +68,4 @@ Source eligibility and membership facts
 - [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P98` — a pinned pending-set read that no step answers (the synchronization gets no answer either) answers undefined and warns, and the join check does not reject
 - [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P99` — a join check past the authorization deadline whose pinned read failed and whose synchronization got no answer arms a recheck, and the next check observes the join
 - [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P100` — a pinned read that keeps failing with no later fully handled block and no synchronization answer answers undefined and warns once for that pin
+- [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P101` — the storage-clear event keeps a source slashed whose slash the node handled

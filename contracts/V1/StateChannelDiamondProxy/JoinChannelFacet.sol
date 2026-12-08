@@ -102,6 +102,9 @@ contract JoinChannelFacet is StateChannelCommon {
             );
         }
 
+        // The joiner is not in the snapshot -> a slash it still has is from an earlier membership
+        if (!isTopUp) _dropOnChainSlash(channelId, jc.participant);
+
         // Deposit funds
         JoinChannel[] memory jcs = new JoinChannel[](1);
         jcs[0] = jc;
