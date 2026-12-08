@@ -350,14 +350,14 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
 
     /// Drops the recorded slash of `participant`, the others keep their recorded (time) order.
     function _dropOnChainSlash(bytes32 channelId, address participant) internal {
-        if (!_isParticipantSlashedOnChain(channelId, participant)) return;
-        address[] memory dropped = new address[](1);
-        dropped[0] = participant;
-        _retainOnChainSlashes(
-            channelId,
-            UtilityFacetInterface(utilityFacetAddress)
-                .subtractAddressArrays(_getOnChainSlashedParticipants(channelId), dropped)
-        );
+        OnChainSlash[] storage onChainSlashes = disputeData[channelId].onChainSlashes;
+        uint256 slashCount = onChainSlashes.length;
+        bool isFound = false;
+        for (uint256 i = 0; i < slashCount; i++) {
+            if (isFound) onChainSlashes[i - 1] = onChainSlashes[i];
+            else isFound = onChainSlashes[i].participant == participant;
+        }
+        if (isFound) onChainSlashes.pop();
     }
 
     /// The stored snapshot is the new one: a dispute in flight may list the slash of a player still in it. A closed

@@ -151,9 +151,14 @@ export default class MembershipService {
         this.knownSlashes.delete(getChecksumAddress(participant));
     }
 
-    public resetEligibility(): void {
+    /** The chain cleared the channel's storage. Every known slash stays, a leaver's too, until that player joins again. */
+    public clearParticipantEligibility(): void {
         this.onChainEligibility.clear();
         this.offChainEligibility.clear();
+    }
+
+    public resetEligibility(): void {
+        this.clearParticipantEligibility();
         this.knownSlashes.clear();
     }
 
@@ -165,7 +170,10 @@ export default class MembershipService {
                 await sm.eventSyncService.readPinnedChainMembership(
                     sm.channelId
                 );
-            for (const participant of membership.slashed)
+            for (const participant of sm.eventSyncService.getStandingSlashes(
+                sm.channelId,
+                membership
+            ))
                 this.observeOnChainSlash(participant);
             const synchronized =
                 await sm.eventSyncService.synchronizeChainMembership(

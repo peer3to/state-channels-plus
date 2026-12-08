@@ -58,8 +58,8 @@ export type BlockCalldataRecoveryResult = {
     validationScheduled: boolean;
 };
 type BlockStates = Map<BlockNumber, BlockState>;
-/** The participants whose slash event this service handed to its handler, with their latest slash's log. */
-type HandledSlashes = Map<ChecksumAddress, EventCoordinate>;
+/** Per participant, the position of its latest handled log of one kind (slash or JOIN). */
+type LatestLogs = Map<ChecksumAddress, EventCoordinate>;
 
 function isEarlierLog(a: EventCoordinate, b: EventCoordinate): boolean {
     return a.blockNumber === b.blockNumber
@@ -161,7 +161,9 @@ export default class EventSyncService {
      * players still in the channel. A player's later join drops its slash here
      * and on the chain.
      */
-    private readonly handledSlashes = new Map<ChannelKey, HandledSlashes>();
+    private readonly handledSlashes = new Map<ChannelKey, LatestLogs>();
+    /** Per channel, each player's latest handled JOIN: a slash before it no longer counts. */
+    private readonly handledJoins = new Map<ChannelKey, LatestLogs>();
     private readonly logger: Logger;
     private channelId: ChannelId;
 
@@ -602,6 +604,21 @@ export default class EventSyncService {
     }
 
     /**
+     * The slashes `membership` lists, without those of players whose JOIN this
+     * service handled from a block after the read: the chain dropped them.
+     */
+    public getStandingSlashes(
+        channelId: ChannelId,
+        membership: PinnedChainMembership
+    ): ChecksumAddress[] {
+        const joins = this.getLatestLogs(this.handledJoins, channelId);
+        return membership.slashed.filter((address) => {
+            const join = joins.get(address);
+            return !join || join.blockNumber <= membership.blockNumber;
+        });
+    }
+
+    /**
      * The highest chain block this node's view of the channel reflects: its
      * provider's head, or a later block whose logs a faster node streamed.
      */
@@ -731,9 +748,14 @@ export default class EventSyncService {
         channelId: ChannelId,
         membership: PinnedChainMembership
     ): Promise<boolean> {
-        const expected = membership.slashed;
         const held = this.getHandledSlashes(channelId);
-        if (expected.every((address) => held.has(address))) return true;
+        // read again after each batch: a handled JOIN drops a slash meanwhile
+        const getMissing = () =>
+            this.getStandingSlashes(channelId, membership).filter(
+                (address) => !held.has(address)
+            );
+        let missing = getMissing();
+        if (missing.length === 0) return true;
         for await (const logs of this.searchLogs(
             channelId,
             ["ChainSlashed", "DisputeKilled"],
@@ -746,7 +768,7 @@ export default class EventSyncService {
                     const args = this.parseLog(log)?.args;
                     return (
                         args &&
-                        !held.has(
+                        missing.includes(
                             getChecksumAddress(
                                 args.participant ?? args.disputer
                             )
@@ -754,7 +776,8 @@ export default class EventSyncService {
                     );
                 })
             );
-            if (expected.every((address) => held.has(address))) return true;
+            missing = getMissing();
+            if (missing.length === 0) return true;
         }
         return false;
     }
@@ -829,26 +852,53 @@ export default class EventSyncService {
         return missing;
     }
 
-    public getHandledSlashes(channelId: ChannelId): HandledSlashes {
-        const key = toChannelKey(channelId);
-        let handled = this.handledSlashes.get(key);
-        if (!handled) {
-            handled = new Map();
-            this.handledSlashes.set(key, handled);
-        }
-        return handled;
+    private getHandledSlashes(channelId: ChannelId): LatestLogs {
+        return this.getLatestLogs(this.handledSlashes, channelId);
     }
 
+    private getLatestLogs(
+        logsByChannel: Map<ChannelKey, LatestLogs>,
+        channelId: ChannelId
+    ): LatestLogs {
+        const key = toChannelKey(channelId);
+        let logs = logsByChannel.get(key);
+        if (!logs) {
+            logs = new Map();
+            logsByChannel.set(key, logs);
+        }
+        return logs;
+    }
+
+    private keepLatestLog(
+        logs: LatestLogs,
+        address: ChecksumAddress,
+        coordinate: EventCoordinate
+    ): void {
+        const latest = logs.get(address);
+        if (!latest || isEarlierLog(latest, coordinate))
+            logs.set(address, coordinate);
+    }
+
+    /**
+     * Whether the slash counts: `false` for one from before the participant's
+     * latest handled JOIN. Logs can be handled out of order.
+     */
     private addHandledSlash(
         channelId: ChannelId,
         participant: Address,
         coordinate: EventCoordinate
-    ): void {
-        const handled = this.getHandledSlashes(channelId);
+    ): boolean {
         const address = getChecksumAddress(participant);
-        const latest = handled.get(address);
-        if (!latest || isEarlierLog(latest, coordinate))
-            handled.set(address, coordinate);
+        const join = this.getLatestLogs(this.handledJoins, channelId).get(
+            address
+        );
+        if (join && isEarlierLog(coordinate, join)) return false;
+        this.keepLatestLog(
+            this.getHandledSlashes(channelId),
+            address,
+            coordinate
+        );
+        return true;
     }
 
     /**
@@ -861,7 +911,9 @@ export default class EventSyncService {
         coordinate: EventCoordinate
     ): void {
         const handled = this.getHandledSlashes(channelId);
+        const joins = this.getLatestLogs(this.handledJoins, channelId);
         for (const joiner of getJoiners(messageBlock)) {
+            this.keepLatestLog(joins, joiner, coordinate);
             const slash = handled.get(joiner);
             if (slash && !isEarlierLog(slash, coordinate)) continue;
             handled.delete(joiner);
@@ -1091,11 +1143,14 @@ export default class EventSyncService {
                 );
                 break;
             case "ChainSlashed":
-                this.addHandledSlash(
-                    scheduledChannelId,
-                    args.participant,
-                    coordinate
-                );
+                if (
+                    !this.addHandledSlash(
+                        scheduledChannelId,
+                        args.participant,
+                        coordinate
+                    )
+                )
+                    break;
                 await this.eventHandler.onChainSlashed(
                     args.channelId,
                     args.participant,
@@ -1122,17 +1177,17 @@ export default class EventSyncService {
             case "DisputeKilled": {
                 const block = await this.getProvider().getBlock(log.blockHash);
                 if (!block) throw new Error(`Block ${log.blockHash} not found`);
-                this.addHandledSlash(
-                    scheduledChannelId,
-                    args.disputer,
-                    coordinate
-                );
                 await this.eventHandler.onDisputeKilled(
                     args.channelId,
                     args.forkId,
                     args.disputer,
                     args.disputeHash,
-                    block.timestamp
+                    block.timestamp,
+                    this.addHandledSlash(
+                        scheduledChannelId,
+                        args.disputer,
+                        coordinate
+                    )
                 );
                 break;
             }

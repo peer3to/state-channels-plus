@@ -16,8 +16,8 @@ dispute lists 8 random addresses (more than `maxSlashCount`); the oracle is that
 not out-of-bounds panic, the fork resolves, and `slashedOnChainExactly` pins the final on-chain
 slash set to exactly the two real offenders. Fourth, a participant is slashed for a rejected proof, and an
 honest peer's dispute that lists the slash is held at its send while another peer's snapshot lands and clears
-the storage; the slash must stay, the released dispute must not be killed, and only the offender may end up
-slashed. Each of the first three tests covers one side of the subset rule; after
+the storage; the slash must stay, the released dispute must not be killed, only the offender may end up
+slashed, and the adopted fork's participants are everyone but the offender. Each of the first three tests covers one side of the subset rule; after
 the permutation atomization the slash-subset and stated-reason check failures, their proof
 families, their mirrored-predicate agreements, and the adversarial-input reduction case are
 single-scenario IDs covered below.

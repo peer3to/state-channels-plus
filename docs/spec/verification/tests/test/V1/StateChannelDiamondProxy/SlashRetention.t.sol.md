@@ -6,8 +6,8 @@ Exercises: [StateChannelCommon.sol](../../../../../implementation/source/contrac
 ## Overview
 
 A harness built from the snapshot and dispute-fraud-proof facets records slashes through
-`addOnChainSlashedParticipant`, stores a new participant set and clears the channel's storage the way a
-snapshot advance does. The cases read the recorded slashes back: those of listed participants stay with
+`addOnChainSlashedParticipant` and lands a new participant set through the real `_updateStateSnapshot`, which
+stores the snapshot before it clears the channel's storage. The cases read the recorded slashes back: those of listed participants stay with
 their timestamps and order, those of participants that left go, and a close leaves none. Two cases run the
 `DisputeOnChainSlashesNotSubset` check after the clearing: against a dispute that lists a kept slash it
 reverts, and against one that lists a never-slashed participant it still names the disputer.

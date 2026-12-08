@@ -5,21 +5,25 @@ import {DisputeFraudProofFacet} from "../../../contracts/V1/StateChannelDiamondP
 import {RaceConditionOnChainSlashes} from "../../../contracts/V1/StateChannelDiamondProxy/Errors.sol";
 import {StateSnapshotFacet} from "../../../contracts/V1/StateChannelDiamondProxy/StateSnapshotFacet.sol";
 import {UtilityFacet} from "../../../contracts/V1/StateChannelDiamondProxy/UtilityFacet.sol";
+import {MathStateMachine} from "../../../contracts/V1/examples/MathStateMachine/MathStateMachine.sol";
 import "../../../contracts/V1/types/DataTypes.sol";
 
 contract SlashRetentionHarness is DisputeFraudProofFacet, StateSnapshotFacet {
     constructor() {
         utilityFacetAddress = address(new UtilityFacet());
+        stateMachineImplementation = new MathStateMachine(3_000_000, 32);
     }
 
     function slash(bytes32 channelId, address participant) external {
         addOnChainSlashedParticipant(channelId, participant);
     }
 
-    /// what a landed `_updateStateSnapshot` does: store the new participant set, then clear
+    /// the real update on an undisputed fork: it stores the new snapshot, then clears
     function landSnapshotAndClear(bytes32 channelId, address[] memory participants) external {
-        stateSnapshots[channelId].snapshotData.participants = participants;
-        _clearStorage(channelId, bytes32(0), participants.length == 0);
+        StateSnapshot memory current = stateSnapshots[channelId];
+        StateSnapshot memory next = stateSnapshots[channelId];
+        next.snapshotData.participants = participants;
+        _updateStateSnapshot(channelId, current, next, new MessageBlock[](0), true);
     }
 
     function slashes(bytes32 channelId) external view returns (OnChainSlash[] memory) {
@@ -102,9 +106,11 @@ contract SlashRetentionTest is Test {
         assertEq(harness.slashes(CHANNEL_ID).length, 0);
     }
 
-    /// `c` joined after the previous snapshot and is first listed by the one that clears.
+    /// `c` joined after the previous snapshot and is first listed by the one that clears, which `a` left.
     function test_clearStorage_playerFirstListedByTheNewSnapshot_keepsItsSlash() public {
         harness.landSnapshotAndClear(CHANNEL_ID, _addresses(a, b));
+        harness.slash(CHANNEL_ID, a);
+        vm.warp(START + 1);
         harness.slash(CHANNEL_ID, c);
 
         harness.landSnapshotAndClear(CHANNEL_ID, _addresses(b, c));
@@ -112,6 +118,7 @@ contract SlashRetentionTest is Test {
         OnChainSlash[] memory kept = harness.slashes(CHANNEL_ID);
         assertEq(kept.length, 1);
         assertEq(kept[0].participant, c);
+        assertEq(kept[0].timestamp, START + 1);
     }
 
     function test_slashesNotSubset_slashKeptByTheClear_provesNothingAgainstTheDisputer() public {

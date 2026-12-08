@@ -11,11 +11,15 @@ participants through `_retainOnChainSlashes`, which preserves the time order tha
 `_getOnChainSlashedParticipantsUpToTimestamp` relies on. `JoinChannelFacet._processJoinChannel` drops the
 joiner's own slash; a top-up does not, because a slashed participant's top-up is refused. `EventSyncService`
 no longer empties its handled slashes on `ChannelStorageCleared`: it keeps each with its log position, and a
-later JOIN of the same participant drops it. `EventHandler.onChannelStorageCleared` restores the slashed
-eligibility of the handled slashes after the reset, so a slash of a participant that left stays known to the
-node until that participant joins again.
+later JOIN of the same participant drops it. It also keeps each participant's latest handled JOIN: a slash from
+before it has no effect, also when its log is handled late (`dispatchLog` runs logs concurrently), when a recovery
+reads it again, or when a membership read was pinned before the JOIN (`getStandingSlashes`). A late kill still
+clears the evidence comparison and can still start a replacement dispute; only its slash effects are skipped.
+`EventHandler.onChannelStorageCleared` clears the participant eligibility and keeps the known slashes, so a slash
+of a participant that left stays known to the node until that participant joins again.
 
-Not covered: a peer blacklists a slashed participant's address, and a rejoin does not lift that.
+Not covered: a rejoin does not lift the blacklist of the joiner's address
+([`FIND-REJOIN-BLACKLIST-1-4KQR8Q`](open-findings.md#find-rejoin-blacklist-1-4kqr8q)).
 
 ## LocalDiamond is deleted — 2026-12-01
 

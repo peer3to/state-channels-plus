@@ -79,7 +79,7 @@ describe("Unit: MembershipService", function () {
         expect(observed.blacklisted).to.equal(false);
     });
 
-    it("the storage-clear event clears chain, off-chain and slashed eligibility", async () => {
+    it("the storage-clear event clears chain and off-chain eligibility and keeps a known slash", async () => {
         const h = TestSession.getHarness();
         await h.lifecycle.start(2, 0);
         const local = ethers.Wallet.createRandom().address;
@@ -127,7 +127,7 @@ describe("Unit: MembershipService", function () {
         expect(result.after).to.deep.equal([
             SourceEligibility.ABSENT,
             SourceEligibility.ABSENT,
-            SourceEligibility.ABSENT
+            SourceEligibility.SLASHED
         ]);
     });
 

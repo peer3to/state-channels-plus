@@ -360,11 +360,11 @@ export async function assertRecoveredSlashTimestampAndDedup(
         const result = await h.execOnHost(
             target,
             async (sm, args) => {
-                // the slashes this node's event pipeline handled
+                // private: the slashes this node's event pipeline handled
                 const handled = () => [
-                    ...sm.eventSyncService
-                        .getHandledSlashes(sm.channelId)
-                        .keys()
+                    ...sm.eventSyncService["getHandledSlashes"](
+                        sm.channelId
+                    ).keys()
                 ];
                 const before = handled();
                 const changed = await sm.eventSyncService.recoverOnChainSlashes(
@@ -417,8 +417,9 @@ async function readSlashView(
     return h.execOnHost(
         h.getPeer(peerIndex),
         async (sm, args) => ({
+            // private: the slashes this node's event pipeline handled
             handled: [
-                ...sm.eventSyncService.getHandledSlashes(sm.channelId).keys()
+                ...sm.eventSyncService["getHandledSlashes"](sm.channelId).keys()
             ] as string[],
             eligibility: sm.membershipService.getCachedSourceEligibility(
                 args.address
@@ -471,6 +472,40 @@ async function evictSpammerAfterRecoveredSlash(h: MathPeerTestHarness) {
     return { spammer, target };
 }
 
+type SlashEventName = "ChainSlashed" | "DisputeKilled";
+
+/** The peer's event pipeline gets the chain's first `eventName` log again, as a late or repeated delivery. */
+async function deliverFirstSlashLog(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    eventName: SlashEventName
+): Promise<void> {
+    await h.execOnHost(
+        h.getPeer(peerIndex),
+        async (sm, args) => {
+            const contract = sm.stateChannelManagerContract;
+            const [log] = await contract.queryFilter(
+                args.eventName === "ChainSlashed"
+                    ? contract.filters.ChainSlashed(sm.channelId)
+                    : contract.filters.DisputeKilled(sm.channelId)
+            );
+            await sm.eventSyncService.scheduleLog(log);
+        },
+        { eventName }
+    );
+}
+
+async function expectRejoinedPlayerNotSlashed(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    address: string
+): Promise<void> {
+    const view = await readSlashView(h, peerIndex, address);
+    expect(view.onChain).to.not.include(address);
+    expect(view.handled).to.not.include(address);
+    expect(view.eligibility).to.equal(SourceEligibility.ELIGIBLE);
+}
+
 /**
  * A same-fork snapshot on the successor clears the channel's storage. The
  * target keeps the slash it handled, and a later recovery finds nothing new.
@@ -510,6 +545,137 @@ export async function assertRejoinDropsOldSlash(
     expect(view.onChain).to.deep.equal([]);
     expect(view.handled).to.deep.equal([]);
     expect(view.eligibility).to.equal(SourceEligibility.ELIGIBLE);
+}
+
+/** The target handles the old slash log after the rejoin's JOIN: the JOIN is newer, so the slash stays dropped. */
+export async function assertOlderSlashAfterRejoinStaysDropped(
+    h: MathPeerTestHarness,
+    eventName: SlashEventName
+): Promise<void> {
+    const { spammer, target } = await evictSpammerAfterRecoveredSlash(h);
+    await h.join.forceInboundJoinWait({ participant: spammer.address });
+    await expectRejoinedPlayerNotSlashed(h, target.index, spammer.address);
+
+    await deliverFirstSlashLog(h, target.index, eventName);
+
+    await expectRejoinedPlayerNotSlashed(h, target.index, spammer.address);
+    expect(
+        await h.channelManager.isForkDisputed(h.channelId, h.activeForkId!),
+        "no dispute over a slash the chain dropped"
+    ).to.equal(false);
+}
+
+/**
+ * After the rejoin another player is slashed and the target loses those logs.
+ * The recovery adds the new offender only.
+ */
+export async function assertRecoveryAfterRejoinAddsOnlyTheNewSlash(
+    h: MathPeerTestHarness
+): Promise<void> {
+    const { spammer, target } = await evictSpammerAfterRecoveredSlash(h);
+    await h.transition.advanceState({ count: 2, waitForFinalization: true });
+    await h.dispute.suppressDisputeInitiation(h.peers.map((p) => p.index));
+    await h.join.forceInboundJoinWait({ participant: spammer.address });
+    const offender = h
+        .getActiveHonestPeers()
+        .find((peer) => peer.index !== target.index)!;
+    const dropped = await h.rpcStub.dropSlashLogs(target.index);
+    try {
+        await slashByRejectedProof(h, offender.index);
+        await dropped.waitUntilDropped();
+    } finally {
+        // the stub loses the first delivery of every slash log, a recovered one too
+        await dropped.release();
+    }
+    const headBlock = await h.provider.getBlockNumber();
+    const recovered = await h.execOnHost(
+        target,
+        async (sm, args) => {
+            // private: the search covers the whole chain, the old slash log included
+            sm.eventSyncService["getBlockSpan"] = () => args.headBlock;
+            return sm.eventSyncService.recoverOnChainSlashes(sm.channelId);
+        },
+        { headBlock }
+    );
+    expect(recovered).to.equal(true);
+
+    expect(
+        (await readSlashView(h, target.index, offender.address)).handled
+    ).to.deep.equal([offender.address]);
+    await expectRejoinedPlayerNotSlashed(h, target.index, spammer.address);
+}
+
+/**
+ * A membership read pinned before the rejoin answers after the target handled
+ * the JOIN: its slash set is older than the JOIN, so the slash stays dropped
+ * and the refresh still succeeds.
+ */
+export async function assertMembershipReadBeforeRejoinKeepsSlashDropped(
+    h: MathPeerTestHarness
+): Promise<void> {
+    const { spammer, target } = await evictSpammerAfterRecoveredSlash(h);
+    const pinnedBlock = await h.provider.getBlockNumber();
+    await h.join.forceInboundJoinWait({ participant: spammer.address });
+
+    const result = await h.execOnHost(
+        target,
+        async (sm, args) => {
+            const service = sm.eventSyncService;
+            const provider = sm.stateChannelManagerContract.runner!.provider!;
+            const getBlock = provider.getBlock.bind(provider);
+            // the head the read pinned before the JOIN landed
+            provider.getBlock = (tag, prefetch) =>
+                getBlock(tag === "latest" ? args.pinnedBlock : tag, prefetch);
+            try {
+                const { slashed } = await service.readPinnedChainMembership(
+                    sm.channelId
+                );
+                return {
+                    slashed: slashed as string[],
+                    refreshed:
+                        await sm.membershipService.refreshOnChainEligibility()
+                };
+            } finally {
+                provider.getBlock = getBlock;
+            }
+        },
+        { pinnedBlock }
+    );
+
+    expect(result.slashed).to.deep.equal([spammer.address]);
+    expect(result.refreshed).to.equal(true);
+    await expectRejoinedPlayerNotSlashed(h, target.index, spammer.address);
+}
+
+/**
+ * The spammer rejoins and is slashed again. The target handles the new slash
+ * first, then the old one, then the JOIN between them: the new slash stays.
+ */
+export async function assertNewestOfTwoSlashesSurvivesLateJoin(
+    h: MathPeerTestHarness
+): Promise<void> {
+    const { spammer, target } = await evictSpammerAfterRecoveredSlash(h);
+    await h.transition.advanceState({ count: 2, waitForFinalization: true });
+    await h.dispute.suppressDisputeInitiation(h.peers.map((p) => p.index));
+    const release = await h.rpcStub.holdContractLogs(target.index);
+    await h.join.forceInboundJoinWait({
+        participant: spammer.address,
+        observePeerIndices: h
+            .getActiveHonestPeers()
+            .map((peer) => peer.index)
+            .filter((index) => index !== target.index)
+    });
+    await slashByRejectedProof(h, spammer.index);
+
+    expect(await release(["ChainSlashed"])).to.deep.equal([]);
+    await deliverFirstSlashLog(h, target.index, "ChainSlashed");
+    expect(await release(["ChainSlashed"])).to.deep.equal([]);
+    expect(await release()).to.deep.equal([]);
+
+    const view = await readSlashView(h, target.index, spammer.address);
+    expect(view.onChain).to.deep.equal([spammer.address]);
+    expect(view.handled).to.deep.equal([spammer.address]);
+    expect(view.eligibility).to.equal(SourceEligibility.SLASHED);
 }
 
 /**
@@ -598,4 +764,13 @@ export async function assertSnapshotBeforeDisputeKeepsListedSlash(
         ),
         "the honest dispute stands"
     ).to.have.length(0);
+    // the peers' adoption post moves the chain to the reduced fork
+    await h.assert.sync.onChainSnapshotAndPeersSameForkWait();
+    expect(
+        (await h.channelManager.getParticipants(h.channelId)).map(String)
+    ).to.have.members(
+        h.peers
+            .filter((peer) => peer.index !== offender.index)
+            .map((peer) => peer.address)
+    );
 }

@@ -2,9 +2,13 @@ import { Hash } from "@/types/types";
 import {
     assertDirectSlashRecovery,
     assertHandledSlashesKeptWithStorageCleared,
+    assertMembershipReadBeforeRejoinKeepsSlashDropped,
+    assertNewestOfTwoSlashesSurvivesLateJoin,
     assertOlderJoinKeepsNewerSlash,
+    assertOlderSlashAfterRejoinStaysDropped,
     assertRecoveredSlashTimestampAndDedup,
     assertRecoveredSlashQueriesExhausted,
+    assertRecoveryAfterRejoinAddsOnlyTheNewSlash,
     assertRejoinDropsOldSlash
 } from "@test/fixtures/DisputeSlashRecoveryStaging";
 import { readPinnedMembershipOutcome } from "@test/fixtures/PinnedPendingSetExitStaging";
@@ -45,6 +49,38 @@ describe("EventSyncService", function () {
 
     it("a JOIN log handled after a newer slash of the same player keeps the slash", async function () {
         await assertOlderJoinKeepsNewerSlash(TestSession.getHarness());
+    });
+
+    it("an older ChainSlashed log handled after the rejoin's JOIN stays dropped", async function () {
+        await assertOlderSlashAfterRejoinStaysDropped(
+            TestSession.getHarness(),
+            "ChainSlashed"
+        );
+    });
+
+    it("an older DisputeKilled log handled after the rejoin's JOIN stays dropped", async function () {
+        await assertOlderSlashAfterRejoinStaysDropped(
+            TestSession.getHarness(),
+            "DisputeKilled"
+        );
+    });
+
+    it("slash recovery after a rejoin adds only the new offender", async function () {
+        await assertRecoveryAfterRejoinAddsOnlyTheNewSlash(
+            TestSession.getHarness()
+        );
+    });
+
+    it("a membership read pinned before the rejoin does not bring the old slash back", async function () {
+        await assertMembershipReadBeforeRejoinKeepsSlashDropped(
+            TestSession.getHarness()
+        );
+    });
+
+    it("a player slashed again after its rejoin stays slashed when the logs arrive newest slash first and JOIN last", async function () {
+        await assertNewestOfTwoSlashesSurvivesLateJoin(
+            TestSession.getHarness()
+        );
     });
 
     it("authoritative slash recovery rejects a missing chain head", async function () {

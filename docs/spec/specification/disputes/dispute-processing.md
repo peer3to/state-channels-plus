@@ -309,10 +309,11 @@ already delivered after construction also counts as new observation. The recover
 with the slashes the node has handled: the participants named by the slash events its handlers took in, replayed
 logs included, kept in memory per channel and empty at the start. Clearing the channel's storage keeps them, as
 the chain keeps the slashes of participants still in the channel; a participant's later JOIN drops its slash,
-ordered by chain position, so a JOIN log handled late never drops a newer slash
+ordered by chain position: a JOIN log handled late never drops a newer slash, and a slash from before the
+participant's latest handled JOIN has no effect when its log or a chain read from before that JOIN arrives late
 ([`REQ-FP-10-P8EG4H`](fraud-proofs.md#req-fp-10-p8eg4h)).
-It is never seeded from the chain and never read from the local mirror. The recovery dispatches the slash logs of every
-participant outside that set, and reports a change when the chain's set held one. Unchanged observations stop
+It is never seeded from the chain and never read from the local mirror. The recovery dispatches the slash logs of the
+participants the chain's set lists and the node has not handled, and reports a change when there was one. Unchanged observations stop
 without spinning; normal construction decides whether an observed slash is eligible. Recovery failure
 remains visible. Expected errors remain handled by the ordinary dispute and recovery paths. Any
 unexpected error escaping those paths MUST reach existing top-level error handling: direct awaited
