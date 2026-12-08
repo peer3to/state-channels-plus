@@ -6,7 +6,7 @@ ARG FOUNDRY_IMAGE=ghcr.io/foundry-rs/foundry@sha256:8347b728d5d393dac1c018691b36
 # the parachain dev node for --parachain runs, published by peer3-parachain
 # (peer3-parachain PR #10: the poker verifier precompile at 0x0101), pulled
 # from the private GHCR package
-ARG PEER3_NODE_IMAGE=ghcr.io/peer3to/zero-fee-node@sha256:4f4762923524d1b9040744a6e32433ee218a12ee0e3b8bff9c72bc353791ffa3
+ARG PEER3_NODE_IMAGE=ghcr.io/peer3to/zero-fee-node@sha256:004f621f003a81fc83a45ea4b37ccff019b7d8454530629360b14bc631eebb95
 FROM ${FOUNDRY_IMAGE} AS foundry
 FROM ${PEER3_NODE_IMAGE} AS peer3node
 
