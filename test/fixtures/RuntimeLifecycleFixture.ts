@@ -368,6 +368,35 @@ export async function assertRepeatedHostQuiescence(
     }, inline);
 }
 
+/**
+ * The client root is the top of its realm. With an inline host it drains the
+ * realm's detached work; with a worker host the caller's realm is not its
+ * own to drain and stays pending.
+ */
+export async function assertClientQuiesceRealmDrain(
+    inline: boolean
+): Promise<void> {
+    await withRuntimeRpc(async (sdk) => {
+        const fail = holdDetachedFailure("client realm work failed");
+        const draining = sdk.instance.quiesce();
+        fail();
+        const errors = (await draining).filter(
+            (error) => error.message === "client realm work failed"
+        );
+        expect(errors).to.have.length(inline ? 1 : 0);
+        if (!inline) {
+            const settled = await DetachedPromises.awaitAllAndClear();
+            expect(
+                settled.filter(
+                    (entry) =>
+                        entry.status === "rejected" &&
+                        entry.reason.message === "client realm work failed"
+                )
+            ).to.have.length(1);
+        }
+    }, inline);
+}
+
 export async function assertRootLoggerCascade(): Promise<void> {
     await withRuntimeRpc(async (sdk) => {
         const before = process.listenerCount("uncaughtException");
@@ -526,6 +555,82 @@ export async function assertReportDuringDisposalIsLogged(): Promise<void> {
         } finally {
             logger.error = error;
             unsubscribe();
+        }
+    });
+}
+
+/** A detached promise held pending until its failure is raised. */
+function holdDetachedFailure(message: string): () => void {
+    let fail!: () => void;
+    const held = new Promise<void>((_resolve, reject) => {
+        fail = () => reject(new Error(message));
+    });
+    void held.catch(() => undefined);
+    DetachedPromises.collect(held);
+    return fail;
+}
+
+/**
+ * The realm's detached-promise registry belongs to its top root. A same-realm
+ * child quiesces without waiting on the realm's other work; the top root
+ * still drains it, once.
+ */
+export async function assertInlineChildQuiesceLeavesRealmWork(): Promise<void> {
+    await withRuntimeRpc(async () => {
+        const root = await createRoot(ContractExecutorRoot, {
+            args: { customPrecompiles: [] }
+        });
+        try {
+            const child = await createRoot(ContractExecutorRoot, {
+                parent: root,
+                mode: "inline",
+                args: { customPrecompiles: [] }
+            });
+            const fail = holdDetachedFailure("realm work failed");
+            // The held work would stall a drain by the child to its bound.
+            expect(await child.quiesce()).to.deep.equal([]);
+            const draining = root.lifecycle.quiesce();
+            fail();
+            const errors = await draining;
+            expect(
+                errors.filter((error) => error.message === "realm work failed")
+            ).to.have.length(1);
+        } finally {
+            await root.dispose();
+        }
+    });
+}
+
+/**
+ * A disposing same-realm child leaves the realm's other detached work
+ * unadopted, so its failure still reaches the drain. A disposing top root
+ * adopts the realm's work: the same failure is its disposal outcome.
+ */
+export async function assertDisposalAdoptsRealmWork(
+    disposing: "child" | "top"
+): Promise<void> {
+    await withRuntimeRpc(async () => {
+        const root = await createRoot(ContractExecutorRoot, {
+            args: { customPrecompiles: [] }
+        });
+        try {
+            const child = await createRoot(ContractExecutorRoot, {
+                parent: root,
+                mode: "inline",
+                args: { customPrecompiles: [] }
+            });
+            const fail = holdDetachedFailure("unrelated work failed");
+            await (disposing === "child" ? child : root).dispose();
+            fail();
+            const settled = await DetachedPromises.awaitAllAndClear();
+            const rejected = settled.filter(
+                (entry) =>
+                    entry.status === "rejected" &&
+                    entry.reason.message === "unrelated work failed"
+            );
+            expect(rejected).to.have.length(disposing === "child" ? 1 : 0);
+        } finally {
+            await root.dispose();
         }
     });
 }

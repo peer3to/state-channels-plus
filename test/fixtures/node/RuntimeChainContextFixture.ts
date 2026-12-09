@@ -267,19 +267,12 @@ export async function assertSubscriptionCleanup(
     const nodeSocket = socket;
     try {
         if (subscribed) {
-            // block events reach this provider through the node's socket
-            const send = nodeSocket.send.bind(nodeSocket);
-            let subscriptionReady: Promise<unknown> | undefined;
-            nodeSocket.send = (...args) => {
-                const pending = send(...args);
-                if (args[0] === "eth_subscribe") subscriptionReady = pending;
-                return pending;
-            };
+            // block events reach this provider through the node's socket,
+            // which the provider subscribed when it opened
             await provider.on("block", () => {});
-            // the relay subscribes on the socket after on() resolves
-            await waitFor(() => subscriptionReady !== undefined);
-            await subscriptionReady;
-            nodeSocket.send = send;
+            // requests go out in order: the answer means the subscription
+            // request is on the wire
+            await nodeSocket.getBlockNumber();
         }
         await provider.destroy();
         expect(provider.destroyed).to.equal(true);

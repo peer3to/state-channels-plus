@@ -6,10 +6,13 @@ import type { HarnessControlRpcShape } from "../../HarnessControlRpc";
 import {
     interceptLocalGenesisHook,
     localExecutorConnection
-} from "../mirror/MirrorService";
+} from "../chainReads/ChainReadsService";
 import { recoverSigner } from "@/cache";
 import Clock from "@/Clock";
 import type DisputeBuilder from "@/disputeManager/DisputeBuilder";
+import LightClientRpcProvider from "@/evm/p2pRuntime/rpcNodes/LightClientRpcProvider";
+import MultiRpcProvider from "@/evm/p2pRuntime/rpcNodes/MultiRpcProvider";
+import type { NodeSocket } from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
 import { Block } from "@/models";
 import StateSnapshot from "@/models/StateSnapshot";
 import type P2PManager from "@/P2PManager";
@@ -52,8 +55,11 @@ import {
     tryDecodeCustomError,
     Type
 } from "@/utils";
+import { ChainReadFailedError } from "@/utils/chainRead";
+import { type ChannelKey, channelKey } from "@/utils/channelKey";
 import { errorMessage } from "@/utils/errorMessage";
 import type { RaceConditionErrorName } from "@/utils/evmErrorHandler";
+import type { Logger } from "@/utils/logging/Logger";
 import { Mutex } from "@/utils/Mutex";
 import type { TimeoutManager } from "@/utils/TimeoutManager";
 import * as factory from "@test/factory";
@@ -65,6 +71,7 @@ import type {
 } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import type { DisputeFraudProofStruct } from "@typechain-types/contracts/V1/types/ProofTypes";
 import {
+    type BlockTag,
     type ContractTransactionResponse,
     dataSlice,
     getBytes,
@@ -72,7 +79,9 @@ import {
     id,
     type Interface,
     JsonRpcApiProvider,
+    makeError,
     type Log,
+    type Provider,
     resolveAddress,
     toQuantity,
     type TransactionRequest,
@@ -83,6 +92,14 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import WebSocket, { WebSocketServer } from "ws";
 
 // `NetworkTransport` is used both for `createRPCMethods` and the captured transport.
+
+/** One warning of the participant-timeout service, with the check it names. */
+export type ParticipantTimeoutWarning = {
+    message: string;
+    forkId?: string;
+    blockHeight?: number;
+    participantAddress?: string;
+};
 
 export type BlockWorkHoldPoint =
     | "queueDequeue"
@@ -195,11 +212,13 @@ export type StubKey =
     | "networkConfirmations"
     | "spectateSyncApplication"
     | "onChainSlashesQuery"
-    | "localDiamondInboundMessages"
     | "eventLogs"
     | "chainLogQueries"
     | "onChainSlashesRead"
     | "disputeCommittedHandler"
+    | "inboundMessagesProcessedHandler"
+    | "chainSlashedHandler"
+    | "disputeKilledHandler"
     | "disputeCommittedHandling"
     | "disputeLogQueries"
     | "lobbyCreateRpcMethods"
@@ -219,9 +238,48 @@ export type StubKey =
     | "dropHandshakeAcks"
     | "openingSubmission";
 
+/** A follow or unfollow call of the runtime's chain access: the contract in lower case and the channel's key. */
+export type RecordedChainFollow = {
+    call: "follow" | "unfollow";
+    contract: string;
+    channelKey: ChannelKey;
+};
+
+/** A replay of a failed membership submission: the block its receipt named, and the block tag the replay ran at (null for latest). */
+export type RecordedMembershipReplay = {
+    receiptBlock: number | null;
+    blockTag: BlockTag | null;
+};
+
+/**
+ * The pending-set pin when a handler's bus event ran, where the join check
+ * that event triggers reads it: the event, the block of its log (null for an
+ * inbound block, which carries none), the pin (null before any pending-set
+ * event was handled) and the pinned lookup's answer (null while unanswered or
+ * when the read failed).
+ */
+export type PendingSetPinAtEvent = {
+    event: "onInboundMessagesProcessed" | "onStateSnapshotUpdated";
+    eventBlock: number | null;
+    pinBlock: number | null;
+    isPending: boolean | null;
+};
+
+/** How a node answers a reduction call, without revert data: its internal error, or out of gas at its call gas cap. */
+export type ReductionNodeFailure = "internalError" | "outOfGas";
+
 export type HeldLobbyReplyKind = "pick" | "commit";
 export type HeldNegotiationReplyKind = "exchangeTerms" | "openProposal";
 export type HeldMembershipReceiptKind = "joinChannel" | "topUpBalance";
+/** How {@link StubService.failMembershipReceipt} fails a membership submission. */
+export type MembershipReceiptFailure = {
+    /** Fail only the first submission; later ones run for real. */
+    once?: boolean;
+    /** The replay runs the same call on the real chain instead of reverting with no data. */
+    isReplayPassing?: boolean;
+    /** The failed receipt names the chain's block at the failure. */
+    isReceiptBlockNamed?: boolean;
+};
 /** Which of a connect's opened-status reads a hold parks. */
 export type HeldOpenedStatusRead = "first" | "second";
 
@@ -416,18 +474,27 @@ async function withRevertData(
     const blockNumber = (error as { receipt?: { blockNumber?: number } })
         .receipt?.blockNumber;
     if (!blockNumber) return error;
+    return (
+        (await replayMinedRevert(
+            tx.provider,
+            { from: tx.from, to: tx.to, data: tx.data, value: tx.value },
+            blockNumber
+        )) ?? error
+    );
+}
+
+/** error of `request` replayed by `eth_call` at the block before `minedAt` (a read), null when it passes */
+export async function replayMinedRevert(
+    provider: Provider,
+    request: TransactionRequest,
+    minedAt: number
+): Promise<unknown> {
     try {
-        await tx.provider.call({
-            from: tx.from,
-            to: tx.to,
-            data: tx.data,
-            value: tx.value,
-            blockTag: blockNumber - 1
-        });
+        await provider.call({ ...request, blockTag: minedAt - 1 });
     } catch (replayError) {
         return replayError;
     }
-    return error;
+    return null;
 }
 
 export type DisputeSubmissionFailureSpec = {
@@ -611,6 +678,9 @@ export class StubService extends ANetworkRpcService<
      */
     private chainCallNames: string[] = [];
     private restoreChainCallRecording?: () => void;
+    /** The follow and unfollow calls of the runtime's chain access, in call order. */
+    private chainFollows: RecordedChainFollow[] = [];
+    private restoreChainFollowRecording?: () => void;
     private chainMembershipReadCount = 0;
     private restoreChainMembership?: () => void;
     /** Answers of the recorded `isSignerOnChain` reads, in settle order. */
@@ -656,6 +726,12 @@ export class StubService extends ANetworkRpcService<
         warnings: number;
         restore: () => void;
     };
+    // the participant-timeout service's warnings since observation began,
+    // each forwarded to its logger
+    private participantTimeoutWarnings?: {
+        entries: ParticipantTimeoutWarning[];
+        restore: () => void;
+    };
     private admissionObservation?: {
         completedIntakes: number;
         completedSyncs: number;
@@ -683,6 +759,7 @@ export class StubService extends ANetworkRpcService<
     };
     private slashRecoveryCount = 0;
     private restoreSlashRecovery?: () => void;
+    private restoreOnChainSlashesRecovery?: () => void;
     readonly stubOriginals = new Map<StubKey, unknown>();
     /** Set by the record-dispute-ack stub when its method fires. */
     disputeAckRequestCalled = false;
@@ -707,6 +784,25 @@ export class StubService extends ANetworkRpcService<
     private timeoutBuildHold?: HeldRpcReply;
     private restoreTimeoutBuild?: () => void;
     private restoreChainReads?: () => void;
+    // warnings the membership service logged since they were recorded
+    private membershipWarnings = 0;
+    private restoreMembershipWarnings?: () => void;
+    // delays the join service armed its pending-set read rechecks with
+    private pendingReadRechecks: number[] = [];
+    private restorePendingReadRechecks?: () => void;
+    // each wait the event handler logged before reading the chain again: its delay and whether it was the warning
+    private chainReadWaits: { delayMs: number; isWarning: boolean }[] = [];
+    private restoreChainReadWaits?: () => void;
+    // disputed forks the block queue manager cleared since they were recorded
+    private clearedForks: ForkId[] = [];
+    private restoreClearedForks?: () => void;
+    private restoreBlockchainTimeReads?: () => void;
+    // fork ids (as strings) of the dispute requests the dispute manager received since they were recorded
+    private disputeRequests: string[] = [];
+    private restoreDisputeRequests?: () => void;
+    // the pending-set pin seen at each inbound and snapshot bus event
+    private pendingSetPinAtEvents: PendingSetPinAtEvent[] = [];
+    private restorePendingSetPinAtEvents?: () => void;
     private restoreDisputedForkChecks?: () => void;
     private restoreKillPeriodReads?: () => void;
     // reads of the stubbed kill-period method: rejected, then passed through
@@ -723,6 +819,14 @@ export class StubService extends ANetworkRpcService<
     private restoreSyncApplication?: () => void;
     // reads of the stubbed chain method: rejected, then passed through
     private chainReadObservation = { failed: 0, passed: 0 };
+    private restoreChainCallBlockRecording?: () => void;
+    // [function name, the block tag of the eth_call, the newest block the light
+    // client had accepted from its node's push when the call was sent (null
+    // without a light client)] of each recorded chain call
+    private chainCallBlocks: [string, unknown, number | null][] = [];
+    private restoreReductionCallFailures?: () => void;
+    // reduceAndFinalize calls the node answered with its internal error
+    private reductionCallObservation = { failed: 0 };
     private timeoutStoreCalls = 0;
     private heldHandshakeTransports: NetworkTransport[] = [];
     private releaseHandshakes?: () => void;
@@ -874,6 +978,8 @@ export class StubService extends ANetworkRpcService<
     inboundMessageHandlingGate?: StubGate;
     /** Restores the local genesis hook a `failGenesisHook` intercepts. */
     private genesisHookRestore?: () => void;
+    // the held dispute handlings fail instead of running the real handler
+    private failHeldDisputeCommitted = false;
     /** Resolvers waiting for the first held calldata log. */
     private readonly heldCalldataPostedWaiters: (() => void)[] = [];
     /** Every contract log held by `holdContractLogs`, first delivery each, in arrival order. */
@@ -972,6 +1078,8 @@ export class StubService extends ANetworkRpcService<
     private openedStatusRefreshCallCount = 0;
     private heldMembershipReceipt?: HeldRpcReply;
     private heldMembershipReceiptKind?: HeldMembershipReceiptKind;
+    /** The passing replays of the failed submissions `failMembershipReceipt` made, in order. */
+    private membershipReplays: RecordedMembershipReplay[] = [];
     /** The latest call a membership submission hold let through. */
     private releasedMembershipSubmission?: Promise<unknown>;
     private heldJoinSendAfterEstimate?: HeldRpcReply;
@@ -1191,6 +1299,49 @@ export class StubService extends ANetworkRpcService<
     public restoreDisputeParticipationObservation(): void {
         this.disputeParticipationObservation?.restore();
         this.disputeParticipationObservation = undefined;
+    }
+
+    /** Record the participant-timeout service's warnings, forwarding each. */
+    public observeParticipantTimeoutWarnings(): void {
+        this.restoreParticipantTimeoutWarnings();
+        // the service's logger is private
+        const logger = this.sm.participantTimeoutService["logger"];
+        const warn = logger.warn.bind(logger);
+        const entries: ParticipantTimeoutWarning[] = [];
+        logger.warn = (message, ...meta) => {
+            const fields = (meta[0] ?? {}) as Record<string, unknown>;
+            entries.push({
+                message: String(message),
+                forkId:
+                    fields.forkId === undefined
+                        ? undefined
+                        : String(fields.forkId),
+                blockHeight:
+                    fields.blockHeight === undefined
+                        ? undefined
+                        : Number(fields.blockHeight),
+                participantAddress:
+                    fields.participantAddress === undefined
+                        ? undefined
+                        : String(fields.participantAddress)
+            });
+            return warn(message, ...meta);
+        };
+        this.participantTimeoutWarnings = {
+            entries,
+            restore: () => {
+                logger.warn = warn;
+            }
+        };
+    }
+
+    public getParticipantTimeoutWarnings(): ParticipantTimeoutWarning[] {
+        return [...(this.participantTimeoutWarnings?.entries ?? [])];
+    }
+
+    public restoreParticipantTimeoutWarnings(): void {
+        this.participantTimeoutWarnings?.restore();
+        this.participantTimeoutWarnings = undefined;
     }
 
     public observeAdmission(
@@ -2280,17 +2431,14 @@ export class StubService extends ANetworkRpcService<
     }
 
     public holdSyncReductionResult(): void {
-        const diamondStateMachine = this.sm.diamondStateMachine;
-        const original =
-            diamondStateMachine.reduceAndFinalizeLocally.bind(
-                diamondStateMachine
-            );
+        const service = this.p2pManager.localRpc.spectateService;
+        const original = service.simulateReduceAndFinalize.bind(service);
         const hold = this.createRpcHold("spectate");
         this.syncReductionHold = hold;
         this.restoreSyncReduction = () => {
-            diamondStateMachine.reduceAndFinalizeLocally = original;
+            service.simulateReduceAndFinalize = original;
         };
-        diamondStateMachine.reduceAndFinalizeLocally = async (...args) => {
+        service.simulateReduceAndFinalize = async (...args) => {
             const result = await original(...args);
             this.restoreSyncReduction?.();
             hold.entered += 1;
@@ -2432,6 +2580,45 @@ export class StubService extends ANetworkRpcService<
         this.restoreChainCallRecording = undefined;
     }
 
+    /** Record each follow and unfollow call of the runtime's chain access; each still runs. */
+    public recordChainFollows(): void {
+        this.restoreChainFollows();
+        const provider = this.chainProvider;
+        if (!(provider instanceof MultiRpcProvider))
+            throw new Error("Expected the runtime RPC node provider");
+        const { followChannel, unfollowChannel } = provider;
+        this.chainFollows = [];
+        this.restoreChainFollowRecording = () => {
+            provider.followChannel = followChannel;
+            provider.unfollowChannel = unfollowChannel;
+        };
+        provider.followChannel = (contract, channelId) => {
+            this.chainFollows.push({
+                call: "follow",
+                contract: contract.toLowerCase(),
+                channelKey: channelKey(channelId)
+            });
+            followChannel.call(provider, contract, channelId);
+        };
+        provider.unfollowChannel = (contract, channelId) => {
+            this.chainFollows.push({
+                call: "unfollow",
+                contract: contract.toLowerCase(),
+                channelKey: channelKey(channelId)
+            });
+            unfollowChannel.call(provider, contract, channelId);
+        };
+    }
+
+    public getRecordedChainFollows(): RecordedChainFollow[] {
+        return [...this.chainFollows];
+    }
+
+    public restoreChainFollows(): void {
+        this.restoreChainFollowRecording?.();
+        this.restoreChainFollowRecording = undefined;
+    }
+
     public restoreSyncFinalityReads(): void {
         this.restoreFinalityReads?.();
         this.restoreFinalityReads = undefined;
@@ -2483,6 +2670,32 @@ export class StubService extends ANetworkRpcService<
         membership.dropMembership = () => {
             this.membershipDropCount += 1;
             dropMembership();
+        };
+    }
+
+    /** The next `times` `isSignerOnChain` reads get no answer, as an RPC outage leaves them (with `isOtherError`: a refusal of the chain access, which is no read failure); the reads after them run. */
+    public failNextSignerOnChainReads(
+        times: number,
+        isOtherError: boolean
+    ): void {
+        const membership = this.sm.membershipService;
+        const isSignerOnChain = membership.isSignerOnChain.bind(membership);
+        let remaining = times;
+        membership.isSignerOnChain = async () => {
+            if (remaining > 0) {
+                remaining -= 1;
+                if (isOtherError)
+                    // a refusal of the chain access is an answer, not a failed read
+                    throw makeError(
+                        "stubbed signer on chain refusal",
+                        "UNSUPPORTED_OPERATION",
+                        { operation: "isSignerOnChain" }
+                    );
+                throw new ChainReadFailedError(
+                    new Error("stubbed signer on chain read failure")
+                );
+            }
+            return isSignerOnChain();
         };
     }
 
@@ -2548,36 +2761,28 @@ export class StubService extends ANetworkRpcService<
         return this.heldParticipantChecks?.entered ?? 0;
     }
 
-    // `beforeFetch` parks after the finality read; `afterPersist` after the local window write
-    public holdSyncWindowPersistence(at: "beforeFetch" | "afterPersist"): void {
+    /** Parks the next on-chain dispute window fetch after the finality read, until released. */
+    public holdSyncWindowFetch(): void {
         const service = this.p2pManager.localRpc.spectateService;
-        const original =
-            service.fetchAndPersistOnChainDisputeWindows.bind(service);
+        const original = service.fetchOnChainDisputeWindows.bind(service);
         const hold = this.createRpcHold("spectate");
         this.syncWindowHold = hold;
         this.restoreSyncWindow = () => {
-            service.fetchAndPersistOnChainDisputeWindows = original;
+            service.fetchOnChainDisputeWindows = original;
         };
-        service.fetchAndPersistOnChainDisputeWindows = async (...args) => {
-            if (at === "beforeFetch") {
-                this.restoreSyncWindow?.();
-                hold.entered += 1;
-                await hold.gate;
-                return await original(...args);
-            }
-            const windows = await original(...args);
+        service.fetchOnChainDisputeWindows = async (...args) => {
             this.restoreSyncWindow?.();
             hold.entered += 1;
             await hold.gate;
-            return windows;
+            return await original(...args);
         };
     }
 
-    public getSyncWindowPersistenceEntered(): number {
+    public getSyncWindowFetchEntered(): number {
         return this.syncWindowHold?.entered ?? 0;
     }
 
-    public releaseSyncWindowPersistence(): void {
+    public releaseSyncWindowFetch(): void {
         this.restoreSyncWindow?.();
         this.restoreSyncWindow = undefined;
         this.syncWindowHold?.release();
@@ -2719,16 +2924,18 @@ export class StubService extends ANetworkRpcService<
         return true;
     }
 
-    public holdTimeoutBuild(seam: "chain" | "mirror" = "chain"): void {
+    public holdTimeoutBuild(
+        seam: "predecessor" | "slot" = "predecessor"
+    ): void {
         const sm = this.p2pManager.stateManager;
-        // "chain": the read createTimeOutDispute performs for the predecessor;
-        // "mirror": the check's own slot read, after its deadline is computed.
-        // One-shot, because block-calldata recovery shares the chain read and
-        // must keep flowing while the construction is parked.
-        const contract =
-            seam === "mirror"
-                ? sm.diamondStateMachine.localDiamondContract
-                : sm.stateChannelManagerContract;
+        // "predecessor": the read createTimeOutDispute performs for the
+        // predecessor; "slot": the check's own slot read, after its deadline
+        // is computed. Both read the chain contract; the predecessor read is
+        // the one for a block that is stored here under that author, the slot
+        // read is for a block that is not. One-shot, because block-calldata
+        // recovery shares the chain read and must keep flowing while the
+        // construction is parked.
+        const contract = sm.stateChannelManagerContract;
         const original = contract.getBlockCallDataCommitment;
         const store = sm.storage.timeout.storeTimeout.bind(sm.storage.timeout);
         const hold = this.createRpcHold("timeoutBuild");
@@ -2739,6 +2946,15 @@ export class StubService extends ANetworkRpcService<
             "getBlockCallDataCommitment",
             async (...args: Parameters<typeof original>) => {
                 const result = await original(...args);
+                const [, forkId, height, author] = args;
+                const stored = sm.storage.blocks.getBlock(
+                    String(forkId),
+                    Number(height)
+                );
+                const isPredecessorRead =
+                    stored !== undefined && stored.author === author;
+                if ((seam === "predecessor") !== isPredecessorRead)
+                    return result;
                 if (hold.entered > 0) return result;
                 hold.entered += 1;
                 await hold.gate;
@@ -2773,13 +2989,23 @@ export class StubService extends ANetworkRpcService<
     }
 
     // the next `times` chain reads of `method` reject (an RPC outage); later
-    // reads, and every read after restore, reach the chain
+    // reads, and every read after restore, reach the chain. With
+    // `pinnedOnly`, only reads at a block (`blockTag` set) are counted and
+    // rejected; the others reach the chain. With `atOrBelowBlock`, only reads
+    // pinned at that block or below are counted and rejected (a node that
+    // discarded the state there); reads at later blocks and unpinned reads
+    // reach the chain.
     public stubFailChainReads(
         method:
             | "getBlockCallDataCommitment"
             | "getDisputeWindowCreationTimestamp"
-            | "getReducedResult",
-        times: number
+            | "isKillPeriodExpired"
+            | "getParticipants"
+            | "getPendingParticipants"
+            | "getReducedResult"
+            | "getStateSnapshot",
+        times: number,
+        options: { pinnedOnly?: boolean; atOrBelowBlock?: number } = {}
     ): void {
         const contract =
             this.p2pManager.stateManager.stateChannelManagerContract;
@@ -2788,6 +3014,19 @@ export class StubService extends ANetworkRpcService<
         const observation = { failed: 0, passed: 0 };
         this.chainReadObservation = observation;
         Reflect.set(contract, method, async (...args: unknown[]) => {
+            const overrides: { blockTag?: unknown } | undefined = args.at(
+                -1
+            ) as { blockTag?: unknown } | undefined;
+            if (options.pinnedOnly && overrides?.blockTag === undefined)
+                return Reflect.apply(original, contract, args);
+            if (
+                options.atOrBelowBlock !== undefined &&
+                !(
+                    typeof overrides?.blockTag === "number" &&
+                    overrides.blockTag <= options.atOrBelowBlock
+                )
+            )
+                return Reflect.apply(original, contract, args);
             if (remaining > 0) {
                 remaining -= 1;
                 observation.failed += 1;
@@ -2799,6 +3038,36 @@ export class StubService extends ANetworkRpcService<
         this.restoreChainReads = () => Reflect.set(contract, method, original);
     }
 
+    // the next `times` reads of the chain's time (`Clock.getBlockchainTime`)
+    // reject; later reads, and every read after restore, reach the chain.
+    // Counted in the observation `getChainReadObservation` returns. The
+    // Clock is shared by the runtimes of one process: restore it in a finally.
+    public stubFailBlockchainTimeReads(times: number): void {
+        const original = Clock.getBlockchainTime;
+        let remaining = times;
+        const observation = { failed: 0, passed: 0 };
+        this.chainReadObservation = observation;
+        Clock.getBlockchainTime = async () => {
+            if (remaining > 0) {
+                remaining -= 1;
+                observation.failed += 1;
+                throw new Error(
+                    "stubbed chain read failure: getBlockchainTime"
+                );
+            }
+            observation.passed += 1;
+            return original.call(Clock);
+        };
+        this.restoreBlockchainTimeReads = () => {
+            Clock.getBlockchainTime = original;
+        };
+    }
+
+    public restoreBlockchainTimeReadFailures(): void {
+        this.restoreBlockchainTimeReads?.();
+        this.restoreBlockchainTimeReads = undefined;
+    }
+
     public getChainReadObservation(): { failed: number; passed: number } {
         return { ...this.chainReadObservation };
     }
@@ -2806,6 +3075,443 @@ export class StubService extends ANetworkRpcService<
     public restoreChainReadFailures(): void {
         this.restoreChainReads?.();
         this.restoreChainReads = undefined;
+    }
+
+    // counts the warnings the membership service logs, until restore; each
+    // still reaches the logger
+    public stubRecordMembershipWarnings(): void {
+        const logger: Logger = Reflect.get(this.sm.membershipService, "logger");
+        const warn = logger.warn.bind(logger);
+        this.membershipWarnings = 0;
+        logger.warn = (...warnArgs: Parameters<Logger["warn"]>) => {
+            this.membershipWarnings += 1;
+            return warn(...warnArgs);
+        };
+        this.restoreMembershipWarnings = () => {
+            logger.warn = warn;
+        };
+    }
+
+    public getMembershipWarningCount(): number {
+        return this.membershipWarnings;
+    }
+
+    public restoreMembershipWarningRecording(): void {
+        this.restoreMembershipWarnings?.();
+        this.restoreMembershipWarnings = undefined;
+    }
+
+    // records the delay of each read recheck the join service
+    // arms, until restore; each is still scheduled
+    public stubRecordPendingReadRechecks(): void {
+        const timeouts = this.sm.timeoutManager;
+        const scheduleTask = timeouts.scheduleTask;
+        this.pendingReadRechecks = [];
+        timeouts.scheduleTask = (task, delayMs, name) => {
+            if (name === "join read recheck")
+                this.pendingReadRechecks.push(delayMs);
+            return Reflect.apply(scheduleTask, timeouts, [task, delayMs, name]);
+        };
+        this.restorePendingReadRechecks = () => {
+            timeouts.scheduleTask = scheduleTask;
+        };
+    }
+
+    public getPendingReadRecheckDelays(): number[] {
+        return [...this.pendingReadRechecks];
+    }
+
+    public restorePendingReadRecheckRecording(): void {
+        this.restorePendingReadRechecks?.();
+        this.restorePendingReadRechecks = undefined;
+    }
+
+    // records the delay of each wait the event handler logs before it reads
+    // the chain again, and whether it was the warning, until restore; each
+    // line still reaches the logger
+    public stubRecordChainReadWaits(): void {
+        const logger: Logger = Reflect.get(this.sm.eventHandler, "logger");
+        const warn = logger.warn.bind(logger);
+        const debug = logger.debug.bind(logger);
+        const delayOf = (meta: unknown) =>
+            typeof meta === "object" &&
+            meta !== null &&
+            "delayMs" in meta &&
+            typeof meta.delayMs === "number"
+                ? meta.delayMs
+                : undefined;
+        this.chainReadWaits = [];
+        logger.warn = (...warnArgs: Parameters<Logger["warn"]>) => {
+            const delayMs = delayOf(warnArgs[1]);
+            if (delayMs !== undefined)
+                this.chainReadWaits.push({ delayMs, isWarning: true });
+            return warn(...warnArgs);
+        };
+        logger.debug = (...debugArgs: Parameters<Logger["debug"]>) => {
+            const delayMs = delayOf(debugArgs[1]);
+            if (delayMs !== undefined)
+                this.chainReadWaits.push({ delayMs, isWarning: false });
+            return debug(...debugArgs);
+        };
+        this.restoreChainReadWaits = () => {
+            logger.warn = warn;
+            logger.debug = debug;
+        };
+    }
+
+    public getChainReadWaits(): { delayMs: number; isWarning: boolean }[] {
+        return this.chainReadWaits.map((wait) => ({ ...wait }));
+    }
+
+    public restoreChainReadWaitRecording(): void {
+        this.restoreChainReadWaits?.();
+        this.restoreChainReadWaits = undefined;
+    }
+
+    // records each disputed fork the block queue manager clears, until
+    // restore; each is still cleared
+    public stubRecordClearedForks(): void {
+        const queue = this.sm.blockQueueManager;
+        const clearFork = queue.clearFork;
+        this.clearedForks = [];
+        queue.clearFork = (forkId) => {
+            this.clearedForks.push(forkId);
+            return Reflect.apply(clearFork, queue, [forkId]);
+        };
+        this.restoreClearedForks = () => {
+            queue.clearFork = clearFork;
+        };
+    }
+
+    public getClearedForks(): ForkId[] {
+        return [...this.clearedForks];
+    }
+
+    public restoreClearedForkRecording(): void {
+        this.restoreClearedForks?.();
+        this.restoreClearedForks = undefined;
+    }
+
+    /**
+     * Capture timer tasks whose name starts with `prefix` instead of
+     * scheduling them. Holds for different prefixes chain; each is released
+     * by its own restore call.
+     */
+    public stubHoldScheduledTasks(prefix: string): boolean {
+        const timeoutManager = this.sm.timeoutManager;
+        if (this.heldScheduledTasks.has(prefix)) return false;
+        this.heldScheduledTasks.set(prefix, []);
+        if (this.heldScheduledTaskBase) return true;
+        // One dispatcher for every active prefix: a task is held by the first
+        // prefix it matches, everything else reaches the real scheduler.
+        const base = timeoutManager.scheduleTask.bind(timeoutManager);
+        const cancelBase = timeoutManager.cancelTask.bind(timeoutManager);
+        this.heldScheduledTaskBase = base;
+        this.heldScheduledTaskCancelBase = cancelBase;
+        timeoutManager.scheduleTask = (task, delayMs, taskName = "unnamed") => {
+            for (const [held, tasks] of this.heldScheduledTasks) {
+                if (taskName.startsWith(held)) {
+                    const handle = {} as ReturnType<typeof setTimeout>;
+                    tasks.push({ taskName, task, handle, isCancelled: false });
+                    return handle;
+                }
+            }
+            return base(task, delayMs, taskName);
+        };
+        // A cancel of a held task is recorded; the task stays held.
+        timeoutManager.cancelTask = (timeoutId) => {
+            for (const tasks of this.heldScheduledTasks.values()) {
+                const held = tasks.find((entry) => entry.handle === timeoutId);
+                if (held) {
+                    held.isCancelled = true;
+                    return;
+                }
+            }
+            cancelBase(timeoutId);
+        };
+        return true;
+    }
+
+    /** Held task count for `prefix` so far. */
+    public getHeldScheduledTaskCount(prefix: string): number {
+        return this.heldScheduledTasks.get(prefix)?.length ?? 0;
+    }
+
+    /** Held tasks for `prefix` their owner cancelled so far. */
+    public getCancelledHeldScheduledTaskCount(prefix: string): number {
+        return (
+            this.heldScheduledTasks
+                .get(prefix)
+                ?.filter((entry) => entry.isCancelled).length ?? 0
+        );
+    }
+
+    /**
+     * Restore scheduling for `prefix`; optionally run the held tasks
+     * (fire-and-forget).
+     */
+    public restoreHeldScheduledTasks(
+        prefix: string,
+        runHeld: boolean
+    ): boolean {
+        const timeoutManager = this.sm.timeoutManager;
+        const held = this.heldScheduledTasks.get(prefix);
+        if (held === undefined) return false;
+        this.heldScheduledTasks.delete(prefix);
+        if (this.heldScheduledTasks.size === 0 && this.heldScheduledTaskBase) {
+            timeoutManager.scheduleTask = this.heldScheduledTaskBase;
+            this.heldScheduledTaskBase = undefined;
+            if (this.heldScheduledTaskCancelBase)
+                timeoutManager.cancelTask = this.heldScheduledTaskCancelBase;
+            this.heldScheduledTaskCancelBase = undefined;
+        }
+        if (runHeld) for (const { task } of held) void task();
+        return true;
+    }
+
+    /**
+     * Restore scheduling for `prefix`, run its held tasks and wait for each to
+     * finish. Like TimeoutManager.scheduleTask, a failing task does not reject
+     * the call; its error is returned so the caller can require a clean run.
+     */
+    public async runHeldScheduledTasks(
+        prefix: string
+    ): Promise<{ ran: number; errors: string[] }> {
+        const held = this.heldScheduledTasks.get(prefix) ?? [];
+        this.restoreHeldScheduledTasks(prefix, false);
+        const errors: string[] = [];
+        for (const { task } of held) {
+            try {
+                await task();
+            } catch (error) {
+                errors.push(errorMessage(error));
+            }
+        }
+        return { ran: held.length, errors };
+    }
+
+    /**
+     * Run the oldest held task for `prefix` its owner has not cancelled, wait
+     * for it to finish and remove it; the hold stays, so later tasks of the
+     * prefix stay held. Like `runHeldScheduledTasks`, a failing task does not
+     * reject the call: its error is returned.
+     */
+    public async runNextHeldScheduledTask(
+        prefix: string
+    ): Promise<{ ran: number; errors: string[] }> {
+        const held = this.heldScheduledTasks.get(prefix);
+        const index = held?.findIndex((entry) => !entry.isCancelled) ?? -1;
+        if (held === undefined || index < 0) return { ran: 0, errors: [] };
+        const [{ task }] = held.splice(index, 1);
+        try {
+            await task();
+        } catch (error) {
+            return { ran: 1, errors: [errorMessage(error)] };
+        }
+        return { ran: 1, errors: [] };
+    }
+
+    // records the fork of each dispute request the dispute manager receives,
+    // until restore; each is still forwarded to the real `requestDispute`
+    public stubRecordDisputeRequests(): void {
+        const disputes = this.sm.disputeManager;
+        const requestDispute = disputes.requestDispute;
+        this.disputeRequests = [];
+        disputes.requestDispute = (forkId) => {
+            this.disputeRequests.push(String(forkId));
+            return Reflect.apply(requestDispute, disputes, [forkId]);
+        };
+        this.restoreDisputeRequests = () => {
+            disputes.requestDispute = requestDispute;
+        };
+    }
+
+    public getRecordedDisputeRequests(): string[] {
+        return [...this.disputeRequests];
+    }
+
+    public restoreDisputeRequestRecording(): void {
+        this.restoreDisputeRequests?.();
+        this.restoreDisputeRequests = undefined;
+    }
+
+    // records the pending-set pin when each inbound or snapshot bus event
+    // runs, until restore: the join check those events trigger reads it
+    public stubRecordPendingSetPinAtEvents(): void {
+        const sm = this.sm;
+        const membership = sm.membershipService;
+        this.pendingSetPinAtEvents = [];
+        const record = (
+            event: PendingSetPinAtEvent["event"],
+            eventBlock: number | null
+        ) => {
+            const entry: PendingSetPinAtEvent = {
+                event,
+                eventBlock,
+                pinBlock:
+                    Reflect.get(membership, "lastPendingSetChangeBlock") ??
+                    null,
+                isPending: null
+            };
+            this.pendingSetPinAtEvents.push(entry);
+            void membership
+                .isSignerPendingAtLastPendingSetChange()
+                .then((isPending) => {
+                    entry.isPending = isPending ?? null;
+                });
+        };
+        const stopInbound = sm.events.on(
+            "eventHandler",
+            "onInboundMessagesProcessed",
+            () => record("onInboundMessagesProcessed", null)
+        );
+        const stopSnapshot = sm.events.on(
+            "eventHandler",
+            "onStateSnapshotUpdated",
+            (_channelId, _snapshot, coordinate) =>
+                record("onStateSnapshotUpdated", coordinate.blockNumber)
+        );
+        this.restorePendingSetPinAtEvents = () => {
+            stopInbound();
+            stopSnapshot();
+        };
+    }
+
+    public getPendingSetPinAtEvents(): PendingSetPinAtEvent[] {
+        return this.pendingSetPinAtEvents.map((entry) => ({ ...entry }));
+    }
+
+    public restorePendingSetPinRecording(): void {
+        this.restorePendingSetPinAtEvents?.();
+        this.restorePendingSetPinAtEvents = undefined;
+    }
+
+    // every reduceAndFinalize eth_call the requester sends is answered by its
+    // node socket with JSON-RPC's internal error and no revert data, until
+    // restore; the runtime's own provider turns that answer into its read
+    // error. "internalError": Besu at a head block it has not stored;
+    // "outOfGas": the peer3 node's answer to a call that exhausts its gas cap
+    public stubNodeFailureOnReductionCalls(
+        failure: ReductionNodeFailure
+    ): void {
+        const provider = this.chainProvider;
+        if (!(provider instanceof MultiRpcProvider))
+            throw new Error("Expected the runtime RPC node provider");
+        const selector = this.sm.stateChannelManagerContract.interface
+            .getFunction("reduceAndFinalize")!
+            .selector.slice(2);
+        const observation = { failed: 0 };
+        this.reductionCallObservation = observation;
+        const restores: (() => void)[] = [];
+        for (const node of provider.nodes) {
+            // the node's open socket is private to its provider
+            const connection: { socket: NodeSocket } | undefined = Reflect.get(
+                node,
+                "connection"
+            );
+            if (!connection) continue;
+            const { socket } = connection;
+            const original = socket._send.bind(socket);
+            socket._send = async (payload) => {
+                const requests = Array.isArray(payload) ? payload : [payload];
+                if (
+                    !requests.some(
+                        ({ method, params }) =>
+                            method === "eth_call" &&
+                            JSON.stringify(params).includes(selector)
+                    )
+                )
+                    return original(payload);
+                observation.failed += 1;
+                return requests.map(({ id }) => ({
+                    id,
+                    error: {
+                        code: -32603,
+                        message:
+                            failure === "outOfGas"
+                                ? "out of gas"
+                                : "Internal error"
+                    }
+                }));
+            };
+            restores.push(() => Reflect.deleteProperty(socket, "_send"));
+        }
+        this.restoreReductionCallFailures = () => {
+            for (const restore of restores) restore();
+        };
+    }
+
+    // records the block tag of each eth_call of `functionNames` the requester's
+    // node socket sends, forwarding them unchanged, until restore
+    public stubRecordChainCallBlocks(
+        functionNames: ("getBlockCallDataCommitment" | "hasInvalidTimestamp")[]
+    ): void {
+        const provider = this.chainProvider;
+        if (!(provider instanceof MultiRpcProvider))
+            throw new Error("Expected the runtime RPC node provider");
+        const iface = this.sm.stateChannelManagerContract.interface;
+        const selectors = new Map(
+            functionNames.map((name) => [
+                iface.getFunction(name)!.selector.slice(2),
+                name
+            ])
+        );
+        const records: [string, unknown, number | null][] = [];
+        this.chainCallBlocks = records;
+        const restores: (() => void)[] = [];
+        for (const node of provider.nodes) {
+            // the node's open socket is private to its provider
+            const connection: { socket: NodeSocket } | undefined = Reflect.get(
+                node,
+                "connection"
+            );
+            if (!connection) continue;
+            const { socket } = connection;
+            const original = socket._send.bind(socket);
+            socket._send = async (payload) => {
+                for (const { method, params } of Array.isArray(payload)
+                    ? payload
+                    : [payload]) {
+                    if (method !== "eth_call" || !Array.isArray(params))
+                        continue;
+                    const data: unknown = params[0]?.data ?? params[0]?.input;
+                    if (typeof data !== "string") continue;
+                    const name = selectors.get(data.slice(2, 10));
+                    if (name)
+                        records.push([
+                            name,
+                            params[1],
+                            provider instanceof LightClientRpcProvider
+                                ? (provider.pushedBlockTimings.at(-1)?.number ??
+                                  null)
+                                : null
+                        ]);
+                }
+                return original(payload);
+            };
+            restores.push(() => Reflect.deleteProperty(socket, "_send"));
+        }
+        this.restoreChainCallBlockRecording = () => {
+            for (const restore of restores) restore();
+        };
+    }
+
+    public getChainCallBlocks(): [string, unknown, number | null][] {
+        return [...this.chainCallBlocks];
+    }
+
+    public restoreChainCallBlocks(): void {
+        this.restoreChainCallBlockRecording?.();
+        this.restoreChainCallBlockRecording = undefined;
+    }
+
+    public getReductionCallObservation(): { failed: number } {
+        return { ...this.reductionCallObservation };
+    }
+
+    public restoreNodeFailureOnReductionCalls(): void {
+        this.restoreReductionCallFailures?.();
+        this.restoreReductionCallFailures = undefined;
     }
 
     // the next `times` disputed-fork checks reject (a local-diamond read
@@ -3237,20 +3943,29 @@ export class StubService extends ANetworkRpcService<
      * `once` only the first, and later ones run for real. The replay of a
      * failed one reverts with no data, or with `isReplayPassing` runs the same
      * call on the real chain (nothing is sent). Every submission is counted
-     * in `getHeldMembershipReceiptCount`; none is held.
+     * in `getHeldMembershipReceiptCount`; none is held. With
+     * `isReceiptBlockNamed`, the failed receipt names the chain's block at the
+     * failure, and each passing replay is recorded in
+     * `getMembershipReplays` with that block and the block tag it ran at.
      */
     public failMembershipReceipt(
         kind: HeldMembershipReceiptKind,
-        once = false,
-        isReplayPassing = false
+        {
+            once = false,
+            isReplayPassing = false,
+            isReceiptBlockNamed = false
+        }: MembershipReceiptFailure = {}
     ): void {
         const { contract, original } = this.captureMembershipMethod(kind);
         const submissions = this.countMembershipSubmissions(kind);
+        this.membershipReplays = [];
         Reflect.set(contract, kind, async (...parameters: unknown[]) => {
             submissions.entered += 1;
             if (once && submissions.entered > 1)
                 return Reflect.apply(original, contract, parameters);
-            if (isReplayPassing)
+            if (isReplayPassing) {
+                let receiptBlock: number | null = null;
+                const chain = this.chainProvider;
                 return {
                     to: await contract.getAddress(),
                     from: await this.sm.signer.getAddress(),
@@ -3259,11 +3974,25 @@ export class StubService extends ANetworkRpcService<
                         parameters
                     ),
                     value: 0n,
-                    provider: this.chainProvider,
+                    provider: {
+                        call: async (transaction: TransactionRequest) => {
+                            this.membershipReplays.push({
+                                receiptBlock,
+                                blockTag: transaction.blockTag ?? null
+                            });
+                            return chain.call(transaction);
+                        }
+                    },
                     wait: async () => {
-                        throw this.injectedReceiptFailure(kind);
+                        if (isReceiptBlockNamed)
+                            receiptBlock = await chain.getBlockNumber();
+                        throw this.injectedReceiptFailure(
+                            kind,
+                            receiptBlock ?? undefined
+                        );
                     }
                 };
+            }
             return {
                 // the replay of a reverting call reverts too
                 provider: {
@@ -3278,12 +4007,19 @@ export class StubService extends ANetworkRpcService<
         });
     }
 
-    /** A mined membership submission that reverted, with no revert data. */
-    private injectedReceiptFailure(kind: HeldMembershipReceiptKind): Error {
+    /** A mined membership submission that reverted, with no revert data; the receipt names `blockNumber` when given. */
+    private injectedReceiptFailure(
+        kind: HeldMembershipReceiptKind,
+        blockNumber?: number
+    ): Error {
         return Object.assign(new Error(`injected ${kind} receipt failure`), {
             code: "CALL_EXCEPTION",
-            receipt: { status: 0 }
+            receipt: { status: 0, blockNumber }
         });
+    }
+
+    public getMembershipReplays(): RecordedMembershipReplay[] {
+        return [...this.membershipReplays];
     }
 
     public landMembershipSubmissionThenFail(
@@ -3953,8 +4689,10 @@ export class StubService extends ANetworkRpcService<
     }
 
     /**
-     * A provider that lags the chain: the head and every `latest` read stay at
-     * `atBlock` (default: the current block) until released. `holdLogs`:
+     * A provider that lags the chain: both head sources stay at `atBlock`
+     * (default: the current block) until released: `eth_blockNumber` answers
+     * it and the serving node's pushed head is hidden, so a read at the head
+     * asks the node; every `latest` read stays at it too. `holdLogs`:
      * streamed logs above that block are held too, as when every node lags;
      * otherwise another node keeps streaming them. Returns the pinned block.
      */
@@ -3962,11 +4700,13 @@ export class StubService extends ANetworkRpcService<
         holdLogs: boolean,
         atBlock?: number
     ): Promise<number> {
-        const provider = this.jsonRpcChainProvider;
+        const provider = this.multiRpcProvider;
         const pinned = atBlock ?? (await provider.getBlockNumber());
         const pinnedTag = toQuantity(pinned);
         const send = provider.send.bind(provider);
         this.stubOriginals.set("chainViewSend", send);
+        // the pushed head is the second head source: hidden, so readAtHead asks
+        provider.servingNodeHead = () => undefined;
         this.laggedHeadReads = 0;
         this.chainHeadWaitsEntered = 0;
         this.chainHeadWaitsSettled = 0;
@@ -4024,6 +4764,7 @@ export class StubService extends ANetworkRpcService<
         if (!send || !waitForChainHead) return false;
         const eventSyncService = this.sm.eventSyncService;
         this.jsonRpcChainProvider.send = send;
+        Reflect.deleteProperty(this.multiRpcProvider, "servingNodeHead");
         eventSyncService.waitForChainHead = waitForChainHead;
         this.stubOriginals.delete("chainViewSend");
         this.stubOriginals.delete("chainViewWait");
@@ -4092,23 +4833,23 @@ export class StubService extends ANetworkRpcService<
     }
 
     /**
-     * Park `localDiamondContract.getOnChainSlashedParticipants` callers until
+     * Park `stateChannelManagerContract.getOnChainSlashedParticipants` callers until
      * released - the dispute audit's first await after it captured auditing
      * data, so a test can mutate real state mid-audit deterministically. Both
      * live call sites invoke the method plainly, so a plain async replacement
      * is faithful.
      */
     public installOnChainSlashesQueryHold(): void {
-        const localDiamond = this.sm.diamondStateMachine.localDiamondContract;
+        const chain = this.sm.stateChannelManagerContract;
         if (!this.stubOriginals.has("onChainSlashesQuery")) {
             this.stubOriginals.set(
                 "onChainSlashesQuery",
-                localDiamond.getOnChainSlashedParticipants
+                chain.getOnChainSlashedParticipants
             );
         }
         const original = this.stubOriginals.get(
             "onChainSlashesQuery"
-        ) as typeof localDiamond.getOnChainSlashedParticipants;
+        ) as typeof chain.getOnChainSlashedParticipants;
         let releaseGate!: () => void;
         const gate = new Promise<void>((resolve) => {
             releaseGate = resolve;
@@ -4123,7 +4864,7 @@ export class StubService extends ANetworkRpcService<
             }
         };
         this.heldOnChainSlashesQuery = held;
-        localDiamond.getOnChainSlashedParticipants = (async (
+        chain.getOnChainSlashedParticipants = (async (
             ...args: Parameters<typeof original>
         ) => {
             held.entered += 1;
@@ -4132,7 +4873,7 @@ export class StubService extends ANetworkRpcService<
                 .forEach((resolve) => resolve());
             await gate;
             return original(...args);
-        }) as typeof localDiamond.getOnChainSlashedParticipants;
+        }) as typeof chain.getOnChainSlashedParticipants;
     }
 
     /**
@@ -4341,7 +5082,7 @@ export class StubService extends ANetworkRpcService<
     }
 
     /**
-     * Park every dispute output computation (the local diamond's
+     * Park every dispute output computation (the local dispute executor's
      * `computeDisputeOutputSnapshotData`) until released. Its two callers are
      * `DisputeManager.constructDispute`, after the dispute marker and before
      * the dispute is signed or stored, and the commit handler of a final
@@ -4353,16 +5094,16 @@ export class StubService extends ANetworkRpcService<
         at: "output" | "auditingData" = "output"
     ): void {
         if (at === "auditingData") return this.installAuditingDataBuildHold();
-        const localDiamond = this.sm.diamondStateMachine.localDiamondContract;
+        const executor = this.sm.diamondStateMachine.localDisputeExecutor;
         if (!this.stubOriginals.has("auditingDataRebuild")) {
             this.stubOriginals.set(
                 "auditingDataRebuild",
-                localDiamond.computeDisputeOutputSnapshotData
+                executor.computeDisputeOutputSnapshotData
             );
         }
         const original = this.stubOriginals.get(
             "auditingDataRebuild"
-        ) as typeof localDiamond.computeDisputeOutputSnapshotData;
+        ) as typeof executor.computeDisputeOutputSnapshotData;
         let releaseGate!: () => void;
         const gate = new Promise<void>((resolve) => {
             releaseGate = resolve;
@@ -4378,8 +5119,8 @@ export class StubService extends ANetworkRpcService<
         };
         this.heldAuditingDataRebuild = held;
         // the callers use only staticCall; the hold patches that member
-        localDiamond.computeDisputeOutputSnapshotData = Object.assign(
-            original.bind(localDiamond),
+        executor.computeDisputeOutputSnapshotData = Object.assign(
+            original.bind(executor),
             {
                 staticCall: async (
                     ...args: Parameters<typeof original.staticCall>
@@ -4988,9 +5729,9 @@ export class StubService extends ANetworkRpcService<
         }
         const original = this.stubOriginals.get("auditingDataRebuild");
         if (original === undefined) return false;
-        const localDiamond = this.sm.diamondStateMachine.localDiamondContract;
-        localDiamond.computeDisputeOutputSnapshotData =
-            original as typeof localDiamond.computeDisputeOutputSnapshotData;
+        const executor = this.sm.diamondStateMachine.localDisputeExecutor;
+        executor.computeDisputeOutputSnapshotData =
+            original as typeof executor.computeDisputeOutputSnapshotData;
         this.stubOriginals.delete("auditingDataRebuild");
         return true;
     }
@@ -5016,9 +5757,9 @@ export class StubService extends ANetworkRpcService<
         this.heldOnChainSlashesQuery = undefined;
         const original = this.stubOriginals.get("onChainSlashesQuery");
         if (original === undefined) return false;
-        const localDiamond = this.sm.diamondStateMachine.localDiamondContract;
-        localDiamond.getOnChainSlashedParticipants =
-            original as typeof localDiamond.getOnChainSlashedParticipants;
+        const chain = this.sm.stateChannelManagerContract;
+        chain.getOnChainSlashedParticipants =
+            original as typeof chain.getOnChainSlashedParticipants;
         this.stubOriginals.delete("onChainSlashesQuery");
         return true;
     }
@@ -5074,6 +5815,13 @@ export class StubService extends ANetworkRpcService<
         return provider;
     }
 
+    get multiRpcProvider() {
+        const provider = this.chainProvider;
+        if (!(provider instanceof MultiRpcProvider))
+            throw new Error("Expected the runtime RPC node provider");
+        return provider;
+    }
+
     get jsonRpcChainProvider() {
         const provider = this.chainProvider;
         if (!(provider instanceof JsonRpcApiProvider))
@@ -5099,8 +5847,26 @@ export class StubService extends ANetworkRpcService<
         this.patchChainLogQueries(false);
     }
 
+    /**
+     * Fail the chain's slash reads made by `recoverOnChainSlashes`; the
+     * reads outside a recovery (a dispute's construction) are untouched.
+     */
     failOnChainSlashesRead(): void {
         const contract = this.sm.stateChannelManagerContract;
+        const service = this.sm.eventSyncService;
+        const recover = service.recoverOnChainSlashes;
+        let isRecovering = false;
+        service.recoverOnChainSlashes = async (...parameters) => {
+            isRecovering = true;
+            try {
+                return await recover.apply(service, parameters);
+            } finally {
+                isRecovering = false;
+            }
+        };
+        this.restoreOnChainSlashesRecovery = () => {
+            service.recoverOnChainSlashes = recover;
+        };
         if (!this.stubOriginals.has("onChainSlashesRead")) {
             this.stubOriginals.set(
                 "onChainSlashesRead",
@@ -5114,13 +5880,15 @@ export class StubService extends ANetworkRpcService<
             .getFunction("getOnChainSlashedParticipants")!
             .selector.slice(2);
         this.chainProvider.call = async (transaction) => {
-            if (String(transaction.data).includes(selector))
+            if (isRecovering && String(transaction.data).includes(selector))
                 throw new Error("authoritative slash read failed");
             return original(transaction);
         };
     }
 
     restoreOnChainSlashesRead(): boolean {
+        this.restoreOnChainSlashesRecovery?.();
+        this.restoreOnChainSlashesRecovery = undefined;
         const original = this.stubOriginals.get("onChainSlashesRead");
         if (original === undefined) return false;
         this.chainProvider.call = original as typeof this.chainProvider.call;
@@ -5129,7 +5897,7 @@ export class StubService extends ANetworkRpcService<
     }
 
     /**
-     * Make the local diamond's genesis hook fail: a real revert (the call runs
+     * Make the local genesis hook fail: a real revert (the call runs
      * with its arguments cut), or `message` thrown outside the EVM, as the
      * executor itself failing.
      */
@@ -5195,6 +5963,71 @@ export class StubService extends ANetworkRpcService<
         };
     }
 
+    /**
+     * Make `onInboundMessagesProcessed` throw for every dispatched inbound log,
+     * a recovery's dispatch included.
+     */
+    failInboundMessagesProcessedHandler(): void {
+        const eventHandler = this.sm.eventHandler;
+        if (!this.stubOriginals.has("inboundMessagesProcessedHandler")) {
+            this.stubOriginals.set(
+                "inboundMessagesProcessedHandler",
+                eventHandler.onInboundMessagesProcessed.bind(eventHandler)
+            );
+        }
+        eventHandler.onInboundMessagesProcessed = async () => {
+            throw new Error("stubbed onInboundMessagesProcessed failure");
+        };
+    }
+
+    /**
+     * Make `onChainSlashed` and `onDisputeKilled` throw for every dispatched
+     * slash or kill log, a recovery's dispatch included.
+     */
+    failSlashHandlers(): void {
+        const eventHandler = this.sm.eventHandler;
+        if (!this.stubOriginals.has("chainSlashedHandler")) {
+            this.stubOriginals.set(
+                "chainSlashedHandler",
+                eventHandler.onChainSlashed.bind(eventHandler)
+            );
+            this.stubOriginals.set(
+                "disputeKilledHandler",
+                eventHandler.onDisputeKilled.bind(eventHandler)
+            );
+        }
+        eventHandler.onChainSlashed = async () => {
+            throw new Error("stubbed slash handler failure");
+        };
+        eventHandler.onDisputeKilled = async () => {
+            throw new Error("stubbed slash handler failure");
+        };
+    }
+
+    restoreSlashHandlers(): boolean {
+        const slashed = this.stubOriginals.get("chainSlashedHandler");
+        const killed = this.stubOriginals.get("disputeKilledHandler");
+        if (slashed === undefined || killed === undefined) return false;
+        this.sm.eventHandler.onChainSlashed =
+            slashed as typeof this.sm.eventHandler.onChainSlashed;
+        this.sm.eventHandler.onDisputeKilled =
+            killed as typeof this.sm.eventHandler.onDisputeKilled;
+        this.stubOriginals.delete("chainSlashedHandler");
+        this.stubOriginals.delete("disputeKilledHandler");
+        return true;
+    }
+
+    restoreInboundMessagesProcessedHandler(): boolean {
+        const original = this.stubOriginals.get(
+            "inboundMessagesProcessedHandler"
+        );
+        if (original === undefined) return false;
+        this.sm.eventHandler.onInboundMessagesProcessed =
+            original as typeof this.sm.eventHandler.onInboundMessagesProcessed;
+        this.stubOriginals.delete("inboundMessagesProcessedHandler");
+        return true;
+    }
+
     restoreDisputeCommittedHandler(): boolean {
         const original = this.stubOriginals.get("disputeCommittedHandler");
         if (original === undefined) return false;
@@ -5235,9 +6068,12 @@ export class StubService extends ANetworkRpcService<
             ).topicHash;
         const gate = this.createGate();
         this.disputeCommittedHandlingGate = gate;
+        this.failHeldDisputeCommitted = false;
         eventHandler.onDisputeCommitted = async (...args) => {
             gate.entered += 1;
             await gate.gate;
+            if (this.failHeldDisputeCommitted)
+                throw new Error("stubbed in-flight onDisputeCommitted failure");
             return handle(...args);
         };
         provider.getLogs = (async (filter) => {
@@ -5249,6 +6085,16 @@ export class StubService extends ANetworkRpcService<
             }
             return logs;
         }) as typeof provider.getLogs;
+    }
+
+    /**
+     * The handlings held by {@link holdDisputeCommittedHandlingUntilLogQuery}
+     * fail when they run, before the real handler stores the dispute. Only
+     * the handlings already in flight fail; a later dispatch runs the real
+     * handler.
+     */
+    failHeldDisputeCommittedHandling(): void {
+        this.failHeldDisputeCommitted = true;
     }
 
     /** Restore the handler and the log queries, and run the held handlings. */
@@ -5886,7 +6732,7 @@ export class StubService extends ANetworkRpcService<
     }
 
     /**
-     * Probe on the local diamond's `verifyOutboundRunAboveAnchor`: the dispute
+     * Probe on the local dispute executor's `verifyOutboundRunAboveAnchor`: the dispute
      * audit's verdict on a posted outbound run, taken between its chain
      * anchor read and its counter check. Every call is counted. `holdFirst`
      * parks the first call until released, so the chain's anchor can move in
@@ -5898,8 +6744,8 @@ export class StubService extends ANetworkRpcService<
         answerInvalid: boolean
     ): void {
         this.restoreOutboundRunVerificationProbe();
-        const localDiamond = this.sm.diamondStateMachine.localDiamondContract;
-        const original = localDiamond.verifyOutboundRunAboveAnchor;
+        const executor = this.sm.diamondStateMachine.localDisputeExecutor;
+        const original = executor.verifyOutboundRunAboveAnchor;
         this.stubOriginals.set("outboundRunVerification", original);
         let release = () => {};
         const gate = holdFirst
@@ -5912,14 +6758,21 @@ export class StubService extends ANetworkRpcService<
             release: () => release()
         };
         this.outboundRunVerificationProbe = probe;
-        localDiamond.verifyOutboundRunAboveAnchor = (async (
-            ...args: Parameters<typeof original>
-        ) => {
-            probe.calls += 1;
-            if (probe.calls === 1) await gate;
-            if (answerInvalid) return { isValid: false, aboveAnchor: [] };
-            return original(...args);
-        }) as typeof original;
+        // the callers use only staticCall; the probe patches that member
+        executor.verifyOutboundRunAboveAnchor = Object.assign(
+            original.bind(executor),
+            {
+                staticCall: async (
+                    ...args: Parameters<typeof original.staticCall>
+                ) => {
+                    probe.calls += 1;
+                    if (probe.calls === 1) await gate;
+                    if (answerInvalid)
+                        return { isValid: false, aboveAnchor: [] };
+                    return original.staticCall(...args);
+                }
+            }
+        ) as unknown as typeof original;
     }
 
     public restoreOutboundRunVerificationProbe(): boolean {
@@ -5927,9 +6780,9 @@ export class StubService extends ANetworkRpcService<
         this.outboundRunVerificationProbe = undefined;
         const original = this.stubOriginals.get("outboundRunVerification");
         if (original === undefined) return false;
-        const localDiamond = this.sm.diamondStateMachine.localDiamondContract;
-        localDiamond.verifyOutboundRunAboveAnchor =
-            original as typeof localDiamond.verifyOutboundRunAboveAnchor;
+        const executor = this.sm.diamondStateMachine.localDisputeExecutor;
+        executor.verifyOutboundRunAboveAnchor =
+            original as typeof executor.verifyOutboundRunAboveAnchor;
         this.stubOriginals.delete("outboundRunVerification");
         return true;
     }

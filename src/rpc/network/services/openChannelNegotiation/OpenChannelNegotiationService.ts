@@ -37,6 +37,7 @@ import {
     tryDecodeCustomError
 } from "@/utils";
 import { requireBytes32 } from "@/utils/bytes32";
+import { ChainReadFailedError } from "@/utils/chainRead";
 import { errorMessage } from "@/utils/errorMessage";
 import type {
     BalanceStruct,
@@ -442,7 +443,7 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
                 encodedGenesisState: encodedExpectedGenesisState
             } = await buildOpenChannel(
                 this.p2pManager.stateManager.diamondStateMachine
-                    .localDiamondContract,
+                    .localGenesisHook,
                 {
                     channelId: attempt.channelId,
                     participants,
@@ -629,7 +630,7 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
             try {
                 const built = await buildOpenChannel(
                     this.p2pManager.stateManager.diamondStateMachine
-                        .localDiamondContract,
+                        .localGenesisHook,
                     openingTerms
                 );
                 openChannel = built.openChannel;
@@ -683,6 +684,14 @@ export default class OpenChannelNegotiationService extends ANetworkRpcService<
                             peerAddress: attempt.peerAddress,
                             error: errorMessage(error)
                         }
+                    );
+                } else if (error instanceof ChainReadFailedError) {
+                    // A failed read of this runtime's own chain access is not
+                    // the peer's fault: no blame, as for the opening data.
+                    await this.clearAttempt(
+                        attempt,
+                        `chain read failed: ${errorMessage(error)}`,
+                        this.failureOutcome(attempt)
                     );
                 } else {
                     if (attempt.mode === "targeted") {

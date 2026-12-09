@@ -6,7 +6,7 @@ import { Status } from "@/types";
 import { DisputeFraudProofType } from "@/types/sol-enums";
 import { Address, ForkId, Hash } from "@/types/types";
 import { Codec, Type, hash } from "@/utils";
-import { localDiamondAbi } from "@/utils/localDiamond";
+import { LocalDisputeExecutor__factory } from "@typechain-types";
 import type {
     BlockStruct,
     MessageBlockStruct,
@@ -362,11 +362,13 @@ async function computeDisputeOutputSnapshotData(
     latestStateMachineState: string,
     inboundMessageBlocks: MessageBlockStruct[]
 ) {
-    const localDiamond = new Interface(localDiamondAbi);
+    const localDisputeExecutor = new Interface(
+        LocalDisputeExecutor__factory.abi
+    );
     const { encodedOutput } = await h.execOnHost(
         h.getPeer(peerIndex),
         async (sm, args) => {
-            const contract = sm.diamondStateMachine.localDiamondContract;
+            const contract = sm.diamondStateMachine.localDisputeExecutor;
             const call = contract.interface.decodeFunctionData(
                 "computeDisputeOutputSnapshotData",
                 args.calldata
@@ -386,7 +388,7 @@ async function computeDisputeOutputSnapshotData(
             };
         },
         {
-            calldata: localDiamond.encodeFunctionData(
+            calldata: localDisputeExecutor.encodeFunctionData(
                 "computeDisputeOutputSnapshotData",
                 [
                     input,
@@ -397,7 +399,7 @@ async function computeDisputeOutputSnapshotData(
             )
         }
     );
-    return localDiamond.decodeFunctionResult(
+    return localDisputeExecutor.decodeFunctionResult(
         "computeDisputeOutputSnapshotData",
         encodedOutput
     )[0];

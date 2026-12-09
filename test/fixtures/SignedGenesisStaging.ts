@@ -6,8 +6,7 @@ import { ethers } from "ethers";
 
 /**
  * Two runtimes negotiate through the lobby while the one in `role` swallows
- * its genesis join log, so neither its inbound store nor its local diamond
- * holds the genesis join block: it must install the genesis it signed,
+ * its genesis join log, so its inbound store does not hold the genesis join block: it must install the genesis it signed,
  * checked against the chain's hash.
  */
 export async function assertSignedGenesisInstalledWithoutJoinBlock(

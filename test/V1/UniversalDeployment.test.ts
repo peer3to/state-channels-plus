@@ -1,18 +1,23 @@
+import OversizedFacetUnionArtifact from "../../artifacts/contracts/test/OversizedFacetUnion.sol/OversizedFacetUnion.json";
 import MathConsumerFacetArtifact from "../../artifacts/contracts/V1/examples/MathStateMachine/MathConsumerFacet.sol/MathConsumerFacet.json";
 import MathStateMachineArtifact from "../../artifacts/contracts/V1/examples/MathStateMachine/MathStateMachine.sol/MathStateMachine.json";
-import LocalDiamondArtifact from "../../artifacts/contracts/V1/StateChannelDiamondProxy/LocalDiamond.sol/LocalDiamond.json";
 import { DEFAULT_MAX_CHANNEL_PARTICIPANTS } from "../../scripts/V1/deploy";
 import {
     deploy,
-    deployLocalDiamond,
-    deployArtifact
+    deployArtifact,
+    deployFacets,
+    deployFullStack,
+    deployLocalDisputeExecutor
 } from "../../scripts/V1/deploy";
+import { deployArtifactLocal } from "../../scripts/V1/deployLocal";
 import LocalContractExecutorSigner from "@/evm/signer/LocalContractExecutorSigner";
-import { ContractSizeLimitError } from "@/index";
+import { ContractSizeLimitError, EIP170_RUNTIME_LIMIT_BYTES } from "@/index";
 import { Codec, SignatureUtils, Type } from "@/utils";
-import { connectLocalDiamond } from "@/utils/localDiamond";
+import { bytecodeLength } from "@/utils/contractSize";
+import { routedFacetArtifacts } from "@/utils/routedFacets";
 import { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
 import * as factory from "@test/factory";
+import { withPlainWallet } from "@test/fixtures/node/PlainWalletDeployFixture";
 import {
     createSdkOwnedExecutor,
     disposeSdkExecutorFixtures
@@ -21,9 +26,10 @@ import {
     createJoinChannelTestObject,
     createOpenChannelTestObject
 } from "@test/test_utils/testHelpers";
+import { LocalDisputeExecutor__factory } from "@typechain-types";
 import { OpenChannelConfirmationStruct } from "@typechain-types/contracts/V1/StateChannelManagerInterface";
 import { expect } from "chai";
-import { ContractFactory, type Signer } from "ethers";
+import { Contract, ContractFactory, type Signer, ZeroHash } from "ethers";
 import { ethers } from "hardhat";
 
 describe("Universal Deployment", () => {
@@ -69,27 +75,18 @@ describe("Universal Deployment", () => {
             expect(deployedAddress.toString()).to.match(/^0x[a-fA-F0-9]{40}$/);
         });
 
-        it("rejects the real oversized LocalDiamond before submitting a production deployment", async () => {
+        it("rejects a real oversized artifact before submitting a production deployment", async () => {
             const nonceBefore = await deployer.getNonce();
             let failure: unknown;
             try {
-                await deployArtifact(LocalDiamondArtifact, deployer, {
-                    args: [
-                        ...Array.from({ length: 10 }, () => deployer.address),
-                        0,
-                        0,
-                        0,
-                        0,
-                        0
-                    ]
-                });
+                await deployArtifact(OversizedFacetUnionArtifact, deployer);
             } catch (error) {
                 failure = error;
             }
 
             expect(failure).to.be.instanceOf(ContractSizeLimitError);
             const sizeError = failure as ContractSizeLimitError;
-            expect(sizeError.contractName).to.equal("LocalDiamond");
+            expect(sizeError.contractName).to.equal("OversizedFacetUnion");
             expect(sizeError.measuredBytes).to.be.greaterThan(
                 sizeError.limitBytes
             );
@@ -100,98 +97,53 @@ describe("Universal Deployment", () => {
             expect(await deployer.getNonce()).to.equal(nonceBefore);
         });
 
-        it("deploys the oversized LocalDiamond through the exempt local path", async () => {
-            const { address: diamondAddress } = await deployLocalDiamond(
-                deployMathStateMachineLocally,
-                localSigner,
-                undefined,
-                12_000_000
-            );
-
-            expect(diamondAddress).to.not.equal(ethers.ZeroAddress);
-            expect(diamondAddress).to.match(/^0x[a-fA-F0-9]{40}$/);
-            const diamond = connectLocalDiamond(
-                diamondAddress.toString(),
+        it("deploys LocalDisputeExecutor and an oversized artifact through the exempt local path", async () => {
+            // premise: the production path rejects this artifact's runtime
+            expect(
+                bytecodeLength(OversizedFacetUnionArtifact.deployedBytecode)
+            ).to.be.greaterThan(EIP170_RUNTIME_LIMIT_BYTES);
+            // the local path runs no size preflight, so it deploys here
+            const oversizedAddress = await deployArtifactLocal(
+                OversizedFacetUnionArtifact,
                 localSigner
             );
-            expect(await diamond.getP2pTime()).to.equal(15n);
-        });
-
-        it("ignores stale overwrite events and deduplicates on-chain slashes", async () => {
-            const { address } = await deployLocalDiamond(
-                deployMathStateMachineLocally,
-                localSigner,
-                undefined,
-                12_000_000
-            );
-            const contract = connectLocalDiamond(
-                address.toString(),
+            // a call decodes only if the code is there: an address with no
+            // code answers 0x, which ethers cannot decode
+            const oversized = new Contract(
+                oversizedAddress,
+                OversizedFacetUnionArtifact.abi,
                 localSigner
             );
-            const channelId = ethers.id("local-diamond-event-ordering");
-            const participant = deployer.address;
+            const answer = await oversized.getAnchorSnapshot(
+                ZeroHash,
+                ZeroHash
+            );
+            expect(answer).to.have.length(2);
 
-            await contract.onWithdrawalsUpdated(
-                channelId,
-                { amount: 20n, data: "0x" },
-                20,
-                1
+            const { address: executorAddress, utilityFacetAddress } =
+                await deployLocalDisputeExecutor(
+                    deployMathStateMachineLocally,
+                    localSigner,
+                    12_000_000
+                );
+
+            expect(executorAddress).to.not.equal(ethers.ZeroAddress);
+            expect(executorAddress).to.match(/^0x[a-fA-F0-9]{40}$/);
+            expect(utilityFacetAddress).to.match(/^0x[a-fA-F0-9]{40}$/);
+            const executor = LocalDisputeExecutor__factory.connect(
+                executorAddress.toString(),
+                localSigner
             );
-            await contract.onWithdrawalsUpdated(
-                channelId,
-                { amount: 10n, data: "0x" },
-                10,
-                1
-            );
+            // an empty run between equal snapshots is valid: the call reaches
+            // the executor's utility facet and answers
+            const { snapshotData } = factory.stateSnapshot().toStruct();
             expect(
-                (await contract.getChannelBalance(channelId)).totalWithdrawals
-                    .amount
-            ).to.equal(20n);
-
-            await contract.onChannelStorageCleared(
-                channelId,
-                ethers.ZeroHash,
-                30,
-                1
-            );
-            await contract.onOnChainSlashAdded(channelId, participant, 31);
-            await contract.onOnChainSlashAdded(channelId, participant, 32);
-            await contract.onChannelStorageCleared(
-                channelId,
-                ethers.ZeroHash,
-                25,
-                1
-            );
-            expect(
-                await contract.getOnChainSlashedParticipants(channelId)
-            ).to.deep.equal([participant]);
-
-            const forkId = ethers.id("duplicate-dispute-fork");
-            const committedDispute = factory.dispute({
-                input: { channelId, forkId, disputer: participant }
-            });
-            await contract.onDisputeCommitted(
-                channelId,
-                committedDispute,
-                100,
-                false,
-                90
-            );
-            await contract.onDisputeCommitted(
-                channelId,
-                committedDispute,
-                50,
-                false,
-                40
-            );
-            const [window] = await contract.getDisputeWindows(channelId, [
-                forkId
-            ]);
-            expect(window.evidence.disputeCommitments).to.have.length(1);
-            expect(window.evidence.hasPosted).to.deep.equal([participant]);
-            expect(window.evidence.lastEvidenceSubmissionTimestamp).to.equal(
-                100n
-            );
+                await executor.verifyOutboundMessageBlocks.staticCall(
+                    [],
+                    snapshotData,
+                    snapshotData
+                )
+            ).to.equal(true);
         });
     });
 
@@ -360,6 +312,70 @@ describe("Universal Deployment", () => {
 
             await expect(diamondContract.open(openChannelConfirmation)).to.be
                 .reverted;
+        });
+    });
+
+    // A plain wallet fills each nonce from the provider's cached pending read,
+    // so back-to-back deploys reuse one nonce unless the entry counts them.
+    describe("plain wallet deployment", () => {
+        it("deploys the full stack from a plain wallet, one nonce per transaction, bound to the wallet", async () => {
+            await withPlainWallet(async ({ wallet, minedNonce }) => {
+                const before = await minedNonce();
+                const { address, contract } = await deployFullStack(wallet, {
+                    stateMachineArtifact: MathStateMachineArtifact,
+                    consumerFacetArtifact: MathConsumerFacetArtifact,
+                    stateMachineArgs: [
+                        5_000_000,
+                        DEFAULT_MAX_CHANNEL_PARTICIPANTS
+                    ],
+                    consumerFacetArgs: []
+                });
+
+                expect(await minedNonce()).to.equal(
+                    before + 2 + routedFacetArtifacts.length + 1
+                );
+                expect(await wallet.provider!.getCode(address)).to.not.equal(
+                    "0x"
+                );
+                expect(contract.runner).to.equal(wallet);
+            });
+        });
+
+        it("deploys the facets and the proxy from a plain wallet, one nonce per transaction, bound to the wallet", async () => {
+            await withPlainWallet(async ({ wallet, setup, minedNonce }) => {
+                const { address: stateMachine } = await deployArtifact(
+                    MathStateMachineArtifact,
+                    setup,
+                    { args: [5_000_000, DEFAULT_MAX_CHANNEL_PARTICIPANTS] }
+                );
+                const { address: consumerFacet } = await deployArtifact(
+                    MathConsumerFacetArtifact,
+                    setup
+                );
+                const before = await minedNonce();
+                const { contract } = await deploy(
+                    stateMachine,
+                    consumerFacet,
+                    wallet
+                );
+
+                expect(await minedNonce()).to.equal(
+                    before + routedFacetArtifacts.length + 1
+                );
+                expect(contract.runner).to.equal(wallet);
+            });
+        });
+
+        it("deploys every routed facet from a plain wallet", async () => {
+            await withPlainWallet(async ({ wallet }) => {
+                const facets = await deployFacets(wallet);
+
+                expect(facets).to.have.length(routedFacetArtifacts.length);
+                for (const facet of facets)
+                    expect(await wallet.provider!.getCode(facet)).to.not.equal(
+                        "0x"
+                    );
+            });
         });
     });
 });

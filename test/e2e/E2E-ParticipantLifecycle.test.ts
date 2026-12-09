@@ -73,7 +73,7 @@ describe("E2E: Participant Lifecycle", function () {
                         const participants =
                             await sm.diamondStateMachine.getParticipants();
                         const contract =
-                            sm.diamondStateMachine.localDiamondContract;
+                            sm.diamondStateMachine.localDisputeExecutor;
                         const input = {
                             channelId: sm.channelId,
                             forkId: sm.forkId,
@@ -751,7 +751,7 @@ describe("E2E: Participant Lifecycle", function () {
                         (sm, args) =>
                             Promise.all(
                                 args.hashes.map((hash) =>
-                                    sm.diamondStateMachine.localDiamondContract.hasInboundMessageBlock(
+                                    sm.stateChannelManagerContract.hasInboundMessageBlock(
                                         sm.channelId,
                                         hash
                                     )

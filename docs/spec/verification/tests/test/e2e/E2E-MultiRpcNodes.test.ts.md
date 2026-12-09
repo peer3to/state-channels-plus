@@ -65,9 +65,20 @@ finds nothing left to remove and resumes first. It keeps the listener's key and 
 both node sockets, the event sync service's channel is its channel, and the older select subscribes
 nothing.
 
+Two cases make a proxy reject the zero address's balance with the node's pruned-state answer, so the state read before a
+log window fails on it. A direct catch-up through that node, started from the watermark, answers the watermark, so it is not
+caught up, and the proxy saw no `eth_getLogs`. With a backup that was cut, then restored with that rejection while three
+blocks were produced, the reconnect's catch-up reads the window the backup could not vouch for through the first node, from the
+block the backup's failed state read named; the backup is never asked for the logs, and the finished catch-up has released its
+hold, so a later join's event moves the watermark to its block.
+
+A startup case counts what the proxied peer asked its node while starting: one `eth_chainId`, and
+as many latest-block reads as earlier blocks read by number, one pair per clock synchronization pass.
+
 ## Tests
 
 - `delivers an event emitted while the peer's only RPC node was cut through the reconnect catch-up`: REQ-CHAINOBS-3-N137ZP.T1.P5, REQ-CHAINOBS-3-N137ZP.T1.P2
+- `asks its RPC node at startup for the chain id once and for the latest block only to sync the clock`: UNIT-TEST-P2P-RUNTIME-HOST-36-Z741VG.P1, UNIT-TEST-P2P-RUNTIME-HOST-36-Z741VG.P2
 - `delivers every event exactly once and keeps sending through the second RPC node when the first is cut`: INV-CHAINOBS-1-ASVKC1.T1.P7, REQ-CHAINOBS-2-2NCSQ3.T1.P6
 - `delivers the event missed while cut when a newer event arrives during the catch-up read`: REQ-CHAINOBS-3-N137ZP.T1.P7, UNIT-TEST-STATE-CHANNEL-EVENT-LISTENER-1-XHNMVW.P6, REQ-CHAINOBS-3-N137ZP.T1.P28, UNIT-TEST-STATE-CHANNEL-EVENT-LISTENER-1-XHNMVW.P16
 - `retries a failed catch-up read while the node stays connected`: REQ-CHAINOBS-3-N137ZP.T1.P8, UNIT-TEST-STATE-CHANNEL-EVENT-LISTENER-1-XHNMVW.P7
@@ -94,3 +105,5 @@ nothing.
 - `keeps a backup's catch-up through the first connected node retrying until that node reaches the backup's head`: UNIT-TEST-STATE-CHANNEL-EVENT-LISTENER-1-XHNMVW.P18, REQ-CHAINOBS-3-N137ZP.T1.P29
 - `retries the reconnected backup's head request until it answers, then reads through the lagging first node up to that head`: UNIT-TEST-STATE-CHANNEL-EVENT-LISTENER-1-XHNMVW.P19, REQ-CHAINOBS-3-N137ZP.T1.P31
 - `releases a catch-up's watermark hold at once when the channel listener is cleared while the backup's head request is retried`: UNIT-TEST-STATE-CHANNEL-EVENT-LISTENER-1-XHNMVW.P20, REQ-CHAINOBS-3-N137ZP.T1.P32
+- `answers the watermark and reads no logs through a node that holds no state for it`: UNIT-TEST-STATE-CHANNEL-EVENT-LISTENER-1-XHNMVW.P24, REQ-CHAINOBS-6-ZFK0BR.T1.P5
+- `reads the window a reconnected backup holds no state for through the first node instead of taking the backup's empty answer`: UNIT-TEST-STATE-CHANNEL-EVENT-LISTENER-1-XHNMVW.P25, REQ-CHAINOBS-6-ZFK0BR.T1.P6
