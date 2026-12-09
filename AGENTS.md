@@ -68,8 +68,8 @@ uncertain, and leave final fingerprint approval to the engineer.
 tiers across the configured distributed workers: all Mocha tests, the forge
 tests and the browser gates (`test/browser/run-*.mjs`). Mocha files marked
 `@distributed-requires: lightClient` are left out of CI's gate until OQ-47's CI
-job exists. With `--lc-tests` they run on protocol 17 workers, or locally with a
-peer3 node binary (`PEER3_NODE_BIN`, else `zero-fee-node` on `PATH`). Pass `--e2e-only` to
+job exists. `--lc-tests` discovers them; see the `--lc-tests` item below for
+where they run. Pass `--e2e-only` to
 limit Mocha discovery to `test/e2e`; it also drops the forge and browser tiers.
 
 During development, leave these optional groups disabled unless the changes
@@ -79,9 +79,12 @@ touch their relevant files or dependencies:
   configuration, or their self-tests.
 - Use `--test-browser` when changing browser code, browser build/runtime
   dependencies, or browser tests, including shared code that affects those paths.
-- Use `--lc-tests` when changing light client code or its tests. It needs
-  protocol 17 workers, or on the local runner a peer3 node binary
-  (`PEER3_NODE_BIN`, else `zero-fee-node` on `PATH`); see the README's
+- Use `--lc-tests` when changing light client code or its tests. Until worker
+  hosts run protocol 17 (OQ-47), verify these changes on the local runner with a
+  peer3 node binary (`PEER3_NODE_BIN`, else `zero-fee-node` on `PATH`). A
+  distributed `--lc-tests` run hands the files only to protocol 17 hosts and
+  skips them with a warning when none connects, so a green run is not complete
+  until that warning has been checked. See the README's
   [Light client tests](README.md#light-client-tests) section.
 
 Run only the relevant optional group and focused tests for those changes. Do not

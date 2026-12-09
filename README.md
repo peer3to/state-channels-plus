@@ -433,13 +433,18 @@ protocol 17 or newer, whose runner image carries a node with the light client
 endpoints (`PEER3_NODE_IMAGE` in
 `scripts/e2e-parallel/distributed/runner-image.Dockerfile`), and skips them with
 a warning that lists them when no such host connects. The image puts
-`zero-fee-node` on `PATH`, where the tests find it without `PEER3_NODE_BIN`:
+`zero-fee-node` on `PATH`, where the tests find it without `PEER3_NODE_BIN`.
+The two `--parachain` suites also need the switch forwarded to the workers:
 
 ```shell
-yarn test:parallel:distributed --lc-tests --no-forge --mocha-test-pattern "lightClient/*.ts"
+PEER3_NODE_LIGHT_CLIENT=1 yarn test:parallel:distributed --lc-tests --parachain --forward-env PEER3_NODE_LIGHT_CLIENT --no-forge --mocha-test-pattern "lightClient/*.ts"
 ```
 
-CI does not pass `--lc-tests` yet.
+Such a run starts every slot node with `--light-client`, so the orchestrator
+refuses worker hosts below protocol 17 for the whole run, with a warning naming
+each one. CI's distributed gate does not pass `--lc-tests` yet. A PR that moves the runner image
+runs `LightClientEndpoints.test.ts` and `LightClientPrecompileStub.test.ts` in
+that image on the local runner.
 
 ### Distributed parallel tests
 

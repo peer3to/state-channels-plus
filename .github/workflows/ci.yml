@@ -270,7 +270,9 @@ jobs:
                   echo "Peak /tmp use in the runner container: $((peak / 1024)) MiB of 256 MiB" | tee -a "$GITHUB_STEP_SUMMARY"
                   exit "$status"
             # The pending-block gas estimates in RpcNodes.test.ts and the block-authoring timeouts in
-            # E2E-Timeouts. The install is a no-op when the browser gates already ran it.
+            # E2E-Timeouts. Then the light client endpoints and the precompile revert stub (peer3-parachain
+            # #11) that every protocol 17 worker relies on, on the local runner (the OQ-47 exception).
+            # The install is a no-op when the browser gates already ran it.
             - name: Run a node pin's tests in the runner image
               if: ${{ !cancelled() && steps.pin.outputs.node_tests == '1' }}
               run: |
@@ -288,10 +290,14 @@ jobs:
                           yarn install --frozen-lockfile
                           yarn test:parallel --parachain --no-forge \
                               --mocha-test-pattern "**/{RpcNodes,E2E-Timeouts}.test.ts" \
-                              --grep "estimates gas at the pending block|estimates at the latest block|rejects an estimate the latest block also reverts|node cannot build its pending block|next peer to write does not author a block|demonstrate timeout creates disputes|timeout when non-author peer disconnects|timeout when author peer disconnects"' \
-                      | tee node-tests.log
+                              --grep "estimates gas at the pending block|estimates at the latest block|rejects an estimate the latest block also reverts|node cannot build its pending block|next peer to write does not author a block|demonstrate timeout creates disputes|timeout when non-author peer disconnects|timeout when author peer disconnects" \
+                              | tee node-tests.log
+                          yarn test:parallel --lc-tests --no-forge \
+                              --mocha-test-pattern "lightClient/LightClient{Endpoints,PrecompileStub}.test.ts" \
+                              | tee light-client-tests.log'
                   # a renamed case would drop out of the selection silently
                   grep -q "Running 9 task(s)" node-tests.log || { echo "expected the 9 node-sensitive cases"; exit 1; }
+                  grep -q "Running 5 task(s)" light-client-tests.log || { echo "expected the 5 light client cases"; exit 1; }
             - name: Upload browser logs
               if: always()
               uses: actions/upload-artifact@v4

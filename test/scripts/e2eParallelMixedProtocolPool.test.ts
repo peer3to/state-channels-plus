@@ -304,6 +304,91 @@ describe("distributed mixed-protocol pool", function () {
             ),
             minimum: minimumProtocolForTask(lightClient)
         }).to.deep.equal({ on15: false, on16: false, on17: true, minimum: 17 });
+        // 17 keeps every runner 14 to 16 have.
+        expect([...runnersForDistributedProtocol(17)].sort()).to.deep.equal([
+            "browser",
+            "forge",
+            "hardhat",
+            "lightClient"
+        ]);
+    });
+
+    it("a --parachain run that forwards PEER3_NODE_LIGHT_CLIENT=1 refuses a protocol 16 host and runs every task on the 17 host", async function () {
+        const run = await runAgainstProtocolWorkers(
+            [
+                { name: "host-16", distributedProtocol: 16 },
+                { name: "host-17", distributedProtocol: 17 }
+            ],
+            {
+                tasks: [...MIXED_TIER_TASKS, ...LIGHT_CLIENT_MOCHA_TASKS],
+                run: {
+                    baseEnv: { PARACHAIN: "1", PEER3_NODE_LIGHT_CLIENT: "1" }
+                }
+            }
+        );
+        expect(run.failure).to.equal(null);
+        expect({
+            host16: workerNamed(run.workers, "host-16").labels,
+            host17: sortedLabels(workerNamed(run.workers, "host-17").labels),
+            completed: run.result.completed,
+            skipped: run.result.skipped.length,
+            failed: run.result.failed.length
+        }).to.deep.equal({
+            host16: [],
+            host17: sortedLabels(
+                [...MIXED_TIER_TASKS, ...LIGHT_CLIENT_MOCHA_TASKS].map(
+                    (task) => task.label
+                )
+            ),
+            completed: 7,
+            skipped: 0,
+            failed: 0
+        });
+        expect(run.warnings.join("\n")).to.include(
+            "Ignoring worker host-16: Light client run: this --parachain run forwards PEER3_NODE_LIGHT_CLIENT=1, so every slot node starts with --light-client, which needs a worker host on distributed protocol 17 or newer; worker host provides 16."
+        );
+    });
+
+    it("refuses a host below protocol 17 only when the run forwards PEER3_NODE_LIGHT_CLIENT=1 with --parachain", function () {
+        const accepts = (
+            distributedProtocol: number,
+            baseEnv: Record<string, string>
+        ) => {
+            try {
+                assertCompatibleWorkerProtocol(
+                    { distributedProtocol },
+                    baseEnv
+                );
+                return true;
+            } catch {
+                return false;
+            }
+        };
+        const both = { PARACHAIN: "1", PEER3_NODE_LIGHT_CLIENT: "1" };
+        expect({
+            plainOn16: accepts(16, {}),
+            parachainOn16: accepts(16, { PARACHAIN: "1" }),
+            hardhatLightClientOn16: accepts(16, {
+                PEER3_NODE_LIGHT_CLIENT: "1"
+            }),
+            switchOffOn16: accepts(16, {
+                PARACHAIN: "1",
+                PEER3_NODE_LIGHT_CLIENT: "0"
+            }),
+            bothOn13: accepts(13, both),
+            bothOn15: accepts(15, both),
+            bothOn16: accepts(16, both),
+            bothOn17: accepts(17, both)
+        }).to.deep.equal({
+            plainOn16: true,
+            parachainOn16: true,
+            hardhatLightClientOn16: true,
+            switchOffOn16: true,
+            bothOn13: false,
+            bothOn15: false,
+            bothOn16: false,
+            bothOn17: true
+        });
     });
 
     it("a pool of protocol 15, 16 and 17 hosts hands Mocha tasks marked for lightClient only to the 17 host", async function () {
