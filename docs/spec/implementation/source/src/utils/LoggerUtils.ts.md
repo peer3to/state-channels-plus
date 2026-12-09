@@ -28,6 +28,8 @@ Contract-call metadata names its selector
 - [x] `UNIT-TEST-LOGGER-UTILS-33-A11YBZ.P1` — undeclared selector is reported as its own hex
 - [x] `UNIT-TEST-LOGGER-UTILS-33-A11YBZ.P2` — declared selector is reported by name
 - [x] `UNIT-TEST-LOGGER-UTILS-33-A11YBZ.P3` — calldata shorter than a selector is returned unchanged and does not throw
+- [x] `UNIT-TEST-LOGGER-UTILS-33-A11YBZ.P4` — a selector only the local dispute executor declares is reported by name
+- [x] `UNIT-TEST-LOGGER-UTILS-33-A11YBZ.P5` — a selector of a pure check only the local UtilityFacet declares is reported by name
 
 ## UNIT-TEST-LOGGER-UTILS-34-HNBMFQ
 

@@ -212,7 +212,7 @@ export async function setupP2pRuntime<
         );
         // Deploy two independent local state machine instances:
         //  - one drives the replicated channel state (EvmDiamondStateMachine)
-        //  - one is embedded in the LocalDiamond for dispute execution
+        //  - one is embedded in the LocalDisputeExecutor for dispute execution
         // They must be separate so dispute replay never clobbers live state.
         const localStateMachineAddress =
             await deployStateMachine(deployBridgeSigner);

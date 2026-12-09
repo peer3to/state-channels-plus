@@ -292,6 +292,8 @@ async function storedDisputeFraudProofTypes(
 /** Mined outcomes of one manager function's sends, from a peer's gas usage. */
 export type SendOutcomes = {
     succeeded: number;
+    /** Gas the successful sends used. */
+    succeededGasUsed: bigint;
     reverted: number;
     /** Gas the reverted sends burned. */
     revertedGasUsed: bigint;
@@ -315,6 +317,7 @@ export async function fraudProofSendOutcomes(
         const row = gasUsage.find((r) => r.functionName === functionName);
         return {
             succeeded: row?.successCount ?? 0,
+            succeededGasUsed: BigInt(row?.successGasUsed ?? 0),
             reverted: row?.revertedCount ?? 0,
             revertedGasUsed: BigInt(row?.revertedGasUsed ?? 0)
         };
@@ -377,6 +380,7 @@ export async function revertedFraudProofSendErrors(
 function sendDelta(before: SendOutcomes, after: SendOutcomes): SendOutcomes {
     return {
         succeeded: after.succeeded - before.succeeded,
+        succeededGasUsed: after.succeededGasUsed - before.succeededGasUsed,
         reverted: after.reverted - before.reverted,
         revertedGasUsed: after.revertedGasUsed - before.revertedGasUsed
     };

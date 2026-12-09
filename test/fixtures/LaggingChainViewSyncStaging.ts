@@ -12,8 +12,8 @@ import { expect } from "chai";
  * the second leaver lands: the chain anchor moves to the second exit, which
  * the first remaining peer (the responder) observes and the pinned requester
  * does not. `responderHeadLags`: the responder's provider is pinned at the
- * same block while another node keeps streaming its logs, so its local
- * diamond holds the moved anchor while its head is behind it. `via`: "apply"
+ * same block while another node keeps streaming its logs, so its storage
+ * holds the moved anchor while its head is behind it. `via`: "apply"
  * applies the responder's payload for its latest height, "sync" runs the
  * requester's real `sync` RPC to the responder. `release`: "duringWait" lets
  * the requester's provider catch up once its sync is waiting on the chain
@@ -34,6 +34,10 @@ export async function applySyncFromChainAheadResponder(
         await stageOutboundAroundAnchor(h, { finalBlocks: 2 });
     const responder = h.getPeer(remaining[0]);
     const requester = h.getPeer(remaining[1]);
+    const responderProcessedBlock = async () =>
+        (await h.execOnHost(responder, (sm) =>
+            sm.storage.eventSync.getLatestProcessedBlock(sm.channelId)
+        )) ?? 0;
     const lag = await h.rpcStub.lagChainView(requester.index);
     const responderLag = options.responderHeadLags
         ? await h.rpcStub.lagChainView(responder.index, { holdLogs: false })
@@ -42,10 +46,15 @@ export async function applySyncFromChainAheadResponder(
         expect(await heldPost.release()).to.equal(null);
         const moved = await chainSnapshot(h);
         expect(moved.latestOutboundMessageBlockHeight).to.equal(2);
+        // the responder's pinned provider reads the anchor before the move,
+        // so its storage tells when it handled the post's log
         await waitFor(
             async () =>
-                (await h.query.getLocalStateSnapshot(responder)).hash ===
-                moved.hash,
+                responderLag
+                    ? (await responderProcessedBlock()) >
+                      responderLag.pinnedBlock
+                    : (await h.query.getPeerChainStateSnapshot(responder))
+                          .hash === moved.hash,
             h.event.protocolEventTimeoutMs()
         );
         const latestHeight = await h
@@ -62,10 +71,11 @@ export async function applySyncFromChainAheadResponder(
             Type.SyncPayload
         );
         // premise: the requester's chain view still holds the first exit
+        const streamedBlock = await responderProcessedBlock();
         expect(Number(payload.chainBlock)).to.be.greaterThan(lag.pinnedBlock);
-        expect((await h.query.getLocalStateSnapshot(requester)).hash).to.equal(
-            anchor.hash
-        );
+        expect(
+            (await h.query.getPeerChainStateSnapshot(requester)).hash
+        ).to.equal(anchor.hash);
 
         const stub = h.control(requester).stub;
         await stub.recordSyncRejections().request();
@@ -130,9 +140,12 @@ export async function applySyncFromChainAheadResponder(
                     .query.isConnectedTo(responder.address)
                     .request(),
                 requesterSnapshotHash: (
-                    await h.query.getLocalStateSnapshot(requester)
+                    await h.query.getPeerChainStateSnapshot(requester)
                 ).hash,
                 anchorHash: anchor.hash,
+                payloadChainBlock: Number(payload.chainBlock),
+                streamedBlock,
+                responderPinnedBlock: responderLag?.pinnedBlock,
                 chainSnapshotHash: moved.hash,
                 elapsedMs: resolvedAt - appliedAt,
                 waitEndedMs:

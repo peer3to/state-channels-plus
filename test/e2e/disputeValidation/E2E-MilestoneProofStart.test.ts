@@ -39,7 +39,7 @@ import { MathTestSession as TestSession } from "@test/harness";
 import { expect } from "chai";
 
 // Auditors walk a state proof from their own trusted start: the latest
-// locally final point, else the local diamond's anchor, else the chain's.
+// locally final point, else the chain's anchor.
 // Material below that start is not checked; material above it is.
 describe("E2E: dispute validation / milestone proof start", function () {
     describe("E10: auditors with different final points", function () {

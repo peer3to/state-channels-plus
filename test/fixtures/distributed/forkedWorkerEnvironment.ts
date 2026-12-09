@@ -22,6 +22,17 @@ const { DISTRIBUTED_PROTOCOL_VERSION } =
     require("../../../scripts/e2e-parallel/distributed/protocol.js") as {
         DISTRIBUTED_PROTOCOL_VERSION: number;
     };
+const { deriveEnvironmentKey, workspacePaths } =
+    require("../../../scripts/e2e-parallel/distributed/workspaceCache.js") as {
+        deriveEnvironmentKey: (
+            orchestratorPublicKey: string,
+            workspaceId: string
+        ) => string;
+        workspacePaths: (
+            workRoot: string,
+            environmentKey: string
+        ) => { workspace: string };
+    };
 const {
     ENVIRONMENT_PROTOCOL_VERSION,
     EnvironmentFrameParser,
@@ -45,24 +56,32 @@ const {
 type Frame = { kind: string; payload: Record<string, unknown> };
 
 /**
- * The environment the real `isolatedGuest.js` forks its worker with. The guest
- * is driven through setup, a one-file workspace and RUN_CONFIG, with `extraEnv`
- * added to its own environment. `fork()` passes the guest's `execArgv` on, so a
- * `--require` probe runs first inside the forked worker, records its
- * `process.env` and exits before the worker does anything. Dependency
- * installation meets a `pnpm` that succeeds without installing anything.
+ * The environment the real `isolatedGuest.js` forks its worker with, and the
+ * START message it sends it. The guest is driven through setup, a one-file
+ * workspace and RUN_CONFIG, with `extraEnv` added to its own environment.
+ * `fork()` passes the guest's `execArgv` on, so a `--require` probe runs first
+ * inside the forked worker: it records `process.env` with the first message
+ * the worker receives and exits before the worker acts on it. Dependency
+ * installation meets a `pnpm` that succeeds without installing anything; the
+ * project gets only the empty Hardhat CLI file the worker resolves as it loads.
  */
 export async function forkedWorkerEnvironment(
     extraEnv: Record<string, string>
 ) {
+    // the guest's workspace directory derives from these two
+    const orchestratorPublicKey = "b".repeat(64);
+    const workspaceId = "c".repeat(64);
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "forked-worker-env-"));
     const record = path.join(root, "worker-env.json");
     const probe = path.join(root, "probe.js");
     fs.writeFileSync(
         probe,
         `if (/[\\\\/]worker\\.js$/.test(process.argv[1] || "")) {\n` +
-            `    require("fs").writeFileSync(${JSON.stringify(record)}, JSON.stringify(process.env));\n` +
-            `    process.exit(0);\n` +
+            `    const env = { ...process.env };\n` +
+            `    process.once("message", (message) => {\n` +
+            `        require("fs").writeFileSync(${JSON.stringify(record)}, JSON.stringify({ env, message }));\n` +
+            `        process.exit(0);\n` +
+            `    });\n` +
             `}\n`
     );
     const bin = path.join(root, "bin");
@@ -151,7 +170,7 @@ export async function forkedWorkerEnvironment(
         child.stdin!.write(
             encodeEnvironmentFrame("ENVIRONMENT_SETUP", {
                 environmentKey: "a".repeat(64),
-                orchestratorPublicKey: "b".repeat(64),
+                orchestratorPublicKey,
                 profile: { diskBytes: 1024 ** 2, pidsLimit: 64 },
                 limits: {
                     maxCompressedBytes: 1024 ** 2,
@@ -166,7 +185,7 @@ export async function forkedWorkerEnvironment(
                     version: 3,
                     packageManager: "pnpm",
                     distributedProtocol: DISTRIBUTED_PROTOCOL_VERSION,
-                    workspaceId: "c".repeat(64),
+                    workspaceId,
                     sourceDigest: "d".repeat(64),
                     rootProjectPath: "project",
                     runnerEntry:
@@ -208,6 +227,15 @@ export async function forkedWorkerEnvironment(
             })
         );
         await waitFrame("PREPARED");
+        const hardhatCli = path.join(
+            workspacePaths(
+                path.join(root, "guest"),
+                deriveEnvironmentKey(orchestratorPublicKey, workspaceId)
+            ).workspace,
+            "project/node_modules/hardhat/internal/cli/cli.js"
+        );
+        fs.mkdirSync(path.dirname(hardhatCli), { recursive: true });
+        fs.writeFileSync(hardhatCli, "");
         child.stdin!.write(
             encodeEnvironmentFrame("RUN_CONFIG", { config: {} })
         );
@@ -219,11 +247,16 @@ export async function forkedWorkerEnvironment(
                 );
             await new Promise((resolve) => setTimeout(resolve, 50));
         }
+        const recorded = JSON.parse(fs.readFileSync(record, "utf8")) as {
+            env: Record<string, string>;
+            message: {
+                kind: string;
+                config: { projectRoot: string; runnerRoot: string };
+            };
+        };
         return {
-            env: JSON.parse(fs.readFileSync(record, "utf8")) as Record<
-                string,
-                string
-            >,
+            env: recorded.env,
+            start: recorded.message,
             guestRoot: path.join(root, "guest")
         };
     } finally {

@@ -12,7 +12,6 @@ import {
     Signature
 } from "@/types/types";
 import { Codec, difference, Logger, Type } from "@/utils";
-import type { LocalDiamondContract } from "@/utils/localDiamond";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import { StateChannelManagerInterface } from "@typechain-types";
 import type {
@@ -36,6 +35,8 @@ import {
 import { getAddress, id, ZeroHash } from "ethers";
 
 const MESSAGE_TYPE_JOIN = id("JOIN_CHANNEL_MESSAGE");
+// a walk this long without a final point makes the proof grow with the fork
+const UNPROVEN_RUN_WARNING_LENGTH = 32;
 
 /** Where a proof of a fork starts: its same-fork non-genesis anchor, else its genesis. */
 type ProofStart = {
@@ -54,7 +55,7 @@ export type BuiltStateProof = {
     /** the latest block the proof reaches; -1 for the fork genesis */
     blockHeight: BlockHeight;
     stateProof: StateProofStruct;
-    /** the construction anchor: the local diamond's same-fork anchor, else the fork genesis */
+    /** the construction anchor: the chain's same-fork anchor, else the fork genesis */
     startSnapshot: StateSnapshot;
     evidence: StateProofEvidence;
     /** the walk's final point: the anchor or the last threshold-proven snapshot */
@@ -65,8 +66,6 @@ export type BuiltStateProof = {
 export enum ProofTier {
     /** the latest locally finalized state in storage */
     LocalFinalized = "localFinalized",
-    /** the local diamond's mirrored anchor */
-    LocalDiamond = "localDiamond",
     /** the chain's anchor */
     Chain = "chain"
 }
@@ -98,7 +97,7 @@ export type ProofTierWalk = {
 };
 
 /**
- * AgreementManager owns state proofs: it builds them from the local diamond's
+ * AgreementManager owns state proofs: it builds them from the chain's
  * anchor and verifies them from the latest trusted start. It also interprets
  * storage for the other agreement reads.
  */
@@ -108,6 +107,8 @@ class AgreementManager {
         string,
         Promise<StateSnapshot | undefined>
     >();
+    // forks already reported by `warnUnprovenRun`: one warning per fork
+    private unprovenRunForkIds = new Set<ForkId>();
 
     constructor(
         private storage: Storage,
@@ -115,7 +116,6 @@ class AgreementManager {
         private logger: Logger,
         /** the channel is set after construction, so it is read on use */
         private readonly getChannelId: () => ChannelId,
-        private readonly localDiamondContract: LocalDiamondContract,
         private readonly stateChannelManagerContract: StateChannelManagerInterface
     ) {
         this.logger = logger.child({ component: "AgreementManager" });
@@ -153,8 +153,8 @@ class AgreementManager {
     }
 
     /**
-     * The proof of `forkId` through `blockHeight` from the local diamond's
-     * anchor (the fork genesis when it has none on this fork): one milestone
+     * The proof of `forkId` through `blockHeight` from the chain's anchor
+     * (the fork genesis when there is none on this fork): one milestone
      * per finalized participant change, the last milestone found backward
      * from `blockHeight`, then the unfinalized tail. Without a later final
      * point the tail extends the previous milestone, or starts at the anchor
@@ -229,18 +229,13 @@ class AgreementManager {
                 this.getRequiredMilestoneSnapshot(forkId, milestone, start)
             )
         };
-        const localWalk =
-            await this.localDiamondContract.verifyMilestonesFromTrustedStart.staticCall(
+        // the start is the chain's anchor (or the fork genesis), so the chain
+        // answers the walk itself: no second walk from the stored anchor
+        const walk =
+            await this.stateChannelManagerContract.verifyMilestonesFromTrustedStart.staticCall(
                 this.toWalkInput(forkId, stateProof, evidence),
                 start.snapshot.toStruct()
             );
-        // a lagging mirror can leave a hop unproven locally (plan: being
-        // behind must not make the proof invalid): the chain's walk decides
-        const walk = localWalk.valid
-            ? localWalk
-            : await this.stateChannelManagerContract.verifyMilestones.staticCall(
-                  this.toWalkInput(forkId, stateProof, evidence)
-              );
         if (!walk.valid)
             throw new Error(
                 `Built state proof of fork ${forkId} at height ${blockHeight} does not verify from its anchor`
@@ -329,9 +324,9 @@ class AgreementManager {
 
     /**
      * Walks `stateProof` from each trusted start in order: the latest locally
-     * finalized state, the local diamond's anchor, the chain's anchor. A tier
-     * without a start is skipped. The caller stops at the first tier it
-     * accepts. Any read error throws: it is no verdict.
+     * finalized state, then the chain's anchor. A tier without a start is
+     * skipped. The caller stops at the first tier it accepts. Any read error
+     * throws: it is no verdict.
      */
     public async *walkStateProofTiers(
         forkId: ForkId,
@@ -344,19 +339,13 @@ class AgreementManager {
             yield {
                 ...this.toTierWalk(
                     ProofTier.LocalFinalized,
-                    await this.localDiamondContract.verifyMilestonesFromTrustedStart.staticCall(
+                    await this.stateChannelManagerContract.verifyMilestonesFromTrustedStart.staticCall(
                         input,
                         localFinalized.toStruct()
                     )
                 ),
                 localFinalized
             };
-        const local = this.localDiamondContract;
-        const result = await local.verifyMilestones.staticCall(input);
-        yield {
-            ...this.toTierWalk(ProofTier.LocalDiamond, result),
-            localFinalized
-        };
         yield {
             ...(await this.walkFromChainAnchor(forkId, stateProof, evidence)),
             localFinalized
@@ -423,7 +412,7 @@ class AgreementManager {
 
     /** The same-fork anchor the chain holds, else undefined. */
     public getChainAnchor(forkId: ForkId): Promise<StateSnapshot | undefined> {
-        return this.readAnchor(this.stateChannelManagerContract, forkId);
+        return this.readAnchor(forkId);
     }
 
     /**
@@ -721,11 +710,13 @@ class AgreementManager {
     }
 
     private async readAnchor(
-        contract: StateChannelManagerInterface,
         forkId: ForkId
     ): Promise<StateSnapshot | undefined> {
         const { canUseOnChainSnapshot, onChainSnapshot } =
-            await contract.getAnchorSnapshot.staticCall(this.channelId, forkId);
+            await this.stateChannelManagerContract.getAnchorSnapshot.staticCall(
+                this.channelId,
+                forkId
+            );
         return canUseOnChainSnapshot
             ? StateSnapshot.from(onChainSnapshot)
             : undefined;
@@ -751,9 +742,12 @@ class AgreementManager {
         };
     }
 
-    /** The local diamond's anchor of `forkId`, else the fork genesis; one read per operation. */
+    /**
+     * The anchor of `forkId` the chain holds, else the fork genesis; one read
+     * per operation.
+     */
     private async getConstructionStart(forkId: ForkId): Promise<ProofStart> {
-        const anchor = await this.readAnchor(this.localDiamondContract, forkId);
+        const anchor = await this.readAnchor(forkId);
         return {
             canUseOnChainSnapshot: !!anchor,
             snapshot: anchor ?? this.getGenesisSnapshot(forkId)
@@ -786,9 +780,8 @@ class AgreementManager {
 
     /**
      * The latest locally finalized state: the snapshot of the first block of
-     * the last threshold milestone this peer can build from its local diamond
-     * anchor over its stored blocks. None when nothing above the anchor is
-     * provably final.
+     * the last threshold milestone this peer can build from the chain's
+     * anchor over its stored blocks. None when nothing above the anchor is provably final.
      */
     public getLocalFinalizedSnapshot(
         forkId: ForkId
@@ -827,7 +820,7 @@ class AgreementManager {
             )
         };
         const walk =
-            await this.localDiamondContract.verifyMilestonesFromTrustedStart.staticCall(
+            await this.stateChannelManagerContract.verifyMilestonesFromTrustedStart.staticCall(
                 this.toWalkInput(forkId, { milestones }, evidence),
                 start.snapshot.toStruct()
             );
@@ -1044,7 +1037,66 @@ class AgreementManager {
             }
         }
 
+        if (collectedBlocks.length >= UNPROVEN_RUN_WARNING_LENGTH)
+            this.warnUnprovenRun(
+                collectedBlocks,
+                previousThresholdSnapshot,
+                thresholdBlock,
+                thresholdSigners,
+                collectedSigners
+            );
         return undefined;
+    }
+
+    /** Names the required signers a long run never collected; once per fork. */
+    private warnUnprovenRun(
+        blocks: Block[],
+        previousThresholdSnapshot: StateSnapshot,
+        thresholdBlock: Block | undefined,
+        thresholdSigners: Set<Address>,
+        collectedSigners: Set<Address>
+    ): void {
+        const forkId = blocks[0].forkId;
+        if (this.unprovenRunForkIds.has(forkId)) return;
+        this.unprovenRunForkIds.add(forkId);
+        // the run is linked, so its ends are its lowest and highest heights
+        const ends = [blocks[0].height, blocks[blocks.length - 1].height];
+        const thresholdSnapshot =
+            thresholdBlock &&
+            this.storage.stateSnapshots.getStateSnapshotByHash(
+                thresholdBlock.stateSnapshotHash
+            );
+        this.logger.warn(
+            "No final point in a long block run: the state proof carries every block",
+            {
+                forkId,
+                blockCount: blocks.length,
+                lowestHeight: Math.min(ends[0], ends[1]),
+                highestHeight: Math.max(ends[0], ends[1]),
+                previousFinalPoint: {
+                    height: previousThresholdSnapshot.blockHeight,
+                    hash: previousThresholdSnapshot.hash,
+                    isGenesis: previousThresholdSnapshot.isGenesis,
+                    participants:
+                        previousThresholdSnapshot.snapshotData.participants,
+                    latestInboundMessageBlockHash:
+                        previousThresholdSnapshot.snapshotData
+                            .latestInboundMessageBlockHash
+                },
+                thresholdBlock: thresholdBlock && {
+                    height: thresholdBlock.height,
+                    participants: thresholdSnapshot?.snapshotData.participants,
+                    latestInboundMessageBlockHash:
+                        thresholdSnapshot?.snapshotData
+                            .latestInboundMessageBlockHash
+                },
+                thresholdSigners: [...thresholdSigners],
+                collectedSigners: [...collectedSigners],
+                missingSigners: [
+                    ...difference(thresholdSigners, collectedSigners)
+                ]
+            }
+        );
     }
 
     /**

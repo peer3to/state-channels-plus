@@ -3,6 +3,250 @@
 > **Agent assessment:** In progress.
 > **Engineer disposition:** Pending.
 
+## LocalDiamond is deleted — 2026-12-01
+
+For [`INV-MIRROR-1-VAF778` (Single implementation)](../specification/enforcement/local-mirror.md#inv-mirror-1-vaf778)
+and [`REQ-MIRROR-4-YFM94G` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-yfm94g).
+`LocalDiamond` and its merged binding offered every chain getter against a local storage the mirror
+removal left empty. The three pure checks (`hasDisputeReason`, `isDisputeInboundAnchorBehindLatestState`,
+`isBlockAuthorParticipant`) are now `public pure` entries on
+[UtilityFacet.sol](../implementation/source/contracts/V1/StateChannelDiamondProxy/UtilityFacet.sol.md), with a routing
+exclusion each, and the runtime calls them on the UtilityFacet it deploys into its local VM. The seven
+functions that run the state machine live on
+[LocalDisputeExecutor.sol](../implementation/source/contracts/V1/StateChannelDiamondProxy/LocalDisputeExecutor.sol.md),
+which inherits `StateChannelCommon` only (no routes, no fallback, no chain getter) and sets exactly the
+storage those functions read: the state machine, the dispute verification, state proof and utility facet
+addresses, and the dispute execution gas limit. The four plain delegations are not `view` (a delegatecall
+cannot be), so the runtime calls them with `staticCall`. The `LocalDiamond` forwarder of
+`checkDisputeAuditingDataCommitment`, `getLatestBlockFromStateProof`, the `_isBlockAuthentic` override that
+only added `console.log` and a commented-out `isCorrectAuditingData` block are not carried over.
+The runtime binds the local UtilityFacet through `LocalUtilityChecks`, a `Pick` of the five pure checks, so the
+chain getters the facet owns are not offered; a test requires every listed name to be `pure` in the ABI.
+The dispute execution gas default (3,000,000 for 0) has one owner, `StateChannelCommon`, used by the proxy and
+the executor constructors.
+
+## Watched keys — 2026-11-25
+
+For [`REQ-LC-12-VPAAP0` (Keys a read had proven are kept current on the subscription of the contract…)](../specification/runtime/light-client.md#req-lc-12-vpaap0).
+[LightClientSubscriptions.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/LightClientSubscriptions.ts.md)
+gains `followContract` (the contract stays followed with no topics until `close`) and `watchKeys`,
+which sends `lightClient_watchStorage` on that contract's subscription of the serving node's socket
+once the subscription had its first message, refuses an answer of another block or of keys not asked
+with a `StorageProofError`, and keeps the keys the node took; on the first message of every new
+subscription of the contract it sends the kept keys again, 1,024 per call, and warns on failure.
+[LightClientRpcProvider.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/LightClientRpcProvider.ts.md)
+keeps which light client methods each node lists, watches only where the watch is listed, and hands
+the reader the watch.
+[FrontierProvenStateReader.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/FrontierProvenStateReader.ts.md)
+proves a read's keys through the watch when it is given one and falls back to `state_getReadProof`
+otherwise; both proofs go through the same check. `MultiRpcProvider.followContract` does nothing, and
+[P2pRuntimeHostRoot.ts](../implementation/source/src/rpc/internal/roots/P2pRuntimeHostRoot.ts.md)
+calls it with the state channel manager's address before the start-up reads. A read of more than
+1,024 missing keys uses a read proof. The node side is peer3-parachain PR #3 at `6bf84b6`.
+
+## Event coverage of the state channel manager — 2026-11-21
+
+The light client assumes that the channel's contract logs the channel's id in every transaction
+whose reads and writes the channel's own reads use
+([light-client.md](../specification/runtime/light-client.md#assumptions-and-constraints)). The
+node forms a partition from any indexed topic of a log, so the id may sit in any indexed position.
+This audit read the contracts at 761be8b11 against that assumption (Trello 399, "Confirm the event
+coverage"). Nothing was changed.
+
+Scope: the 23 functions of the compiled
+[`StateChannelManagerInterface`](../implementation/source/contracts/V1/StateChannelManagerInterface.sol.md)
+that are neither `view` nor `pure`, followed through every facet and internal function they reach.
+Each path that writes channel-keyed storage (`channelBalances`, `inboundMessageBlockMap`,
+`stateSnapshots`, `blockCalldataCommitments`, `disputeData`, `disputerThrottle`, the open-channel
+set) emits an event with the channel's id as its first indexed argument, in `topics[1]`:
+`ChannelOpened`, `InboundMessagesProcessed`, `BlockCalldataPosted`, `StateSnapshotUpdated`,
+`WithdrawalsUpdated`, `ChannelStorageCleared`, `DisputeCommitted`,
+`DisputeCommittedWithAuditingData`, `DisputeReducedResultCommitted`, `ChainSlashed` and
+`DisputeKilled`. The paths that emit nothing write nothing: the early returns of
+`updateStateSnapshotFork` and `reduceAndFinalize`, fraud-proof batches that slash nobody, and a
+reverted last call of `multicallBestEffortLast`, whose `MulticallLastCallFailed` has no indexed
+argument. The timing and size settings are written only by the constructor. What
+`executeStateTransition`, `reduceOutputToSnapshotData` and `verifyBalanceInvariantCheckSnapshot`
+write is the state machine's scratch storage, not channel state.
+
+A missing event would cost reads, not correctness: the node re-reads every key a partition holds
+when any block writes it, whichever transaction did. A key no logged transaction touched is proven
+at each read instead.
+
+Notes, none needing a change:
+
+- Closing a channel moves the last open channel's entry into its place in `openChannelIds` and
+  `openChannelIndexPlusOne` and logs only the closed channel's id. Only `getOpenChannelIds` and
+  `getOpenChannelCount` read those slots, and held keys are re-read after any write.
+- `BlockCalldataPosted` also indexes `commitmentHash`, so each post forms one more partition on the
+  node that nobody subscribes to, dropped after the node's idle limit. The topic stays indexed:
+  `EventSyncService` filters calldata logs by it.
+- Coverage is of keys transactions touch. Slots only a call reads, such as an empty calldata
+  commitment a timeout check looks up, are proven at each read. The light client benchmark's
+  per-slot hit rate measures this.
+- A multicall over several channels adds everything it touched to each channel's partition.
+
+Found on the way: [`FIND-CONSUMER-1-WP31N1`](open-findings.md#find-consumer-1-wp31n1).
+
+## Storage proof verifier for Frontier chains — 2026-11-18
+
+What changed (light client card, Trello 399):
+
+1. [SubstrateTrieProof.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/SubstrateTrieProof.ts.md):
+   reads one key from a Substrate read proof. It decodes nodes as `sp-trie`'s node codec does (polkadot-sdk
+   `stable2603`), follows the key from the state root, and tells a key the nodes show to be absent (`null`)
+   from a proof that does not reach the key (`StorageProofError`).
+2. [FrontierStorageProofVerifier.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/FrontierStorageProofVerifier.ts.md):
+   derives the trie key of pallet-evm's `AccountStorages(address, slot)` entry and returns 32-byte values,
+   zero for an absent entry.
+3. [AStorageProofVerifier.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/proof/AStorageProofVerifier.ts.md):
+   the interface further representations implement.
+
+Requirements: [`REQ-STPROOF-1-J20P5Y` (A slot value is accepted only when the proof decides it)](../specification/runtime/storage-proofs.md#req-stproof-1-j20p5y) and [`REQ-STPROOF-2-ABCQR7` (One verifier per proof representation)](../specification/runtime/storage-proofs.md#req-stproof-2-abcqr7). Nothing calls the verifier yet. The key
+prefix is a constant; its correctness rests on the real-chain test, where the proven value equals the
+chain's own `eth_getStorageAt`. New direct dependency `@noble/hashes` 1.4.0 for Blake2b, a version the
+lockfile already held. The proofs in the tests come from Moonbeam and from a peer3 dev node
+(`zero-fee-node` at d845dbfb, run locally on 2026-11-18). On that node the same run showed that
+`chain_getHeader` and `state_getReadProof` answer on the Ethereum RPC port, that the Ethereum block's
+`stateRoot` differs from the header's and refuses the proof, and that the header digest carries the
+Ethereum block hash.
+
+Added the same day for pushed blocks ([`REQ-STPROOF-3-NVJGR0` (A pushed partition is accepted only as its proof decides it under its own header)](../specification/runtime/storage-proofs.md#req-stproof-3-nvjgr0)):
+[lightClientWire.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/lightClientWire.ts.md) names the
+three `lightClient_*` methods and the pushed block;
+[SubstrateHeader.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/SubstrateHeader.ts.md)
+hashes a header and reads the Ethereum block hash from its Frontier digest log;
+`proveFrontierStorageBlock.ts` (removed on 2026-11-20)
+checks a pushed block; [ScaleReader.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/ScaleReader.ts.md)
+holds the SCALE reading the trie proof and the header share. No node served the `lightClient_*` methods
+then. A test-owned sidecar (`test/fixtures/lightClient/LightClientSidecar.ts`) stood in: a WebSocket proxy
+in front of a peer3 node that built the pushed blocks from the node's wildcard storage subscription,
+which the node allows only with unsafe RPC methods. Nothing in `src` called the new code yet. The node
+endpoint of peer3-parachain PR #3 replaced the sidecar on 2026-11-20 (below).
+
+Added on 2026-11-19 for accounts and for the read from a node ([`REQ-STPROOF-4-XK5S64` (An account's nonce, balance and code are accepted only when the proof decides…)](../specification/runtime/storage-proofs.md#req-stproof-4-xk5s64), [`REQ-STPROOF-5-HRDXEG` (A read from a node yields only what its proof decides, at one block)](../specification/runtime/storage-proofs.md#req-stproof-5-hrdxeg)):
+[AAccountProofVerifier.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/proof/AAccountProofVerifier.ts.md)
+is the interface for nonce, balance and code;
+[FrontierAccountProofVerifier.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/FrontierAccountProofVerifier.ts.md)
+reads them from `System.Account` and pallet-evm's `AccountCodes`;
+[frontierStateKeys.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/frontierStateKeys.ts.md)
+holds the three trie key derivations, the storage one moved there unchanged from the storage verifier;
+[AProvenStateReader.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/proof/AProvenStateReader.ts.md)
+is the interface of a read from a node and
+[FrontierProvenStateReader.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/FrontierProvenStateReader.ts.md)
+its Substrate RPC form: `chain_getHeader` for the best block, one `state_getReadProof` per read. The balance
+rule follows pallet-evm's `account_basic` at Frontier `24fcbdb1` (the revision peer3-parachain pins), which
+reports `reducible_balance(Preserve, Polite)`, and pallet-balances at polkadot-sdk `stable2603`. The account
+verifier holds only for a runtime with `IdentityAddressMapping` and 20-byte accounts, as peer3's
+`runtime/src/configs/frontier.rs` has at d845dbfb. The existential deposit comes from `FrontierChainConstants`; peer3's
+is 1,000,000,000 (`MILLI_UNIT`). The code key prefix was first recorded wrongly as the prefix of
+`AccountCodesMetadata`, whose keys have the same shape; the tests against the node's own `eth_getCode`
+caught it. `LightClientChain.createReader` constructs the reader with `PEER3_CHAIN_CONSTANTS`, and `LightClient` reads through it for every provider `createRpcNodesProvider` makes.
+
+Added on 2026-11-19 for the light client itself ([`REQ-LC-1-JT5PKT` (Reads at the latest block, or at the number of the block they would read, are…)](../specification/runtime/light-client.md#req-lc-1-jt5pkt) to [`REQ-LC-4-E29Y46` (The light client is on when the endpoint serves it)](../specification/runtime/light-client.md#req-lc-4-e29y46), [`REQ-STPROOF-6-CASBQP` (The block values a call reads are accepted only as the block commits to them)](../specification/runtime/storage-proofs.md#req-stproof-6-casbqp)):
+[LightClientRpcProvider.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/LightClientRpcProvider.ts.md)
+answers the reads through the new `answer` hook of `MultiRpcProvider`, counts how each was answered and
+logs a failure as an error;
+[LightClient.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/LightClient.ts.md) runs one read at
+a time at the node's best block and repeats a pass until the state it used was all proven;
+[LightClientState.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/LightClientState.ts.md) is the
+local EVM's state, which records what a pass found missing;
+[LocalReadParser.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/LocalReadParser.ts.md) decides
+which requests are answered locally;
+[LightClientChain.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/LightClientChain.ts.md) holds
+what is specific to peer3;
+[FrontierEthereumHeader.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/FrontierEthereumHeader.ts.md)
+reads the block values. The state, the pass loop and the parser are taken from the closed mirror provider
+(`origin/b1384-mirror-provider`, PR #589) with everything of the storage diff service removed. The
+provider was created by `createRpcNodesProvider` when `LIGHT_CLIENT` was true; since 2026-11-20 every
+runtime gets it, and it is on when the node lists the endpoints (below). The provider loads the light
+client, and with it the EVM's modules, at the first read it may answer: the host-root entry must load no
+EVM (`packageHostRootExport.test.ts`), and it imports the provider. The local EVM is the one
+`createEvm` builds, so its hardfork is the SDK's and not read from the chain. peer3's constants,
+among them the stub its runtime stores at each precompile address it serves itself (`0x60006000fd`), are
+written into the source and must follow a runtime upgrade by hand; the source holds no address of a chain
+precompile ([`REQ-LC-17-A7Y32V` (The application's precompiles run locally)](../specification/runtime/light-client.md#req-lc-17-a7y32v)). The header check against the Ethereum block
+hash guards the decoder against a changed block layout; no honest node makes it fail, so only the unit
+suite exercises it. The limit of 256 passes per read is not reached by any test.
+
+Reworked on 2026-11-20 to the partitions a peer3 node with `--light-client` pushes (peer3-parachain PR
+#3). [StateChannelEventListener.ts](../implementation/source/src/StateChannelEventListener.ts.md) still calls `followChannel` and `unfollowChannel` on the
+runtime's provider. [LightClientSubscriptions.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/LightClientSubscriptions.ts.md) keeps one subscription per followed contract on every
+node socket; it opens a subscription again when the node ends it or the light client refuses a push,
+tries a failed change again after a block time, keeps pushes that arrive before their subscription's id,
+and drops what a lost connection pushed. [RpcNodeProvider.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/RpcNodeProvider.ts.md) hands a notification of a watched method
+to its listeners before ethers sees it, and parses only a frame that names one.
+[APushedPartition.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/proof/APushedPartition.ts.md) and [FrontierPushedPartition.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/proof/substrate/FrontierPushedPartition.ts.md) hold one subscription's keys, values and
+trie nodes, check each message under its header and the Ethereum header against the digest's hash,
+drop the nodes no held key uses, and decide reads from the held nodes.
+[LightClient.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/LightClient.ts.md) reads at the newest accepted pushed block, takes from the partitions what they
+decide and has the node prove the rest at that block, holds its lock only while a pass runs, counts an
+answered read by whether it asked the node, and keeps each accepted block's stages
+([LightClientCounters.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/LightClientCounters.ts.md)). The local EVM runs on Prague, the newest hardfork its
+package knows, with only Ethereum's precompiles 1 to 9, the application's precompiles and the code size limit; created code follows
+the EVM's checkpoints ([LightClientState.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/LightClientState.ts.md)); a call that carries value goes to the node.
+[LightClientRpcProvider.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/LightClientRpcProvider.ts.md) is every runtime's chain access: the light client is on when the node lists
+the endpoints, the question is kept once answered or refused as not served (-32601, and Hardhat's
+-32004) and asked again after it went unanswered, a read cut by a closed provider fails uncounted, and the
+counts are logged once at destroy. The sidecar, `proveFrontierStorageBlock.ts`, the re-proof interval and
+the `LIGHT_CLIENT` and `LIGHT_CLIENT_REPROOF_BLOCKS` keys are removed.
+
+S4 on 2026-11-21, for the proven-reads requirement of that day (retired 2026-11-27, see the revision at the end of this entry) and [`REQ-LC-11-MTCBF9` (With the reads compared, each answer is checked against the endpoint's at its…)](../specification/runtime/light-client.md#req-lc-11-mtcbf9). `isChainProven` and `replicatedStateSource` in
+`provenChainReads.ts` (deleted 2026-11-27)
+were the one owner of the switch: the first asks the chain access at each
+read (an endpoint that has not answered whether it serves the light client counts as not proven), the
+second returns the chain contract while proven and the local one otherwise.
+The chain access's proven-state question (deleted 2026-11-29) was false by default and its
+[LightClientRpcProvider.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/LightClientRpcProvider.ts.md)
+override was true only when the endpoint lists the light client methods. The same provider has the
+compare mode: each local answer is asked of the endpoint by Ethereum block hash and a difference is
+counted and logged. `LocalReadParser.paramsAtBlock` reads the block a request names, and
+[LightClient.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/LightClient.ts.md)
+returns each answer with its block. `preferLocal` takes a fourth argument that says whether reads are
+proven, and the local-first sites pass it, so the chain answers alone while proven.
+[AgreementManager.ts](../implementation/source/src/agreementManager/AgreementManager.ts.md) skips the
+mirror's state-proof tier while proven and decides at construction how a proof starts. The replicated
+reads moved to the chain, each owner once: `ParticipantTimeoutService` (window time, both commitment
+reads, re-arming the check after a failed chain read), `DisputeValidationService.checkTimeout`
+(window time), `ChannelJoinService` (window time), `DisputeBuilder` (slashed participants),
+`AgreementManager` (construction anchor, and the tier skip), `SpectateService` (the snapshot a sync
+starts from) and `MembershipService.isSignerPendingOnChain` (the chain's pending set, read on the chain only).
+`ValidationService.isForkDisputedOnChain` is the one owner of the disputed flag outside ingest.
+Local while proven, by the engineer's two exceptions: the join countersigner's membership check and
+the ingest gate `ValidationService.isDisputedFork`. Revised 2026-11-22, when the engineer removed
+the exceptions: `MembershipService.isSignerInThresholdSet` asks the chain alone while proven, and
+`ValidationService.isDisputedFork` reads the chain through `replicatedStateSource` once the node's
+own dispute record does not answer. A failed read of that gate no longer loses queued blocks:
+`BlockQueueManager.tryExecuteFromQueue` puts the dequeued entries back through `restoreQueuedEntry`,
+and `queueTimeout` puts its entry back and runs again after `TIMEOUT_RECHECK_DELAY_MS`. Revised 2026-11-28
+for the second reads of the gate: `executeQueuedEntry` puts its entry back through `restoreQueuedEntry`
+when `onBlockConfirmation` throws a `ChainReadFailedError` (the validation's gate read, which
+`ValidationService.isDisputedFork` wraps in that type; any other error leaves the entry out of the queue), and `queueTimeout` puts its entry back and runs again after the same delay when its
+`isKnownStaleFork` read fails, as it does for its first read.
+
+Revised 2026-12-01 ([`REQ-MIRROR-7-W4ADP7` (A chain read that gets no answer is no verdict)](../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7)).
+`src/utils/chainRead.ts` owns the rule: `readChain` rethrows a revert that carries data and turns any other
+failure of the read into a `ChainReadFailedError`, which replaces `IngestGateReadError`. The block validation's
+head read, previous-block commitment read, calldata recovery reads and timestamp check go through it, and
+`executeQueuedEntry` puts the dequeued entry back for the error. `EventHandler.readAtHeadReaching` waits and
+reads again after the doubling delay (1 s, doubling to 8 s) for it, until the node answers or the handler is
+disposed; its other caller, the dispute event's window read, waits the same way. `ChannelJoinService.checkJoin`
+reads the chain through it and arms `armReadRecheck` (the former pending-set recheck, with the same delay and
+counter) while the join is active; a check that reads successfully resets the counter. The recheck has its own
+timer, so it never replaces the join's authorization expiry or force-join deadline. A wait of
+`readAtHeadReaching` warns once and logs its later attempts at debug level. Not covered: the other
+reads of the block validation (`isUncommittedInboundMessageBlock`, `getParticipants`, `getPendingParticipants`,
+`wrongGenesisDetected`), the pinned pending-set read, the dispute audit reads, spectate and the calldata
+recovery and dispute-window event reads have no test of their own.
+
+Revised 2026-11-27, step 2 of replacing the event-built mirror with chain reads ([`REQ-MIRROR-6-0WSB4V` (Replicated channel state is read from the chain, proven when the light client…)](../specification/enforcement/local-mirror.md#req-mirror-6-0wsb4v)). `provenChainReads.ts`, `preferLocal`, `DisputeValidationService.localFirst` and `ProofTier.LocalDiamond` are deleted, and the sites above read the chain directly whether or not it is proven: `DisputeBuilder` (slashes, the auditing-data omission), `AgreementManager` (the construction start and the chain anchor share `readAnchor`), `ValidationService` (`isDisputedFork`, `isForkDisputedOnChain`), `DisputeValidationService` (header mismatch, slashes, the calldata-posted proof, the omission, the latest state, the balance invariant, the inbound hash, the window time), `ChannelJoinService` (window time), `SpectateService` (the snapshot), `MembershipService` (`isSignerPendingOnChain`, `isSignerInThresholdSet`) and `ParticipantTimeoutService` (`readReplicated` is now `readChain`, its failure path unchanged). The chain access's proven-state question and its light client override have no caller in `src` any more; only the provider tests read them. Still on the mirror, for later steps: the event ordering check in `EventHandler`, slash recovery in `EventSyncService`, the `LeaveChannelService` probe, `isSignerPendingInMirror`, the window commitments of the event hooks, local reduction, `hasInvalidTimestamp`, the trusted-start walks of `AgreementManager` on the local diamond, and every mirror write.
+
+Revised 2026-11-27, step 3 of the same replacement ([`REQ-MIRROR-6-0WSB4V` (Replicated channel state is read from the chain, proven when the light client…)](../specification/enforcement/local-mirror.md#req-mirror-6-0wsb4v)). The reads that always stayed on the mirror now go to the chain. `AgreementManager` walks every proof from a given start with the chain's `verifyMilestonesFromTrustedStart` and no longer takes a local diamond: the build preflight is one walk, and the fallback to a second walk from the stored anchor is gone (both start at the chain's anchor, so the second cannot differ). `DisputeBuilder` and the spectator's sync reduce on the chain (`ReductionComputationService.computeLocally` and `ReductionManager.computeReductionLocally` are deleted). `ValidationService` asks the chain's `hasInvalidTimestamp`; when the previous block's on-chain timestamp is unknown and the chain holds its calldata commitment, `recoverPreviousOnChainTimestamp` runs first, because the chain answers "cannot prove" for a zero timestamp and an invalid block would otherwise pass undisputed. `P2pEventHooksUtils` reads the window commitments on the chain, and `LeaveChannelService` drops its mirror probe. The three behaviour changes the engineer approved: `EventHandler.onStateSnapshotUpdated` publishes membership only when the chain's snapshot at the head (read once the head reaches the event's block) is the event's, and a closing snapshot skips that comparison; `EventSyncService` keeps a per-channel in-memory set of handled slashes (filled from handled `ChainSlashed` and `DisputeKilled` events, replayed ones included, emptied on `ChannelStorageCleared`) that `recoverOnChainSlashes` diffs the chain's set against; `isSignerPendingInMirror` became `isSignerPendingAtLastPendingSetChange`, which reads the chain's pending set pinned at the latest block of any `InboundMessagesProcessed` or `StateSnapshotUpdated` event handled through the event pipeline (recorded in `EventSyncService.dispatchLog` before the handler runs; a direct handler call does not move it; false before any). What stays on the mirror: every mirror write and the spectator's `reduceAndFinalize`. The window-commitments read of the event hooks has no test that observes it.
+
+Revised 2026-11-29, on the engineer's decision to remove the proven-reads question (finding KO1 of PR #604): The chain access's proven-state question on `MultiRpcProvider`, its `LightClientRpcProvider` override and the warning "chain reads keep their local checks" are deleted, because no `src` code asked them after the mirror removal. The sites keep their chain reads unchanged; comments that described a local-diamond tier skipped while reads are proven now describe the chain-only path.
+
+Revised 2026-11-29, the last step of replacing the event-built mirror with chain reads ([`REQ-MIRROR-6-0WSB4V` (Replicated channel state is read from the chain, proven when the light client…)](../specification/enforcement/local-mirror.md#req-mirror-6-0wsb4v)). The mirror writers and `persistDisputeWindow` are deleted, `EventHandler` writes nothing to the local diamond, and `LocalDiamond.sol` keeps only pure and delegated checks. The spectator's reduction is `SpectateService.simulateReduceAndFinalize`, an `eth_call` on the chain, and `reduceAndFinalizeLocally` is gone. This supersedes the line above that says every mirror write and the spectator's `reduceAndFinalize` stay on the mirror.
+
 ## Discovery joins after the dispose cut — 2026-11-02
 
 What changed (Luke: refuse a late join where it registers):
@@ -358,11 +602,16 @@ Luka decided these changes in the shared poker client manager plan (poker-contra
    destroyed, so a destroy right after a subscription leaves no unhandled rejection; an error answer on a live
    socket still does ([`FIND-RPC-5-G4WNX5`](open-findings.md#find-rpc-5-g4wnx5)). The provider still never throws after its start
    while every endpoint is down ([`FIND-RPC-3-FY8YV3`](open-findings.md#find-rpc-3-fy8yv3)).
+   Since 2026-12-03 `forward` classifies a node's answer to a read (`isCannotAnswerNow`, `isExecutionFailure` and the chain's
+   listed messages in `LightClientChain.ts`), makes `CHAIN_READ_PASSES` passes over the nodes one `CHAIN_BLOCK_TIME_MS`
+   apart, routes a read pinned to a block number by each node's own pushed head, waits at most four block times for one, and
+   ends in `ChainReadFailedError`; `RpcNodeProvider.readStateAt` vouches for every numeric log window with one state read.
+   [`FIND-RPC-8-59FKS6`](open-findings.md#find-rpc-8-59fks6) is resolved by it.
 3. [JoinChannelService](../implementation/source/src/rpc/network/services/joinChannel/JoinChannelService.ts.md) `signJoinRequest` does only local
    work: the deadline against `Clock.getTimeInSeconds()`, and threshold membership through the new
    [MembershipService](../implementation/source/src/stateManager/membership/MembershipService.ts.md) `isSignerInThresholdSet`, which reads the local
    diamond mirror first and the chain only when the mirror does not list the signer. Requirement:
-   [`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v).
+   [`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp).
 4. [NetworkRpcRouter](../implementation/source/src/rpc/router/NetworkRpcRouter.ts.md) `onRpc` drops a frame whose transport is closed, and
    [WebRTCTransport](../implementation/source/src/transport/WebRTCTransport.ts.md) `onMessage` returns early on a closed transport. The old
    receive-after-close case of the network router family is deleted with its test. Requirement:
@@ -494,7 +743,7 @@ with [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P104`](../implementation/source/s
 [`REQ-JOINSIG-4-3NBKHK.T1.P7`](../specification/peer-communication/join-authorization.md#req-joinsig-4-3nbkhk.t1.p7)
 with [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P105`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md#unit-test-channel-join-service-1-bjkheb)
 (a full-channel refusal is not retried after the snapshot moves), and
-[`REQ-JOINSIG-1-8X1A4V.T1.P24`](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v.t1.p24)
+[`REQ-JOINSIG-1-D5P6WP.T1.P24`](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp.t1.p24)
 with [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P106`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md#unit-test-channel-join-service-1-bjkheb)
 (the top-up retry cap). Each of the five tests fails with its guard removed. They passed in the full SDK gate on
 2026-10-15 (`yarn test:parallel:distributed --test-parallel-script --test-browser`, 3847/3847).
@@ -524,24 +773,24 @@ refused attempt is marked retrying before the decision, a join that ended or a r
 collection submits nothing more, a collection that fails ends the join `SYNCED` without abort (a top-up returns
 `false` and keeps its participation), and a runtime disposed while a submission is pending handles no refusal.
 The specification states the rule in
-[`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v)
+[`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp)
 and [`REQ-TJOIN-5-Q795M7` (Phase-specific failure)](../specification/peer-communication/targeted-channel-join.md#req-tjoin-5-q795m7).
-Evidence: [`REQ-JOINSIG-1-8X1A4V.T1.P19`](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v.t1.p19)
+Evidence: [`REQ-JOINSIG-1-D5P6WP.T1.P19`](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp.t1.p19)
 with [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P93`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md#unit-test-channel-join-service-1-bjkheb)
 (two joins land one after another while the joiner's submissions are held; it lands on its third submission),
 [`REQ-TJOIN-5-Q795M7.T1.P25`](../specification/peer-communication/targeted-channel-join.md#req-tjoin-5-q795m7.t1.p25)
 with [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P97`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md#unit-test-channel-join-service-1-bjkheb)
-and [`REQ-JOINSIG-1-8X1A4V.T1.P22`](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v.t1.p22)
+and [`REQ-JOINSIG-1-D5P6WP.T1.P22`](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp.t1.p22)
 with [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P96`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md#unit-test-channel-join-service-1-bjkheb)
 (a join and a top-up whose snapshot moves twice); all three fail on the code with one retry. The cap:
-[`REQ-JOINSIG-1-8X1A4V.T1.P20`](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v.t1.p20)
+[`REQ-JOINSIG-1-D5P6WP.T1.P20`](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp.t1.p20)
 with [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P94`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md#unit-test-channel-join-service-1-bjkheb)
 (a channel of four, a snapshot move before each of five submissions) and
-[`REQ-JOINSIG-1-8X1A4V.T1.P21`](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v.t1.p21)
+[`REQ-JOINSIG-1-D5P6WP.T1.P21`](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp.t1.p21)
 with [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P95`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md#unit-test-channel-join-service-1-bjkheb)
 (the second landed join fills the channel; the retry's `ErrorTooManyParticipants` is final). The disposal guard
 keeps its evidence:
-[`REQ-JOINSIG-1-8X1A4V.T1.P18`](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v.t1.p18)
+[`REQ-JOINSIG-1-D5P6WP.T1.P18`](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp.t1.p18)
 with [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P92`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md#unit-test-channel-join-service-1-bjkheb).
 Concurrent joiners still race on chain and pay gas for refused submissions; coordinating them is deferred in
 [`FIND-JOIN-2-EK5DWW`](open-findings.md#find-join-2-ek5dww). These passed in the full SDK gate on 2026-10-15
@@ -567,7 +816,7 @@ with [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P100`](../implementation/source/s
 [`REQ-JOINSIG-4-3NBKHK.T1.P4`](../specification/peer-communication/join-authorization.md#req-joinsig-4-3nbkhk.t1.p4)
 with [`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P101`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md#unit-test-channel-join-service-1-bjkheb)
 (a pending participant fills the channel; a seated-only read would collect),
-and the updated [`REQ-JOINSIG-1-8X1A4V.T1.P21`](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v.t1.p21) (now an abort). These passed in the full SDK gate on 2026-10-15
+and the updated [`REQ-JOINSIG-1-D5P6WP.T1.P21`](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp.t1.p21) (now an abort). These passed in the full SDK gate on 2026-10-15
 (`yarn test:parallel:distributed --test-parallel-script --test-browser`, 3847/3847).
 
 ## Lone leaver's self-removal reduction is never posted — 2026-10-14
@@ -696,7 +945,7 @@ wrong boot time. The runner's `workerBootMs` marker summing now has no emitter (
 
 ## PR #520 third-review and CI corrections (2026-10-07)
 
-The [localDiamond report](../implementation/source/src/utils/localDiamond.ts.md) now anchors its
+The `localDiamond.ts` report (removed with that file) now anchored its
 conformance claims to the current declarations and expressions. The
 [stale-membership test report](../verification/tests/test/e2e/E2E-StaleMembershipDispute.test.ts.md)
 records direct malicious-dispute submission instead of a double-sign trigger that also opened an
@@ -710,12 +959,12 @@ No SDK or contract behavior changes are made for these failures; the sync-reduct
 ## PR #520 second-review corrections (2026-10-07)
 
 The local-first revert behavior is unchanged: local errors propagate without a chain fallback.
-The [local-mirror test plan](../specification/enforcement/local-mirror.md#req-mirror-4-h9c4ys.t1)
+The [local-mirror test plan](../specification/enforcement/local-mirror.md#req-mirror-4-yfm94g.t1)
 now names separate fatal-revert permutations for the four audit predicates and dispute construction.
 Their existing declarations are mapped in the
-[audit-read report](../verification/tests/test/unit/DisputeValidationServiceLocalFirst.test.ts.md)
-and [construction report](../verification/tests/test/unit/DisputeManagerLocalFirst.test.ts.md).
-The [local binding report](../implementation/source/src/utils/localDiamond.ts.md) also removes
+[audit-read report](../verification/tests/test/unit/DisputeValidationServiceChainReads.test.ts.md)
+and [construction report](../verification/tests/test/unit/DisputeManagerChainReads.test.ts.md).
+The `localDiamond.ts` report (removed with that file) also removed
 obsolete revert-fallback claims and gives the helper's two revert tests explicit obligations.
 This repairs traceability, not the deferred sync-reduction gas finding; that finding remains open.
 Runtime validation is recorded in the private round-two assessment; this paragraph makes no
@@ -762,7 +1011,7 @@ failure keeps participation. A second submission failure is final under its exis
 Uncertain submissions are not retried. No code or test was changed by this decision. The
 intermediate-state and lifetime cases ([`UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P74`](../implementation/source/src/stateManager/membership/ChannelJoinService.ts.md#unit-test-channel-join-service-1-bjkheb)–`.P77`) are mapped to
 tests that passed in the recorded full SDK gate.
-Owning requirement: [`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v).
+Owning requirement: [`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp).
 
 ## Live blocks wait for the initial sync — 2026-10-11
 
@@ -1387,7 +1636,7 @@ rethrows it (`isInvalidStateTransitionError` in
 [evmErrorHandler.ts](../implementation/source/src/utils/evmErrorHandler.ts.md)) and
 [BlockIngestService.ts](../implementation/source/src/stateManager/ingest/BlockIngestService.ts.md)
 restores the state with no fraud proof and no dispute. The accepted residual (the 16.7M
-floor) is recorded under [`REQ-MIRROR-4-H9C4YS` (Local-first evaluation, adverse answer confirmed)](../specification/enforcement/local-mirror.md#req-mirror-4-h9c4ys)
+floor) is recorded under [`REQ-MIRROR-4-YFM94G` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-yfm94g)
 and in [security-assessment.md](security-assessment.md#local-evm-call-gas--2026-09-26).
 
 **Evidence memo.** [DisputeManager.ts](../implementation/source/src/disputeManager/DisputeManager.ts.md) owns it
@@ -1510,14 +1759,14 @@ default is 3M,
 Residual: correctness now depends on no call between the load and the read changing the loaded
 state; the existing forge reduction and fraud-proof suites passed on the new code.
 
-**A used-up local dispute budget is named.** `LocalDiamond` reverts
+**A used-up local dispute budget is named.** `LocalDisputeExecutor` (formerly `LocalDiamond`) reverts
 `ErrorDisputeExecutionOutOfGas(gasLimit, gasUsed)` when a gas-capped dispute computation used up
 the gas it was forwarded and returned no data, and re-throws every other failure unchanged
-([LocalDiamond.sol.md](../implementation/source/contracts/V1/StateChannelDiamondProxy/LocalDiamond.sol.md)).
+([LocalDisputeExecutor.sol.md](../implementation/source/contracts/V1/StateChannelDiamondProxy/LocalDisputeExecutor.sol.md)).
 The error stays an error, never an answer
-([`REQ-MIRROR-4-H9C4YS` (Local-first evaluation, adverse answer confirmed)](../specification/enforcement/local-mirror.md#req-mirror-4-h9c4ys)). The
+([`REQ-MIRROR-4-YFM94G` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-yfm94g)). The
 detection counts the 1/64 that the facet keeps when a nested call runs out of gas
-([LocalDiamond.sol](../../../contracts/V1/StateChannelDiamondProxy/LocalDiamond.sol#L414):
+([LocalDisputeExecutor.sol](../../../contracts/V1/StateChannelDiamondProxy/LocalDisputeExecutor.sol):
 `returnData.length == 0 && gasUsed + forwarded / 64 + 5_000 >= forwarded`), so an exhausted budget
 is never an empty revert, also when the gas runs out inside a state machine call. A facet revert
 within the budget keeps its bytes, and an empty revert within the budget stays an empty revert,

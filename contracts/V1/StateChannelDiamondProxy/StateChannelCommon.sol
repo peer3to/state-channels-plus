@@ -11,6 +11,8 @@ import "./utils/BlockUtils.sol";
 import "./UtilityFacetInterface.sol";
 
 contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEvents {
+    uint256 internal constant DEFAULT_DISPUTE_EXECUTION_GAS_LIMIT = 3_000_000;
+
     /// The walk state before a milestone.
     struct WalkCursor {
         /// the walk starts from the same-fork non-genesis anchor `start`, else from the fork genesis `start`
@@ -230,6 +232,11 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
 
     function _getMaxChannelParticipants() internal view virtual returns (uint256) {
         return maxChannelParticipants;
+    }
+
+    /// The dispute execution gas limit a constructor stores: 0 means the default.
+    function _disputeExecutionGasLimitOrDefault(uint256 limit) internal pure returns (uint256) {
+        return limit == 0 ? DEFAULT_DISPUTE_EXECUTION_GAS_LIMIT : limit;
     }
 
     function _getGasLimit() internal view virtual returns (uint256) {

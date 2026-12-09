@@ -517,8 +517,8 @@ Splitting replays across transactions is open as
 
 ## Local EVM call gas — 2026-09-26
 
-Local-first evaluation ([`REQ-MIRROR-4-H9C4YS` (Local-first evaluation, adverse answer confirmed)](../specification/enforcement/local-mirror.md#req-mirror-4-h9c4ys)) runs dispute predicates on the auditor's own contract
-executor before the chain is asked, and a Byzantine disputer controls the proof those predicates
+Local evaluation ([`REQ-MIRROR-4-YFM94G` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-yfm94g)) ran dispute predicates on the auditor's own contract
+executor before the chain was asked (until 2026-11-27, below), and a Byzantine disputer controls the proof those predicates
 verify. The earlier 1e9-gas mirror budget let such a proof spin the executor thread about 60 times
 longer than the chain would run it. The engineer replaced it: each local EVM call is funded with the
 larger of the ethereumjs default call gas (0xffffff, about 16.7M), the manager's dispute-execution
@@ -529,7 +529,7 @@ cost at most about one more budget, so twice the requirement keeps a local trans
 refused where a funded chain replay runs it, within the chain's block gas limit. The rest of a
 dispute call (proof checks, restoring the machine's state) is funded on chain through the sender's
 estimate, and the local call gets no such addition. A local predicate whose work does not fit the
-granted gas fails locally; the error propagates without a chain fallback ([`REQ-MIRROR-4-H9C4YS` (Local-first evaluation, adverse answer confirmed)](../specification/enforcement/local-mirror.md#req-mirror-4-h9c4ys)), so the consequence is failed local audit work, not a false verdict. A local state transition has no chain answer to fall back to. Until
+granted gas fails locally; the error propagates without a chain fallback ([`REQ-MIRROR-4-YFM94G` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-yfm94g)), so the consequence is failed local audit work, not a false verdict. A local state transition has no chain answer to fall back to. Until
 2026-09-27 every failed local `stateTransition` was read as an invalid transition, so a node whose
 local call was under-funded, whose call frame ran out of gas outside the transition, or whose
 executor failed would build a fraud proof against an honest author, and could start a dispute on
@@ -543,6 +543,18 @@ more work than one dispute transaction may. Accepted residual: the 16.7M floor. 
 Byzantine dispute can make an auditor spend up to 16.7M gas of local work per evaluated predicate
 before the chain is asked. This is bounded, independent of the attacker, and the ethereumjs default
 that applied before the local-first change.
+
+While chain reads were proven the chain's proven answer was used alone, so none of this local
+work ran for those predicates; the cost moved to endpoint availability. Revised 2026-11-22: the
+engineer removed the two local exceptions (the ingest gate and the join countersigner's membership
+check), so a slow endpoint delays block ingest and countersignatures; a failed ingest-gate read drops
+a gossiped copy, which gossip delivers again, and puts queued blocks back under their queue timeouts.
+Revised 2026-11-27, on the engineer's decision to replace the mirror with chain reads ([`REQ-MIRROR-6-0WSB4V` (Replicated channel state is read from the chain, proven when the light client…)](../specification/enforcement/local-mirror.md#req-mirror-6-0wsb4v)):
+the dispute predicates and the other reads of replicated channel state go to the chain whether or not the
+light client serves, so none of this local work runs for them and the accepted floor residual above
+applies only to the evaluations that stay local. Without the light client the chain's answer is the
+endpoint's word (assumption A6); with it the answer is proven. The availability cost above now holds
+for every participant, and a lagging mirror can no longer make a node miss a challenge.
 
 ## Client-side authenticity parity — 2026-09-26, decoding scope revised 2026-09-27
 
@@ -774,8 +786,24 @@ is an unhandled rejection, which a host that treats unhandled rejections as fata
 ([`FIND-RPC-5-G4WNX5`](open-findings.md#find-rpc-5-g4wnx5)); and while every endpoint is down requests wait and nothing
 throws ([`FIND-RPC-3-FY8YV3`](open-findings.md#find-rpc-3-fy8yv3)).
 
+A read that no endpoint can answer now is classified and bounded
+([`REQ-CHAINOBS-2-2NCSQ3` (One endpoint per request, with failover)](../specification/runtime/chain-observation.md#req-chainobs-2-2ncsq3)): an endpoint that lacks the state it is asked for, or answers
+"header not found" or an unknown block, is skipped, the read is made again in three passes one block time apart, and a
+read that still has no answer ends in a typed failure that no caller takes for a verdict. The chain's own answers (a
+revert with data, out of gas by the node's listed messages) are final, so a transient node fault no longer decides a
+protocol step. A read pinned to a block goes only to an endpoint whose own head reached it, and waits at most four block
+times for one ([`REQ-CHAINOBS-5-CKK3ZN` (A read pinned to a block number goes to an endpoint whose head reached it)](../specification/runtime/chain-observation.md#req-chainobs-5-ckk3zn)). A log window counts only after a state read at
+its first block succeeded on the same endpoint ([`REQ-CHAINOBS-6-ZFK0BR` (A log window's answer counts only when its first block's state is readable)](../specification/runtime/chain-observation.md#req-chainobs-6-zfk0br)), so a pruned or
+lagging endpoint can no longer answer no logs for blocks that have events and let the progress marker pass them. Residual
+risks: the SDK's RPC endpoints must keep archive state, an operating condition stated as an assumption of the
+specification; a channel older than the state they keep fails loudly instead of catching up. The listed
+failed-execution messages are a list of the peer3 node's strings: a message the node later changes is read as a node fault
+and costs three passes. A request on a live socket has no timeout ([`FIND-RPC-10-CR0QGH`](open-findings.md#find-rpc-10-cr0qgh)),
+a read at the latest block has no monotonic guard across endpoints ([`FIND-RPC-11-D0JDDD`](open-findings.md#find-rpc-11-d0jddd)),
+and a calldata post that fails is not sent again ([`FIND-RPC-9-07ZG44`](open-findings.md#find-rpc-9-07zg44)).
+
 A join-signature responder now answers from local reads
-([`REQ-JOINSIG-1-8X1A4V` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-8x1a4v)): the deadline against its own protocol
+([`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp)): the deadline against its own protocol
 time, and its threshold membership from its local view, with a chain read only when that view does not
 list it. A probe no longer costs the responder chain reads while its view lists it. A responder whose
 protocol time is behind chain time can sign a join whose deadline chain time already passed;

@@ -1,0 +1,52 @@
+== arm A, step 0 (N=1000 subscribers in arm C; the same channels and writes in A and B)
+step 0: 90 blocks of 3 runs
+build_ms: n=90 median=14.000 p95=17.000 max=19.000
+
+== arm A, step 1 (N=3000 subscribers in arm C; the same channels and writes in A and B)
+step 1: 90 blocks of 3 runs
+build_ms: n=90 median=17.000 p95=21.000 max=23.000
+
+== arm B, step 0 (N=1000 subscribers in arm C; the same channels and writes in A and B)
+step 0: 89 blocks of 3 runs
+build_ms: n=89 median=16.000 p95=20.000 max=23.000
+learn_ms: n=89 median=0.162 p95=0.279 max=0.310
+
+== arm B, step 1 (N=3000 subscribers in arm C; the same channels and writes in A and B)
+step 1: 91 blocks of 3 runs
+build_ms: n=91 median=17.000 p95=22.000 max=28.000
+learn_ms: n=91 median=0.229 p95=0.322 max=0.430
+
+== arm C, step 0 (N=1000 subscribers in arm C; the same channels and writes in A and B)
+step 0: 90 blocks of 3 runs
+build_ms: n=90 median=14.000 p95=20.000 max=67.000
+learn_ms: n=90 median=0.173 p95=0.261 max=0.724
+push_shared_ms: n=90 median=3.622 p95=5.176 max=8.665
+push_advance_ms: n=90 median=3.532 p95=5.055 max=8.521
+push_select_ms: n=90 median=30.028 p95=42.711 max=45.774
+push_deliver_ms: n=90 median=41.927 p95=71.060 max=86.816
+push_total_ms: n=90 median=77.627 p95=109.931 max=124.045
+serialise_sum_ms: n=90 median=224.345 p95=273.185 max=355.064
+send_sum_ms: n=90 median=80.079 p95=105.018 max=120.306
+serialise_max_ms: n=90 median=1.601 p95=2.792 max=4.265
+send_max_ms: n=90 median=1.166 p95=1.997 max=3.041
+subs: n=90 median=2000.000 p95=2000.000 max=2000.000
+partitions: n=90 median=1334.000 p95=1334.000 max=1334.000
+proof_nodes: n=90 median=279.000 p95=288.000 max=291.000
+
+== arm C, step 1 (N=3000 subscribers in arm C; the same channels and writes in A and B)
+step 1: 90 blocks of 3 runs
+build_ms: n=90 median=16.000 p95=21.000 max=26.000
+learn_ms: n=90 median=0.212 p95=0.318 max=0.804
+push_shared_ms: n=90 median=4.989 p95=6.812 max=7.714
+push_advance_ms: n=90 median=4.693 p95=6.535 max=7.363
+push_select_ms: n=90 median=89.031 p95=104.234 max=123.152
+push_deliver_ms: n=90 median=91.073 p95=211.359 max=303.509
+push_total_ms: n=90 median=188.744 p95=304.618 max=397.617
+serialise_sum_ms: n=90 median=683.015 p95=833.783 max=944.399
+send_sum_ms: n=90 median=270.733 p95=342.202 max=462.823
+serialise_max_ms: n=90 median=2.256 p95=4.244 max=6.894
+send_max_ms: n=90 median=1.720 p95=4.094 max=4.879
+subs: n=90 median=6000.000 p95=6000.000 max=6000.000
+partitions: n=90 median=4000.000 p95=4000.000 max=4000.000
+proof_nodes: n=90 median=309.000 p95=317.000 max=322.000
+

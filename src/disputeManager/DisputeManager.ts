@@ -6,8 +6,7 @@ import { Address, ChannelId, ForkId, Hash } from "../types/types";
 import P2pEventHooks from "@/P2pEventHooks";
 import {
     EARLY_TIMEOUT_RECHECK_REASON,
-    MISMATCH_TIMEOUT_RECHECK_REASON,
-    TIMEOUT_RECHECK_DELAY_MS
+    MISMATCH_TIMEOUT_RECHECK_REASON
 } from "@/stateManager/chainFallback/ParticipantTimeoutService";
 import type EventSyncService from "@/stateManager/eventSync/EventSyncService";
 import type StateManager from "@/stateManager/StateManager";
@@ -30,6 +29,7 @@ import {
     tryDecodeCustomError,
     tryHandleEvmError
 } from "@/utils";
+import { TIMEOUT_RECHECK_DELAY_MS } from "@/utils/chainRead";
 import { config } from "@/utils/config";
 import { errorMessage } from "@/utils/errorMessage";
 import { withGasHeadroom } from "@/utils/gas";

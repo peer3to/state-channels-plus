@@ -51,6 +51,21 @@ Replay gas estimate
 
 - [x] `UNIT-TEST-UTILITY-FACET-3-VYANPT.P1` — the refutation inside the upload multicall on a 32M budget is funded
 
+## UNIT-TEST-UTILITY-FACET-4-FQS5FG
+
+Local pure checks
+
+- Setup: Call `hasDisputeReason`, `isDisputeInboundAnchorBehindLatestState` and `isBlockAuthorParticipant` on the UtilityFacet the runtime deploys into its local VM, over factory-built disputes, snapshots and blocks
+- Oracle: Each entry answers as the free function it forwards to, for one case that holds and one that does not; every name the runtime's binding offers is `pure` in the generated ABI
+
+- [x] `UNIT-TEST-UTILITY-FACET-4-FQS5FG.P1` — `hasDisputeReason` holds for a self-removal dispute
+- [x] `UNIT-TEST-UTILITY-FACET-4-FQS5FG.P2` — `hasDisputeReason` does not hold for a dispute with no timeout, slash, self-removal, forced inbound or window requirement
+- [x] `UNIT-TEST-UTILITY-FACET-4-FQS5FG.P3` — `isDisputeInboundAnchorBehindLatestState` holds when the dispute's inbound height is below the snapshot's
+- [x] `UNIT-TEST-UTILITY-FACET-4-FQS5FG.P4` — `isDisputeInboundAnchorBehindLatestState` does not hold for the snapshot's own inbound height and hash
+- [x] `UNIT-TEST-UTILITY-FACET-4-FQS5FG.P5` — `isBlockAuthorParticipant` holds for a block authored by a participant of the previous snapshot
+- [x] `UNIT-TEST-UTILITY-FACET-4-FQS5FG.P6` — `isBlockAuthorParticipant` does not hold for an author in neither snapshot
+- [x] `UNIT-TEST-UTILITY-FACET-4-FQS5FG.P7` — every check the runtime's binding offers is a `pure` function of the UtilityFacet ABI, so the binding offers nothing that reads storage
+
 ## UNIT-TEST-UTILITY-FACET-2-89EC3Q
 
 Delegatecalled proxy-storage views
