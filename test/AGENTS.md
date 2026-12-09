@@ -347,7 +347,9 @@ with the suite still green.
 - Canonical full gate: the command in root `AGENTS.md`
   (`yarn test:parallel:distributed --parachain --test-parallel-script --test-browser`), which runs the Mocha,
   forge and browser tiers. Mocha files marked `@distributed-requires: lightClient`
-  are left out of it and of CI; they run only with `--lc-tests`. Add `--e2e-only` to run only E2E tests (it drops the
+  are left out of it and of CI's distributed gate; they run only with
+  `--lc-tests`, and a PR that moves the runner image runs
+  `LightClientEndpoints` and `LightClientPrecompileStub` in that image in CI. Add `--e2e-only` to run only E2E tests (it drops the
   forge and browser tiers), or `--grep <regexp>` for the narrowest relevant
   task.
 - Browser gates and Mocha files marked `// @distributed-requires: browser` need

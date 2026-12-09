@@ -12,7 +12,7 @@ Existing `OQ-*` IDs are preserved; new questions use the layer-scoped namespace 
 | ------------------------------------------------ | ----------------------------------------------------------------------------------- | ----------------------- | ----------------------------------------------------------------------- | ------ |
 | [`OQ-4-JGDCNX`](open-questions.md#oq-4-jgdcnx)   | Dispute-reduction order-independence: proof and permutation testing                 | Specification analysis  | [protocol/disputes.md](../specification/disputes/disputes.md)           | Open   |
 | [`OQ-46-YWF8AM`](open-questions.md#oq-46-ywf8am) | Gas usage: component-level evidence for an unused participant and a second contract | Implementation analysis | [runtime/sdk.md](../specification/runtime/sdk.md)                       | Open   |
-| [`OQ-47-8W9VT0`](open-questions.md#oq-47-8w9vt0) | Live light client evidence: no CI environment runs the peer3 node tests             | Verification analysis   | [runtime/storage-proofs.md](../specification/runtime/storage-proofs.md) | Open   |
+| [`OQ-47-8W9VT0`](open-questions.md#oq-47-8w9vt0) | Live light client evidence: CI's distributed gate runs no light client test         | Verification analysis   | [runtime/storage-proofs.md](../specification/runtime/storage-proofs.md) | Open   |
 
 <a id="oq-4-jgdcnx"></a>
 
