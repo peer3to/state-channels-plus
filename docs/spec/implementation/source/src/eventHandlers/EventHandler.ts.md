@@ -16,7 +16,7 @@
 - [`REQ-MIRROR-6-0WSB4V` (Replicated channel state is read from the chain, proven when the light client…)](../../../../specification/enforcement/local-mirror.md#req-mirror-6-0wsb4v)
 - [`REQ-MIRROR-7-W4ADP7` (A chain read that gets no answer is no verdict)](../../../../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7)
 - [`REQ-FP-10-P8EG4H` (A recorded slash MUST stay recorded while its participant stays in the channel)](../../../../specification/disputes/fraud-proofs.md#req-fp-10-p8eg4h)
-  Partial: a rejoin does not lift the blacklist of the joiner's address, [`FIND-REJOIN-BLACKLIST-1-4KQR8Q`](../../../../audit/open-findings.md#find-rejoin-blacklist-1-4kqr8q). The storage-clear and late-slash cases are owned by the [MembershipService](../stateManager/membership/MembershipService.ts.md) and [EventSyncService](../stateManager/eventSync/EventSyncService.ts.md) reports.
+  A rejoin does not lift the blacklist of the joiner's address, by the engineer's decision in [`FIND-REJOIN-BLACKLIST-1-4KQR8Q`](../../../../audit/open-findings.md#find-rejoin-blacklist-1-4kqr8q). The storage-clear and late-slash cases are owned by the [MembershipService](../stateManager/membership/MembershipService.ts.md) and [EventSyncService](../stateManager/eventSync/EventSyncService.ts.md) reports.
 
 ## UNIT-TEST-EVENT-HANDLER-1-RZ2C7W
 

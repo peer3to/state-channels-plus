@@ -895,7 +895,7 @@ blacklist for a bounded time; and whether a new runtime of the same identity sho
 
 ### FIND-REJOIN-BLACKLIST-1-4KQR8Q
 
-**Defect:** _Open (2026-12-08)._ A peer that handles a slash blacklists the slashed address
+**Defect:** _Resolved (2026-12-09)._ A peer that handles a slash blacklists the slashed address
 (`EventHandler.onChainSlashed` and `onDisputeKilled` call
 `P2PManager.disconnectAndBlacklistPeerByEvmAddress`), and nothing outside tests lifts the blacklist. When
 that participant joins the channel again, the chain admits it and drops its earlier slash
@@ -905,10 +905,12 @@ Files: [EventHandler.ts](../implementation/source/src/eventHandlers/EventHandler
 [P2PManager.ts](../implementation/source/src/P2PManager.ts.md). Related:
 [`FIND-SYNC-BLACKLIST-1-63NAMV`](open-findings.md#find-sync-blacklist-1-63namv).
 
-**Open design point:** whether a rejoin lifts the blacklist, and if so only the part that came from the slash,
+**Design point:** whether a rejoin lifts the blacklist, and if so only the part that came from the slash,
 since the same address can also be blacklisted for other misbehavior.
 
-**Disposition:** Open; engineer decision needed before implementation.
+**Disposition:** Resolved by the engineer's decision (2026-12-09): a rejoin does not lift the blacklist. A peer
+that handled the slash keeps refusing the participant's connections, so it does not countersign that
+participant's join. No code change.
 
 ## Implementation defects with a proposed direction
 
