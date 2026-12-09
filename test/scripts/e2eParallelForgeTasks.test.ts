@@ -464,6 +464,7 @@ describe("parallel forge task discovery", function () {
         expect(tasks.map((task) => task.fullTitle)).to.have.members([
             "AStateMachineStipendTest",
             "DepartedTimeoutCalldataPostedTest",
+            "DecodeOutOfGasVerdictTest",
             "DisputeConflictsWithFinalStateTest",
             "DisputeFinalPointRegressionTest",
             "DisputeFraudProofFacetPayloadsTest",

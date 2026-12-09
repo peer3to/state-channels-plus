@@ -14,11 +14,11 @@ reverts, and against one that lists a never-slashed participant it still names t
 
 ## Tests
 
-- `test_clearStorage_keepsTheSlashesOfTheNewSnapshotInTimeOrder`: REQ-FP-10-P8EG4H.T1.P1, UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P82
+- `test_clearStorage_keepsTheSlashesOfTheNewSnapshotInTimeOrder`: REQ-FP-10-P8EG4H.T1.P1, UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P89
 - `test_clearStorage_everySlashedPlayerStays_keepsAll`: REQ-FP-10-P8EG4H.T1.P2
 - `test_clearStorage_slashedPlayerLeft_dropsItsSlash`: REQ-FP-10-P8EG4H.T1.P3
 - `test_clearStorage_closedChannel_dropsEverySlash`: REQ-FP-10-P8EG4H.T1.P4
-- `test_clearStorage_withoutSlashes_keepsNone`: UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P83
+- `test_clearStorage_withoutSlashes_keepsNone`: UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P90
 - `test_clearStorage_playerFirstListedByTheNewSnapshot_keepsItsSlash`: REQ-FP-10-P8EG4H.T1.P5
-- `test_slashesNotSubset_slashKeptByTheClear_provesNothingAgainstTheDisputer`: UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P84
-- `test_slashesNotSubset_neverSlashedPlayer_stillProvesTheDisputerInvalid`: UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P85
+- `test_slashesNotSubset_slashKeptByTheClear_provesNothingAgainstTheDisputer`: UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P91
+- `test_slashesNotSubset_neverSlashedPlayer_stillProvesTheDisputerInvalid`: UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P92
