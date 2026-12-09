@@ -21,7 +21,6 @@
 - [`REQ-SYNC-4-AWHFPA` (No verdict for a dispute window the chain has not reduced)](../../../specification/peer-communication/synchronization.md#req-sync-4-awhfpa)
 - [`REQ-SPC-3-AZBKR1` (No permanent exclusion for can't-prove-yet)](../../../specification/peer-communication/synchronization.md#req-spc-3-azbkr1)
 - [`REQ-TJOIN-3-DCZKS6` (Verified synchronization and membership)](../../../specification/peer-communication/targeted-channel-join.md#req-tjoin-3-dczks6)
-- [`REQ-FP-10-P8EG4H` (A recorded slash MUST stay recorded while its participant stays in the channel)](../../../specification/disputes/fraud-proofs.md#req-fp-10-p8eg4h)
 
 ## UNIT-TEST-P2P-MANAGER-1-9DNSRZ
 
