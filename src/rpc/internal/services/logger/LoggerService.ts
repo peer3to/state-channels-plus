@@ -228,7 +228,12 @@ export class LoggerService extends AInternalRpcService<LoggerRpcMethods> {
             const previousSender = this.contextSender;
             this.contextSender = sender;
             try {
-                this.attachedLogger.updateSharedContext(update);
+                const changed = this.attachedLogger.updateSharedContext(update);
+                // Another service owns this logger family and already changed
+                // the shared context, so nothing here posted it to our other
+                // connections: relay it (the sender is excluded above).
+                if (!changed && this.attachedLogger.loggerService !== this)
+                    this.postContext(update);
             } finally {
                 this.contextSender = previousSender;
             }

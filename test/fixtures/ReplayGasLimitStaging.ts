@@ -12,10 +12,12 @@ import type {
     RecordedGasEstimate,
     RecordedReplayGasRead
 } from "./customRpc/harnessControl/services/stub/StubService";
+import { replayMinedRevert } from "./customRpc/harnessControl/services/stub/StubService";
 import { killAndDisputeStoredDispute } from "./EvidenceComparisonStaging";
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
 import type { ForkId } from "@/types/types";
 import { Codec, Type, hash, sleep } from "@/utils";
+import { tryDecodeCustomError } from "@/utils/evmErrorHandler";
 import { waitFor } from "@test/utils/waitFor";
 import type { DisputeStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import { expect } from "chai";
@@ -290,6 +292,8 @@ async function storedDisputeFraudProofTypes(
 /** Mined outcomes of one manager function's sends, from a peer's gas usage. */
 export type SendOutcomes = {
     succeeded: number;
+    /** Gas the successful sends used. */
+    succeededGasUsed: bigint;
     reverted: number;
     /** Gas the reverted sends burned. */
     revertedGasUsed: bigint;
@@ -299,7 +303,7 @@ export type SendOutcomes = {
  * Mined outcomes of the fraud-proof sends a peer's chain signer broadcast,
  * resends included, per manager function.
  */
-async function fraudProofSendOutcomes(
+export async function fraudProofSendOutcomes(
     h: MathPeerTestHarness,
     peerIndex: number
 ): Promise<
@@ -313,6 +317,7 @@ async function fraudProofSendOutcomes(
         const row = gasUsage.find((r) => r.functionName === functionName);
         return {
             succeeded: row?.successCount ?? 0,
+            succeededGasUsed: BigInt(row?.successGasUsed ?? 0),
             reverted: row?.revertedCount ?? 0,
             revertedGasUsed: BigInt(row?.revertedGasUsed ?? 0)
         };
@@ -323,10 +328,59 @@ async function fraudProofSendOutcomes(
     };
 }
 
+/**
+ * custom error of each reverted fraud-proof send mined from `fromBlock`, by replay at its gas limit;
+ * no custom error -> "outOfGas" if it used its whole limit, else null; a passing replay -> "replayPassed"
+ */
+export async function revertedFraudProofSendErrors(
+    h: MathPeerTestHarness,
+    peerIndex: number,
+    fromBlock: number
+): Promise<(string | null)[]> {
+    const sender = h.getPeer(peerIndex).address;
+    const manager = h.channelManager.interface;
+    const latest = await h.provider.getBlockNumber();
+    const errors: (string | null)[] = [];
+    for (let number = fromBlock; number <= latest; number++) {
+        const block = await h.provider.getBlock(number, true);
+        for (const tx of block?.prefetchedTransactions ?? []) {
+            if (tx.from !== sender) continue;
+            const name = manager.parseTransaction({ data: tx.data })?.name;
+            if (
+                name !== "applyDisputeFraudProofs" &&
+                name !== "multicallBestEffortLast"
+            )
+                continue;
+            const receipt = await h.provider.getTransactionReceipt(tx.hash);
+            if (receipt?.status !== 0) continue;
+            const replayError = await replayMinedRevert(
+                h.provider,
+                {
+                    from: tx.from,
+                    to: tx.to,
+                    data: tx.data,
+                    gasLimit: tx.gasLimit
+                },
+                number
+            );
+            if (replayError === null) {
+                errors.push("replayPassed");
+                continue;
+            }
+            errors.push(
+                tryDecodeCustomError(replayError)?.name ??
+                    (receipt.gasUsed === tx.gasLimit ? "outOfGas" : null)
+            );
+        }
+    }
+    return errors;
+}
+
 /** The sends mined between two reads of a peer's send outcomes. */
 function sendDelta(before: SendOutcomes, after: SendOutcomes): SendOutcomes {
     return {
         succeeded: after.succeeded - before.succeeded,
+        succeededGasUsed: after.succeededGasUsed - before.succeededGasUsed,
         reverted: after.reverted - before.reverted,
         revertedGasUsed: after.revertedGasUsed - before.revertedGasUsed
     };
@@ -454,6 +508,7 @@ export async function killTimeoutCalldataRefutationWithScaledEstimate(
     stubbedBlockReads: number;
     rejected: string;
     sends: SendOutcomes;
+    revertErrors: (string | null)[];
     passedPreflights: number;
 }> {
     const { killerIndex, disputerIndex, dispute } =
@@ -484,6 +539,7 @@ export async function killTimeoutCalldataRefutationWithScaledEstimate(
             .request();
     if (options.passPreflight) await killer.stubPassReplayPreflight().request();
     const before = await fraudProofSendOutcomes(h, killerIndex);
+    const fromBlock = (await h.provider.getBlockNumber()) + 1;
     let rejected = "";
     try {
         await killStoredDisputeOnHost(h, killerIndex);
@@ -506,6 +562,11 @@ export async function killTimeoutCalldataRefutationWithScaledEstimate(
         sends: sendDelta(
             before.applyDisputeFraudProofs,
             after.applyDisputeFraudProofs
+        ),
+        revertErrors: await revertedFraudProofSendErrors(
+            h,
+            killerIndex,
+            fromBlock
         ),
         passedPreflights: await killer.getPassedReplayPreflights().request()
     };

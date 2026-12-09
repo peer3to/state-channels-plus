@@ -158,7 +158,7 @@ export class P2pRuntimeHostRoot<
     // The deployed contract's participant maximum. The queue's retention bound
     // is sized from it, so the chain stays authoritative for both.
     private maxChannelParticipants!: number;
-    // The deployed consumer facet's code; the local diamond runs its pure genesis hook.
+    // The deployed consumer facet's code; its pure genesis hook runs on a local copy.
     private consumerFacetCode!: string;
     private signerAddress!: string;
     private readonly context: HostContext;
@@ -430,7 +430,9 @@ export class P2pRuntimeHostRoot<
         this.chainContext = await createRuntimeChainContext(
             payload.config,
             payload.signerSecret,
-            logger
+            logger,
+            this,
+            payload.customPrecompiles
         );
         steps.mark("provider");
         const { signer } = this.chainContext;
@@ -466,6 +468,10 @@ export class P2pRuntimeHostRoot<
             signer
         );
 
+        // The SCM's subscription is kept from here on, so that the keys its
+        // reads prove are pushed current instead of proven again each block.
+        this.chainContext.provider.followContract(payload.scm.address);
+
         // Sync clock to DLT while the SCM proxy's configuration is read. A
         // failed read still waits for the sync: the Clock then owns the
         // provider, and disposal leaves it to the Clock instead of destroying
@@ -477,7 +483,7 @@ export class P2pRuntimeHostRoot<
                 connectedScmContract.getGasLimit(),
                 connectedScmContract.getStateTransitionReplayGas(),
                 connectedScmContract.getMaxChannelParticipants(),
-                // the consumer facet's code, read once: the local diamond runs its pure genesis hook
+                // the consumer facet's code, read once: its pure genesis hook runs on a local copy
                 connectedScmContract
                     .facetAddressForSelector(
                         connectedScmContract.interface.getFunction(
@@ -521,7 +527,13 @@ export class P2pRuntimeHostRoot<
             throw new Error(
                 `State transition replay requirement ${stateTransitionReplayGas} exceeds MAX_TRANSACTION_GAS ${payload.config.MAX_TRANSACTION_GAS}`
             );
-        await LoggerUtils.logTimestamp(logger, "info", timeConfig);
+        // against the block the clock sync just read, not a second read of it
+        await LoggerUtils.logTimestamp(
+            logger,
+            "info",
+            timeConfig,
+            Clock.getSyncedBlockchainTime()
+        );
         steps.mark("clockAndChannelManagerReads");
         return localEvmCallGasLimit(
             disputeExecutionGasLimit,
@@ -562,7 +574,6 @@ export class P2pRuntimeHostRoot<
                 this.consumerFacetCode,
                 stateMachineContract.interface,
                 signer,
-                timeConfig,
                 disputeExecutionGasLimit
             );
         steps.mark("stateMachine");

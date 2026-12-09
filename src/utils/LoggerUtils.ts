@@ -1,14 +1,15 @@
 import { Codec, Type } from "./Codec";
+import { mergeAbis } from "./contractAbi";
 import { isEthersResult } from "./EthersResultProxy";
 import type { CustomEvmError } from "./evmErrorHandler";
 import { hash } from "./hash";
-import { localDiamondAbi } from "./localDiamond";
 import type { Logger, LogLevel } from "./logging/Logger";
 import { difference } from "./set";
+import { stateChannelManagerAbi } from "./stateChannelManager";
 import type { DoubleSignatureReport } from "@/cache";
-import Clock from "@/Clock";
+import Clock, { type BlockchainTime } from "@/Clock";
 import type { GasUsageRow } from "@/evm/gasUsage/GasUsageTable";
-import { Block, StateSnapshot, StateProof } from "@/models";
+import { Block, StateSnapshot } from "@/models";
 import type PeerProfile from "@/PeerProfile";
 import type Rpc from "@/rpc/Rpc";
 import type { NormalizedDisputeCommitment } from "@/stateManager/eventSync/EventSyncService";
@@ -32,6 +33,10 @@ import {
     Timestamp
 } from "@/types/types";
 import {
+    LocalDisputeExecutor__factory,
+    UtilityFacet__factory
+} from "@typechain-types";
+import {
     MessageStruct,
     MessageBlockStruct,
     SnapshotDataStruct
@@ -43,13 +48,14 @@ import {
     DisputeAuditingDataStruct,
     ReduceOutputStruct,
     BlockStruct,
-    BlockConfirmationStruct
+    BlockConfirmationStruct,
+    StateProofStruct
 } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import {
     DisputeFraudProofStruct,
     FraudProofStruct
 } from "@typechain-types/contracts/V1/types/ProofTypes";
-import { ethers, type BigNumberish } from "ethers";
+import { ethers, type BigNumberish, type InterfaceAbi } from "ethers";
 
 export type InitHandshakeMessage =
     | "request"
@@ -248,6 +254,27 @@ export class LoggerUtils {
         };
     }
 
+    /** A chain read sent as JSON-RPC: its method and, for a call, what it calls. */
+    static getChainReadMetadata(request: ethers.JsonRpcPayload) {
+        const [first] = Array.isArray(request.params) ? request.params : [];
+        const call =
+            request.method === "eth_call" &&
+            typeof first === "object" &&
+            first !== null
+                ? (first as { to?: unknown; data?: unknown; input?: unknown })
+                : undefined;
+        const data = call?.data ?? call?.input;
+        return {
+            method: request.method,
+            ...(call && ethers.isHexString(data)
+                ? this.getContractCallMetadata(
+                      data,
+                      typeof call.to === "string" ? call.to : undefined
+                  )
+                : {})
+        };
+    }
+
     /** Chain coordinates of one contract log. */
     static getContractLogMetadata(log: ethers.Log) {
         return {
@@ -270,7 +297,11 @@ export class LoggerUtils {
      */
     private static getFunctionName(functionSelector: FunctionSelector): string {
         this.functionNames ??= new Map(
-            localDiamondAbi
+            mergeAbis(
+                LocalDisputeExecutor__factory.abi as InterfaceAbi,
+                UtilityFacet__factory.abi as InterfaceAbi,
+                stateChannelManagerAbi
+            )
                 .filter((fragment) =>
                     ethers.FunctionFragment.isFunction(fragment)
                 )
@@ -360,14 +391,14 @@ export class LoggerUtils {
     static logDisputeInitiated(
         logger: Logger,
         dispute: DisputeStruct,
+        disputeHash: Hash,
         fraudProofs: FraudProofStruct[]
     ): void {
-        const disputeHash = hash(Codec.encode(dispute, Type.Dispute));
         const formattedHash = this.formatHash(disputeHash);
         const fraudProofDetails = this.getFraudProofMetadata(fraudProofs);
 
         logger.warn(`🚨 Dispute: ${formattedHash}`, {
-            dispute: this.getDisputeMetadata(dispute),
+            dispute: this.getDisputeMetadata(dispute, disputeHash),
             fraudProofs: fraudProofDetails
         });
     }
@@ -476,14 +507,17 @@ export class LoggerUtils {
         });
     }
 
+    /** Logs the clocks against `blockchainTime`, or against the latest block read now. */
     static async logTimestamp(
         logger: Logger,
         level: LogLevel = "info",
-        timeConfig?: TimeConfig
+        timeConfig?: TimeConfig,
+        blockchainTime?: BlockchainTime
     ): Promise<void> {
         const virtualClockBefore = Clock.getTimeInSeconds();
         const localClockBefore = Math.floor(new Date().getTime() / 1000);
-        const { timestamp, blockNumber } = await Clock.getBlockchainTime();
+        const { timestamp, blockNumber } =
+            blockchainTime ?? (await Clock.getBlockchainTime());
         const virtualClockAfter = Clock.getTimeInSeconds();
         const localClockAfter = Math.floor(new Date().getTime() / 1000);
         const network = await Clock.getBlockchainNetwork();
@@ -821,31 +855,35 @@ export class LoggerUtils {
         };
     }
 
-    static getStateProofMetadata(stateProof: StateProof) {
-        const milestones = stateProof.milestones.map(
-            (milestone, milestoneIndex) => ({
-                milestoneIndex,
-                confirmationsCount: milestone.blocks.length,
-                confirmations: milestone.blocks.map((block) =>
-                    this.getBlockMetadata(block)
-                )
-            })
-        );
-        const milestonesCount = milestones.length;
-        const latestBlockHeight =
-            milestones.at(-1)?.confirmations.at(-1)?.blockHeight ?? 0;
+    // per block only its bytes' hash and length -> no block decode for a log
+    static getStateProofMetadata(stateProof: StateProofStruct) {
         return {
-            latestBlockHeight,
-            milestonesCount,
-            milestones
+            milestonesCount: stateProof.milestones.length,
+            milestones: stateProof.milestones.map(
+                (milestone, milestoneIndex) => ({
+                    milestoneIndex,
+                    confirmationsCount: milestone.blockConfirmations.length,
+                    confirmations: milestone.blockConfirmations.map(
+                        (blockConfirmation) => ({
+                            blockHash: hash(
+                                blockConfirmation.signedBlock.encodedBlock
+                            ),
+                            encodedBlockByteLength: ethers.dataLength(
+                                blockConfirmation.signedBlock.encodedBlock
+                            ),
+                            signaturesCount: blockConfirmation.signatures.length
+                        })
+                    )
+                })
+            )
         };
     }
 
-    static getDisputeMetadata(dispute: DisputeStruct) {
-        const disputeHash = hash(Codec.encode(dispute, Type.Dispute));
+    // disputeHash only from a caller that has it -> no dispute re-encode for a log
+    static getDisputeMetadata(dispute: DisputeStruct, disputeHash?: Hash) {
         const postedAuditingData = dispute.postedAuditingData;
         return {
-            disputeHash,
+            ...(disputeHash ? { disputeHash } : {}),
             input: this.getDisputeInputMetadata(dispute.input),
             outputSnapshotDataHash: String(dispute.outputSnapshotDataHash),
             postedAuditingData
@@ -876,14 +914,7 @@ export class LoggerUtils {
             requireExistingDisputeWindow:
                 disputeInput.requireExistingDisputeWindow,
             timeout: this.getTimeoutStructMetadata(disputeInput.timeout),
-            stateProof: (() => {
-                const sp = StateProof.tryFrom(disputeInput.stateProof);
-                if (sp) return this.getStateProofMetadata(sp);
-                return {
-                    undecodable: true,
-                    milestonesCount: disputeInput.stateProof.milestones.length
-                };
-            })()
+            stateProof: this.getStateProofMetadata(disputeInput.stateProof)
         };
     }
 

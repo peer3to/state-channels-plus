@@ -27,7 +27,7 @@ import { TransportType } from "@/transport/TransportType";
 import { Status } from "@/types";
 import { Codec, SignatureUtils, Type, getChecksumAddress } from "@/utils";
 import { errorMessage } from "@/utils/errorMessage";
-import { interceptLocalGenesisHook } from "@test/fixtures/customRpc/harnessControl/services/mirror/MirrorService";
+import { interceptLocalGenesisHook } from "@test/fixtures/customRpc/harnessControl/services/chainReads/ChainReadsService";
 import type {
     BalanceStruct,
     OpenChannelStruct

@@ -41,7 +41,7 @@ describe("Unit: DisputeValidationService data availability and older disputes", 
             dispute.postedAuditingData = false;
             // a later check would also fail: the early counter ends the audit
             dispute.input.onChainSlashes = [randomAddress()];
-            const walks = await h.mirror.observe(0, "verifyMilestones");
+            const walks = await h.chainReads.observe(0, "verifyMilestones");
 
             const run = await h.dispute.auditDispute(0, dispute);
 
@@ -62,7 +62,7 @@ describe("Unit: DisputeValidationService data availability and older disputes", 
             expect(dispute.postedAuditingData).to.equal(true);
             dispute.postedAuditingData = false;
             dispute.input.onChainSlashes = [randomAddress()];
-            const walks = await h.mirror.observe(1, "verifyMilestones");
+            const walks = await h.chainReads.observe(1, "verifyMilestones");
 
             const run = await h.dispute.auditDispute(1, dispute);
 
@@ -122,7 +122,7 @@ describe("Unit: DisputeValidationService data availability and older disputes", 
                 pruned.prunedSnapshotHashes,
                 "the dispute's latest snapshot is unavailable"
             ).to.include(latest.stateSnapshotHash);
-            const walks = await h.mirror.observe(1, "verifyMilestones");
+            const walks = await h.chainReads.observe(1, "verifyMilestones");
 
             const run = await h.dispute.auditDispute(1, dispute);
 
@@ -165,7 +165,7 @@ describe("Unit: DisputeValidationService data availability and older disputes", 
                 pruned.prunedSnapshotHashes,
                 "the dispute's latest snapshot is unavailable"
             ).to.include(latest.stateSnapshotHash);
-            const walks = await h.mirror.observe(1, "verifyMilestones");
+            const walks = await h.chainReads.observe(1, "verifyMilestones");
 
             const run = await h.dispute.auditDispute(1, dispute, auditingData);
 
@@ -392,11 +392,11 @@ describe("Unit: DisputeValidationService data availability and older disputes", 
             const recorder = await h.rpcStub.recordEvidenceComparisons(
                 staged.auditorIndex
             );
-            const balance = await h.mirror.observe(
+            const balance = await h.chainReads.observe(
                 staged.auditorIndex,
                 "verifyBalanceInvariantCheckSnapshot"
             );
-            const trustedWalks = await h.mirror.observe(
+            const trustedWalks = await h.chainReads.observe(
                 staged.auditorIndex,
                 "verifyMilestonesFromTrustedStart"
             );
@@ -419,7 +419,7 @@ describe("Unit: DisputeValidationService data availability and older disputes", 
             expect(local.reads + chain.reads).to.equal(0);
             await balance.restore();
             // the audit ran: it walked the older proof from its final point
-            const trusted = (await trustedWalks.observation()).local;
+            const trusted = (await trustedWalks.observation()).chain;
             expect(trusted.reads).to.be.at.least(1);
             expect(trusted.answers.at(-1)).to.equal(true);
             await trustedWalks.restore();
@@ -503,11 +503,11 @@ describe("Unit: DisputeValidationService data availability and older disputes", 
             const recorder = await h.rpcStub.recordEvidenceComparisons(
                 staged.auditorIndex
             );
-            const balance = await h.mirror.observe(
+            const balance = await h.chainReads.observe(
                 staged.auditorIndex,
                 "verifyBalanceInvariantCheckSnapshot"
             );
-            const trustedWalks = await h.mirror.observe(
+            const trustedWalks = await h.chainReads.observe(
                 staged.auditorIndex,
                 "verifyMilestonesFromTrustedStart"
             );
@@ -530,7 +530,7 @@ describe("Unit: DisputeValidationService data availability and older disputes", 
             expect(local.reads + chain.reads).to.equal(0);
             await balance.restore();
             // the audit ran: it walked the older proof from its final point
-            const trusted = (await trustedWalks.observation()).local;
+            const trusted = (await trustedWalks.observation()).chain;
             expect(trusted.reads).to.be.at.least(1);
             expect(trusted.answers.at(-1)).to.equal(true);
             await trustedWalks.restore();
@@ -590,7 +590,7 @@ describe("Unit: DisputeValidationService data availability and older disputes", 
             expect(finalHeight ?? -1).to.be.greaterThan(
                 staged.anchor.blockHeight
             );
-            const walks = await h.mirror.observe(
+            const walks = await h.chainReads.observe(
                 staged.charlieIndex,
                 "verifyMilestones"
             );

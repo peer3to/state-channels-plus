@@ -45,7 +45,7 @@ holds no fork.
 - `installs the genesis it rebuilds from the genesis join block and the opening data`: UNIT-TEST-EVENT-HANDLER-2-Q270TR.P1, REQ-LIF-12-TSXRBG.T1.P1, UNIT-TEST-OPEN-NEGOTIATION-HELPERS-2-9KPZH4.P2
 - `installs a genesis that depends on the opening data the open signed`: UNIT-TEST-EVENT-HANDLER-2-Q270TR.P14, REQ-LIF-12-TSXRBG.T1.P12
 - `recovers a genesis join block it never received and installs`: UNIT-TEST-EVENT-HANDLER-2-Q270TR.P2, REQ-LIF-12-TSXRBG.T1.P2
-- `waits for the open's genesis join log in flight instead of recovering it from the chain`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P26, REQ-LIF-12-TSXRBG.T1.P7
+- `waits for the open's genesis join log in flight instead of recovering it from the chain`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P34, REQ-LIF-12-TSXRBG.T1.P7
 - `fails the event without aborting a runtime outside the opened set whose genesis join block stays unavailable`: UNIT-TEST-EVENT-HANDLER-2-Q270TR.P10, REQ-LIF-12-TSXRBG.T1.P5
 - `aborts a listed participant whose local genesis hook execution fails outside the EVM while the others install`: UNIT-TEST-EVENT-HANDLER-2-Q270TR.P16, REQ-LIF-12-TSXRBG.T1.P14
 - `installs the genesis the lower address signed although its mirror never stored the open's genesis join block`: UNIT-TEST-EVENT-HANDLER-2-Q270TR.P18, REQ-LIF-12-TSXRBG.T1.P16

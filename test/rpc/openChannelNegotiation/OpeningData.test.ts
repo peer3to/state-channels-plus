@@ -21,7 +21,7 @@ describe("OpenChannelNegotiationService opening data", function () {
 
         expect(result.proposalData).to.equal("0x");
         expect(result.derivationCalls).to.deep.equal([]);
-        // the proposer's hook runs on its local diamond
+        // the proposer's hook runs on its local copy of the consumer facet
         expect(result.chainGenesisCalls).to.equal(0);
         expect(result.outcomeStatus).to.equal("opened");
         expect(result.channelOpen).to.equal(true);
@@ -63,7 +63,7 @@ describe("OpenChannelNegotiationService opening data", function () {
             { amount: "700", data: "0x5678" }
         ]);
         expect(result.proposalData).to.equal(result.expectedData);
-        // the proposer's hook runs on its local diamond
+        // the proposer's hook runs on its local copy of the consumer facet
         expect(result.chainGenesisCalls).to.equal(0);
         expect(result.outcomeStatus).to.equal("opened");
         expect(result.channelOpen).to.equal(true);

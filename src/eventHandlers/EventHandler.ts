@@ -15,7 +15,21 @@ import {
     ForkId,
     Bytes
 } from "@/types/types";
-import { Codec, DetachedPromises, hash, Logger, Type } from "@/utils";
+import {
+    abortableSleep,
+    Codec,
+    DetachedPromises,
+    getDoublingDelayMs,
+    hash,
+    Logger,
+    Type
+} from "@/utils";
+import {
+    CHAIN_READ_RECHECK_MAX_DELAY_MS,
+    ChainReadFailedError,
+    readChain,
+    TIMEOUT_RECHECK_DELAY_MS
+} from "@/utils/chainRead";
 import { errorMessage } from "@/utils/errorMessage";
 import { tryHandleEvmError } from "@/utils/evmErrorHandler";
 import { LoggerUtils } from "@/utils/LoggerUtils";
@@ -30,6 +44,9 @@ import {
     DisputeConfirmationStruct
 } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import { keccak256, TransactionResponse, ZeroHash } from "ethers";
+
+/** A chain block number. */
+export type BlockNumber = number;
 
 export type EventCoordinate = {
     blockNumber: number;
@@ -73,13 +90,6 @@ export class EventHandler {
             channelId,
             forkId: stateSnapshot.forkId
         });
-
-        await this.diamondStateMachine.localDiamondContract.onChannelOpened(
-            channelId,
-            stateSnapshot,
-            coordinate.blockNumber,
-            coordinate.logIndex
-        );
 
         // the chain holds only the signed genesis hash, the authority for it
         const snapshotData = stateSnapshot.snapshotData;
@@ -149,7 +159,7 @@ export class EventHandler {
         );
 
         // This remains the single ethers-backed channel-event intake. After
-        // this handler finishes mirror/state updates, the runtime publishes
+        // this handler finishes state updates, the runtime publishes
         // the completed invocation on its typed event bus. Protocol services
         // subscribe there instead of owning duplicate provider listeners,
         // replay rules, ordering, and cleanup.
@@ -167,25 +177,31 @@ export class EventHandler {
             );
             return;
         }
-        const localDiamond = this.diamondStateMachine.localDiamondContract;
-        await localDiamond.onStateSnapshotUpdated(
-            channelId,
-            stateSnapshot,
-            coordinate.blockNumber,
-            coordinate.logIndex
-        );
-        // The mirror drops a snapshot older than one it already applied (a
-        // pinned read that resolves after a later event); membership then
-        // keeps the newer one too.
-        const mirrored = StateSnapshot.from(
-            await localDiamond.getStateSnapshot(channelId)
-        );
-        if (mirrored.hash !== StateSnapshot.from(stateSnapshot).hash) {
-            this.logger.debug(
-                "Ignoring a state snapshot older than the mirrored one",
-                { channelId, mirroredSnapshotHash: mirrored.hash }
+        // Membership publishes only a snapshot the chain still holds: a
+        // later update supersedes this event (a read at the head answers
+        // with it), and membership then keeps the later one.
+        // A snapshot without participants closes the channel and the chain
+        // deletes its snapshot then: nothing is left to compare it with.
+        const isClosing = stateSnapshot.snapshotData.participants.length === 0;
+        if (!isClosing) {
+            const held = await this.readAtHeadReaching(
+                coordinate.blockNumber,
+                async (blockTag) =>
+                    StateSnapshot.from(
+                        await this.stateManager.stateChannelManagerContract.getStateSnapshot(
+                            channelId,
+                            { blockTag }
+                        )
+                    )
             );
-            return;
+            if (!held) return;
+            if (held.hash !== StateSnapshot.from(stateSnapshot).hash) {
+                this.logger.debug(
+                    "Ignoring a state snapshot the chain no longer holds",
+                    { channelId, heldSnapshotHash: held.hash }
+                );
+                return;
+            }
         }
 
         this.stateManager.membershipService.publishOnChainSnapshot(
@@ -215,13 +231,6 @@ export class EventHandler {
             signedBlock,
             onChainTimestamp: timestamp
         });
-        await this.diamondStateMachine.localDiamondContract.onBlockCalldataPosted(
-            channelId,
-            commitmentHash,
-            sender,
-            signedBlock,
-            timestamp
-        );
         this.p2pEventHooks.onPostedCalldata?.();
 
         await this.stateManager.blockQueueManager.ingestPostedBlock({
@@ -246,6 +255,7 @@ export class EventHandler {
         if (inFlight) return inFlight;
 
         const handling = this.handleDisputeCommitted(
+            disputeHash,
             channelId,
             disputeConfirmation,
             disputeCreationTimestamp,
@@ -268,26 +278,15 @@ export class EventHandler {
         timestamp: Timestamp
     ): Promise<void> {
         this.stateManager.membershipService.observeOnChainSlash(participant);
-        await this.diamondStateMachine.localDiamondContract.onOnChainSlashAdded(
-            channelId,
-            participant,
-            timestamp
-        );
         this.stateManager.p2pManager.disconnectAndBlacklistPeerByEvmAddress(
             participant
         );
         const latestFork = this.stateManager.forkId;
-        let isDisputed =
-            await this.diamondStateMachine.localDiamondContract.isForkDisputed(
+        const isDisputed =
+            await this.stateManager.validationService.isForkDisputedOnChain(
                 channelId,
                 latestFork
             );
-        if (!isDisputed)
-            isDisputed =
-                await this.stateManager.stateChannelManagerContract.isForkDisputed(
-                    channelId,
-                    latestFork
-                );
         const participants = await this.diamondStateMachine.getParticipants();
         if (!isDisputed && participants.includes(participant.toString())) {
             await this.stateManager.disputeManager.dispute(latestFork);
@@ -304,16 +303,6 @@ export class EventHandler {
     ): Promise<void> {
         // The fork's dispute window is over; its evidence comparison with it.
         this.stateManager.disputeManager.clearCache(forkId);
-        // sync LocalDiamond state
-        await this.diamondStateMachine.localDiamondContract.onDisputeReducedResultCommitted(
-            channelId,
-            forkId,
-            reducedForkId,
-            reductionTimestamp,
-            reducer,
-            coordinate.blockNumber,
-            coordinate.logIndex
-        );
 
         // Event synchronization remains pending while reduction validation and
         // any companion dispute-event recovery settle.
@@ -325,30 +314,11 @@ export class EventHandler {
         );
     }
 
-    async onWithdrawalsUpdated(
-        channelId: ChannelId,
-        totalWithdrawals: any,
-        coordinate: EventCoordinate
-    ): Promise<void> {
-        await this.diamondStateMachine.localDiamondContract.onWithdrawalsUpdated(
-            channelId,
-            totalWithdrawals,
-            coordinate.blockNumber,
-            coordinate.logIndex
-        );
-    }
-
     async onChannelStorageCleared(
         channelId: ChannelId,
         firstPrunedInboundMessageBlockHash: Hash,
         coordinate: EventCoordinate
     ): Promise<void> {
-        await this.diamondStateMachine.localDiamondContract.onChannelStorageCleared(
-            channelId,
-            firstPrunedInboundMessageBlockHash,
-            coordinate.blockNumber,
-            coordinate.logIndex
-        );
         this.stateManager.membershipService.resetEligibility();
     }
 
@@ -363,17 +333,6 @@ export class EventHandler {
         // next audit of this fork compares again.
         this.stateManager.disputeManager.clearCache(forkId);
         this.stateManager.membershipService.observeOnChainSlash(disputer);
-        await this.diamondStateMachine.localDiamondContract.onOnChainSlashAdded(
-            channelId,
-            disputer,
-            blockTimestamp
-        );
-        await this.diamondStateMachine.localDiamondContract.onDisputeKilled(
-            channelId,
-            forkId,
-            disputer,
-            disputeHash
-        );
 
         // Log dispute killed event
         // Note: The kill reason is logged earlier when validation fails in onDisputeCommitted
@@ -416,10 +375,6 @@ export class EventHandler {
             messageBlock,
             messageBlockHash
         );
-        await this.diamondStateMachine.localDiamondContract.onInboundMessagesProcessed(
-            channelId,
-            messageBlock
-        );
 
         // A delivered join event publishes eligibility before later gossip.
         this.stateManager.membershipService.observeInboundMembership(
@@ -428,10 +383,10 @@ export class EventHandler {
     }
 
     /**
-     * The genesis the consumer facet's pure hook derives, on the local
-     * diamond, from the open's genesis JOIN block and its opening data. The
-     * block is read by the hash the chain's snapshot names, so a mirror that
-     * missed it only costs a recovery from the chain's logs.
+     * The genesis the consumer facet's pure hook derives, on a local copy of
+     * its code, from the open's genesis JOIN block and its opening data. The
+     * block is read by the hash the chain's snapshot names, so local storage
+     * that missed it only costs a recovery from the chain's logs.
      */
     private async rebuildGenesisState(
         channelId: ChannelId,
@@ -453,9 +408,21 @@ export class EventHandler {
             )
         );
         return deriveGenesisState(
-            this.diamondStateMachine.localDiamondContract,
+            this.diamondStateMachine.localGenesisHook,
             joins,
             openingData
+        );
+    }
+
+    /**
+     * An event of `blockNumber` that changes the pending set was handled in
+     * order by the event pipeline. The pending-set pin moves only through this:
+     * a direct call of a handler (the spectator's snapshot fetch at the head)
+     * does not.
+     */
+    public observePendingSetChangedAt(blockNumber: BlockNumber): void {
+        this.stateManager.membershipService.observePendingSetChangedAt(
+            blockNumber
         );
     }
 
@@ -463,7 +430,7 @@ export class EventHandler {
         channelId: ChannelId,
         stateSnapshot: StateSnapshotStruct
     ): Promise<void> {
-        // TODO - gate this TS handler by ascending (blockNumber, logIndex); the local-EVM mirror already does
+        // TODO - gate this TS handler by ascending (blockNumber, logIndex): snapshot events are handled in delivery order, and the chain's held snapshot decides
 
         const updatedSnapshot = StateSnapshot.from(stateSnapshot);
         const knownSnapshot =
@@ -575,6 +542,7 @@ export class EventHandler {
     }
 
     private async handleDisputeCommitted(
+        disputeHash: Hash,
         channelId: ChannelId,
         disputeConfirmation: DisputeConfirmationStruct,
         disputeCreationTimestamp: Timestamp,
@@ -589,8 +557,11 @@ export class EventHandler {
         );
         const forkId = dispute.input.forkId;
 
-        const disputeMeta = LoggerUtils.getDisputeMetadata(dispute);
-        const formattedHash = LoggerUtils.formatHash(disputeMeta.disputeHash);
+        const disputeMeta = LoggerUtils.getDisputeMetadata(
+            dispute,
+            disputeHash
+        );
+        const formattedHash = LoggerUtils.formatHash(disputeHash);
         this.logger.info(`✅ Dispute received: ${formattedHash}`, {
             dispute: disputeMeta,
             isFinal: isFinal,
@@ -598,15 +569,6 @@ export class EventHandler {
             windowCreationTimestamp,
             auditingDataPosted: disputeAuditingData ? true : false
         });
-
-        // sync LocalDiamond state
-        await this.diamondStateMachine.localDiamondContract.onDisputeCommitted(
-            channelId,
-            dispute,
-            disputeCreationTimestamp,
-            isFinal,
-            windowCreationTimestamp
-        );
 
         const window = await this.getRelevantWindow(
             channelId,
@@ -676,14 +638,14 @@ export class EventHandler {
                 }
 
                 const outputSnapshotData =
-                    await this.diamondStateMachine.localDiamondContract.computeDisputeOutputSnapshotData.staticCall(
+                    await this.diamondStateMachine.localDisputeExecutor.computeDisputeOutputSnapshotData.staticCall(
                         dispute.input,
                         latestSnapshot.toStruct(),
                         latestStateMachineState,
                         inboundMessageBlocks
                     );
                 const disputeOutputState =
-                    await this.diamondStateMachine.localDiamondContract.computeDisputeOutputState.staticCall(
+                    await this.diamondStateMachine.localDisputeExecutor.computeDisputeOutputState.staticCall(
                         dispute.input,
                         latestSnapshot.toStruct(),
                         latestStateMachineState,
@@ -822,7 +784,7 @@ export class EventHandler {
                     { channelId, forkId, dispute: disputeMeta }
                 );
                 throw new Error(
-                    `Dispute audit failed without fraud proof: ${disputeMeta.disputeHash}`
+                    `Dispute audit failed without fraud proof: ${disputeHash}`
                 );
             }
 
@@ -840,10 +802,14 @@ export class EventHandler {
             // concurrently with its own upload. Slashes its own dispute misses
             // are applied in the next fork.
             if (this.storage.disputes.didIDispute(forkId))
-                await this.stateManager.disputeManager.killDispute(dispute);
+                await this.stateManager.disputeManager.killDispute(
+                    dispute,
+                    disputeHash
+                );
             else
                 await this.stateManager.disputeManager.dispute(forkId, {
                     kill: dispute,
+                    killHash: disputeHash,
                     latestStateProof
                 });
             return;
@@ -887,6 +853,78 @@ export class EventHandler {
     }
 
     /**
+     * `read` pinned to `blockNumber`, or undefined when the handler is
+     * disposed first. Logs arrive from every RPC node but a read goes to one,
+     * so the node is waited for until it reaches the block.
+     */
+    public async readAtBlock<T>(
+        blockNumber: BlockNumber,
+        read: (blockTag: BlockNumber) => Promise<T>
+    ): Promise<T | undefined> {
+        if (!(await this.readAtBlockHeadWait(blockNumber))) return undefined;
+        return read(blockNumber);
+    }
+
+    /**
+     * `read` pinned to the chain's head, once the head reaches `blockNumber`,
+     * or undefined when the handler is disposed first. Logs arrive from every
+     * RPC node but a read goes to one, so a node behind the event is waited
+     * for, never trusted. A read that gets no answer (a `ChainReadFailedError`:
+     * the head read, the head wait or `read` itself) is no verdict: the wait
+     * and the read run again after a doubling delay, until the node answers
+     * or the handler is disposed. The event stays unfinished meanwhile, so
+     * the block's watermark holds. A revert is an answer and throws.
+     */
+    private async readAtHeadReaching<T>(
+        blockNumber: BlockNumber,
+        read: (blockTag: BlockNumber) => Promise<T>
+    ): Promise<T | undefined> {
+        const eventSyncService = this.stateManager.eventSyncService;
+        for (let failedReads = 0; ; failedReads++) {
+            try {
+                for (;;) {
+                    const reached = await this.readAtBlockHeadWait(blockNumber);
+                    if (!reached) return undefined;
+                    const result = await eventSyncService.readAtHead(
+                        (blockTag) => readChain(() => read(blockTag)),
+                        blockNumber
+                    );
+                    if (result.blockNumber >= blockNumber) return result.value;
+                }
+            } catch (error) {
+                if (!(error instanceof ChainReadFailedError)) throw error;
+                const delayMs = getDoublingDelayMs(
+                    TIMEOUT_RECHECK_DELAY_MS,
+                    CHAIN_READ_RECHECK_MAX_DELAY_MS,
+                    failedReads
+                );
+                // one warning per wait, not one per attempt
+                this.logger[failedReads === 0 ? "warn" : "debug"](
+                    "A chain read of the event got no answer; reading again",
+                    { blockNumber, delayMs, error: errorMessage(error) }
+                );
+                await abortableSleep(delayMs, this.disposal.signal);
+                if (this.disposal.signal.aborted) return undefined;
+            }
+        }
+    }
+
+    private async readAtBlockHeadWait(
+        blockNumber: BlockNumber
+    ): Promise<boolean> {
+        while (
+            !(await this.stateManager.eventSyncService.waitForChainHead(
+                blockNumber,
+                this.stateManager.timeConfig.agreementTime * 1000,
+                this.disposal.signal
+            ))
+        ) {
+            if (this.disposal.signal.aborted) return false;
+        }
+        return true;
+    }
+
+    /**
      * The on-chain window of a relevant dispute, or undefined for one that is
      * not. A dispute is relevant on the current fork, or when final and it
      * completes an operation after its locally computed candidate changed the
@@ -898,7 +936,7 @@ export class EventHandler {
      * while its event waited to be handled. Logs arrive from every RPC node
      * but the read goes to one: a missing window counts only at a read at or
      * after the event's block, so a node behind it is waited for, never
-     * trusted. A window that exists is acted on at once.
+     * trusted. A window that exists at such a read is acted on at once.
      */
     private async getRelevantWindow(
         channelId: ChannelId,
@@ -912,24 +950,12 @@ export class EventHandler {
                 this.stateManager.reductionManager.hasOperation(forkId));
         if (!isTracked) return undefined;
         const contract = this.stateManager.stateChannelManagerContract;
-        const latest = await contract.isKillPeriodExpired(channelId, forkId);
-        if (latest.windowExists) return latest;
-        const eventSyncService = this.stateManager.eventSyncService;
-        const readWindow = () =>
-            eventSyncService.readAtHead((blockTag) =>
+        const window = await this.readAtHeadReaching(
+            coordinate.blockNumber,
+            (blockTag) =>
                 contract.isKillPeriodExpired(channelId, forkId, { blockTag })
-            );
-        let read = await readWindow();
-        while (read.blockNumber < coordinate.blockNumber) {
-            await eventSyncService.waitForChainHead(
-                coordinate.blockNumber,
-                this.stateManager.timeConfig.agreementTime * 1000,
-                this.disposal.signal
-            );
-            if (this.disposal.signal.aborted) return undefined;
-            read = await readWindow();
-        }
-        const window = read.value;
+        );
+        if (window === undefined) return undefined;
         if (window.windowExists) return window;
         this.logger.warn(
             "Ignoring a dispute whose window the chain already cleared",
@@ -949,7 +975,8 @@ export class EventHandler {
             forkId,
             storage: this.storage,
             p2pEventHooks: this.p2pEventHooks,
-            diamondStateMachine: this.diamondStateMachine,
+            stateChannelManagerContract:
+                this.stateManager.stateChannelManagerContract,
             logger: this.logger
         });
     }

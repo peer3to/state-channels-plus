@@ -148,8 +148,8 @@ The proxy's fallback forwards every unmatched selector to the integrator's consu
 would be drainable. Decide: a framework-level guard, or a documented integrator obligation with
 review guidance. See [enforcement/contracts.md](../specification/enforcement/contracts.md). The SDK
 reads the consumer facet's address with `facetAddressForSelector(openChannelGenesis)` and runs the
-hook on a local copy through the local diamond's fallback, so a guard must keep that lookup naming
-the consumer facet and the local fallback routing the hook.
+hook directly on a local copy of that code, so a guard must keep that lookup naming the consumer
+facet and the hook callable on the facet itself.
 
 <a id="oq-19-y8fdqx"></a>
 
@@ -236,7 +236,7 @@ next-author refusal clause marked as this open decision.
 
 Grouped smaller items, each a code TODO or observed race: the TypeScript
 `onStateSnapshotUpdated` handler is not `(blockNumber, logIndex)`-ordered, unlike the
-LocalDiamond mirror; and kill/counter-dispute sequencing (see [`OQ-1-NTJBA1` (Remaining dispute economics and timing policy)](../specification/open-questions.md#oq-1-ntjba1)). See
+local mirror; and kill/counter-dispute sequencing (see [`OQ-1-NTJBA1` (Remaining dispute economics and timing policy)](../specification/open-questions.md#oq-1-ntjba1)). See
 [runtime/sdk.md](../specification/runtime/sdk.md) and
 [disputes/dispute-processing.md](../specification/disputes/dispute-processing.md).
 

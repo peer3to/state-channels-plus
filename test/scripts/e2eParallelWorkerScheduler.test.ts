@@ -2097,7 +2097,11 @@ describe("distributed worker scheduler", function () {
                 .readFileSync(logPath, "utf8")
                 .trim()
                 .split("\n");
-            const projectCache = path.resolve("cache", "node-compile-cache");
+            const projectCache = path.resolve(
+                "node_modules",
+                ".cache",
+                "node-compile-cache"
+            );
             expect(cacheDirs).to.deep.equal([projectCache, projectCache]);
         } finally {
             if (inherited !== undefined)

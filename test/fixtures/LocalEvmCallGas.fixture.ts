@@ -1,7 +1,6 @@
 // @spec-test-coverage-ignore: shared fixture triggers production behavior; executable evidence belongs to its calling test declarations
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
 import { EvmStateMachine, type AContractExecutor } from "@/evm";
-import { resolveTestTimeConfig } from "@test/harness/core/testTimeConfig";
 import { MathStateMachine__factory } from "@typechain-types";
 import type { TransactionStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 import { ethers } from "hardhat";
@@ -125,7 +124,7 @@ export async function deployMathMachine(
 /**
  * The runtime's state machine over `executor` for the machine at
  * `machineAddress`, built by the production factory: a second Math machine
- * serves the local diamond.
+ * serves the local dispute executor.
  */
 export async function createDiamondStateMachine(
     executor: AContractExecutor,
@@ -142,7 +141,6 @@ export async function createDiamondStateMachine(
             "0x",
             machineInterface,
             ethers.Wallet.createRandom(ethers.provider),
-            resolveTestTimeConfig(),
             3_000_000
         );
     return evmDiamondStateMachine;

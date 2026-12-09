@@ -13,6 +13,7 @@ import type {
     SumResponse
 } from "@test/fixtures/customRpc/PingPongRpcManifest";
 import {
+    accountWallet,
     slotAccountIndex,
     slotDeployerIndex,
     slotDeployerSigner
@@ -23,11 +24,9 @@ import {
     createOpenChannelTestObject
 } from "@test/test_utils/testHelpers";
 import {
+    slotNodeOrOwn,
     startDiscoveryRegistry,
-    startHardhatNode,
-    waitForHardhatNode,
-    type DiscoveryHandle,
-    type NodeHandle
+    type DiscoveryHandle
 } from "@test/utils/nodeInfra";
 import { waitFor } from "@test/utils/waitFor";
 import { MathStateMachine, MathStateMachine__factory } from "@typechain-types";
@@ -35,7 +34,6 @@ import { expect } from "chai";
 import { BytesLike, ContractFactory, Signer, ethers } from "ethers";
 import path from "node:path";
 
-let hardhatNodeUrl = process.env.HARDHAT_NODE_URL;
 let localDiscoveryRegistryUrl = process.env.LOCAL_DISCOVERY_REGISTRY_URL;
 
 const TEST_TIME_CONFIG = {
@@ -47,26 +45,12 @@ const TEST_TIME_CONFIG = {
 const TEST_PROTOCOL_TIMEOUT_MS = protocolEventTimeoutMs(TEST_TIME_CONFIG, {
     withFirstBlockGrace: true
 });
-const DEFAULT_HARDHAT_MNEMONIC =
-    "test test test test test test test test test test test junk";
-
 const PING_PONG_MANIFEST = path.resolve(
     __dirname,
     "../customRpc/PingPongRpcManifest.ts"
 );
 
 type PingPeer = P2pInstance<MathStateMachine, P2pRuntimeHostRoot<PingPongRpc>>;
-
-function walletAt(
-    index: number,
-    provider: ethers.Provider
-): ethers.HDNodeWallet {
-    return ethers.HDNodeWallet.fromPhrase(
-        DEFAULT_HARDHAT_MNEMONIC,
-        undefined,
-        `m/44'/60'/0'/0/${index}`
-    ).connect(provider) as ethers.HDNodeWallet;
-}
 
 /** Deploys a fresh local MathStateMachine and returns its address. */
 async function deployLocalStateMachine(signer: Signer): Promise<string> {
@@ -92,31 +76,26 @@ export async function assertCustomRpcRuntimeFlow(
     runSdkInThread: boolean
 ): Promise<void> {
     const peers: PingPeer[] = [];
-    let nodeHandle: NodeHandle | undefined;
+    let stopNode = (): void => {};
     let discoveryHandle: DiscoveryHandle | undefined;
     let provider: ethers.JsonRpcProvider | undefined;
     try {
-        if (hardhatNodeUrl) await waitForHardhatNode(hardhatNodeUrl);
-        else {
-            nodeHandle = await startHardhatNode();
-            hardhatNodeUrl = nodeHandle.url;
-        }
+        const node = await slotNodeOrOwn();
+        stopNode = node.stop;
+        const hardhatNodeUrl = node.url;
         if (!localDiscoveryRegistryUrl) {
             discoveryHandle = await startDiscoveryRegistry();
             localDiscoveryRegistryUrl = discoveryHandle.url;
-        }
-        if (!hardhatNodeUrl) {
-            throw new Error("Hardhat node URL is not initialized");
         }
         if (!localDiscoveryRegistryUrl) {
             throw new Error("Local discovery registry URL is not initialized");
         }
         provider = new ethers.JsonRpcProvider(hardhatNodeUrl);
         const deployerSigner = slotDeployerSigner(
-            walletAt(slotDeployerIndex(), provider)
+            accountWallet(slotDeployerIndex(), provider)
         );
-        const peer0Wallet = walletAt(slotAccountIndex(0), provider);
-        const peer1Wallet = walletAt(slotAccountIndex(1), provider);
+        const peer0Wallet = accountWallet(slotAccountIndex(0), provider);
+        const peer1Wallet = accountWallet(slotAccountIndex(1), provider);
         const peer0Address = peer0Wallet.address;
         const peer1Address = peer1Wallet.address;
 
@@ -316,8 +295,7 @@ export async function assertCustomRpcRuntimeFlow(
         if (!runSdkInThread) await LocalDiscoveryServer.cleanup();
         provider?.destroy();
         discoveryHandle?.stop();
-        nodeHandle?.stop();
-        if (nodeHandle) hardhatNodeUrl = undefined;
+        stopNode();
         if (discoveryHandle) localDiscoveryRegistryUrl = undefined;
     }
 }

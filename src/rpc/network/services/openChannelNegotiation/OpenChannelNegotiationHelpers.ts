@@ -1,7 +1,7 @@
+import type { LocalGenesisHook } from "@/ADiamondStateMachine";
 import type { LobbyMatch } from "@/rpc/network/services/lobbyMatching/LobbyMatchingTypes";
 import { getChecksumAddress } from "@/utils";
 import { isLocalEvmExecutionFailure } from "@/utils/evmErrorHandler";
-import type { StateChannelManagerInterface } from "@typechain-types";
 import type {
     JoinChannelStruct,
     OpenChannelStruct
@@ -160,17 +160,16 @@ export function openChannelJoins(
 
 /**
  * The genesis the consumer facet's pure hook derives from these joins, run on
- * the local diamond (a local copy of the consumer facet's code, no chain
- * call), or undefined when it fails inside the EVM. A failure outside the
+ * a local copy of the consumer facet's code (no chain call), or undefined when it fails inside the EVM. A failure outside the
  * EVM (the executor) rethrows.
  */
 export async function deriveGenesisState(
-    localDiamond: Pick<StateChannelManagerInterface, "openChannelGenesis">,
+    localGenesisHook: LocalGenesisHook,
     joins: JoinChannelStruct[],
     openingData: BytesLike
 ): Promise<string | undefined> {
     try {
-        return await localDiamond.openChannelGenesis(joins, openingData);
+        return await localGenesisHook.openChannelGenesis(joins, openingData);
     } catch (error) {
         // inside the EVM (a revert, or out of gas under the same local cap on
         // every runtime) no genesis derives; a failure outside it rethrows
@@ -184,11 +183,11 @@ export async function deriveGenesisState(
  * consumer facet's hook derives, and that genesis.
  */
 export async function buildOpenChannel(
-    localDiamond: Pick<StateChannelManagerInterface, "openChannelGenesis">,
+    localGenesisHook: LocalGenesisHook,
     terms: Omit<OpenChannelStruct, "genesisStateHash">
 ): Promise<{ openChannel: OpenChannelStruct; encodedGenesisState: string }> {
     const encodedGenesisState = await deriveGenesisState(
-        localDiamond,
+        localGenesisHook,
         openChannelJoins(terms),
         terms.data
     );
