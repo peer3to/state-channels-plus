@@ -51,3 +51,4 @@ Admission and atomic deposit
 - [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P30` — a rejoined participant's new slash is recorded with its own timestamp
 - [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P31` — a joiner without a slash leaves the recorded slashes unchanged
 - [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P32` — a join whose deposit fails keeps the joiner's recorded slash
+- [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P33` — the joiner's slash is the first recorded one: every other slash moves up and keeps its timestamp and order

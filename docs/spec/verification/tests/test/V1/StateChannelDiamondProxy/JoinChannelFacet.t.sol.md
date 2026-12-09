@@ -46,6 +46,7 @@ again with the new timestamp, and a join whose deposit fails keeps the joiner's 
 - `test_joinChannel_disputedForkRejectionNamesChannelAndFork`: UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P24
 - `test_topUpBalance_disputedForkRejected`: UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P26
 - `test_joinChannel_dropsOnlyTheJoinersOldSlash`: REQ-FP-10-P8EG4H.T1.P7, UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P29
+- `test_joinChannel_dropsTheJoinersSlashWhenItIsTheFirst`: REQ-FP-10-P8EG4H.T1.P7, UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P33
 - `test_joinChannel_rejoinedPlayerCanBeSlashedAgain`: REQ-FP-10-P8EG4H.T1.P8, UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P30
 - `test_joinChannel_joinerWithoutSlash_keepsTheSlashes`: UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P31
 - `test_joinChannel_failedDeposit_keepsTheJoinersOldSlash`: REQ-FP-10-P8EG4H.T1.P9, UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P32

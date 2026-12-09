@@ -99,6 +99,7 @@ contract JoinChannelFacetTest is Test {
     uint256 internal constant JOINER_PK = 0xCAFE;
     bytes32 internal constant CHANNEL_ID = keccak256("join-after-slash");
     bytes32 internal constant FORK_ID = keccak256("join-after-slash-fork");
+    bytes32 internal constant FIRST_SLASH_CHANNEL_ID = keccak256("join-after-first-slash");
     bytes32 internal constant THRESHOLD_CHANNEL_ID = keccak256("join-threshold-set-of-two");
     bytes32 internal constant THRESHOLD_FORK_ID = keccak256("join-threshold-set-of-two-fork");
     bytes32 internal constant DISPUTED_CHANNEL_ID = keccak256("join-onto-disputed-fork-channel");
@@ -158,6 +159,29 @@ contract JoinChannelFacetTest is Test {
         assertEq(slashes[1].participant, later);
         assertEq(slashes[1].timestamp, seededAt + 2);
         assertTrue(harness.depositCalled());
+    }
+
+    /// No slash is recorded before the joiner's, so every other one moves.
+    function test_joinChannel_dropsTheJoinersSlashWhenItIsTheFirst() public {
+        address[] memory participants = new address[](1);
+        participants[0] = vm.addr(ELIGIBLE_PK);
+        harness.seedChannel(FIRST_SLASH_CHANNEL_ID, FORK_ID, participants, vm.addr(JOINER_PK));
+        uint256 seededAt = harness.getOnChainSlashes(FIRST_SLASH_CHANNEL_ID)[0].timestamp;
+        address second = address(0x5EC0);
+        address third = address(0x7412D);
+        vm.warp(seededAt + 1);
+        harness.slash(FIRST_SLASH_CHANNEL_ID, second);
+        vm.warp(seededAt + 2);
+        harness.slash(FIRST_SLASH_CHANNEL_ID, third);
+
+        _join(FIRST_SLASH_CHANNEL_ID, FORK_ID);
+
+        OnChainSlash[] memory slashes = harness.getOnChainSlashes(FIRST_SLASH_CHANNEL_ID);
+        assertEq(slashes.length, 2);
+        assertEq(slashes[0].participant, second);
+        assertEq(slashes[0].timestamp, seededAt + 1);
+        assertEq(slashes[1].participant, third);
+        assertEq(slashes[1].timestamp, seededAt + 2);
     }
 
     function test_joinChannel_rejoinedPlayerCanBeSlashedAgain() public {

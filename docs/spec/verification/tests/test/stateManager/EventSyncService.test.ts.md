@@ -95,8 +95,8 @@ listener is left behind.
 - `a slashed player's rejoin drops its old slash on the chain and from the handled slashes`: REQ-FP-10-P8EG4H.T1.P10, UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P34
 - `a JOIN log handled after a newer slash of the same player keeps the slash`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P35
 - `an older ChainSlashed log handled after the rejoin's JOIN stays dropped`: REQ-FP-10-P8EG4H.T1.P11, UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P36
-- `an older DisputeKilled log handled after the rejoin's JOIN stays dropped`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P37
-- `slash recovery after a rejoin adds only the new offender`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P38
-- `a membership read pinned before the rejoin does not bring the old slash back`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P39
+- `an older DisputeKilled log handled after the rejoin's JOIN stays dropped`: REQ-FP-10-P8EG4H.T1.P11, UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P37
+- `slash recovery after a rejoin adds only the new offender`: REQ-FP-10-P8EG4H.T1.P12, UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P38
+- `a membership read pinned before the rejoin does not bring the old slash back`: REQ-FP-10-P8EG4H.T1.P13, UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P39
 - `a player slashed again after its rejoin stays slashed when the logs arrive newest slash first and JOIN last`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P40
 - `in-flight dispute log fails before storing its dispute → recovery rejects with that failure, also on a second call`: UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P23, REQ-CHAINOBS-3-N137ZP.T1.P23
