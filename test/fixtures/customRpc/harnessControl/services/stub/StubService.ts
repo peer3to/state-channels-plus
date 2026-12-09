@@ -77,6 +77,7 @@ import {
     JsonRpcApiProvider,
     makeError,
     type Log,
+    type Provider,
     resolveAddress,
     toQuantity,
     type TransactionRequest,
@@ -469,18 +470,27 @@ async function withRevertData(
     const blockNumber = (error as { receipt?: { blockNumber?: number } })
         .receipt?.blockNumber;
     if (!blockNumber) return error;
+    return (
+        (await replayMinedRevert(
+            tx.provider,
+            { from: tx.from, to: tx.to, data: tx.data, value: tx.value },
+            blockNumber
+        )) ?? error
+    );
+}
+
+/** error of `request` replayed by `eth_call` at the block before `minedAt` (a read), null when it passes */
+export async function replayMinedRevert(
+    provider: Provider,
+    request: TransactionRequest,
+    minedAt: number
+): Promise<unknown> {
     try {
-        await tx.provider.call({
-            from: tx.from,
-            to: tx.to,
-            data: tx.data,
-            value: tx.value,
-            blockTag: blockNumber - 1
-        });
+        await provider.call({ ...request, blockTag: minedAt - 1 });
     } catch (replayError) {
         return replayError;
     }
-    return error;
+    return null;
 }
 
 export type DisputeSubmissionFailureSpec = {

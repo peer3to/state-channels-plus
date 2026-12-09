@@ -544,6 +544,17 @@ Stage B, on the node binary that stores the stub at `0x…0800` and `0x…0101` 
 
 Limits: the real verifier's local run is not covered here; it is the farm's poker flows. A plain read of storage at an address that holds the stub is answered from proof, as the node would answer it, because the code is not read for it.
 
+## Test timing inputs — 2026-11-23
+
+Approved by Luke 2026-11-23: the E36 case "omitted data,
+a heavy middle block followed by a block that does not link to it in an earlier milestone, every
+auditor's first kill sent with 13/32 of its estimate" in `E2E-MilestoneProofStart.test.ts` stages its
+chain anchor with `evidenceTime` 30 instead of the default 12. Every auditor's first kill is mined
+and reverts by design, and the mined revert plus the resend took about 15 s on the farm, which
+overran 12 s. No oracle changed. The case now reads "sent with 39/64 of its estimate": the send
+headroom fell from 50 to 30 percent on `dev`, and the test keeps the gas it sends (13/32 of the
+estimate plus 50 percent) by dividing the 30 percent out.
+
 ## Test timing inputs — 2026-11-21
 
 Engineer decision (Luke, 2026-11-21, PR #606), standing: a parachain test whose `evidenceTime` is
