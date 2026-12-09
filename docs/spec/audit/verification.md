@@ -551,7 +551,9 @@ a heavy middle block followed by a block that does not link to it in an earlier 
 auditor's first kill sent with 13/32 of its estimate" in `E2E-MilestoneProofStart.test.ts` stages its
 chain anchor with `evidenceTime` 30 instead of the default 12. Every auditor's first kill is mined
 and reverts by design, and the mined revert plus the resend took about 15 s on the farm, which
-overran 12 s. No oracle changed.
+overran 12 s. No oracle changed. The case now reads "sent with 39/64 of its estimate": the send
+headroom fell from 50 to 30 percent on `dev`, and the test keeps the gas it sends (13/32 of the
+estimate plus 50 percent) by dividing the 30 percent out.
 
 ## Test timing inputs — 2026-11-21
 

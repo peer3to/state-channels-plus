@@ -5,6 +5,7 @@ import {
 } from "@/types/sol-enums";
 import type { ForkId } from "@/types/types";
 import { Codec, hash, Type } from "@/utils";
+import { GAS_ESTIMATE_HEADROOM_PERCENT } from "@/utils/gas";
 import { hash as randomHash, hexString } from "@test/factory";
 import {
     assertColludersKilledByConflict,
@@ -543,7 +544,7 @@ describe("E2E: dispute validation / milestone proof start", function () {
             expect(Number(counter.blockIndex)).to.equal(1);
         });
 
-        it("E36: omitted data, a heavy middle block followed by a block that does not link to it in an earlier milestone, every auditor's first kill sent with 13/32 of its estimate → an under-funded kill is mined and reverts in the decode guard, an auditor's kill lands, the submitter is slashed and no auditor is", async function () {
+        it("E36: omitted data, a heavy middle block followed by a block that does not link to it in an earlier milestone, every auditor's first kill sent with 39/64 of its estimate → an under-funded kill is mined and reverts in the decode guard, an auditor's kill lands, the submitter is slashed and no auditor is", async function () {
             const h = TestSession.getHarness();
             // the kill period covers a mined under-funded kill and its resend
             const { forkId, anchorHeight } = await stageChainAnchor(h, 0, {
@@ -555,14 +556,17 @@ describe("E2E: dispute validation / milestone proof start", function () {
             expect(startHeight).to.equal(anchorHeight + 1);
             const submitter = leader.index;
             const auditors = otherPeers(h, submitter);
-            // every auditor's first kill gets 13/32 of its estimate -> mid guard band on both chains
+            // every auditor's first kill is sent with 39/64 of its estimate -> mid guard band on both chains.
+            // This kill replays no transition, so it is sent at the scaled estimate plus
+            // GAS_ESTIMATE_HEADROOM_PERCENT: the (100 + headroom) denominator cancels that headroom.
             const scaled = [];
             for (const auditor of auditors)
                 scaled.push(
                     await h.rpcStub.scaleReplayGasEstimates(auditor, {
                         methods: ["applyDisputeFraudProofs", "multicall"],
-                        numerator: 13,
-                        denominator: 32,
+                        numerator: 39 * 100,
+                        denominator:
+                            64 * (100 + Number(GAS_ESTIMATE_HEADROOM_PERCENT)),
                         times: 1
                     })
                 );
