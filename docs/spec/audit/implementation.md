@@ -18,7 +18,8 @@ clears the evidence comparison and can still start a replacement dispute; only i
 `EventHandler.onChannelStorageCleared` clears the participant eligibility and keeps the known slashes, so a slash
 of a participant that left stays known to the node until that participant joins again.
 
-By the engineer's decision, a rejoin does not lift the blacklist of the joiner's address
+A rejoin does not lift the blacklist of the joiner's address, as the dispute pipeline's
+[kill or slash rule](../specification/disputes/dispute-processing.md) states
 ([`FIND-REJOIN-BLACKLIST-1-4KQR8Q`](open-findings.md#find-rejoin-blacklist-1-4kqr8q)).
 
 ## LocalDiamond is deleted — 2026-12-01

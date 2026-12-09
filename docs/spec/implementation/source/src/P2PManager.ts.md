@@ -22,7 +22,6 @@
 - [`REQ-SPC-3-AZBKR1` (No permanent exclusion for can't-prove-yet)](../../../specification/peer-communication/synchronization.md#req-spc-3-azbkr1)
 - [`REQ-TJOIN-3-DCZKS6` (Verified synchronization and membership)](../../../specification/peer-communication/targeted-channel-join.md#req-tjoin-3-dczks6)
 - [`REQ-FP-10-P8EG4H` (A recorded slash MUST stay recorded while its participant stays in the channel)](../../../specification/disputes/fraud-proofs.md#req-fp-10-p8eg4h)
-  The blacklist of a slashed address outlives its rejoin, by the engineer's decision in [`FIND-REJOIN-BLACKLIST-1-4KQR8Q`](../../../audit/open-findings.md#find-rejoin-blacklist-1-4kqr8q).
 
 ## UNIT-TEST-P2P-MANAGER-1-9DNSRZ
 

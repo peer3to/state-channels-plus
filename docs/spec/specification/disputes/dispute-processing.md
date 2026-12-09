@@ -164,7 +164,11 @@ counter punishing the submitter.
 - **Kill or slash observed on-chain:** record the offender in the local slash view (a kill is the
   disputer's slash) and exclude it from peer communication. A slash of a still-participating peer on
   an undisputed current fork escalates (Stage 1); a kill that empties the window triggers
-  replacement evidence.
+  replacement evidence. The exclusion stays when the participant joins again, even though the join
+  drops its slash on chain ([`REQ-FP-10-P8EG4H`](fraud-proofs.md#req-fp-10-p8eg4h)): a member that
+  handled the slash refuses the participant's handshake and countersigns neither its join nor its
+  blocks (engineer decision, 2026-12-09, PR #642). Rejected alternative: lift only the exclusion that
+  came from the slash when the participant's JOIN is handled.
 - **Audit-valid:** persist; then the **evidence-improvement rule** ([`REQ-DISPUTE-PIPE-6-6FZB9M`](dispute-processing.md#req-dispute-pipe-6-6fzb9m)): compare
   the reduction of the observed dispute set with and without the node's own constructible dispute —
   upload only when the outcome differs (a no-op when the node already holds a commitment in the

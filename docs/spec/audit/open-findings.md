@@ -908,9 +908,9 @@ Files: [EventHandler.ts](../implementation/source/src/eventHandlers/EventHandler
 **Design point:** whether a rejoin lifts the blacklist, and if so only the part that came from the slash,
 since the same address can also be blacklisted for other misbehavior.
 
-**Disposition:** Resolved by the engineer's decision (2026-12-09): a rejoin does not lift the blacklist. A peer
-that handled the slash keeps refusing the participant's connections, so it does not countersign that
-participant's join. No code change.
+**Disposition:** Resolved by the engineer's decision (2026-12-09): a rejoin does not lift the blacklist. The
+decision and its consequences are in the dispute pipeline's
+[kill or slash rule](../specification/disputes/dispute-processing.md). No code change.
 
 ## Implementation defects with a proposed direction
 
