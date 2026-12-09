@@ -372,9 +372,11 @@ export class JoinActions<
         );
         const confirmationSignatures = await Promise.all(
             existingParticipantSigners.map((signer) =>
-                SignatureUtils.signJoinChannel(jc, signer).then((s) =>
-                    String(s.signature)
-                )
+                SignatureUtils.countersignJoin(
+                    encoded,
+                    snapshot.hash,
+                    signer
+                ).then(String)
             )
         );
         return {

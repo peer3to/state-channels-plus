@@ -44,6 +44,11 @@ contract JoinChannelFacetHarness is JoinChannelFacet, DisputeWindowSeeding {
         disputeData[channelId].onChainSlashes.push(OnChainSlash(slashedParticipant, block.timestamp));
     }
 
+    /// The channel's snapshot moves on, as a snapshot update on the same fork does.
+    function advanceSnapshot(bytes32 channelId) external {
+        stateSnapshots[channelId].blockHeight += 1;
+    }
+
     /// Opens a dispute window on `forkId` the same way DisputeManagerFacet does
     /// on the first dispute, so `_isForkDisputed` reads a real non-zero
     /// evidence creation timestamp rather than a patched predicate.
@@ -128,7 +133,7 @@ contract JoinChannelFacetTest is Test {
             encodedJoinChannel: encodedJoinChannel, signature: _sign(JOINER_PK, encodedJoinChannel)
         });
         confirmation.signatures = new bytes[](1);
-        confirmation.signatures[0] = _sign(ELIGIBLE_PK, encodedJoinChannel);
+        confirmation.signatures[0] = _countersign(ELIGIBLE_PK, encodedJoinChannel);
 
         StateSnapshot memory snapshot = harness.getStateSnapshot(CHANNEL_ID);
         vm.prank(joinChannel.participant);
@@ -238,7 +243,7 @@ contract JoinChannelFacetTest is Test {
         confirmation.signedJoinChannel =
             SignedJoinChannel({encodedJoinChannel: encodedTopUp, signature: _sign(SLASHED_PK, encodedTopUp)});
         confirmation.signatures = new bytes[](1);
-        confirmation.signatures[0] = _sign(ELIGIBLE_PK, encodedTopUp);
+        confirmation.signatures[0] = _countersign(ELIGIBLE_PK, encodedTopUp);
 
         StateSnapshot memory snapshot = harness.getStateSnapshot(CHANNEL_ID);
         vm.expectRevert(abi.encodeWithSelector(ErrorTopUpBalanceParticipantSlashed.selector, slashedParticipant));
@@ -262,7 +267,7 @@ contract JoinChannelFacetTest is Test {
             encodedJoinChannel: encodedJoinChannel, signature: _sign(JOINER_PK, encodedJoinChannel)
         });
         confirmation.signatures = new bytes[](1);
-        confirmation.signatures[0] = _sign(ELIGIBLE_PK, encodedJoinChannel);
+        confirmation.signatures[0] = _countersign(ELIGIBLE_PK, encodedJoinChannel);
 
         StateSnapshot memory snapshot = harness.getStateSnapshot(CHANNEL_ID);
         vm.expectRevert(
@@ -287,7 +292,7 @@ contract JoinChannelFacetTest is Test {
         confirmation.signedJoinChannel =
             SignedJoinChannel({encodedJoinChannel: encodedTopUp, signature: _sign(JOINER_PK, encodedTopUp)});
         confirmation.signatures = new bytes[](1);
-        confirmation.signatures[0] = _sign(ELIGIBLE_PK, encodedTopUp);
+        confirmation.signatures[0] = _countersign(ELIGIBLE_PK, encodedTopUp);
 
         StateSnapshot memory snapshot = harness.getStateSnapshot(CHANNEL_ID);
         vm.expectRevert(
@@ -313,7 +318,7 @@ contract JoinChannelFacetTest is Test {
             encodedJoinChannel: encodedJoinChannel, signature: _sign(ELIGIBLE_PK, encodedJoinChannel)
         });
         confirmation.signatures = new bytes[](1);
-        confirmation.signatures[0] = _sign(ELIGIBLE_PK, encodedJoinChannel);
+        confirmation.signatures[0] = _countersign(ELIGIBLE_PK, encodedJoinChannel);
 
         StateSnapshot memory snapshot = harness.getStateSnapshot(CHANNEL_ID);
         // the confirmation is signed by ELIGIBLE, so the recovered signer is not the declared participant
@@ -340,7 +345,7 @@ contract JoinChannelFacetTest is Test {
             encodedJoinChannel: encodedJoinChannel, signature: _sign(ELIGIBLE_PK, encodedJoinChannel)
         });
         confirmation.signatures = new bytes[](1);
-        confirmation.signatures[0] = _sign(ELIGIBLE_PK, encodedJoinChannel);
+        confirmation.signatures[0] = _countersign(ELIGIBLE_PK, encodedJoinChannel);
 
         StateSnapshot memory snapshot = harness.getStateSnapshot(CHANNEL_ID);
         vm.expectRevert(
@@ -366,7 +371,7 @@ contract JoinChannelFacetTest is Test {
             encodedJoinChannel: encodedJoinChannel, signature: _sign(JOINER_PK, encodedJoinChannel)
         });
         confirmation.signatures = new bytes[](1);
-        confirmation.signatures[0] = _sign(ELIGIBLE_PK, encodedJoinChannel);
+        confirmation.signatures[0] = _countersign(ELIGIBLE_PK, encodedJoinChannel);
 
         StateSnapshot memory snapshot = harness.getStateSnapshot(CHANNEL_ID);
         vm.prank(joinChannel.participant);
@@ -393,7 +398,7 @@ contract JoinChannelFacetTest is Test {
             encodedJoinChannel: encodedJoinChannel, signature: _sign(JOINER_PK, encodedJoinChannel)
         });
         confirmation.signatures = new bytes[](1);
-        confirmation.signatures[0] = _sign(ELIGIBLE_PK, encodedJoinChannel);
+        confirmation.signatures[0] = _countersign(ELIGIBLE_PK, encodedJoinChannel);
 
         harness.setDepositShouldFail(true);
         StateSnapshot memory snapshot = harness.getStateSnapshot(CHANNEL_ID);
@@ -432,7 +437,7 @@ contract JoinChannelFacetTest is Test {
         // only one of the two threshold participants countersigned, so the
         // confirmation stays under threshold: required 2, supplied 1
         confirmation.signatures = new bytes[](1);
-        confirmation.signatures[0] = _sign(ELIGIBLE_PK, encodedJoinChannel);
+        confirmation.signatures[0] = _countersign(ELIGIBLE_PK, encodedJoinChannel);
 
         // the signer set, hand-built from the key this test signed with
         address[] memory expectedSigners = new address[](1);
@@ -474,8 +479,8 @@ contract JoinChannelFacetTest is Test {
         // the joiner signing for itself - counting alone cannot tell this apart
         // from a valid confirmation, only the recovered addresses can
         confirmation.signatures = new bytes[](2);
-        confirmation.signatures[0] = _sign(ELIGIBLE_PK, encodedJoinChannel);
-        confirmation.signatures[1] = _sign(JOINER_PK, encodedJoinChannel);
+        confirmation.signatures[0] = _countersign(ELIGIBLE_PK, encodedJoinChannel);
+        confirmation.signatures[1] = _countersign(JOINER_PK, encodedJoinChannel);
 
         address[] memory expectedSigners = new address[](2);
         expectedSigners[0] = vm.addr(ELIGIBLE_PK);
@@ -517,8 +522,8 @@ contract JoinChannelFacetTest is Test {
             encodedJoinChannel: encodedJoinChannel, signature: _sign(JOINER_PK, encodedJoinChannel)
         });
         confirmation.signatures = new bytes[](2);
-        confirmation.signatures[0] = _sign(ELIGIBLE_PK, encodedJoinChannel);
-        confirmation.signatures[1] = _sign(SLASHED_PK, encodedJoinChannel);
+        confirmation.signatures[0] = _countersign(ELIGIBLE_PK, encodedJoinChannel);
+        confirmation.signatures[1] = _countersign(SLASHED_PK, encodedJoinChannel);
 
         StateSnapshot memory snapshot = harness.getStateSnapshot(DISPUTED_CHANNEL_ID);
         // the two operands are separate constants with different preimages, so
@@ -550,8 +555,8 @@ contract JoinChannelFacetTest is Test {
         confirmation.signedJoinChannel =
             SignedJoinChannel({encodedJoinChannel: encodedTopUp, signature: _sign(ELIGIBLE_PK, encodedTopUp)});
         confirmation.signatures = new bytes[](2);
-        confirmation.signatures[0] = _sign(ELIGIBLE_PK, encodedTopUp);
-        confirmation.signatures[1] = _sign(SLASHED_PK, encodedTopUp);
+        confirmation.signatures[0] = _countersign(ELIGIBLE_PK, encodedTopUp);
+        confirmation.signatures[1] = _countersign(SLASHED_PK, encodedTopUp);
 
         StateSnapshot memory snapshot = harness.getStateSnapshot(DISPUTED_CHANNEL_ID);
         vm.expectRevert(
@@ -559,6 +564,67 @@ contract JoinChannelFacetTest is Test {
         );
         vm.prank(topUp.participant);
         harness.topUpBalance(confirmation, keccak256(abi.encode(snapshot)), DISPUTED_FORK_ID);
+
+        assertFalse(harness.depositCalled());
+    }
+
+    /// The member countersigned for the snapshot it read; the snapshot moved before the join was submitted.
+    function test_joinChannel_countersignaturesForAnEarlierSnapshotRejected() public {
+        JoinChannelConfirmation memory confirmation = _joinConfirmation(CHANNEL_ID);
+        harness.advanceSnapshot(CHANNEL_ID);
+        bytes32 movedSnapshotHash = keccak256(abi.encode(harness.getStateSnapshot(CHANNEL_ID)));
+
+        vm.expectPartialRevert(ErrorJoinChannelConfirmationNotThresholdSigned.selector);
+        vm.prank(vm.addr(JOINER_PK));
+        harness.joinChannel(confirmation, movedSnapshotHash, FORK_ID);
+
+        assertFalse(harness.depositCalled());
+    }
+
+    /// A countersignature over the join alone names no snapshot, so it admits no one.
+    function test_joinChannel_countersignaturesOverTheJoinAloneRejected() public {
+        JoinChannelConfirmation memory confirmation = _joinConfirmation(CHANNEL_ID);
+        confirmation.signatures[0] = _sign(ELIGIBLE_PK, confirmation.signedJoinChannel.encodedJoinChannel);
+        bytes32 snapshotHash = keccak256(abi.encode(harness.getStateSnapshot(CHANNEL_ID)));
+
+        vm.expectPartialRevert(ErrorJoinChannelConfirmationNotThresholdSigned.selector);
+        vm.prank(vm.addr(JOINER_PK));
+        harness.joinChannel(confirmation, snapshotHash, FORK_ID);
+
+        assertFalse(harness.depositCalled());
+    }
+
+    function test_topUpBalance_countersignedForTheCurrentSnapshotAccepted() public {
+        JoinChannelConfirmation memory confirmation = _topUpConfirmation();
+        bytes32 snapshotHash = keccak256(abi.encode(harness.getStateSnapshot(CHANNEL_ID)));
+
+        vm.prank(vm.addr(ELIGIBLE_PK));
+        harness.topUpBalance(confirmation, snapshotHash, FORK_ID);
+
+        assertTrue(harness.depositCalled());
+        assertEq(harness.depositedParticipant(), vm.addr(ELIGIBLE_PK));
+    }
+
+    function test_topUpBalance_countersignaturesForAnEarlierSnapshotRejected() public {
+        JoinChannelConfirmation memory confirmation = _topUpConfirmation();
+        harness.advanceSnapshot(CHANNEL_ID);
+        bytes32 movedSnapshotHash = keccak256(abi.encode(harness.getStateSnapshot(CHANNEL_ID)));
+
+        vm.expectPartialRevert(ErrorJoinChannelConfirmationNotThresholdSigned.selector);
+        vm.prank(vm.addr(ELIGIBLE_PK));
+        harness.topUpBalance(confirmation, movedSnapshotHash, FORK_ID);
+
+        assertFalse(harness.depositCalled());
+    }
+
+    function test_topUpBalance_countersignaturesOverTheTopUpAloneRejected() public {
+        JoinChannelConfirmation memory confirmation = _topUpConfirmation();
+        confirmation.signatures[0] = _sign(ELIGIBLE_PK, confirmation.signedJoinChannel.encodedJoinChannel);
+        bytes32 snapshotHash = keccak256(abi.encode(harness.getStateSnapshot(CHANNEL_ID)));
+
+        vm.expectPartialRevert(ErrorJoinChannelConfirmationNotThresholdSigned.selector);
+        vm.prank(vm.addr(ELIGIBLE_PK));
+        harness.topUpBalance(confirmation, snapshotHash, FORK_ID);
 
         assertFalse(harness.depositCalled());
     }
@@ -587,7 +653,23 @@ contract JoinChannelFacetTest is Test {
             encodedJoinChannel: encodedJoinChannel, signature: _sign(JOINER_PK, encodedJoinChannel)
         });
         confirmation.signatures = new bytes[](1);
-        confirmation.signatures[0] = _sign(ELIGIBLE_PK, encodedJoinChannel);
+        confirmation.signatures[0] = _countersign(ELIGIBLE_PK, encodedJoinChannel);
+    }
+
+    /// The unslashed member's own top-up on CHANNEL_ID, countersigned by itself: it is the whole threshold set.
+    function _topUpConfirmation() internal view returns (JoinChannelConfirmation memory confirmation) {
+        bytes memory encodedTopUp = abi.encode(
+            JoinChannel({
+                channelId: CHANNEL_ID,
+                participant: vm.addr(ELIGIBLE_PK),
+                deadlineTimestamp: block.timestamp + 120,
+                balance: Balance({amount: 125, data: ""})
+            })
+        );
+        confirmation.signedJoinChannel =
+            SignedJoinChannel({encodedJoinChannel: encodedTopUp, signature: _sign(ELIGIBLE_PK, encodedTopUp)});
+        confirmation.signatures = new bytes[](1);
+        confirmation.signatures[0] = _countersign(ELIGIBLE_PK, encodedTopUp);
     }
 
     function _join(bytes32 channelId, bytes32 forkId) internal {
@@ -595,6 +677,13 @@ contract JoinChannelFacetTest is Test {
         bytes32 snapshotHash = keccak256(abi.encode(harness.getStateSnapshot(channelId)));
         vm.prank(vm.addr(JOINER_PK));
         harness.joinChannel(confirmation, snapshotHash, forkId);
+    }
+
+    /// A member's countersignature: the join together with the channel's current snapshot hash.
+    function _countersign(uint256 privateKey, bytes memory encodedJoinChannel) internal view returns (bytes memory) {
+        bytes32 channelId = abi.decode(encodedJoinChannel, (JoinChannel)).channelId;
+        bytes32 snapshotHash = keccak256(abi.encode(harness.getStateSnapshot(channelId)));
+        return _sign(privateKey, abi.encode(encodedJoinChannel, snapshotHash));
     }
 
     function _sign(uint256 privateKey, bytes memory encodedData) internal pure returns (bytes memory) {

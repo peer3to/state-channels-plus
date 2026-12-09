@@ -1,6 +1,11 @@
 // @spec-test-coverage-ignore: real kill and authoritative event recovery staging
 import { slashByRejectedProof } from "./InvalidTransitionPredecessorStaging";
 import type { MathPeerTestHarness } from "./MathPeerTestHarness";
+import {
+    type PresignedJoin,
+    assertPresignedJoinAdmitsNoOne,
+    presignOwnJoinWhileMember
+} from "./PresignedJoinStaging";
 import { SourceEligibility } from "@/stateManager/membership/MembershipService";
 import {
     DisputeFraudProofType,
@@ -274,11 +279,15 @@ export async function assertDirectSlashRecovery(
  * target) loses the slash and kill logs, so the target has not handled the
  * slash.
  */
-async function killSpammerWhileTargetLosesSlashLogs(h: MathPeerTestHarness) {
+async function killSpammerWhileTargetLosesSlashLogs(
+    h: MathPeerTestHarness,
+    whileSpammerIsMember?: () => Promise<void>
+) {
     const { forkId, spammer, killer } =
         await h.scenario.stageUnkilledSpamDispute({
             killerIndex: 2,
             beforeDispute: async () => {
+                await whileSpammerIsMember?.();
                 for (const peer of h.peers) {
                     await h.dispute.suppressDisputeInitiation([peer.index]);
                     await h
@@ -439,9 +448,12 @@ async function readSlashView(
  * and adopt the reduced fork on chain: the spammer is out of the channel and
  * the chain still records its slash.
  */
-async function evictSpammerAfterRecoveredSlash(h: MathPeerTestHarness) {
+async function evictSpammerAfterRecoveredSlash(
+    h: MathPeerTestHarness,
+    whileSpammerIsMember?: () => Promise<void>
+) {
     const { forkId, spammer, target, dropped } =
-        await killSpammerWhileTargetLosesSlashLogs(h);
+        await killSpammerWhileTargetLosesSlashLogs(h, whileSpammerIsMember);
     try {
         expect(
             (await readSlashView(h, target.index, spammer.address)).handled
@@ -773,4 +785,32 @@ export async function assertSnapshotBeforeDisputeKeepsListedSlash(
             .filter((peer) => peer.index !== offender.index)
             .map((peer) => peer.address)
     );
+}
+
+/**
+ * The spammer presigns its own join while it is still a member. After its
+ * slash and eviction the join countersigned before them admits no one, and
+ * the chain keeps the slash.
+ */
+export async function assertJoinPresignedBeforeEvictionAdmitsNoOne(
+    h: MathPeerTestHarness
+): Promise<void> {
+    // stageUnkilledSpamDispute's default spammer; the peers exist once the hook runs
+    const spammerIndex = 1;
+    let presigned: PresignedJoin | undefined;
+    const { spammer, target } = await evictSpammerAfterRecoveredSlash(
+        h,
+        async () => {
+            presigned = await presignOwnJoinWhileMember(
+                h,
+                h.getPeer(spammerIndex)
+            );
+        }
+    );
+    expect(spammer.index).to.equal(spammerIndex);
+    if (!presigned) throw new Error("the join was not presigned");
+    await assertPresignedJoinAdmitsNoOne(h, spammer, presigned);
+    expect(
+        (await readSlashView(h, target.index, spammer.address)).onChain
+    ).to.include(spammer.address);
 }

@@ -33,6 +33,7 @@ import type {
     JoinChannelStruct,
     SignedJoinChannelStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
+import { isHexString } from "ethers";
 
 export type PreparedJoinChannelConfirmation = {
     confirmation: JoinChannelConfirmationStruct;
@@ -93,11 +94,59 @@ export default class JoinChannelService extends ANetworkRpcService<JoinChannelRp
             throw new Error("collectJoinChannelConfirmation: join expired");
         }
 
-        const snapshot = StateSnapshot.from(
-            await sm.stateChannelManagerContract.getStateSnapshot(
-                joinChannel.channelId
-            )
+        const { encoded, signature } = await SignatureUtils.signJoinChannel(
+            joinChannel,
+            sm.signer
         );
+        const signedJoinChannel: SignedJoinChannelStruct = {
+            encodedJoinChannel: encoded,
+            signature: String(signature)
+        };
+        const channelId = String(joinChannel.channelId) as ChannelId;
+        const snapshot = await this.readOnChainSnapshot(channelId);
+        try {
+            return await this.collectForSnapshot(
+                joinChannel,
+                signedJoinChannel,
+                snapshot
+            );
+        } catch (error) {
+            if (!(error instanceof JoinCollectionError)) throw error;
+            // a member signs only for the snapshot the chain shows it: a
+            // collection that raced a snapshot post is collected once more
+            // for the new snapshot. Nothing was submitted.
+            const current = await this.readOnChainSnapshot(channelId).catch(
+                (readError: unknown) => {
+                    this.logger.warn(
+                        "The snapshot could not be read again after a failed join collection",
+                        { error: errorMessage(readError) }
+                    );
+                    return undefined;
+                }
+            );
+            if (!current || current.hash === snapshot.hash) throw error;
+            this.logger.info(
+                "The channel snapshot moved during the join collection; collecting once more for it",
+                { pinnedHash: snapshot.hash, currentHash: current.hash }
+            );
+            return this.collectForSnapshot(
+                joinChannel,
+                signedJoinChannel,
+                current
+            );
+        }
+    }
+
+    /**
+     * One collection round: every threshold member's countersignature over
+     * the signed join for `snapshot`, which the confirmation is pinned to.
+     */
+    private async collectForSnapshot(
+        joinChannel: JoinChannelStruct,
+        signedJoinChannel: SignedJoinChannelStruct,
+        snapshot: StateSnapshot
+    ): Promise<PreparedJoinChannelConfirmation> {
+        const sm = this.p2pManager.stateManager;
         const expectedSnapshotHash = snapshot.hash;
         const expectedForkId = snapshot.forkID;
         const thresholdParticipants =
@@ -121,14 +170,7 @@ export default class JoinChannelService extends ANetworkRpcService<JoinChannelRp
             sm.timeConfig.agreementTime * 1000,
             remainingSeconds * 1000
         );
-        const { encoded, signature } = await SignatureUtils.signJoinChannel(
-            joinChannel,
-            sm.signer
-        );
-        const signedJoinChannel: SignedJoinChannelStruct = {
-            encodedJoinChannel: encoded,
-            signature: String(signature)
-        };
+        const encodedJoinChannel = signedJoinChannel.encodedJoinChannel;
         const encodedSignedJoinChannel = String(
             Codec.encode(signedJoinChannel, Type.SignedJoinChannel)
         );
@@ -138,16 +180,18 @@ export default class JoinChannelService extends ANetworkRpcService<JoinChannelRp
                     addressesEqual(participant, localAddress)
                         ? {
                               signature: String(
-                                  await SignatureUtils.signMsg(
-                                      encoded,
+                                  await SignatureUtils.countersignJoin(
+                                      encodedJoinChannel,
+                                      expectedSnapshotHash,
                                       sm.signer
                                   )
                               )
                           }
                         : this.requestCountersignature(
                               participant,
-                              encoded,
+                              encodedJoinChannel,
                               encodedSignedJoinChannel,
+                              expectedSnapshotHash,
                               timeoutMs
                           )
             )
@@ -173,7 +217,8 @@ export default class JoinChannelService extends ANetworkRpcService<JoinChannelRp
 
     public async signJoinRequest(
         transport: NetworkTransport,
-        encodedSignedJoinChannel: string
+        encodedSignedJoinChannel: string,
+        expectedSnapshotHash: Hash
     ): Promise<{ signature: Signature }> {
         const peerAddress = transport.peerAddress;
         if (!peerAddress) {
@@ -202,9 +247,6 @@ export default class JoinChannelService extends ANetworkRpcService<JoinChannelRp
         if (joinChannel.channelId !== sm.channelId) {
             throw new Error("requestJoinSignature: channel mismatch");
         }
-        // No snapshot or fork check: the signature covers only the encoded
-        // join. The joiner's pins are separate submission arguments that the
-        // contract checks for the joiner.
         // Only local reads: the contract checks the deadline again at
         // submission.
         if (Number(joinChannel.deadlineTimestamp) < Clock.getTimeInSeconds()) {
@@ -227,9 +269,24 @@ export default class JoinChannelService extends ANetworkRpcService<JoinChannelRp
             throw error;
         }
 
-        // TODO: add a configurable admission filter, including optional snapshot-scoped consent.
-        const signature = await SignatureUtils.signMsg(
+        // The signature covers the join and this snapshot. It is given only
+        // for the snapshot the chain shows now: a join countersigned for an
+        // earlier or a predicted snapshot would still admit the joiner after
+        // this member stopped accepting it.
+        if (!isHexString(expectedSnapshotHash, 32)) {
+            throw new Error("requestJoinSignature: missing snapshot pin");
+        }
+        const snapshot = await this.readOnChainSnapshot(sm.channelId);
+        if (expectedSnapshotHash.toLowerCase() !== snapshot.hash) {
+            throw new Error(
+                "requestJoinSignature: the pinned snapshot is not the on-chain snapshot"
+            );
+        }
+
+        // TODO: add a configurable admission filter.
+        const signature = await SignatureUtils.countersignJoin(
             encodedJoinChannel,
+            expectedSnapshotHash,
             sm.signer
         );
         return { signature: String(signature) };
@@ -243,6 +300,7 @@ export default class JoinChannelService extends ANetworkRpcService<JoinChannelRp
         participant: Address,
         encodedJoinChannel: Bytes,
         encodedSignedJoinChannel: string,
+        expectedSnapshotHash: Hash,
         timeoutMs: number
     ): Promise<CountersignatureOutcome> {
         const failure = (
@@ -258,7 +316,10 @@ export default class JoinChannelService extends ANetworkRpcService<JoinChannelRp
         let response: { signature: Signature };
         try {
             response = await this.remoteRpc.joinChannelService
-                .requestJoinSignature(encodedSignedJoinChannel)
+                .requestJoinSignature(
+                    encodedSignedJoinChannel,
+                    expectedSnapshotHash
+                )
                 .request(participant, { timeoutMs });
         } catch (error) {
             return failure("no-answer", errorMessage(error));
@@ -266,8 +327,9 @@ export default class JoinChannelService extends ANetworkRpcService<JoinChannelRp
         const signature = String(response.signature);
         let recovered: Address;
         try {
-            recovered = SignatureUtils.getSignerAddress(
+            recovered = SignatureUtils.getJoinCountersigner(
                 encodedJoinChannel,
+                expectedSnapshotHash,
                 signature
             );
         } catch (error) {
@@ -276,6 +338,17 @@ export default class JoinChannelService extends ANetworkRpcService<JoinChannelRp
         if (!addressesEqual(recovered, participant))
             return failure("wrong-signer", `signed by ${recovered}`);
         return { signature };
+    }
+
+    /** The channel's snapshot as the chain holds it now. */
+    private async readOnChainSnapshot(
+        channelId: ChannelId
+    ): Promise<StateSnapshot> {
+        return StateSnapshot.from(
+            await this.p2pManager.stateManager.stateChannelManagerContract.getStateSnapshot(
+                channelId
+            )
+        );
     }
 
     private async waitForThresholdReachability(

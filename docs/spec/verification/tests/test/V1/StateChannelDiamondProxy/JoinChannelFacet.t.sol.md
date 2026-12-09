@@ -5,7 +5,7 @@ Exercises: [JoinChannelFacet.sol](../../../../../implementation/source/contracts
 
 ## Overview
 
-Seventeen direct Foundry component tests deploy `JoinChannelFacet` with a real `UtilityFacet` and a
+Twenty-two direct Foundry component tests deploy `JoinChannelFacet` with a real `UtilityFacet` and a
 harness-only manager boundary. They seed two snapshot participants and record one as slashed
 on-chain. The join case submits a later join carrying only the remaining participant's
 countersignature; it must reach the composable-deposit boundary, and the shared threshold set must
@@ -32,6 +32,12 @@ their timestamps and order; a separately seeded channel records the joiner's sla
 both later slashes up with their timestamps and order. A joiner without a slash changes nothing, a rejoined participant can be slashed
 again with the new timestamp, and a join whose deposit fails keeps the joiner's slash.
 
+Five cases cover what the countersignatures sign. A member's countersignature covers the encoded join with
+the hash of the snapshot it was given for. A join and a top-up countersigned for the snapshot before a move
+(`advanceSnapshot` raises the stored block height) revert as not threshold-signed on the moved snapshot, and
+so do a join and a top-up whose countersignature covers the encoded join alone; none reaches the deposit
+boundary. A top-up countersigned for the current snapshot deposits for the participant.
+
 ## Tests
 
 - `test_joinChannel_slashedParticipantCannotVetoLaterJoin`: REQ-ENFADM-1-V926CA.T1.P5, UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P13
@@ -51,3 +57,8 @@ again with the new timestamp, and a join whose deposit fails keeps the joiner's 
 - `test_joinChannel_rejoinedPlayerCanBeSlashedAgain`: REQ-FP-10-P8EG4H.T1.P8, UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P30
 - `test_joinChannel_joinerWithoutSlash_keepsTheSlashes`: UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P31
 - `test_joinChannel_failedDeposit_keepsTheJoinersOldSlash`: REQ-FP-10-P8EG4H.T1.P9, UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P32
+- `test_joinChannel_countersignaturesForAnEarlierSnapshotRejected`: REQ-ENFADM-1-V926CA.T1.P8, UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P34
+- `test_joinChannel_countersignaturesOverTheJoinAloneRejected`: REQ-ENFADM-1-V926CA.T1.P9, UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P35
+- `test_topUpBalance_countersignedForTheCurrentSnapshotAccepted`: REQ-ENFADM-1-V926CA.T1.P10, UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P36
+- `test_topUpBalance_countersignaturesForAnEarlierSnapshotRejected`: REQ-ENFADM-1-V926CA.T1.P11, UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P37
+- `test_topUpBalance_countersignaturesOverTheTopUpAloneRejected`: REQ-ENFADM-1-V926CA.T1.P12, UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P38

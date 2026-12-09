@@ -52,3 +52,8 @@ Admission and atomic deposit
 - [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P31` — a joiner without a slash leaves the recorded slashes unchanged
 - [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P32` — a join whose deposit fails keeps the joiner's recorded slash
 - [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P33` — the joiner's slash is the first recorded one: every other slash moves up and keeps its timestamp and order
+- [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P34` — a join whose countersignature was given for the snapshot before a move reverts as not threshold-signed on the moved snapshot, without deposit
+- [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P35` — a join whose countersignature covers the encoded join alone reverts as not threshold-signed, without deposit
+- [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P36` — a top-up countersigned for the current snapshot deposits for the participant
+- [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P37` — a top-up whose countersignature was given for the snapshot before a move reverts as not threshold-signed on the moved snapshot, without deposit
+- [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P38` — a top-up whose countersignature covers the encoded top-up alone reverts as not threshold-signed, without deposit

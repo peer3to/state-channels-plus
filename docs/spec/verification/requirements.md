@@ -435,7 +435,7 @@ Specification cases tested: 1/2. Untested: T1.P1.
 Specification cases tested: 0/1.
 
 [`REQ-ENFADM-1-V926CA` (Self-submission with pinned state)](../specification/enforcement/admission-and-funds.md#req-enfadm-1-v926ca)
-Specification cases tested: 6/7. Untested: T1.P2.
+Specification cases tested: 11/12. Untested: T1.P2.
 
 [`REQ-ENFADM-2-K6K9SP` (Membership-split correctness)](../specification/enforcement/admission-and-funds.md#req-enfadm-2-k6k9sp)
 Specification cases tested: 6/7. Untested: T1.P5.
@@ -594,7 +594,7 @@ Specification cases tested: 0/4.
 Specification cases tested: 0/6.
 
 [`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp)
-Specification cases tested: 28/29. Untested: T1.P4.
+Specification cases tested: 34/35. Untested: T1.P4.
 
 [`REQ-JOINSIG-2-RR2G4Q` (All-or-nothing unanimity)](../specification/peer-communication/join-authorization.md#req-joinsig-2-rr2g4q)
 Specification cases tested: 9/9.

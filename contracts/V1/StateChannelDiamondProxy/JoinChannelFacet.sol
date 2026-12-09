@@ -8,7 +8,8 @@ contract JoinChannelFacet is StateChannelCommon {
     /**
      * @notice Joins participants to the channel by submitting a complete join channel request
      *
-     * @param joinChannelConfirmation Join channel confirmation to process
+     * @param joinChannelConfirmation Join channel confirmation to process. The joiner signs the encoded join;
+     *        every threshold member signs `abi.encode(encodedJoinChannel, expectedSnapshotHash)`
      * @param expectedSnapshotHash Latest snapshot the submitter is comfortable joining
      * @param expectedForkId Latest fork the submitter is comfortable joining
      */
@@ -87,10 +88,13 @@ contract JoinChannelFacet is StateChannelCommon {
             ErrorJoinChannelInvalidSignature(jc.participant, retrievedAddress)
         );
 
-        // Check threshold from the current eligibility set
+        // Check threshold from the current eligibility set. The members sign the
+        // join together with the snapshot they read, so a confirmation collected
+        // for an earlier snapshot admits no one once the snapshot has moved.
+        bytes memory countersignedData = abi.encode(sjc.encodedJoinChannel, expectedSnapshotHash);
         address[] memory thresholdParticipants = _getOnChainThresholdSet(channelId);
         (bool isValid,) = UtilityFacet(utilityFacetAddress)
-            .verifyThresholdSigned(thresholdParticipants, sjc.encodedJoinChannel, joinChannelConfirmation.signatures);
+            .verifyThresholdSigned(thresholdParticipants, countersignedData, joinChannelConfirmation.signatures);
         // `if (!isValid) revert` so the signer set is only recovered on the
         // failure path - `require` would recover on every successful join.
         if (!isValid) {
@@ -98,7 +102,7 @@ contract JoinChannelFacet is StateChannelCommon {
                 jc.participant,
                 thresholdParticipants,
                 UtilityFacet(utilityFacetAddress)
-                    .retrieveSignerAddresses(sjc.encodedJoinChannel, joinChannelConfirmation.signatures)
+                    .retrieveSignerAddresses(countersignedData, joinChannelConfirmation.signatures)
             );
         }
 
