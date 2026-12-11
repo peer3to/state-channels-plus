@@ -51,6 +51,13 @@ function yieldToEventLoop(): Promise<void> {
 }
 
 const BLOCKHASH = 0x40;
+/**
+ * AUTH and AUTHCALL of EIP-3074, which was withdrawn: this `@ethereumjs/evm`
+ * still enables them under Prague, but no chain defines them, Frontier's
+ * Osaka included. The local EVMs drop them, so a call that runs one fails as
+ * an invalid opcode, as on the chain.
+ */
+const WITHDRAWN_OPCODES = [0xf6, 0xf7];
 const BLOCKHASH_GAS = 20;
 /** Most block hashes one read proves for the block it runs at, so that a call that asks for many does not ask a node for each. */
 const MAX_PROVEN_BLOCK_HASHES = 256;
@@ -1215,7 +1222,9 @@ export class LightClient {
                 ],
                 customOpcodes: [
                     ...(customOpcodes ?? []),
-                    this.blockHashOpcode()
+                    this.blockHashOpcode(),
+                    // an entry with only the opcode deletes it
+                    ...WITHDRAWN_OPCODES.map((opcode) => ({ opcode }))
                 ]
             },
             this.options.logger

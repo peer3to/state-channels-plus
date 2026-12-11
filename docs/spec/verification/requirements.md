@@ -657,7 +657,7 @@ Specification cases tested: 48/48.
 Specification cases tested: 16/16.
 
 [`REQ-LC-21-6C48MG` (A call with a gas limit, with value, or that fails without reverting is…)](../specification/runtime/light-client.md#req-lc-21-6c48mg)
-Specification cases tested: 24/24.
+Specification cases tested: 26/26.
 
 [`REQ-LC-22-794TN8` (BLOCKHASH answers as the chain does, from the hashes its state proves)](../specification/runtime/light-client.md#req-lc-22-794tn8)
 Specification cases tested: 11/11.
