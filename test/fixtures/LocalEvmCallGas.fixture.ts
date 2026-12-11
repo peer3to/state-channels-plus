@@ -124,7 +124,7 @@ export async function deployMathMachine(
 /**
  * The runtime's state machine over `executor` for the machine at
  * `machineAddress`, built by the production factory: a second Math machine
- * serves the local diamond.
+ * serves the local dispute executor.
  */
 export async function createDiamondStateMachine(
     executor: AContractExecutor,
@@ -137,6 +137,8 @@ export async function createDiamondStateMachine(
             executor,
             machineAddress,
             diamondMachine.address,
+            // no genesis hook runs here
+            "0x",
             machineInterface,
             ethers.Wallet.createRandom(ethers.provider),
             3_000_000

@@ -20,6 +20,7 @@
 - [`INV-MEMBERSHIP-PENDING-1-2H1T75` (Submitted joins are locally pending before acknowledgement)](../../../../../specification/peer-communication/join-authorization.md#inv-membership-pending-1-2h1t75)
 - [`REQ-RMSTORE-1-BWKVBG` (Monotone observation progress)](../../../../../specification/storage/progress-markers.md#req-rmstore-1-bwkvbg)
 - [`REQ-MSGSTORE-1-6ME9D7` (Content-addressed store with tip tracking)](../../../../../specification/storage/message-blocks.md#req-msgstore-1-6me9d7)
+- [`REQ-LIF-12-TSXRBG` (Observers install the agreed genesis)](../../../../../specification/settlement/lifecycle.md#req-lif-12-tsxrbg)
 - [`REQ-MIRROR-7-W4ADP7` (A chain read that gets no answer is no verdict)](../../../../../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7)
 
 ## UNIT-TEST-EVENT-STREAM-DEDUP-1-HHP9F4
@@ -58,8 +59,8 @@ Reconnect catch-up
 
 Ordering and recovery
 
-- Setup: Deliver logs out of order; drop events; restart mid-stream; exhaust recovery attempts; hold a node's inbound-messages handler and release it in either order; read membership before a live snapshot update; fail the inbound-messages or dispute-committed handler while a recovered log is applied; recover a slash twice; hold a streamed dispute log's handling in flight while the dispute-window recovery runs, and let it succeed, store its dispute then fail, or fail before storing
-- Oracle: Per-channel order preserved; recovery fills gaps within caps; restart resumes without skips; a membership synchronization is idempotent with live logs and log recovery, and makes no chain call its pinned read answers, except the head read that confirms its snapshot; slash recovery diffs the chain's slash set against the slashes this service handled, which replayed slash logs fill and a storage clearing empties; an inbound-messages or snapshot event records its block for the pending-set pin before its handler runs; a failed recovery read or a local handler failure on a log the recovery itself dispatched rejects the recovery for every caller; the dispute-window recovery awaits a dispute log already in flight or already failed and rejects with its failure only while its dispute is still missing, so a log that stored its dispute and then failed leaves the window readable
+- Setup: Deliver logs out of order; drop events; restart mid-stream; exhaust recovery attempts; hold a node's inbound-messages handler and release it in either order; read membership before a live snapshot update; fail the inbound-messages or dispute-committed handler while a recovered log is applied; recover a slash twice; hold a streamed dispute log's handling in flight while the dispute-window recovery runs, and let it succeed, store its dispute then fail, or fail before storing; hold an open's genesis join log handling in flight while its `ChannelOpened` log arrives
+- Oracle: Per-channel order preserved; recovery fills gaps within caps; restart resumes without skips; a membership synchronization is idempotent with live logs and log recovery, and makes no chain call its pinned read answers, except the head read that confirms its snapshot; slash recovery diffs the chain's slash set against the slashes this service handled, which replayed slash logs fill and a storage clearing empties; an inbound-messages or snapshot event records its block for the pending-set pin before its handler runs; a failed recovery read or a local handler failure on a log the recovery itself dispatched rejects the recovery for every caller; the dispute-window recovery awaits a dispute log already in flight or already failed and rejects with its failure only while its dispute is still missing, so a log that stored its dispute and then failed leaves the window readable; a `ChannelOpened` log waits for the earlier logs of its transaction, so the genesis install reads the join block locally with no chain log query
 
 - [ ] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P1` — ordering
 - [ ] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P2` — gap recovery within attempts
@@ -89,6 +90,7 @@ Ordering and recovery
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P31` — the pinned membership read whose head block read gets no answer rejects with a chain read failure that carries the cause
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P32` — the pinned membership read whose multicall gets no answer rejects with a chain read failure that carries the cause
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P33` — the pinned membership read passes a revert with revert data through unchanged
+- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P34` — a `ChannelOpened` log whose genesis join log handling is still in flight waits for it: the participant installs the genesis after the release with no chain log query
 
 ## UNIT-TEST-EVENT-CHAIN-HEAD-1-8TJAS6
 

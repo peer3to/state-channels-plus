@@ -169,7 +169,8 @@ async function openChannel(
             })
         );
     await Promise.all(fundings.map((funding) => funding.wait()));
-    const openChannel = createOpenChannelTestObject(
+    const openChannel = await createOpenChannelTestObject(
+        channelManager,
         participants.map(({ address }) => address),
         { channelId: "upload-race" }
     );
