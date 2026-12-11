@@ -80,10 +80,12 @@ export type LightClientChain = {
      */
     ethereumPrecompiles: readonly string[];
     /**
-     * How many blocks back from the one a call runs in the chain still holds a
-     * block hash for, the genesis one apart: its `BlockHashCount` of 4,096, and
-     * one more block than the pruning leaves. A number further back is the
-     * zero hash; a number this near is proven.
+     * How many blocks back from the block whose state a call runs on the
+     * chain still holds a block hash for, the genesis one apart: its
+     * runtime's `BlockHashCount`. pallet-ethereum stores block n's hash and
+     * removes block n - BlockHashCount - 1's when n is finalized, so the
+     * state after block n holds n - BlockHashCount to n. A number further
+     * back is the zero hash; a number this near is proven.
      */
     blockHashWindow: number;
     /** How long the chain takes to make a block: the longest a read waits for a push. */
@@ -161,7 +163,8 @@ export const PEER3_LIGHT_CLIENT_CHAIN: LightClientChain = {
     ethereumPrecompiles: [1, 2, 3, 4, 5, 6, 7, 8, 9].map(
         (index) => `0x${index.toString(16).padStart(40, "0")}`
     ),
-    blockHashWindow: 4_098,
+    // polkadot-runtime-common's BlockHashCount, which peer3's frame_system uses
+    blockHashWindow: 4_096,
     blockTimeMs: CHAIN_BLOCK_TIME_MS,
     executionFailureMessages: PEER3_EXECUTION_FAILURE_MESSAGES
 };
