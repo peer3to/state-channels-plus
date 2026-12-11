@@ -870,7 +870,11 @@ describe("Light client followed channel", function () {
         if (!isError(failure, "CALL_EXCEPTION") || !failure.receipt)
             throw new Error("Expected the transaction to be mined and fail");
         const requestsBefore = proxy.forwardedRequests.length;
-        const matchedBefore = provider.readComparisons.matched;
+        // ethers' wait() reads the nonce on each new block to look for a
+        // replacement, and a read it started still runs after wait() settles,
+        // so other reads may be compared alongside the replay: none may differ
+        // or go uncompared
+        const comparedBefore = { ...provider.readComparisons };
 
         expect(await tryHandleEvmError(failure, { tx: sent, signer })).to.equal(
             false
@@ -884,7 +888,15 @@ describe("Light client followed channel", function () {
                 .filter(({ method }) => method === "eth_call")
                 .map(({ params }) => (params as unknown[])[1])
         ).to.deep.equal([{ blockHash: failure.receipt.blockHash }]);
-        expect(provider.readComparisons.matched - matchedBefore).to.equal(1);
+        expect(provider.readComparisons.differed).to.equal(
+            comparedBefore.differed
+        );
+        expect(provider.readComparisons.notCompared).to.equal(
+            comparedBefore.notCompared
+        );
+        expect(provider.readComparisons.matched).to.be.greaterThan(
+            comparedBefore.matched
+        );
         const methods = requests.map(({ method }) => method);
         expect(methods).to.not.include("eth_estimateGas");
         expect(methods).to.not.include("eth_sendRawTransaction");
