@@ -1,3 +1,4 @@
+import type { EvmCustomPrecompileManifest } from "@/evm/EvmCustomPrecompiles";
 import { PEER3_LIGHT_CLIENT_CHAIN } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientChain";
 import { LIGHT_CLIENT_METHODS } from "@/evm/p2pRuntime/rpcNodes/lightClient/lightClientWire";
 import LightClientRpcProvider from "@/evm/p2pRuntime/rpcNodes/LightClientRpcProvider";
@@ -6,8 +7,13 @@ import { LightClientHostRoot } from "@/rpc/internal/roots/LightClientHostRoot";
 import { sleep } from "@/utils";
 import type { Logger } from "@/utils/logging/Logger";
 import { CapturedWorkers } from "@test/fixtures/lightClient/CapturedWorkers";
+import {
+    answerPrecompileManifest,
+    PRECOMPILE_ADDRESS
+} from "@test/fixtures/lightClient/LightClientPrecompileManifests";
 import { startOwnerRoot } from "@test/fixtures/lightClient/LightClientRootFixture";
 import { ScriptedLightClientNode } from "@test/fixtures/lightClient/node/ScriptedLightClientNode";
+import { peer3CallProof } from "@test/fixtures/lightClient/peer3CallProof";
 import { watchedLogger } from "@test/fixtures/lightClient/WatchedLogger";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -20,6 +26,12 @@ const PASS_DELAY_MS = 20;
 const FAILED_READ = "Light client failed a read; asking the nodes";
 const ROOT_ENDED =
     "Light client root ended; the nodes answer until a new one starts";
+const ROOT_HUNG =
+    "Light client root did not answer a ping; the nodes answer until a new one starts";
+/** The block time of the hung-worker cases: long enough that a loaded host answers a ping within one. */
+const PING_BLOCK_MS = 200;
+/** How long the worker stays busy in the hung-worker case: well past four block times and a ping. */
+const HANG_MS = 3_000;
 const CHILD_ROOT_READY = "Child root ready";
 /** The block time of the chain in the restart-wait case: the first wait after failed starts in a row. */
 const WAIT_BLOCK_MS = 2_000;
@@ -194,5 +206,74 @@ describe("LightClientRpcProvider when the worker of its light client dies", func
         expect(captured.workers.length).to.equal(workersBefore + 3);
         provider.destroy();
         await owner.dispose();
+    });
+
+    /** A provider with a block time of {@link PING_BLOCK_MS}, whose root runs `customPrecompiles`. */
+    async function pingingProvider(
+        customPrecompiles: EvmCustomPrecompileManifest[] = []
+    ): Promise<LightClientRpcProvider> {
+        // destroying the provider closes its node provider too
+        provider.destroy();
+        const ownedNode = new RpcNodeProvider(node.url, logger);
+        await ownedNode.firstAttempt;
+        return new LightClientRpcProvider(
+            [ownedNode],
+            logger,
+            PEER3_LIGHT_CLIENT_CHAIN,
+            {
+                blockTimeMs: () => PING_BLOCK_MS,
+                dedicatedThread: true,
+                customPrecompiles
+            }
+        );
+    }
+
+    it("answers a call from the node when the worker of the light client hangs, ending its root once it misses a ping after four block times, then starts a new root for the next read", async function () {
+        // the node proves the one block peer3CallProof recorded, so the call runs in the worker
+        node.answerRequests("chain_getHeader", {
+            result: peer3CallProof.header
+        });
+        node.answerRequests("state_getReadProof", {
+            result: { at: peer3CallProof.hash, proof: peer3CallProof.proof }
+        });
+        provider = await pingingProvider([
+            answerPrecompileManifest({ hangMs: HANG_MS })
+        ]);
+        const startedAt = Date.now();
+
+        const answer = await provider.send("eth_call", [
+            {
+                from: peer3CallProof.sender,
+                to: PRECOMPILE_ADDRESS,
+                data: peer3CallProof.data
+            },
+            "latest"
+        ]);
+
+        expect(answer).to.equal(NODE_ANSWER);
+        // answered before the worker came back: the missed ping ended the root
+        expect(Date.now() - startedAt).to.be.below(HANG_MS);
+        expect(loggedErrors()).to.include.members([ROOT_HUNG, FAILED_READ]);
+        expect(provider.lightClientCounters).to.deep.include({ failed: 1 });
+        const workersBefore = captured.workers.length;
+        await provider.send("eth_getStorageAt", STORAGE_READ);
+        expect(captured.workers.length).to.equal(workersBefore + 1);
+    });
+
+    it("keeps a root whose read waits on the node for longer than four block times, as the root answers each ping", async function () {
+        provider = await pingingProvider();
+        const release = node.holdRequests("chain_getHeader");
+        const inFlight = provider.send("eth_getStorageAt", STORAGE_READ);
+        await waitFor(() => node.requestCount("chain_getHeader") === 1);
+        const workersBefore = captured.workers.length;
+
+        // ten block times: two waits of four block times, each ending in a ping
+        await sleep(10 * PING_BLOCK_MS);
+        release();
+
+        expect(await inFlight).to.equal(NODE_ANSWER);
+        expect(loggedErrors()).to.not.include(ROOT_HUNG);
+        await provider.send("eth_getStorageAt", STORAGE_READ);
+        expect(captured.workers.length).to.equal(workersBefore);
     });
 });

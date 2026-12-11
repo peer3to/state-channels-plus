@@ -13,3 +13,5 @@ The suite builds the SDK's `LightClientRpcProvider` with the light client root i
 - `has the nodes sync a followed channel again when a new root starts after the worker of the light client died`: REQ-LC-15-X13XBD.T1.P2
 - `starts a new root at the next read when the worker dies before the provider has recorded the root`: REQ-LC-15-X13XBD.T1.P4
 - `starts a root again at the next read after one failed start, and after a second failed start in a row leaves reads to the nodes for one block time before starting the next`: REQ-LC-15-X13XBD.T1.P5
+- `answers a call from the node when the worker of the light client hangs, ending its root once it misses a ping after four block times, then starts a new root for the next read`: REQ-LC-15-X13XBD.T1.P6
+- `keeps a root whose read waits on the node for longer than four block times, as the root answers each ping`: REQ-LC-15-X13XBD.T1.P7

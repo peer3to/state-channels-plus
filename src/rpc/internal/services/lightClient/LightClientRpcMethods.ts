@@ -29,6 +29,10 @@ export class LightClientRpcMethods extends AInternalRpcMethods<LightClientServic
     ): Promise<ReadReply<LocalEstimateOutcome>> {
         return this.service.estimateGas(encodedRequest, blockNumber);
     }
+    /** Answers at once: the provider asks it of a root that is slow to answer, to tell a hung one. */
+    public ping(): true {
+        return true;
+    }
     public getStorageAt(
         address: string,
         slot: string,

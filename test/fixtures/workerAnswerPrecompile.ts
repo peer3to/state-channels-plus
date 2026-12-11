@@ -29,6 +29,8 @@ type WorkerAnswerPrecompileOptions = {
     failAfterDelay?: boolean;
     // ends the worker thread with this code instead of answering
     exitCode?: number;
+    // holds the thread busy this long before answering: a hung worker
+    hangMs?: number;
 };
 
 export const WORKER_DELAYED_FAILURE_MESSAGE =
@@ -51,12 +53,18 @@ export default async function createWorkerAnswerPrecompile(
     if (options.delayMs) {
         await new Promise((resolve) => setTimeout(resolve, options.delayMs));
     }
+
     return async function workerAnswerPrecompile(input: PrecompileInput) {
         if (ethers.hexlify(input.data) !== options.expectedData) {
             throw new Error("Unexpected precompile calldata");
         }
 
         if (options.exitCode !== undefined) process.exit(options.exitCode);
+        if (options.hangMs) {
+            const until = Date.now() + options.hangMs;
+            // busy: the thread answers nothing until the hang ends
+            while (Date.now() < until);
+        }
         if (options.crashAsync) {
             setTimeout(() => {
                 void Promise.reject(new Error(WORKER_ASYNC_CRASH_MESSAGE));
