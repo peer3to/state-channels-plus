@@ -7,6 +7,7 @@ import {
     type ChainGasProbeName
 } from "./ChainGasProbes";
 import { LightClientNodeFixture } from "./LightClientNodeFixture";
+import Clock from "@/Clock";
 import type { EvmCustomPrecompileManifest } from "@/evm/EvmCustomPrecompiles";
 import type { GasEstimateRecord } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientCounters";
 import {
@@ -23,7 +24,7 @@ import {
     isLightClientMethod
 } from "@test/fixtures/node/RpcNodeWithoutLightClient";
 import { waitFor } from "@test/utils/waitFor";
-import { toBeHex, type Interface } from "ethers";
+import { toBeHex, type Interface, type Provider } from "ethers";
 import { ethers } from "hardhat";
 
 /** A channel id, which the partition contract logs as its second topic. */
@@ -84,11 +85,16 @@ export class LightClientProviderFixture {
             withoutPlacement?: boolean;
             /** The application's precompiles, which the light client's EVM runs. */
             customPrecompiles?: EvmCustomPrecompileManifest[];
+            /** The chain the clock measures its block time on; the node when unset. */
+            clockChain?: Provider;
         } = {}
     ): Promise<LightClientProviderFixture> {
         const node = await LightClientNodeFixture.start();
         try {
             await node.firstBlockSealed();
+            await LightClientProviderFixture.startClock(
+                options.clockChain ?? node.provider
+            );
             const proxies: RpcNodeProxy[] = [];
             for (let index = 0; index < (options.endpoints ?? 1); index++)
                 proxies.push(await node.proxyToNode());
@@ -137,6 +143,18 @@ export class LightClientProviderFixture {
             await node.stop();
             throw error;
         }
+    }
+
+    /**
+     * Starts the clock on `chain`, as the runtime starts it on its chain, so
+     * that the provider's waits last the block time the clock measures. The
+     * clock measures between blocks 1 and 2 at the earliest.
+     */
+    private static async startClock(chain: Provider): Promise<void> {
+        await waitFor(async () => (await chain.getBlockNumber()) >= 2);
+        await Clock.init(chain);
+        if (!Clock.getAverageOnChainBlockTime())
+            throw new Error("The clock measured no block time");
     }
 
     async stop(): Promise<void> {

@@ -624,8 +624,9 @@ describe("Light client followed channel", function () {
 
     it("waits for a push one block time as the clock measured it when the root started: 3 s on a chain of 3 s blocks", async function () {
         const chain = await createZeroGenesisChain([3, 3, 3]);
-        await Clock.init(chain);
-        fixture = await LightClientProviderFixture.start();
+        fixture = await LightClientProviderFixture.start({
+            clockChain: chain
+        });
 
         const { firstReadMs } = await readTwiceAfterPushesStop(fixture);
 
