@@ -660,7 +660,7 @@ Specification cases tested: 17/17.
 Specification cases tested: 26/26.
 
 [`REQ-LC-22-794TN8` (BLOCKHASH answers as the chain does, from the hashes its state proves)](../specification/runtime/light-client.md#req-lc-22-794tn8)
-Specification cases tested: 11/11.
+Specification cases tested: 12/12.
 
 [`REQ-LC-23-SBA62Q` (What the chain access answers from proven state and what goes to the endpoint…)](../specification/runtime/light-client.md#req-lc-23-sba62q)
 Specification cases tested: 8/8.

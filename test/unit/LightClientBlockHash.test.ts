@@ -1,9 +1,11 @@
 import { NotLocalError } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientUnavailableError";
 import StorageProofError from "@/evm/p2pRuntime/rpcNodes/lightClient/proof/StorageProofError";
+import { sleep } from "@/utils";
 import {
     lightClientOverAccounts,
     RecordedAccountsReader
 } from "@test/fixtures/lightClient/RecordedAccountsReader";
+import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { keccak256, toBeHex, ZeroHash } from "ethers";
 
@@ -14,6 +16,8 @@ const CONTRACT = `0x${"b10c".repeat(10)}`;
 const CURRENT = 100n;
 /** A window of three blocks, small enough to leave in a test. */
 const WINDOW = 3;
+/** Far longer than a call over recorded state takes: one still unanswered by then waits for something else. */
+const OTHER_CALL_WAIT_MS = 2_000;
 /** The most block hashes one read proves; a call that asks for more is left to the node. */
 const MAX_PROVEN_BLOCK_HASHES = 256;
 /** The block the call that reads many hashes runs on, and the window that reaches back to the genesis block. */
@@ -32,7 +36,9 @@ function hashOf(number: number): string {
 }
 
 /** A light client over a chain that holds the hash of every number 0 to 100, with `reader` recording what it is asked. */
-function lightClientOverBlocks(options: { refuses?: boolean } = {}) {
+function lightClientOverBlocks(
+    options: { refuses?: boolean; answered?: Promise<void> } = {}
+) {
     const blockHashes = Object.fromEntries(
         Array.from({ length: 101 }, (_, number) => [number, hashOf(number)])
     );
@@ -41,7 +47,8 @@ function lightClientOverBlocks(options: { refuses?: boolean } = {}) {
         {
             currentNumber: CURRENT,
             blockHashes,
-            refusesBlockHashes: options.refuses
+            refusesBlockHashes: options.refuses,
+            blockHashesAnswered: options.answered
         }
     );
     return {
@@ -145,6 +152,24 @@ describe("LightClient BLOCKHASH", function () {
         );
 
         expect(failure).to.be.instanceOf(StorageProofError);
+    });
+
+    it("answers another call while a call waits for the chain's proof of a block hash, then answers the waiting call with the proven hash", async function () {
+        let answer!: () => void;
+        const answered = new Promise<void>((resolve) => (answer = resolve));
+        const { reader, lightClient } = lightClientOverBlocks({ answered });
+        const waiting = blockHashOf(lightClient, 99);
+        await waitFor(() => reader.requestedBlockHashes.includes(99));
+
+        // a later block's hash is zero without a proof: this call asks the chain for nothing
+        const other = await Promise.race([
+            blockHashOf(lightClient, 101),
+            sleep(OTHER_CALL_WAIT_MS).then(() => "still waiting")
+        ]);
+
+        expect(other).to.equal(ZeroHash);
+        answer();
+        expect(await waiting).to.equal(hashOf(99));
     });
 
     it("answers a call that reads as many block hashes as one read proves, and leaves to the node a call that reads one more, without asking the chain for it", async function () {

@@ -100,10 +100,10 @@ type Pass<T> =
       }
     | { kind: "plain"; read: (state: LightClientState) => T };
 
-/** What one pass came to: the answer, or the state it still lacks. */
+/** What one pass came to: the answer, or the state it still lacks and the block hashes being proven for it. */
 type PassResult<T> =
     | { answer: ProvenAnswer<T> }
-    | { undecided: AccountStateRead[] };
+    | { undecided: AccountStateRead[]; provingHashes: Promise<string>[] };
 
 /**
  * What the node proved, or is proving, at one block on request: every read
@@ -121,6 +121,8 @@ type BlockProofs = {
     slots: Map<SlotId, Promise<string>>;
     /** Each block's Ethereum hash, by number. */
     blockHashes: Map<number, Promise<string>>;
+    /** Each block's Ethereum hash, by number, once its proof above succeeded. */
+    provenBlockHashes: Map<number, string>;
 };
 
 function slotId(
@@ -349,7 +351,12 @@ export class LightClient {
     };
     private evm?: Promise<EVM>;
     /** The block and proofs the EVM pass running now reads at, for BLOCKHASH; the passes run one at a time. */
-    private hashPass?: { block: ProvenBlock; proofs: BlockProofs };
+    private hashPass?: {
+        block: ProvenBlock;
+        proofs: BlockProofs;
+        /** The proofs of the block hashes the pass ran on placeholders for. */
+        provingHashes: Promise<string>[];
+    };
     /** The EVM with the chain's prices, and what its runner counts, once a gas estimate needs it. */
     private chainEvm?: Promise<{ evm: EVM; meter: ChainGasMeter }>;
 
@@ -769,6 +776,11 @@ export class LightClient {
             if ("answer" in result) return result.answer;
             // the next pass is a fresh run of the EVM: let the thread's other work run first
             if (pass.kind === "evm") await yieldToEventLoop();
+            // awaited outside the EVM lock, so that other reads run meanwhile
+            if (result.provingHashes.length > 0) {
+                askedNode = true;
+                await Promise.all(result.provingHashes);
+            }
             if (result.undecided.length === 0) continue;
             askedNode = true;
             const proven = await this.prove(block, proofs, result.undecided);
@@ -795,7 +807,8 @@ export class LightClient {
         // a pass counts only the state it reads itself
         held.state.takeUsedNodeProof();
         let outcome: { value: T } | { error: unknown };
-        this.hashPass = { block, proofs };
+        const provingHashes: Promise<string>[] = [];
+        this.hashPass = { block, proofs, provingHashes };
         try {
             outcome = { value: await pass.read(environment) };
         } catch (error) {
@@ -803,7 +816,13 @@ export class LightClient {
         } finally {
             this.hashPass = undefined;
         }
-        return this.concludePass(held, block, outcome, askedNode);
+        return this.concludePass(
+            held,
+            block,
+            outcome,
+            askedNode,
+            provingHashes
+        );
     }
 
     /** One pass of a plain read over the plain state, in one synchronous stretch. */
@@ -834,10 +853,11 @@ export class LightClient {
         held: HeldState,
         block: ProvenBlock,
         outcome: { value: T } | { error: unknown },
-        askedNode: boolean
+        askedNode: boolean,
+        provingHashes: Promise<string>[] = []
     ): PassResult<T> {
         const misses = held.state.takeMisses();
-        if (misses.length === 0) {
+        if (misses.length === 0 && provingHashes.length === 0) {
             if ("error" in outcome) throw outcome.error;
             // state a node proved for an earlier read at this block counts too
             const source =
@@ -848,7 +868,8 @@ export class LightClient {
         }
         // the pass ran on placeholders: its outcome is discarded
         return {
-            undecided: this.fillFromPartitions(held.state, block, misses)
+            undecided: this.fillFromPartitions(held.state, block, misses),
+            provingHashes
         };
     }
 
@@ -861,7 +882,8 @@ export class LightClient {
                 accounts: new Map(),
                 codes: new Map(),
                 slots: new Map(),
-                blockHashes: new Map()
+                blockHashes: new Map(),
+                provenBlockHashes: new Map()
             };
             this.blockProofs.set(block.hash, proofs);
         }
@@ -1249,23 +1271,17 @@ export class LightClient {
             opcode: BLOCKHASH,
             opcodeName: "BLOCKHASH",
             baseFee: BLOCKHASH_GAS,
-            logicFunction: async (runState) => {
+            logicFunction: (runState) => {
                 const number = runState.stack.pop();
                 runState.stack.push(
-                    await this.blockHashOf(
-                        number,
-                        runState.env.block.header.number
-                    )
+                    this.blockHashOf(number, runState.env.block.header.number)
                 );
             }
         };
     }
 
     /** The hash BLOCKHASH of `number` pushes in a call that runs on the state after block `current`. */
-    private async blockHashOf(
-        number: bigint,
-        current: bigint
-    ): Promise<bigint> {
+    private blockHashOf(number: bigint, current: bigint): bigint {
         const pass = this.hashPass;
         if (!pass) throw new Error("BLOCKHASH ran outside a pass");
         const { blockHashWindow } = this.options;
@@ -1276,7 +1292,13 @@ export class LightClient {
         )
             return 0n;
         const asked = Number(number);
-        const { blockHashes } = pass.proofs;
+        const { blockHashes, provenBlockHashes } = pass.proofs;
+        const hash = provenBlockHashes.get(asked);
+        if (hash !== undefined) {
+            // a hash the node proved on request, not a pushed one
+            this.evmHeld.state.markUsedNodeProof();
+            return BigInt(hash);
+        }
         let proof = blockHashes.get(asked);
         if (!proof) {
             if (blockHashes.size >= MAX_PROVEN_BLOCK_HASHES)
@@ -1285,11 +1307,15 @@ export class LightClient {
                 );
             proof = this.options.reader.blockHash(pass.block, asked);
             share(blockHashes, asked, proof);
+            proof.then(
+                (proven) => provenBlockHashes.set(asked, proven),
+                // the pass that awaits it fails with it
+                () => undefined
+            );
         }
-        const hash = await proof;
-        // a hash the node proved on request, not a pushed one
-        this.evmHeld.state.markUsedNodeProof();
-        return BigInt(hash);
+        // the pass runs on a placeholder and is run again once the hash is proven, outside the EVM lock
+        pass.provingHashes.push(proof);
+        return 0n;
     }
 
     /**
