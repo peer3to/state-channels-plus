@@ -635,6 +635,7 @@ export class LightClient {
                 read: async (environment) => {
                     if (limit > environment.gasLimit || limit < intrinsic)
                         throw new NotLocalError(
+                            "gasLimitOutOfRange",
                             "The call's gas limit is above the block's or below its intrinsic gas"
                         );
                     await this.startMeter(chainEvm, meter, request);
@@ -650,6 +651,7 @@ export class LightClient {
                     );
                     if (meter.hasPriceGap)
                         throw new NotLocalError(
+                            "precompilePriceGap",
                             "The call reaches a precompile that the local hardfork prices below the chain's"
                         );
                     const needed = effectiveGas(
@@ -666,6 +668,7 @@ export class LightClient {
                     const { nearLimitPercent } = gasPricing;
                     if (needed * 100n >= limit * (100n - nearLimitPercent))
                         throw new NotLocalError(
+                            "gasNearLimit",
                             `The call needs gas within ${nearLimitPercent}% of its limit`
                         );
                     return outcomeOf(result.execResult);
@@ -712,6 +715,7 @@ export class LightClient {
             );
             if (blockNumber < lowest)
                 throw new NotLocalError(
+                    "otherBlock",
                     `The read asks for block ${blockNumber}, below the lowest block it can read at, ${lowest}`
                 );
         }
@@ -719,6 +723,7 @@ export class LightClient {
         const block = pushed?.block ?? (await this.headAtFloor());
         if (blockNumber !== undefined && block.number !== blockNumber)
             throw new NotLocalError(
+                "otherBlock",
                 `The read asks for block ${blockNumber}, not the proven block ${block.number}`
             );
         const proofs = this.proofsAt(block);
@@ -1160,6 +1165,7 @@ export class LightClient {
             });
             if (this.evmHeld.state.takeUnprovenCredit())
                 throw new NotLocalError(
+                    "unprovenCredit",
                     "A transfer to an account that may not exist: the chain keeps its existential deposit back"
                 );
             return result;
@@ -1303,6 +1309,7 @@ export class LightClient {
         if (!proof) {
             if (blockHashes.size >= MAX_PROVEN_BLOCK_HASHES)
                 throw new NotLocalError(
+                    "tooManyBlockHashes",
                     "The call reads more block hashes than are proven for one read"
                 );
             proof = this.options.reader.blockHash(pass.block, asked);
@@ -1327,6 +1334,7 @@ export class LightClient {
         const blockchain: NonNullable<EVMOpts["blockchain"]> = {
             getBlock: async (number: number) => {
                 throw new NotLocalError(
+                    "unprovenBlockHash",
                     `The hash of block ${number} is not proven here`
                 );
             },
@@ -1349,6 +1357,7 @@ export class LightClient {
                 // the chain has no blobs, and its blob base fee is not in the state a read proves
                 getBlobGasPrice: () => {
                     throw new NotLocalError(
+                        "blobBaseFee",
                         "The blob base fee is not proven here"
                     );
                 }

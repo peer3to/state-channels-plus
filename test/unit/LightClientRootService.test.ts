@@ -85,6 +85,19 @@ describe("LightClientService over its RPC surface", function () {
         });
     });
 
+    it("leaves to the node a read at a block older than the newest pushed one, and says why: another block", async function () {
+        const { lightClient } = await startPushed();
+
+        const answer = await lightClient
+            .getStorageAt(contract, "0x14", blocks[LAST_PUSHED].number - 1)
+            .request();
+
+        expect(answer).to.deep.include({
+            status: "notLocal",
+            reason: "otherBlock"
+        });
+    });
+
     it("answers a read that needs a node's proof, and says a node proved some of it", async function () {
         const started = await startLightClientRoot();
         hostRoot = started.hostRoot;

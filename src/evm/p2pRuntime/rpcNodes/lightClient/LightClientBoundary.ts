@@ -1,5 +1,6 @@
 import type { LocalEstimate, ReadSource } from "./LightClient";
 import type { PushedBlockTiming } from "./LightClientCounters";
+import type { LeftToNodeReason } from "./LightClientUnavailableError";
 import type { ProvenBlock } from "./proof/AProvenStateReader";
 import type { SerializedError } from "@/rpc/internal/errorWire";
 import { Codec, Type } from "@/utils/Codec";
@@ -87,7 +88,7 @@ export type ReadReply<T> =
           source: ReadSource;
       }
     /** The read cannot be answered here and the node answers it; nothing failed. */
-    | { status: "notLocal"; message: string }
+    | { status: "notLocal"; reason: LeftToNodeReason; message: string }
     | {
           status: "failed";
           reason: "proof rejected" | "read failed";

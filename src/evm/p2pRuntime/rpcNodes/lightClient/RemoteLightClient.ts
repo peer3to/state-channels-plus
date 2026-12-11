@@ -111,7 +111,7 @@ function answered<T, V>(
                 source: reply.source
             };
         case "notLocal":
-            throw new NotLocalError(reply.message);
+            throw new NotLocalError(reply.reason, reply.message);
         case "failed":
             throw new LightClientReadFailure(
                 reply.reason,

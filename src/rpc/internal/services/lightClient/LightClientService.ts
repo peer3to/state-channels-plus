@@ -238,7 +238,11 @@ export class LightClientService extends AInternalRpcService<LightClientRpcMethod
                 }),
                 (error: unknown): ReadReply<V> =>
                     error instanceof NotLocalError
-                        ? { status: "notLocal", message: error.message }
+                        ? {
+                              status: "notLocal",
+                              reason: error.reason,
+                              message: error.message
+                          }
                         : {
                               status: "failed",
                               reason: isProofRejection(error)

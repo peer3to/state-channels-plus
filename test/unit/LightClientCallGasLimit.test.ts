@@ -51,7 +51,9 @@ describe("LightClient call with a gas limit at the bounds", function () {
         expect(
             await callWithGas(INTRINSIC_GAS - 1n),
             "gas limit below the intrinsic gas"
-        ).to.be.instanceOf(NotLocalError);
+        )
+            .to.be.instanceOf(NotLocalError)
+            .and.include({ reason: "gasLimitOutOfRange" });
         expect(
             await callWithGas(INTRINSIC_GAS),
             "gas limit the intrinsic gas"
@@ -62,7 +64,9 @@ describe("LightClient call with a gas limit at the bounds", function () {
         expect(
             await callWithGas(BLOCK_GAS_LIMIT + 1n),
             "gas limit above the block's"
-        ).to.be.instanceOf(NotLocalError);
+        )
+            .to.be.instanceOf(NotLocalError)
+            .and.include({ reason: "gasLimitOutOfRange" });
         expect(
             await callWithGas(BLOCK_GAS_LIMIT),
             "gas limit the block's"
@@ -80,12 +84,16 @@ describe("LightClient call with a gas limit at the bounds", function () {
         expect(
             await callWithGas(RETURNS_42_NEEDS),
             "gas needed equal to the limit, within 5%"
-        ).to.be.instanceOf(NotLocalError);
+        )
+            .to.be.instanceOf(NotLocalError)
+            .and.include({ reason: "gasNearLimit" });
         // 21,018 x 100 >= 22,124 x 95, and 21,018 x 100 < 22,125 x 95
         expect(
             await callWithGas(22_124n),
             "highest limit at which it needs 95%"
-        ).to.be.instanceOf(NotLocalError);
+        )
+            .to.be.instanceOf(NotLocalError)
+            .and.include({ reason: "gasNearLimit" });
         expect(
             await callWithGas(22_125n),
             "lowest limit at which it needs less than 95%"
@@ -100,7 +108,9 @@ describe("LightClient call with a gas limit at the bounds", function () {
                 "0x" + "00".repeat(18)
             ),
             "needs exactly 95%"
-        ).to.be.instanceOf(NotLocalError);
+        )
+            .to.be.instanceOf(NotLocalError)
+            .and.include({ reason: "gasNearLimit" });
         expect(
             await callWithGas(
                 22_201n,
@@ -125,7 +135,9 @@ describe("LightClient call with a gas limit at the bounds", function () {
         expect(
             await callWithGas(362_290n, MUCH_CODE),
             "proof size's gas within 5% of the limit"
-        ).to.be.instanceOf(NotLocalError);
+        )
+            .to.be.instanceOf(NotLocalError)
+            .and.include({ reason: "gasNearLimit" });
         expect(
             await callWithGas(362_291n, MUCH_CODE),
             "proof size's gas below 95% of the limit"
@@ -148,7 +160,9 @@ describe("LightClient call with a gas limit at the bounds", function () {
                 modexpInput
             ),
             "modexp"
-        ).to.be.instanceOf(NotLocalError);
+        )
+            .to.be.instanceOf(NotLocalError)
+            .and.include({ reason: "precompilePriceGap" });
         expect(
             await callWithGas(1_000_000n, RETURNS_42, precompileAddress(6)),
             "bn128 addition"

@@ -477,8 +477,10 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         local
     }: SimulatedEstimate): LocalAnswer | undefined {
         // a revert is no answer: the nodes estimate on their pending block, the simulation at the head's timestamp
+        // LEFT_TO_NODE.estimateNotRunToItsEnd
         if (local?.kind !== "estimate" || !local.chain) return undefined;
         // a run with a price below the chain's would answer less than the chain uses
+        // LEFT_TO_NODE.precompilePriceGap
         if (local.chain.hasPriceGap) return undefined;
         return { result: toQuantity(local.chain.gas) };
     }
@@ -496,6 +498,7 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
             if (!node || !(await this.hasEndpoints(node)))
                 return { counted: "unsupported" };
             const parsed = parseEstimate(paramsOf(request));
+            // LEFT_TO_NODE.unknownField
             if (!parsed)
                 return {
                     local: {
