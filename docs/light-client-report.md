@@ -1060,7 +1060,8 @@ network; more than 10 subscribers.
 
 The root runs in a worker by default (`LIGHT_CLIENT_DEDICATED_THREAD`, `REQ-LC-13-A4P3HJ`). On the farm
 the worker cut the host thread's worst event-loop stall from 176 to 53 ms in the flows and from 491 to
-61 ms in poker, at 3 to 5 s more wall time per flow.
+61 ms in poker, at 3 to 5 s more wall time per flow on 2026-12-03. The rerun of 2026-12-04 below
+measured 1.8 to 8.6 s more per flow and replaces that range.
 
 Measured again on 2026-12-04 at SDK `0f6e452ef` (node `9b08dff`, testing1 drained): the channel flows
 and the poker fleet (2 tables of 3 bots, 20 hands, compare off), each with the light client off, on

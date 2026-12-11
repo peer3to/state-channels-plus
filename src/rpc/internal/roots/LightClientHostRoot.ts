@@ -13,8 +13,9 @@ export type LightClientHostLocal = {
     /** Called once with the light client root this host root created as its child. */
     lightClientStarted(lightClient: RemoteRoot<LightClientRoot>): void;
     /**
-     * The light client root reported an error, with the root and whether it
-     * can no longer serve: its worker died or its connection closed.
+     * The light client root reported an error, with the root and the error.
+     * Whether it can no longer serve (its worker died or its connection
+     * closed) is the root's `isClosed`, not an argument.
      */
     lightClientFailed(
         lightClient: RemoteRoot<LightClientRoot>,

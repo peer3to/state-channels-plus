@@ -1152,8 +1152,9 @@ export class LightClient {
     }
 
     /**
-     * The EVM with the chain's prices, which runs gas estimates only: the
-     * light client's answers to reads come from the EVM without them.
+     * The EVM with the chain's prices, which runs gas estimates and calls
+     * that name a gas limit: the light client's other answers to reads come
+     * from the EVM without them.
      */
     private getChainEvm(): Promise<{ evm: EVM; meter: ChainGasMeter }> {
         // a failed start is not kept: the next estimate starts the EVM again
