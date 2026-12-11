@@ -21,6 +21,8 @@ type ParsedCliArgs = {
     distributed: boolean;
     discoveryTimeoutMs: number;
     forwardEnv: string[];
+    parachain: boolean;
+    lcNode: boolean;
     executionProfile: Record<string, number>;
     slots?: number;
     useSlot?: string;
@@ -87,6 +89,7 @@ const { accountPartitionFor } =
     };
 const {
     buildBaseEnv,
+    buildDistributedBaseEnv,
     main,
     resolveDistributedOrchestratorKeyPair,
     resolveLocalSlots
@@ -96,6 +99,15 @@ const {
         vmThread: boolean;
         lcThread: boolean;
     }) => NodeJS.ProcessEnv;
+    buildDistributedBaseEnv: (
+        cli: { parachain: boolean; lcNode: boolean; forwardEnv: string[] },
+        threadModes: {
+            sdkThread: boolean;
+            vmThread: boolean;
+            lcThread: boolean;
+        },
+        source: NodeJS.ProcessEnv
+    ) => NodeJS.ProcessEnv;
     main: (options?: {
         testPattern?: string;
         dryRun?: boolean;
@@ -223,7 +235,8 @@ describe("e2e-parallel argParser - logDir validation", function () {
             "--forge-only",
             "--no-forge",
             "--forge-threads",
-            "--parachain"
+            "--parachain",
+            "--lc-node"
         ]) {
             expect(help).to.include(option);
         }
@@ -340,6 +353,16 @@ describe("e2e-parallel argParser - logDir validation", function () {
         expect(defaults.discoveryTimeoutMs).to.equal(30000);
         expect(() => parseCliArgs(argv("--forward-env", "CI"))).to.throw(
             /require --distributed/
+        );
+    });
+
+    it("parses --lc-node and refuses it without --parachain", function () {
+        expect(parseCliArgs(argv("--parachain")).lcNode).to.equal(false);
+        expect(parseCliArgs(argv("--parachain", "--lc-node")).lcNode).to.equal(
+            true
+        );
+        expect(() => parseCliArgs(argv("--lc-node"))).to.throw(
+            /--lc-node requires --parachain/
         );
     });
 
@@ -900,5 +923,43 @@ describe("e2e-parallel child environment", function () {
             buildBaseEnv({ ...modes, lcThread: false })
                 .LIGHT_CLIENT_DEDICATED_THREAD
         ).to.equal("false");
+    });
+
+    it("starts the light client endpoints on every distributed worker with --lc-node and no --forward-env", function () {
+        const modes = { sdkThread: true, vmThread: true, lcThread: true };
+        const cli = { parachain: true, lcNode: true, forwardEnv: [] };
+
+        expect(
+            buildDistributedBaseEnv(cli, modes, {}).PEER3_NODE_LIGHT_CLIENT
+        ).to.equal("1");
+        expect(
+            buildDistributedBaseEnv(cli, modes, {
+                PEER3_NODE_LIGHT_CLIENT: "0"
+            }).PEER3_NODE_LIGHT_CLIENT
+        ).to.equal("1");
+    });
+
+    it("leaves the light client endpoints off without --lc-node unless the variable is forwarded", function () {
+        const modes = { sdkThread: true, vmThread: true, lcThread: true };
+        const source = { PEER3_NODE_LIGHT_CLIENT: "1" };
+
+        expect(
+            buildDistributedBaseEnv(
+                { parachain: true, lcNode: false, forwardEnv: [] },
+                modes,
+                source
+            )
+        ).to.not.have.property("PEER3_NODE_LIGHT_CLIENT");
+        expect(
+            buildDistributedBaseEnv(
+                {
+                    parachain: true,
+                    lcNode: false,
+                    forwardEnv: ["PEER3_NODE_LIGHT_CLIENT"]
+                },
+                modes,
+                source
+            ).PEER3_NODE_LIGHT_CLIENT
+        ).to.equal("1");
     });
 });

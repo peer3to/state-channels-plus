@@ -11,7 +11,7 @@ reading the chain, then selects, clears, switches and disposes its channel liste
 validation probe. The oracle is the subscribes and unsubscribes the proxy forwarded, in order, with
 the contract address and channel key the participant reports: the participant holds one subscription
 of its state channel manager and subscribes it again whenever the followed topics change. It runs only
-with `--lc-tests --parachain` and `PEER3_NODE_LIGHT_CLIENT=1` (forwarded on a distributed run), and
+with `--lc-tests --parachain --lc-node`, and
 fails at once otherwise.
 
 ## Tests

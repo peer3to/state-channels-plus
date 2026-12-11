@@ -421,14 +421,17 @@ its `getCode` asserts fail.
 
 Two suites, `LightClientChannelFollow.test.ts` and
 `LightClientReplicatedReads.test.ts`, run their peers on the `--parachain` slot
-nodes, so they need all three of `--lc-tests`, `--parachain` and
-`PEER3_NODE_LIGHT_CLIENT=1` (which makes each slot node start with the light
-client endpoints), with `PEER3_NODE_BIN` naming the node binary; without them
-they fail at once:
+nodes, so they need all three of `--lc-tests`, `--parachain` and `--lc-node`
+(which starts each slot node with the light client endpoints, on every
+distributed worker too), with `PEER3_NODE_BIN` naming the node binary; without
+them they fail at once:
 
 ```shell
-PEER3_NODE_BIN=/path/to/zero-fee-node PEER3_NODE_LIGHT_CLIENT=1 yarn test:parallel --lc-tests --parachain --no-forge --mocha-test-pattern "lightClient/LightClient(ChannelFollow|ReplicatedReads).test.ts"
+PEER3_NODE_BIN=/path/to/zero-fee-node yarn test:parallel --lc-tests --parachain --lc-node --no-forge --mocha-test-pattern "lightClient/LightClient(ChannelFollow|ReplicatedReads).test.ts"
 ```
+
+`--lc-node` sets `PEER3_NODE_LIGHT_CLIENT=1`, the variable the slot node
+launcher reads, so no `--forward-env` is needed.
 
 These tests run on the local runner only. No distributed worker protocol
 advertises `lightClient`, because the runner image's pinned node

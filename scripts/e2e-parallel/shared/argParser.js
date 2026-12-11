@@ -54,6 +54,7 @@ Options:
       --no-lc-thread             Run the light client in the host thread
       --dry-run                  Print resolved scheduling configuration only
       --parachain                Run the slot nodes and tests on the parachain dev node
+      --lc-node                  Start the slot nodes with the light client endpoints (needs --parachain)
       --distributed              Run tasks on authenticated remote workers
       --discovery-timeout <ms>   Time to wait for the first worker
       --forward-env <name>       Environment variable to forward (repeatable)
@@ -99,6 +100,9 @@ function parseCliArgs(argv) {
         e2eOnly: false,
         // --parachain runs on the parachain dev node instead of hardhat
         parachain: false,
+        // --lc-node starts the parachain slot nodes with the light client
+        // endpoints, here and on every distributed worker
+        lcNode: false,
         // Foundry test contracts are discovered alongside Mocha tests by
         // default; --no-forge drops them, --forge-only drops the Mocha tier.
         forge: true,
@@ -267,6 +271,10 @@ function parseCliArgs(argv) {
         }
         if (arg === "--parachain") {
             options.parachain = true;
+            continue;
+        }
+        if (arg === "--lc-node") {
+            options.lcNode = true;
             continue;
         }
         if (arg === "--e2e-only") {
@@ -602,6 +610,9 @@ function parseCliArgs(argv) {
     }
     if (options.browserOnly && options.forgeOnly) {
         throw new Error("--browser-only conflicts with --forge-only");
+    }
+    if (options.lcNode && !options.parachain) {
+        throw new Error("--lc-node requires --parachain");
     }
     if (options.useSlot !== undefined && options.distributed) {
         throw new Error(
