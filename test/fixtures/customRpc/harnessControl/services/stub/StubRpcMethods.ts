@@ -4124,6 +4124,10 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return this.service.getPendingReadRecheckDelays();
     }
 
+    public getChainReadRecheckMaxDelayMs(): number {
+        return this.service.getChainReadRecheckMaxDelayMs();
+    }
+
     public restorePendingReadRecheckRecording(): boolean {
         this.service.restorePendingReadRecheckRecording();
         return true;

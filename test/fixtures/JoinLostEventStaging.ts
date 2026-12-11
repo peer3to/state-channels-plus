@@ -123,7 +123,10 @@ export async function runJoinCheckWithLostEvent(
         );
         return {
             ...result,
-            delays: await stub.getPendingReadRecheckDelays().request()
+            delays: await stub.getPendingReadRecheckDelays().request(),
+            recheckMaxDelayMs: await stub
+                .getChainReadRecheckMaxDelayMs()
+                .request()
         };
     } finally {
         await stub.restorePendingReadRecheckRecording().request();

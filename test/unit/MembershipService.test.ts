@@ -696,7 +696,7 @@ describe("Unit: MembershipService", function () {
         });
     });
 
-    it("a pinned read that keeps failing with no later handled block and no synchronization answer is not observed, warns once for the pin and doubles its recheck delay up to 8 s", async () => {
+    it("a pinned read that keeps failing with no later handled block and no synchronization answer is not observed, warns once for the pin and doubles its recheck delay up to four block times", async () => {
         const h = TestSession.getHarness();
         const { joiner } = await stagePendingJoinMissedByJoinerHandler(h);
         const [joinLog] = (
@@ -766,9 +766,16 @@ describe("Unit: MembershipService", function () {
             isCountingWhileFailing: false,
             isCountingAfterAnswer: true
         });
+        const recheckMaxDelayMs = await stub
+            .getChainReadRecheckMaxDelayMs()
+            .request();
         expect(
             await stub.getPendingReadRecheckDelays().request()
-        ).to.deep.equal([1000, 2000, 4000, 8000, 8000, 8000]);
+        ).to.deep.equal(
+            [1000, 2000, 4000, 8000, 8000, 8000].map((delayMs) =>
+                Math.min(delayMs, recheckMaxDelayMs)
+            )
+        );
         expect(await stub.getMembershipWarningCount().request()).to.equal(1);
     });
 
@@ -790,7 +797,7 @@ describe("Unit: MembershipService", function () {
             .request();
         await h.rpcStub.hideChainLogs(joiner.index);
         const stub = h.control(joiner).stub;
-        // five pinned reads fail, growing the delay to its 8 s cap;
+        // five pinned reads fail, growing the delay to its cap of four block times;
         // the sixth reaches the chain
         await stub
             .stubFailChainReads("getPendingParticipants", 5, {
@@ -861,10 +868,17 @@ describe("Unit: MembershipService", function () {
             const checkJoin = Reflect.get(service, "checkJoin");
             await Reflect.apply(checkJoin, service, []);
         });
-        // the answered check armed the fixed 8 s wait and reset the backoff: the next failure waits 1 s again
+        // the answered check armed the fixed wait of four block times and reset the backoff: the next failure waits 1 s again
+        const recheckMaxDelayMs = await stub
+            .getChainReadRecheckMaxDelayMs()
+            .request();
         expect(
             await stub.getPendingReadRecheckDelays().request()
-        ).to.deep.equal([1000, 2000, 4000, 8000, 8000, 8000, 1000]);
+        ).to.deep.equal(
+            [1000, 2000, 4000, 8000, 8000, 8000, 1000].map((delayMs) =>
+                Math.min(delayMs, recheckMaxDelayMs)
+            )
+        );
     });
 
     it("a fresh join submission resets the recheck delay that failed pinned reads grew", async () => {
@@ -1234,14 +1248,18 @@ describe("Unit: MembershipService", function () {
         });
     });
 
-    it("a lost-event wait before the time bound rechecks at a fixed 8 s across several unobserved checks, with no doubling and no 1 s reset", async () => {
+    it("a lost-event wait before the time bound rechecks at a fixed four block times across several unobserved checks, with no doubling and no 1 s reset", async () => {
         const h = TestSession.getHarness();
         const r = await runJoinCheckWithLostEvent(h, {
             deadlineOffsetSeconds: -10,
             isLogServed: false,
             checks: 3
         });
-        expect(r.delays).to.deep.equal([8000, 8000, 8000]);
+        expect(r.delays).to.deep.equal([
+            r.recheckMaxDelayMs,
+            r.recheckMaxDelayMs,
+            r.recheckMaxDelayMs
+        ]);
     });
 
     it("a join check whose post-sync pinned read gets no answer rechecks with the doubling delay, keeps the failed-read count and the bound armed", async () => {
@@ -1253,7 +1271,7 @@ describe("Unit: MembershipService", function () {
         });
         // the sync's own event can run one more check, which doubles the delay
         expect(r.delays[0]).to.equal(1000);
-        expect(r.delays).to.not.include(8000);
+        expect(r.delays).to.not.include(r.recheckMaxDelayMs);
         expect(r.failedReads).to.equal(r.delays.length);
         expect(r.checked.isBoundArmed).to.equal(true);
         expect(r.checked.isRecheckArmed).to.equal(true);

@@ -28,7 +28,10 @@ export async function runRemovalChecks(
     await stub
         .failNextSignerOnChainReads(options.failures, options.isOtherError)
         .request();
-    return h.execOnHost(
+    const recheckMaxDelayMs = await stub
+        .getChainReadRecheckMaxDelayMs()
+        .request();
+    const checked = await h.execOnHost(
         peer,
         async (sm, args) => {
             const service = sm.leaveChannelService;
@@ -106,4 +109,5 @@ export async function runRemovalChecks(
         },
         { ...options }
     );
+    return { ...checked, recheckMaxDelayMs };
 }

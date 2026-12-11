@@ -9,7 +9,7 @@ A live three-peer channel runs and the first peer's removal check (`dropIfRemove
 
 ## Tests
 
-- `a removal check whose chain reads keep getting no answer arms a recheck each time with the delay doubling from 1 s up to the 8 s cap`: UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P59, REQ-MIRROR-7-W4ADP7.T1.P55
+- `a removal check whose chain reads keep getting no answer arms a recheck each time with the delay doubling from 1 s up to four block times`: UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P59, REQ-MIRROR-7-W4ADP7.T1.P55
 - `a removal check whose read got no answer for a newer snapshot cancels the recheck armed for the older one and leaves a single recheck armed`: UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P60
 - `a removal check whose read answers that the chain lists the signer arms no recheck`: UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P61
 - `a removal check of a peer with an exit reads nothing and arms no recheck`: UNIT-TEST-LEAVE-CHANNEL-SERVICE-1-CX6QH9.P65

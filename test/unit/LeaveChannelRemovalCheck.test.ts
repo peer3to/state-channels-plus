@@ -3,15 +3,17 @@ import { MathTestSession as TestSession } from "@test/harness";
 import { expect } from "chai";
 
 describe("Unit: LeaveChannelService removal check", function () {
-    it("a removal check whose chain reads keep getting no answer arms a recheck each time with the delay doubling from 1 s up to the 8 s cap", async function () {
+    it("a removal check whose chain reads keep getting no answer arms a recheck each time with the delay doubling from 1 s up to four block times", async function () {
         const h = TestSession.getHarness();
         const r = await runRemovalChecks(h, {
             failedReads: [0, 1, 2, 3, 4],
             failures: 5
         });
-        expect(r.armed.map((recheck) => recheck.delayMs)).to.deep.equal([
-            1000, 2000, 4000, 8000, 8000
-        ]);
+        expect(r.armed.map((recheck) => recheck.delayMs)).to.deep.equal(
+            [1000, 2000, 4000, 8000, 8000].map((delayMs) =>
+                Math.min(delayMs, r.recheckMaxDelayMs)
+            )
+        );
         expect(r.error).to.equal(undefined);
     });
 

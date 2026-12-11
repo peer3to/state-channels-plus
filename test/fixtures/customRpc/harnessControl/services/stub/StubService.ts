@@ -52,7 +52,10 @@ import {
     tryDecodeCustomError,
     Type
 } from "@/utils";
-import { ChainReadFailedError } from "@/utils/chainRead";
+import {
+    ChainReadFailedError,
+    chainReadRecheckMaxDelayMs
+} from "@/utils/chainRead";
 import { type ChannelKey, channelKey } from "@/utils/channelKey";
 import { errorMessage } from "@/utils/errorMessage";
 import type { RaceConditionErrorName } from "@/utils/evmErrorHandler";
@@ -3111,6 +3114,11 @@ export class StubService extends ANetworkRpcService<
 
     public getPendingReadRecheckDelays(): number[] {
         return [...this.pendingReadRechecks];
+    }
+
+    /** The cap of a chain-read recheck in this runtime: four block times as its clock measures them. */
+    public getChainReadRecheckMaxDelayMs(): number {
+        return chainReadRecheckMaxDelayMs();
     }
 
     public restorePendingReadRecheckRecording(): void {
