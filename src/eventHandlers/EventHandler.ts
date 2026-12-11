@@ -18,16 +18,14 @@ import {
     abortableSleep,
     Codec,
     DetachedPromises,
-    getDoublingDelayMs,
     hash,
     Logger,
     Type
 } from "@/utils";
 import {
-    chainReadRecheckMaxDelayMs,
     ChainReadFailedError,
     readChain,
-    TIMEOUT_RECHECK_DELAY_MS
+    chainReadRecheckDelayMs
 } from "@/utils/chainRead";
 import { errorMessage } from "@/utils/errorMessage";
 import { tryHandleEvmError } from "@/utils/evmErrorHandler";
@@ -808,11 +806,7 @@ export class EventHandler {
                 }
             } catch (error) {
                 if (!(error instanceof ChainReadFailedError)) throw error;
-                const delayMs = getDoublingDelayMs(
-                    TIMEOUT_RECHECK_DELAY_MS,
-                    chainReadRecheckMaxDelayMs(),
-                    failedReads
-                );
+                const delayMs = chainReadRecheckDelayMs(failedReads);
                 // one warning per wait, not one per attempt
                 this.logger[failedReads === 0 ? "warn" : "debug"](
                     "A chain read of the event got no answer; reading again",

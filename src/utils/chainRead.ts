@@ -1,6 +1,7 @@
 import Clock from "@/Clock";
 import { isFixedNodeAnswer } from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
 import { errorMessage } from "@/utils/errorMessage";
+import { getDoublingDelayMs } from "@/utils/retry";
 import { isError } from "ethers";
 
 /**
@@ -12,6 +13,19 @@ export const TIMEOUT_RECHECK_DELAY_MS = 1000;
 /** Upper bound of the doubling recheck delay after a failed chain read: four blocks at the clock's measured block time. */
 export function chainReadRecheckMaxDelayMs(): number {
     return Clock.getBlockSpanMs(4);
+}
+
+/**
+ * How long a check waits to read the chain again after `failedReads` reads
+ * in a row got no answer: {@link TIMEOUT_RECHECK_DELAY_MS}, doubling with
+ * each, up to {@link chainReadRecheckMaxDelayMs}.
+ */
+export function chainReadRecheckDelayMs(failedReads: number): number {
+    return getDoublingDelayMs(
+        TIMEOUT_RECHECK_DELAY_MS,
+        chainReadRecheckMaxDelayMs(),
+        failedReads
+    );
 }
 
 /**

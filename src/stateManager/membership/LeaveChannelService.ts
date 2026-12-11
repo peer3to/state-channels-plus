@@ -6,15 +6,13 @@ import { isCommittedParticipantStatus } from "@/types/flags";
 import type { Address, ForkId } from "@/types/types";
 import { addressesEqual, DetachedPromises, Logger } from "@/utils";
 import {
-    chainReadRecheckMaxDelayMs,
     ChainReadFailedError,
     readChain,
-    TIMEOUT_RECHECK_DELAY_MS
+    chainReadRecheckDelayMs
 } from "@/utils/chainRead";
 import { config } from "@/utils/config";
 import { errorMessage } from "@/utils/errorMessage";
 import { tryDecodeCustomError } from "@/utils/evmErrorHandler";
-import { getDoublingDelayMs } from "@/utils/retry";
 import type { StateSnapshotStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 
 /**
@@ -251,11 +249,7 @@ export default class LeaveChannelService {
                     this.dropIfRemovedWhileAway(snapshot, failedReads + 1)
                 );
             },
-            getDoublingDelayMs(
-                TIMEOUT_RECHECK_DELAY_MS,
-                chainReadRecheckMaxDelayMs(),
-                failedReads
-            ),
+            chainReadRecheckDelayMs(failedReads),
             "removal check recheck"
         );
     }

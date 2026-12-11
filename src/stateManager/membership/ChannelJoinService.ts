@@ -7,18 +7,12 @@ import type { JoinRecord, JoinUpdate } from "@/storage/ForceJoinStorage";
 import { Status, timeoutWaitTime } from "@/types";
 import { isCommittedParticipantStatus } from "@/types/flags";
 import type { BlockHeight, ForkId, Hash } from "@/types/types";
-import {
-    Codec,
-    DetachedPromises,
-    getDoublingDelayMs,
-    Logger,
-    Type
-} from "@/utils";
+import { Codec, DetachedPromises, Logger, Type } from "@/utils";
 import {
     chainReadRecheckMaxDelayMs,
     ChainReadFailedError,
     readChain,
-    TIMEOUT_RECHECK_DELAY_MS
+    chainReadRecheckDelayMs
 } from "@/utils/chainRead";
 import { errorMessage } from "@/utils/errorMessage";
 import {
@@ -780,12 +774,7 @@ export default class ChannelJoinService {
                 this.readRecheckTimer = undefined;
                 this.requestCheck();
             },
-            fixedDelayMs ??
-                getDoublingDelayMs(
-                    TIMEOUT_RECHECK_DELAY_MS,
-                    chainReadRecheckMaxDelayMs(),
-                    this.failedReads++
-                ),
+            fixedDelayMs ?? chainReadRecheckDelayMs(this.failedReads++),
             "join read recheck"
         );
     }
