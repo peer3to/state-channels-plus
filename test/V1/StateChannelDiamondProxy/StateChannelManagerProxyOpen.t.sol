@@ -1,5 +1,6 @@
 pragma solidity ^0.8.8;
 
+import {Vm} from "forge-std/Vm.sol";
 import {DiamondHarness} from "../harness/DiamondHarness.sol";
 import {StateChannelManagerInterface} from "../../../contracts/V1/StateChannelManagerInterface.sol";
 import {StateChannelManagerEvents} from "../../../contracts/V1/StateChannelManagerEvents.sol";
@@ -272,6 +273,65 @@ contract StateChannelManagerProxyOpenTest is DiamondHarness {
         assertFalse(
             diamond.isUncommittedInboundMessageBlock(DEADLINE_CHANNEL_ID, genesis), "genesis block reads uncommitted"
         );
+    }
+
+    // 17 for the snapshot, the balance tracker and the genesis inbound record; the first list entry and the count
+    function test_open_twoSeats_onAnEmptyList_writesNineteenFreshSlots() public {
+        vm.startStateDiffRecording();
+        diamond.open(_deadlineOpenConfirmation());
+        assertEq(_freshSlotsOf(address(diamond), vm.stopAndReturnStateDiff()), 19, "fresh slots");
+    }
+
+    // a closed channel left its list position written and another channel keeps the count above zero -> the next
+    // open lists itself without a fresh slot
+    function test_open_twoSeats_intoAFreedListPosition_writesSeventeenFreshSlots() public {
+        uint256[] memory pks = new uint256[](2);
+        pks[0] = SIGNER_PK;
+        pks[1] = SECOND_SIGNER_PK;
+        bytes32 kept = keccak256("open-throughout");
+        bytes32 closed = keccak256("closed-before-the-open");
+        _openChannel(kept, pks);
+        _openChannel(closed, pks);
+        (MilestoneProof[] memory proofs, StateSnapshot[] memory snapshots) =
+            _makeSameForkSnapshot(closed, new address[](0), pks);
+        diamond.updateStateSnapshotSameFork(closed, proofs, snapshots, new MessageBlock[](0));
+        assertEq(diamond.getOpenChannelCount(), 1, "one channel listed");
+
+        vm.startStateDiffRecording();
+        diamond.open(_deadlineOpenConfirmation());
+        assertEq(_freshSlotsOf(address(diamond), vm.stopAndReturnStateDiff()), 17, "fresh slots");
+        bytes32[] memory listed = diamond.getOpenChannelIds(0, 10);
+        assertEq(listed.length, 2, "two listed channels");
+        assertEq(listed[1], DEADLINE_CHANNEL_ID, "the new channel took the freed position");
+    }
+
+    // the proxy's own code reads its configuration from code: no access to the storage words
+    // maxChannelParticipants (5), stateMachineImplementation (6), utilityFacetAddress (14); the consumer facet has no
+    // storage word
+    function test_open_readsNoConfigurationWordFromStorage() public {
+        // a layout change fails here, not by checking unrelated slots
+        assertEq(uint256(vm.load(address(diamond), bytes32(uint256(5)))), MAX_CHANNEL_PARTICIPANTS, "slot 5");
+        assertEq(vm.load(address(diamond), bytes32(uint256(6))), _word(address(stateMachine)), "slot 6");
+        assertEq(vm.load(address(diamond), bytes32(uint256(14))), _word(address(utilityFacet)), "slot 14");
+        vm.startStateDiffRecording();
+        diamond.open(_deadlineOpenConfirmation());
+        Vm.AccountAccess[] memory accesses = vm.stopAndReturnStateDiff();
+        uint256 storageAccesses;
+        for (uint256 i = 0; i < accesses.length; i++) {
+            for (uint256 j = 0; j < accesses[i].storageAccesses.length; j++) {
+                Vm.StorageAccess memory access = accesses[i].storageAccesses[j];
+                if (access.account != address(diamond)) continue;
+                storageAccesses += 1;
+                uint256 slot = uint256(access.slot);
+                assertTrue(slot != 5 && slot != 6 && slot != 14, "configuration word read from storage");
+            }
+        }
+        assertGt(storageAccesses, 0, "the open touched channel storage");
+        _assertOpenedWithDeposits();
+    }
+
+    function _word(address account) internal pure returns (bytes32) {
+        return bytes32(uint256(uint160(account)));
     }
 
     function _deadlineOpenConfirmation() internal view returns (OpenChannelConfirmation memory) {

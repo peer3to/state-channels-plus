@@ -4,10 +4,12 @@
 
 ## Requirements
 
+- [`REQ-ENFDIS-3-04V0Y9` (Dispute-window deadline event)](../../../../../specification/enforcement/dispute-window.md#req-enfdis-3-04v0y9)
 - [`REQ-CONTRACT-ARCH-2-BE651C` (Shared validation)](../../../../../specification/enforcement/contracts.md#req-contract-arch-2-be651c)
 - [`INV-ENFFP-1-BGVZN4` (Slash set integrity)](../../../../../specification/enforcement/fraud-slashing.md#inv-enffp-1-bgvzn4)
 - [`REQ-DIS-2-PKVZ7E` (Upload is limited to eligible disputers)](../../../../../specification/disputes/disputes.md#req-dis-2-pkvz7e)
 - [`REQ-LIF-8-2HDG3A` (Enumerable open-channel lifecycle)](../../../../../specification/settlement/lifecycle.md#req-lif-8-2hdg3a)
+- [`REQ-LIF-13-0MH9JW` (A clean close leaves no channel state)](../../../../../specification/settlement/lifecycle.md#req-lif-13-0mh9jw)
 - [`INV-MSG-1-36Y41Q` (Each stream is one hash-linked chain per channel)](../../../../../specification/settlement/cross-layer-messages.md#inv-msg-1-36y41q)
 - [`REQ-MSG-2-7YAD1A` (A dispute's claimed inbound tip MUST be an ancestor of the chain tip with…)](../../../../../specification/settlement/cross-layer-messages.md#req-msg-2-7yad1a)
 - [`REQ-DIS-4-6J6YYG` (Reduction runs only after the kill period expires and consumes exactly the…)](../../../../../specification/disputes/disputes.md#req-dis-4-6j6yyg)
@@ -121,8 +123,8 @@ Shared predicates
 
 Enumerable live-channel registry
 
-- Setup: Open and fully close real channels through proxy/facet entry points, then read public pages.
-- Oracle: Successful opens append once; failed opens do not mutate; final close removes first/middle/last, repairs the moved index, tolerates repeat, permits one clean reopen, and matches lifecycle events.
+- Setup: Open and fully close real channels through proxy/facet entry points, then read public pages and the list's storage slots.
+- Oracle: Successful opens append once; failed opens do not mutate; final close removes first/middle/last, repairs the moved index, tolerates repeat, permits one clean reopen, and matches lifecycle events; a freed position stays written and the next open overwrites it; the packed position and inbound height do not disturb each other.
 
 - [x] `UNIT-TEST-OPEN-CHANNEL-REGISTRY-1-KFDPM7.P1` — append order and safe paging
 - [x] `UNIT-TEST-OPEN-CHANNEL-REGISTRY-1-KFDPM7.P2` — duplicate-open rollback
@@ -133,3 +135,7 @@ Enumerable live-channel registry
 - [x] `UNIT-TEST-OPEN-CHANNEL-REGISTRY-1-KFDPM7.P7` — reopen appends exactly once
 - [x] `UNIT-TEST-OPEN-CHANNEL-REGISTRY-1-KFDPM7.P8` — full lifecycle event set equals paged registry
 - [x] `UNIT-TEST-OPEN-CHANNEL-REGISTRY-1-KFDPM7.P9` — TypeScript event query reconstructs successful opens and matches paged reads
+- [x] `UNIT-TEST-OPEN-CHANNEL-REGISTRY-1-KFDPM7.P10` — a close of the last entry leaves its slot holding the closed ID, the count drops and pages stop at the count
+- [x] `UNIT-TEST-OPEN-CHANNEL-REGISTRY-1-KFDPM7.P11` — an open after a close overwrites the freed position's written slot with its own ID
+- [x] `UNIT-TEST-OPEN-CHANNEL-REGISTRY-1-KFDPM7.P12` — closing the only channel empties the list and the next open takes position 0
+- [x] `UNIT-TEST-OPEN-CHANNEL-REGISTRY-1-KFDPM7.P13` — a channel's position, packed beside its inbound height, survives deposits and a move, and the height survives the move

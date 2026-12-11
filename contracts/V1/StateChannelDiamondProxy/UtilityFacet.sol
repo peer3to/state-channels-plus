@@ -314,11 +314,11 @@ contract UtilityFacet is UtilityFacetInterface, StateChannelCommon {
     }
 
     function getOpenChannelCount() public view returns (uint256) {
-        return openChannelIds.length;
+        return openChannelCount;
     }
 
     function getOpenChannelIds(uint256 offset, uint256 limit) public view returns (bytes32[] memory channelIds) {
-        uint256 count = openChannelIds.length;
+        uint256 count = openChannelCount;
         if (offset >= count || limit == 0) return new bytes32[](0);
 
         uint256 available = count - offset;

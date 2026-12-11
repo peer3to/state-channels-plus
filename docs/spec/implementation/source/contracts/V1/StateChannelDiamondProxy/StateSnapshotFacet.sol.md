@@ -10,6 +10,7 @@
 - [`REQ-ENFSNAP-3-VD9T8A` (Inbound-consumption gate)](../../../../../specification/enforcement/snapshot-adoption.md#req-enfsnap-3-vd9t8a)
 - [`REQ-ENFSNAP-4-ESP98F` (Disputed-fork advance rule)](../../../../../specification/enforcement/snapshot-adoption.md#req-enfsnap-4-esp98f)
 - [`REQ-LIF-8-2HDG3A` (Enumerable open-channel lifecycle)](../../../../../specification/settlement/lifecycle.md#req-lif-8-2hdg3a)
+- [`REQ-LIF-13-0MH9JW` (A clean close leaves no channel state)](../../../../../specification/settlement/lifecycle.md#req-lif-13-0mh9jw)
 - [`INV-MSG-4-6E5G7V` (totalWithdrawals ≤ totalDeposits at every outbound processing step)](../../../../../specification/settlement/cross-layer-messages.md#inv-msg-4-6e5g7v)
 - [`INV-MSG-5-YC48R5` (Processed tips advance only to strictly newer descendants)](../../../../../specification/settlement/cross-layer-messages.md#inv-msg-5-yc48r5)
 - [`REQ-MSG-4-SC1FEX` (Outbound processing MUST verify the linked range and skip the processed prefix…)](../../../../../specification/settlement/cross-layer-messages.md#req-msg-4-sc1fex)
@@ -43,7 +44,7 @@ Advance paths
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P12` — same-fork advance with a snapshot behind the one already on chain reverts naming the on-chain block height and the submitted block height
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P13` — same-fork advance whose milestone proof count differs from its snapshot count reverts naming the fork under advance and both counts
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P14` — outbound apply whose message processing fails reverts naming the failing message's block index, message index and participant
-- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P15` — same-fork advance refused on a disputed fork inside its kill period, snapshot and registry unchanged
+- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P15` — same-fork advance refused on a disputed fork inside its kill period, snapshot unchanged and the channel still open
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P16` — same-fork advance still refused on a disputed fork after its kill period expired
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P17` — same-fork advance accepted with no window
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P18` — a window on another fork does not block the advance
