@@ -14,6 +14,7 @@ Checks the parallel runner's log directory handling and its `--use-slot` option.
 - `supports standard help flags and documents every option`: none
 - `runs the packed tools with production dependencies only`: none
 - `parses distributed options and rejects them in local mode`: none
+- `parses --lc-node and refuses it without --parachain`: none
 - `parses --use-slot and refuses it with --distributed or --slots`: none
 - `runs on the slot --use-slot names, keeps its cache dir and starts nothing to tear down`: none
 - `refuses a --use-slot file that misses the node URL, the discovery URL or the cache dir`: none
@@ -48,3 +49,5 @@ Checks the parallel runner's log directory handling and its `--use-slot` option.
 - `lists every failed task in the GitHub step summary`: none
 - `disables remote crash-log uploads because each child has a local run log`: none
 - `gives every child the light client thread mode of the run`: none
+- `starts the light client endpoints on every distributed worker with --lc-node and no --forward-env`: none
+- `leaves the light client endpoints off without --lc-node unless the variable is forwarded`: none
