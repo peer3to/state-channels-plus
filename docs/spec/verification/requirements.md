@@ -282,7 +282,7 @@ Specification cases tested: 33/33.
 Specification cases tested: 7/7.
 
 [`REQ-CHAINOBS-5-CKK3ZN` (A read pinned to a block number goes to an endpoint whose head reached it)](../specification/runtime/chain-observation.md#req-chainobs-5-ckk3zn)
-Specification cases tested: 13/13.
+Specification cases tested: 14/14.
 
 [`REQ-CHAINOBS-6-ZFK0BR` (A log window's answer counts only when its first block's state is readable)](../specification/runtime/chain-observation.md#req-chainobs-6-zfk0br)
 Specification cases tested: 8/8.

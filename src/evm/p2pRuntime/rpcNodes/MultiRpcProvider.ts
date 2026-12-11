@@ -534,6 +534,8 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
         const pinnedBlock = pinnedBlockOf(request.method, params);
         // the read gives up on a node reaching its block at this time
         let headWaitDeadline: number | undefined;
+        // the nodes' block numbers were asked once the head wait ended
+        let askedBlockNumbers = false;
         for (let pass = 1; ; ) {
             this.assertServing(request.method);
             let unanswered: unknown;
@@ -605,12 +607,19 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
                         { method: request.method, block: pinnedBlock }
                     );
                 }
-                if (!(await this.waitForHead(headWaitDeadline - Date.now())))
+                if (!(await this.waitForHead(headWaitDeadline - Date.now()))) {
+                    // a node's head stream may have stalled while the node itself moved on
+                    if (!askedBlockNumbers) {
+                        askedBlockNumbers = true;
+                        if (await this.raiseHeadsFromBlockNumbers(pinnedBlock))
+                            continue;
+                    }
                     throw new ChainReadFailedError(
                         new Error(
                             `no RPC node reached block ${pinnedBlock} in ${HEAD_WAIT_BLOCK_TIMES} block times`
                         )
                     );
+                }
                 continue;
             }
             if (!this.reconnects)
@@ -664,6 +673,40 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
             if (resumed)
                 for (const unwatch of unwatchNodes.splice(0)) unwatch();
         });
+    }
+
+    /**
+     * Asks each connected node whose pushed head is below `block` for its
+     * block number once, and raises its head to the answer: its head stream
+     * may have stalled while its socket stays open. Whether a node now has
+     * `block`; a node that does not answer keeps its head.
+     */
+    private async raiseHeadsFromBlockNumbers(block: number): Promise<boolean> {
+        const behind = this.nodes.filter(
+            (node) =>
+                node.isConnected && (this.nodeHeads.get(node) ?? block) < block
+        );
+        await Promise.all(
+            behind.map(async (node) => {
+                const sent = await node
+                    .trySendOnCurrentSocket("eth_blockNumber", [])
+                    .catch(() => undefined);
+                if (!sent || typeof sent.result !== "string") return;
+                const answered = Number(sent.result);
+                const head = this.nodeHeads.get(node) ?? -1;
+                if (!Number.isSafeInteger(answered) || answered <= head) return;
+                this.logger.warn(
+                    "RPC node answered a block number past its pushed head; its head stream may have stalled",
+                    {
+                        pushedHead: head,
+                        blockNumber: answered,
+                        ...LoggerUtils.getRpcNodeMetadata(node.url)
+                    }
+                );
+                this.nodeHeads.set(node, answered);
+            })
+        );
+        return behind.some((node) => (this.nodeHeads.get(node) ?? -1) >= block);
     }
 
     /** Resolves true once a node's head moves or a node is lost, false after `ms`. */

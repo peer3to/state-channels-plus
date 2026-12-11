@@ -167,6 +167,7 @@ socket's own detection.
 - `counts the cap of a waiting read from its first wait, not from a head below its block`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P54, REQ-CHAINOBS-5-CKK3ZN.T1.P5
 - `ends a read pinned to a block no node reaches with a ChainReadFailedError after four block times`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P55, REQ-CHAINOBS-5-CKK3ZN.T1.P6
 - `waits between a read's passes the block time given when it waits, not the one the provider was made with`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P70, REQ-CHAINOBS-2-2NCSQ3.T1.P40
+- `answers a read pinned past every node's stalled head stream once its wait ends, asking each node its block number once`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P72, REQ-CHAINOBS-5-CKK3ZN.T1.P14
 - `ends a read pinned to a block no node reaches after four of the block times given when its wait starts`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P71, REQ-CHAINOBS-5-CKK3ZN.T1.P13
 - `rejects a read waiting for a node to reach its block when destroyed`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P56, REQ-CHAINOBS-5-CKK3ZN.T1.P7
 - `wakes a read waiting for a node to reach its block when a node connects, and asks that node`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P61, REQ-CHAINOBS-5-CKK3ZN.T1.P12

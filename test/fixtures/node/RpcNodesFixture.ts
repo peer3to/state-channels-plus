@@ -2006,6 +2006,20 @@ async function mineBlockBehindHeldHeads(
     };
 }
 
+/**
+ * Mines a block that no node of `proxies` shows it reached: their heads are
+ * held, and each answers a block number one below the block.
+ */
+async function mineBlockNoNodeReaches(
+    node: JsonRpcProvider,
+    proxies: RpcNodeProxy[]
+): Promise<{ block: number; release: () => void }> {
+    const mined = await mineBlockBehindHeldHeads(node, proxies);
+    for (const proxy of proxies)
+        proxy.answerRequests("eth_blockNumber", toQuantity(mined.block - 1));
+    return mined;
+}
+
 export async function assertReadSkipsNodeBehindItsBlock(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
         const provider = newProvider(nodes, logger);
@@ -2144,6 +2158,9 @@ export async function assertWaitCapCountsFromTheFirstWait(): Promise<void> {
         // two blocks no head shows; the read is pinned to the second
         await mineTransferBlock(node);
         const pinned = await mineTransferBlock(node);
+        // nor does a node's answered block number reach it
+        for (const proxy of proxies)
+            proxy.answerRequests("eth_blockNumber", toQuantity(pinned - 1));
         const startedAt = Date.now();
         const read = provider.getBalance(funded, pinned).then(
             () => undefined,
@@ -2165,10 +2182,7 @@ export async function assertReadEndsAfterFourBlockTimesWithoutANodeAtItsBlock():
         const provider = newProvider(nodes, logger);
         const funded = (await testAccount(node, 0)).address;
         await mineBlockEveryNodePushed(node, proxies, provider);
-        const { block, release } = await mineBlockBehindHeldHeads(
-            node,
-            proxies
-        );
+        const { block, release } = await mineBlockNoNodeReaches(node, proxies);
 
         const error = await provider.getBalance(funded, block).then(
             () => undefined,
@@ -2220,10 +2234,7 @@ export async function assertHeadWaitIsFourBlockTimesWhenItStarts(): Promise<void
         });
         const funded = (await testAccount(node, 0)).address;
         await mineBlockEveryNodePushed(node, proxies, provider);
-        const { block, release } = await mineBlockBehindHeldHeads(
-            node,
-            proxies
-        );
+        const { block, release } = await mineBlockNoNodeReaches(node, proxies);
         blockTimeMs = 250;
         const from = Date.now();
 
@@ -2234,6 +2245,36 @@ export async function assertHeadWaitIsFourBlockTimesWhenItStarts(): Promise<void
 
         expect(error).to.be.instanceOf(ChainReadFailedError);
         expect(Date.now() - from).to.be.at.least(4 * 250);
+        release();
+    });
+}
+
+export async function assertStalledHeadStreamReadIsAnsweredFromBlockNumbers(): Promise<void> {
+    await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
+        const provider = newProvider(nodes, logger);
+        const funded = (await testAccount(node, 0)).address;
+        await mineBlockEveryNodePushed(node, proxies, provider);
+        // both head streams stall while the nodes keep mining
+        const { block, release } = await mineBlockBehindHeldHeads(
+            node,
+            proxies
+        );
+        const askedBefore = proxies.map((proxy) =>
+            proxy.forwardedCount("eth_blockNumber")
+        );
+        const from = Date.now();
+
+        const balance = await provider.getBalance(funded, block);
+
+        // the read waited out its four block times, then asked each node once
+        expect(Date.now() - from).to.be.at.least(4 * TEST_PASS_DELAY_MS);
+        expect(
+            proxies.map(
+                (proxy, index) =>
+                    proxy.forwardedCount("eth_blockNumber") - askedBefore[index]
+            )
+        ).to.deep.equal([1, 1]);
+        expect(balance).to.equal(await node.getBalance(funded, block));
         release();
     });
 }
@@ -2260,10 +2301,7 @@ export async function assertLogsPastEveryNodesHeadAreNotNoLogs(): Promise<void> 
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
         const provider = newProvider(nodes, logger);
         await mineBlockEveryNodePushed(node, proxies, provider);
-        const { block, release } = await mineBlockBehindHeldHeads(
-            node,
-            proxies
-        );
+        const { block, release } = await mineBlockNoNodeReaches(node, proxies);
 
         const error = await provider
             .getLogs({ fromBlock: block, toBlock: block })

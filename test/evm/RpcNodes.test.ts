@@ -68,6 +68,7 @@ import {
     assertDestroyRejectsReadWaitingForABlock,
     assertHeadWaitIsFourBlockTimesWhenItStarts,
     assertPassesWaitTheBlockTimeOfEachWait,
+    assertStalledHeadStreamReadIsAnsweredFromBlockNumbers,
     assertEveryLogWindowChecksItsFirstBlockState,
     assertLogPageOverPrunedStateIsNotHandedOverWithItsLogs,
     assertLogPageOverPrunedStateIsNotNoLogs,
@@ -289,6 +290,10 @@ describe("MultiRpcProvider", () => {
 
     it("waits between a read's passes the block time given when it waits, not the one the provider was made with", async () => {
         await assertPassesWaitTheBlockTimeOfEachWait();
+    });
+
+    it("answers a read pinned past every node's stalled head stream once its wait ends, asking each node its block number once", async () => {
+        await assertStalledHeadStreamReadIsAnsweredFromBlockNumbers();
     });
 
     it("ends a read pinned to a block no node reaches after four of the block times given when its wait starts", async () => {
