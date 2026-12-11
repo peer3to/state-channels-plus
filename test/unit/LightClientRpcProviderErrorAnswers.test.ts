@@ -22,6 +22,8 @@ const CALL: JsonRpcPayload = {
     jsonrpc: "2.0"
 };
 
+/** The pause between a read's passes; no read is made here. */
+const PEER3_BLOCK_TIME_MS = 2_000;
 /** The error answer the light client gives a call that ends in `outcome`'s failure. */
 function localErrorAnswer(message: string): JsonRpcError {
     const answer = callAnswer({ kind: "failure", message });
@@ -45,7 +47,7 @@ describe("LightClientRpcProvider's own error answers", function () {
             logger,
             PEER3_LIGHT_CLIENT_CHAIN,
             // no read is made: only the error answers are marked
-            { passDelayMs: PEER3_LIGHT_CLIENT_CHAIN.blockTimeMs }
+            { blockTimeMs: () => PEER3_BLOCK_TIME_MS }
         );
     });
 

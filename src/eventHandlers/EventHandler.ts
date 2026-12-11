@@ -24,7 +24,7 @@ import {
     Type
 } from "@/utils";
 import {
-    CHAIN_READ_RECHECK_MAX_DELAY_MS,
+    chainReadRecheckMaxDelayMs,
     ChainReadFailedError,
     readChain,
     TIMEOUT_RECHECK_DELAY_MS
@@ -810,7 +810,7 @@ export class EventHandler {
                 if (!(error instanceof ChainReadFailedError)) throw error;
                 const delayMs = getDoublingDelayMs(
                     TIMEOUT_RECHECK_DELAY_MS,
-                    CHAIN_READ_RECHECK_MAX_DELAY_MS,
+                    chainReadRecheckMaxDelayMs(),
                     failedReads
                 );
                 // one warning per wait, not one per attempt

@@ -39,7 +39,7 @@ describe("LightClientRpcProvider without a node", function () {
             [nodeProvider],
             logger,
             PEER3_LIGHT_CLIENT_CHAIN,
-            { passDelayMs: PASS_DELAY_MS, dedicatedThread: false }
+            { blockTimeMs: () => PASS_DELAY_MS, dedicatedThread: false }
         );
     });
 

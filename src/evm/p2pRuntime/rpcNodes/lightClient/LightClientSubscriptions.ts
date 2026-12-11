@@ -25,10 +25,14 @@ type StorageKey = string;
 /**
  * Most notifications kept for a subscription id the socket does not know
  * yet: a node can send the first push in the same frame batch as the id.
+ * The value was chosen, not measured or derived.
  */
 const MAX_EARLY_NOTIFICATIONS = 64;
 
-/** Most unknown subscription ids whose notifications are kept while a subscribe waits for its id. */
+/**
+ * Most unknown subscription ids whose notifications are kept while a subscribe waits for its id.
+ * The value was chosen, not measured or derived.
+ */
 const MAX_EARLY_SUBSCRIPTIONS = 4;
 
 /** What the subscriptions hand on. */
@@ -143,7 +147,7 @@ type SubscribedSocket = {
 export class LightClientSubscriptions {
     private readonly logger: Logger;
     /** How long a failed subscription change waits before it is tried again: a block time. */
-    private readonly retryDelayMs: number;
+    private readonly retryDelayMs: () => number;
     private readonly listener: LightClientSubscriptionListener;
     /** What is followed: each contract and the log topics that concern its follower. */
     private readonly followed = new Map<ContractAddress, Set<LogTopic>>();
@@ -162,7 +166,7 @@ export class LightClientSubscriptions {
     constructor(
         nodes: readonly RpcNodeProvider[],
         logger: Logger,
-        retryDelayMs: number,
+        retryDelayMs: () => number,
         listener: LightClientSubscriptionListener
     ) {
         this.logger = logger;
@@ -534,7 +538,7 @@ export class LightClientSubscriptions {
             subscribed.retry = undefined;
             if (this.sockets.get(socket) === subscribed)
                 this.subscribeSocket(socket, subscribed);
-        }, this.retryDelayMs);
+        }, this.retryDelayMs());
     }
 
     private async subscribe(

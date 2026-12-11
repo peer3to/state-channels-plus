@@ -64,10 +64,16 @@ export type {
     ReadComparisonCounters
 } from "./lightClient/LightClientCounters";
 
-/** Most accepted pushed blocks whose timings are kept; past it the oldest goes. */
+/**
+ * Most accepted pushed blocks whose timings are kept; past it the oldest goes.
+ * The value was chosen, not measured or derived.
+ */
 const MAX_PUSHED_BLOCK_TIMINGS = 1024;
 
-/** Most compared gas estimates whose records are kept; past it the oldest goes. */
+/**
+ * Most compared gas estimates whose records are kept; past it the oldest goes.
+ * The value was chosen, not measured or derived.
+ */
 const MAX_GAS_ESTIMATE_RECORDS = 4096;
 
 /** The longest wait, in block times, before a root is started again after failed starts in a row. */
@@ -256,14 +262,14 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         logger: Logger,
         chain: LightClientChain,
         {
-            passDelayMs,
+            blockTimeMs,
             comparesReads = false,
             dedicatedThread = true,
             owner,
             customPrecompiles = []
         }: {
-            /** How long a read waits before another pass over the nodes: the chain's block time. */
-            passDelayMs: number;
+            /** The chain's block time, which a read waits before another pass over the nodes. */
+            blockTimeMs: () => number;
             comparesReads?: boolean;
             /** Whether the light client root runs in a worker of its own. */
             dedicatedThread?: boolean;
@@ -272,7 +278,7 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
             customPrecompiles?: EvmCustomPrecompileManifest[];
         }
     ) {
-        super(nodes, logger, { passDelayMs });
+        super(nodes, logger, { blockTimeMs });
         this.chain = chain;
         this.comparesReads = comparesReads;
         this.owner = owner;
@@ -290,7 +296,7 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         this.subscriptions = new LightClientSubscriptions(
             nodes,
             this.logger,
-            chain.blockTimeMs,
+            blockTimeMs,
             {
                 subscribed: (key, contract, node) =>
                     this.subscribedToLightClient(key, contract, node),
@@ -736,7 +742,7 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
                             2 ** (this.failedRootStarts - 2),
                             ROOT_START_MAX_WAIT_BLOCKS
                         ) *
-                            this.chain.blockTimeMs;
+                            this.blockTimeMs();
                 throw error;
             }
         );
@@ -758,6 +764,7 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
                     : ("inline" as const),
                 lightClient: {
                     chain: this.chain.name,
+                    blockTimeMs: this.blockTimeMs(),
                     customPrecompiles: this.customPrecompiles.map(
                         (precompile) => ({
                             address: precompile.address.toString(),
@@ -1023,7 +1030,7 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
                 );
             this.subscriptionsStartRetry = setTimeout(() => {
                 if (!this.isClosed) this.startSubscriptions();
-            }, this.chain.blockTimeMs);
+            }, this.blockTimeMs());
         });
     }
 

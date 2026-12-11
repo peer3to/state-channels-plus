@@ -3,7 +3,10 @@ type StorageKey = string;
 /** A block's number on the chain. */
 type BlockNumber = number;
 
-/** How many blocks back a key's first read is remembered: a read of it after that is a first read again. */
+/**
+ * How many blocks back a key's first read is remembered: a read of it after that is a first read again.
+ * The value was chosen, not measured or derived.
+ */
 const FIRST_READ_WINDOW_BLOCKS = 64;
 
 /**

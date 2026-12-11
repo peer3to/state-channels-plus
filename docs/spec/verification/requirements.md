@@ -273,7 +273,7 @@ Specification cases tested: 0/4.
 Specification cases tested: 11/11.
 
 [`REQ-CHAINOBS-2-2NCSQ3` (One endpoint per request, with failover)](../specification/runtime/chain-observation.md#req-chainobs-2-2ncsq3)
-Specification cases tested: 33/33.
+Specification cases tested: 36/36.
 
 [`REQ-CHAINOBS-3-N137ZP` (Per-endpoint observation with reconnect and catch-up)](../specification/runtime/chain-observation.md#req-chainobs-3-n137zp)
 Specification cases tested: 33/33.
@@ -282,7 +282,7 @@ Specification cases tested: 33/33.
 Specification cases tested: 7/7.
 
 [`REQ-CHAINOBS-5-CKK3ZN` (A read pinned to a block number goes to an endpoint whose head reached it)](../specification/runtime/chain-observation.md#req-chainobs-5-ckk3zn)
-Specification cases tested: 12/12.
+Specification cases tested: 13/13.
 
 [`REQ-CHAINOBS-6-ZFK0BR` (A log window's answer counts only when its first block's state is readable)](../specification/runtime/chain-observation.md#req-chainobs-6-zfk0br)
 Specification cases tested: 8/8.
@@ -603,7 +603,7 @@ Specification cases tested: 6/6.
 Specification cases tested: 7/7.
 
 [`REQ-LC-1-JT5PKT` (Reads at the latest block, or at the number of the block they would read, are…)](../specification/runtime/light-client.md#req-lc-1-jt5pkt)
-Specification cases tested: 28/29. Untested: T1.P16.
+Specification cases tested: 29/30. Untested: T1.P16.
 
 [`REQ-LC-3-W7RRHM` (A failed read falls back to the endpoint and is made known)](../specification/runtime/light-client.md#req-lc-3-w7rrhm)
 Specification cases tested: 4/4.

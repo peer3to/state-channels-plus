@@ -1,5 +1,5 @@
 // @distributed-requires: lightClient
-import { PEER3_LIGHT_CLIENT_CHAIN } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientChain";
+import Clock from "@/Clock";
 import {
     accountCodeKey,
     contractStorageKey,
@@ -13,6 +13,7 @@ import {
     pushedCount,
     withoutNewHeads
 } from "@test/fixtures/lightClient/LightClientProxyRecords";
+import { createZeroGenesisChain } from "@test/fixtures/node/ZeroGenesisChain";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { isError, solidityPackedKeccak256, toBeHex, toQuantity } from "ethers";
@@ -37,12 +38,16 @@ const TOKEN_SUPPLY_SLOT = 0n;
 const TOKEN_BALANCES_SLOT = 1n;
 /** The requests a proven read makes of the node when the pushed state does not answer it. */
 const PROOF_REQUESTS = ["chain_getHeader", "state_getReadProof"];
-/** The longest a read waits for a push of the block it must not read below. */
-const PUSH_WAIT_MS = PEER3_LIGHT_CLIENT_CHAIN.blockTimeMs;
+/** The longest a read waits for a push of the block it must not read below: one block time as the clock measured it when the root started. */
+function pushWaitMs(): number {
+    return Clock.getBlockSpanMs(1);
+}
 /** Long enough for a request a read sends on to reach the endpoint's proxy. */
 const UNSENT_REQUEST_WAIT_MS = 200;
-/** How long a failed subscription change waits before it is tried again: a block time. */
-const SUBSCRIPTION_RETRY_DELAY_MS = PEER3_LIGHT_CLIENT_CHAIN.blockTimeMs;
+/** How long a failed subscription change waits before it is tried again: a block time as the clock measures it. */
+function subscriptionRetryDelayMs(): number {
+    return Clock.getBlockSpanMs(1);
+}
 
 /** A pushed block as the proxy hands it to a test to change. */
 type PushedParams = {
@@ -56,6 +61,32 @@ type PushedEthereumHeaderParams = {
     subscription: string;
     result: { ethereumHeader: string };
 };
+
+/**
+ * Stops the endpoint's pushes of a followed channel, then reads a key the
+ * channel's next write changed twice: the first read waits for the push.
+ */
+async function readTwiceAfterPushesStop(
+    fixture: LightClientProviderFixture
+): Promise<{ firstReadMs: number; secondReadMs: number }> {
+    const { node, provider, proxy } = fixture;
+    const contract = await node.deploy(PARTITION_CONTRACT);
+    await fixture.follow(contract, CHANNEL_A);
+    const stale = await node.readWriteLog(contract, CHANNEL_A, 5, 10, 7);
+    await fixture.pushedThrough(stale.blockNumber);
+    // the socket stays open, but the endpoint pushes nothing more
+    proxy.changeNotifications(PUSHED_BLOCK, () => undefined);
+    const write = await node.readWriteLog(contract, CHANNEL_A, 10, 10, 1);
+
+    await provider.getTransactionReceipt(write.hash);
+    const waitedFrom = Date.now();
+    expect(await provider.getStorage(contract, 10)).to.equal(toBeHex(8, 32));
+    const firstReadMs = Date.now() - waitedFrom;
+    const againFrom = Date.now();
+    expect(await provider.getStorage(contract, 10)).to.equal(toBeHex(8, 32));
+    const secondReadMs = Date.now() - againFrom;
+    return { firstReadMs, secondReadMs };
+}
 
 describe("Light client followed channel", function () {
     let fixture: LightClientProviderFixture | undefined;
@@ -577,35 +608,30 @@ describe("Light client followed channel", function () {
 
     it("reads at the endpoint's best block once the pushes stop, not at the last pushed block, and waits for them only once", async function () {
         fixture = await LightClientProviderFixture.start();
-        const { node, provider, proxy } = fixture;
-        const contract = await node.deploy(PARTITION_CONTRACT);
-        await fixture.follow(contract, CHANNEL_A);
-        const stale = await node.readWriteLog(contract, CHANNEL_A, 5, 10, 7);
-        await fixture.pushedThrough(stale.blockNumber);
-        // the socket stays open, but the endpoint pushes nothing more
-        proxy.changeNotifications(PUSHED_BLOCK, () => undefined);
-        const write = await node.readWriteLog(contract, CHANNEL_A, 10, 10, 1);
+        const { provider } = fixture;
+        const { firstReadMs, secondReadMs } =
+            await readTwiceAfterPushesStop(fixture);
 
-        await provider.getTransactionReceipt(write.hash);
-        const waitedFrom = Date.now();
-        expect(await provider.getStorage(contract, 10)).to.equal(
-            toBeHex(8, 32)
-        );
-        const firstReadMs = Date.now() - waitedFrom;
-        const againFrom = Date.now();
-        expect(await provider.getStorage(contract, 10)).to.equal(
-            toBeHex(8, 32)
-        );
-        const secondReadMs = Date.now() - againFrom;
-
-        expect(firstReadMs).to.be.at.least(PUSH_WAIT_MS);
-        expect(secondReadMs).to.be.below(PUSH_WAIT_MS);
+        expect(firstReadMs).to.be.at.least(pushWaitMs());
+        expect(secondReadMs).to.be.below(pushWaitMs());
         expect(provider.lightClientCounters).to.deep.include({
             fromPushedState: 0,
             withFallbackRead: 2,
             failed: 0
         });
         expect(fixture.loggedErrors()).to.deep.equal([]);
+    });
+
+    it("waits for a push one block time as the clock measured it when the root started: 3 s on a chain of 3 s blocks", async function () {
+        const chain = await createZeroGenesisChain([3, 3, 3]);
+        await Clock.init(chain);
+        fixture = await LightClientProviderFixture.start();
+
+        const { firstReadMs } = await readTwiceAfterPushesStop(fixture);
+
+        expect(firstReadMs).to.be.at.least(3_000);
+        expect(fixture.loggedErrors()).to.deep.equal([]);
+        chain.destroy();
     });
 
     it("waits again for pushes once they arrive after a read stopped waiting, and reads from them", async function () {
@@ -631,7 +657,7 @@ describe("Light client followed channel", function () {
 
         const read = provider.getStorage(contract, 10);
         // released well within the wait, which the read is in
-        await sleep(PUSH_WAIT_MS / 4);
+        await sleep(pushWaitMs() / 4);
         late.release();
 
         expect(await read).to.equal(toBeHex(9, 32));
@@ -676,7 +702,7 @@ describe("Light client followed channel", function () {
             toBeHex(7, 32)
         );
 
-        expect(Date.now() - readFrom).to.be.below(PUSH_WAIT_MS);
+        expect(Date.now() - readFrom).to.be.below(pushWaitMs());
         expect(fixture.forwardedCount(...PROOF_REQUESTS)).to.equal(
             requestsBefore
         );
@@ -705,7 +731,7 @@ describe("Light client followed channel", function () {
         await waitFor(() => proxy.forwardedCount(SUBSCRIBE) === 4);
 
         expect(Date.now() - reopenedAt).to.be.at.least(
-            2 * SUBSCRIPTION_RETRY_DELAY_MS
+            2 * subscriptionRetryDelayMs()
         );
         expect(provider.pushedStateCounters.resubscriptions).to.be.at.least(3);
     });
@@ -1040,7 +1066,7 @@ describe("Light client followed channel", function () {
 
         const read = provider.getStorage(contract, 10);
         // released well within the wait, which the read is in
-        await sleep(PUSH_WAIT_MS / 4);
+        await sleep(pushWaitMs() / 4);
         late.release();
 
         expect(await read).to.equal(toBeHex(8, 32));
@@ -1073,7 +1099,7 @@ describe("Light client followed channel", function () {
 
         const read = provider.getStorage(contract, 10);
         // released well within the wait, which the read is in
-        await sleep(PUSH_WAIT_MS / 4);
+        await sleep(pushWaitMs() / 4);
         late.release();
 
         expect(await read).to.equal(toBeHex(8, 32));
@@ -1101,7 +1127,7 @@ describe("Light client followed channel", function () {
 
         const read = provider.getStorage(contract, 10);
         // released well within the wait, which the read is in
-        await sleep(PUSH_WAIT_MS / 4);
+        await sleep(pushWaitMs() / 4);
         late.release();
 
         expect(await read).to.equal(toBeHex(8, 32));
@@ -1213,8 +1239,8 @@ describe("Light client followed channel", function () {
         );
         const secondReadMs = Date.now() - againFrom;
 
-        expect(firstReadMs).to.be.at.least(PUSH_WAIT_MS);
-        expect(secondReadMs).to.be.below(PUSH_WAIT_MS);
+        expect(firstReadMs).to.be.at.least(pushWaitMs());
+        expect(secondReadMs).to.be.below(pushWaitMs());
         expect(fixture.loggedErrors()).to.deep.equal([]);
     });
 

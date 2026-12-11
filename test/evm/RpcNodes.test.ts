@@ -66,6 +66,8 @@ import {
     assertReadSkipsNodeBehindItsBlock,
     assertReadWaitsForANodeToReachItsBlock,
     assertDestroyRejectsReadWaitingForABlock,
+    assertHeadWaitIsFourBlockTimesWhenItStarts,
+    assertPassesWaitTheBlockTimeOfEachWait,
     assertEveryLogWindowChecksItsFirstBlockState,
     assertLogPageOverPrunedStateIsNotHandedOverWithItsLogs,
     assertLogPageOverPrunedStateIsNotNoLogs,
@@ -283,6 +285,14 @@ describe("MultiRpcProvider", () => {
 
     it("ends a read pinned to a block no node reaches with a ChainReadFailedError after four block times", async () => {
         await assertReadEndsAfterFourBlockTimesWithoutANodeAtItsBlock();
+    });
+
+    it("waits between a read's passes the block time given when it waits, not the one the provider was made with", async () => {
+        await assertPassesWaitTheBlockTimeOfEachWait();
+    });
+
+    it("ends a read pinned to a block no node reaches after four of the block times given when its wait starts", async () => {
+        await assertHeadWaitIsFourBlockTimesWhenItStarts();
     });
 
     it("rejects a read waiting for a node to reach its block when destroyed", async () => {

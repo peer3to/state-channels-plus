@@ -32,7 +32,7 @@ describe("LightClientSubscriptions hand-over", function () {
         subscriptions = new LightClientSubscriptions(
             [provider],
             logger,
-            RETRY_DELAY_MS,
+            () => RETRY_DELAY_MS,
             listener
         );
         subscriptions.follow(CONTRACT, TOPIC);

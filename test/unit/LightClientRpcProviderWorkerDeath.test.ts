@@ -53,7 +53,7 @@ describe("LightClientRpcProvider when the worker of its light client dies", func
             [nodeProvider],
             logger,
             PEER3_LIGHT_CLIENT_CHAIN,
-            { passDelayMs: PASS_DELAY_MS, dedicatedThread: true }
+            { blockTimeMs: () => PASS_DELAY_MS, dedicatedThread: true }
         );
     });
 
@@ -119,7 +119,7 @@ describe("LightClientRpcProvider when the worker of its light client dies", func
             [ownedNode],
             logger,
             PEER3_LIGHT_CLIENT_CHAIN,
-            { passDelayMs: PASS_DELAY_MS, dedicatedThread: true, owner }
+            { blockTimeMs: () => PASS_DELAY_MS, dedicatedThread: true, owner }
         );
         let ended = false;
         watch((entry) => {
@@ -156,8 +156,8 @@ describe("LightClientRpcProvider when the worker of its light client dies", func
         provider = new LightClientRpcProvider(
             [ownedNode],
             logger,
-            { ...PEER3_LIGHT_CLIENT_CHAIN, blockTimeMs: WAIT_BLOCK_MS },
-            { passDelayMs: PASS_DELAY_MS, dedicatedThread: true, owner }
+            PEER3_LIGHT_CLIENT_CHAIN,
+            { blockTimeMs: () => WAIT_BLOCK_MS, dedicatedThread: true, owner }
         );
         // every start fails: the worker dies as the root hands itself over
         watch((entry) => {

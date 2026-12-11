@@ -15,7 +15,7 @@ import {
     Type
 } from "@/utils";
 import {
-    CHAIN_READ_RECHECK_MAX_DELAY_MS,
+    chainReadRecheckMaxDelayMs,
     ChainReadFailedError,
     readChain,
     TIMEOUT_RECHECK_DELAY_MS
@@ -661,7 +661,7 @@ export default class ChannelJoinService {
      * The join is not observed while the chain lists the signer: observed at
      * the time bound, else the bound and the read recheck are armed. A failed
      * pinned read (`isReadFailed`) rechecks with the doubling delay; an
-     * answered check waits a fixed `CHAIN_READ_RECHECK_MAX_DELAY_MS` and
+     * answered check waits a fixed `chainReadRecheckMaxDelayMs()` and
      * counts no failed read.
      */
     private async observeAtBoundOrWait(
@@ -683,7 +683,7 @@ export default class ChannelJoinService {
         this.armJoinBound(Math.max(boundTime - chainTime, 1));
         this.armReadRecheck(
             join,
-            isReadFailed ? undefined : CHAIN_READ_RECHECK_MAX_DELAY_MS
+            isReadFailed ? undefined : chainReadRecheckMaxDelayMs()
         );
     }
 
@@ -783,7 +783,7 @@ export default class ChannelJoinService {
             fixedDelayMs ??
                 getDoublingDelayMs(
                     TIMEOUT_RECHECK_DELAY_MS,
-                    CHAIN_READ_RECHECK_MAX_DELAY_MS,
+                    chainReadRecheckMaxDelayMs(),
                     this.failedReads++
                 ),
             "join read recheck"

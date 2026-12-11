@@ -42,6 +42,7 @@ import { getBytes, hexlify, toBeHex, zeroPadValue } from "ethers";
 /**
  * Most passes one read makes: each pass runs on what was proven so far and
  * names the state it still lacks.
+ * The value was chosen, not measured or derived.
  */
 const MAX_DISCOVERY_PASSES = 256;
 
@@ -59,7 +60,10 @@ const BLOCKHASH = 0x40;
  */
 const WITHDRAWN_OPCODES = [0xf6, 0xf7];
 const BLOCKHASH_GAS = 20;
-/** Most block hashes one read proves for the block it runs at, so that a call that asks for many does not ask a node for each. */
+/**
+ * Most block hashes one read proves for the block it runs at, so that a call that asks for many does not ask a node for each.
+ * The value was chosen, not measured or derived.
+ */
 const MAX_PROVEN_BLOCK_HASHES = 256;
 
 /** The name the provider gives a node; the light client knows nodes by it only. */
@@ -605,8 +609,9 @@ export class LightClient {
      * out of gas where the run uses more than `limit` (the gas of its proof
      * size included, which the chain refuses as it does the gas of its
      * execution), and left to the node where it reaches a precompile priced
-     * below the chain's, or where the gas it needs is within 5% of `limit`,
-     * which the model may undercount.
+     * below the chain's, or where the gas it needs is within
+     * {@link ChainGasPricing.nearLimitPercent} of `limit`, which the model
+     * may undercount.
      */
     private async callWithLimit(
         request: LocalCall,
@@ -651,9 +656,10 @@ export class LightClient {
                         needed > limit
                     )
                         return { kind: "failure", message: "out of gas" };
-                    if (needed * 100n >= limit * 95n)
+                    const { nearLimitPercent } = gasPricing;
+                    if (needed * 100n >= limit * (100n - nearLimitPercent))
                         throw new NotLocalError(
-                            "The call needs gas within 5% of its limit"
+                            `The call needs gas within ${nearLimitPercent}% of its limit`
                         );
                     return outcomeOf(result.execResult);
                 }

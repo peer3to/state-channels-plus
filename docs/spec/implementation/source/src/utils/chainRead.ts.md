@@ -5,6 +5,8 @@
 ## Requirements
 
 - [`REQ-MIRROR-7-W4ADP7` (A chain read that gets no answer is no verdict)](../../../../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7)
+- [`REQ-CHAINOBS-2-2NCSQ3` (One endpoint per request, with failover)](../../../../specification/runtime/chain-observation.md#req-chainobs-2-2ncsq3)
+  `chainReadRecheckMaxDelayMs` caps a recheck at four block times as the clock measures them.
 
 ## UNIT-TEST-CHAIN-READ-1-62SBGC
 
@@ -23,3 +25,5 @@ A read through `readChain` rethrows a revert that carries data, a node's error a
 - [x] `UNIT-TEST-CHAIN-READ-1-62SBGC.P8` — a -32005 limit exceeded answer becomes a `ChainReadFailedError`
 - [x] `UNIT-TEST-CHAIN-READ-1-62SBGC.P9` — a -32002 resource unavailable answer becomes a `ChainReadFailedError`
 - [x] `UNIT-TEST-CHAIN-READ-1-62SBGC.P10` — a 4003 unknown block answer becomes a `ChainReadFailedError`
+- [x] `UNIT-TEST-CHAIN-READ-1-62SBGC.P11` — the recheck cap is four block times as the clock measures them: 12 s on a chain of 3 s blocks
+- [x] `UNIT-TEST-CHAIN-READ-1-62SBGC.P12` — the recheck cap is four seconds while the clock measures a block time of 0

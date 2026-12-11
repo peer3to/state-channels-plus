@@ -36,10 +36,17 @@ type BlockNumber = number;
 /** A log's identity on every node of one chain: block hash and index. */
 type LogId = string;
 
-/** Block heights below the highest delivered log whose log ids are kept. */
+/**
+ * Block heights below the highest delivered log whose log ids are kept.
+ * The value was chosen, not measured or derived.
+ */
 const REMEMBERED_LOG_BLOCKS = 128;
 
-/** Passes over the nodes a read makes while no node can answer it, the first one included. */
+/**
+ * Passes over the nodes a read makes while no node can answer it, the first one included.
+ * With one block time between passes, three give a lagging node about two
+ * blocks to catch up; the number was chosen, not measured.
+ */
 const CHAIN_READ_PASSES = 3;
 
 /**
@@ -279,7 +286,8 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
      */
     private readonly nodeHeads = new Map<RpcNodeProvider, BlockNumber>();
     /** The pause between two passes over the nodes of a read no node can answer. */
-    private readonly passDelayMs: number;
+    /** The chain's block time, read each time a read waits: it is measured after the provider is made. */
+    protected readonly blockTimeMs: () => number;
     /** Reads waiting for a node's head to move. */
     private readonly headWaiters = new Set<() => void>();
 
@@ -302,10 +310,10 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
         nodes: readonly RpcNodeProvider[],
         logger: Logger,
         {
-            passDelayMs
+            blockTimeMs
         }: {
-            /** How long a read waits before another pass over the nodes: the chain's block time. */
-            passDelayMs: number;
+            /** The chain's block time, which a read waits before another pass over the nodes. */
+            blockTimeMs: () => number;
         }
     ) {
         // cacheTimeout -1: ethers keeps a failed answer for 250 ms and would
@@ -316,7 +324,7 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
             cacheTimeout: -1
         });
         this.nodes = nodes;
-        this.passDelayMs = passDelayMs;
+        this.blockTimeMs = blockTimeMs;
         this.logger = logger.child({ component: "RpcNodes" });
         for (const node of nodes) {
             node.watchConnectionLoss(() => {
@@ -583,7 +591,7 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
             if (failure) {
                 if (pass++ >= passes)
                     throw unlistedAnswer ?? new ChainReadFailedError(failure);
-                await sleep(this.passDelayMs);
+                await sleep(this.blockTimeMs());
                 continue;
             }
             // destroyed while the request was on a node
@@ -591,7 +599,7 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
             if (isBehind && pinnedBlock !== undefined) {
                 if (headWaitDeadline === undefined) {
                     headWaitDeadline =
-                        Date.now() + HEAD_WAIT_BLOCK_TIMES * this.passDelayMs;
+                        Date.now() + HEAD_WAIT_BLOCK_TIMES * this.blockTimeMs();
                     this.logger.warn(
                         "RPC read waits for a node to reach its block",
                         { method: request.method, block: pinnedBlock }

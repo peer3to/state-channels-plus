@@ -55,7 +55,9 @@ export function newProvider(
     logger: Logger,
     passDelayMs = TEST_PASS_DELAY_MS
 ): MultiRpcProvider {
-    return new MultiRpcProvider(nodes, logger, { passDelayMs });
+    return new MultiRpcProvider(nodes, logger, {
+        blockTimeMs: () => passDelayMs
+    });
 }
 
 /** A node's internal error without data, as Besu sends it. */
@@ -2177,6 +2179,61 @@ export async function assertReadEndsAfterFourBlockTimesWithoutANodeAtItsBlock():
         expect(
             proxies.map((proxy) => proxy.forwardedCount("eth_getBalance"))
         ).to.deep.equal([0, 0]);
+        release();
+    });
+}
+
+export async function assertPassesWaitTheBlockTimeOfEachWait(): Promise<void> {
+    await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
+        // made at a block time the passes must not wait: it is read when they wait
+        let blockTimeMs = 10_000;
+        const provider = new MultiRpcProvider(nodes, logger, {
+            blockTimeMs: () => blockTimeMs
+        });
+        const funded = (await testAccount(node, 0)).address;
+        for (const proxy of proxies)
+            proxy.rejectRequests("eth_getBalance", {
+                code: -32000,
+                message: "busy"
+            });
+        blockTimeMs = 700;
+        const from = Date.now();
+
+        await provider.getBalance(funded).catch(() => undefined);
+
+        // three passes, two waits between them
+        expect(
+            proxies.map((proxy) => proxy.forwardedCount("eth_getBalance"))
+        ).to.deep.equal([3, 3]);
+        expect(Date.now() - from)
+            .to.be.at.least(2 * 700)
+            .and.below(10_000);
+    });
+}
+
+export async function assertHeadWaitIsFourBlockTimesWhenItStarts(): Promise<void> {
+    await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
+        // made at a block time a test would time out waiting four of
+        let blockTimeMs = 60_000;
+        const provider = new MultiRpcProvider(nodes, logger, {
+            blockTimeMs: () => blockTimeMs
+        });
+        const funded = (await testAccount(node, 0)).address;
+        await mineBlockEveryNodePushed(node, proxies, provider);
+        const { block, release } = await mineBlockBehindHeldHeads(
+            node,
+            proxies
+        );
+        blockTimeMs = 250;
+        const from = Date.now();
+
+        const error = await provider.getBalance(funded, block).then(
+            () => undefined,
+            (failure: unknown) => failure
+        );
+
+        expect(error).to.be.instanceOf(ChainReadFailedError);
+        expect(Date.now() - from).to.be.at.least(4 * 250);
         release();
     });
 }

@@ -4,7 +4,6 @@ import type APushedPartition from "./proof/APushedPartition";
 import { PEER3_CHAIN_CONSTANTS } from "./proof/substrate/FrontierChainConstants";
 import FrontierProvenStateReader from "./proof/substrate/FrontierProvenStateReader";
 import FrontierPushedPartition from "./proof/substrate/FrontierPushedPartition";
-import { CHAIN_BLOCK_TIME_MS } from "@/utils/chainBlockTime";
 
 /**
  * What a chain charges beyond Ethereum's prices, and what its runner
@@ -46,6 +45,12 @@ export type ChainGasPricing = {
     gasPerProofSizeByte: bigint;
     /** Gas the runner charges per byte of storage growth; the block's gas limit over its growth limit. */
     gasPerStorageGrowthByte: bigint;
+    /**
+     * How near its gas limit, in percent of it, a call's modelled gas may
+     * come before the call is left to the node: this model may undercount
+     * what the chain uses (`REQ-LC-21-6C48MG`).
+     */
+    nearLimitPercent: bigint;
 };
 
 /** What the light client must know of the chain its nodes serve. */
@@ -88,8 +93,6 @@ export type LightClientChain = {
      * back is the zero hash; a number this near is proven.
      */
     blockHashWindow: number;
-    /** How long the chain takes to make a block: the longest a read waits for a push. */
-    blockTimeMs: number;
     /**
      * The messages the chain's nodes answer a call's execution failure with,
      * as prefixes: a local answer carrying one is marked as the node's is.
@@ -157,7 +160,9 @@ export const PEER3_LIGHT_CLIENT_CHAIN: LightClientChain = {
         extrinsicOverhead: 67n,
         // 75M block gas over 5 MiB, and over 600 KiB
         gasPerProofSizeByte: 75_000_000n / (5n * 1024n * 1024n),
-        gasPerStorageGrowthByte: 75_000_000n / (600n * 1024n)
+        gasPerStorageGrowthByte: 75_000_000n / (600n * 1024n),
+        // the spec's margin for an undercount; no measured bound is known
+        nearLimitPercent: 5n
     },
     hardfork: "prague",
     ethereumPrecompiles: [1, 2, 3, 4, 5, 6, 7, 8, 9].map(
@@ -165,7 +170,6 @@ export const PEER3_LIGHT_CLIENT_CHAIN: LightClientChain = {
     ),
     // polkadot-runtime-common's BlockHashCount, which peer3's frame_system uses
     blockHashWindow: 4_096,
-    blockTimeMs: CHAIN_BLOCK_TIME_MS,
     executionFailureMessages: PEER3_EXECUTION_FAILURE_MESSAGES
 };
 

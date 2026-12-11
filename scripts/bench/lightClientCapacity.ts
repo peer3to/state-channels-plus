@@ -110,7 +110,8 @@ const LEAN_PEERS = process.env.BENCH_LEAN_PEERS === "1";
 const WORKERS = Number(
     process.env.BENCH_WORKERS ?? Math.max(1, Math.floor(os.cpus().length / 2))
 );
-const BLOCK_TIME_MS = PEER3_LIGHT_CLIENT_CHAIN.blockTimeMs;
+/** The bench node's block time: peer3's runtime `MILLI_SECS_PER_BLOCK`. */
+const BLOCK_TIME_MS = 2_000;
 /** Channel writes sent at once while the partitions are set up. */
 const SETUP_BATCH = 200;
 /** How long a batch of writes may take to be mined before the writer stops. */

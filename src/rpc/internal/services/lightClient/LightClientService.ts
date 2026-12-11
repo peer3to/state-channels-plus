@@ -38,6 +38,8 @@ import type { ExecResult, PrecompileInput } from "@ethereumjs/evm";
 export type LightClientInitialization = {
     /** The {@link LightClientChain.name} of the chain the nodes serve. */
     chain: string;
+    /** The chain's block time when the root started, measured by the provider's clock: the worker has no clock. */
+    blockTimeMs: number;
     /** The application's precompiles, which the light client's EVM runs. */
     customPrecompiles: ContractExecutorInitialization["customPrecompiles"];
 };
@@ -99,7 +101,7 @@ export class LightClientService extends AInternalRpcService<LightClientRpcMethod
             ethereumPrecompiles: chain.ethereumPrecompiles,
             getChainId: async () =>
                 BigInt((await host().chainId().request()).chainId),
-            pushWaitMs: chain.blockTimeMs,
+            pushWaitMs: request.blockTimeMs,
             logger: this.logger
         });
     }

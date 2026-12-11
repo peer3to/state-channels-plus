@@ -1,13 +1,18 @@
+import Clock from "@/Clock";
 import { isFixedNodeAnswer } from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
-import { CHAIN_BLOCK_TIME_MS } from "@/utils/chainBlockTime";
 import { errorMessage } from "@/utils/errorMessage";
 import { isError } from "ethers";
 
-/** Base of the doubling recheck delay after a failed chain read, and the delay of a fixed recheck. */
+/**
+ * Base of the doubling recheck delay after a failed chain read, and the delay of a fixed recheck.
+ * The value was chosen, not measured or derived.
+ */
 export const TIMEOUT_RECHECK_DELAY_MS = 1000;
 
-/** Upper bound of the doubling recheck delay after a failed chain read: four blocks. */
-export const CHAIN_READ_RECHECK_MAX_DELAY_MS = 4 * CHAIN_BLOCK_TIME_MS;
+/** Upper bound of the doubling recheck delay after a failed chain read: four blocks at the clock's measured block time. */
+export function chainReadRecheckMaxDelayMs(): number {
+    return Clock.getBlockSpanMs(4);
+}
 
 /**
  * A chain read got no answer: no verdict on what was being decided. The

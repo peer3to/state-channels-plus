@@ -6,7 +6,7 @@ import { isCommittedParticipantStatus } from "@/types/flags";
 import type { Address, ForkId } from "@/types/types";
 import { addressesEqual, DetachedPromises, Logger } from "@/utils";
 import {
-    CHAIN_READ_RECHECK_MAX_DELAY_MS,
+    chainReadRecheckMaxDelayMs,
     ChainReadFailedError,
     readChain,
     TIMEOUT_RECHECK_DELAY_MS
@@ -253,7 +253,7 @@ export default class LeaveChannelService {
             },
             getDoublingDelayMs(
                 TIMEOUT_RECHECK_DELAY_MS,
-                CHAIN_READ_RECHECK_MAX_DELAY_MS,
+                chainReadRecheckMaxDelayMs(),
                 failedReads
             ),
             "removal check recheck"

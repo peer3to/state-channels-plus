@@ -23,3 +23,5 @@ failure arrives as a `ChainReadFailedError` whose cause is the failure.
 - `a 4003 unknown block answer becomes a ChainReadFailedError that keeps its cause`: UNIT-TEST-CHAIN-READ-1-62SBGC.P10, REQ-MIRROR-7-W4ADP7.T1.P60
 - `a -32603 answer without revert data becomes a ChainReadFailedError that keeps its cause`: UNIT-TEST-CHAIN-READ-1-62SBGC.P4, REQ-MIRROR-7-W4ADP7.T1.P4
 - `a read on a destroyed chain access passes through unchanged`: UNIT-TEST-CHAIN-READ-1-62SBGC.P5, REQ-MIRROR-7-W4ADP7.T1.P19
+- `caps a recheck at four block times as the clock measures them: 12 s on a chain of 3 s blocks`: UNIT-TEST-CHAIN-READ-1-62SBGC.P11, REQ-CHAINOBS-2-2NCSQ3.T1.P41
+- `caps a recheck at four seconds while the clock measures a block time of 0`: UNIT-TEST-CHAIN-READ-1-62SBGC.P12, REQ-CHAINOBS-2-2NCSQ3.T1.P42

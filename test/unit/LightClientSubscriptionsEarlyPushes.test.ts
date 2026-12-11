@@ -32,7 +32,7 @@ describe("LightClientSubscriptions early pushes", function () {
         subscriptions = new LightClientSubscriptions(
             [provider],
             logger,
-            RETRY_DELAY_MS,
+            () => RETRY_DELAY_MS,
             delivered
         );
     });
