@@ -326,8 +326,8 @@ export class P2pRuntimeHostRoot<
                         // the Clock destroys it once a new provider replaces it.
                         else if (provider) {
                             provider.stopReconnecting();
-                            // the Clock registers no listener: every one
-                            // left is this runtime's
+                            // every listener left is this runtime's, and the
+                            // Clock's block checks end with it
                             await provider.removeAllListeners();
                             Clock.releaseProvider(provider);
                         }
@@ -475,7 +475,10 @@ export class P2pRuntimeHostRoot<
         // provider, and disposal leaves it to the Clock instead of destroying
         // it under the sync.
         const [clockSync, reads] = await Promise.allSettled([
-            Clock.init(signer.provider!),
+            Clock.init(
+                signer.provider!,
+                this.rootLogger.child({ component: "Clock" })
+            ),
             Promise.all([
                 connectedScmContract.getAllTimes(),
                 connectedScmContract.getGasLimit(),

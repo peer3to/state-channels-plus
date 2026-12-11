@@ -3,12 +3,14 @@ import {
     createSdkOwnedExecutor,
     disposeSdkExecutorFixtures
 } from "./node/SdkExecutorFixture";
+import { createWatchedChain, type WatchedChain } from "./node/ZeroGenesisChain";
 import { TestClockProvider } from "./TestClockProvider";
 import Clock from "@/Clock";
 import type AContractExecutor from "@/evm/contractExecutor/AContractExecutor";
 import { createRoot } from "@/rpc/internal/createRoot";
 import { ContractExecutorRoot } from "@/rpc/internal/roots/ContractExecutorRoot";
 import { sleep } from "@/utils";
+import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import type { Provider } from "ethers";
 
@@ -94,6 +96,93 @@ export async function assertRuntimeClock(
         await Clock.init(provider);
         shifted.destroy();
         comparisonClock?.destroy();
+    }
+}
+
+/**
+ * A runtime's dedicated executor stays on the host Clock: forward onto a
+ * block check's new time, backward only as far as the host Clock holds,
+ * and onto a replacement Clock's own sequence; a closed executor stops
+ * following.
+ */
+export async function assertDedicatedExecutorFollowsClock(
+    change: "forward" | "backward" | "replacement" | "closed",
+    provider: Provider
+): Promise<void> {
+    const chains: WatchedChain[] = [];
+    let lastTimestamp = 0;
+    try {
+        const executor = await createSdkOwnedExecutor(
+            { dedicatedThread: true },
+            {},
+            async () => {
+                // 1 s blocks, the last at the wall clock: adjustment 0
+                const chain = await createWatchedChain([
+                    1, 1, 1, 1, 1, 1, 1, 1, 1, 1
+                ]);
+                chains.push(chain);
+                lastTimestamp = wallSeconds();
+                await Clock.init(chain);
+            }
+        );
+        const [chain] = chains;
+        if (!chain) throw new Error("Executor configured without the chain");
+        const read = await timestampReader(executor);
+        expect(Clock.getClockAdjustmentSeconds()).to.equal(0);
+        if (change === "forward") {
+            await chain.mineAt(wallSeconds() + 10);
+            await waitFor(
+                () => Clock.getClockAdjustmentSeconds() >= 9,
+                5_000,
+                50
+            );
+        } else if (change === "backward") {
+            await sleep(5_000);
+            const before = Clock.getTimeInSeconds();
+            // the executor last read long before the step: only the host
+            // Clock's held time keeps it from going back
+            await sleep(2_000);
+            // the next block may be one second after the last one
+            await chain.mineAt(lastTimestamp + 1);
+            await waitFor(
+                () => Clock.getClockAdjustmentSeconds() <= -2,
+                5_000,
+                50
+            );
+            const held = Clock.getTimeInSeconds();
+            expect(held).to.be.at.least(before + 2);
+            expect(await read()).to.be.at.least(held);
+        } else if (change === "replacement") {
+            // a head 8 s old with no new block: the replacement keeps it
+            const stale = await createWatchedChain([
+                2, 2, 2, 2, 2, 2, 2, 2, 2, 2
+            ]);
+            chains.push(stale);
+            await sleep(8_000);
+            const before = await read();
+            await Clock.init(stale);
+            expect(Clock.getClockAdjustmentSeconds()).to.be.at.most(-7);
+            // the new Clock's time is behind the executor's last read
+            expect(Clock.getTimeInSeconds()).to.be.below(before - 1);
+        } else {
+            await executor.dispose();
+            await chain.mineAt(wallSeconds() + 10);
+            await waitFor(
+                () => Clock.getClockAdjustmentSeconds() >= 9,
+                5_000,
+                50
+            );
+            // a replacement announces too; nothing is sent to the closed executor
+            await Clock.init(provider);
+            return;
+        }
+        expect(
+            Math.abs((await read()) - Clock.getTimeInSeconds())
+        ).to.be.at.most(1);
+    } finally {
+        await disposeSdkExecutorFixtures();
+        await Clock.init(provider);
+        for (const chain of chains) chain.destroy();
     }
 }
 

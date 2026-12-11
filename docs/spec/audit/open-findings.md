@@ -2856,7 +2856,7 @@ item on it instead of closing or deleting them.
   head);
 - the event key carries the block hash, the only reorg-aware piece: a log mined again in another
   block is handled as a new log;
-- the runtime clock is synced once per session and never corrects for a reorganization
+- the runtime clock follows new blocks by number and never corrects for a reorganization
   ([`OQ-SPEC-CLOCK-1-Z8TBFE` (Keeping runtime clocks in agreement over a session)](../specification/open-questions.md#oq-spec-clock-1-z8tbfe));
 - the join candidate rule "promote on the canonical event, roll back on reorg" in
   [`OQ-10-04YNC4` (Spectate/join failure-point details)](../specification/open-questions.md#oq-10-04ync4) has no rollback to call.
@@ -3043,6 +3043,11 @@ classification does not name stays final for its request, a node's rate-limit an
 observed, and which further answers are node faults stays an open design point of the provider rule, not addressed
 here. Out of gas, taken as the chain's answer, reaches a caller that rejects served evidence as a revert; see
 [`FIND-SYNC-REDUCTION-GAS-1-AJE985`](open-findings.md#find-sync-reduction-gas-1-aje985).
+
+**Narrowed (2026-12-06, Luke, PR #632):** a node whose socket pushed no head yet, answering a block read by number
+with no block at or below the highest head another node pushed, lags that node: the read fails over as for a node
+behind its own head ([`REQ-CHAINOBS-2-2NCSQ3.T1.P38`](../specification/runtime/chain-observation.md#req-chainobs-2-2ncsq3.t1.p38)). The runtime clock's block checks need it
+when the first node stalls before a runtime starts.
 
 <a id="find-rpc-9-07zg44"></a>
 

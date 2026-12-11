@@ -86,12 +86,19 @@ higher peer parked no submission, and that no opening rejection was recorded: th
 before the higher peer signs or submits anything. It then waits until the lower peer's own signed attempt ends at its
 deadline before leaving the lobby.
 
+The stalled-start case runs every peer's SDK in its own worker, so each keeps its own Clock, and stages a third peer behind an RPC node proxy whose head stopped: block number and
+latest block read as the block current at the stall, and no subscription notification passes. The peer's
+runtime starts after the head has aged three agreement windows, and its protocol clock trails peer 0's by
+more than `agreementTime`. Once the proxy resumes, the two clocks come within one second, the two peers
+match through the lobby and open one channel, and peer 0 has not suspended the late peer.
+
 ## Tests
 
 - `matches two authenticated peers, derives one ID, and opens one channel`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P1, REQ-LOBBY-1-PZTPKD.T1.P1, REQ-LOBBY-9-N894C0.T1.P8, REQ-NEG-1-RTKPT1.T1.P7
 - `keeps two caller-supplied lobby topics isolated`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P2, REQ-LOBBY-1-PZTPKD.T1.P2
 - `converges four peers on one topic into two exclusive pairs`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P3, INV-LOBBY-1-TW7RZT.T1.P1, INV-LOBBY-1-TW7RZT.T1.P3, REQ-LOBBY-4-E0TARV.T1.P3
 - `suspends a repeatedly silent picker at the retry bound and pairs with another peer on the same topic`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P4, REQ-LOBBY-7-BXQ1QA.T1.P1, REQ-LOBBY-7-BXQ1QA.T1.P3, REQ-LOBBY-7-BXQ1QA.T1.P8
+- `matches a peer whose runtime started while its RPC node served a stale head once the node recovers`: REQ-TIME-7-P2RMVT.T1.P8
 - `treats final profile loss during selection as neutral and retries immediately`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P5, REQ-LOBBY-8-31BE0F.T1.P5
 - `strikes both sides after commitment silence and lets the same pair rematch`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P6, REQ-LOBBY-7-BXQ1QA.T1.P2, REQ-LOBBY-7-BXQ1QA.T1.P4
 - `excludes both sides when the advertiser bound fires before the selector bound`: INTEGRATION-TEST-LOBBY-MATCHING-1-6WE54B.P13, REQ-LOBBY-7-BXQ1QA.T1.P5

@@ -1971,6 +1971,62 @@ export async function assertMissingNumberedBlockIsAnswer(): Promise<void> {
     });
 }
 
+/**
+ * A provider over two proxied nodes whose first pushes no head and whose
+ * second pushed a freshly mined block's head, then `stage` with that block.
+ */
+async function withHeadOnlyOnSecondNode(
+    stage: (context: {
+        provider: MultiRpcProvider;
+        proxies: RpcNodeProxy[];
+        block: number;
+    }) => Promise<void>
+): Promise<void> {
+    await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
+        proxies[0].holdNotifications("eth_subscription");
+        const provider = newProvider(nodes, logger);
+        let pushedHead = -1;
+        await provider.on("block", (blockNumber: number) => {
+            pushedHead = Math.max(pushedHead, blockNumber);
+        });
+        await untilHeadSubscribed(proxies);
+        const block = await mineTransferBlock(node);
+        // only the second node pushes, so its head reached the block
+        await waitFor(() => pushedHead >= block);
+        proxies[0].answerRequests("eth_getBlockByNumber", null);
+        try {
+            await stage({ provider, proxies, block });
+        } finally {
+            await provider.removeAllListeners("block");
+        }
+    });
+}
+
+export async function assertBlockMissingOnNodeWithNoHeadFailsOverBelowAnotherNodesHead(): Promise<void> {
+    await withHeadOnlyOnSecondNode(async ({ provider, proxies, block }) => {
+        const read = await provider.getBlock(block);
+
+        // the first node lags the node that pushed the block: its null is a fault
+        expect(read?.number).to.equal(block);
+        expect(
+            proxies.map((proxy) => proxy.forwardedCount("eth_getBlockByNumber"))
+        ).to.deep.equal([1, 1]);
+    });
+}
+
+export async function assertBlockMissingOnNodeWithNoHeadAboveEveryHeadIsAnswer(): Promise<void> {
+    await withHeadOnlyOnSecondNode(async ({ provider, proxies, block }) => {
+        // far above any head: a node that seals on an interval mines the next ones
+        const read = await provider.getBlock(block + 1_000_000);
+
+        // above every pushed head the block is not mined yet: no failover
+        expect(read).to.equal(null);
+        expect(
+            proxies.map((proxy) => proxy.forwardedCount("eth_getBlockByNumber"))
+        ).to.deep.equal([1, 0]);
+    });
+}
+
 /** Mines a block and waits until every node of `proxies` has pushed its head to `provider`; the block's number. */
 async function mineBlockEveryNodePushed(
     node: JsonRpcProvider,

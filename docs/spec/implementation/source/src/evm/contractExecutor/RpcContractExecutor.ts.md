@@ -34,3 +34,4 @@ Worker executor lifecycle
 - [x] `UNIT-TEST-WORKER-CONTRACT-EXECUTOR-1-GQGAW7.P19` — the caller's logger keeps logging and uploading after the worker crashed
 - [x] `UNIT-TEST-WORKER-CONTRACT-EXECUTOR-1-GQGAW7.P20` — the worker's logs file under the vm thread with the host's identity
 - [x] `UNIT-TEST-WORKER-CONTRACT-EXECUTOR-1-GQGAW7.P21` — a detached crash uploads every linked realm
+- [x] `UNIT-TEST-WORKER-CONTRACT-EXECUTOR-1-GQGAW7.P22` — a closed worker executor stops following the host Clock: a later correction and a replacement Clock send it nothing and report no error

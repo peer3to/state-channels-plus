@@ -47,7 +47,8 @@ const CHAIN_READ_PASSES = 3;
  * latest block always exists, so null is a node fault: Besu answers null for
  * an instant around importing a new head. A block read by number is null
  * for a block not mined yet, so it is a fault only at or below the head the
- * node's own socket pushed.
+ * node's own socket pushed, or, while it pushed none, the highest head any
+ * node pushed: it lags the node that announced that block.
  */
 function isMissingBlock(
     method: string,
@@ -468,6 +469,13 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
         this.releaseHeadWaiters();
     }
 
+    /** The highest head any node's open socket pushed, or undefined when none did. */
+    private highestNodeHead(): BlockNumber | undefined {
+        return this.nodeHeads.size === 0
+            ? undefined
+            : Math.max(...this.nodeHeads.values());
+    }
+
     /** Records the heads `socket` pushes as `node`'s own, from a clean slate. */
     private trackNodeHead(node: RpcNodeProvider, socket: NodeSocket): void {
         this.nodeHeads.delete(node);
@@ -554,7 +562,7 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
                             request.method,
                             params,
                             sent.result,
-                            this.nodeHeads.get(node)
+                            this.nodeHeads.get(node) ?? this.highestNodeHead()
                         )
                     )
                         return {

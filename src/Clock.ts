@@ -1,4 +1,32 @@
+import type { Logger } from "@/utils/logging/Logger";
 import { ethers } from "ethers";
+
+/**
+ * Block intervals a starting Clock waits for a new block when the head it
+ * read is off the wall clock by more than one interval: the head may be
+ * stale (a stalled chain or RPC node), and a live chain makes a new block
+ * within that time.
+ */
+const NEW_BLOCK_WAIT_INTERVALS = 2;
+/**
+ * The most a start waits for that block: on a chain that mines only on
+ * demand, the measured block time is the idle time between transactions.
+ */
+const NEW_BLOCK_WAIT_MAX_MS = 10_000;
+
+const wallSeconds = () => Math.floor(Date.now() / 1000);
+
+/**
+ * Takes the Clock's adjustment and the time it holds: a context without
+ * the Clock reads `max(held, floor(wallTime / 1000) + adjustment)`, and
+ * never less than a time it read before unless `startsSequence` (a new
+ * Clock, which starts its own sequence).
+ */
+type AdjustmentFollower = (
+    adjustmentSeconds: number,
+    heldTimeInSeconds: number,
+    startsSequence: boolean
+) => void;
 
 /** A block's timestamp, in seconds, and its number. */
 export type BlockchainTime = { timestamp: number; blockNumber: number };
@@ -6,6 +34,8 @@ export type BlockchainTime = { timestamp: number; blockNumber: number };
 class Clock {
     private static instance: Clock | undefined;
     private static initialization: Promise<void> | undefined;
+    /** Called with the installed Clock's adjustment each time it changes. */
+    private static readonly adjustmentFollowers = new Set<AdjustmentFollower>();
     private clockAdjustmentSeconds: number;
     private provider: ethers.Provider;
     private averageBlockTime: number | undefined; // in seconds
@@ -13,13 +43,31 @@ class Clock {
     private syncedBlock: BlockchainTime | undefined;
     /** Set once no runtime owns `provider`: it is destroyed when replaced. */
     private providerReleased = false;
+    /** The newest block the adjustment was checked against. */
+    private checkedBlockNumber = -1;
+    /**
+     * The latest time read: a backward correction holds the clock here until
+     * the wall clock passes it.
+     */
+    private latestTimeInSeconds = 0;
+    /** Ends the start's wait for a new block. */
+    private newBlockChecked = () => {};
+    /** Checks the adjustment against each new block the provider announces. */
+    private readonly onBlock = (blockNumber: number) =>
+        void this.checkBlock(blockNumber);
 
-    private constructor(runner: ethers.Provider) {
+    private constructor(
+        runner: ethers.Provider,
+        private readonly logger?: Logger
+    ) {
         this.provider = runner;
         this.clockAdjustmentSeconds = 0;
     }
 
-    public static async init(provider: ethers.Provider): Promise<void> {
+    public static async init(
+        provider: ethers.Provider,
+        logger?: Logger
+    ): Promise<void> {
         // A fresh session brings a fresh provider and may have destroyed the
         // old one; re-initialize instead of serving stale chain reads. Keep
         // the old instance serving until the replacement has synced: code
@@ -30,12 +78,14 @@ class Clock {
             Clock.initialization = undefined;
         }
         if (!Clock.initialization) {
-            const instance = new Clock(provider);
+            const instance = new Clock(provider, logger);
             Clock.initialization = instance
                 .syncClock()
                 .then(() => {
                     const replaced = Clock.instance;
                     Clock.instance = instance;
+                    instance.announceAdjustment(true);
+                    if (replaced) void replaced.stopBlockChecks();
                     // a provider only the Clock still used is now unused
                     if (
                         replaced?.providerReleased &&
@@ -45,6 +95,7 @@ class Clock {
                 })
                 .catch((error) => {
                     Clock.initialization = undefined;
+                    void instance.stopBlockChecks();
                     throw error;
                 });
         }
@@ -61,22 +112,33 @@ class Clock {
      * through it and destroys it once a new provider replaces it.
      */
     public static releaseProvider(provider: ethers.Provider): void {
-        if (Clock.instance?.provider === provider)
-            Clock.instance.providerReleased = true;
+        if (Clock.instance?.provider !== provider) return;
+        Clock.instance.providerReleased = true;
+        void Clock.instance.stopBlockChecks();
     }
+    /** Estimated chain time; never earlier than a time it returned before. */
     public static getTimeInSeconds(): number {
-        return (
-            Math.floor(new Date().getTime() / 1000) +
-            Clock.getInstance().clockAdjustmentSeconds
-        );
+        return Clock.getInstance().timeInSeconds();
     }
     /**
-     * The adjustment from wall time to estimated chain time, for a context
-     * without this singleton (a contract-executor worker) to keep the same
-     * perception: `floor(wallTime / 1000) + adjustment`.
+     * The adjustment from wall time to estimated chain time: estimated chain
+     * time is `floor(wallTime / 1000) + adjustment`, never earlier than a
+     * time the Clock returned before.
      */
     public static getClockAdjustmentSeconds(): number {
         return Clock.getInstance().clockAdjustmentSeconds;
+    }
+    /**
+     * For a context without this singleton (a contract-executor worker) to
+     * keep the same time: calls `follower` now and each time a block check
+     * or a replacement Clock changes the adjustment; returns the call that
+     * stops this.
+     */
+    public static followAdjustment(follower: AdjustmentFollower): () => void {
+        const clock = Clock.getInstance();
+        follower(clock.clockAdjustmentSeconds, clock.timeInSeconds(), true);
+        Clock.adjustmentFollowers.add(follower);
+        return () => void Clock.adjustmentFollowers.delete(follower);
     }
     public static getAverageOnChainBlockTime(): number {
         const averageBlockTime = Clock.getInstance().averageBlockTime;
@@ -125,9 +187,7 @@ class Clock {
         return Clock.instance;
     }
     private async syncClock() {
-        const currentTime =
-            Math.floor(new Date().getTime() / 1000) +
-            this.clockAdjustmentSeconds;
+        const currentTime = wallSeconds();
 
         const latestBlock = await this.provider.getBlock("latest");
         if (!latestBlock) throw new Error("Could not get latest block");
@@ -143,30 +203,102 @@ class Clock {
         const blockCnt = Math.min(latestBlock.number - 1, 10);
         if (blockCnt <= 0) {
             this.averageBlockTime = 0;
-            this.clockAdjustmentSeconds += difference;
-            return;
+        } else {
+            const pastBlock = await this.provider.getBlock(
+                latestBlock.number - blockCnt
+            );
+            if (!pastBlock) throw new Error("Could not get past block");
+            this.averageBlockTime =
+                (latestTimestamp - pastBlock.timestamp) / blockCnt;
         }
-        const pastBlock = await this.provider.getBlock(
-            latestBlock.number - blockCnt
-        );
-        if (!pastBlock) throw new Error("Could not get past block");
-        const pastTimestamp = pastBlock.timestamp;
-
-        this.averageBlockTime = (latestTimestamp - pastTimestamp) / blockCnt;
-        // console.log(
-        //     `Average block time calculated: ${this.averageBlockTime}s over ${blockCnt} blocks`,
-        //     `past block timestamp: ${pastTimestamp}, latest block timestamp: ${latestTimestamp}`,
-        //     `current time: ${currentTime}, difference: ${difference}s`
-        // );
+        this.checkedBlockNumber = latestBlock.number;
+        await this.provider.on("block", this.onBlock);
         if (!this.averageBlockTime) {
-            this.clockAdjustmentSeconds += difference;
+            this.clockAdjustmentSeconds = difference;
             return;
         }
-        //TODO - think - should it be 2* or 1* or something else?
-        if (Math.abs(difference) > this.averageBlockTime) {
-            this.clockAdjustmentSeconds += difference;
-            await this.syncClock(); // Recursively call syncClock until condition is satisfied
+        if (Math.abs(difference) <= this.averageBlockTime) return;
+        // the head may be stale: it stands unless a new block corrects it in time
+        this.clockAdjustmentSeconds = difference;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        await new Promise<void>((resolve) => {
+            this.newBlockChecked = resolve;
+            timer = setTimeout(
+                resolve,
+                Math.min(
+                    NEW_BLOCK_WAIT_INTERVALS * this.averageBlockTime! * 1000,
+                    NEW_BLOCK_WAIT_MAX_MS
+                )
+            );
+        });
+        clearTimeout(timer);
+        // a runtime disposed during the wait destroyed the provider: fail
+        // as a failed read does, instead of installing a dead instance
+        if ("destroyed" in this.provider && this.provider.destroyed === true)
+            throw new Error("Clock provider destroyed during the start");
+    }
+
+    /**
+     * Moves the adjustment to a new block's timestamp when the clock is
+     * behind it by more than one block interval (at least the timestamps'
+     * one second), or ahead of it by more than two. Forward is safe: the
+     * chain already holds that time. A late-announced block looks older
+     * than it is, so a backward step needs the wider margin, and
+     * `getTimeInSeconds` holds the time of the step instead of going back.
+     */
+    private async checkBlock(blockNumber: number): Promise<void> {
+        if (blockNumber <= this.checkedBlockNumber) return;
+        this.checkedBlockNumber = blockNumber;
+        const announcedAt = wallSeconds();
+        // a failed read leaves the check to the next block
+        let block: ethers.Block | null = null;
+        let readError: unknown;
+        try {
+            block = await this.provider.getBlock(blockNumber);
+        } catch (error) {
+            readError = error;
         }
+        if (!block) {
+            this.logger?.debug("Clock skipped a block check: no block read", {
+                blockNumber,
+                error: readError
+            });
+            return;
+        }
+        const difference =
+            block.timestamp - announcedAt - this.clockAdjustmentSeconds;
+        const tolerance = Math.max(this.averageBlockTime ?? 0, 1);
+        if (difference > tolerance || difference < -2 * tolerance) {
+            // a backward step holds the time the clock shows at the step
+            this.timeInSeconds();
+            this.clockAdjustmentSeconds += difference;
+            this.announceAdjustment(false);
+        }
+        this.newBlockChecked();
+    }
+
+    private timeInSeconds(): number {
+        this.latestTimeInSeconds = Math.max(
+            this.latestTimeInSeconds,
+            wallSeconds() + this.clockAdjustmentSeconds
+        );
+        return this.latestTimeInSeconds;
+    }
+
+    /** An instance not installed yet announces once it is. */
+    private announceAdjustment(startsSequence: boolean): void {
+        if (Clock.instance !== this) return;
+        for (const follower of Clock.adjustmentFollowers)
+            follower(
+                this.clockAdjustmentSeconds,
+                this.timeInSeconds(),
+                startsSequence
+            );
+    }
+
+    private async stopBlockChecks(): Promise<void> {
+        // a destroyed provider has no listeners left to remove
+        await this.provider.off("block", this.onBlock).catch(() => undefined);
     }
 }
 

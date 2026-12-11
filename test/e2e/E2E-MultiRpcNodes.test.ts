@@ -1,6 +1,10 @@
 import { sleep } from "@/utils";
 import { RpcNodeProxy } from "@test/fixtures/node/RpcNodeProxy";
-import { MathTestSession as TestSession } from "@test/harness";
+import {
+    MathTestSession as TestSession,
+    resolveTestTimeConfig
+} from "@test/harness";
+import { slotAccountIndex } from "@test/harness/core/slotAccounts";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { AbiCoder, keccak256, toQuantity } from "ethers";
@@ -35,10 +39,11 @@ describe("E2E: Multiple RPC nodes", function () {
             .map(({ params }) => (params as unknown[])[0]);
         const latestReads = blockTags.filter((tag) => tag === "latest");
 
-        // each clock sync pass reads the latest block and one earlier block by number
+        // each clock sync pass reads the latest block and one earlier block by
+        // number; the clock then reads each new block by number
         expect(latestReads).to.have.length.greaterThan(0);
-        expect(latestReads.length).to.equal(
-            blockTags.length - latestReads.length
+        expect(blockTags.length - latestReads.length).to.be.at.least(
+            latestReads.length
         );
         expect(proxy.forwardedCount("eth_chainId")).to.equal(1);
     });
@@ -181,6 +186,43 @@ describe("E2E: Multiple RPC nodes", function () {
         ).to.be.at.least(2);
     });
 
+    it("keeps a runtime's clock on chain time through the second RPC node when the first one's head stopped before the start", async function () {
+        const h = TestSession.getHarness();
+        const lagging = 2;
+        await h.setup(2, {
+            autoConnect: false,
+            rpcNodeProxiesByPeer: { [lagging]: 2 },
+            // each peer keeps its own Clock: inline peers share one process Clock
+            configOverrides: { RUN_SDK_IN_THREAD: true }
+        });
+        const { agreementTime } = resolveTestTimeConfig();
+        const [first, second] = await h.startRpcNodeProxies(lagging);
+        // the first node stops at the current head and ages past the
+        // agreement window; the second keeps announcing new blocks
+        first.stallHead(await h.provider.getBlockNumber());
+        await sleep(agreementTime * 3 * 1000);
+        await h.createPeer(lagging, h.signerFor(slotAccountIndex(lagging)));
+        const clockGap = async () =>
+            (await h
+                .control(h.peers[0])
+                .query.getClockTimeInSeconds()
+                .request()) -
+            (await h
+                .control(h.peers[lagging])
+                .query.getClockTimeInSeconds()
+                .request());
+
+        await waitFor(
+            async () => Math.abs(await clockGap()) <= 1,
+            h.event.protocolEventTimeoutMs(),
+            200
+        );
+        // the first node had no block above its head: the reads went on
+        expect(second.forwardedCount("eth_getBlockByNumber")).to.be.greaterThan(
+            0
+        );
+    });
+
     it("delivers every event exactly once and keeps sending through the second RPC node when the first is cut", async function () {
         const h = TestSession.getHarness();
         const proxied = 2;
@@ -303,14 +345,15 @@ describe("E2E: Multiple RPC nodes", function () {
         expect(
             await validation().getChannelSubscriptionCounts().request()
         ).to.deep.equal([0, 0]);
-        // a reopened socket is not subscribed to the cleared channel; with the
-        // light client on it renews its newHeads subscription, which is no
-        // channel subscription
+        // a reopened socket is not subscribed to the cleared channel; the
+        // runtime clock's newHeads subscription, and the light client's when
+        // it is on, are renewed and are no channel subscription
         const logSubscribes = () =>
             first.forwardedRequests.filter(
                 ({ method, params }) =>
                     method === "eth_subscribe" &&
-                    (params as unknown[])[0] === "logs"
+                    Array.isArray(params) &&
+                    params[0] === "logs"
             ).length;
         const subscribesBefore = logSubscribes();
         first.cut();

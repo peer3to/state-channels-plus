@@ -56,6 +56,8 @@ import {
     assertMissingLatestBlockOfEveryNodeEndsAfterThreePasses,
     assertMissingLatestBlockOfEveryNodeAnsweredOnSecondPass,
     assertMissingNumberedBlockIsAnswer,
+    assertBlockMissingOnNodeWithNoHeadFailsOverBelowAnotherNodesHead,
+    assertBlockMissingOnNodeWithNoHeadAboveEveryHeadIsAnswer,
     assertInternalErrorIsTheCauseOverMissingLatestBlock,
     assertReadFailsOverWhenNodeDropsMidRequest,
     assertReadAtLatestIsNotWaitedFor,
@@ -343,6 +345,14 @@ describe("MultiRpcProvider", () => {
 
     it("answers a block read by an unmined number with no block when no node's head is known", async () => {
         await assertMissingNumberedBlockIsAnswer();
+    });
+
+    it("fails a block read over to the next node when the first, with no head known, answers no block at or below another node's pushed head", async () => {
+        await assertBlockMissingOnNodeWithNoHeadFailsOverBelowAnotherNodesHead();
+    });
+
+    it("answers a block read with no block from a node with no head known when the number is above every node's pushed head", async () => {
+        await assertBlockMissingOnNodeWithNoHeadAboveEveryHeadIsAnswer();
     });
 
     it("warns once per outage of every node and again after a reconnect", async () => {

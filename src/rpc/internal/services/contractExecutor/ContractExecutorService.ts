@@ -20,7 +20,8 @@ export type ContractExecutorInitialization = {
 /** What a runtime reads from the chain before its first call; it may arrive after the start. */
 export type ContractExecutorConfiguration = {
     // The host Clock's adjustment from wall time to estimated chain
-    // time; the worker keeps the same perception as ambient block time.
+    // time; the worker keeps the same perception as ambient block time and
+    // follows later changes (setClockAdjustment).
     // Absent for a host without a Clock (time zero, as before).
     clockAdjustmentSeconds?: number;
     // Decimal gas granted to every local EVM call (see localEvmCallGasLimit); the
@@ -34,6 +35,12 @@ export class ContractExecutorService extends AInternalRpcService<ContractExecuto
         "Contract executor is shutting down",
         "Contract executor shut down before the operation finished"
     );
+    // The host Clock's adjustment this worker follows; undefined when the
+    // host sent none.
+    private clockAdjustmentSeconds?: number;
+    // The latest time read through it or held by the host Clock: neither
+    // goes back.
+    private latestTimeInSeconds = 0;
 
     constructor(
         router: InternalRpcRouter,
@@ -93,12 +100,31 @@ export class ContractExecutorService extends AInternalRpcService<ContractExecuto
         });
         // The runtime's configuration comes with `configure`; until then the
         // realm's Clock (if any) and the EVM's default call gas apply.
-        this.executor = new ContractExecutor(evm, logger, executorOptions({}));
+        this.executor = new ContractExecutor(
+            evm,
+            logger,
+            this.executorOptions({})
+        );
     }
 
     /** Sets the chain-read configuration a runtime sends once it has it, before any call. */
     public configure(request: ContractExecutorConfiguration): void {
-        this.getExecutor().configure(executorOptions(request));
+        this.getExecutor().configure(this.executorOptions(request));
+    }
+
+    /**
+     * Takes the host Clock's adjustment and held time for later calls; a
+     * new host Clock starts its own sequence, and so does this one.
+     */
+    public setClockAdjustment(
+        adjustmentSeconds: number,
+        heldTimeInSeconds: number,
+        startsSequence: boolean
+    ): void {
+        this.clockAdjustmentSeconds = adjustmentSeconds;
+        this.latestTimeInSeconds = startsSequence
+            ? heldTimeInSeconds
+            : Math.max(this.latestTimeInSeconds, heldTimeInSeconds);
     }
 
     /**
@@ -133,28 +159,37 @@ export class ContractExecutorService extends AInternalRpcService<ContractExecuto
             error
         });
     }
-}
 
-/**
- * Executor options from a configuration, read when it is applied: the host
- * Clock's adjustment for a worker, else this realm's Clock once it is
- * initialized; a bare executor keeps time zero.
- */
-function executorOptions(request: ContractExecutorConfiguration): {
-    clock?: () => number;
-    callGasLimit?: bigint;
-} {
-    const adjustment = request.clockAdjustmentSeconds;
-    return {
-        clock:
-            adjustment !== undefined
-                ? () => Math.floor(Date.now() / 1000) + adjustment
-                : Clock.isInitialized()
-                  ? () => Clock.getTimeInSeconds()
-                  : undefined,
-        callGasLimit:
-            request.callGasLimit === undefined
-                ? undefined
-                : BigInt(request.callGasLimit)
-    };
+    /**
+     * Executor options from a configuration, read when it is applied: the
+     * host Clock's adjustment for a worker, else this realm's Clock once it
+     * is initialized; a bare executor keeps time zero.
+     */
+    private executorOptions(request: ContractExecutorConfiguration): {
+        clock?: () => number;
+        callGasLimit?: bigint;
+    } {
+        this.clockAdjustmentSeconds = request.clockAdjustmentSeconds;
+        return {
+            clock:
+                request.clockAdjustmentSeconds !== undefined
+                    ? () => this.followedTimeInSeconds()
+                    : Clock.isInitialized()
+                      ? () => Clock.getTimeInSeconds()
+                      : undefined,
+            callGasLimit:
+                request.callGasLimit === undefined
+                    ? undefined
+                    : BigInt(request.callGasLimit)
+        };
+    }
+
+    /** The host Clock's time, held like it instead of going back. */
+    private followedTimeInSeconds(): number {
+        this.latestTimeInSeconds = Math.max(
+            this.latestTimeInSeconds,
+            Math.floor(Date.now() / 1000) + this.clockAdjustmentSeconds!
+        );
+        return this.latestTimeInSeconds;
+    }
 }

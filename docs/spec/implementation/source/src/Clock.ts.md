@@ -6,7 +6,8 @@
 
 - [`REQ-TIME-1-FM4651` (Chain time is authoritative)](../../../specification/protocol-model/time.md#req-time-1-fm4651)
 - [`REQ-TIME-2-VG94S7` (Honest participants keep estimated chain time within the skew bound)](../../../specification/protocol-model/time.md#req-time-2-vg94s7)
-  Partial: `syncClock` runs only from `init`, with no periodic resynchronization, and no numeric skew bound exists ([`OQ-8-PEYAAQ` (Clock-skew and bias values)](../../../specification/open-questions.md#oq-8-peyaaq)).
+  Partial: no numeric skew bound exists ([`OQ-8-PEYAAQ` (Clock-skew and bias values)](../../../specification/open-questions.md#oq-8-peyaaq)).
+- [`REQ-TIME-7-P2RMVT` (A runtime's estimated chain time follows the blocks it sees arrive)](../../../specification/protocol-model/time.md#req-time-7-p2rmvt)
 - [`REQ-TIME-5-S9NQXK` (Every local contract execution observes the runtime's current estimated chain…)](../../../specification/protocol-model/time.md#req-time-5-s9nqxk)
 - [`REQ-RUNTIME-6-6F4SSM` (Cross-context clock equivalence)](../../../specification/runtime/execution.md#req-runtime-6-6f4ssm)
 
@@ -22,6 +23,7 @@ Initialization and handover
 - [x] `UNIT-TEST-CLOCK-1-6K546K.P3` — failed replacement does not take ownership and a later live replacement succeeds
 - [ ] `UNIT-TEST-CLOCK-1-6K546K.P4` — reads during replacement continue through the previous initialized instance until atomic cutover
 - [x] `UNIT-TEST-CLOCK-1-6K546K.P5` — overlapping different-provider initializations settle on one usable owner
+- [x] `UNIT-TEST-CLOCK-1-6K546K.P6` — a start whose provider is destroyed while it waits for a new block fails without taking ownership; the previous owner stays
 
 ## UNIT-TEST-CLOCK-RELEASE-1-B836QF
 
@@ -32,6 +34,7 @@ Released provider lifecycle
 
 - [x] `UNIT-TEST-CLOCK-RELEASE-1-B836QF.P1` — released provider destroyed on replacement
 - [x] `UNIT-TEST-CLOCK-RELEASE-1-B836QF.P2` — owned provider kept on replacement
+- [x] `UNIT-TEST-CLOCK-RELEASE-1-B836QF.P3` — a replaced provider's new blocks no longer move the adjustment
 
 ## UNIT-TEST-CLOCK-AVERAGE-1-6PDVR0
 

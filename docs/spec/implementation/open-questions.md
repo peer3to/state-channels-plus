@@ -31,7 +31,7 @@ Existing `OQ-*` IDs are preserved; new questions use the layer-scoped namespace 
 | [`OQ-IMPL-BLOCKSTORAGE-TIMESTAMP-1-SMXDZS`](open-questions.md#oq-impl-blockstorage-timestamp-1-smxdzs) | Earliest on-chain timestamp is not enforced in the block store                                                                    | Code                                          | [BlockStorage](source/src/storage/BlockStorage.ts.md), [QueueStorage](source/src/storage/QueueStorage.ts.md)                                                                                          | Open                                                   |
 | [`OQ-IMPL-EXECUTOR-DRAIN-1-5D71YM`](open-questions.md#oq-impl-executor-drain-1-5d71ym)                 | Executor admission drain bound at shutdown                                                                                        | Engineer review                               | [Owner](source/src/rpc/internal/services/contractExecutor/ContractExecutorService.ts.md)                                                                                                              | Resolved                                               |
 | [`OQ-IMPL-STRIKE-1-B10CBB`](open-questions.md#oq-impl-strike-1-b10cbb)                                 | Retry strikes never reset inside a session, so a peer that recovers keeps its earlier strikes until the runtime restarts          | Code                                          | [ProfileManager.ts.md](source/src/ProfileManager.ts.md), [rpc.md](../specification/peer-communication/rpc.md)                                                                                         | Open                                                   |
-| [`OQ-IMPL-CLOCK-1-R6W7FM`](open-questions.md#oq-impl-clock-1-r6w7fm)                                   | The runtime clock offset is taken once at host start, so runtimes started at different moments drift apart when chain time drifts | Code                                          | [Clock.ts.md](source/src/Clock.ts.md), [time.md](../specification/protocol-model/time.md)                                                                                                             | Open                                                   |
+| [`OQ-IMPL-CLOCK-1-R6W7FM`](open-questions.md#oq-impl-clock-1-r6w7fm)                                   | The runtime clock offset is taken once at host start, so runtimes started at different moments drift apart when chain time drifts | Code                                          | [Clock.ts.md](source/src/Clock.ts.md), [time.md](../specification/protocol-model/time.md)                                                                                                             | Resolved                                               |
 | [`OQ-IMPL-ACK-PRUNE-1-VT05KB`](open-questions.md#oq-impl-ack-prune-1-vt05kb)                           | Pruning dispute-acknowledgment records                                                                                            | Code                                          | [IsForkDisputedService](source/src/rpc/network/services/isForkDisputedService/IsForkDisputedService.ts.md)                                                                                            | Open                                                   |
 | [`OQ-IMPL-OUTBOUND-MARKER-1-DJXPMF`](open-questions.md#oq-impl-outbound-marker-1-djxpmf)               | Outbound processed tip split across two storage locations                                                                         | Code                                          | [StateSnapshotFacet](source/contracts/V1/StateChannelDiamondProxy/StateSnapshotFacet.sol.md)                                                                                                          | Open                                                   |
 | [`OQ-IMPL-FORK-NOOP-1-KCSCZ7`](open-questions.md#oq-impl-fork-noop-1-kcscz7)                           | Silent success when the snapshot is already on the target fork                                                                    | Code                                          | [StateSnapshotFacet](source/contracts/V1/StateChannelDiamondProxy/StateSnapshotFacet.sol.md)                                                                                                          | Open                                                   |
@@ -371,6 +371,22 @@ question [`OQ-SPEC-CLOCK-1-Z8TBFE` (Keeping runtime clocks in agreement over a s
 event-driven re-sync, a process-wide offset, or an enforced skew bound) wait on that decision.
 
 Owner: [Clock implementation report](source/src/Clock.ts.md).
+
+**Resolved (2026-12-03, engineer decision by Luke):** event-driven re-sync in `Clock`, as the
+specification question records ([`REQ-TIME-7-P2RMVT` (A runtime's estimated chain time follows the blocks it sees arrive)](../specification/protocol-model/time.md#req-time-7-p2rmvt)). `syncClock` waits up to two
+block intervals for a new block when the head is off the wall clock by more than one; the Clock
+then listens to the provider's `block` events until its runtime releases the provider or a
+replacement takes over, reads each new block once, and corrects the adjustment by the rule of the
+requirement. `getTimeInSeconds` holds the time it showed at a backward correction. Costs: one
+block read per new block per runtime, and a start on a head older than one block interval waits for
+the next block (up to two intervals). An isolated contract executor follows: the runtime sends it
+the adjustment and the held time at configuration and at every correction.
+
+**Amended (2026-12-06, engineer decision by Luke):** the start's wait is
+`min(2 × average block time, 10 s)` (`NEW_BLOCK_WAIT_MAX_MS`), as the
+[specification question's amendment](../specification/open-questions.md#oq-spec-clock-1-z8tbfe) records, and a block read by an
+announced number answered with no block moves to the next RPC endpoint (`MultiRpcProvider`), so
+block checks keep working behind a lagging first endpoint.
 
 <a id="oq-impl-sync-boundary-1-4afpkm"></a>
 
