@@ -84,6 +84,37 @@ describe("LightClientRpcProvider routing of a gas estimate over a node that serv
         });
     });
 
+    it("sends the node an estimate that names a gas cap, below the gas the call needs and above it, answers with its answer, and counts each as left to the node", async function () {
+        // the call needs 21,052 (see the first case)
+        const belowNeed = await provider.send("eth_estimateGas", [
+            {
+                from: sender,
+                to: identity,
+                data: "0x2a",
+                gas: toQuantity(21_001)
+            }
+        ]);
+        const aboveNeed = await provider.send("eth_estimateGas", [
+            {
+                from: sender,
+                to: identity,
+                data: "0x2a",
+                gas: toQuantity(1_000_000)
+            }
+        ]);
+
+        expect(belowNeed, "cap below the need").to.equal(NODE_ANSWER);
+        expect(aboveNeed, "cap above the need").to.equal(NODE_ANSWER);
+        expect(node.requestCount("eth_estimateGas")).to.equal(2);
+        expect(provider.lightClientCounters).to.deep.equal({
+            fromPushedState: 0,
+            withFallbackRead: 0,
+            leftToNodes: 2,
+            failed: 0,
+            unsupported: 0
+        });
+    });
+
     it("sends the node a creation, answers with its answer, and counts it as left to the node", async function () {
         const answer = await provider.send("eth_estimateGas", [
             { from: sender, data: "0x00" }

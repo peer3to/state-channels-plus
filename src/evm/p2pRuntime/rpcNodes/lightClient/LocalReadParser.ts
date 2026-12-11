@@ -121,11 +121,12 @@ function parseCallLimit(
 
 /**
  * The fields an `eth_estimateGas` may carry besides the call's own. The
- * estimate runs the call with the block's gas limit and no fee, so `gas`,
- * the fee fields and `nonce` change nothing in it.
+ * estimate runs the call with the block's gas limit and no fee, so the fee
+ * fields and `nonce` change nothing in it. A `gas` cap is not among them:
+ * the node estimates within it, or answers that the call needs more, so an
+ * estimate that names one goes to the node.
  */
 const ESTIMATE_FIELDS: ReadonlySet<string> = new Set([
-    "gas",
     "gasPrice",
     "maxFeePerGas",
     "maxPriorityFeePerGas",
