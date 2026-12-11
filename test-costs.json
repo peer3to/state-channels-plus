@@ -6415,10 +6415,16 @@
       "peakRssGb": 0.351,
       "measurementReason": null
     },
-    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider answers a block read by an unmined number with no block without failing over": {
-      "durationMs": 8998,
-      "avgCores": 2.874,
-      "peakRssGb": 0.578,
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider answers a block read by an unmined number with no block when no node's head is known": {
+      "durationMs": 2082,
+      "avgCores": 0.937,
+      "peakRssGb": 0.383,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider answers a call on the second pass when every node first answers with its internal error": {
+      "durationMs": 2160,
+      "avgCores": 0.889,
+      "peakRssGb": 0.454,
       "measurementReason": null
     },
     "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider answers a latest block read on a second pass when every node first answers with no block": {
@@ -6427,10 +6433,46 @@
       "peakRssGb": 0.525,
       "measurementReason": null
     },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider answers a read pinned past every node's stalled head stream once its wait ends, asking each node its block number once": {
+      "durationMs": 10762,
+      "avgCores": 0.276,
+      "peakRssGb": 0.64,
+      "measurementReason": null
+    },
     "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider answers reads through the next node while the first is cut": {
       "durationMs": 8485,
       "avgCores": 0.896,
       "peakRssGb": 1.064,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider asks every node again for three passes when each answers a read with another -32000 answer, then passes that answer to the caller": {
+      "durationMs": 2255,
+      "avgCores": 0.82,
+      "peakRssGb": 0.394,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider asks no node for the chain id beyond each node socket's own detection": {
+      "durationMs": 2005,
+      "avgCores": 1.002,
+      "peakRssGb": 0.455,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider asks the next node when the first node answers a read with an error no rule names": {
+      "durationMs": 2027,
+      "avgCores": 1.031,
+      "peakRssGb": 0.436,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider counts the cap of a waiting read from its first wait, not from a head below its block": {
+      "durationMs": 12588,
+      "avgCores": 0.217,
+      "peakRssGb": 0.662,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider does not keep the old serving node's head after the next node serves": {
+      "durationMs": 6771,
+      "avgCores": 0.406,
+      "peakRssGb": 0.634,
       "measurementReason": null
     },
     "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider does not relay a log 128 or more blocks below the highest relayed log": {
@@ -6439,16 +6481,76 @@
       "peakRssGb": 0.632,
       "measurementReason": null
     },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider does not take a head another node pushed for the serving node's": {
+      "durationMs": 6646,
+      "avgCores": 0.475,
+      "peakRssGb": 0.638,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider ends a log read over state no node holds in the typed error that names archive state": {
+      "durationMs": 2306,
+      "avgCores": 0.729,
+      "peakRssGb": 0.381,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider ends a read pinned to a block no node reaches after four of the block times given when its wait starts": {
+      "durationMs": 11611,
+      "avgCores": 0.252,
+      "peakRssGb": 0.639,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider ends a read pinned to a block no node reaches with a ChainReadFailedError after four block times": {
+      "durationMs": 10695,
+      "avgCores": 0.255,
+      "peakRssGb": 0.644,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider fails a block read by number over to the next node when the first answers null at or below its pushed head": {
+      "durationMs": 6776,
+      "avgCores": 0.449,
+      "peakRssGb": 0.64,
+      "measurementReason": null
+    },
     "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider fails a call over to the next node when the first answers with its internal error": {
       "durationMs": 2077,
       "avgCores": 0.944,
       "peakRssGb": 0.422,
       "measurementReason": null
     },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider fails a call that runs out of gas over to the next node while no node lists that message": {
+      "durationMs": 2192,
+      "avgCores": 0.853,
+      "peakRssGb": 0.419,
+      "measurementReason": null
+    },
     "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider fails a latest block read over to the next node when the first answers with no block": {
       "durationMs": 6688,
       "avgCores": 3.864,
       "peakRssGb": 0.563,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider fails a read over to the next node when the first answers -32000 header not found": {
+      "durationMs": 2140,
+      "avgCores": 0.916,
+      "peakRssGb": 0.451,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider fails a read over to the next node when the first answers -32002 resource unavailable": {
+      "durationMs": 2397,
+      "avgCores": 0.814,
+      "peakRssGb": 0.385,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider fails a read over to the next node when the first answers -32005 limit exceeded": {
+      "durationMs": 2323,
+      "avgCores": 0.831,
+      "peakRssGb": 0.382,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider fails a read over to the next node when the first answers with an unknown block": {
+      "durationMs": 2295,
+      "avgCores": 0.776,
+      "peakRssGb": 0.383,
       "measurementReason": null
     },
     "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider fails a read over to the next node when the first drops mid-request": {
@@ -6475,6 +6577,18 @@
       "peakRssGb": 1.146,
       "measurementReason": null
     },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider forgets the serving node's head when its socket ends and until the reopened one pushes": {
+      "durationMs": 11265,
+      "avgCores": 0.251,
+      "peakRssGb": 0.642,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider holds a read pinned to a block no node reached with one warning, and answers it once a head reaches the block": {
+      "durationMs": 10898,
+      "avgCores": 0.276,
+      "peakRssGb": 0.64,
+      "measurementReason": null
+    },
     "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider holds a transaction while no node is connected and sends it once one reconnects": {
       "durationMs": 10723,
       "avgCores": 0.903,
@@ -6485,6 +6599,12 @@
       "durationMs": 4520,
       "avgCores": 0.934,
       "peakRssGb": 0.627,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider knows the serving node's head only once its own socket pushed one": {
+      "durationMs": 6686,
+      "avgCores": 0.402,
+      "peakRssGb": 0.636,
       "measurementReason": null
     },
     "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider leaves no unhandled rejection and keeps reading when a node answers an unsubscribe with an error": {
@@ -6511,6 +6631,18 @@
       "peakRssGb": 1.203,
       "measurementReason": null
     },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider never answers a log read past every node's head with no logs": {
+      "durationMs": 10771,
+      "avgCores": 0.279,
+      "peakRssGb": 0.652,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider passes a node's -32000 answer to a transaction to the caller without asking the next node": {
+      "durationMs": 2223,
+      "avgCores": 0.787,
+      "peakRssGb": 0.384,
+      "measurementReason": null
+    },
     "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider passes a transaction's internal error to the caller without sending it to the next node": {
       "durationMs": 3095,
       "avgCores": 0.85,
@@ -6523,40 +6655,58 @@
       "peakRssGb": 0.405,
       "measurementReason": null
     },
-    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider passes the first node's error answer to the caller without failing over": {
-      "durationMs": 11710,
-      "avgCores": 1.101,
-      "peakRssGb": 1.14,
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider passes out of gas, which the chain lists, to the caller as the chain's answer without a second pass or node": {
+      "durationMs": 2115,
+      "avgCores": 0.922,
+      "peakRssGb": 0.454,
       "measurementReason": null
     },
-    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider rejects a call with the internal error at once when no other node is connected": {
-      "durationMs": 2659,
-      "avgCores": 0.914,
-      "peakRssGb": 0.621,
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider reads logs from the next node when the first holds no state for the window's first block": {
+      "durationMs": 2215,
+      "avgCores": 0.817,
+      "peakRssGb": 0.42,
       "measurementReason": null
     },
-    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider rejects a call with the internal error when every node answers with it": {
-      "durationMs": 2425,
-      "avgCores": 0.755,
-      "peakRssGb": 0.366,
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider rejects a call with a ChainReadFailedError after three passes over the one connected node": {
+      "durationMs": 2570,
+      "avgCores": 0.693,
+      "peakRssGb": 0.382,
       "measurementReason": null
     },
-    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider rejects a latest block read when every node answers with no block twice": {
-      "durationMs": 9812,
-      "avgCores": 2.786,
-      "peakRssGb": 0.569,
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider rejects a call with a ChainReadFailedError after three passes when every node answers with its internal error": {
+      "durationMs": 2505,
+      "avgCores": 0.75,
+      "peakRssGb": 0.384,
       "measurementReason": null
     },
-    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider rejects a latest block read with the internal error, without a second pass, when the other node answers with no block": {
-      "durationMs": 7711,
-      "avgCores": 3.219,
-      "peakRssGb": 0.557,
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider rejects a latest block read with a ChainReadFailedError when every node answers with no block in three passes": {
+      "durationMs": 2420,
+      "avgCores": 0.607,
+      "peakRssGb": 0.379,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider rejects a latest block read with the internal error as the cause when the other node answers with no block": {
+      "durationMs": 2602,
+      "avgCores": 1.111,
+      "peakRssGb": 0.361,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider rejects a read at a block whose state every node discarded with a ChainReadFailedError after three passes": {
+      "durationMs": 2308,
+      "avgCores": 0.81,
+      "peakRssGb": 0.385,
       "measurementReason": null
     },
     "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider rejects a read in flight when destroyed": {
       "durationMs": 8953,
       "avgCores": 1.07,
       "peakRssGb": 1.142,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider rejects a read waiting for a node to reach its block when destroyed": {
+      "durationMs": 10837,
+      "avgCores": 0.266,
+      "peakRssGb": 0.64,
       "measurementReason": null
     },
     "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider rejects a read waiting for a node when destroyed": {
@@ -6613,10 +6763,34 @@
       "peakRssGb": 1.155,
       "measurementReason": null
     },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider sends a log query by block hash or by tag to a node without a state read": {
+      "durationMs": 2385,
+      "avgCores": 0.788,
+      "peakRssGb": 0.42,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider sends a read at the latest block to a node without waiting for a head": {
+      "durationMs": 10587,
+      "avgCores": 0.305,
+      "peakRssGb": 0.638,
+      "measurementReason": null
+    },
     "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider sends a transaction to the first node only while it is connected": {
       "durationMs": 11404,
       "avgCores": 0.655,
       "peakRssGb": 1.147,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider skips a node behind the block of a read pinned by an EIP-1898 block number": {
+      "durationMs": 10616,
+      "avgCores": 0.278,
+      "peakRssGb": 0.639,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider skips a node whose pushed head has not reached the block a read is pinned to": {
+      "durationMs": 10514,
+      "avgCores": 0.265,
+      "peakRssGb": 0.641,
       "measurementReason": null
     },
     "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider starts the runtime chain context while one of its nodes is unreachable": {
@@ -6643,6 +6817,24 @@
       "peakRssGb": 0.652,
       "measurementReason": null
     },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider waits again with the one warning when a head below its block wakes it, and answers once a head reaches the block": {
+      "durationMs": 11478,
+      "avgCores": 0.233,
+      "peakRssGb": 0.639,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider waits between a read's passes the block time given when it waits, not the one the provider was made with": {
+      "durationMs": 3662,
+      "avgCores": 0.732,
+      "peakRssGb": 0.635,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider wakes a read waiting for a node to reach its block when a node connects, and asks that node": {
+      "durationMs": 14446,
+      "avgCores": 0.215,
+      "peakRssGb": 0.639,
+      "measurementReason": null
+    },
     "hardhat|test/evm/RpcNodes.test.ts|MultiRpcProvider warns once per outage of every node and again after a reconnect": {
       "durationMs": 11819,
       "avgCores": 0.918,
@@ -6653,6 +6845,12 @@
       "durationMs": 10157,
       "avgCores": 0.927,
       "peakRssGb": 1.142,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|RpcNodeProvider asks its node for the chain id once per connection and knows it while the node is down": {
+      "durationMs": 2463,
+      "avgCores": 0.78,
+      "peakRssGb": 0.457,
       "measurementReason": null
     },
     "hardhat|test/evm/RpcNodes.test.ts|RpcNodeProvider doubles the reconnect delay from 250 ms up to a 5 s bound": {
@@ -6709,10 +6907,28 @@
       "peakRssGb": 2.087,
       "measurementReason": null
     },
+    "hardhat|test/evm/RpcNodes.test.ts|readLogPages answers a window as failed, not as empty, when the node holds no state for its first block": {
+      "durationMs": 2320,
+      "avgCores": 0.75,
+      "peakRssGb": 0.381,
+      "measurementReason": null
+    },
     "hardhat|test/evm/RpcNodes.test.ts|readLogPages answers the failed window so a retry reads only from there": {
       "durationMs": 11057,
       "avgCores": 1.106,
       "peakRssGb": 1.116,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|readLogPages checks the state of every window's first block, not only the first window's": {
+      "durationMs": 2831,
+      "avgCores": 0.978,
+      "peakRssGb": 0.611,
+      "measurementReason": null
+    },
+    "hardhat|test/evm/RpcNodes.test.ts|readLogPages hands over no page of logs from a node that holds no state for the window's first block": {
+      "durationMs": 2542,
+      "avgCores": 0.661,
+      "peakRssGb": 0.383,
       "measurementReason": null
     },
     "hardhat|test/evm/RpcNodes.test.ts|readLogPages reads logs in ascending windows and hands each window over before reading the next": {
@@ -6973,6 +7189,12 @@
       "peakRssGb": 0.41,
       "measurementReason": null
     },
+    "hardhat|test/harness/ComparedReadFailure.test.ts|Compared light client reads at the end of a test session fails a passing test whose light client answered a compared read otherwise than its node": {
+      "durationMs": 20286,
+      "avgCores": 0.408,
+      "peakRssGb": 1.186,
+      "measurementReason": null
+    },
     "hardhat|test/harness/ContractSendHolds.test.ts|contract send holds preserves simulation and the outer submission recorder through snapshot-send release": {
       "durationMs": 9791,
       "avgCores": 0.909,
@@ -7189,10 +7411,250 @@
       "peakRssGb": 0.507,
       "measurementReason": null
     },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel answers a partition read while another read waits for its proof, and the waiting read keeps its block": {
+      "durationMs": 13509,
+      "avgCores": 1.195,
+      "peakRssGb": 0.727,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel answers reads of a followed channel's partition from the pushed state without a request to the node": {
+      "durationMs": 6948,
+      "avgCores": 1.944,
+      "peakRssGb": 0.735,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel answers with the value another channel's transaction wrote to a held key": {
+      "durationMs": 12244,
+      "avgCores": 1.227,
+      "peakRssGb": 0.736,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel asks an endpoint whose connection reopened again whether it serves the light client, and answers from proven state once it does": {
+      "durationMs": 8277,
+      "avgCores": 1.76,
+      "peakRssGb": 0.657,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel asks for a proof again after the one a read at the same block asked for failed": {
+      "durationMs": 12753,
+      "avgCores": 1.244,
+      "peakRssGb": 0.737,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel counts a read of state the endpoint proved for an earlier read at the same block as a fallback read, and asks for no proof again": {
+      "durationMs": 10512,
+      "avgCores": 1.523,
+      "peakRssGb": 0.742,
+      "measurementReason": null
+    },
     "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel follows nothing on a node without the light client endpoints": {
       "durationMs": 8127,
       "avgCores": 1.712,
       "peakRssGb": 0.563,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel follows over two endpoints and keeps answering from pushed state when one of them goes": {
+      "durationMs": 11674,
+      "avgCores": 1.297,
+      "peakRssGb": 0.725,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel hands on no push of a refused subscription that arrives before the endpoint ends it, and counts the refusal once": {
+      "durationMs": 19447,
+      "avgCores": 0.777,
+      "peakRssGb": 0.729,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel keeps the other channel's subscription when one of two channels is unfollowed": {
+      "durationMs": 9897,
+      "avgCores": 1.566,
+      "peakRssGb": 0.651,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel keeps the stages of each accepted pushed block, in block order": {
+      "durationMs": 11977,
+      "avgCores": 1.358,
+      "peakRssGb": 0.742,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel leaves a read to the endpoint as a failed one when the endpoint's best block is below the block it has shown": {
+      "durationMs": 10893,
+      "avgCores": 1.279,
+      "peakRssGb": 0.742,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel leaves an endpoint without the light client endpoints unsubscribed, and its reads to it once it serves the requests": {
+      "durationMs": 13332,
+      "avgCores": 1.171,
+      "peakRssGb": 0.729,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel opens a refused subscription again when the endpoint fails its unsubscribe, with a warning and no error": {
+      "durationMs": 10956,
+      "avgCores": 1.365,
+      "peakRssGb": 0.728,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel opens a subscription the endpoint ended again, counts it and answers from its new sync": {
+      "durationMs": 13648,
+      "avgCores": 1.133,
+      "peakRssGb": 0.729,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel opens a subscription whose pushes keep being refused again at most once per block time": {
+      "durationMs": 12897,
+      "avgCores": 1.217,
+      "peakRssGb": 0.727,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel proves a read outside the partition at the pushed block, without asking for the best block": {
+      "durationMs": 10598,
+      "avgCores": 1.268,
+      "peakRssGb": 0.75,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel proves a value no read at the block has asked for in a request of its own, while another read's proof is awaited": {
+      "durationMs": 10092,
+      "avgCores": 1.538,
+      "peakRssGb": 0.738,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel proves a value two reads miss at once at the same block in one request": {
+      "durationMs": 10613,
+      "avgCores": 1.468,
+      "peakRssGb": 0.726,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel raises no block floor from the pending block the serving endpoint answered, and reads from the pushed state at once": {
+      "durationMs": 8022,
+      "avgCores": 1.894,
+      "peakRssGb": 0.734,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel reads a write right after its receipt from the push of the receipt's block": {
+      "durationMs": 10347,
+      "avgCores": 1.487,
+      "peakRssGb": 0.735,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel reads an ERC-20 balance of a holder the push names, proving the token's account and code, then its balance and supply together, and proves them again at a later block": {
+      "durationMs": 13102,
+      "avgCores": 1.23,
+      "peakRssGb": 1.036,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel reads at a block the serving endpoint answered by number, waiting for its push": {
+      "durationMs": 9319,
+      "avgCores": 1.584,
+      "peakRssGb": 0.733,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel reads at the block of a log the serving endpoint answered a log search with, waiting for its push": {
+      "durationMs": 10462,
+      "avgCores": 1.463,
+      "peakRssGb": 0.749,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel reads at the block of a log the serving endpoint delivered, waiting for its push": {
+      "durationMs": 10694,
+      "avgCores": 1.473,
+      "peakRssGb": 0.71,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel reads at the block the endpoint serving its requests pushed, not at a higher one another endpoint pushes": {
+      "durationMs": 12027,
+      "avgCores": 1.339,
+      "peakRssGb": 0.758,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel reads at the endpoint's best block once the pushes stop, not at the last pushed block, and waits for them only once": {
+      "durationMs": 10346,
+      "avgCores": 1.431,
+      "peakRssGb": 0.731,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel reads at the node's best block again once the channel is unfollowed": {
+      "durationMs": 10100,
+      "avgCores": 1.466,
+      "peakRssGb": 0.718,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel reads the followed contract's slots from the push and proves another contract's account, then its slots, in two requests": {
+      "durationMs": 14277,
+      "avgCores": 1.099,
+      "peakRssGb": 1.033,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel refuses a push the proof decides otherwise, subscribes again and keeps answering proven reads": {
+      "durationMs": 11868,
+      "avgCores": 1.235,
+      "peakRssGb": 0.727,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel replays a transaction mined with no revert data at its receipt's block, past the pushed block, from the state proven there, and sends nothing again": {
+      "durationMs": 12613,
+      "avgCores": 1.337,
+      "peakRssGb": 1.032,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel runs a call from the channel's sender over the pushed partition without a request to the node": {
+      "durationMs": 7847,
+      "avgCores": 1.695,
+      "peakRssGb": 0.721,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel starts following once the endpoint answers the methods question that failed when the channel was followed": {
+      "durationMs": 7911,
+      "avgCores": 2.062,
+      "peakRssGb": 0.733,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel subscribes again on a socket that reopened and answers from its new sync": {
+      "durationMs": 12759,
+      "avgCores": 1.071,
+      "peakRssGb": 0.718,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel takes a sync pushed before the subscription's id reached it and answers reads from it": {
+      "durationMs": 9950,
+      "avgCores": 1.345,
+      "peakRssGb": 0.739,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel tries a subscription that failed on an open connection again": {
+      "durationMs": 9846,
+      "avgCores": 1.595,
+      "peakRssGb": 0.638,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel uses nothing a connection pushed once it ended: a read before the new sync is proven at the endpoint's best block": {
+      "durationMs": 13951,
+      "avgCores": 1.158,
+      "peakRssGb": 0.739,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel waits again for pushes once they arrive after a read stopped waiting, and reads from them": {
+      "durationMs": 13325,
+      "avgCores": 1.141,
+      "peakRssGb": 0.705,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel waits for a push one block time as the clock measured it when the root started: 3 s on a chain of 3 s blocks": {
+      "durationMs": 13139,
+      "avgCores": 1.215,
+      "peakRssGb": 0.795,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel waits for no push of a block only an endpoint that does not serve the requests names in its new heads": {
+      "durationMs": 9641,
+      "avgCores": 1.633,
+      "peakRssGb": 0.718,
+      "measurementReason": null
+    },
+    "hardhat|test/lightClient/LightClientFollowedChannel.test.ts|Light client followed channel waits only once for a serving endpoint whose pushes stopped while another endpoint keeps pushing": {
+      "durationMs": 10770,
+      "avgCores": 1.301,
+      "peakRssGb": 0.743,
       "measurementReason": null
     },
     "hardhat|test/lightClient/LightClientProvenReads.test.ts|Light client proven reads asks the node for no proof when a read asks nothing": {
@@ -12565,6 +13027,18 @@
       "peakRssGb": 0.402,
       "measurementReason": null
     },
+    "hardhat|test/scripts/e2eParallelLogDir.test.ts|e2e-parallel argParser - logDir validation parses --lc-node and refuses it without --parachain": {
+      "durationMs": 556,
+      "avgCores": 0.576,
+      "peakRssGb": 0.085,
+      "measurementReason": null
+    },
+    "hardhat|test/scripts/e2eParallelLogDir.test.ts|e2e-parallel argParser - logDir validation parses --use-slot and refuses it with --distributed or --slots": {
+      "durationMs": 471,
+      "avgCores": 0.764,
+      "peakRssGb": 0.093,
+      "measurementReason": null
+    },
     "hardhat|test/scripts/e2eParallelLogDir.test.ts|e2e-parallel argParser - logDir validation parses distributed options and rejects them in local mode": {
       "durationMs": 2390,
       "avgCores": 0.644,
@@ -12575,6 +13049,12 @@
       "durationMs": 2063,
       "avgCores": 0.819,
       "peakRssGb": 0.241,
+      "measurementReason": null
+    },
+    "hardhat|test/scripts/e2eParallelLogDir.test.ts|e2e-parallel argParser - logDir validation refuses a --use-slot file that misses the node URL, the discovery URL or the cache dir": {
+      "durationMs": 453,
+      "avgCores": 0.773,
+      "peakRssGb": 0.092,
       "measurementReason": null
     },
     "hardhat|test/scripts/e2eParallelLogDir.test.ts|e2e-parallel argParser - logDir validation rejects '--logDir .' (resolves to CWD)": {
@@ -12593,6 +13073,12 @@
       "durationMs": 2431,
       "avgCores": 0.601,
       "peakRssGb": 0.225,
+      "measurementReason": null
+    },
+    "hardhat|test/scripts/e2eParallelLogDir.test.ts|e2e-parallel argParser - logDir validation runs on the slot --use-slot names, keeps its cache dir and starts nothing to tear down": {
+      "durationMs": 593,
+      "avgCores": 0.658,
+      "peakRssGb": 0.086,
       "measurementReason": null
     },
     "hardhat|test/scripts/e2eParallelLogDir.test.ts|e2e-parallel argParser - logDir validation runs the packed tools with production dependencies only": {
@@ -12617,6 +13103,24 @@
       "durationMs": 2361,
       "avgCores": 0.635,
       "peakRssGb": 0.227,
+      "measurementReason": null
+    },
+    "hardhat|test/scripts/e2eParallelLogDir.test.ts|e2e-parallel child environment gives every child the light client thread mode of the run": {
+      "durationMs": 531,
+      "avgCores": 0.659,
+      "peakRssGb": 0.094,
+      "measurementReason": null
+    },
+    "hardhat|test/scripts/e2eParallelLogDir.test.ts|e2e-parallel child environment leaves the light client endpoints off without --lc-node unless the variable is forwarded": {
+      "durationMs": 501,
+      "avgCores": 0.719,
+      "peakRssGb": 0.094,
+      "measurementReason": null
+    },
+    "hardhat|test/scripts/e2eParallelLogDir.test.ts|e2e-parallel child environment starts the light client endpoints on every distributed worker with --lc-node and no --forward-env": {
+      "durationMs": 489,
+      "avgCores": 0.736,
+      "peakRssGb": 0.096,
       "measurementReason": null
     },
     "hardhat|test/scripts/e2eParallelLogDir.test.ts|e2e-parallel logging - github annotations emits no annotation for a passing task inside GitHub Actions": {
@@ -20359,6 +20863,516 @@
       "peakRssGb": 0.094,
       "measurementReason": null
     },
+    "hardhat|test/unit/LeaveChannelRemovalCheck.test.ts|Unit: LeaveChannelService removal check a removal check of a peer that is no longer participating reads nothing and arms no recheck": {
+      "durationMs": 9545,
+      "avgCores": 0.804,
+      "peakRssGb": 0.69,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LeaveChannelRemovalCheck.test.ts|Unit: LeaveChannelService removal check a removal check of a peer that tracks a join reads nothing and arms no recheck": {
+      "durationMs": 9853,
+      "avgCores": 0.745,
+      "peakRssGb": 0.693,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LeaveChannelRemovalCheck.test.ts|Unit: LeaveChannelService removal check a removal check of a peer with an exit reads nothing and arms no recheck": {
+      "durationMs": 9472,
+      "avgCores": 0.838,
+      "peakRssGb": 0.684,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LeaveChannelRemovalCheck.test.ts|Unit: LeaveChannelService removal check a removal check whose chain reads keep getting no answer arms a recheck each time with the delay doubling from 1 s up to four block times": {
+      "durationMs": 10902,
+      "avgCores": 0.761,
+      "peakRssGb": 0.694,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LeaveChannelRemovalCheck.test.ts|Unit: LeaveChannelService removal check a removal check whose read answers that the chain lists the signer arms no recheck": {
+      "durationMs": 9620,
+      "avgCores": 0.762,
+      "peakRssGb": 0.693,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LeaveChannelRemovalCheck.test.ts|Unit: LeaveChannelService removal check a removal check whose read fails with a refusal of the chain access, which is no read failure, rejects with it and arms no recheck": {
+      "durationMs": 6886,
+      "avgCores": 0.823,
+      "peakRssGb": 0.683,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LeaveChannelRemovalCheck.test.ts|Unit: LeaveChannelService removal check a removal check whose read got no answer for a newer snapshot cancels the recheck armed for the older one and leaves a single recheck armed": {
+      "durationMs": 8199,
+      "avgCores": 0.738,
+      "peakRssGb": 0.685,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientBlockHash.test.ts|LightClient BLOCKHASH answers a call that reads as many block hashes as one read proves, and leaves to the node a call that reads one more, without asking the chain for it": {
+      "durationMs": 1118,
+      "avgCores": 0.733,
+      "peakRssGb": 0.144,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientBlockHash.test.ts|LightClient BLOCKHASH answers another call while a call waits for the chain's proof of a block hash, then answers the waiting call with the proven hash": {
+      "durationMs": 815,
+      "avgCores": 1.006,
+      "peakRssGb": 0.177,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientBlockHash.test.ts|LightClient BLOCKHASH answers the hash of the blocks before the one it runs on from the chain's map, the previous one included, the hash of the block whose state it runs on and zero for a later block, asks the chain for the blocks inside its window and answers zero for older ones, and asks it for the genesis block's hash whatever the window": {
+      "durationMs": 750,
+      "avgCores": 1.24,
+      "peakRssGb": 0.179,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientBlockHash.test.ts|LightClient BLOCKHASH fails the call when the chain's proof of a hash is refused": {
+      "durationMs": 838,
+      "avgCores": 1.026,
+      "peakRssGb": 0.159,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientBoundary.test.ts|LightClientBoundary carries a call across as a hex string, which a structured clone keeps unchanged": {
+      "durationMs": 398,
+      "avgCores": 0.829,
+      "peakRssGb": 0.086,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientBoundary.test.ts|LightClientBoundary carries a call whose optional fields are present at zero or empty across as present, not as absent": {
+      "durationMs": 344,
+      "avgCores": 1.105,
+      "peakRssGb": 0.099,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientBoundary.test.ts|LightClientBoundary carries a call with no optional field across as one with none: no sender, value, gas, fee fields or access list": {
+      "durationMs": 406,
+      "avgCores": 0.936,
+      "peakRssGb": 0.086,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientBoundary.test.ts|LightClientBoundary carries a quantity across as the same bigint, from zero to the largest uint256": {
+      "durationMs": 306,
+      "avgCores": 0.327,
+      "peakRssGb": 0.063,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientBoundary.test.ts|LightClientBoundary carries an estimate with every field set across unchanged, its access list keys in order": {
+      "durationMs": 429,
+      "avgCores": 0.886,
+      "peakRssGb": 0.083,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientCallGasLimit.test.ts|LightClient call with a gas limit at the bounds answers out of gas for a call whose gas limit is one below the gas it needs, and at the 95% boundary of that gas leaves the call to the node up to the highest limit at which it needs 95%, and runs it locally from the lowest at which it needs less, both for gas needed that is the limit's 95% and for one that is not": {
+      "durationMs": 1027,
+      "avgCores": 0.837,
+      "peakRssGb": 0.145,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientCallGasLimit.test.ts|LightClient call with a gas limit at the bounds answers out of gas for a call whose proof size's gas is above its limit while its execution fits, leaves to the node one whose proof size's gas is within 5% of its limit, and runs locally one below 95% of it": {
+      "durationMs": 743,
+      "avgCores": 1.225,
+      "peakRssGb": 0.179,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientCallGasLimit.test.ts|LightClient call with a gas limit at the bounds leaves to the node a call whose gas limit is below its intrinsic gas or above the block's, and runs locally a call whose gas limit is its intrinsic gas, answering out of gas for a call that executes anything, or the block's": {
+      "durationMs": 760,
+      "avgCores": 1.224,
+      "peakRssGb": 0.178,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientCallGasLimit.test.ts|LightClient call with a gas limit at the bounds leaves to the node a call with a gas limit that reaches modexp, which the local hardfork prices below the chain's, and runs locally one that reaches bn128 addition, whose price the chain's multiple makes exact": {
+      "durationMs": 1094,
+      "avgCores": 0.722,
+      "peakRssGb": 0.132,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientCallGasLimit.test.ts|LightClient call with a gas limit at the bounds runs a call with a gas limit as the chain runs a transaction, its recipient warm: a call that reads its own balance returns at a gas limit it would run out of with its recipient cold": {
+      "durationMs": 1021,
+      "avgCores": 0.833,
+      "peakRssGb": 0.133,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientCallGasLimit.test.ts|LightClient call with a gas limit at the bounds runs a call with a gas limit with its sender warm: a call that reads its sender's balance returns at a gas limit it would run out of with its sender cold": {
+      "durationMs": 690,
+      "avgCores": 0.536,
+      "peakRssGb": 0.101,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientCallGasLimit.test.ts|LightClient call with a gas limit at the bounds runs a call with a gas limit with the block's coinbase warm: a call that reads the coinbase's balance returns at a gas limit it would run out of with the coinbase cold": {
+      "durationMs": 833,
+      "avgCores": 1.056,
+      "peakRssGb": 0.16,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientCallGasLimit.test.ts|LightClient call with a gas limit at the bounds runs a call with a gas limit with the precompiles warm: a call that STATICCALLs the identity precompile returns at a gas limit it would run out of with the precompile cold": {
+      "durationMs": 704,
+      "avgCores": 0.511,
+      "peakRssGb": 0.097,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientPrecompileRule.test.ts|LightClient precompiles of the application and of the chain answers the size, balance and code hash of a registered precompile's address as the chain holds them": {
+      "durationMs": 843,
+      "avgCores": 1.02,
+      "peakRssGb": 0.171,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientPrecompileRule.test.ts|LightClient precompiles of the application and of the chain leaves to the node a call to an address that is no registered precompile and holds the chain's stub, and the whole call when a contract in it reaches such an address": {
+      "durationMs": 888,
+      "avgCores": 1.036,
+      "peakRssGb": 0.158,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientPrecompileRule.test.ts|LightClient precompiles of the application and of the chain runs a registered precompile at an address that holds the chain's stub, also when a contract in the call reaches it": {
+      "durationMs": 1077,
+      "avgCores": 0.994,
+      "peakRssGb": 0.155,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientPrecompileRule.test.ts|LightClient precompiles of the application and of the chain runs the code of an address as an account when it is not the stub, also at the address the chain once served, and treats an empty address that is no registered precompile as a normal account": {
+      "durationMs": 744,
+      "avgCores": 1.183,
+      "peakRssGb": 0.171,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRootService.test.ts|LightClientService over its RPC surface answers a read from the state its serving node pushed, and says no node proved any of it": {
+      "durationMs": 991,
+      "avgCores": 0.858,
+      "peakRssGb": 0.148,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRootService.test.ts|LightClientService over its RPC surface answers a read that needs a node's proof, and says a node proved some of it": {
+      "durationMs": 1097,
+      "avgCores": 0.83,
+      "peakRssGb": 0.148,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRootService.test.ts|LightClientService over its RPC surface fails a read in flight when the root is disposed": {
+      "durationMs": 693,
+      "avgCores": 0.519,
+      "peakRssGb": 0.097,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRootService.test.ts|LightClientService over its RPC surface fails its start for a chain it does not know": {
+      "durationMs": 667,
+      "avgCores": 0.555,
+      "peakRssGb": 0.103,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRootService.test.ts|LightClientService over its RPC surface fails the call whose precompile did not start, and starts it again at the next call": {
+      "durationMs": 797,
+      "avgCores": 1.154,
+      "peakRssGb": 0.174,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRootService.test.ts|LightClientService over its RPC surface leaves to the node a read at a block older than the newest pushed one, and says why: another block": {
+      "durationMs": 957,
+      "avgCores": 0.899,
+      "peakRssGb": 0.149,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRootService.test.ts|LightClientService over its RPC surface reads at the pushed state of the node it was last told serves it, between two reads": {
+      "durationMs": 1032,
+      "avgCores": 1.047,
+      "peakRssGb": 0.158,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRootService.test.ts|LightClientService over its RPC surface refuses a push its partition cannot take, with the error that refused it": {
+      "durationMs": 638,
+      "avgCores": 0.58,
+      "peakRssGb": 0.112,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRootService.test.ts|LightClientService over its RPC surface runs a registered precompile in its EVM, in this thread, where the chain holds the code of a contract": {
+      "durationMs": 803,
+      "avgCores": 1.258,
+      "peakRssGb": 0.168,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRootService.test.ts|LightClientService over its RPC surface starts a registered precompile once for two first calls that come together": {
+      "durationMs": 946,
+      "avgCores": 0.994,
+      "peakRssGb": 0.178,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRootService.test.ts|LightClientService over its RPC surface starts no child root of a registered precompile before its first call, and ends none when the root is disposed without one": {
+      "durationMs": 919,
+      "avgCores": 0.914,
+      "peakRssGb": 0.153,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRootService.test.ts|LightClientService over its RPC surface starts the child root of a registered precompile under its own root at the first call, answers through it, and ends it with the root": {
+      "durationMs": 1814,
+      "avgCores": 1.097,
+      "peakRssGb": 0.23,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRootWorker.test.ts|LightClientService in a worker answers a read from the state its serving node pushed": {
+      "durationMs": 1628,
+      "avgCores": 0.62,
+      "peakRssGb": 0.151,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRootWorker.test.ts|LightClientService in a worker answers a read that needs a node's proof through the host root": {
+      "durationMs": 1080,
+      "avgCores": 0.815,
+      "peakRssGb": 0.181,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRootWorker.test.ts|LightClientService in a worker fails a read in flight when the root is disposed": {
+      "durationMs": 1171,
+      "avgCores": 0.751,
+      "peakRssGb": 0.165,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRootWorker.test.ts|LightClientService in a worker runs a registered precompile in the worker's EVM, where the chain holds the code of a contract": {
+      "durationMs": 1141,
+      "avgCores": 0.806,
+      "peakRssGb": 0.174,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRootWorker.test.ts|LightClientService in a worker sees the serving node it was told before a read that follows, with nothing awaited between": {
+      "durationMs": 1631,
+      "avgCores": 1.214,
+      "peakRssGb": 0.243,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRootWorker.test.ts|LightClientService in a worker serves and disposes under its owner when the host root is disposed first": {
+      "durationMs": 1230,
+      "avgCores": 0.748,
+      "peakRssGb": 0.171,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRootWorker.test.ts|LightClientService in a worker serves and disposes when the owner's disposal comes first": {
+      "durationMs": 1106,
+      "avgCores": 0.886,
+      "peakRssGb": 0.199,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRootWorker.test.ts|LightClientService in a worker starts the child root of a registered precompile under the root in the worker, and answers through it": {
+      "durationMs": 2155,
+      "avgCores": 0.914,
+      "peakRssGb": 0.261,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRpcProvider.test.ts|LightClientRpcProvider without a node answers a read with the node's answer, counts it unsupported and says once that the node lists no light client endpoints": {
+      "durationMs": 702,
+      "avgCores": 0.527,
+      "peakRssGb": 0.093,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRpcProvider.test.ts|LightClientRpcProvider without a node asks the node for every read when the node answers that it does not know rpc_methods": {
+      "durationMs": 592,
+      "avgCores": 0.659,
+      "peakRssGb": 0.113,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRpcProvider.test.ts|LightClientRpcProvider without a node asks the node for every read when the node answers, as Hardhat does, that it does not support rpc_methods": {
+      "durationMs": 838,
+      "avgCores": 1.026,
+      "peakRssGb": 0.153,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRpcProvider.test.ts|LightClientRpcProvider without a node counts the failure, logs an error and asks the node when the question of its methods failed, and asks again at the next read": {
+      "durationMs": 850,
+      "avgCores": 1.047,
+      "peakRssGb": 0.149,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRpcProvider.test.ts|LightClientRpcProvider without a node logs an error and throws nothing when the channel to follow or unfollow is not a hex value": {
+      "durationMs": 676,
+      "avgCores": 0.503,
+      "peakRssGb": 0.094,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRpcProvider.test.ts|LightClientRpcProvider without a node logs the counts once when it is destroyed, also when it is destroyed again": {
+      "durationMs": 626,
+      "avgCores": 0.575,
+      "peakRssGb": 0.097,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRpcProvider.test.ts|LightClientRpcProvider without a node opens no subscription when a channel is followed on a node that lists no light client endpoints": {
+      "durationMs": 1141,
+      "avgCores": 0.754,
+      "peakRssGb": 0.143,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRpcProvider.test.ts|LightClientRpcProvider without a node sends the node a read at the pending block, a call with a gas price and a request that is no read, without asking which methods it serves or counting them": {
+      "durationMs": 655,
+      "avgCores": 0.55,
+      "peakRssGb": 0.098,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRpcProvider.test.ts|LightClientRpcProvider without a node subscribes the node to the lowercase contract and the channel's indexed topic when a channel is followed": {
+      "durationMs": 888,
+      "avgCores": 1.059,
+      "peakRssGb": 0.166,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRpcProvider.test.ts|LightClientRpcProvider without a node treats a node that lists only one of the light client endpoints as without them": {
+      "durationMs": 622,
+      "avgCores": 0.595,
+      "peakRssGb": 0.105,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRpcProviderErrorAnswers.test.ts|LightClientRpcProvider's own error answers gives a call that hits an invalid jump in the light client as a revert, which a chain read passes on unchanged": {
+      "durationMs": 517,
+      "avgCores": 0.812,
+      "peakRssGb": 0.11,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRpcProviderErrorAnswers.test.ts|LightClientRpcProvider's own error answers marks a call the light client runs out of gas as the chain's execution failure, which a chain read passes on unchanged": {
+      "durationMs": 521,
+      "avgCores": 0.691,
+      "peakRssGb": 0.09,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRpcProviderEstimate.test.ts|LightClientRpcProvider routing of a gas estimate over a node that serves a recorded proof answers an estimate with the chain's gas of the simulation, asks the node no estimate, and counts it as answered from a proof": {
+      "durationMs": 727,
+      "avgCores": 1.307,
+      "peakRssGb": 0.176,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRpcProviderEstimate.test.ts|LightClientRpcProvider routing of a gas estimate over a node that serves a recorded proof sends the node a creation, answers with its answer, and counts it as left to the node": {
+      "durationMs": 1038,
+      "avgCores": 0.8,
+      "peakRssGb": 0.133,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRpcProviderEstimate.test.ts|LightClientRpcProvider routing of a gas estimate over a node that serves a recorded proof sends the node an estimate and counts it unsupported when the node lists no light client endpoints": {
+      "durationMs": 940,
+      "avgCores": 0.894,
+      "peakRssGb": 0.145,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRpcProviderEstimate.test.ts|LightClientRpcProvider routing of a gas estimate over a node that serves a recorded proof sends the node an estimate from an account without the value, answers with its answer, and counts it as left to the node": {
+      "durationMs": 1134,
+      "avgCores": 0.767,
+      "peakRssGb": 0.15,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRpcProviderEstimate.test.ts|LightClientRpcProvider routing of a gas estimate over a node that serves a recorded proof sends the node an estimate that names a gas cap, below the gas the call needs and above it, answers with its answer, and counts each as left to the node": {
+      "durationMs": 590,
+      "avgCores": 0.61,
+      "peakRssGb": 0.108,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRpcProviderEstimate.test.ts|LightClientRpcProvider routing of a gas estimate over a node that serves a recorded proof sends the node an estimate, counts the failure and logs an error when the node's proof decides nothing": {
+      "durationMs": 1440,
+      "avgCores": 0.556,
+      "peakRssGb": 0.132,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRpcProviderWorkerDeath.test.ts|LightClientRpcProvider when the worker of its light client dies answers a call from the node when the worker of the light client hangs, ending its root once it misses a ping after four block times, then starts a new root for the next read": {
+      "durationMs": 2573,
+      "avgCores": 1.306,
+      "peakRssGb": 0.334,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRpcProviderWorkerDeath.test.ts|LightClientRpcProvider when the worker of its light client dies answers a read in flight from the node, counts it failed and logs the loss of the root, then starts a new root for the next read": {
+      "durationMs": 1968,
+      "avgCores": 0.95,
+      "peakRssGb": 0.179,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRpcProviderWorkerDeath.test.ts|LightClientRpcProvider when the worker of its light client dies has the nodes sync a followed channel again when a new root starts after the worker of the light client died": {
+      "durationMs": 2758,
+      "avgCores": 1.109,
+      "peakRssGb": 0.247,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRpcProviderWorkerDeath.test.ts|LightClientRpcProvider when the worker of its light client dies keeps a root whose read waits on the node for longer than four block times, as the root answers each ping": {
+      "durationMs": 3090,
+      "avgCores": 0.437,
+      "peakRssGb": 0.245,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRpcProviderWorkerDeath.test.ts|LightClientRpcProvider when the worker of its light client dies starts a new root at the next read when the worker dies before the provider has recorded the root": {
+      "durationMs": 1397,
+      "avgCores": 0.651,
+      "peakRssGb": 0.184,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientRpcProviderWorkerDeath.test.ts|LightClientRpcProvider when the worker of its light client dies starts a root again at the next read after one failed start, and after a second failed start in a row leaves reads to the nodes for one block time before starting the next": {
+      "durationMs": 4192,
+      "avgCores": 0.506,
+      "peakRssGb": 0.218,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientSubscriptionsEarlyPushes.test.ts|LightClientSubscriptions early pushes keeps no notification that arrives while no subscribe waits for its id": {
+      "durationMs": 871,
+      "avgCores": 0.964,
+      "peakRssGb": 0.159,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientSubscriptionsEarlyPushes.test.ts|LightClientSubscriptions early pushes refuses the notifications of the fifth unknown id that arrives before the subscribe's answer": {
+      "durationMs": 1196,
+      "avgCores": 0.794,
+      "peakRssGb": 0.148,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientSubscriptionsEarlyPushes.test.ts|LightClientSubscriptions early pushes replays nothing of a refused subscribe when it is made again": {
+      "durationMs": 987,
+      "avgCores": 0.729,
+      "peakRssGb": 0.158,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientSubscriptionsEarlyPushes.test.ts|LightClientSubscriptions early pushes replays nothing of an id the earlier subscribe's answer did not name": {
+      "durationMs": 1059,
+      "avgCores": 0.746,
+      "peakRssGb": 0.159,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientSubscriptionsEarlyPushes.test.ts|LightClientSubscriptions early pushes replays the first 64 of 65 notifications that arrive for one id before the subscribe's answer": {
+      "durationMs": 1412,
+      "avgCores": 0.496,
+      "peakRssGb": 0.112,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientSubscriptionsEarlyPushes.test.ts|LightClientSubscriptions early pushes replays the notifications that arrive before the subscribe's answer, in order": {
+      "durationMs": 879,
+      "avgCores": 0.899,
+      "peakRssGb": 0.159,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientSubscriptionsHandOver.test.ts|LightClientSubscriptions hand-over hands over nothing more of a subscription that was unfollowed while a push was held": {
+      "durationMs": 1250,
+      "avgCores": 0.64,
+      "peakRssGb": 0.158,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientSubscriptionsHandOver.test.ts|LightClientSubscriptions hand-over hands over the pushes that arrived before a node's error notification, then opens the subscription again": {
+      "durationMs": 1650,
+      "avgCores": 0.655,
+      "peakRssGb": 0.159,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientSubscriptionsHandOver.test.ts|LightClientSubscriptions hand-over hands the next push over only after the listener answered the one before it": {
+      "durationMs": 1276,
+      "avgCores": 0.619,
+      "peakRssGb": 0.159,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientSubscriptionsHandOver.test.ts|LightClientSubscriptions hand-over logs one error and opens the subscription again when the listener fails a push": {
+      "durationMs": 1169,
+      "avgCores": 0.616,
+      "peakRssGb": 0.159,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientSubscriptionsHandOver.test.ts|LightClientSubscriptions hand-over opens the subscription again when the answer to a push refuses it, and hands over nothing it pushed after": {
+      "durationMs": 1275,
+      "avgCores": 0.643,
+      "peakRssGb": 0.158,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientWithdrawnOpcodes.test.ts|LightClient opcodes of the withdrawn EIP-3074 runs AUTH and AUTHCALL in a call as invalid opcodes, as the chain does, and leaves the call to the node": {
+      "durationMs": 764,
+      "avgCores": 1.27,
+      "peakRssGb": 0.175,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/LightClientWithdrawnOpcodes.test.ts|LightClient opcodes of the withdrawn EIP-3074 runs AUTH and AUTHCALL in a gas estimate at the chain's prices as invalid opcodes": {
+      "durationMs": 1175,
+      "avgCores": 0.715,
+      "peakRssGb": 0.139,
+      "measurementReason": null
+    },
     "hardhat|test/unit/LocalDiamondBinding.test.ts|localDiamond binding carries every fragment of both generated ABIs": {
       "durationMs": 2494,
       "avgCores": 0.569,
@@ -20545,6 +21559,24 @@
       "peakRssGb": 0.747,
       "measurementReason": null
     },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a JOIN that a later handled snapshot consumed is no longer pending at the pin": {
+      "durationMs": 10620,
+      "avgCores": 0.963,
+      "peakRssGb": 0.91,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a chain membership sync that replays inbound blocks the joiner holds pins the pending set at the read block before their events run": {
+      "durationMs": 11514,
+      "avgCores": 0.764,
+      "peakRssGb": 0.897,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a chain membership sync whose inbound run is unavailable leaves the pending-set pin where it was": {
+      "durationMs": 9166,
+      "avgCores": 0.996,
+      "peakRssGb": 0.89,
+      "measurementReason": null
+    },
     "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a committed off-chain addition during refresh is eligible when the chain result misses it": {
       "durationMs": 11644,
       "avgCores": 0.858,
@@ -20557,28 +21589,130 @@
       "peakRssGb": 0.977,
       "measurementReason": null
     },
-    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a joiner pending on chain and missed by its local mirror is on chain": {
-      "durationMs": 17087,
-      "avgCores": 0.84,
-      "peakRssGb": 1.042,
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a force-join check that reads successfully starts the recheck delay over": {
+      "durationMs": 10563,
+      "avgCores": 0.867,
+      "peakRssGb": 0.902,
       "measurementReason": null
     },
-    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a local diamond failure applying a recovered inbound log during a refresh throws instead of reporting the refresh unavailable": {
-      "durationMs": 9709,
-      "avgCores": 0.79,
-      "peakRssGb": 0.812,
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a force-join check whose window read fails arms a recheck after 1 s, and the recheck requests the dispute once the chain answers": {
+      "durationMs": 13034,
+      "avgCores": 0.817,
+      "peakRssGb": 0.902,
       "measurementReason": null
     },
-    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a local diamond failure applying a recovered slash log during a refresh throws instead of reporting the refresh unavailable": {
-      "durationMs": 13473,
-      "avgCores": 0.813,
-      "peakRssGb": 1.117,
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a force-join check whose window read fails with the force-join deadline armed arms the recheck and keeps the deadline timer": {
+      "durationMs": 11976,
+      "avgCores": 0.978,
+      "peakRssGb": 0.893,
       "measurementReason": null
     },
-    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a local diamond failure during a refresh throws instead of reporting the refresh unavailable": {
-      "durationMs": 8232,
-      "avgCores": 0.742,
-      "peakRssGb": 0.727,
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a fresh join submission resets the recheck delay that failed pinned reads grew": {
+      "durationMs": 13105,
+      "avgCores": 1.061,
+      "peakRssGb": 0.897,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a handler failure applying a recovered inbound log during a refresh throws instead of reporting the refresh unavailable": {
+      "durationMs": 7014,
+      "avgCores": 0.747,
+      "peakRssGb": 0.533,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a handler failure applying a recovered slash log during a refresh throws instead of reporting the refresh unavailable": {
+      "durationMs": 10421,
+      "avgCores": 0.745,
+      "peakRssGb": 0.733,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a handler failure inside the synchronization of a pinned read rejects the lookup: it is not taken as a failed read": {
+      "durationMs": 8889,
+      "avgCores": 0.978,
+      "peakRssGb": 0.896,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a join check at the time bound whose event no node serves treats the join as observed and keeps it": {
+      "durationMs": 8696,
+      "avgCores": 0.988,
+      "peakRssGb": 0.874,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a join check before the time bound whose event no node serves leaves the join unobserved and arms the bound and the read recheck, which end with the join": {
+      "durationMs": 8754,
+      "avgCores": 1.161,
+      "peakRssGb": 0.89,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a join check past the authorization deadline whose pinned read failed and whose synchronization got no answer arms a recheck, and the next check observes the join": {
+      "durationMs": 15728,
+      "avgCores": 0.973,
+      "peakRssGb": 0.896,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a join check past the authorization deadline, with the chain listing the signer and the pinned read answering false, runs the chain membership sync and observes the join at once, arming no recheck": {
+      "durationMs": 10177,
+      "avgCores": 1.055,
+      "peakRssGb": 0.891,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a join check whose pinned read gets no answer and whose sync cannot recover the event is unobserved before the time bound, with the bound and the recheck armed": {
+      "durationMs": 10795,
+      "avgCores": 1.088,
+      "peakRssGb": 0.894,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a join check whose pinned read gets no answer and whose sync cannot recover the event treats the join as observed at the time bound": {
+      "durationMs": 10118,
+      "avgCores": 0.913,
+      "peakRssGb": 0.895,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a join check whose post-sync pinned read gets no answer rechecks with the doubling delay, keeps the failed-read count and the bound armed": {
+      "durationMs": 8852,
+      "avgCores": 1.066,
+      "peakRssGb": 0.897,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a join the chain does not list, past its authorization deadline, whose read of the chain's signer lists gets no answer arms a recheck and keeps the join, and ends only when the check is answered": {
+      "durationMs": 7471,
+      "avgCores": 0.717,
+      "peakRssGb": 0.684,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a join the chain does not list, past its authorization deadline, whose read of the chain's time gets no answer arms a recheck and keeps the join, and ends only when the check is answered": {
+      "durationMs": 7660,
+      "avgCores": 0.88,
+      "peakRssGb": 0.708,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a joiner pending on chain whose inbound event it has not handled is on chain": {
+      "durationMs": 9381,
+      "avgCores": 0.985,
+      "peakRssGb": 0.893,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a joiner that handles a snapshot update has the pin at that update's block when the event runs": {
+      "durationMs": 12555,
+      "avgCores": 0.836,
+      "peakRssGb": 0.898,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a joiner that handles its JOIN's inbound event has the pin at that event's block when the event runs": {
+      "durationMs": 11216,
+      "avgCores": 0.884,
+      "peakRssGb": 0.895,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a joiner whose JOIN log was dropped recovers it through the chain membership sync, which pins the pending set at the read block before the handlers run": {
+      "durationMs": 12188,
+      "avgCores": 0.966,
+      "peakRssGb": 0.897,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a lost-event wait before the time bound rechecks at a fixed four block times across several unobserved checks, with no doubling and no 1 s reset": {
+      "durationMs": 9317,
+      "avgCores": 0.943,
+      "peakRssGb": 0.893,
       "measurementReason": null
     },
     "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a participant seated on chain with no pending entry is on chain": {
@@ -20587,28 +21721,100 @@
       "peakRssGb": 1.041,
       "measurementReason": null
     },
-    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a pending JOIN the chain lists but the joiner's local mirror misses is not observed locally and starts no force-join counters": {
-      "durationMs": 22736,
-      "avgCores": 0.852,
-      "peakRssGb": 1.039,
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a pending JOIN the chain lists but the joiner has not handled is not observed and starts no force-join counters": {
+      "durationMs": 8779,
+      "avgCores": 1.055,
+      "peakRssGb": 0.896,
       "measurementReason": null
     },
-    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a pending joiner whose local diamond holds its JOIN applies a snapshot without a pending-set chain read": {
-      "durationMs": 15155,
-      "avgCores": 0.971,
-      "peakRssGb": 1.413,
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a pending joiner that handled its JOIN's inbound event reads the pending set from the chain when it applies a snapshot": {
+      "durationMs": 14457,
+      "avgCores": 1.043,
+      "peakRssGb": 0.891,
       "measurementReason": null
     },
-    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a pending joiner whose local diamond misses its JOIN reads the pending set from the chain once": {
-      "durationMs": 14745,
-      "avgCores": 1.023,
-      "peakRssGb": 1.327,
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a pending joiner that has not handled its JOIN's inbound event reads the pending set from the chain once": {
+      "durationMs": 12431,
+      "avgCores": 1.113,
+      "peakRssGb": 0.894,
       "measurementReason": null
     },
-    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a pending joiner's refresh makes only its pinned multicall chain call": {
-      "durationMs": 16096,
-      "avgCores": 0.916,
-      "peakRssGb": 1.445,
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a pending joiner's refresh makes its pinned multicall chain call and one pending-set chain read": {
+      "durationMs": 8450,
+      "avgCores": 1.057,
+      "peakRssGb": 0.891,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a pinned pending-set read that no step answers is not observed: the lookup resolves undefined and warns, and the join check does not reject": {
+      "durationMs": 11898,
+      "avgCores": 1.012,
+      "peakRssGb": 0.89,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a pinned read that answers the join is not pending yet starts the recheck delay over": {
+      "durationMs": 8982,
+      "avgCores": 0.986,
+      "peakRssGb": 0.89,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a pinned read that keeps failing with no later handled block and no synchronization answer is not observed, warns once for the pin and doubles its recheck delay up to four block times": {
+      "durationMs": 11037,
+      "avgCores": 0.917,
+      "peakRssGb": 0.891,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a pinned read that no step answers is answered false at the head block when the chain no longer lists the signer, and the pin moves there": {
+      "durationMs": 12100,
+      "avgCores": 0.992,
+      "peakRssGb": 0.909,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a pinned read that no step answers recovers the inbound block the node lacks through the handlers, which run at the head block's pin": {
+      "durationMs": 9180,
+      "avgCores": 1.099,
+      "peakRssGb": 0.894,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a pinned read that no step answers synchronizes the chain membership: the pin moves to the head block and the join is observed there": {
+      "durationMs": 12832,
+      "avgCores": 0.902,
+      "peakRssGb": 0.894,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a pinned read that no step answers, with an inbound run that cannot be recovered, leaves the pin and the join unobserved, and the join check past the deadline arms its recheck": {
+      "durationMs": 15657,
+      "avgCores": 1.003,
+      "peakRssGb": 0.895,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a pinned read that rejects at the pin moves the pin to the newest fully handled block and observes the join there": {
+      "durationMs": 9204,
+      "avgCores": 1.072,
+      "peakRssGb": 0.893,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a pinned read that the chain answers with a revert rejects the lookup with the revert: it is not a failed read and no later step reads again": {
+      "durationMs": 11890,
+      "avgCores": 0.711,
+      "peakRssGb": 0.896,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a pinned read whose synchronization gets no head block answer is not observed, leaves the pin and warns once for it over repeated checks": {
+      "durationMs": 13417,
+      "avgCores": 0.899,
+      "peakRssGb": 0.896,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a pinned read whose synchronization gets no multicall answer is not observed, leaves the pin and warns once for it over repeated checks": {
+      "durationMs": 9572,
+      "avgCores": 0.999,
+      "peakRssGb": 0.895,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a pinned read whose watermark read at the block below it fails too runs the synchronization and answers at the head block": {
+      "durationMs": 15945,
+      "avgCores": 0.964,
+      "peakRssGb": 0.898,
       "measurementReason": null
     },
     "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a pushed snapshot preserves unconsumed pending JOINs without a membership read": {
@@ -20617,28 +21823,22 @@
       "peakRssGb": 0.975,
       "measurementReason": null
     },
-    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a refresh fills an inbound block the local diamond misses below its head without moving the head back": {
-      "durationMs": 10808,
-      "avgCores": 0.701,
-      "peakRssGb": 0.801,
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a readable pin is answered by the read at the pin and makes no synchronization read": {
+      "durationMs": 14180,
+      "avgCores": 1.046,
+      "peakRssGb": 0.894,
       "measurementReason": null
     },
-    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a refresh read before a live snapshot update does not overwrite that newer snapshot in the local diamond or in membership": {
-      "durationMs": 9887,
-      "avgCores": 0.678,
-      "peakRssGb": 1.062,
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a refresh read before a live snapshot update does not overwrite that newer snapshot in membership": {
+      "durationMs": 6281,
+      "avgCores": 0.782,
+      "peakRssGb": 0.536,
       "measurementReason": null
     },
-    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a refresh while the local diamond holds a pending JOIN applies its inbound block again as a no-op and applies the snapshot": {
-      "durationMs": 13914,
-      "avgCores": 0.917,
-      "peakRssGb": 1.327,
-      "measurementReason": null
-    },
-    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a seated participant absent from the mirror's and the chain's pending sets is not pending on chain": {
-      "durationMs": 17808,
-      "avgCores": 0.882,
-      "peakRssGb": 1.044,
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a seated participant absent from the pinned and the head pending sets is not pending on chain": {
+      "durationMs": 9033,
+      "avgCores": 1.031,
+      "peakRssGb": 0.889,
       "measurementReason": null
     },
     "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService a slash observed during a held refresh cannot be undone by its older result": {
@@ -20659,10 +21859,28 @@
       "peakRssGb": 0.811,
       "measurementReason": null
     },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService an observed join whose dropped-check read of the chain's signer lists gets no answer arms a recheck after one second and keeps the join, and the check that is answered keeps it, as the chain lists the signer": {
+      "durationMs": 10849,
+      "avgCores": 1.05,
+      "peakRssGb": 0.895,
+      "measurementReason": null
+    },
     "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService an unknown source refreshes once and remains absent": {
       "durationMs": 9645,
       "avgCores": 1.045,
       "peakRssGb": 0.593,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService an unobserved join past its authorization deadline whose read of the chain's signer lists gets no answer arms a recheck after one second and keeps the join and its expiry timer, and the check that is answered keeps them, as the chain lists the signer": {
+      "durationMs": 7340,
+      "avgCores": 1.174,
+      "peakRssGb": 0.885,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService an unobserved join past its authorization deadline whose read of the chain's time gets no answer arms a recheck after one second and keeps the join and its expiry timer, and the check that is answered keeps them, as the chain lists the signer": {
+      "durationMs": 10113,
+      "avgCores": 1.077,
+      "peakRssGb": 0.892,
       "measurementReason": null
     },
     "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService an unopened channel refresh has no eligible source": {
@@ -20815,16 +22033,10 @@
       "peakRssGb": 0.6,
       "measurementReason": null
     },
-    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService the live log's application of an inbound block, then the refresh's, stores it once without a revert": {
-      "durationMs": 12708,
-      "avgCores": 0.914,
-      "peakRssGb": 1.692,
-      "measurementReason": null
-    },
-    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService the refresh's application of an inbound block, then the live log's, stores it once without a revert": {
-      "durationMs": 13662,
-      "avgCores": 0.871,
-      "peakRssGb": 1.733,
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService the pending lookup follows the last handled inbound block: before the JOIN's block it lists nothing, at it the JOIN, and an older event handled later does not move it back": {
+      "durationMs": 6961,
+      "avgCores": 1.233,
+      "peakRssGb": 0.891,
       "measurementReason": null
     },
     "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService the storage-clear event clears chain, off-chain and slashed eligibility": {
@@ -20837,6 +22049,12 @@
       "durationMs": 21392,
       "avgCores": 1.063,
       "peakRssGb": 0.983,
+      "measurementReason": null
+    },
+    "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService two pinned lookups at once over a discarded pin share one synchronization": {
+      "durationMs": 9095,
+      "avgCores": 0.992,
+      "peakRssGb": 0.895,
       "measurementReason": null
     },
     "hardhat|test/unit/MembershipService.test.ts|Unit: MembershipService unavailable inbound recovery leaves cached membership unchanged and does not blacklist the source": {
@@ -24395,6 +25613,78 @@
       "durationMs": 20460,
       "avgCores": 0.266,
       "peakRssGb": 0.311,
+      "measurementReason": null
+    },
+    "hardhat|test/utils/chainRead.test.ts|Unit: chainRead a -32000 answer other than header not found is the node's answer and passes through unchanged": {
+      "durationMs": 2525,
+      "avgCores": 0.701,
+      "peakRssGb": 0.382,
+      "measurementReason": null
+    },
+    "hardhat|test/utils/chainRead.test.ts|Unit: chainRead a -32000 header not found answer becomes a ChainReadFailedError that keeps its cause": {
+      "durationMs": 2779,
+      "avgCores": 1.134,
+      "peakRssGb": 0.63,
+      "measurementReason": null
+    },
+    "hardhat|test/utils/chainRead.test.ts|Unit: chainRead a -32002 resource unavailable answer becomes a ChainReadFailedError that keeps its cause": {
+      "durationMs": 2353,
+      "avgCores": 0.782,
+      "peakRssGb": 0.383,
+      "measurementReason": null
+    },
+    "hardhat|test/utils/chainRead.test.ts|Unit: chainRead a -32005 limit exceeded answer becomes a ChainReadFailedError that keeps its cause": {
+      "durationMs": 2427,
+      "avgCores": 0.729,
+      "peakRssGb": 0.382,
+      "measurementReason": null
+    },
+    "hardhat|test/utils/chainRead.test.ts|Unit: chainRead a -32603 answer without revert data becomes a ChainReadFailedError that keeps its cause": {
+      "durationMs": 1970,
+      "avgCores": 1.046,
+      "peakRssGb": 0.491,
+      "measurementReason": null
+    },
+    "hardhat|test/utils/chainRead.test.ts|Unit: chainRead a 4003 unknown block answer becomes a ChainReadFailedError that keeps its cause": {
+      "durationMs": 2581,
+      "avgCores": 1.093,
+      "peakRssGb": 0.38,
+      "measurementReason": null
+    },
+    "hardhat|test/utils/chainRead.test.ts|Unit: chainRead a read on a destroyed chain access passes through unchanged": {
+      "durationMs": 2320,
+      "avgCores": 0.737,
+      "peakRssGb": 0.382,
+      "measurementReason": null
+    },
+    "hardhat|test/utils/chainRead.test.ts|Unit: chainRead a revert that carries data passes through unchanged": {
+      "durationMs": 2301,
+      "avgCores": 0.678,
+      "peakRssGb": 0.382,
+      "measurementReason": null
+    },
+    "hardhat|test/utils/chainRead.test.ts|Unit: chainRead a transport fault with no node left to serve becomes a ChainReadFailedError that keeps its cause": {
+      "durationMs": 2108,
+      "avgCores": 0.878,
+      "peakRssGb": 0.401,
+      "measurementReason": null
+    },
+    "hardhat|test/utils/chainRead.test.ts|Unit: chainRead an out of gas answer the provider lists is the chain's answer and passes through unchanged": {
+      "durationMs": 2748,
+      "avgCores": 1.197,
+      "peakRssGb": 0.627,
+      "measurementReason": null
+    },
+    "hardhat|test/utils/chainRead.test.ts|Unit: chainRead caps a recheck at four block times as the clock measures them: 12 s on a chain of 3 s blocks": {
+      "durationMs": 1104,
+      "avgCores": 0.797,
+      "peakRssGb": 0.161,
+      "measurementReason": null
+    },
+    "hardhat|test/utils/chainRead.test.ts|Unit: chainRead caps a recheck at four seconds while the clock measures a block time of 0": {
+      "durationMs": 1251,
+      "avgCores": 0.512,
+      "peakRssGb": 0.149,
       "measurementReason": null
     },
     "hardhat|test/utils/channelKey.test.ts|channelKey preserves permissive string conversion without validation": {
