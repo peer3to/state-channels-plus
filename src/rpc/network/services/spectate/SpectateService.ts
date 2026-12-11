@@ -5,10 +5,7 @@ import type {
 } from "@/agreementManager/AgreementManager";
 import { DisconnectPolicy } from "@/DisconnectPolicy";
 import { END_OF_BLOCK_LOG_INDEX } from "@/eventHandlers/EventHandler";
-import {
-    isCannotAnswerNow,
-    isExecutionFailure
-} from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
+import { isExecutionFailure } from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
 import { Block, StateSnapshot } from "@/models";
 import type P2PManager from "@/P2PManager";
 import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
@@ -635,7 +632,6 @@ class SpectateService extends ANetworkRpcService<SpectateServiceRpcMethods> {
                         // resource limit, not the responder's revert
                         if (
                             !ethers.isError(e, "CALL_EXCEPTION") ||
-                            isCannotAnswerNow(e) ||
                             isExecutionFailure(e)
                         )
                             throw e;

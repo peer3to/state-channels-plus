@@ -37,8 +37,7 @@ export type ReadReply<T> =
           status: "answered";
           value: T;
           block: ProvenBlock;
-          /** Absent when the value does not answer the read: a call that failed locally. */
-          source?: ReadSource;
+          source: ReadSource;
       }
     /** The read cannot be answered here and the node answers it; nothing failed. */
     | { status: "notLocal"; message: string }

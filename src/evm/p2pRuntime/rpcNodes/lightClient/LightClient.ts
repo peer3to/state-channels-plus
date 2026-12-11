@@ -93,7 +93,6 @@ type Pass<T> =
     | {
           kind: "evm";
           read: (environment: BlockEnvironment) => Promise<T>;
-          isAnswer: (value: T) => boolean;
       }
     | { kind: "plain"; read: (state: LightClientState) => T };
 
@@ -222,7 +221,7 @@ export type ReadSource = "pushedState" | "nodeProof";
 export type ProvenAnswer<T> = {
     value: T;
     block: ProvenBlock;
-    source?: ReadSource;
+    source: ReadSource;
 };
 
 /**
@@ -439,8 +438,6 @@ export class LightClient {
         return await this.run(
             {
                 kind: "evm",
-                // a call that failed is an answer too: the provider gives the node's error for it
-                isAnswer: () => true,
                 read: async (environment) => {
                     const result = await this.runCall(
                         evm,
@@ -474,8 +471,6 @@ export class LightClient {
         return await this.run(
             {
                 kind: "evm",
-                // every simulation is an estimate, a revert or failure included
-                isAnswer: () => true,
                 read: async (environment) => {
                     const result = await this.runCall(
                         evm,
@@ -625,7 +620,6 @@ export class LightClient {
         return await this.run(
             {
                 kind: "evm",
-                isAnswer: () => true,
                 read: async (environment) => {
                     if (limit > environment.gasLimit || limit < intrinsic)
                         throw new NotLocalError(
@@ -690,9 +684,7 @@ export class LightClient {
      * environment when it is an EVM pass. State a pass finds missing is
      * taken from the partitions pushed at that block, or proven by the node
      * at that block, and the read runs again from the start, so one read sees
-     * one block. For an EVM pass, `isAnswer` says whether the value answers
-     * the read; one that does not, a call that failed locally, has no source.
-     * A read of the block numbered `blockNumber` is answered only when that
+     * one block. A read of the block numbered `blockNumber` is answered only when that
      * is the block it would read at; any other is left to the node.
      */
     private async run<T>(
@@ -805,13 +797,7 @@ export class LightClient {
         } finally {
             this.hashPass = undefined;
         }
-        return this.concludePass(
-            held,
-            block,
-            outcome,
-            askedNode,
-            pass.isAnswer
-        );
+        return this.concludePass(held, block, outcome, askedNode);
     }
 
     /** One pass of a plain read over the plain state, in one synchronous stretch. */
@@ -831,7 +817,7 @@ export class LightClient {
         } catch (error) {
             outcome = { error };
         }
-        return this.concludePass(held, block, outcome, askedNode, () => true);
+        return this.concludePass(held, block, outcome, askedNode);
     }
 
     /**
@@ -842,14 +828,11 @@ export class LightClient {
         held: HeldState,
         block: ProvenBlock,
         outcome: { value: T } | { error: unknown },
-        askedNode: boolean,
-        isAnswer: (value: T) => boolean
+        askedNode: boolean
     ): PassResult<T> {
         const misses = held.state.takeMisses();
         if (misses.length === 0) {
             if ("error" in outcome) throw outcome.error;
-            if (!isAnswer(outcome.value))
-                return { answer: { value: outcome.value, block } };
             // state a node proved for an earlier read at this block counts too
             const source =
                 askedNode || held.state.takeUsedNodeProof()
