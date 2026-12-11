@@ -14,11 +14,14 @@ import type {
     LocalEstimateOutcome,
     ProvenAnswer
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClient";
-import type {
-    PushedReply,
-    ReadReply,
-    RemoteLocalCall,
-    RemoteLocalEstimate
+import {
+    type EncodedLocalCall,
+    type EncodedQuantity,
+    type PushedReply,
+    type ReadReply,
+    decodeLocalCall,
+    decodeQuantity,
+    encodeQuantity
 } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientBoundary";
 import { LIGHT_CLIENT_CHAINS } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientChain";
 import type {
@@ -100,54 +103,33 @@ export class LightClientService extends AInternalRpcService<LightClientRpcMethod
             hardfork: chain.hardfork,
             ethereumPrecompiles: chain.ethereumPrecompiles,
             getChainId: async () =>
-                BigInt((await host().chainId().request()).chainId),
+                decodeQuantity(
+                    (await host().chainId().request()).encodedChainId
+                ),
             pushWaitMs: request.blockTimeMs,
             logger: this.logger
         });
     }
 
     public call(
-        request: RemoteLocalCall,
+        encodedRequest: EncodedLocalCall,
         blockNumber?: number
     ): Promise<ReadReply<LocalCallOutcome>> {
         return this.read(
             (lightClient) =>
-                lightClient.call(
-                    {
-                        ...request,
-                        value:
-                            request.value === undefined
-                                ? undefined
-                                : BigInt(request.value),
-                        gas:
-                            request.gas === undefined
-                                ? undefined
-                                : BigInt(request.gas)
-                    },
-                    blockNumber
-                ),
+                lightClient.call(decodeLocalCall(encodedRequest), blockNumber),
             (outcome) => outcome
         );
     }
 
     public estimateGas(
-        request: RemoteLocalEstimate,
+        encodedRequest: EncodedLocalCall,
         blockNumber?: number
     ): Promise<ReadReply<LocalEstimateOutcome>> {
         return this.read(
             (lightClient) =>
                 lightClient.estimateGas(
-                    {
-                        ...request,
-                        value:
-                            request.value === undefined
-                                ? undefined
-                                : BigInt(request.value),
-                        gas:
-                            request.gas === undefined
-                                ? undefined
-                                : BigInt(request.gas)
-                    },
+                    decodeLocalCall(encodedRequest),
                     blockNumber
                 ),
             (outcome) => outcome
@@ -169,21 +151,21 @@ export class LightClientService extends AInternalRpcService<LightClientRpcMethod
     public getBalance(
         address: string,
         blockNumber?: number
-    ): Promise<ReadReply<string>> {
+    ): Promise<ReadReply<{ encodedBalance: EncodedQuantity }>> {
         return this.read(
             (lightClient) => lightClient.getBalance(address, blockNumber),
-            (value) => value.toString()
+            (balance) => ({ encodedBalance: encodeQuantity(balance) })
         );
     }
 
     public getTransactionCount(
         address: string,
         blockNumber?: number
-    ): Promise<ReadReply<string>> {
+    ): Promise<ReadReply<{ encodedNonce: EncodedQuantity }>> {
         return this.read(
             (lightClient) =>
                 lightClient.getTransactionCount(address, blockNumber),
-            (value) => value.toString()
+            (nonce) => ({ encodedNonce: encodeQuantity(nonce) })
         );
     }
 

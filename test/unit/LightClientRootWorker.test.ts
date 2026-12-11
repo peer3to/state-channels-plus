@@ -1,3 +1,4 @@
+import { encodeLocalCall } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientBoundary";
 import { getThreadResources } from "@/utils/threadResources";
 import {
     answerPrecompileManifest,
@@ -83,7 +84,7 @@ describe("LightClientService in a worker", function () {
         const { sender: caller, identity, data, ethCallData } = peer3CallProof;
 
         const answer = await started.lightClient
-            .call({ from: caller, to: identity, data })
+            .call(encodeLocalCall({ from: caller, to: identity, data }))
             .request();
 
         expect(answer).to.deep.include({
@@ -105,7 +106,7 @@ describe("LightClientService in a worker", function () {
         const { sender: caller, callerContract, data } = peer3CallProof;
 
         const answer = await started.lightClient
-            .call({ from: caller, to: callerContract, data })
+            .call(encodeLocalCall({ from: caller, to: callerContract, data }))
             .request();
 
         expect(answer.status).to.equal("answered");
@@ -130,7 +131,7 @@ describe("LightClientService in a worker", function () {
         const { sender: caller, callerContract, data } = peer3CallProof;
 
         const answer = await started.lightClient
-            .call({ from: caller, to: callerContract, data })
+            .call(encodeLocalCall({ from: caller, to: callerContract, data }))
             .request();
 
         expect(answer.status).to.equal("answered");
@@ -201,7 +202,7 @@ describe("LightClientService in a worker", function () {
         const { sender: caller, identity, data } = peer3CallProof;
         expect(
             await started.lightClient
-                .call({ from: caller, to: identity, data })
+                .call(encodeLocalCall({ from: caller, to: identity, data }))
                 .request()
         ).to.deep.include({ status: "answered" });
 
@@ -224,7 +225,7 @@ describe("LightClientService in a worker", function () {
         const { sender: caller, identity, data } = peer3CallProof;
         expect(
             await started.lightClient
-                .call({ from: caller, to: identity, data })
+                .call(encodeLocalCall({ from: caller, to: identity, data }))
                 .request()
         ).to.deep.include({ status: "answered" });
 

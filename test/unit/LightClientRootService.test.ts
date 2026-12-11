@@ -1,3 +1,7 @@
+import {
+    encodeLocalCall,
+    encodeQuantity
+} from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientBoundary";
 import { LightClientRoot } from "@/rpc/internal/roots/LightClientRoot";
 import { getThreadResources } from "@/utils/threadResources";
 import {
@@ -72,7 +76,11 @@ describe("LightClientService over its RPC surface", function () {
         const balance = await lightClient.getBalance(sender).request();
         expect(balance).to.deep.include({
             status: "answered",
-            value: BigInt(blocks[LAST_PUSHED].senderBalance).toString(),
+            value: {
+                encodedBalance: encodeQuantity(
+                    BigInt(blocks[LAST_PUSHED].senderBalance)
+                )
+            },
             source: "pushedState"
         });
     });
@@ -83,7 +91,7 @@ describe("LightClientService over its RPC surface", function () {
         const { sender: caller, identity, data, ethCallData } = peer3CallProof;
 
         const answer = await started.lightClient
-            .call({ from: caller, to: identity, data })
+            .call(encodeLocalCall({ from: caller, to: identity, data }))
             .request();
 
         expect(answer).to.deep.include({
@@ -105,7 +113,7 @@ describe("LightClientService over its RPC surface", function () {
         const { sender: caller, callerContract, data } = peer3CallProof;
 
         const answer = await started.lightClient
-            .call({ from: caller, to: callerContract, data })
+            .call(encodeLocalCall({ from: caller, to: callerContract, data }))
             .request();
 
         expect(answer.status).to.equal("answered");
@@ -133,7 +141,7 @@ describe("LightClientService over its RPC surface", function () {
         // a call that runs no precompile does not start one either
         const { sender: caller, identity, data } = peer3CallProof;
         const answer = await started.lightClient
-            .call({ from: caller, to: identity, data })
+            .call(encodeLocalCall({ from: caller, to: identity, data }))
             .request();
 
         expect(answer.status).to.equal("answered");
@@ -161,7 +169,7 @@ describe("LightClientService over its RPC surface", function () {
         const { sender: caller, callerContract, data } = peer3CallProof;
 
         const answer = await started.lightClient
-            .call({ from: caller, to: callerContract, data })
+            .call(encodeLocalCall({ from: caller, to: callerContract, data }))
             .request();
 
         expect(answer.status).to.equal("answered");
@@ -181,7 +189,7 @@ describe("LightClientService over its RPC surface", function () {
         // the next call runs the child that is there
         const callsAfterFirst = child.calls;
         await started.lightClient
-            .call({ from: caller, to: callerContract, data })
+            .call(encodeLocalCall({ from: caller, to: callerContract, data }))
             .request();
 
         expect(runtimeValueChildren.length).to.equal(childrenBefore + 1);
@@ -206,7 +214,9 @@ describe("LightClientService over its RPC surface", function () {
         const { sender: caller, callerContract, data } = peer3CallProof;
         const call = () =>
             started.lightClient
-                .call({ from: caller, to: callerContract, data })
+                .call(
+                    encodeLocalCall({ from: caller, to: callerContract, data })
+                )
                 .request();
 
         const answers = await Promise.all([call(), call()]);
@@ -243,7 +253,9 @@ describe("LightClientService over its RPC surface", function () {
         const { sender: caller, callerContract, data } = peer3CallProof;
         const call = () =>
             started.lightClient
-                .call({ from: caller, to: callerContract, data })
+                .call(
+                    encodeLocalCall({ from: caller, to: callerContract, data })
+                )
                 .request();
 
         failFlakyStarts(key, true);

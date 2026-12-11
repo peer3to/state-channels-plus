@@ -5,7 +5,12 @@ import type {
     LocalEstimateOutcome,
     ProvenAnswer
 } from "./LightClient";
-import { LightClientReadFailure, type ReadReply } from "./LightClientBoundary";
+import {
+    decodeQuantity,
+    encodeLocalCall,
+    LightClientReadFailure,
+    type ReadReply
+} from "./LightClientBoundary";
 import { NotLocalError } from "./LightClientUnavailableError";
 import type { LightClientReads } from "./LocalReadParser";
 import { deserializeError } from "@/rpc/internal/errorWire";
@@ -25,14 +30,7 @@ export class RemoteLightClient implements LightClientReads {
     ): Promise<ProvenAnswer<LocalCallOutcome>> {
         return answered(
             await this.root.rpc.lightClient
-                .call(
-                    {
-                        ...request,
-                        value: request.value?.toString(),
-                        gas: request.gas?.toString()
-                    },
-                    blockNumber
-                )
+                .call(encodeLocalCall(request), blockNumber)
                 .request(),
             (outcome) => outcome
         );
@@ -44,14 +42,7 @@ export class RemoteLightClient implements LightClientReads {
     ): Promise<ProvenAnswer<LocalEstimateOutcome>> {
         return answered(
             await this.root.rpc.lightClient
-                .estimateGas(
-                    {
-                        ...request,
-                        value: request.value?.toString(),
-                        gas: request.gas?.toString()
-                    },
-                    blockNumber
-                )
+                .estimateGas(encodeLocalCall(request), blockNumber)
                 .request(),
             (outcome) => outcome
         );
@@ -78,7 +69,7 @@ export class RemoteLightClient implements LightClientReads {
             await this.root.rpc.lightClient
                 .getBalance(address, blockNumber)
                 .request(),
-            BigInt
+            ({ encodedBalance }) => decodeQuantity(encodedBalance)
         );
     }
 
@@ -90,7 +81,7 @@ export class RemoteLightClient implements LightClientReads {
             await this.root.rpc.lightClient
                 .getTransactionCount(address, blockNumber)
                 .request(),
-            BigInt
+            ({ encodedNonce }) => decodeQuantity(encodedNonce)
         );
     }
 

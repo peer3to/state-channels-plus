@@ -1,6 +1,11 @@
 import type { ContractExecutionResult } from "@/evm/contractExecutor";
 import type { SyncPayload } from "@/types";
-import { SyncPayloadEthersType } from "@/types";
+import type { LightClientCallStruct, LightClientQuantityStruct } from "@/types";
+import {
+    LightClientCallEthersType,
+    LightClientQuantityEthersType,
+    SyncPayloadEthersType
+} from "@/types";
 import {
     BlockEthersType,
     BlockCommitmentEthersType,
@@ -163,7 +168,9 @@ type StructType =
     | BalanceStruct
     | SignedBlockStruct
     | StateProofStruct
-    | SyncPayload;
+    | SyncPayload
+    | LightClientCallStruct
+    | LightClientQuantityStruct;
 
 // Enum for better autocomplete and type safety
 export enum Type {
@@ -187,7 +194,9 @@ export enum Type {
     Balance,
     SignedBlock,
     StateProof,
-    SyncPayload
+    SyncPayload,
+    LightClientCall,
+    LightClientQuantity
 }
 
 export class Codec {
@@ -218,6 +227,8 @@ export class Codec {
         [Type.SignedBlock, SignedBlockEthersType],
         [Type.StateProof, StateProofEthersType],
         [Type.SyncPayload, SyncPayloadEthersType],
+        [Type.LightClientCall, LightClientCallEthersType],
+        [Type.LightClientQuantity, LightClientQuantityEthersType],
         // Fraud proofs
         [FraudProofType.BlockDoubleSign, BlockDoubleSignProofEthersType],
         [
@@ -430,6 +441,14 @@ export class Codec {
         type: Type.SnapshotData
     ): SnapshotDataStruct;
     public static decode(encoded: Bytes, type: Type.SyncPayload): SyncPayload;
+    public static decode(
+        encoded: Bytes,
+        type: Type.LightClientCall
+    ): LightClientCallStruct;
+    public static decode(
+        encoded: Bytes,
+        type: Type.LightClientQuantity
+    ): LightClientQuantityStruct;
     public static decode(
         encoded: Bytes,
         type: Type.JoinChannelBlock
