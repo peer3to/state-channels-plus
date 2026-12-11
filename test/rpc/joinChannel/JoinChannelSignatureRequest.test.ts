@@ -5,7 +5,10 @@ import { Codec, getChecksumAddress, SignatureUtils, Type } from "@/utils";
 import { DEFAULT_JOIN_CHANNEL_DEADLINE_SECONDS } from "@/utils/config";
 import { readTrackedJoin } from "@test/fixtures/ForceJoinCountingStaging";
 import { prepareFirstJoinDeadline } from "@test/fixtures/JoinDeadlineStaging";
-import { collectAcrossSnapshotMove } from "@test/fixtures/JoinPinRaceStaging";
+import {
+    collectAcrossSnapshotMove,
+    collectWithMemberSnapshotReadFailure
+} from "@test/fixtures/JoinPinRaceStaging";
 import { remoteThresholdPeerIndices } from "@test/fixtures/JoinSnapshotRetryStaging";
 import { assertJoinSignatureDeadlineBoundary } from "@test/fixtures/node/JoinSignatureDeadlineStaging";
 import { runtimeIsClosed } from "@test/fixtures/RuntimeRootObservation";
@@ -67,7 +70,8 @@ describe("JoinChannel signature requests", function () {
                 try {
                     await sm.p2pManager.localRpc.joinChannelService.signJoinRequest(
                         transport,
-                        args.encodedSignedJoinChannel
+                        args.encodedSignedJoinChannel,
+                        args.expectedSnapshotHash
                     );
                 } catch (error) {
                     message =
@@ -80,6 +84,9 @@ describe("JoinChannel signature requests", function () {
             },
             {
                 encodedSignedJoinChannel,
+                expectedSnapshotHash: StateSnapshot.from(
+                    await h.channelManager.getStateSnapshot(h.channelId)
+                ).hash,
                 joiner: joiner.address
             }
         );
@@ -139,8 +146,9 @@ describe("JoinChannel signature requests", function () {
         );
         const confirmationSigners = prepared.confirmation.signatures.map(
             (signature) =>
-                SignatureUtils.getSignerAddress(
+                SignatureUtils.getJoinCountersigner(
                     encodedJoinChannel,
+                    prepared.expectedSnapshotHash,
                     String(signature)
                 )
         );
@@ -148,20 +156,29 @@ describe("JoinChannel signature requests", function () {
         expect(confirmationSigners).to.not.include(spammer.address);
     });
 
-    it("collects every countersignature when a snapshot post lands between the joiner's pin read and the countersigners' replies", async function () {
+    it("collects once more for the moved snapshot when a snapshot post lands between the joiner's pin read and the countersigners' replies: every member refuses the earlier pin and signs the new one", async function () {
         const h = TestSession.getHarness();
-        const { pinnedSnapshotHash, movedSnapshotHash, prepared } =
-            await collectAcrossSnapshotMove(h);
+        const {
+            pinnedSnapshotHash,
+            movedSnapshotHash,
+            prepared,
+            error,
+            requests
+        } = await collectAcrossSnapshotMove(h);
+        if (!prepared) throw error;
         expect(movedSnapshotHash).to.not.equal(pinnedSnapshotHash);
-        // The joiner keeps its own pin; the chain checks it at submission.
-        expect(prepared.expectedSnapshotHash).to.equal(pinnedSnapshotHash);
+        // the members sign only for the snapshot the chain shows them
+        expect(prepared.expectedSnapshotHash).to.equal(movedSnapshotHash);
+        // one refused request and one signed request for each member
+        expect(requests).to.deep.equal([2, 2, 2]);
         const encodedJoinChannel = String(
             prepared.confirmation.signedJoinChannel.encodedJoinChannel
         );
         const confirmationSigners = prepared.confirmation.signatures.map(
             (signature) =>
-                SignatureUtils.getSignerAddress(
+                SignatureUtils.getJoinCountersigner(
                     encodedJoinChannel,
+                    prepared.expectedSnapshotHash,
                     String(signature)
                 )
         );
@@ -172,6 +189,55 @@ describe("JoinChannel signature requests", function () {
                 .request()
         );
         expect(confirmationSigners).to.have.length(3);
+    });
+
+    it("a join collection whose snapshot moves again during its second round fails with every member's refusal of that round's pin: no third round is collected", async function () {
+        const h = TestSession.getHarness();
+        const { prepared, error, requests } = await collectAcrossSnapshotMove(
+            h,
+            { movesAgain: true }
+        );
+        expect(prepared).to.equal(undefined);
+        expect(error?.name).to.equal("JoinCollectionError");
+        expect(
+            error?.message.match(
+                /no-answer: [^,]*the pinned snapshot is not the on-chain snapshot/g
+            )
+        ).to.have.length(3);
+        expect(requests).to.deep.equal([2, 2, 2]);
+    });
+
+    it("a join collection that cannot read the snapshot again after its members refused fails with their refusals: no second round is collected", async function () {
+        const h = TestSession.getHarness();
+        const { prepared, error, requests } = await collectAcrossSnapshotMove(
+            h,
+            {
+                beforeRelease: (joiner) =>
+                    h.control(joiner).stub.failNextChainSnapshotRead().request()
+            }
+        );
+        expect(prepared).to.equal(undefined);
+        expect(error?.name).to.equal("JoinCollectionError");
+        expect(
+            error?.message.match(
+                /no-answer: [^,]*the pinned snapshot is not the on-chain snapshot/g
+            )
+        ).to.have.length(3);
+        expect(requests).to.deep.equal([1, 1, 1]);
+    });
+
+    it("a member whose chain snapshot read fails gives no countersignature, and the collection on the unchanged snapshot is not collected again: each member is asked once", async function () {
+        const h = TestSession.getHarness();
+        const { member, prepared, error, requests } =
+            await collectWithMemberSnapshotReadFailure(h);
+        expect(prepared).to.equal(undefined);
+        expect(error?.name).to.equal("JoinCollectionError");
+        expect(error?.message).to.match(
+            new RegExp(
+                `^collectJoinChannelConfirmation: collection failed: ${member.address} \\(no-answer: [^,]*stubbed chain snapshot read failure\\)$`
+            )
+        );
+        expect(requests).to.deep.equal([1, 1, 1]);
     });
 
     it("rejects collector identity and deadline failures before requesting signatures", async function () {
@@ -255,8 +321,9 @@ describe("JoinChannel signature requests", function () {
             );
             expect(
                 prepared.confirmation.signatures.map((signature) =>
-                    SignatureUtils.getSignerAddress(
+                    SignatureUtils.getJoinCountersigner(
                         encodedJoinChannel,
+                        prepared.expectedSnapshotHash,
                         String(signature)
                     )
                 )
@@ -313,14 +380,21 @@ describe("JoinChannel signature requests", function () {
                 },
                 joiner.signer
             );
+            const expectedSnapshotHash = StateSnapshot.from(
+                await h.channelManager.getStateSnapshot(h.channelId)
+            ).hash;
             const response = await h.execOnHost(
                 h.getPeer(joiner.index),
                 async (sm, args) =>
                     sm.p2pManager.remoteRpc.joinChannelService
-                        .requestJoinSignature(args.encodedRequest)
+                        .requestJoinSignature(
+                            args.encodedRequest,
+                            args.expectedSnapshotHash
+                        )
                         .request(args.member),
                 {
                     member: member.address,
+                    expectedSnapshotHash,
                     encodedRequest: String(
                         Codec.encode(
                             {
@@ -333,8 +407,9 @@ describe("JoinChannel signature requests", function () {
                 }
             );
             expect(
-                SignatureUtils.getSignerAddress(
+                SignatureUtils.getJoinCountersigner(
                     String(signed.encoded),
+                    expectedSnapshotHash,
                     String(response.signature)
                 )
             ).to.equal(member.address);
@@ -393,18 +468,23 @@ describe("JoinChannel signature requests", function () {
                 Type.SignedJoinChannel
             )
         );
+        // the pin is the snapshot the collection above read unless a case names another
         const request = (
             fromPeerIndex: number,
             toAddress: string,
-            encodedRequest: string
+            encodedRequest: string,
+            expectedSnapshotHash = String(prepared.expectedSnapshotHash)
         ) =>
             h.execOnHost(
                 h.getPeer(fromPeerIndex),
                 async (sm, args) =>
                     sm.p2pManager.remoteRpc.joinChannelService
-                        .requestJoinSignature(args.encodedRequest)
+                        .requestJoinSignature(
+                            args.encodedRequest,
+                            args.expectedSnapshotHash
+                        )
                         .request(args.toAddress),
-                { toAddress, encodedRequest }
+                { toAddress, encodedRequest, expectedSnapshotHash }
             );
 
         const valid = await request(
@@ -413,11 +493,19 @@ describe("JoinChannel signature requests", function () {
             encodedSignedJoinChannel
         );
         expect(
+            SignatureUtils.getJoinCountersigner(
+                String(signed.encoded),
+                prepared.expectedSnapshotHash,
+                String(valid.signature)
+            )
+        ).to.equal(h.getPeer(0).address);
+        // the countersignature is not one over the join alone
+        expect(
             SignatureUtils.getSignerAddress(
                 String(signed.encoded),
                 String(valid.signature)
             )
-        ).to.equal(h.getPeer(0).address);
+        ).to.not.equal(h.getPeer(0).address);
 
         const missingPeerResult = await h.execOnHost(
             h.getPeer(0),
@@ -428,7 +516,8 @@ describe("JoinChannel signature requests", function () {
                 try {
                     await sm.p2pManager.localRpc.joinChannelService.signJoinRequest(
                         transport,
-                        args.encodedRequest
+                        args.encodedRequest,
+                        args.expectedSnapshotHash
                     );
                     return "resolved";
                 } catch (error) {
@@ -439,7 +528,10 @@ describe("JoinChannel signature requests", function () {
                     transport.peerAddress = peerAddress;
                 }
             },
-            { encodedRequest: encodedSignedJoinChannel }
+            {
+                encodedRequest: encodedSignedJoinChannel,
+                expectedSnapshotHash: prepared.expectedSnapshotHash
+            }
         );
         expect(missingPeerResult).to.equal(
             "requestJoinSignature: missing peer address"
@@ -572,8 +664,9 @@ describe("JoinChannel signature requests", function () {
             encodedSignedJoinChannel
         );
         expect(
-            SignatureUtils.getSignerAddress(
+            SignatureUtils.getJoinCountersigner(
                 String(signed.encoded),
+                prepared.expectedSnapshotHash,
                 String(retry.signature)
             )
         ).to.equal(h.getPeer(0).address);
@@ -590,24 +683,62 @@ describe("JoinChannel signature requests", function () {
 
         await h.transition.advanceState({ count: 1 });
         await h.transition.postSnapshotWait({ peerIndex: 0 });
-        expect(
+        const movedSnapshotHash = String(
             StateSnapshot.from(
                 await h.channelManager.getStateSnapshot(h.channelId)
             ).hash
-        ).to.not.equal(prepared.expectedSnapshotHash);
-        // The signature covers only the encoded join, so the responder signs
-        // it after the snapshot moved away from the joiner's pin.
+        );
+        expect(movedSnapshotHash).to.not.equal(prepared.expectedSnapshotHash);
+        // The signature covers the join and the pinned snapshot, and the
+        // responder gives it only for the snapshot the chain shows now: not
+        // for the earlier one, not for one the chain has not got, and not
+        // without a pin.
+        await assert.rejects(
+            request(
+                joiner.index,
+                h.getPeer(0).address,
+                encodedSignedJoinChannel
+            ),
+            /requestJoinSignature: the pinned snapshot is not the on-chain snapshot/
+        );
+        await assert.rejects(
+            request(
+                joiner.index,
+                h.getPeer(0).address,
+                encodedSignedJoinChannel,
+                `0x${"5a".repeat(32)}`
+            ),
+            /requestJoinSignature: the pinned snapshot is not the on-chain snapshot/
+        );
+        await assert.rejects(
+            request(
+                joiner.index,
+                h.getPeer(0).address,
+                encodedSignedJoinChannel,
+                "0x"
+            ),
+            /requestJoinSignature: missing snapshot pin/
+        );
         const afterSnapshotMove = await request(
             joiner.index,
             h.getPeer(0).address,
-            encodedSignedJoinChannel
+            encodedSignedJoinChannel,
+            movedSnapshotHash
         );
         expect(
-            SignatureUtils.getSignerAddress(
+            SignatureUtils.getJoinCountersigner(
                 String(signed.encoded),
+                movedSnapshotHash,
                 String(afterSnapshotMove.signature)
             )
         ).to.equal(h.getPeer(0).address);
+        // the refusals cost the joiner nothing: the session is kept
+        expect(
+            await h
+                .control(h.getPeer(0))
+                .query.isConnectedTo(joiner.address)
+                .request()
+        ).to.equal(true);
         const { participant: unreachable } = await h.join.forceInboundJoinWait({
             waitForHonestPeersObserve: false
         });
@@ -802,6 +933,20 @@ describe("JoinChannel signature requests", function () {
             deadlineTimestamp: BigInt(chainTime.timestamp + 120)
         };
 
+        // the wrong-signer stub answers with the joiner's signature of the join
+        // alone, which recovers to no one's address over the countersigned bytes
+        const joinerSigned = await SignatureUtils.signJoinChannel(
+            joinChannel,
+            joiner.signer
+        );
+        const wrongSigner = SignatureUtils.getJoinCountersigner(
+            joinerSigned.encoded,
+            StateSnapshot.from(
+                await h.channelManager.getStateSnapshot(h.channelId)
+            ).hash,
+            joinerSigned.signature
+        );
+
         await h
             .control(responder)
             .stub.stubFailJoinSignatureRequests()
@@ -830,7 +975,7 @@ describe("JoinChannel signature requests", function () {
             ),
             {
                 name: "JoinCollectionError",
-                message: `collectJoinChannelConfirmation: collection failed: ${responder.address} (wrong-signer: signed by ${joiner.address})`
+                message: `collectJoinChannelConfirmation: collection failed: ${responder.address} (wrong-signer: signed by ${wrongSigner})`
             }
         );
 
@@ -843,7 +988,7 @@ describe("JoinChannel signature requests", function () {
             ),
             {
                 name: "JoinCollectionError",
-                message: `collectJoinChannelConfirmation: collection failed: ${responder.address} (wrong-signer: signed by ${joiner.address}), ${other.address} (no-answer: stubbed join-signature failure)`
+                message: `collectJoinChannelConfirmation: collection failed: ${responder.address} (wrong-signer: signed by ${wrongSigner}), ${other.address} (no-answer: stubbed join-signature failure)`
             }
         );
         for (const member of [responder, other]) {

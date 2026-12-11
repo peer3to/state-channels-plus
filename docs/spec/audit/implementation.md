@@ -3,6 +3,25 @@
 > **Agent assessment:** In progress.
 > **Engineer disposition:** Pending.
 
+## Slashes survive a storage clear — 2026-12-08
+
+For [`REQ-FP-10-P8EG4H` (A recorded slash MUST stay recorded while its participant stays in the channel)](../specification/disputes/fraud-proofs.md#req-fp-10-p8eg4h). `_clearDisputeData` deleted every
+recorded slash on a storage-clearing snapshot update. It now keeps the slashes of the stored snapshot's
+participants through `_retainOnChainSlashes`, which preserves the time order that
+`_getOnChainSlashedParticipantsUpToTimestamp` relies on. `JoinChannelFacet._processJoinChannel` drops the
+joiner's own slash; a top-up does not, because a slashed participant's top-up is refused. `EventSyncService`
+no longer empties its handled slashes on `ChannelStorageCleared`: it keeps each with its log position, and a
+later JOIN of the same participant drops it. It also keeps each participant's latest handled JOIN: a slash from
+before it has no effect, also when its log is handled late (`dispatchLog` runs logs concurrently), when a recovery
+reads it again, or when a membership read was pinned before the JOIN (`getStandingSlashes`). A late kill still
+clears the evidence comparison and can still start a replacement dispute; only its slash effects are skipped.
+`EventHandler.onChannelStorageCleared` clears the participant eligibility and keeps the known slashes, so a slash
+of a participant that left stays known to the node until that participant joins again.
+
+A rejoin does not lift the blacklist of the joiner's address, as the dispute pipeline's
+[kill or slash rule](../specification/disputes/dispute-processing.md) states
+([`FIND-REJOIN-BLACKLIST-1-4KQR8Q`](open-findings.md#find-rejoin-blacklist-1-4kqr8q)).
+
 ## LocalDiamond is deleted — 2026-12-01
 
 For [`INV-MIRROR-1-VAF778` (Single implementation)](../specification/enforcement/local-mirror.md#inv-mirror-1-vaf778)

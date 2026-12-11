@@ -14,12 +14,21 @@ failures send no signature requests. The main validation case collects a valid c
 checks the returned snapshot and fork pins, and sends crafted requests through the real RPC layer.
 It covers missing and mismatched identities, malformed encodings and signatures, channel errors,
 expiry, non-member authority, refusal without disconnection,
-and retry. It also advances and posts a real snapshot and proves the responder still signs the
-join pinned to the old snapshot, then adds a pending participant without a transport and proves
-preflight sends no requests or partial join state. The pin-race case holds a synced joiner's
-collection at its threshold read, right after it pinned the snapshot, while the three participants
-finalize a block and post a real snapshot; the released collection gets all three threshold
-signatures and still returns the old pin. The reachability-grace case disconnects a synced joiner
+and retry. It checks that the countersignature recovers over the encoded join with the pinned snapshot hash
+and not over the join alone. It also advances and posts a real snapshot and proves the responder refuses the
+join pinned to the old snapshot, a pin for a snapshot the chain has not got and a request with an empty pin,
+signs the join pinned to the moved snapshot, and keeps the session; then it adds a pending participant
+without a transport and proves preflight sends no requests or partial join state. The pin-race cases
+([JoinPinRaceStaging](../../../../../../../test/fixtures/JoinPinRaceStaging.ts)) count the signature requests
+each of the three participants gets. The first holds a synced joiner's collection at its threshold read,
+right after it pinned the snapshot, while the participants finalize a block and post a real snapshot; the
+released collection is refused by all three, is collected once more, returns the moved snapshot's pin with
+three signatures over it, and each member was asked twice. The second also holds the second round at its
+threshold read and moves the snapshot again: the collection fails with three refusals and each member was
+asked twice, so no third round ran. The third fails the joiner's next chain snapshot read
+(`failNextChainSnapshotRead`) while the first round is held: the collection fails with the three refusals of
+the first round and each member was asked once. The fourth leaves the snapshot unchanged and fails one
+member's chain snapshot read: the error names that member alone and each member was asked once. The reachability-grace case disconnects a synced joiner
 from peer 1 and holds the joiner's handshake initiation, so peer 1 stays unproven after rediscovery;
 once the joiner's reachability timeout is scheduled the collection is waiting, and releasing the
 handshake lets it assemble both threshold signatures. With two of three members missing, releasing
@@ -53,9 +62,12 @@ reset, a runtime without the option gets the chain timestamp plus the default li
 - `a prepared first join's deadline is its chain time plus the configured lifetime; a later runtime gets the default`: UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P13
 - `rejects a signed zero balance and blacklists the requesting joiner`: UNIT-TEST-JOIN-CHANNEL-SERVICE-32-BQYC6G.P1
 - `excludes an on-chain-slashed participant from collection`: REQ-JOINSIG-2-RR2G4Q.T1.P7, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P8, UNIT-TEST-STATE-MANAGER-5-D8GDWH.P1
-- `collects every countersignature when a snapshot post lands between the joiner's pin read and the countersigners' replies`: REQ-JOINSIG-1-D5P6WP.T1.P2, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P14
+- `collects once more for the moved snapshot when a snapshot post lands between the joiner's pin read and the countersigners' replies: every member refuses the earlier pin and signs the new one`: REQ-JOINSIG-1-D5P6WP.T1.P2, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P14
+- `a join collection whose snapshot moves again during its second round fails with every member's refusal of that round's pin: no third round is collected`: REQ-JOINSIG-1-D5P6WP.T1.P36, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P18
+- `a join collection that cannot read the snapshot again after its members refused fails with their refusals: no second round is collected`: REQ-JOINSIG-1-D5P6WP.T1.P37, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P19
+- `a member whose chain snapshot read fails gives no countersignature, and the collection on the unchanged snapshot is not collected again: each member is asked once`: REQ-JOINSIG-1-D5P6WP.T1.P38, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P20, UNIT-TEST-JOIN-CHANNEL-SERVICE-2-834WFZ.P22
 - `rejects collector identity and deadline failures before requesting signatures`: REQ-JOINSIG-2-RR2G4Q.T1.P8, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P5, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P9
-- `validates requests, signs exact joins, and waits through reachability grace for a missing threshold transport`: UNIT-TEST-JOIN-COLLECTION-ERROR-1-W9DB6V.P1, REQ-ID-3-KR0BE3.T1.P4, REQ-RPC-3-ZM9WR5.T1.P5, INTEGRATION-TEST-RPC-6-009EGG.P3, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P1, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P3, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P10, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P11, UNIT-TEST-JOIN-CHANNEL-SERVICE-2-834WFZ.P1, UNIT-TEST-JOIN-CHANNEL-SERVICE-2-834WFZ.P3, UNIT-TEST-JOIN-CHANNEL-SERVICE-2-834WFZ.P4, UNIT-TEST-JOIN-CHANNEL-SERVICE-2-834WFZ.P5, UNIT-TEST-JOIN-CHANNEL-SERVICE-2-834WFZ.P6, UNIT-TEST-JOIN-CHANNEL-SERVICE-2-834WFZ.P7, UNIT-TEST-JOIN-CHANNEL-SERVICE-2-834WFZ.P8, UNIT-TEST-JOIN-CHANNEL-SERVICE-2-834WFZ.P9, UNIT-TEST-JOIN-CHANNEL-SERVICE-2-834WFZ.P10, UNIT-TEST-JOIN-CHANNEL-SERVICE-2-834WFZ.P11, UNIT-TEST-JOIN-CHANNEL-SERVICE-2-834WFZ.P16, UNIT-TEST-JOIN-CHANNEL-SERVICE-2-834WFZ.P17, INV-JOINSIG-1-JX5EC4.T1.P1, INV-JOINSIG-1-JX5EC4.T1.P2, INV-JOINSIG-1-JX5EC4.T1.P3, INV-JOINSIG-1-JX5EC4.T1.P4, REQ-JOINSIG-1-D5P6WP.T1.P1, REQ-JOINSIG-2-RR2G4Q.T1.P1, REQ-JOINSIG-2-RR2G4Q.T1.P3, REQ-JOINSIG-3-VAGFVD.T1.P1, REQ-JOINSIG-3-VAGFVD.T1.P3, REQ-JOINSIG-3-VAGFVD.T1.P4, REQ-JOINSIG-3-VAGFVD.T1.P5, REQ-JOINSIG-3-VAGFVD.T1.P7
+- `validates requests, signs exact joins, and waits through reachability grace for a missing threshold transport`: REQ-JOINSIG-1-D5P6WP.T1.P35, UNIT-TEST-JOIN-CHANNEL-SERVICE-2-834WFZ.P20, UNIT-TEST-JOIN-CHANNEL-SERVICE-2-834WFZ.P21, UNIT-TEST-JOIN-COLLECTION-ERROR-1-W9DB6V.P1, REQ-ID-3-KR0BE3.T1.P4, REQ-RPC-3-ZM9WR5.T1.P5, INTEGRATION-TEST-RPC-6-009EGG.P3, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P1, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P3, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P10, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P11, UNIT-TEST-JOIN-CHANNEL-SERVICE-2-834WFZ.P1, UNIT-TEST-JOIN-CHANNEL-SERVICE-2-834WFZ.P3, UNIT-TEST-JOIN-CHANNEL-SERVICE-2-834WFZ.P4, UNIT-TEST-JOIN-CHANNEL-SERVICE-2-834WFZ.P5, UNIT-TEST-JOIN-CHANNEL-SERVICE-2-834WFZ.P6, UNIT-TEST-JOIN-CHANNEL-SERVICE-2-834WFZ.P7, UNIT-TEST-JOIN-CHANNEL-SERVICE-2-834WFZ.P8, UNIT-TEST-JOIN-CHANNEL-SERVICE-2-834WFZ.P9, UNIT-TEST-JOIN-CHANNEL-SERVICE-2-834WFZ.P10, UNIT-TEST-JOIN-CHANNEL-SERVICE-2-834WFZ.P11, UNIT-TEST-JOIN-CHANNEL-SERVICE-2-834WFZ.P16, UNIT-TEST-JOIN-CHANNEL-SERVICE-2-834WFZ.P17, INV-JOINSIG-1-JX5EC4.T1.P1, INV-JOINSIG-1-JX5EC4.T1.P2, INV-JOINSIG-1-JX5EC4.T1.P3, INV-JOINSIG-1-JX5EC4.T1.P4, REQ-JOINSIG-1-D5P6WP.T1.P1, REQ-JOINSIG-2-RR2G4Q.T1.P1, REQ-JOINSIG-2-RR2G4Q.T1.P3, REQ-JOINSIG-3-VAGFVD.T1.P1, REQ-JOINSIG-3-VAGFVD.T1.P3, REQ-JOINSIG-3-VAGFVD.T1.P4, REQ-JOINSIG-3-VAGFVD.T1.P5, REQ-JOINSIG-3-VAGFVD.T1.P7
 - `waits through reachability grace until a threshold participant's handshake completes, then collects every countersignature`: UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P15
 - `keeps waiting through reachability grace after a handshake that leaves another threshold participant unreachable`: UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P16
 - `rejects erroring, wrong-signer, and deadline-silent threshold members`: REQ-JOINSIG-2-RR2G4Q.T1.P2, REQ-JOINSIG-2-RR2G4Q.T1.P4, REQ-JOINSIG-2-RR2G4Q.T1.P5, REQ-JOINSIG-2-RR2G4Q.T1.P6, REQ-JOINSIG-2-RR2G4Q.T1.P9, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P2, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P4, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P6, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P7, UNIT-TEST-JOIN-CHANNEL-SERVICE-1-32GSQS.P17, UNIT-TEST-JOIN-COLLECTION-ERROR-1-W9DB6V.P2

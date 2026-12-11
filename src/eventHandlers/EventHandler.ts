@@ -266,7 +266,12 @@ export class EventHandler {
         firstPrunedInboundMessageBlockHash: Hash,
         coordinate: EventCoordinate
     ): Promise<void> {
-        this.stateManager.membershipService.resetEligibility();
+        this.stateManager.membershipService.clearParticipantEligibility();
+    }
+
+    /** The chain dropped the slash: the participant joined after it. */
+    public forgetOnChainSlash(participant: Address): void {
+        this.stateManager.membershipService.forgetOnChainSlash(participant);
     }
 
     async onDisputeKilled(
@@ -274,12 +279,15 @@ export class EventHandler {
         forkId: ForkId,
         disputer: Address,
         disputeHash: Hash,
-        blockTimestamp: Timestamp
+        blockTimestamp: Timestamp,
+        // false: the disputer joined again after this kill, the chain dropped its slash
+        isDisputerSlashed: boolean
     ): Promise<void> {
         // The cached comparison may have been against the killed dispute; the
         // next audit of this fork compares again.
         this.stateManager.disputeManager.clearCache(forkId);
-        this.stateManager.membershipService.observeOnChainSlash(disputer);
+        if (isDisputerSlashed)
+            this.stateManager.membershipService.observeOnChainSlash(disputer);
 
         // Log dispute killed event
         // Note: The kill reason is logged earlier when validation fails in onDisputeCommitted
@@ -291,9 +299,10 @@ export class EventHandler {
         });
 
         // disconnect disputer
-        this.stateManager.p2pManager.disconnectAndBlacklistPeerByEvmAddress(
-            disputer
-        );
+        if (isDisputerSlashed)
+            this.stateManager.p2pManager.disconnectAndBlacklistPeerByEvmAddress(
+                disputer
+            );
 
         const commitments =
             await this.stateManager.stateChannelManagerContract.getWindowCommitments(

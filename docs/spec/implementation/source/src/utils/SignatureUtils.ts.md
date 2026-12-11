@@ -29,3 +29,4 @@ Sign/recover
 - [x] `UNIT-TEST-SIGNATURE-UTILS-1-9ZHM58.P8` — normalizes equivalent hex and bytes without changing recovery
 - [x] `UNIT-TEST-SIGNATURE-UTILS-1-9ZHM58.P9` — does not repair malformed hex or reinterpret a recovery byte
 - [x] `UNIT-TEST-SIGNATURE-UTILS-1-9ZHM58.P10` — keeps compact signature bytes compact
+- [x] `UNIT-TEST-SIGNATURE-UTILS-1-9ZHM58.P11` — a join countersignature recovers to its signer for the snapshot hash it was given for, to another address for another snapshot hash or for the join alone, and covers the ABI encoding of the encoded join with the snapshot hash

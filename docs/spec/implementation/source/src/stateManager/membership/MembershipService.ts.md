@@ -15,6 +15,7 @@
 - [`INV-MEMBERSHIP-PENDING-1-2H1T75` (Submitted joins are locally pending before acknowledgement)](../../../../../specification/peer-communication/join-authorization.md#inv-membership-pending-1-2h1t75)
 - [`REQ-MIRROR-6-0WSB4V` (Replicated channel state is read from the chain, proven when the light client…)](../../../../../specification/enforcement/local-mirror.md#req-mirror-6-0wsb4v)
 - [`REQ-MIRROR-7-W4ADP7` (A chain read that gets no answer is no verdict)](../../../../../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7)
+- [`REQ-FP-10-P8EG4H` (A recorded slash MUST stay recorded while its participant stays in the channel)](../../../../../specification/disputes/fraud-proofs.md#req-fp-10-p8eg4h)
 
 ## UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF
 
@@ -34,7 +35,7 @@ Source eligibility and membership facts
 - [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P30` — publishing a real snapshot preserves unconsumed pending JOINs and performs no membership read
 - [ ] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P31` — concurrent cache misses share one refresh and decide from chain membership
 - [ ] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P32` — unavailable inbound recovery leaves cached membership unchanged and does not blacklist the source
-- [ ] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P33` — the storage-clear event clears chain, off-chain and slashed eligibility
+- [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P33` — the storage-clear event clears chain and off-chain eligibility and keeps every known slash
 - [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P34` — an unopened channel refresh on a fresh runtime has no eligible source
 - [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P52` — a snapshot participant missing from the cache while a JOIN is pending is admitted by the refresh, with no spectate sync and no blacklist, even when its sync would fail
 - [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P67` — a local diamond failure while the refresh applies a slash log it recovered from the chain rejects the refresh with that failure, not `false`
@@ -68,3 +69,4 @@ Source eligibility and membership facts
 - [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P98` — a pinned pending-set read that no step answers (the synchronization gets no answer either) answers undefined and warns, and the join check does not reject
 - [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P99` — a join check past the authorization deadline whose pinned read failed and whose synchronization got no answer arms a recheck, and the next check observes the join
 - [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P100` — a pinned read that keeps failing with no later fully handled block and no synchronization answer answers undefined and warns once for that pin
+- [x] `UNIT-TEST-MEMBERSHIP-SERVICE-1-EDFKZF.P101` — the storage-clear event keeps a source slashed whose slash the node handled

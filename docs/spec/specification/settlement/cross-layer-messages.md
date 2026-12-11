@@ -331,8 +331,9 @@ able to block later admissions. The flow:
    (`channelId`, `participant`, `deadlineTimestamp`, `balance`), and requests a signature from
    every threshold participant. Peers validate in `signJoinRequest`: requester's transport
    identity == joiner == signer of the join, channel matches, deadline not passed, and the local
-   signer is in the threshold set. A countersigner does not check the joiner's snapshot/fork pins:
-   its signature covers only the encoded join, and the adjudicator checks the pins at submission
+   signer is in the threshold set, and the pinned snapshot hash is the hash of the snapshot the
+   peer reads on the chain. Its signature covers the encoded join together with that hash, and the
+   adjudicator counts it only for that snapshot
    ([`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../peer-communication/join-authorization.md#req-joinsig-1-d5p6wp)). The per-request
    timeout is `min(agreementTime, deadline − chainTime)`.
 3. **Submit + deposit (on-chain).** The joiner submits
@@ -561,7 +562,7 @@ _Non-normative._
   types symmetrically with the custom inbound-message boundary.
 - **Per-message failure isolation.** Explore skip/quarantine semantics so one wedged consumer
   `withdraw` cannot block the whole outbound stream (§1.5).
-- **Admission policy.** The configurable admission filter and snapshot-scoped consent for
+- **Admission policy.** The configurable admission filter for
   `signJoinRequest`; possibly protocol-visible declines (§4.1).
 - **Refund path for stranded deposits.** A first-class refund for acknowledged-but-never-included
   joins, instead of relying on force-join disputes (§4.1).

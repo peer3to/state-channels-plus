@@ -1569,6 +1569,10 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         this.service.abortReleasingJoinCollectionResult();
         return true;
     }
+    public failNextChainSnapshotRead(): boolean {
+        this.service.failNextChainSnapshotRead();
+        return true;
+    }
     public getJoinRetryEligibilityReadEntered(): number {
         return this.service.getJoinRetryEligibilityReadEntered();
     }

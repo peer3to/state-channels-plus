@@ -1,7 +1,7 @@
 import type JoinChannelService from "./JoinChannelService";
 import ANetworkRpcMethods from "@/rpc/network/ANetworkRpcMethods";
 import type NetworkTransport from "@/transport/NetworkTransport";
-import type { Signature } from "@/types/types";
+import type { Hash, Signature } from "@/types/types";
 
 export default class JoinChannelRpcMethods extends ANetworkRpcMethods<JoinChannelService> {
     constructor(transport: NetworkTransport, service: JoinChannelService) {
@@ -9,11 +9,13 @@ export default class JoinChannelRpcMethods extends ANetworkRpcMethods<JoinChanne
     }
 
     public async requestJoinSignature(
-        encodedSignedJoinChannel: string
+        encodedSignedJoinChannel: string,
+        expectedSnapshotHash: Hash
     ): Promise<{ signature: Signature }> {
         return this.service.signJoinRequest(
             this.senderTransport,
-            encodedSignedJoinChannel
+            encodedSignedJoinChannel,
+            expectedSnapshotHash
         );
     }
 }
