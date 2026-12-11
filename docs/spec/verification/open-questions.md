@@ -12,7 +12,7 @@ Existing `OQ-*` IDs are preserved; new questions use the layer-scoped namespace 
 | ------------------------------------------------ | ----------------------------------------------------------------------------------- | ----------------------- | ----------------------------------------------------------------------- | ------ |
 | [`OQ-4-JGDCNX`](open-questions.md#oq-4-jgdcnx)   | Dispute-reduction order-independence: proof and permutation testing                 | Specification analysis  | [protocol/disputes.md](../specification/disputes/disputes.md)           | Open   |
 | [`OQ-46-YWF8AM`](open-questions.md#oq-46-ywf8am) | Gas usage: component-level evidence for an unused participant and a second contract | Implementation analysis | [runtime/sdk.md](../specification/runtime/sdk.md)                       | Open   |
-| [`OQ-47-8W9VT0`](open-questions.md#oq-47-8w9vt0) | Live light client evidence: no CI environment runs the peer3 node tests             | Verification analysis   | [runtime/storage-proofs.md](../specification/runtime/storage-proofs.md) | Open   |
+| [`OQ-47-8W9VT0`](open-questions.md#oq-47-8w9vt0) | Live light client evidence: CI's distributed gate runs no light client test         | Verification analysis   | [runtime/storage-proofs.md](../specification/runtime/storage-proofs.md) | Open   |
 
 <a id="oq-4-jgdcnx"></a>
 
@@ -45,8 +45,8 @@ manager contract, so no existing fixture can drive either through a live partici
 ## OQ-47-8W9VT0 — Live light client evidence outside CI
 
 Every Mocha file under `test/lightClient/` starts a peer3 dev node (`PEER3_NODE_BIN`, else
-`zero-fee-node` on `PATH`) and runs only on the local runner with `--lc-tests`. Each carries
-`@distributed-requires: lightClient`, which no worker protocol advertises yet, and the CI gate does not pass `--lc-tests`, so it leaves all of them out. The requirements whose
+`zero-fee-node` on `PATH`) and runs only with `--lc-tests`. Each carries
+`@distributed-requires: lightClient`, which only a protocol 17 worker advertises, and the CI gate does not pass `--lc-tests`, so it leaves all of them out. The requirements whose
 evidence is one of these suites, among them the live push check
 [`REQ-STPROOF-3-NVJGR0.T2`](../specification/runtime/storage-proofs.md#req-stproof-3-nvjgr0.t2), count as
 tested on that local evidence alone. A break on the live path (the node's push and proof format, the
@@ -58,14 +58,17 @@ Engineer decision of 2026-11-20: accepted for now. The question closes when CI r
 either through a CI job that fetches a pinned `zero-fee-node` and runs them on the local runner, or
 through a runner image that carries the binary (the farm rollout of the Light Clients card).
 
-Since the merge of `dev`, the runner image carries `zero-fee-node` (pinned to peer3-parachain `e5f29f6`)
-on `PATH`, and the light client fixture finds the binary by the same rule as `--parachain` (engineer
-decision of 2026-11-28). That pinned node (`e5f29f6`) has no light client, and peer3-parachain PR #3, which adds it, is
-not merged and has no published image, so protocol 16 does not advertise `lightClient` (engineer decision of
-2026-11-29). The steps left, in one change: pin a node with the light client in the runner image, advertise
-`lightClient` from the worker protocol again, and run the suites with `--lc-tests` in CI.
+The runner image (`PEER3_NODE_IMAGE` in `runner-image.Dockerfile`) carries `zero-fee-node` from
+peer3-parachain `e1cc583` on `PATH`. That node serves the light client endpoints (PR #3) and stores the
+precompile revert stub (PR #11). The light client fixture finds the binary by the same rule as `--parachain`
+(engineer decision of 2026-11-28). Protocol 17 advertises `lightClient`; protocol 16 does not, because its
+image had no light client node (engineer decision of 2026-11-29). A `--parachain` run that forwards
+`PEER3_NODE_LIGHT_CLIENT=1` leases only protocol 17 hosts (engineer decision of 2026-12-09), so no run mixes
+plain and light client slot nodes. A PR that moves the runner image runs `LightClientEndpoints.test.ts` and
+`LightClientPrecompileStub.test.ts` in that image on the local runner. The steps left: move the worker hosts to
+protocol 17, and run the suites with `--lc-tests` in CI's distributed gate.
 
 Engineer decision of 2026-11-21: running these suites on the local runner is a named exception to
 the repository rule that keeps the local runner to about ten tests. The exception ends with the farm
 rollout, when the workers carry the node binary and the distributed runner runs the suites.
-Status on 2026-11-29: the exception still applies. The suites run on the local runner only until the runner image pins a node with the light client.
+Status on 2026-12-08: the exception still applies, because no worker host runs protocol 17 yet.

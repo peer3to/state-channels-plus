@@ -347,7 +347,9 @@ with the suite still green.
 - Canonical full gate: the command in root `AGENTS.md`
   (`yarn test:parallel:distributed --parachain --test-parallel-script --test-browser`), which runs the Mocha,
   forge and browser tiers. Mocha files marked `@distributed-requires: lightClient`
-  are left out of it and of CI; they run with `--lc-tests` on the local runner only. Add `--e2e-only` to run only E2E tests (it drops the
+  are left out of it and of CI's distributed gate; they run only with
+  `--lc-tests`, and a PR that moves the runner image runs
+  `LightClientEndpoints` and `LightClientPrecompileStub` in that image in CI. Add `--e2e-only` to run only E2E tests (it drops the
   forge and browser tiers), or `--grep <regexp>` for the narrowest relevant
   task.
 - Browser gates and Mocha files marked `// @distributed-requires: browser` need
@@ -359,12 +361,13 @@ with the suite still green.
   "Browser tests" in the root `README.md`.
 - Light client tests need a node with the light client endpoints: mark the file
   `// @distributed-requires: lightClient` and start the node through
-  `LightClientNodeFixture`. They are discovered only with `--lc-tests`, run on
-  the local runner only, with a peer3 node binary (`PEER3_NODE_BIN`, else
-  `zero-fee-node` on `PATH`), are left out of CI's gate until OQ-47's CI job
-  exists, and fail at once with
-  `RPC node doesn't support LC endpoints` otherwise. See "Light client tests" in
-  the root `README.md`.
+  `LightClientNodeFixture`. They are discovered only with `--lc-tests`, are
+  left out of CI's gate until OQ-47's CI job exists, and fail at once with
+  `RPC node doesn't support LC endpoints` on a node without the endpoints.
+  Until worker hosts run protocol 17 (OQ-47), run them locally with a peer3
+  node binary (`PEER3_NODE_BIN`, else `zero-fee-node` on `PATH`). A distributed
+  run skips them with a warning when no protocol 17 host connects; check a
+  green run for it. See "Light client tests" in the root `README.md`.
 - Legacy in-process unit/integration: `yarn test`. E2E inline: `yarn test:e2e`.
 - E2E in worker mode: `yarn test:e2e:worker` (per-file process isolation +
   internal X/N progress; needs the hardhat node — `yarn infra:hardhat-node`).

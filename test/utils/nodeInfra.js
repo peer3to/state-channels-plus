@@ -220,8 +220,9 @@ async function startHardhatNode({
             env,
             seal,
             chain,
-            // the light client endpoints (peer3-parachain PR #3), opt-in until the
-            // node image the workers copy carries them
+            // the light client endpoints (peer3-parachain PR #3). Opt-in: a node
+            // older than e1cc583 has no --light-client, and a --parachain run that
+            // forwards the switch leases only protocol 17 hosts
             extraArgs:
                 process.env.PEER3_NODE_LIGHT_CLIENT === "1"
                     ? ["--light-client"]
