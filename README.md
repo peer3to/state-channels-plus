@@ -419,16 +419,21 @@ stub at each chain precompile address: node PR #3 plus the stub change
 without the stub at `0x…0101`, which is every binary built from PR #3 alone,
 its `getCode` asserts fail.
 
-Two suites, `LightClientChannelFollow.test.ts` and
-`LightClientReplicatedReads.test.ts`, run their peers on the `--parachain` slot
-nodes, so they need all three of `--lc-tests`, `--parachain` and `--lc-node`
+Three suites, `LightClientChannelFollow.test.ts`,
+`LightClientReplicatedReads.test.ts` and `test/harness/ComparedReadFailure.test.ts`,
+run their peers on the `--parachain` slot nodes, so they need all three of `--lc-tests`, `--parachain` and `--lc-node`
 (which starts each slot node with the light client endpoints, on every
 distributed worker too), with `PEER3_NODE_BIN` naming the node binary; without
 them they fail at once:
 
 ```shell
-PEER3_NODE_BIN=/path/to/zero-fee-node yarn test:parallel --lc-tests --parachain --lc-node --no-forge --mocha-test-pattern "lightClient/LightClient(ChannelFollow|ReplicatedReads).test.ts"
+PEER3_NODE_BIN=/path/to/zero-fee-node yarn test:parallel --lc-tests --parachain --lc-node --no-forge --mocha-test-pattern "**/@(LightClientChannelFollow|LightClientReplicatedReads|ComparedReadFailure).test.ts"
 ```
+
+A harness session with `LIGHT_CLIENT_COMPARE_READS` on fails a test whose body
+passed when a peer's light client answered a compared read otherwise than its
+node. The failure names each such peer and its count of differing reads; each
+read is also logged as an error on its peer.
 
 `--lc-node` sets `PEER3_NODE_LIGHT_CLIENT=1`, the variable the slot node
 launcher reads, so no `--forward-env` is needed.

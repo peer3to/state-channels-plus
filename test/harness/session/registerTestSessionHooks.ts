@@ -59,6 +59,7 @@ export function registerTestSessionHooks(testSession: TestSessionClass): void {
 
         afterEach(async function () {
             this.timeout(120000);
+            let comparedReadFailure: Error | undefined;
             if (this.currentTest?.state === "passed") {
                 hookTrace(
                     "Test passed - awaiting any detached promises to surface before finishing test!"
@@ -69,11 +70,15 @@ export function registerTestSessionHooks(testSession: TestSessionClass): void {
                 // the same first-detached-error channel.
                 await testSession.settleDetached({ throwOnError: false });
                 hookTrace("All detached promises settled for passing test.");
+                // a passing test fails when its light client answered a
+                // compared read otherwise than the node
+                comparedReadFailure = await testSession.comparedReadFailure();
             }
             DetachedPromises.clear();
             const firstDetachedError = testSession.consumeDetachedFailure();
+            const sessionFailure = firstDetachedError ?? comparedReadFailure;
 
-            if (this.currentTest?.state === "failed" || firstDetachedError) {
+            if (this.currentTest?.state === "failed" || sessionFailure) {
                 hookTrace("Test failed - trying to upload logs!");
                 const h = testSession.getHarness();
                 // The harness explicitly triggers each independent peer root below.
@@ -82,7 +87,8 @@ export function registerTestSessionHooks(testSession: TestSessionClass): void {
                         `FAILED (Peer ${index}): ${this.currentTest?.title}`,
                         {
                             testError: this.currentTest?.err || "N/A",
-                            firstDetachedError: firstDetachedError || "N/A"
+                            firstDetachedError: firstDetachedError || "N/A",
+                            comparedReadFailure: comparedReadFailure || "N/A"
                         }
                     );
                 });
@@ -90,7 +96,8 @@ export function registerTestSessionHooks(testSession: TestSessionClass): void {
                     `FAILED (Harness): ${this.currentTest?.title}`,
                     {
                         testError: this.currentTest?.err || "N/A",
-                        firstDetachedError: firstDetachedError || "N/A"
+                        firstDetachedError: firstDetachedError || "N/A",
+                        comparedReadFailure: comparedReadFailure || "N/A"
                     }
                 );
                 DetachedPromises.collect(promise);
@@ -100,7 +107,7 @@ export function registerTestSessionHooks(testSession: TestSessionClass): void {
                 "Test afterEach completed - all detached promises settled"
             );
             await testSession.clear();
-            if (firstDetachedError) throw firstDetachedError;
+            if (sessionFailure) throw sessionFailure;
             hookTrace("Test afterEach DONE");
         });
     }

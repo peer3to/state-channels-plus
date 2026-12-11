@@ -81,7 +81,7 @@ touch their relevant files or dependencies:
   dependencies, or browser tests, including shared code that affects those paths.
 - Use `--lc-tests` when changing light client code or its tests. It needs
   a peer3 node binary (`PEER3_NODE_BIN`, else `zero-fee-node` on `PATH`) and the
-  local runner. The two suites that run on the parachain slot nodes also need
+  local runner. The three suites that run on the parachain slot nodes also need
   `--parachain --lc-node`; see the README's
   [Light client tests](README.md#light-client-tests) section.
 
