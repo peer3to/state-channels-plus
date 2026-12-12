@@ -26,6 +26,8 @@ Common readiness and prepared child cleanup.
 - [x] `UNIT-TEST-RUNTIME-LIFECYCLE-1-GRZ48T.P10` — A disposal notification sent by a parent is rejected without closing either endpoint; only children may announce their disposal
 - [x] `UNIT-TEST-RUNTIME-LIFECYCLE-1-GRZ48T.P11` — A later inline quiesce collects an error raised after the first drain
 - [x] `UNIT-TEST-RUNTIME-LIFECYCLE-1-GRZ48T.P12` — A later worker quiesce collects an error raised after the first drain
+- [x] `UNIT-TEST-RUNTIME-LIFECYCLE-1-GRZ48T.P13` — A same-realm child quiesces without waiting on the realm's other detached work, which the top root drains
+- [x] `UNIT-TEST-RUNTIME-LIFECYCLE-1-GRZ48T.P14` — The client quiesces its realm's detached work when its host is inline and leaves it pending when the host is a worker
 - [x] `UNIT-TEST-RUNTIME-LIFECYCLE-1-GRZ48T.P15` — An admitted disposal loses its parent during held cleanup; final closure still runs once after its reply is dropped, and no error is reported for it
 - [x] `UNIT-TEST-RUNTIME-LIFECYCLE-1-GRZ48T.P16` — A worker loses its parent during admitted cleanup; final closure releases the worker and a separate runtime remains usable
 - [x] `UNIT-TEST-RUNTIME-LIFECYCLE-1-GRZ48T.P17` — Failed application setup loses its error reply during cleanup; final closure releases the worker and a separate runtime remains usable

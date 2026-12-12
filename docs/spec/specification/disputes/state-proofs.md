@@ -57,7 +57,7 @@ counter rejects that claim, including a genesis claim after block zero became fi
 
 **<a id="req-sp-7-70emat"></a>`REQ-SP-7-70EMAT`.** In the retained region, verification checks
 consecutive heights, hash links, channel and fork identity, authentic authors and confirmations,
-required threshold coverage, snapshot commitments and the latest-state commitment. Supporting snapshot entries must match the milestone count exactly; missing or excess entries and an empty retained milestone are invalid. Malformed checked bytes are invalid. Inner bytes in a skipped prefix are not checked, but bytes needed to determine that cutoff must decode; an undecodable endpoint cannot establish that the run is wholly below the anchor.
+required threshold coverage, snapshot commitments and the latest-state commitment. Supporting snapshot entries must match the milestone count exactly; missing or excess entries and an empty retained milestone are invalid. Malformed checked bytes are invalid. Inner bytes in a skipped prefix are not checked, but bytes needed to determine that cutoff must decode; an undecodable endpoint cannot establish that the run is wholly below the anchor. A block is decodable when its canonical encoding decodes within a gas budget fixed by its byte length: `15,000 + 400·words + words²/25`, with `words` its length in 32-byte words; there is no block-length cap (decided by Luke 2026-11-23). A funded decode answers; a decode whose failure leaves the caller at most 1/64 of the gas it had reverts and gives no verdict. The gas a caller attaches therefore decides only whether there is a verdict, never which.
 
 ## Membership and finality
 
@@ -70,8 +70,8 @@ signers on the consecutive run, including signatures supplied above its first bl
 
 ## Construction
 
-**<a id="req-sp-8-9zccej"></a>`REQ-SP-8-9ZCCEJ`.** Construct proofs from the mirrored chain anchor,
-which may lag the chain but must not lead it. Do not use a peer's newer private final point as the
+**<a id="req-sp-8-fbjvpv"></a>`REQ-SP-8-FBJVPV`.** Construct proofs from the chain's anchor,
+read on the chain ([`REQ-MIRROR-6-0WSB4V`](../enforcement/local-mirror.md#req-mirror-6-0wsb4v)), never from the local mirror's anchor. Do not use a peer's newer private final point as the
 construction anchor. Keep the required finalized membership changes after the anchor, with the
 shortest forward evidence that establishes each hop. Search backward from the requested active
 head for the latest point that can be proved final. Add that final point as a separate last
@@ -79,17 +79,18 @@ milestone when its start differs from the preceding hop, even if the runs overla
 existing milestone only when its first block is the same. Append the linked tail inside the last
 milestone. Missing signatures can lower the proved final point while leaving a valid unfinalized
 tail; they do not necessarily mean data is unavailable. A snapshot update targets the first final
-block of the last milestone, never its evidence tail. An anchor-only update makes no progress.
+block of the last milestone, never its evidence tail. An anchor-only update makes no progress. Before it returns a proof, construction checks it with one walk from the proof's start, run on the chain; a proof that walk rejects is never returned (construction throws), and no second walk from another start follows, because both start at the chain's anchor and cannot differ.
 
 ## Verification and replay
 
-**<a id="req-sp-9-rnxp56"></a>`REQ-SP-9-RNXP56`.** Both synchronization and dispute audit try the
-peer's latest finalized state, then the local mirror, then the canonical chain. An absent local
+**<a id="req-sp-9-v7xh7j"></a>`REQ-SP-9-V7XH7J`.** Both synchronization and dispute audit try the
+peer's latest finalized state, then the canonical chain; the local mirror's anchor is not a tier
+([`REQ-MIRROR-6-0WSB4V`](../enforcement/local-mirror.md#req-mirror-6-0wsb4v)). An absent local
 final state or a completed false result advances to the next tier. The chain determines the
 verdict when earlier starts cannot establish the proof. An independent valid counter may end an
 audit before these tiers: a conflict with a known final state is not a required fallback case.
 For example, a proof built from chain anchor 25 through 50 can fail when attempted from local
-anchor 5 and still succeed from the chain's correct start.
+anchor 5 and still succeed from the chain's correct start. Both tiers are walks the chain evaluates: the first from the peer's own final state, supplied to the chain as the trusted start, the second (the chain walk below) from the chain's own anchor; no tier walks a local replica.
 
 Replay follows the same tier order. Each attempt replays from that tier's verified start and
 state, so a chain anchor can exclude a bad earlier transition. Internal errors, unavailable
@@ -115,7 +116,11 @@ The guarantees require collision-resistant commitments, authentic domain-separat
 available required snapshots/state/inbound evidence, and deterministic membership derivation.
 The trusted start determines the checked region; peers starting at different final points need
 not inspect or reject the same old history. Finality evidence is distinct from application-state
-validity. No admission cap on milestone length or walk gas is selected here.
+validity. No admission cap on milestone length or walk gas is selected here. Decodability within
+the per-length budget holds only while that budget bounds the decode cost of every canonical
+encoding on the target compiler and EVM. The budget is calibrated on forge's gas schedule and
+assumes the parachain meters the in-frame decode the same; its proof-size charge is per
+transaction, not per call frame.
 
 ## Security considerations
 
@@ -128,6 +133,14 @@ extra threshold evidence does not remove challenge eligibility above those bound
 The per-step invalidity counter avoids re-walking earlier milestones, but binding supplied data
 still costs more as the proof grows. Its total cost is not constant. The safety argument for
 unfinalized tails depends on round-robin leadership; other election policies need explicit rules.
+
+A decode that runs out of gas must never read as "undecodable": a dishonest disputer could shape a
+heavy block so that an under-funded true challenge returns "no fault" and slashes the honest
+challenger. The per-length budget keeps a non-canonical block whose offsets alias one element
+(decoding to far more than its bytes) judged undecodable at bounded cost. A block, canonical or
+not, whose decode budget plus the rest of the check exceeds the per-transaction gas cap cannot be
+judged on chain, and a dishonest disputer can place such a block in its own proof; no block-size
+cap is selected ([`OQ-32-5NDD24` (Proof and audit size bounds)](../open-questions.md#oq-32-5ndd24)).
 
 ## Verification and test plan
 
@@ -423,11 +436,11 @@ Linkage checks: hash linkage, fork identity, authentic author signatures, thresh
 
 <a id="req-sp-7-70emat.t1.p14"></a>`REQ-SP-7-70EMAT.T1.P14` — membership boundary
 
-#### <a id="req-sp-9-rnxp56.t1"></a>`REQ-SP-9-RNXP56.T1`
+#### <a id="req-sp-9-v7xh7j.t1"></a>`REQ-SP-9-V7XH7J.T1`
 
 **Requirements / invariants:**
 
-[`REQ-SP-9-RNXP56`](state-proofs.md#req-sp-9-rnxp56)
+[`REQ-SP-9-V7XH7J`](state-proofs.md#req-sp-9-v7xh7j)
 
 **Setup and stimulus:**
 
@@ -439,25 +452,19 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 **Required permutations:**
 
-<a id="req-sp-9-rnxp56.t1.p1"></a>`REQ-SP-9-RNXP56.T1.P1` — Audit with no local final state accepts the local mirror and performs no chain walk.
+<a id="req-sp-9-v7xh7j.t1.p1"></a>`REQ-SP-9-V7XH7J.T1.P1` — Audit with no local final state walks the proof from the chain's anchor and accepts.
 
-<a id="req-sp-9-rnxp56.t1.p2"></a>`REQ-SP-9-RNXP56.T1.P2` — Audit with missing mirrored consumed inbound evidence accepts the canonical chain proof without a counter.
+<a id="req-sp-9-v7xh7j.t1.p3"></a>`REQ-SP-9-V7XH7J.T1.P3` — Audit by a participant whose own finalized state does not accept the proof walks it from the chain's anchor and accepts.
 
-<a id="req-sp-9-rnxp56.t1.p3"></a>`REQ-SP-9-RNXP56.T1.P3` — Audit from a genesis-only mirror falls through to a newer chain anchor and accepts.
+<a id="req-sp-9-v7xh7j.t1.p6"></a>`REQ-SP-9-V7XH7J.T1.P6` — Malformed retained tail with posted auditing data produces an invalid-proof counter without crashing.
 
-<a id="req-sp-9-rnxp56.t1.p4"></a>`REQ-SP-9-RNXP56.T1.P4` — Local executor failure during audit propagates; no chain walk or counter is produced.
+<a id="req-sp-9-v7xh7j.t1.p7"></a>`REQ-SP-9-V7XH7J.T1.P7` — Malformed retained tail with permitted omitted data produces an invalid-proof counter without crashing.
 
-<a id="req-sp-9-rnxp56.t1.p5"></a>`REQ-SP-9-RNXP56.T1.P5` — Local contract revert during audit propagates; no chain walk or counter is produced.
+<a id="req-sp-9-v7xh7j.t1.p8"></a>`REQ-SP-9-V7XH7J.T1.P8` — Malformed inner block in a wholly skipped milestone is not checked and does not invalidate audit.
 
-<a id="req-sp-9-rnxp56.t1.p6"></a>`REQ-SP-9-RNXP56.T1.P6` — Malformed retained tail with posted auditing data produces an invalid-proof counter without crashing.
+<a id="req-sp-9-v7xh7j.t1.p9"></a>`REQ-SP-9-V7XH7J.T1.P9` — Replay failing below the chain anchor restarts from the verified anchor state and accepts without accusation.
 
-<a id="req-sp-9-rnxp56.t1.p7"></a>`REQ-SP-9-RNXP56.T1.P7` — Malformed retained tail with permitted omitted data produces an invalid-proof counter without crashing.
-
-<a id="req-sp-9-rnxp56.t1.p8"></a>`REQ-SP-9-RNXP56.T1.P8` — Malformed inner block in a wholly skipped milestone is not checked and does not invalidate audit.
-
-<a id="req-sp-9-rnxp56.t1.p9"></a>`REQ-SP-9-RNXP56.T1.P9` — Replay failing below the chain anchor restarts from the verified anchor state and accepts without accusation.
-
-<a id="req-sp-9-rnxp56.t1.p10"></a>`REQ-SP-9-RNXP56.T1.P10` — A fault after the chain anchor is accused only by the canonical replay, at its actual position.
+<a id="req-sp-9-v7xh7j.t1.p10"></a>`REQ-SP-9-V7XH7J.T1.P10` — A fault after the chain anchor is accused only by the canonical replay, at its actual position.
 
 #### <a id="req-sp-10-jmvhtb.t1"></a>`REQ-SP-10-JMVHTB.T1`
 
@@ -481,11 +488,11 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-10-jmvhtb.t1.p3"></a>`REQ-SP-10-JMVHTB.T1.P3` — A compact spectator with later finality and overlapping join evidence rebuilds its latest proof and retains the latest final state without history below the join.
 
-#### <a id="req-sp-8-9zccej.t1"></a>`REQ-SP-8-9ZCCEJ.T1`
+#### <a id="req-sp-8-fbjvpv.t1"></a>`REQ-SP-8-FBJVPV.T1`
 
 **Requirements / invariants:**
 
-[`REQ-SP-8-9ZCCEJ`](state-proofs.md#req-sp-8-9zccej)
+[`REQ-SP-8-FBJVPV`](state-proofs.md#req-sp-8-fbjvpv)
 
 **Setup and stimulus:**
 
@@ -497,7 +504,7 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 **Required permutations:**
 
-<a id="req-sp-8-9zccej.t1.p2"></a>`REQ-SP-8-9ZCCEJ.T1.P2` — A newer local final state is used for verification but never advances the construction anchor.
+<a id="req-sp-8-fbjvpv.t1.p2"></a>`REQ-SP-8-FBJVPV.T1.P2` — A newer local final state is used for verification but never advances the construction anchor.
 
 #### <a id="req-sp-10-jmvhtb.t2"></a>`REQ-SP-10-JMVHTB.T2`
 
@@ -529,11 +536,11 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-10-jmvhtb.t2.p7"></a>`REQ-SP-10-JMVHTB.T2.P7` — A pending auditor replays a tail that leaves its join unconsumed; latest full state becomes available while pending status, active height and force-join fields stay unchanged.
 
-#### <a id="req-sp-9-rnxp56.t2"></a>`REQ-SP-9-RNXP56.T2`
+#### <a id="req-sp-9-v7xh7j.t2"></a>`REQ-SP-9-V7XH7J.T2`
 
 **Requirements / invariants:**
 
-[`REQ-SP-9-RNXP56`](state-proofs.md#req-sp-9-rnxp56)
+[`REQ-SP-9-V7XH7J`](state-proofs.md#req-sp-9-v7xh7j)
 
 **Setup and stimulus:**
 
@@ -545,13 +552,13 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 **Required permutations:**
 
-<a id="req-sp-9-rnxp56.t2.p1"></a>`REQ-SP-9-RNXP56.T2.P1` — A tail with forged resulting snapshot fails replay; the audit stores the wrapped transition counter at its last-milestone index, stores neither failed block nor snapshot, and a second audit rejects again with one counter.
+<a id="req-sp-9-v7xh7j.t2.p1"></a>`REQ-SP-9-V7XH7J.T2.P1` — A tail with forged resulting snapshot fails replay; the audit stores the wrapped transition counter at its last-milestone index, stores neither failed block nor snapshot, and a second audit rejects again with one counter.
 
-<a id="req-sp-9-rnxp56.t2.p2"></a>`REQ-SP-9-RNXP56.T2.P2` — A failing tail block also appearing as earlier milestone support still fails actual tail replay at its last-milestone position; the wrapped counter is stored and the failed block is absent.
+<a id="req-sp-9-v7xh7j.t2.p2"></a>`REQ-SP-9-V7XH7J.T2.P2` — A failing tail block also appearing as earlier milestone support still fails actual tail replay at its last-milestone position; the wrapped counter is stored and the failed block is absent.
 
-<a id="req-sp-9-rnxp56.t2.p3"></a>`REQ-SP-9-RNXP56.T2.P3` — An injected internal failure on the second dispute-replay tail block throws without a counter; the failed block is absent while the earlier successful block and its full state remain stored.
+<a id="req-sp-9-v7xh7j.t2.p3"></a>`REQ-SP-9-V7XH7J.T2.P3` — An injected internal failure on the second dispute-replay tail block throws without a counter; the failed block is absent while the earlier successful block and its full state remain stored.
 
-<a id="req-sp-9-rnxp56.t2.p4"></a>`REQ-SP-9-RNXP56.T2.P4` — An injected internal failure on the second sync-replay tail block throws, preserves the first replayed full state, stores no failed block, and does not blacklist the responder.
+<a id="req-sp-9-v7xh7j.t2.p4"></a>`REQ-SP-9-V7XH7J.T2.P4` — An injected internal failure on the second sync-replay tail block throws, preserves the first replayed full state, stores no failed block, and does not blacklist the responder.
 
 #### <a id="req-sp-1-9yaby1.t2"></a>`REQ-SP-1-9YABY1.T2`
 
@@ -634,6 +641,10 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 <a id="req-sp-4-ncsex4.t2.p7"></a>`REQ-SP-4-NCSEX4.T2.P7` — A threshold-signed block at height zero committing another snapshot does not match the block-zero chain anchor, with either supplied snapshot entry.
 
 <a id="req-sp-4-ncsex4.t2.p8"></a>`REQ-SP-4-NCSEX4.T2.P8` — A threshold-signed block zero with the wrong genesis predecessor makes the walk invalid.
+
+<a id="req-sp-4-ncsex4.t2.p9"></a>`REQ-SP-4-NCSEX4.T2.P9` — A walk started from a caller-supplied trusted snapshot equal to the stored chain anchor returns exactly the result of the walk from the chain's own anchor.
+
+<a id="req-sp-4-ncsex4.t2.p10"></a>`REQ-SP-4-NCSEX4.T2.P10` — A walk started from a trusted snapshot the chain does not hold treats that snapshot as the final start and finalizes it, where the walk from the chain's own start does not.
 
 #### <a id="req-sp-7-70emat.t2"></a>`REQ-SP-7-70EMAT.T2`
 
@@ -729,11 +740,11 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-3-sp1jg4.t2.p20"></a>`REQ-SP-3-SP1JG4.T2.P20` — A hop consuming a JOIN while the joiner is absent from both endpoint sets verifies with that joiner signature and finalizes its snapshot.
 
-#### <a id="req-sp-8-9zccej.t2"></a>`REQ-SP-8-9ZCCEJ.T2`
+#### <a id="req-sp-8-fbjvpv.t2"></a>`REQ-SP-8-FBJVPV.T2`
 
 **Requirements / invariants:**
 
-[`REQ-SP-8-9ZCCEJ`](state-proofs.md#req-sp-8-9zccej)
+[`REQ-SP-8-FBJVPV`](state-proofs.md#req-sp-8-fbjvpv)
 
 **Setup and stimulus:**
 
@@ -745,41 +756,45 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 **Required permutations:**
 
-<a id="req-sp-8-9zccej.t2.p1"></a>`REQ-SP-8-9ZCCEJ.T2.P1` — An audit-stored final block above the active view supports an explicit-height chain-valid final proof; default construction remains bounded by the active view.
+<a id="req-sp-8-fbjvpv.t2.p1"></a>`REQ-SP-8-FBJVPV.T2.P1` — An audit-stored final block above the active view supports an explicit-height chain-valid final proof; default construction remains bounded by the active view.
 
-<a id="req-sp-8-9zccej.t2.p2"></a>`REQ-SP-8-9ZCCEJ.T2.P2` — Backward search finds the latest final point and retains its unfinalized tail inside one chain-valid milestone.
+<a id="req-sp-8-fbjvpv.t2.p2"></a>`REQ-SP-8-FBJVPV.T2.P2` — Backward search finds the latest final point and retains its unfinalized tail inside one chain-valid milestone.
 
-<a id="req-sp-8-9zccej.t2.p3"></a>`REQ-SP-8-9ZCCEJ.T2.P3` — A join hop whose supporting run overlaps a later final point keeps that point as a separate last milestone and the chain verifies both.
+<a id="req-sp-8-fbjvpv.t2.p3"></a>`REQ-SP-8-FBJVPV.T2.P3` — A join hop whose supporting run overlaps a later final point keeps that point as a separate last milestone and the chain verifies both.
 
-<a id="req-sp-8-9zccej.t2.p4"></a>`REQ-SP-8-9ZCCEJ.T2.P4` — Two membership changes each retain minimum forward signer coverage; the latest fully signed head becomes a separate final milestone found backward.
+<a id="req-sp-8-fbjvpv.t2.p4"></a>`REQ-SP-8-FBJVPV.T2.P4` — Two membership changes each retain minimum forward signer coverage; the latest fully signed head becomes a separate final milestone found backward.
 
-<a id="req-sp-8-9zccej.t2.p5"></a>`REQ-SP-8-9ZCCEJ.T2.P5` — When backward search finds no later final start than the preceding join milestone, construction extends that milestone through the latest block without duplicating its start.
+<a id="req-sp-8-fbjvpv.t2.p5"></a>`REQ-SP-8-FBJVPV.T2.P5` — When backward search finds no later final start than the preceding join milestone, construction extends that milestone through the latest block without duplicating its start.
 
-<a id="req-sp-8-9zccej.t2.p6"></a>`REQ-SP-8-9ZCCEJ.T2.P6` — When block n+1 supplies finality evidence for n, both full and finalized-only proofs keep n+1; snapshot preparation targets n and has update calldata.
+<a id="req-sp-8-fbjvpv.t2.p6"></a>`REQ-SP-8-FBJVPV.T2.P6` — When block n+1 supplies finality evidence for n, both full and finalized-only proofs keep n+1; snapshot preparation targets n and has update calldata.
 
-<a id="req-sp-8-9zccej.t2.p7"></a>`REQ-SP-8-9ZCCEJ.T2.P7` — Construction with a current mirrored anchor starts at that same anchor, retains only later final hops and verifies from the chain anchor.
+<a id="req-sp-8-fbjvpv.t2.p7"></a>`REQ-SP-8-FBJVPV.T2.P7` — A builder whose own finalized state reaches the chain's anchor: construction starts at that anchor, retains only later final hops and verifies from the chain anchor.
 
-<a id="req-sp-8-9zccej.t2.p8"></a>`REQ-SP-8-9ZCCEJ.T2.P8` — Construction with a mirror lagging the chain starts at the older genesis and still verifies from the newer canonical anchor.
+<a id="req-sp-8-fbjvpv.t2.p8"></a>`REQ-SP-8-FBJVPV.T2.P8` — A builder whose own finalized state is below a newer chain anchor: construction starts at the chain's anchor and the chain walk accepts the proof.
 
-<a id="req-sp-8-9zccej.t2.p9"></a>`REQ-SP-8-9ZCCEJ.T2.P9` — A private finalized point above genesis supplies the verification start while construction remains rooted at mirrored genesis.
+<a id="req-sp-8-fbjvpv.t2.p9"></a>`REQ-SP-8-FBJVPV.T2.P9` — A private finalized point above the anchor supplies the verification start while construction remains rooted at the chain's anchor.
 
-<a id="req-sp-8-9zccej.t2.p10"></a>`REQ-SP-8-9ZCCEJ.T2.P10` — Missing required anchor-run blocks make construction throw; restoring the genuine blocks permits an explicit new attempt yielding the expected chain-valid run.
+<a id="req-sp-8-fbjvpv.t2.p10"></a>`REQ-SP-8-FBJVPV.T2.P10` — Missing required anchor-run blocks make construction throw; restoring the genuine blocks permits an explicit new attempt yielding the expected chain-valid run.
 
-<a id="req-sp-8-9zccej.t2.p11"></a>`REQ-SP-8-9ZCCEJ.T2.P11` — A missing participant-change block above the anchor makes construction throw instead of skipping its hop.
+<a id="req-sp-8-fbjvpv.t2.p11"></a>`REQ-SP-8-FBJVPV.T2.P11` — A missing participant-change block above the anchor makes construction throw instead of skipping its hop.
 
-<a id="req-sp-8-9zccej.t2.p12"></a>`REQ-SP-8-9ZCCEJ.T2.P12` — Loss of a required join confirmation lowers the proved final point to the preceding block and retains the join in a chain-valid unfinalized tail.
+<a id="req-sp-8-fbjvpv.t2.p12"></a>`REQ-SP-8-FBJVPV.T2.P12` — Loss of a required join confirmation lowers the proved final point to the preceding block and retains the join in a chain-valid unfinalized tail.
 
-<a id="req-sp-8-9zccej.t2.p13"></a>`REQ-SP-8-9ZCCEJ.T2.P13` — A missing stored snapshot for a required participant-change block makes construction throw instead of skipping the hop.
+<a id="req-sp-8-fbjvpv.t2.p13"></a>`REQ-SP-8-FBJVPV.T2.P13` — A missing stored snapshot for a required participant-change block makes construction throw instead of skipping the hop.
 
-<a id="req-sp-8-9zccej.t2.p14"></a>`REQ-SP-8-9ZCCEJ.T2.P14` — Required proof-block absence makes dispute construction throw and leaves the chain dispute window without commitments.
+<a id="req-sp-8-fbjvpv.t2.p14"></a>`REQ-SP-8-FBJVPV.T2.P14` — Required proof-block absence makes dispute construction throw and leaves the chain dispute window without commitments.
 
-<a id="req-sp-8-9zccej.t2.p15"></a>`REQ-SP-8-9ZCCEJ.T2.P15` — Required proof-block absence makes sync payload generation throw and return no replacement payload.
+<a id="req-sp-8-fbjvpv.t2.p15"></a>`REQ-SP-8-FBJVPV.T2.P15` — Required proof-block absence makes sync payload generation throw and return no replacement payload.
 
-<a id="req-sp-8-9zccej.t2.p16"></a>`REQ-SP-8-9ZCCEJ.T2.P16` — Missing required participant-change block makes snapshot posting throw before any recorded multicall; the chain anchor stays unchanged.
+<a id="req-sp-8-fbjvpv.t2.p16"></a>`REQ-SP-8-FBJVPV.T2.P16` — Missing required participant-change block makes snapshot posting throw before any recorded multicall; the chain anchor stays unchanged.
 
-<a id="req-sp-8-9zccej.t2.p17"></a>`REQ-SP-8-9ZCCEJ.T2.P17` — With required proof material present, snapshot posting sends updateStateSnapshotSameFork and the chain adopts the newer last-milestone final point.
+<a id="req-sp-8-fbjvpv.t2.p17"></a>`REQ-SP-8-FBJVPV.T2.P17` — With required proof material present, snapshot posting sends updateStateSnapshotSameFork and the chain adopts the newer last-milestone final point.
 
-<a id="req-sp-8-9zccej.t2.p18"></a>`REQ-SP-8-9ZCCEJ.T2.P18` — A canonical chain walk connection failure during snapshot posting propagates and leaves the chain snapshot unchanged.
+<a id="req-sp-8-fbjvpv.t2.p18"></a>`REQ-SP-8-FBJVPV.T2.P18` — A canonical chain walk connection failure during snapshot posting propagates and leaves the chain snapshot unchanged.
+
+<a id="req-sp-8-fbjvpv.t2.p20"></a>`REQ-SP-8-FBJVPV.T2.P20` — Construction checks the built proof with one walk from its start on the chain; the chain accepts it though the anchor was posted before a consumed inbound block, and no second walk runs.
+
+<a id="req-sp-8-fbjvpv.t2.p21"></a>`REQ-SP-8-FBJVPV.T2.P21` — The chain rejects the built proof (its view precedes a consumed inbound block): construction throws and returns no proof, and no second walk runs.
 
 #### <a id="req-sp-3-sp1jg4.t3"></a>`REQ-SP-3-SP1JG4.T3`
 
@@ -797,7 +812,7 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 **Required permutations:**
 
-<a id="req-sp-3-sp1jg4.t3.p1"></a>`REQ-SP-3-SP1JG4.T3.P1` — A hop consuming then removing a joiner, absent from both endpoint participant sets, is not final without that joiner; adding its signature makes SDK construction retain it and the local canonical walk verify.
+<a id="req-sp-3-sp1jg4.t3.p1"></a>`REQ-SP-3-SP1JG4.T3.P1` — A hop consuming then removing a joiner, absent from both endpoint participant sets, is not final without that joiner; adding its signature makes SDK construction retain it and the chain's canonical walk verify.
 
 <a id="req-sp-3-sp1jg4.t3.p2"></a>`REQ-SP-3-SP1JG4.T3.P2` — An ordinary join hop retains exactly the previous/resulting participant union signatures and produces chain-valid finalized-only and tailed proofs.
 
@@ -817,23 +832,23 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 **Required permutations:**
 
-<a id="req-sp-4-ncsex4.t3.p1"></a>`REQ-SP-4-NCSEX4.T3.P1` — Before successor anchor adoption, an empty successor proof uses its authenticated genesis at both mirror and chain tiers, never the ancestor anchor.
+<a id="req-sp-4-ncsex4.t3.p1"></a>`REQ-SP-4-NCSEX4.T3.P1` — Before successor anchor adoption, an empty successor proof uses its authenticated genesis at the chain tier, never the ancestor anchor.
 
-<a id="req-sp-4-ncsex4.t3.p2"></a>`REQ-SP-4-NCSEX4.T3.P2` — Before successor anchor adoption, an unfinalized genesis-linked block-zero run uses successor genesis at both tiers and replays from index zero.
+<a id="req-sp-4-ncsex4.t3.p2"></a>`REQ-SP-4-NCSEX4.T3.P2` — Before successor anchor adoption, an unfinalized genesis-linked block-zero run uses successor genesis at the chain tier and replays from index zero.
 
-<a id="req-sp-4-ncsex4.t3.p3"></a>`REQ-SP-4-NCSEX4.T3.P3` — Ancestor genesis evidence supplied for a successor fork fails both mirror and chain verification.
+<a id="req-sp-4-ncsex4.t3.p3"></a>`REQ-SP-4-NCSEX4.T3.P3` — Ancestor genesis evidence supplied for a successor fork fails chain verification.
 
-<a id="req-sp-4-ncsex4.t3.p4"></a>`REQ-SP-4-NCSEX4.T3.P4` — Genuine successor genesis verifies, but substituting its origin fork causes both mirror and chain verification to fail.
+<a id="req-sp-4-ncsex4.t3.p4"></a>`REQ-SP-4-NCSEX4.T3.P4` — Genuine successor genesis verifies, but substituting its origin fork causes chain verification to fail.
 
 <a id="req-sp-4-ncsex4.t3.p5"></a>`REQ-SP-4-NCSEX4.T3.P5` — Undecodable material inside a wholly skipped pre-anchor milestone does not prevent sync; planted historical block and snapshot are not stored.
 
 <a id="req-sp-4-ncsex4.t3.p6"></a>`REQ-SP-4-NCSEX4.T3.P6` — An empty genesis proof with zero snapshot entries syncs successfully and installs the genesis state with head remaining -1.
 
-#### <a id="req-sp-9-rnxp56.t3"></a>`REQ-SP-9-RNXP56.T3`
+#### <a id="req-sp-9-v7xh7j.t3"></a>`REQ-SP-9-V7XH7J.T3`
 
 **Requirements / invariants:**
 
-[`REQ-SP-9-RNXP56`](state-proofs.md#req-sp-9-rnxp56)
+[`REQ-SP-9-V7XH7J`](state-proofs.md#req-sp-9-v7xh7j)
 
 **Setup and stimulus:**
 
@@ -845,45 +860,35 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 **Required permutations:**
 
-<a id="req-sp-9-rnxp56.t3.p1"></a>`REQ-SP-9-RNXP56.T3.P1` — Shared proof verification accepts its latest private final start without invoking mirror-anchor or chain walks.
+<a id="req-sp-9-v7xh7j.t3.p1"></a>`REQ-SP-9-V7XH7J.T3.P1` — Shared proof verification accepts its latest private final start without invoking the chain walk.
 
-<a id="req-sp-9-rnxp56.t3.p2"></a>`REQ-SP-9-RNXP56.T3.P2` — With no private final state above the anchor, shared verification accepts the mirror walk and never invokes the chain walk.
+<a id="req-sp-9-v7xh7j.t3.p2"></a>`REQ-SP-9-V7XH7J.T3.P2` — With no private final state above the anchor, shared verification accepts the chain walk and never reads the mirror.
 
-<a id="req-sp-9-rnxp56.t3.p3"></a>`REQ-SP-9-RNXP56.T3.P3` — A proof conflicting at private final height returns false there but is accepted from the mirrored anchor.
+<a id="req-sp-9-v7xh7j.t3.p3"></a>`REQ-SP-9-V7XH7J.T3.P3` — A proof conflicting at private final height returns false there but is accepted from the chain's anchor.
 
-<a id="req-sp-9-rnxp56.t3.p4"></a>`REQ-SP-9-RNXP56.T3.P4` — A genesis-only lagging mirror fails to verify while the newer chain anchor establishes the same proof.
+<a id="req-sp-9-v7xh7j.t3.p4"></a>`REQ-SP-9-V7XH7J.T3.P4` — A requester with no finalized state that accepts the proof walks it from the chain's anchor, which establishes the same proof.
 
-<a id="req-sp-9-rnxp56.t3.p5"></a>`REQ-SP-9-RNXP56.T3.P5` — A mirror missing consumed inbound evidence returns false; canonical chain verification accepts.
+<a id="req-sp-9-v7xh7j.t3.p6"></a>`REQ-SP-9-V7XH7J.T3.P6` — An unlinked block causes the private-final and chain tiers to return false; shared verification returns the chain invalid verdict without throwing.
 
-<a id="req-sp-9-rnxp56.t3.p6"></a>`REQ-SP-9-RNXP56.T3.P6` — An unlinked block causes all three tiers to return false; shared verification returns the chain invalid verdict without throwing.
+<a id="req-sp-9-v7xh7j.t3.p7"></a>`REQ-SP-9-V7XH7J.T3.P7` — Missing required participant-change storage while obtaining the local final start throws and no later proof tier runs.
 
-<a id="req-sp-9-rnxp56.t3.p7"></a>`REQ-SP-9-RNXP56.T3.P7` — Missing required participant-change storage while obtaining the local final start throws and no later proof tier runs.
+<a id="req-sp-9-v7xh7j.t3.p9"></a>`REQ-SP-9-V7XH7J.T3.P9` — A node RPC failure during the chain walk throws without an invalid-proof verdict.
 
-<a id="req-sp-9-rnxp56.t3.p8"></a>`REQ-SP-9-RNXP56.T3.P8` — A local EVM connection failure during mirror walk throws with no chain fallback.
+<a id="req-sp-9-v7xh7j.t3.p10"></a>`REQ-SP-9-V7XH7J.T3.P10` — A participant sync accepts its local finalized tier without a chain walk or responder penalty.
 
-<a id="req-sp-9-rnxp56.t3.p9"></a>`REQ-SP-9-RNXP56.T3.P9` — A node RPC failure after the mirror cannot verify throws without an invalid-proof verdict.
+<a id="req-sp-9-v7xh7j.t3.p11"></a>`REQ-SP-9-V7XH7J.T3.P11` — After local-final proof verification succeeds, a forged latest-fork outbound block still fails the independent sync check.
 
-<a id="req-sp-9-rnxp56.t3.p10"></a>`REQ-SP-9-RNXP56.T3.P10` — A participant sync accepts its local finalized tier without mirror or chain walks or responder penalty.
+<a id="req-sp-9-v7xh7j.t3.p12"></a>`REQ-SP-9-V7XH7J.T3.P12` — A fresh requester skips absent private finality, accepts the chain proof walk and does not read the mirror.
 
-<a id="req-sp-9-rnxp56.t3.p11"></a>`REQ-SP-9-RNXP56.T3.P11` — After local-final proof verification succeeds, a forged latest-fork outbound block still fails the independent sync check.
+<a id="req-sp-9-v7xh7j.t3.p14"></a>`REQ-SP-9-V7XH7J.T3.P14` — A conflicting proof fails the private-final walk but passes the chain walk; subsequent block replay rejects sync and blacklists the responder.
 
-<a id="req-sp-9-rnxp56.t3.p12"></a>`REQ-SP-9-RNXP56.T3.P12` — A fresh requester skips absent private finality, accepts the mirror proof walk and does not query the chain.
+<a id="req-sp-9-v7xh7j.t3.p15"></a>`REQ-SP-9-V7XH7J.T3.P15` — A requester whose own finalized state is below a newer chain anchor accepts sync through chain-anchor verification.
 
-<a id="req-sp-9-rnxp56.t3.p13"></a>`REQ-SP-9-RNXP56.T3.P13` — A fresh requester missing a consumed top-up accepts canonical proof verification after the mirror returns false, with no penalty.
+<a id="req-sp-9-v7xh7j.t3.p17"></a>`REQ-SP-9-V7XH7J.T3.P17` — Undecodable retained last-block bytes return false at both proof tiers; sync rejects as invalid milestones and blacklists the responder without throwing.
 
-<a id="req-sp-9-rnxp56.t3.p14"></a>`REQ-SP-9-RNXP56.T3.P14` — A conflicting proof fails the private-final walk but passes the mirror walk without chain query; subsequent block replay rejects sync and blacklists the responder.
+<a id="req-sp-9-v7xh7j.t3.p18"></a>`REQ-SP-9-V7XH7J.T3.P18` — Local-final executor failure during sync throws with no later walk, proof-rejection reason or blacklist.
 
-<a id="req-sp-9-rnxp56.t3.p15"></a>`REQ-SP-9-RNXP56.T3.P15` — A requester whose mirror lacks the newer anchor accepts sync through chain-anchor fallback after genesis-start verification fails.
-
-<a id="req-sp-9-rnxp56.t3.p16"></a>`REQ-SP-9-RNXP56.T3.P16` — A requester whose mirror has the anchor but lacks later consumed inbound evidence accepts chain fallback without penalty.
-
-<a id="req-sp-9-rnxp56.t3.p17"></a>`REQ-SP-9-RNXP56.T3.P17` — Undecodable retained last-block bytes return false at all three proof tiers; sync rejects as invalid milestones and blacklists the responder without throwing.
-
-<a id="req-sp-9-rnxp56.t3.p18"></a>`REQ-SP-9-RNXP56.T3.P18` — Local-final executor failure during sync throws with no later walk, proof-rejection reason or blacklist.
-
-<a id="req-sp-9-rnxp56.t3.p19"></a>`REQ-SP-9-RNXP56.T3.P19` — Mirror executor failure during fresh sync throws with no chain walk, installed head, proof rejection or blacklist.
-
-<a id="req-sp-9-rnxp56.t3.p20"></a>`REQ-SP-9-RNXP56.T3.P20` — Node RPC failure after mirror false during fresh sync throws without installing a head or penalizing the responder.
+<a id="req-sp-9-v7xh7j.t3.p20"></a>`REQ-SP-9-V7XH7J.T3.P20` — Node RPC failure during the chain walk of a fresh sync throws without installing a head or penalizing the responder.
 
 #### <a id="req-sp-7-70emat.t3"></a>`REQ-SP-7-70EMAT.T3`
 
@@ -973,11 +978,11 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-10-jmvhtb.t4.p14"></a>`REQ-SP-10-JMVHTB.T4.P14` — A peer frozen by its own dispute audits and stores a higher replay chain with its snapshots and full states, adds no own confirmation or active-view advance, keeps its own constructed dispute at the frozen commitment, and resolves using the higher state.
 
-#### <a id="req-sp-8-9zccej.t3"></a>`REQ-SP-8-9ZCCEJ.T3`
+#### <a id="req-sp-8-fbjvpv.t3"></a>`REQ-SP-8-FBJVPV.T3`
 
 **Requirements / invariants:**
 
-[`REQ-SP-8-9ZCCEJ`](state-proofs.md#req-sp-8-9zccej)
+[`REQ-SP-8-FBJVPV`](state-proofs.md#req-sp-8-fbjvpv)
 
 **Setup and stimulus:**
 
@@ -989,15 +994,15 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 **Required permutations:**
 
-<a id="req-sp-8-9zccej.t3.p1"></a>`REQ-SP-8-9ZCCEJ.T3.P1` — With its mirror held behind the chain anchor, a builder produces a larger genesis-start proof accepted by chain verification and real spectator sync; after mirror release it rebuilds from the current anchor.
+<a id="req-sp-8-fbjvpv.t3.p1"></a>`REQ-SP-8-FBJVPV.T3.P1` — A builder whose own finalized state is below the chain anchor produces the same proof as a current builder, starting at the chain's anchor and accepted by chain verification and real spectator sync.
 
-<a id="req-sp-8-9zccej.t3.p2"></a>`REQ-SP-8-9ZCCEJ.T3.P2` — Before successor adoption a participant and a fresh synced spectator build chain-valid proofs from successor genesis while the chain snapshot stays on the source fork; after adoption and progress the spectator rebuilds from the successor anchor.
+<a id="req-sp-8-fbjvpv.t3.p2"></a>`REQ-SP-8-FBJVPV.T3.P2` — Before successor adoption a participant and a fresh synced spectator build chain-valid proofs from successor genesis while the chain snapshot stays on the source fork; after adoption and progress the spectator rebuilds from the successor anchor.
 
-#### <a id="req-sp-9-rnxp56.t4"></a>`REQ-SP-9-RNXP56.T4`
+#### <a id="req-sp-9-v7xh7j.t4"></a>`REQ-SP-9-V7XH7J.T4`
 
 **Requirements / invariants:**
 
-[`REQ-SP-9-RNXP56`](state-proofs.md#req-sp-9-rnxp56)
+[`REQ-SP-9-V7XH7J`](state-proofs.md#req-sp-9-v7xh7j)
 
 **Setup and stimulus:**
 
@@ -1009,15 +1014,15 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 **Required permutations:**
 
-<a id="req-sp-9-rnxp56.t4.p1"></a>`REQ-SP-9-RNXP56.T4.P1` — A spectator with its own later finalized point accepts an earlier-start proof containing a newer unfinalized tail, preserves its finalized block, reaches the same latest state, and does not blacklist the responder.
+<a id="req-sp-9-v7xh7j.t4.p1"></a>`REQ-SP-9-V7XH7J.T4.P1` — A spectator with its own later finalized point accepts an earlier-start proof containing a newer unfinalized tail, preserves its finalized block, reaches the same latest state, and does not blacklist the responder.
 
-<a id="req-sp-9-rnxp56.t4.p2"></a>`REQ-SP-9-RNXP56.T4.P2` — A spectator rejects and blacklists a responder serving a valid historical proof ending below its finalized point, preserving its current height and application-state hash.
+<a id="req-sp-9-v7xh7j.t4.p2"></a>`REQ-SP-9-V7XH7J.T4.P2` — A spectator rejects and blacklists a responder serving a valid historical proof ending below its finalized point, preserving its current height and application-state hash.
 
-<a id="req-sp-9-rnxp56.t4.p3"></a>`REQ-SP-9-RNXP56.T4.P3` — A spectator rejects and blacklists an honest isolated spectator whose own proof ends below the requester final point; requester head remains unchanged.
+<a id="req-sp-9-v7xh7j.t4.p3"></a>`REQ-SP-9-V7XH7J.T4.P3` — A spectator rejects and blacklists an honest isolated spectator whose own proof ends below the requester final point; requester head remains unchanged.
 
-<a id="req-sp-9-rnxp56.t4.p4"></a>`REQ-SP-9-RNXP56.T4.P4` — A spectator rejects and blacklists an honest same-key restarted responder whose resynced but later isolated proof is older; the requester preserves its final block and application-state hash.
+<a id="req-sp-9-v7xh7j.t4.p4"></a>`REQ-SP-9-V7XH7J.T4.P4` — A spectator rejects and blacklists an honest same-key restarted responder whose resynced but later isolated proof is older; the requester preserves its final block and application-state hash.
 
-<a id="req-sp-9-rnxp56.t4.p5"></a>`REQ-SP-9-RNXP56.T4.P5` — A pending auditor with no conflicting final block and no required anchor state throws on an otherwise real anchored history without storing any counter.
+<a id="req-sp-9-v7xh7j.t4.p5"></a>`REQ-SP-9-V7XH7J.T4.P5` — A pending auditor with no conflicting final block and no required anchor state throws on an otherwise real anchored history without storing any counter.
 
 #### <a id="req-sp-10-jmvhtb.t5"></a>`REQ-SP-10-JMVHTB.T5`
 
@@ -1045,7 +1050,7 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-10-jmvhtb.t5.p5"></a>`REQ-SP-10-JMVHTB.T5.P5` — Syncing past an unposted finalized departure stores its participant-change point and reconstructs a valid multi-milestone proof including the departure hop.
 
-<a id="req-sp-10-jmvhtb.t5.p6"></a>`REQ-SP-10-JMVHTB.T5.P6` — After a first sync, a newer proof verifies from private finality without another mirror-anchor or chain walk, while reconstruction still starts at the original mirrored anchor.
+<a id="req-sp-10-jmvhtb.t5.p6"></a>`REQ-SP-10-JMVHTB.T5.P6` — After a first sync, a newer proof verifies from private finality without another chain walk, while reconstruction still starts at the original chain anchor.
 
 <a id="req-sp-10-jmvhtb.t5.p7"></a>`REQ-SP-10-JMVHTB.T5.P7` — Applying known proof data twice then new data produces state-install counts 1/0/1, zero replay on repetition, preserves earlier block hashes, and yields the new state and a chain-valid reconstruction.
 
@@ -1089,11 +1094,11 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-7-70emat.t4.p1"></a>`REQ-SP-7-70EMAT.T4.P1` — An overlapping occurrence with different authenticated contents at the same height/author is rejected as invalid milestones, blacklists its responder and stores none of the inspected proof blocks.
 
-#### <a id="req-sp-8-9zccej.t4"></a>`REQ-SP-8-9ZCCEJ.T4`
+#### <a id="req-sp-8-fbjvpv.t4"></a>`REQ-SP-8-FBJVPV.T4`
 
 **Requirements / invariants:**
 
-[`REQ-SP-8-9ZCCEJ`](state-proofs.md#req-sp-8-9zccej)
+[`REQ-SP-8-FBJVPV`](state-proofs.md#req-sp-8-fbjvpv)
 
 **Setup and stimulus:**
 
@@ -1105,25 +1110,25 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 **Required permutations:**
 
-<a id="req-sp-8-9zccej.t4.p1"></a>`REQ-SP-8-9ZCCEJ.T4.P1` — A final first block with later unfinalized tail yields update calldata only for that finalized snapshot; posting sends updateStateSnapshotSameFork and chain adopts it.
+<a id="req-sp-8-fbjvpv.t4.p1"></a>`REQ-SP-8-FBJVPV.T4.P1` — A final first block with later unfinalized tail yields update calldata only for that finalized snapshot; posting sends updateStateSnapshotSameFork and chain adopts it.
 
-<a id="req-sp-8-9zccej.t4.p2"></a>`REQ-SP-8-9ZCCEJ.T4.P2` — Sufficient direct finality at the last milestone first block yields update calldata and chain adoption of that snapshot.
+<a id="req-sp-8-fbjvpv.t4.p2"></a>`REQ-SP-8-FBJVPV.T4.P2` — Sufficient direct finality at the last milestone first block yields update calldata and chain adoption of that snapshot.
 
-<a id="req-sp-8-9zccej.t4.p3"></a>`REQ-SP-8-9ZCCEJ.T4.P3` — With no finalized block, finalized-only evidence is empty genesis, snapshot preparation has no calldata/target, and posting resolves without a send or anchor change.
+<a id="req-sp-8-fbjvpv.t4.p3"></a>`REQ-SP-8-FBJVPV.T4.P3` — With no finalized block, finalized-only evidence is empty genesis, snapshot preparation has no calldata/target, and posting resolves without a send or anchor change.
 
-<a id="req-sp-8-9zccej.t4.p4"></a>`REQ-SP-8-9ZCCEJ.T4.P4` — A threshold-final block zero yields one-block update evidence and replaces genesis with its resulting snapshot even though both have numeric height zero.
+<a id="req-sp-8-fbjvpv.t4.p4"></a>`REQ-SP-8-FBJVPV.T4.P4` — A threshold-final block zero yields one-block update evidence and replaces genesis with its resulting snapshot even though both have numeric height zero.
 
-<a id="req-sp-8-9zccej.t4.p5"></a>`REQ-SP-8-9ZCCEJ.T4.P5` — An unfinalized block zero yields no update target/calldata; posting resolves with zero sends and unchanged genesis anchor.
+<a id="req-sp-8-fbjvpv.t4.p5"></a>`REQ-SP-8-FBJVPV.T4.P5` — An unfinalized block zero yields no update target/calldata; posting resolves with zero sends and unchanged genesis anchor.
 
-<a id="req-sp-8-9zccej.t4.p6"></a>`REQ-SP-8-9ZCCEJ.T4.P6` — When the only final point is the current anchor and all later blocks are unfinalized, snapshot preparation has no target/calldata and posting sends nothing or changes no anchor.
+<a id="req-sp-8-fbjvpv.t4.p6"></a>`REQ-SP-8-FBJVPV.T4.P6` — When the only final point is the current anchor and all later blocks are unfinalized, snapshot preparation has no target/calldata and posting sends nothing or changes no anchor.
 
-<a id="req-sp-8-9zccej.t4.p7"></a>`REQ-SP-8-9ZCCEJ.T4.P7` — Overlapping join support and a later finalized point remain separate milestones in finalized-only update evidence; the submitted update adopts the later point, not the join block.
+<a id="req-sp-8-fbjvpv.t4.p7"></a>`REQ-SP-8-FBJVPV.T4.P7` — Overlapping join support and a later finalized point remain separate milestones in finalized-only update evidence; the submitted update adopts the later point, not the join block.
 
-#### <a id="req-sp-9-rnxp56.t5"></a>`REQ-SP-9-RNXP56.T5`
+#### <a id="req-sp-9-v7xh7j.t5"></a>`REQ-SP-9-V7XH7J.T5`
 
 **Requirements / invariants:**
 
-[`REQ-SP-9-RNXP56`](state-proofs.md#req-sp-9-rnxp56)
+[`REQ-SP-9-V7XH7J`](state-proofs.md#req-sp-9-v7xh7j)
 
 **Setup and stimulus:**
 
@@ -1135,29 +1140,29 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 **Required permutations:**
 
-<a id="req-sp-9-rnxp56.t5.p1"></a>`REQ-SP-9-RNXP56.T5.P1` — A compact-synced auditor missing older application state accepts a current dispute and stores no counter.
+<a id="req-sp-9-v7xh7j.t5.p1"></a>`REQ-SP-9-V7XH7J.T5.P1` — A compact-synced auditor missing older application state accepts a current dispute and stores no counter.
 
-<a id="req-sp-9-rnxp56.t5.p2"></a>`REQ-SP-9-RNXP56.T5.P2` — A late pending auditor without the departure application state accepts an eligible leaver's last-signed dispute, stores no counter, leaves old state absent and constructs its own proof above the departure height.
+<a id="req-sp-9-v7xh7j.t5.p2"></a>`REQ-SP-9-V7XH7J.T5.P2` — A late pending auditor without the departure application state accepts an eligible leaver's last-signed dispute, stores no counter, leaves old state absent and constructs its own proof above the departure height.
 
-<a id="req-sp-9-rnxp56.t5.p3"></a>`REQ-SP-9-RNXP56.T5.P3` — A late pending auditor accepts an older pending-participant dispute using a trusted start, performs no local or chain balance check, leaves old application state absent and submits exactly one newer dispute committed on-chain.
+<a id="req-sp-9-v7xh7j.t5.p3"></a>`REQ-SP-9-V7XH7J.T5.P3` — A late pending auditor accepts an older pending-participant dispute using a trusted start, performs no local or chain balance check, leaves old application state absent and submits exactly one newer dispute committed on-chain.
 
-<a id="req-sp-9-rnxp56.t5.p4"></a>`REQ-SP-9-RNXP56.T5.P4` — The late auditor responds to an older pending-participant dispute with a newer on-chain commitment in posted-auditing-data form when the last run lacks that pending participant signature and chain omission permission is false.
+<a id="req-sp-9-v7xh7j.t5.p4"></a>`REQ-SP-9-V7XH7J.T5.P4` — The late auditor responds to an older pending-participant dispute with a newer on-chain commitment in posted-auditing-data form when the last run lacks that pending participant signature and chain omission permission is false.
 
-<a id="req-sp-9-rnxp56.t5.p5"></a>`REQ-SP-9-RNXP56.T5.P5` — A late pending auditor accepts an eligible departed submitter's older dispute using a trusted start without local or chain balance checks or recovery of departure state, then submits exactly one newer committed dispute.
+<a id="req-sp-9-v7xh7j.t5.p5"></a>`REQ-SP-9-V7XH7J.T5.P5` — A late pending auditor accepts an eligible departed submitter's older dispute using a trusted start without local or chain balance checks or recovery of departure state, then submits exactly one newer committed dispute.
 
-<a id="req-sp-9-rnxp56.t5.p6"></a>`REQ-SP-9-RNXP56.T5.P6` — An honest consumed join in an unfinalized last-milestone tail with posted auditing data is accepted without any stored fraud proof.
+<a id="req-sp-9-v7xh7j.t5.p6"></a>`REQ-SP-9-V7XH7J.T5.P6` — An honest consumed join in an unfinalized last-milestone tail with posted auditing data is accepted without any stored fraud proof.
 
-<a id="req-sp-9-rnxp56.t5.p7"></a>`REQ-SP-9-RNXP56.T5.P7` — A transport exception from the local verification read during a committed dispute audit propagates as a fatal error, performs no canonical verification read, stores no fraud proof, submits no kill or dispute, and leaves the original commitment present.
+<a id="req-sp-9-v7xh7j.t5.p7"></a>`REQ-SP-9-V7XH7J.T5.P7` — A transport exception from the local verification read during a committed dispute audit propagates as a fatal error, performs no canonical verification read, stores no fraud proof, submits no kill or dispute, and leaves the original commitment present.
 
-<a id="req-sp-9-rnxp56.t5.p8"></a>`REQ-SP-9-RNXP56.T5.P8` — When an auditor lacks the full state at its finalized replay base and the higher dispute posts no auditing data, audit fails fatally without a fraud proof, kill or dispute upload and keeps its active next height.
+<a id="req-sp-9-v7xh7j.t5.p8"></a>`REQ-SP-9-V7XH7J.T5.P8` — When an auditor lacks the full state at its finalized replay base and the higher dispute posts no auditing data, audit fails fatally without a fraud proof, kill or dispute upload and keeps its active next height.
 
-<a id="req-sp-9-rnxp56.t5.p9"></a>`REQ-SP-9-RNXP56.T5.P9` — When an auditor behind a newly finalized block lacks its required milestone snapshot and the dispute posts no auditing data, evidence construction fails fatally without an unsupported fraud proof, kill or dispute upload.
+<a id="req-sp-9-v7xh7j.t5.p9"></a>`REQ-SP-9-V7XH7J.T5.P9` — When an auditor behind a newly finalized block lacks its required milestone snapshot and the dispute posts no auditing data, evidence construction fails fatally without an unsupported fraud proof, kill or dispute upload.
 
-#### <a id="req-sp-8-9zccej.t5"></a>`REQ-SP-8-9ZCCEJ.T5`
+#### <a id="req-sp-8-fbjvpv.t5"></a>`REQ-SP-8-FBJVPV.T5`
 
 **Requirements / invariants:**
 
-[`REQ-SP-8-9ZCCEJ`](state-proofs.md#req-sp-8-9zccej)
+[`REQ-SP-8-FBJVPV`](state-proofs.md#req-sp-8-fbjvpv)
 
 **Setup and stimulus:**
 
@@ -1169,11 +1174,11 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 **Required permutations:**
 
-<a id="req-sp-8-9zccej.t5.p1"></a>`REQ-SP-8-9ZCCEJ.T5.P1` — A poster whose head lacks finality posts only its preceding final snapshot; the canonical anchor adopts that snapshot and later live progress continues.
+<a id="req-sp-8-fbjvpv.t5.p1"></a>`REQ-SP-8-FBJVPV.T5.P1` — A poster whose head lacks finality posts only its preceding final snapshot; the canonical anchor adopts that snapshot and later live progress continues.
 
-<a id="req-sp-8-9zccej.t5.p2"></a>`REQ-SP-8-9ZCCEJ.T5.P2` — With only unfinalized progress beyond the chain anchor, snapshot posting sends no transaction (unchanged sender nonce) and leaves anchor unchanged; after new finality, posting advances to the new head.
+<a id="req-sp-8-fbjvpv.t5.p2"></a>`REQ-SP-8-FBJVPV.T5.P2` — With only unfinalized progress beyond the chain anchor, snapshot posting sends no transaction (unchanged sender nonce) and leaves anchor unchanged; after new finality, posting advances to the new head.
 
-<a id="req-sp-8-9zccej.t5.p3"></a>`REQ-SP-8-9ZCCEJ.T5.P3` — A final point later than the membership-change hop is posted despite overlapping support, and chain snapshot matches that later block rather than the change snapshot.
+<a id="req-sp-8-fbjvpv.t5.p3"></a>`REQ-SP-8-FBJVPV.T5.P3` — A final point later than the membership-change hop is posted despite overlapping support, and chain snapshot matches that later block rather than the change snapshot.
 
 #### <a id="req-sp-10-jmvhtb.t6"></a>`REQ-SP-10-JMVHTB.T6`
 
@@ -1193,11 +1198,11 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-10-jmvhtb.t6.p1"></a>`REQ-SP-10-JMVHTB.T6.P1` — A sync-only observer accepts overlapping compact proof, stores shared block hashes matching responder and reconstructs the same canonically valid milestone runs.
 
-#### <a id="req-sp-9-rnxp56.t6"></a>`REQ-SP-9-RNXP56.T6`
+#### <a id="req-sp-9-v7xh7j.t6"></a>`REQ-SP-9-V7XH7J.T6`
 
 **Requirements / invariants:**
 
-[`REQ-SP-9-RNXP56`](state-proofs.md#req-sp-9-rnxp56)
+[`REQ-SP-9-V7XH7J`](state-proofs.md#req-sp-9-v7xh7j)
 
 **Setup and stimulus:**
 
@@ -1209,45 +1214,45 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 **Required permutations:**
 
-<a id="req-sp-9-rnxp56.t6.p1"></a>`REQ-SP-9-RNXP56.T6.P1` — For an inserted above-anchor hop lacking required confirmations, the earlier-start auditor kills with exactly InvalidStateProof and is not slashed, while newer-start auditors confirm the same dispute and store no counters.
+<a id="req-sp-9-v7xh7j.t6.p1"></a>`REQ-SP-9-V7XH7J.T6.P1` — For an inserted above-anchor hop lacking required confirmations, the earlier-start auditor kills with exactly InvalidStateProof and is not slashed, while newer-start auditors confirm the same dispute and store no counters.
 
-<a id="req-sp-9-rnxp56.t6.p2"></a>`REQ-SP-9-RNXP56.T6.P2` — For an inserted earlier retained run skipping an intermediate height, the earlier-start auditor kills with exactly InvalidStateProof and is not slashed, while newer-start auditors confirm the same dispute and store no counters.
+<a id="req-sp-9-v7xh7j.t6.p2"></a>`REQ-SP-9-V7XH7J.T6.P2` — For an inserted earlier retained run skipping an intermediate height, the earlier-start auditor kills with exactly InvalidStateProof and is not slashed, while newer-start auditors confirm the same dispute and store no counters.
 
-<a id="req-sp-9-rnxp56.t6.p3"></a>`REQ-SP-9-RNXP56.T6.P3` — For a posted earlier-milestone snapshot row substituted with the final head snapshot, the earlier-start auditor kills with exactly InvalidStateProof and is not slashed, while newer-start auditors confirm the same dispute and store no counters.
+<a id="req-sp-9-v7xh7j.t6.p3"></a>`REQ-SP-9-V7XH7J.T6.P3` — For a posted earlier-milestone snapshot row substituted with the final head snapshot, the earlier-start auditor kills with exactly InvalidStateProof and is not slashed, while newer-start auditors confirm the same dispute and store no counters.
 
-<a id="req-sp-9-rnxp56.t6.p4"></a>`REQ-SP-9-RNXP56.T6.P4` — A malformed milestone wholly below the chain anchor is skipped: auditors confirm the dispute, retain their original below-anchor block, never store the forged block and do not slash the submitter.
+<a id="req-sp-9-v7xh7j.t6.p4"></a>`REQ-SP-9-V7XH7J.T6.P4` — A malformed milestone wholly below the chain anchor is skipped: auditors confirm the dispute, retain their original below-anchor block, never store the forged block and do not slash the submitter.
 
-<a id="req-sp-9-rnxp56.t6.p5"></a>`REQ-SP-9-RNXP56.T6.P5` — An omitted-data last run containing undecodable bytes before its interior chain anchor is confirmed by every listed auditor with no stored counter and no submitter slash; the channel resolves.
+<a id="req-sp-9-v7xh7j.t6.p5"></a>`REQ-SP-9-V7XH7J.T6.P5` — An omitted-data last run containing undecodable bytes before its interior chain anchor is confirmed by every listed auditor with no stored counter and no submitter slash; the channel resolves.
 
-<a id="req-sp-9-rnxp56.t6.p6"></a>`REQ-SP-9-RNXP56.T6.P6` — A blind pending auditor confirms the real final head and correct tail using required posted data before gossip restoration; all listed auditors then confirm, store no counter and do not slash the self-removing submitter.
+<a id="req-sp-9-v7xh7j.t6.p6"></a>`REQ-SP-9-V7XH7J.T6.P6` — A blind pending auditor confirms the real final head and correct tail using required posted data before gossip restoration; all listed auditors then confirm, store no counter and do not slash the self-removing submitter.
 
-<a id="req-sp-9-rnxp56.t6.p7"></a>`REQ-SP-9-RNXP56.T6.P7` — A participant initially holding only the anchor height accepts an omitted-data dispute spanning the anchor and unfinalized tail, obtains latest snapshot and application state, and stores no counter despite a pending signer absent from the first block.
+<a id="req-sp-9-v7xh7j.t6.p7"></a>`REQ-SP-9-V7XH7J.T6.P7` — A participant initially holding only the anchor height accepts an omitted-data dispute spanning the anchor and unfinalized tail, obtains latest snapshot and application state, and stores no counter despite a pending signer absent from the first block.
 
-<a id="req-sp-9-rnxp56.t6.p8"></a>`REQ-SP-9-RNXP56.T6.P8` — A pending participant initially holding only anchor height accepts an omitted-data anchored tail, persists latest snapshot and application state, stores no counter and remains pending.
+<a id="req-sp-9-v7xh7j.t6.p8"></a>`REQ-SP-9-V7XH7J.T6.P8` — A pending participant initially holding only anchor height accepts an omitted-data anchored tail, persists latest snapshot and application state, stores no counter and remains pending.
 
-<a id="req-sp-9-rnxp56.t6.p9"></a>`REQ-SP-9-RNXP56.T6.P9` — With last-run head above the chain anchor and signatures from every required peer including pending joiner, chain omission permission is true; blind participant and pending auditor accept and recover the latest tail state from their own final head.
+<a id="req-sp-9-v7xh7j.t6.p9"></a>`REQ-SP-9-V7XH7J.T6.P9` — With last-run head above the chain anchor and signatures from every required peer including pending joiner, chain omission permission is true; blind participant and pending auditor accept and recover the latest tail state from their own final head.
 
-<a id="req-sp-9-rnxp56.t6.p10"></a>`REQ-SP-9-RNXP56.T6.P10` — When a pending signer makes omission impermissible, auditors accept the posted-data dispute; a direct copy marked unposted instead returns the availability counter, while normal resolution slashes the original block offender.
+<a id="req-sp-9-v7xh7j.t6.p10"></a>`REQ-SP-9-V7XH7J.T6.P10` — When a pending signer makes omission impermissible, auditors accept the posted-data dispute; a direct copy marked unposted instead returns the availability counter, while normal resolution slashes the original block offender.
 
-<a id="req-sp-9-rnxp56.t6.p11"></a>`REQ-SP-9-RNXP56.T6.P11` — A lagging-mirror auditor reaches local and chain proof tiers, stores the same after-anchor transition-counter index one as a current auditor, and the dispute is killed with only submitter slashed.
+<a id="req-sp-9-v7xh7j.t6.p11"></a>`REQ-SP-9-V7XH7J.T6.P11` — An auditor whose own finalized state does not accept the proof reaches the chain proof tier, stores the same after-anchor transition-counter index one as an auditor walking from its own finalized state, and the dispute is killed with only submitter slashed.
 
-<a id="req-sp-9-rnxp56.t6.p12"></a>`REQ-SP-9-RNXP56.T6.P12` — With chain anchor at index two inside the last run, lagging and current auditors both store the tail transition counter at original index three; a kill lands and only submitter is slashed.
+<a id="req-sp-9-v7xh7j.t6.p12"></a>`REQ-SP-9-V7XH7J.T6.P12` — With chain anchor at index two inside the last run, an auditor on the chain tier and one on its own finalized state both store the tail transition counter at original index three; a kill lands and only submitter is slashed.
 
-<a id="req-sp-9-rnxp56.t6.p13"></a>`REQ-SP-9-RNXP56.T6.P13` — For a nonauthentic block immediately after an interior anchor, the lagging auditor stores the structure counter at original index three, the dispute is killed and only submitter is slashed.
+<a id="req-sp-9-v7xh7j.t6.p13"></a>`REQ-SP-9-V7XH7J.T6.P13` — For a nonauthentic block immediately after an interior anchor, an auditor on the chain tier stores the structure counter at original index three, the dispute is killed and only submitter is slashed.
 
-<a id="req-sp-9-rnxp56.t6.p14"></a>`REQ-SP-9-RNXP56.T6.P14` — A forged below-chain-anchor block followed by an honest retained tail reaches both local and chain tiers; through kill expiry auditors store no counters, observe no kill and nobody is slashed.
+<a id="req-sp-9-v7xh7j.t6.p14"></a>`REQ-SP-9-V7XH7J.T6.P14` — A forged below-chain-anchor block followed by an honest retained tail reaches the chain tier; through kill expiry auditors store no counters, observe no kill and nobody is slashed.
 
-<a id="req-sp-9-rnxp56.t6.p15"></a>`REQ-SP-9-RNXP56.T6.P15` — A forged below-anchor prefix does not hide an invalid transition two blocks after the anchor: lagging auditor stores the tail transition counter at original index four, a kill lands and only submitter is slashed.
+<a id="req-sp-9-v7xh7j.t6.p15"></a>`REQ-SP-9-V7XH7J.T6.P15` — A forged below-anchor prefix does not hide an invalid transition two blocks after the anchor: an auditor on the chain tier stores the tail transition counter at original index four, a kill lands and only submitter is slashed.
 
-<a id="req-sp-9-rnxp56.t6.p16"></a>`REQ-SP-9-RNXP56.T6.P16` — A proof ending at the chain anchor with a forged block below it reaches both local and chain tiers but remains without counters, kills or slashes through kill expiry.
+<a id="req-sp-9-v7xh7j.t6.p16"></a>`REQ-SP-9-V7XH7J.T6.P16` — A proof ending at the chain anchor with a forged block below it reaches the chain tier but remains without counters, kills or slashes through kill expiry.
 
-<a id="req-sp-9-rnxp56.t6.p17"></a>`REQ-SP-9-RNXP56.T6.P17` — After the same forged below-anchor history, a genuine invalid transition immediately after the chain cutoff produces original index-three transition evidence; a kill lands and only submitter is slashed.
+<a id="req-sp-9-v7xh7j.t6.p17"></a>`REQ-SP-9-V7XH7J.T6.P17` — After the same forged below-anchor history, a genuine invalid transition immediately after the chain cutoff produces original index-three transition evidence; a kill lands and only submitter is slashed.
 
-#### <a id="req-sp-9-rnxp56.t7"></a>`REQ-SP-9-RNXP56.T7`
+#### <a id="req-sp-9-v7xh7j.t7"></a>`REQ-SP-9-V7XH7J.T7`
 
 **Requirements / invariants:**
 
-[`REQ-SP-9-RNXP56`](state-proofs.md#req-sp-9-rnxp56)
+[`REQ-SP-9-V7XH7J`](state-proofs.md#req-sp-9-v7xh7j)
 
 **Setup and stimulus:**
 
@@ -1259,33 +1264,33 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 **Required permutations:**
 
-<a id="req-sp-9-rnxp56.t7.p1"></a>`REQ-SP-9-RNXP56.T7.P1` — Audit accepts from its known local final point, produces no counter, and calls neither mirror-anchor nor chain walk.
+<a id="req-sp-9-v7xh7j.t7.p1"></a>`REQ-SP-9-V7XH7J.T7.P1` — Audit accepts from its known local final point, produces no counter, and does not walk the chain.
 
-<a id="req-sp-9-rnxp56.t7.p2"></a>`REQ-SP-9-RNXP56.T7.P2` — Substituting block-one snapshot for the posted block-zero milestone snapshot makes audit reject with InvalidStateProof after one mirror walk and one chain walk.
+<a id="req-sp-9-v7xh7j.t7.p2"></a>`REQ-SP-9-V7XH7J.T7.P2` — Substituting block-one snapshot for the posted block-zero milestone snapshot makes audit reject with InvalidStateProof after one chain walk.
 
-<a id="req-sp-9-rnxp56.t7.p3"></a>`REQ-SP-9-RNXP56.T7.P3` — A missing participant-change block required to establish the local final point makes audit throw before any mirror-anchor or chain walk and produce no counter.
+<a id="req-sp-9-v7xh7j.t7.p3"></a>`REQ-SP-9-V7XH7J.T7.P3` — A missing participant-change block required to establish the local final point makes audit throw before any chain walk and produce no counter.
 
-<a id="req-sp-9-rnxp56.t7.p4"></a>`REQ-SP-9-RNXP56.T7.P4` — After the local mirror cannot establish a consumed-inbound hop, a chain transport failure makes audit throw with no counter.
+<a id="req-sp-9-v7xh7j.t7.p4"></a>`REQ-SP-9-V7XH7J.T7.P4` — After the local final point cannot establish a consumed-inbound hop, a chain transport failure makes audit throw with no counter.
 
-<a id="req-sp-9-rnxp56.t7.p5"></a>`REQ-SP-9-RNXP56.T7.P5` — An unproven prefix below the local final point is skipped: trusted-start walk accepts without mirror-anchor or chain walk and without counter.
+<a id="req-sp-9-v7xh7j.t7.p5"></a>`REQ-SP-9-V7XH7J.T7.P5` — An unproven prefix below the local final point is skipped: trusted-start walk accepts without a chain walk and without counter.
 
-<a id="req-sp-9-rnxp56.t7.p6"></a>`REQ-SP-9-RNXP56.T7.P6` — An unproven prefix above the genesis trusted start produces InvalidStateProof pointing inside that prefix without a block index; canonical step verification accepts it, and the auditor kills the dispute and slashes submitter.
+<a id="req-sp-9-v7xh7j.t7.p6"></a>`REQ-SP-9-V7XH7J.T7.P6` — An unproven prefix above the genesis trusted start produces InvalidStateProof pointing inside that prefix without a block index; canonical step verification accepts it, and the auditor kills the dispute and slashes submitter.
 
-<a id="req-sp-9-rnxp56.t7.p7"></a>`REQ-SP-9-RNXP56.T7.P7` — When no tier can supply a forged hop snapshot, the auditor holds no block at that height and auditing data is omitted, audit throws for missing milestone snapshots without a counter.
+<a id="req-sp-9-v7xh7j.t7.p7"></a>`REQ-SP-9-V7XH7J.T7.P7` — When no tier can supply a forged hop snapshot, the auditor holds no block at that height and auditing data is omitted, audit throws for missing milestone snapshots without a counter.
 
-<a id="req-sp-9-rnxp56.t7.p8"></a>`REQ-SP-9-RNXP56.T7.P8` — A pending auditor lacking the proved final state accepts verified posted state bytes, produces no counter, and holds full state by the expected hashes at both replay base and hop after audit.
+<a id="req-sp-9-v7xh7j.t7.p8"></a>`REQ-SP-9-V7XH7J.T7.P8` — A pending auditor lacking the proved final state accepts verified posted state bytes, produces no counter, and holds full state by the expected hashes at both replay base and hop after audit.
 
-<a id="req-sp-9-rnxp56.t7.p9"></a>`REQ-SP-9-RNXP56.T7.P9` — Posted finalized-state bytes with the wrong hash are not installed; when the required real replay state is absent, audit throws without a counter and the base state remains absent.
+<a id="req-sp-9-v7xh7j.t7.p9"></a>`REQ-SP-9-V7XH7J.T7.P9` — Posted finalized-state bytes with the wrong hash are not installed; when the required real replay state is absent, audit throws without a counter and the base state remains absent.
 
-<a id="req-sp-9-rnxp56.t7.p10"></a>`REQ-SP-9-RNXP56.T7.P10` — A missed tail with another participant’s real signature substituted for its author signature returns InvalidBlockStructure and stores none of the tail blocks.
+<a id="req-sp-9-v7xh7j.t7.p10"></a>`REQ-SP-9-V7XH7J.T7.P10` — A missed tail with another participant’s real signature substituted for its author signature returns InvalidBlockStructure and stores none of the tail blocks.
 
-<a id="req-sp-9-rnxp56.t7.p11"></a>`REQ-SP-9-RNXP56.T7.P11` — An unrecoverable confirmation signature in the last milestone’s first block returns InvalidStateProof and stores none of the missed tail blocks.
+<a id="req-sp-9-v7xh7j.t7.p11"></a>`REQ-SP-9-V7XH7J.T7.P11` — An unrecoverable confirmation signature in the last milestone’s first block returns InvalidStateProof and stores none of the missed tail blocks.
 
-<a id="req-sp-9-rnxp56.t7.p12"></a>`REQ-SP-9-RNXP56.T7.P12` — With preanchor blocks pruned, current-anchor and genesis-start mirrors both counter the postanchor fault at last-milestone index one; chain eligibility excludes anchor and past-run indices.
+<a id="req-sp-9-v7xh7j.t7.p12"></a>`REQ-SP-9-V7XH7J.T7.P12` — With preanchor blocks pruned, auditors on their own finalized state and on the chain tier both counter the postanchor fault at last-milestone index one; chain eligibility excludes anchor and past-run indices.
 
-<a id="req-sp-9-rnxp56.t7.p13"></a>`REQ-SP-9-RNXP56.T7.P13` — A genesis-linked last milestone containing an invalid preanchor block is accepted by current and lagging auditors without counters; only the lagging auditor needs the canonical chain tier, and every supplied block is challenge-ineligible.
+<a id="req-sp-9-v7xh7j.t7.p13"></a>`REQ-SP-9-V7XH7J.T7.P13` — A genesis-linked last milestone containing an invalid preanchor block is accepted without counters by an auditor on its own finalized state and one on the chain tier; only the latter needs the canonical chain tier, and every supplied block is challenge-ineligible.
 
-<a id="req-sp-9-rnxp56.t7.p14"></a>`REQ-SP-9-RNXP56.T7.P14` — With the anchor inside a milestone containing both a preanchor invalid block and postanchor fault, both current and lagging auditors counter only the postanchor fault at its actual index; anchor and past-run indices are ineligible.
+<a id="req-sp-9-v7xh7j.t7.p14"></a>`REQ-SP-9-V7XH7J.T7.P14` — With the anchor inside a milestone containing both a preanchor invalid block and postanchor fault, auditors on their own finalized state and on the chain tier counter only the postanchor fault at its actual index; anchor and past-run indices are ineligible.
 
 #### <a id="req-sp-7-70emat.t5"></a>`REQ-SP-7-70EMAT.T5`
 
@@ -1321,6 +1326,36 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-7-70emat.t5.p9"></a>`REQ-SP-7-70EMAT.T5.P9` — Standalone milestone finality accepts the authentic block-zero control when its author is the entire supplied threshold set, returning the latest snapshot hash.
 
+<a id="req-sp-7-70emat.t5.p10"></a>`REQ-SP-7-70EMAT.T5.P10` — An under-funded true pointer challenge whose predecessor decode runs out of gas reverts with no verdict: the dispute stays committed and the challenger is not slashed.
+
+<a id="req-sp-7-70emat.t5.p11"></a>`REQ-SP-7-70EMAT.T5.P11` — An under-funded false challenge at a heavy honest block never kills the dispute.
+
+<a id="req-sp-7-70emat.t5.p12"></a>`REQ-SP-7-70EMAT.T5.P12` — An under-funded block-structure challenge whose eligibility read runs out of gas reverts with no verdict.
+
+<a id="req-sp-7-70emat.t5.p13"></a>`REQ-SP-7-70EMAT.T5.P13` — A malformed block whose length field runs past its bytes is judged undecodable without a revert at bounded gas.
+
+<a id="req-sp-7-70emat.t5.p14"></a>`REQ-SP-7-70EMAT.T5.P14` — A pointer challenge at an alias-offset block in the anchor run kills the dispute at bounded gas.
+
+<a id="req-sp-7-70emat.t5.p15"></a>`REQ-SP-7-70EMAT.T5.P15` — A canonical block of every calibrated worst-case shape decodes within its budget.
+
+<a id="req-sp-7-70emat.t5.p16"></a>`REQ-SP-7-70EMAT.T5.P16` — End to end on both chains, an auditor's under-funded kill is mined and reverts in the decode guard with no verdict, an auditor's kill lands, the submitter is slashed and no auditor is.
+
+<a id="req-sp-7-70emat.t5.p17"></a>`REQ-SP-7-70EMAT.T5.P17` — A pointer challenge at a malformed block whose length field runs past its bytes kills the dispute at bounded gas.
+
+<a id="req-sp-7-70emat.t5.p18"></a>`REQ-SP-7-70EMAT.T5.P18` — An under-funded true header challenge whose last block is heavy and names another fork reverts or kills, never slashes the challenger.
+
+<a id="req-sp-7-70emat.t5.p19"></a>`REQ-SP-7-70EMAT.T5.P19` — An under-funded true conflict-with-final-state challenge at a heavy block reverts or kills, never slashes the challenger.
+
+<a id="req-sp-7-70emat.t5.p20"></a>`REQ-SP-7-70EMAT.T5.P20` — An under-funded applied invalid-timestamp proof whose predecessor authenticity check decodes a heavy block reverts or kills, never slashes the challenger.
+
+<a id="req-sp-7-70emat.t5.p21"></a>`REQ-SP-7-70EMAT.T5.P21` — An under-funded true pointer challenge whose run's heavy first block gives the checked run start reverts with no verdict, never slashes the challenger.
+
+<a id="req-sp-7-70emat.t5.p22"></a>`REQ-SP-7-70EMAT.T5.P22` — An under-funded false pointer challenge whose latest-state check decodes a heavy latest block reverts in the decode guard or keeps the dispute and slashes the challenger, never kills the dispute.
+
+<a id="req-sp-7-70emat.t5.p23"></a>`REQ-SP-7-70EMAT.T5.P23` — An under-funded false block-structure challenge at a heavy honest block reverts in the decode guard or keeps the dispute and slashes the challenger, never kills the dispute.
+
+<a id="req-sp-7-70emat.t5.p24"></a>`REQ-SP-7-70EMAT.T5.P24` — An alias-offset block is judged undecodable within its decode budget plus a bounded allowance.
+
 #### <a id="req-sp-10-jmvhtb.t7"></a>`REQ-SP-10-JMVHTB.T7`
 
 **Requirements / invariants:**
@@ -1339,11 +1374,11 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 <a id="req-sp-10-jmvhtb.t7.p1"></a>`REQ-SP-10-JMVHTB.T7.P1` — After a peer suppresses its next block and commits a self-removal dispute carrying that higher block, honest peers observe the commitment without advancing their original-fork active height, then resolve the dispute.
 
-#### <a id="req-sp-8-9zccej.t6"></a>`REQ-SP-8-9ZCCEJ.T6`
+#### <a id="req-sp-8-fbjvpv.t6"></a>`REQ-SP-8-FBJVPV.T6`
 
 **Requirements / invariants:**
 
-[`REQ-SP-8-9ZCCEJ`](state-proofs.md#req-sp-8-9zccej)
+[`REQ-SP-8-FBJVPV`](state-proofs.md#req-sp-8-fbjvpv)
 
 **Setup and stimulus:**
 
@@ -1355,7 +1390,7 @@ The explicit result in each permutation holds; rejected evidence has no unauthor
 
 **Required permutations:**
 
-<a id="req-sp-8-9zccej.t6.p1"></a>`REQ-SP-8-9ZCCEJ.T6.P1` — With block zero and one available but a required signer absent, construction returns one genesis-linked run [0,1]; the canonical walk accepts, replay begins at index zero, and the finalized snapshot remains genesis.
+<a id="req-sp-8-fbjvpv.t6.p1"></a>`REQ-SP-8-FBJVPV.T6.P1` — With block zero and one available but a required signer absent, construction returns one genesis-linked run [0,1]; the canonical walk accepts, replay begins at index zero, and the finalized snapshot remains genesis.
 
 ## Future work
 

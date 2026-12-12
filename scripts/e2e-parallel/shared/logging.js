@@ -302,7 +302,7 @@ function runHeader({
         `Running ${taskCount} task(s) [${composition}]${grep ? ` matching --grep ${JSON.stringify(grep)}` : ""}`
     );
     console.log(
-        `  slots=${slotCount} vmThread=${threadModes.vmThread} sdkThread=${threadModes.sdkThread} targetLoad/core=${targetLoad} schedulerTickMs=${tickMs} memBound=${memBoundGb.toFixed(1)}GB concurrencyCap=${concurrencyCap}`
+        `  slots=${slotCount} vmThread=${threadModes.vmThread} lcThread=${threadModes.lcThread} sdkThread=${threadModes.sdkThread} targetLoad/core=${targetLoad} schedulerTickMs=${tickMs} memBound=${memBoundGb.toFixed(1)}GB concurrencyCap=${concurrencyCap}`
     );
 }
 
@@ -326,6 +326,7 @@ function dryRun({
     console.log(`  browser gates    : ${browserTaskCount}`);
     console.log(`  slots            : ${slotCount}`);
     console.log(`  vmThread         : ${threadModes.vmThread}`);
+    console.log(`  lcThread         : ${threadModes.lcThread}`);
     console.log(`  sdkThread        : ${threadModes.sdkThread}`);
     console.log(`  targetLoad/core  : ${targetLoad}`);
     console.log(

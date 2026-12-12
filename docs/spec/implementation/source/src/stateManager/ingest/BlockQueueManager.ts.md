@@ -19,6 +19,7 @@
 - [`REQ-BLOCK-PIPE-2-PCXNT6` (Complete pre-execution validation)](../../../../../specification/block-progression/block-processing.md#req-block-pipe-2-pcxnt6)
 - [`REQ-RUNTIME-3-VQXW59` (Lifecycle convergence)](../../../../../specification/runtime/execution.md#req-runtime-3-vqxw59)
 - [`REQ-SYNC-4-AWHFPA` (No verdict for a dispute window the chain has not reduced)](../../../../../specification/peer-communication/synchronization.md#req-sync-4-awhfpa)
+- [`REQ-MIRROR-7-W4ADP7` (A chain read that gets no answer is no verdict)](../../../../../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7)
 
 ## UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2
 
@@ -71,3 +72,8 @@ Intake gates, lifetime and drain scheduling
 - [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P59` — an intake-gate sync whose payload fails validation: the sync blacklists the sender and the copy is not queued
 - [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P60` — an absent sender still in its own initial sync answers the intake-gate sync that it is still syncing: one sync request, one counted close, the sender is not blacklisted and the copy is not queued
 - [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P61` — a queued block's source still in its own initial sync answers the expiry probe that it is still syncing: one counted close and no blacklist
+- [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P62` — the queue executor's disputed-fork check fails: the dequeued blocks go back to the queue, each under its queue timeout, and the executor does not throw
+- [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P63` — a queue timeout's disputed-fork check fails: the block goes back to the queue and the timeout runs again after the recheck delay, whose check passes
+- [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P64` — the queue executor's drain check passes and the block validation's disputed-fork check fails: the dequeued block goes back to the queue under its queue timeout, and the executor does not throw
+- [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P65` — a queue timeout's stale-fork check fails after its disputed-fork check passed: the block goes back to the queue and the timeout runs again after the recheck delay, whose check passes
+- [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P66` — the queue executor's block confirmation fails with an error that is no failed chain read of the ingest gate: the dequeued block stays out of the queue and the executor throws, as before

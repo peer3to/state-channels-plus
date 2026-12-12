@@ -1,0 +1,21 @@
+off: 3 usable of 3 runs
+on: 3 usable of 3 runs
+
+| requests per hand | off | on |
+|---|---|---|
+| total | 255.22 (254.29-255.79) | 17.94 (17.70-20.81) |
+
+| class | off | on |
+|---|---|---|
+| nodeBound | 0.00 | 0.00 |
+| nodeBound without eth_estimateGas | 0.00 | 0.00 |
+| lightClientProtocol | 0.00 | 10.87 (10.80-13.56) |
+| answerable | 248.98 (248.05-249.70) | 0.41 (0.33-0.54) |
+| other | 6.23 (6.09-6.24) | 6.67 (6.57-6.72) |
+
+| method | off | on |
+|---|---|---|
+| eth_blockNumber | 6.23 (6.09-6.24) | 6.67 (6.57-6.72) |
+| eth_call | 248.98 (248.05-249.70) | 0.41 (0.33-0.54) |
+| state_getReadProof | 0.00 | 10.87 (10.80-13.56) |
+
