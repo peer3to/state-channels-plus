@@ -1,6 +1,86 @@
-# Per-peer rate limiting implementation plan
+# Technical appendix to per-peer rate limiting
 
 **Draft for discussion.** This accompanies the [design](rate-limiting.md). It describes the current SDK and the work a future implementation would need. No source changes, new requirements or approved thresholds are part of this draft.
+
+## Critical allowances
+
+For receive bytes, send bytes and execution units separately, size the runtime for the maximum supported set of simultaneous remote participants. Include the participant union across membership changes. Give each address a burst `Cᵢ` and a sustained refill `rᵢ`. Bound all additional critical charges together by `Cₒ` and `rₒ`. These cover work outside the participant allowances, such as pending handshakes, concurrent recovery and merged block execution. Count each charge once.
+
+```text
+critical runtime burst  ≥ sum(Cᵢ) + Cₒ
+critical runtime refill ≥ sum(rᵢ) + rₒ
+```
+
+**Why another participant's credit survives.** Start with full buckets. The runtime balance covers the sum of the individual balances and the remaining allowance for other critical work. A successful charge reduces both sides by the same amount. Between charges the runtime refills at least as fast as the sum, and its cap covers the sum of the caps. The runtime therefore cannot refuse an otherwise affordable charge on account of another participant's spending. This argument requires every critical debit to have a bounded source, including work that starts after dispatch.
+
+A runtime burst of 300 in the [three-participant example](rate-limiting.md#2-architecture) would fail. After two participants use 100 each and other work uses 50, the last participant could spend only 50 of its promised 100. A burst of 350 covers all three. Run the same check for sustained refill. Extra capacity in one resource cannot cover a deficit in another.
+
+Validate configurable limits against the profile at setup. Reject insufficient individual allowances, insufficient aggregate limits and combined critical and non-critical demand beyond measured capacity. Preserve the balance relationship during promotion and replacement. A joining address must fit within provisioned capacity even if a departing address has recently spent its share. Do not create fresh runtime credit on membership changes. Keep enforcement off where membership churn or shared work lacks a verified bound.
+
+The argument protects admission credit. It cannot guarantee timely service of already admitted work, prevent traffic arriving on a saturated physical link, or ensure that a sender forwards a particular signature. Validate shared execution, buffering and deadlines separately.
+
+## Accounting and admission
+
+The accounting unit for bandwidth is the SDK frame. Encryption, retransmission and relay overhead can make link usage higher. Receive admission limits what reaches the SDK after the transport delivers data. It cannot recover bandwidth or allocations already spent.
+
+Before authentication, account by transport under the unauthenticated ceiling. After proof, carry spending into the authenticated address account. Concurrent transports share its balances. Keep depleted state across reconnections until refill would restore it. When the identity table is full, refuse new allocations locally before starting more sessions. Evicting a depleted live account would grant a fresh burst.
+
+Authenticated guests share an aggregate guest ceiling as well as their own allowances. Subordinate guest and handshake limits must leave room for active participants, and the supported workload must include legitimate recovery. Role changes do not reset credit. Self-delivery and internal runtime calls do not consume a remote peer's balance.
+
+For each applicable bucket, calculate the available credit from monotonic elapsed time. No refill timer is needed.
+
+```text
+available = min(capacity, previousBalance + elapsedSeconds × refillPerSecond)
+```
+
+| Result    | Condition                                                | Action                                                         |
+| --------- | -------------------------------------------------------- | -------------------------------------------------------------- |
+| Too large | The cost exceeds any applicable capacity.                | Report that this operation can never fit. Waiting cannot help. |
+| Exhausted | The cost fits, but at least one balance is insufficient. | Return immediately to the owner of the operation.              |
+| Admit     | All applicable balances can pay.                         | Deduct from them together.                                     |
+
+A decision covers one stage. Bytes already received remain accounted for if execution is refused. A failed operation still consumed work. A deferred invocation does not pay twice for the same stage.
+
+Charge `max(serializedBytes, minimumFrameCharge)` to account for small frames. Measure the minimum against actual dispatch cost. A supported indivisible frame must fit both the peer and runtime burst limits. Frame-size validation remains independent.
+
+### Execution and outstanding work
+
+Declare costs on the service. A bounded, predictable operation can have a fixed price. For a known amount of variable work use `base + itemCount × perItem` when the count is cheaply available, validated and capped. Work that depends on local history needs a bound on the amount processed in one step. The requested sync height alone cannot supply that bound.
+
+Built-in services would list every endpoint. A new custom service inherits an ordinary default charge and can override the price for a bounded method. For example, a bounded list lookup could declare a base charge and a charge per returned item up to its documented maximum. It shares all existing budgets and gains no privileged access. A default charge cannot constrain arbitrary application code.
+
+Benchmark the declared prices offline. Charging a peer for elapsed wall time would also bill it for unrelated contention and provider delays. Received replies can trigger expensive work of their own. Before requesting a large proof, account for the capacity to receive and verify the bounded result. Before accepting work that requires a reply, account for the space to produce and send it.
+
+Keep rate and occupancy separate. Credits refill with time. Pending calls, retained bytes, proof builders and executing operations occupy resources until completion or cancellation. A queued block can collect contributions from several senders. Charge each copy for its intake and count the merged work once against local execution capacity. For shared execution, use the bounded share for merged work once when scheduling the merged entry. Do not assign the entire shared cost to whichever sender arrived last. Existing source attribution still determines responsibility for signatures. Bound work waiting to run separately from its execution rate.
+
+### Compatibility
+
+The RPC layer has no general version negotiation. Leave enforcement off for any path where silence or a rejection can cost the peer a strike, or where classification is uncertain. For a future compatible request, a correlated overload response could indicate that execution never started. This requires bounded reply capacity and explicit support at both ends. Keep overload separate from a domain result or acknowledgment. An ordinary timeout gives no evidence that signing or submission did not happen.
+
+### Worked examples
+
+1. **Forwarded confirmation.** B forwards C's signature to A in a 12 KiB confirmation. B spends critical send credit for A and A charges critical receive credit to B. C may have no other route to A. Losing that update can trigger an avoidable chain post.
+2. **Expensive call.** At 4 units plus 2 per item, eight items cost 20. With 12 credits available and a capacity of 30 the call is exhausted. At capacity 16 it is too large. Neither result creates a waiting call. A request to prove the latest state needs an independent bound on history before it can be priced this way.
+3. **Live transition during optional traffic.** A peer has 5 non-critical and 20 critical execution credits left. An optional 10-credit update drops. A 15-credit eligible confirmation can proceed if its runtime and byte budgets also fit. A second 15-credit confirmation arriving immediately would exceed the remaining 5. If both are required in a supported burst, that configuration fails validation.
+
+## Supported workload
+
+Publish an SDK operating range for each benchmarked device and transport combination. Use the same range to size honest senders and receivers. Keep the limits local and leave block validity unchanged. The [timestamp rules](../spec/specification/protocol-model/time.md#52-objective-timestamp-validity-fraud-provable) permit successive blocks with equal timestamps. `p2pTime` sets a deadline and supplies no minimum interval between blocks.
+
+| Input                    | How to establish the range                                                                                                                                                   |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Participants and fan-out | Include the participant union, spectators, simultaneous destinations and transport overlap during upgrades. Start by reproducing the documented six-player workload.         |
+| Throughput and burst     | Measure sustained blocks per second and the largest number of distinct blocks contributing traffic in short intervals, including growth on older blocks.                     |
+| Payloads and recovery    | Specify maximum serialized block and proof sizes, simultaneous syncs, history depth, joins, disputes and handshakes. Include proof verification and replay on the requester. |
+| Network and devices      | Measure sustained link throughput, delivery jitter, worker stalls, CPU demand, pending memory and time left to deliver a signature on the slowest supported device.          |
+
+For each class, resource and scope, let `A(T)` be the maximum demand in any interval of length `T`. A bucket with burst capacity `C` and refill rate `r` needs `A(T) ≤ C + rT` for all such intervals. Size aggregate buckets for coincident senders. A one-second average hides shorter bursts.
+
+**Jitter matters.** A sender with a one-frame burst and one frame per second can send at 0 and 1 second. Both frames can arrive in order at 1.10 and 1.11 seconds. An identical receive bucket drops the second. With sender burst `b`, refill `r` and bounded delay variation `J`, arrivals over `T` can reach `b + r(T + J)`. Allow at least `b + rJ` receive burst at the same rate under this model. It assumes no duplication and equal units at both ends. Measure execution bursts again after guard replay.
+
+Size critical budgets for live propagation and the maximum supported concurrent recovery together. Start by testing one recovery alongside continuous live traffic. Require sync to finish before its deadline without delaying any required relay. If that fails, reduce the advertised workload or leave enforcement off for that profile.
+
+Admission alone cannot interrupt a VM call or send a signature ahead of a large write already in flight. Validate deadline and recovery behavior independently. The [traffic calculations](#4-block-traffic-model) give conditional estimates per block. They cannot establish a safe production rate without the other inputs above.
 
 ## Change surface
 
@@ -89,7 +169,7 @@ Multiply broadcasts by `n − 1` destinations. This gives up to `n(n − 1)` aut
 
 At six participants the author can receive up to 25 copies and each other signer up to 26. An author sending six 9,280-byte frames to each destination needs 55,680 bytes per destination and 278,400 bytes in aggregate for this example. Two spectator connections raise the send count from 30 to 42 because [broadcast](../../src/rpc/router/NetworkRpcRouter.ts) iterates open transports. Use actual fan-out during upgrades too.
 
-**Limits of the model.** [Stored merge](../../src/stateManager/ingest/StoredBlockMergeService.ts) reads a copy before awaiting normalization. Verify concurrent growth before relying on monotonic progress. Measure rejoin, replay, forks and delayed growth on older blocks separately. To size buckets, sum all traffic in the [same time window](rate-limiting.md#4-supported-workload), including overlapping recovery and dispute work. Per-block counts alone give no per-second ceiling.
+**Limits of the model.** [Stored merge](../../src/stateManager/ingest/StoredBlockMergeService.ts) reads a copy before awaiting normalization. Verify concurrent growth before relying on monotonic progress. Measure rejoin, replay, forks and delayed growth on older blocks separately. To size buckets, sum all traffic in the [same time window](#supported-workload), including overlapping recovery and dispute work. Per-block counts alone give no per-second ceiling.
 
 ### 5. Lifetimes and shared resources
 
@@ -104,6 +184,8 @@ At six participants the author can receive up to 25 copies and each other signer
 This draft leaves [`OQ-6-4JPNE5`](../spec/specification/open-questions.md#oq-6-4jpne5) open. The existing resource contract is [`REQ-RPC-5-CV1R1Y`](../spec/specification/peer-communication/rpc.md#req-rpc-5-cv1r1y). A typed, non-counted refusal needs an explicit compatibility decision under [`REQ-RPC-8-44XECF`](../spec/specification/peer-communication/rpc.md#req-rpc-8-44xecf) and [`OQ-34-FY08V2`](../spec/specification/open-questions.md#oq-34-fy08v2). In particular, [`REQ-AUTH-4-JWCF71`](../spec/specification/peer-communication/handshake.md#req-auth-4-jwcf71) and [`INV-SYNC-3-A7A2ED`](../spec/specification/peer-communication/synchronization.md#inv-sync-3-a7a2ed) distinguish a counted availability failure from a verdict. A blanket change to timeout treatment would change current behavior. Recheck the authorization and replay rules in [`REQ-RPC-3-ZM9WR5`](../spec/specification/peer-communication/rpc.md#req-rpc-3-zm9wr5) and [`REQ-RPC-4-9VX0B9`](../spec/specification/peer-communication/rpc.md#req-rpc-4-9vx0b9) for each affected method.
 
 Once decisions are made, update affected requirements, planned permutations, source reports, executable tests, verification mappings and audit records together. Nothing in this plan asserts that a proposed behavior has been tested or approved.
+
+Keep the existing relay rule while sizing the first profile. Assess any change to [`OQ-SPEC-RELAY-1-SW2BKP`](../spec/specification/open-questions.md#oq-spec-relay-1-sw2bkp) separately. Use benchmarked SDK defaults without a consensus block-rate limit. Start with a bounded single sync response only if its construction, transmission and verification fit the profile. If they do not, require a separate design for resumable, consistently pinned proof pages before enforcing that path.
 
 ## Calibration and rollout
 
@@ -120,6 +202,9 @@ These are proposed checks for a future implementation.
 | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Exact balance, one unit short, above capacity and idle refill                                     | Admit at the boundary. Distinguish temporary and permanent refusal. Cap refill and avoid partial spending on a failed joint check.                                                         |
 | Optional traffic exhausts each peer or runtime budget                                             | Drop eligible traffic immediately without retention or penalty. Critical bytes and execution remain available. Verify isolation in both directions.                                        |
+| One participant spends its full burst before another sends the last signature                     | The second participant retains its entire critical allowance. Repeat at sustained refill and with concurrent recovery. Check admission, actual delivery time and penalties at both peers.  |
+| Three allowances of 100 plus 50 for other work                                                    | Accept a runtime burst of 350 and reject 349 with all other inputs valid. Repeat for refill and for each resource. Reject overrides outside device capacity.                               |
+| Replacement while the departing address has depleted its credit                                   | Preserve the runtime balance and all continuing participants’ shares. Verify the supported overlap and leave enforcement off if the bound cannot hold.                                     |
 | Closely spaced arrivals after network delay, simultaneous peers and replay                        | Validate the receive burst and aggregate execution budgets independently. No required frame is refused within the supported profile.                                                       |
 | Multibyte and tiny frames across all adapters, custom RPC and loopback                            | Actual serialized byte accounting, one receipt per frame, ordinary default prices and no remote charge for self-delivery.                                                                  |
 | Two transports, authentication, reconnect and last close                                          | No fresh burst during promotion or overlap. Exact transport guards still apply. Pending work settles once under the original deadline.                                                     |
@@ -131,3 +216,10 @@ These are proposed checks for a future implementation.
 | Many peers, guest churn, continuous critical traffic and disposal                                 | Validate aggregate bounds, recovery service, identity state lifetime and zero late sends after teardown.                                                                                   |
 
 The [verification rollup](../spec/verification/requirements.md) currently maps three of eleven RPC resource cases, centered on frame sizes and isolation of oversized traffic. The remaining cases concern distributed load, recovery, pending calls, proof or signaling work and per-peer rate boundaries. Use real SDK services and transports for those tests. Latency and memory gates require the agreed workload and measurements before they can have numeric pass criteria.
+
+## Precedents and alternatives
+
+- [Ethereum consensus networking](https://github.com/ethereum/consensus-specs/blob/master/specs/phase0/p2p-interface.md#what-is-a-typical-rate-limiting-strategy) describes global and peer budgets and chunk pacing. Its delayed replies rely on different timeout semantics. [Lighthouse](https://github.com/sigp/lighthouse/blob/stable/beacon_node/lighthouse_network/src/rpc/rate_limiter.rs) distinguishes requests that can never fit from temporary exhaustion.
+- [Ethereum LES](https://github.com/ethereum/devp2p/blob/master/caps/les.md#client-side-flow-control) prices variable work and exchanges credit information. Local enforcement avoids synchronized balance tracking. [Substrate](https://github.com/paritytech/polkadot-sdk/blob/master/substrate/client/network/sync/src/block_request_handler.rs) bounds both the number of returned blocks and response size.
+- [Bitcoin Core](https://github.com/bitcoin/bitcoin/blob/master/src/net.cpp#L3813-L3831) budgets for fresh block relay while serving history. [CometBFT](https://github.com/cometbft/cometbft/blob/main/p2p/conn/connection.go) schedules packets across prioritized channels. The latter adds machinery that only measured ordering delays could justify here.
+- [libp2p](https://github.com/libp2p/go-libp2p/blob/master/p2p/host/resource-manager/README.md) accounts for live resources across scopes. [Lightning Development Kit](https://github.com/lightningdevkit/rust-lightning/blob/main/lightning/src/ln/peer_handler.rs) delays background gossip when other traffic is pending. A state channel relay may carry unique evidence, so the same drop policy cannot be assumed.
