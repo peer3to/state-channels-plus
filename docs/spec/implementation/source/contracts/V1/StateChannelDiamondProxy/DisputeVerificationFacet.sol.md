@@ -29,6 +29,9 @@
 - [`REQ-LIF-4-SW8GVY` (Every initiated dispute runs through the dispute game and produces a canonical…)](../../../../../specification/settlement/lifecycle.md#req-lif-4-sw8gvy)
 - [`REQ-DIS-11-WQK8P2` (A dispute MUST list on-chain slashes only of participants of its latest state…)](../../../../../specification/disputes/disputes.md#req-dis-11-wqk8p2)
 
+- [`REQ-SM-11-VVP01C` (Application-defined participant insertion)](../../../../../specification/protocol-model/state-machines.md#req-sm-11-vvp01c)
+  Partial: `computeDisputeOutputSnapshotData` takes the reduced snapshot's participants from the state machine unchecked, so refusing the zero address in a consumer's own insertion is integrator-owned and not generically enforced ([`FIND-ZERO-PARTICIPANT-1-YM9RJ6`](../../../../../audit/open-findings.md#find-zero-participant-1-ym9rj6)).
+
 ## UNIT-TEST-DISPUTE-VERIFICATION-FACET-1-PVCKN3
 
 Reduction algebra

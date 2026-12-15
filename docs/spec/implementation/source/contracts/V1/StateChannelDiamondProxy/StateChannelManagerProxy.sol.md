@@ -14,6 +14,7 @@
 - [`REQ-ENFADM-1-V926CA` (Self-submission with pinned state)](../../../../../specification/enforcement/admission-and-funds.md#req-enfadm-1-v926ca)
 - [`REQ-ENFADM-3-6A3BEB` (Custody through the adapter only)](../../../../../specification/enforcement/admission-and-funds.md#req-enfadm-3-6a3beb)
 - [`REQ-ENFADM-4-2NN96F` (Opening terms expire at their deadline)](../../../../../specification/enforcement/admission-and-funds.md#req-enfadm-4-2nn96f)
+- [`REQ-ENFADM-5-4BC624` (Open, join and top-up refuse the zero address as a participant)](../../../../../specification/enforcement/admission-and-funds.md#req-enfadm-5-4bc624)
 - [`REQ-LIF-8-2HDG3A` (Enumerable open-channel lifecycle)](../../../../../specification/settlement/lifecycle.md#req-lif-8-2hdg3a)
 - [`REQ-ENFSM-1-DKJCY2` (Injected context, bounded gas)](../../../../../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2)
 - [`REQ-ENFSM-2-G4HBKG` (Adapter confinement)](../../../../../specification/enforcement/execution-and-consumer.md#req-enfsm-2-g4hbkg)
@@ -31,8 +32,8 @@
 
 Opening and calldata posting
 
-- Setup: Open with valid/dup/zero ids, unanimous and short signatures, atomic and partial deposits, terms at and past their opening deadline, a duplicate open after the deadline; post calldata within/after the window, as non-author, and twice
-- Oracle: Only valid unanimous opens within their deadline store genesis; an open stores the genesis inbound record under the full emitted block's hash; posting guards enforce author/no-overwrite/deadline; with valid unanimous signatures, fewer balances than participants reverts the open with panic `0x32`, and an `address(0)` participant slot reverts at the unanimous signature check; either way no channel opens ([`DEF-1-92NTAG`](../../../../../audit/open-findings.md#def-1-92ntag))
+- Setup: Open with valid/dup/zero ids, a zero-address participant in the terms or in the consumer-built genesis set, unanimous and short signatures, atomic and partial deposits, terms at and past their opening deadline, a duplicate open after the deadline; post calldata within/after the window, as non-author, and twice
+- Oracle: Only valid unanimous opens within their deadline store genesis; an open stores the genesis inbound record under the full emitted block's hash; posting guards enforce author/no-overwrite/deadline; a zero-address participant in the terms or in the genesis set reverts with `ErrorZeroAddressParticipant`; with valid unanimous signatures, fewer balances than participants reverts the open with panic `0x32` and no channel opens ([`DEF-1-92NTAG`](../../../../../audit/open-findings.md#def-1-92ntag))
 
 - [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P1` — valid open
 - [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P2` — duplicate channel id
@@ -44,7 +45,7 @@ Opening and calldata posting
 - [ ] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P8` — partial-deposit open
 - [ ] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P9` — overwrite post revert
 - [ ] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P10` — post-deadline post revert
-- [ ] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P11` — every real participant signs and the `address(0)` slot carries a signature from a key outside the list: the open reverts at the unanimous signature check and no channel opens ([`DEF-1-92NTAG`](../../../../../audit/open-findings.md#def-1-92ntag))
+- [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P11` — every real participant signs and the `address(0)` slot carries a signature from a key outside the list: the open reverts with `ErrorZeroAddressParticipant` before the unanimous signature check
 - [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P12` — duplicate participants rejected
 - [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P13` — partial-deposit open revert carries the count of SUCCESSFUL joins, not the submitted participant count
 - [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P14` — overwrite post revert carries the fork id, transaction count, posting participant and the stored commitment
@@ -58,6 +59,9 @@ Opening and calldata posting
 - [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P22` — a canonical post stores the signed-block/timestamp commitment, including a retry at a previously rejected key
 - [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P24` — an admitted open emits inbound JOIN message data equal to the canonical encoding of each admitted join
 - [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P25` — an open stores the genesis inbound block under the hash of the full emitted block: it is found, it is the snapshot's inbound head at height 1 with the open's deposit total, no participant is pending and the block does not read as uncommitted
+- [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P26` — a unanimously signed open whose consumer adds `address(0)` to the genesis participant set reverts with `ErrorZeroAddressParticipant`
+- [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P27` — the zero address in the first slot of the terms reverts with `ErrorZeroAddressParticipant` and the channel stays closed
+- [x] `UNIT-TEST-MANAGER-PROXY-1-NTYR71.P28` — terms listing the zero address twice revert with `ErrorZeroAddressParticipant`, not `ErrorDuplicateParticipant`
 
 ## UNIT-TEST-MANAGER-PROXY-2-KJRMB8
 

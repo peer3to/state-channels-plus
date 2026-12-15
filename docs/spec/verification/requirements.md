@@ -446,6 +446,9 @@ Specification cases tested: 4/4.
 [`REQ-ENFADM-4-2NN96F` (Opening terms expire at their deadline)](../specification/enforcement/admission-and-funds.md#req-enfadm-4-2nn96f)
 Specification cases tested: 4/4.
 
+[`REQ-ENFADM-5-4BC624` (Open, join and top-up refuse the zero address as a participant)](../specification/enforcement/admission-and-funds.md#req-enfadm-5-4bc624)
+Specification cases tested: 6/6.
+
 [`REQ-ENFDIS-1-8CSA6B` (Window bookkeeping integrity)](../specification/enforcement/dispute-window.md#req-enfdis-1-8csa6b)
 Specification cases tested: 3/9. Untested: T1.P1, T1.P2, T1.P3, T1.P5, T1.P6, T1.P7.
 

@@ -26,6 +26,9 @@
 - [`INV-TRUST-1-6TYWDH` (Every safety-relevant disagreement MUST be resolvable by the chain from…)](../../../../../specification/security/trust-model.md#inv-trust-1-6tywdh)
 - [`REQ-TRUST-1-K5PS99` (Version one uses only objective, deterministic, mathematically verifiable…)](../../../../../specification/security/trust-model.md#req-trust-1-k5ps99)
 
+- [`REQ-SM-11-VVP01C` (Application-defined participant insertion)](../../../../../specification/protocol-model/state-machines.md#req-sm-11-vvp01c)
+  Partial: `isBlockReplayValid` stores the state machine's participants in the resulting snapshot unchecked, so refusing the zero address in a consumer's own insertion is integrator-owned and not generically enforced ([`FIND-ZERO-PARTICIPANT-1-YM9RJ6`](../../../../../audit/open-findings.md#find-zero-participant-1-ym9rj6)).
+
 ## UNIT-TEST-FRAUD-PROOF-FACET-1-BWVNPG
 
 Proof application

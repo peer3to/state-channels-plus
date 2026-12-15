@@ -8,10 +8,12 @@ import {
     ErrorAtLeastTwoParticipantsRequired,
     ErrorDuplicateParticipant,
     ErrorTooManyParticipants,
+    ErrorZeroAddressParticipant,
     RaceConditionChannelAlreadyOpen,
     RaceConditionOpenChannelExpired
 } from "../../../contracts/V1/StateChannelDiamondProxy/Errors.sol";
 import {SelectiveDepositConsumerFacet} from "../harness/SelectiveDepositConsumerFacet.sol";
+import {ZeroGenesisParticipantConsumerFacet} from "../harness/ZeroGenesisParticipantConsumerFacet.sol";
 import "../../../contracts/V1/types/DataTypes.sol";
 
 // test naming: test_<targetFunction>_<property>
@@ -44,6 +46,54 @@ contract StateChannelManagerProxyOpenTest is DiamondHarness {
 
         vm.expectRevert(abi.encodeWithSelector(ErrorDuplicateParticipant.selector, signer));
         diamond.open(confirmation);
+    }
+
+    // The zero address can never sign, so its slot carries a signature from a key
+    // outside the list; open() names the zero address instead of failing on that slot.
+    function test_open_zeroAddressParticipant_reverts() public {
+        address signer = vm.addr(SIGNER_PK);
+        bytes memory encoded = _encodeOpenChannel(signer, address(0));
+
+        OpenChannelConfirmation memory confirmation;
+        confirmation.encodedOpenChannel = encoded;
+        confirmation.signatures = new bytes[](2);
+        confirmation.signatures[0] = _sign(SIGNER_PK, encoded);
+        confirmation.signatures[1] = _sign(SECOND_SIGNER_PK, encoded);
+
+        vm.expectRevert(abi.encodeWithSelector(ErrorZeroAddressParticipant.selector));
+        diamond.open(confirmation);
+    }
+
+    // Two zero entries are refused as the zero address, not as a duplicate.
+    function test_open_twoZeroAddressParticipants_revertsAsZeroAddress() public {
+        address signer = vm.addr(SIGNER_PK);
+        OpenChannel memory oc = abi.decode(_encodeOpenChannel(signer, address(0)), (OpenChannel));
+        oc.participants = new address[](3);
+        oc.participants[0] = signer;
+        oc.balances = new Balance[](3);
+        for (uint256 i = 0; i < 3; i++) {
+            oc.balances[i] = Balance({amount: 500, data: ""});
+        }
+        bytes memory encoded = abi.encode(oc);
+
+        OpenChannelConfirmation memory confirmation;
+        confirmation.encodedOpenChannel = encoded;
+        confirmation.signatures = new bytes[](3);
+        confirmation.signatures[0] = _sign(SIGNER_PK, encoded);
+        confirmation.signatures[1] = _sign(SECOND_SIGNER_PK, encoded);
+        confirmation.signatures[2] = _sign(THIRD_SIGNER_PK, encoded);
+
+        vm.expectRevert(abi.encodeWithSelector(ErrorZeroAddressParticipant.selector));
+        diamond.open(confirmation);
+    }
+
+    // The consumer builds the genesis participants, so a zero address it adds
+    // to valid, unanimously signed terms is refused too.
+    function test_open_zeroAddressGenesisParticipant_reverts() public {
+        vm.etch(address(consumerFacet), address(new ZeroGenesisParticipantConsumerFacet()).code);
+
+        vm.expectRevert(abi.encodeWithSelector(ErrorZeroAddressParticipant.selector));
+        diamond.open(_deadlineOpenConfirmation());
     }
 
     function test_open_inboundJoinMessageDataIsCanonicalJoinEncoding() public {

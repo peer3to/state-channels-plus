@@ -7,6 +7,7 @@
 - [`REQ-ENFADM-1-V926CA` (Self-submission with pinned state)](../../../../../specification/enforcement/admission-and-funds.md#req-enfadm-1-v926ca)
 - [`REQ-ENFADM-2-K6K9SP` (Membership-split correctness)](../../../../../specification/enforcement/admission-and-funds.md#req-enfadm-2-k6k9sp)
 - [`REQ-ENFADM-3-6A3BEB` (Custody through the adapter only)](../../../../../specification/enforcement/admission-and-funds.md#req-enfadm-3-6a3beb)
+- [`REQ-ENFADM-5-4BC624` (Open, join and top-up refuse the zero address as a participant)](../../../../../specification/enforcement/admission-and-funds.md#req-enfadm-5-4bc624)
 - [`INV-ENFADM-1-H53AQY` (Inbound append is the only membership/value entry)](../../../../../specification/enforcement/admission-and-funds.md#inv-enfadm-1-h53aqy)
 - [`REQ-MSG-10-7JS45Q` (Joining MUST carry the joiner's signature plus the full threshold set's…)](../../../../../specification/settlement/cross-layer-messages.md#req-msg-10-7js45q)
   Missing: `_processJoinChannel` does not check that the channel is open; on an unopened channel, or one that closed with no pending join, the threshold set is empty, so this requirement is met only vacuously and a join lands with no co-signature ([`FIND-JOIN-UNOPENED-1-BN4QYM`](../../../../../audit/open-findings.md#find-join-unopened-1-bn4qym)).
@@ -46,3 +47,6 @@ Admission and atomic deposit
 - [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P26` — disputed-fork top-up revert names the rejected channel and the disputed fork as two distinct operands
 - [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P27` — A join targeting the current snapshot passes its guard and deposits for the authorized joiner
 - [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P28` — A same-fork join targeting a different snapshot reverts with both current and submitted snapshot hashes before any deposit
+- [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P29` — a join for `address(0)` submitted as `address(0)` reverts with `ErrorZeroAddressParticipant` without deposit
+- [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P30` — a top-up for `address(0)` submitted as `address(0)` reverts with `ErrorZeroAddressParticipant` without deposit
+- [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P31` — a join for `address(0)` from another account reverts with `ErrorZeroAddressParticipant`, not `ErrorJoinChannelInvalidSubmitter`

@@ -22,6 +22,12 @@ are out of scope. The permutation pool has since been atomized: the former two-s
 are now single-scenario IDs (duplicate vs zero channel id, per-gate join reverts), and each half
 is assigned to its own test below.
 
+An open whose first participant is the zero address, its slot signed by an outsider, must revert
+with `ErrorZeroAddressParticipant` and leave the channel closed.
+A join for the zero address, signed by and submitted from the first signer, must revert with
+`ErrorZeroAddressParticipant` rather than `ErrorJoinChannelInvalidSubmitter`, so the zero-address
+check runs before the submitter check.
+
 ## Tests
 
 - `enumerates successful opens in append order with safe page boundaries`: UNIT-TEST-OPEN-CHANNEL-REGISTRY-1-KFDPM7.P1, REQ-LIF-8-2HDG3A.T1.P1, REQ-LIF-8-2HDG3A.T1.P3
@@ -30,11 +36,13 @@ is assigned to its own test below.
 - `2 participants signatures not inorder - success`: none
 - `2 participants 1 signature - fail`: UNIT-TEST-MANAGER-PROXY-1-NTYR71.P3
 - `2 participants double signature - fail`: none
+- `refuses an open whose first participant is the zero address and leaves the channel closed`: UNIT-TEST-MANAGER-PROXY-1-NTYR71.P27
 - `2 participants wrong encoded openChannel msg - fail`: none
 - `2 participants no signatures - fail`: none
 - `2 participants invalid signature length - fail`: UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P15
 - `forces inbound join message and updates math state machine`: UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P2, REQ-ENFADM-1-V926CA.T1.P4, INV-ENFADM-1-H53AQY.T1.P2, INV-ENFADM-1-H53AQY.T1.P4, UNIT-TEST-SM-ASTATE-5-HYC257.P1, UNIT-TEST-SM-MATH-5-AYZHPG.P1, UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P8, REQ-MSG-11-VS3ZGC.T2.P4
 - `requires the encoded participant to submit the join`: REQ-ENFADM-1-V926CA.T1.P1, UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P6
+- `refuses a join for the zero address before checking its submitter`: REQ-ENFADM-5-4BC624.T1.P5, UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P31
 - `tops up an existing participant without duplicating membership`: INV-ENFADM-1-H53AQY.T1.P5, UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P3
 - `2 participants channelId = 0 - fail`: UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P1
 - `2 participants channel already exists - fail`: UNIT-TEST-MANAGER-PROXY-1-NTYR71.P2

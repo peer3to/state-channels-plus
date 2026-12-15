@@ -81,7 +81,7 @@ application boundary accepts deposits and derives the genesis state; each off-ch
 then observes the canonical open event and initializes the same channel and fork.
 
 `open()` requires a non-zero channel id, opening terms whose deadline has not passed on chain
-([`REQ-ENFADM-4-2NN96F` (Opening terms expire at their deadline)](../enforcement/admission-and-funds.md#req-enfadm-4-2nn96f)), at least two and at most a bounded maximum of participants, no duplicate participants, a signature from **every**
+([`REQ-ENFADM-4-2NN96F` (Opening terms expire at their deadline)](../enforcement/admission-and-funds.md#req-enfadm-4-2nn96f)), at least two and at most a bounded maximum of participants, no duplicate participants and no zero-address participant ([`REQ-ENFADM-5-4BC624`](../enforcement/admission-and-funds.md#req-enfadm-5-4bc624)), a signature from **every**
 listed participant over the encoded `OpenChannel`, and at least two successful deposits. Deposits
 run composably through the application boundary (`depositAssetsComposable`), atomically when
 `OpenChannel.isAtomic` is set. The successful joins become the first inbound message block; the
