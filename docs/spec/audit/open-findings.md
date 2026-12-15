@@ -2996,6 +2996,30 @@ one when the last transport closes`
 ([`UNIT-TEST-ATRANSPORT-1-7DGX9R.P13`](../implementation/source/src/transport/NetworkTransport.ts.md#unit-test-atransport-1-7dgx9r),
 [`REQ-UPG-2-WH7BC7.T1.P6`](../specification/peer-communication/transport-upgrade.md#req-upg-2-wh7bc7.t1.p6)).
 
+<a id="find-rpc-9-mc24ym"></a>
+
+### FIND-RPC-9-MC24YM
+
+**Defect:** Accepted (2026-12-06). A disposing runtime closes its own chain provider with `close`, which
+stops node reconnects and waits at most `CLOSE_ANSWER_TIMEOUT_MS` (5 s) for the requests queued or
+sent, then destroys the provider
+([MultiRpcProvider.ts](../implementation/source/src/evm/p2pRuntime/rpcNodes/MultiRpcProvider.ts.md),
+[`REQ-RUNTIME-3-VQXW59` (Lifecycle convergence)](../specification/runtime/execution.md#req-runtime-3-vqxw59)).
+Two requests still fail under it: one waiting for a node, or on a socket that drops during the wait
+while no other node is connected, is rejected with `NETWORK_ERROR` since no node reconnects; one on a socket that stays silent past
+the bound is rejected by the destroy. When that request is the head read of an ethers transaction
+wait's listener (the gas-usage recorder's `wait(1)`), ethers leaves the rejection unhandled.
+Regressions for the bounded behaviour:
+[`UNIT-TEST-MULTI-RPC-1-SVGGZ5.P77`](../implementation/source/src/evm/p2pRuntime/rpcNodes/MultiRpcProvider.ts.md#unit-test-multi-rpc-1-svggz5),
+[`UNIT-TEST-MULTI-RPC-1-SVGGZ5.P78`](../implementation/source/src/evm/p2pRuntime/rpcNodes/MultiRpcProvider.ts.md#unit-test-multi-rpc-1-svggz5).
+
+**Disposition:** Closed, accepted (Luke, 2026-12-06): the rejection is a residual of node failure
+during the bounded close, stated as an exception in
+[`REQ-RUNTIME-3-VQXW59` (Lifecycle convergence)](../specification/runtime/execution.md#req-runtime-3-vqxw59),
+consistent with his standing decision that the RPC nodes are trusted. Rejected alternative: leave the
+requests the close cancels unsettled, which hangs every caller of such a read and breaks "every
+request settles" in the same requirement.
+
 <a id="find-rpc-8-59fks6"></a>
 
 ### FIND-RPC-8-59FKS6

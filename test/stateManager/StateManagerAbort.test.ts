@@ -4,6 +4,8 @@ import {
     assertAbortUploadsLogsWithinBound,
     assertClockOwnedProviderReleasedOnDispose,
     assertDisposeAfterErrorUploadsVmLogs,
+    assertDisposeClosesProviderAfterHeadRead,
+    assertDisposeEndsAtProviderCloseBound,
     assertDisposeFlushWithinDisposeBound,
     assertProviderShutdownOrder,
     assertVmThreadEndCancelsHeldUpload,
@@ -48,5 +50,11 @@ describe("StateManager abort", function () {
     });
     it("keeps the provider its worker's Clock reads through open on dispose, with no listener left and no reconnects", async function () {
         await assertWorkerClockProviderReleasedOnDispose();
+    });
+    it("answers a transaction wait's head read in flight when disposal closes its own provider, then destroys it", async function () {
+        await assertDisposeClosesProviderAfterHeadRead();
+    });
+    it("completes the disposal at the provider close bound when a node never answers a read on its own provider", async function () {
+        await assertDisposeEndsAtProviderCloseBound();
     });
 });

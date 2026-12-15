@@ -6,7 +6,9 @@ import {
     withIsolatedHardhatNode
 } from "./IsolatedHardhatNode";
 import { RpcNodeProxy } from "./RpcNodeProxy";
-import MultiRpcProvider from "@/evm/p2pRuntime/rpcNodes/MultiRpcProvider";
+import MultiRpcProvider, {
+    CLOSE_ANSWER_TIMEOUT_MS
+} from "@/evm/p2pRuntime/rpcNodes/MultiRpcProvider";
 import RpcNodeProvider, {
     isCannotAnswerNow
 } from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
@@ -45,6 +47,9 @@ import {
  * 250 ms). Time is the test input here.
  */
 const ABSENCE_WINDOW_MS = 1_000;
+
+/** Long enough for a close to start waiting for the requests in flight. */
+const CLOSE_STARTED_MS = 100;
 
 /** The pause between a read's passes over the nodes; short, as the cases wait for every pass. */
 const TEST_PASS_DELAY_MS = 50;
@@ -1297,6 +1302,176 @@ export async function assertStopReconnectingRejectsWaitingRead(): Promise<void> 
 
         expect(isError(await read, "NETWORK_ERROR")).to.equal(true);
     });
+}
+
+export async function assertCloseAnswersTransactionWaitHeadRead(): Promise<void> {
+    await withProxiedNodes(
+        1,
+        async ({ node, proxies: [proxy], nodes, logger }) => {
+            const provider = newProvider(nodes, logger);
+            const sender = await testAccount(node, 0);
+            // unsealed: the wait below ends on the block that mines it
+            const { hash } = await sender.sendTransaction({
+                to: Wallet.createRandom().address,
+                value: NEW_ACCOUNT_VALUE
+            });
+            const pending = await provider.getTransaction(hash);
+            if (!pending) throw new Error(`No pending transaction ${hash}`);
+            const waited = pending.wait();
+            await waitFor(() =>
+                proxy.forwardedMethods.includes("eth_subscribe")
+            );
+            // the head read the wait sends once the block arrives stays unanswered
+            const headReads = proxy.holdReplies("eth_blockNumber");
+            await mineBlocks(node, 1);
+            await waitFor(() => headReads.heldReplies() > 0);
+
+            const rejections = await recordUnhandledRejections(async () => {
+                const closed = provider.close();
+                await sleep(CLOSE_STARTED_MS);
+                headReads.release();
+                await closed;
+            });
+
+            expect(rejections).to.deep.equal([]);
+            expect((await waited)?.hash).to.equal(hash);
+            expect(provider.destroyed).to.equal(true);
+        },
+        { seal: "manual" }
+    );
+}
+
+export async function assertCloseAnswersReadQueuedInSameTurn(): Promise<void> {
+    await withProxiedNodes(1, async ({ nodes, logger }) => {
+        const provider = newProvider(nodes, logger);
+        let read: Promise<number> | undefined;
+
+        const rejections = await recordUnhandledRejections(async () => {
+            // queued by ethers, not yet sent to a node, when close starts
+            read = provider.getBlockNumber();
+            await provider.close();
+        });
+
+        expect(rejections).to.deep.equal([]);
+        expect(await read).to.be.a("number");
+        expect(provider.destroyed).to.equal(true);
+    });
+}
+
+export async function assertCloseDestroysAtOnceWithNothingInFlight(): Promise<void> {
+    await withProxiedNodes(1, async ({ nodes, logger }) => {
+        const provider = newProvider(nodes, logger);
+        // its network check is answered, so nothing is in flight
+        await provider.getNetwork();
+        const sent = provider.requestCount;
+        const startedAt = Date.now();
+
+        await provider.close();
+
+        expect(provider.requestCount).to.equal(sent);
+
+        expect(Date.now() - startedAt).to.be.lessThan(
+            CLOSE_ANSWER_TIMEOUT_MS / 5
+        );
+        expect(provider.destroyed).to.equal(true);
+        expect(nodes.map((rpcNode) => rpcNode.isConnected)).to.deep.equal([
+            false
+        ]);
+    });
+}
+
+export async function assertCloseRejectsReadWaitingForNodeAtOnce(): Promise<void> {
+    await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
+        const provider = newProvider(nodes, logger);
+        const funded = (await testAccount(node, 0)).address;
+        await cutAndWaitForDrop(proxies[0], nodes[0]);
+        await cutAndWaitForDrop(proxies[1], nodes[1]);
+        const sent = provider.requestCount;
+        const read = provider.getBalance(funded).then(
+            () => undefined,
+            (failure: unknown) => failure
+        );
+        // sent, so it waits for a node when close starts
+        await waitFor(() => provider.requestCount > sent);
+        const startedAt = Date.now();
+
+        await provider.close();
+
+        expect(Date.now() - startedAt).to.be.lessThan(
+            CLOSE_ANSWER_TIMEOUT_MS / 5
+        );
+        expect(isError(await read, "NETWORK_ERROR")).to.equal(true);
+        expect(provider.destroyed).to.equal(true);
+    });
+}
+
+export async function assertCloseDestroysAfterBoundOnUnansweredRead(): Promise<void> {
+    await withProxiedNodes(
+        1,
+        async ({ node, proxies: [proxy], nodes, logger }) => {
+            const provider = newProvider(nodes, logger);
+            const funded = (await testAccount(node, 0)).address;
+            proxy.swallowRequests("eth_getBalance");
+            const read = provider.getBalance(funded).then(
+                () => undefined,
+                (failure: unknown) => failure
+            );
+            await waitFor(() =>
+                proxy.forwardedMethods.includes("eth_getBalance")
+            );
+            const startedAt = Date.now();
+
+            await provider.close();
+
+            const closedAfterMs = Date.now() - startedAt;
+            expect(closedAfterMs).to.be.at.least(CLOSE_ANSWER_TIMEOUT_MS);
+            expect(closedAfterMs).to.be.lessThan(CLOSE_ANSWER_TIMEOUT_MS * 2);
+            expect(provider.destroyed).to.equal(true);
+            expect(isError(await read, "UNSUPPORTED_OPERATION")).to.equal(true);
+        }
+    );
+}
+
+export async function assertCloseAnswersReadSentAfterAnAnswer(): Promise<void> {
+    await withProxiedNodes(
+        1,
+        async ({ node, proxies: [proxy], nodes, logger }) => {
+            const provider = newProvider(nodes, logger);
+            const sender = await testAccount(node, 0);
+            const { hash } = await sender.sendTransaction({
+                to: Wallet.createRandom().address,
+                value: NEW_ACCOUNT_VALUE
+            });
+            await mineBlocks(node, 1);
+            const response = await provider.getTransaction(hash);
+            if (!response) throw new Error(`No transaction ${hash}`);
+            // the wait reads the head only once its receipt read is answered
+            const receiptReads = proxy.holdReplies("eth_getTransactionReceipt");
+            let waited: Promise<TransactionReceipt | null> | undefined;
+
+            const rejections = await recordUnhandledRejections(async () => {
+                waited = response.wait(1);
+                await waitFor(() => receiptReads.heldReplies() > 0);
+                const closed = provider.close();
+                // time is the input: close is waiting for the held read by
+                // then, so the head read comes only after its first look
+                await sleep(CLOSE_STARTED_MS);
+                const headReads = proxy.forwardedCount("eth_blockNumber");
+                receiptReads.release();
+                await closed;
+                // the wait counts its confirmations from a head read sent
+                // after the receipt answer; close stopped the heartbeat
+                expect(
+                    proxy.forwardedCount("eth_blockNumber")
+                ).to.be.greaterThan(headReads);
+            });
+
+            expect(rejections).to.deep.equal([]);
+            expect((await waited)?.hash).to.equal(hash);
+            expect(provider.destroyed).to.equal(true);
+        },
+        { seal: "manual" }
+    );
 }
 
 export async function assertTransactionFailsOverAfterFirstNodeForwardedIt(): Promise<void> {
