@@ -403,29 +403,185 @@ describe("OpenChannelNegotiationService", function () {
         expect(result.detachedErrors).to.equal(0);
     });
 
-    it("tx wait rejection remains an error while the target is unopened", async function () {
+    it("tx wait rejection ends a targeted attempt as targeted-failed carrying the error while the target is unopened, with no detached rejection", async function () {
         const result = await probeTargetedNegotiationRaces();
 
         expect(result.unopenedReceiptOutcome).to.equal("targeted-failed");
-        expect(result.unopenedReceiptError).to.contain(
+        // The original error goes to the attempt's owner, which rethrows it
+        // from the connect call; a detached rejection would have no owner and
+        // end the runtime.
+        expect(result.unopenedReceiptOutcomeError).to.contain(
             "targeted receipt failed while unopened"
         );
+        expect(result.unopenedReceiptError).to.equal("");
+        expect(result.unopenedReceiptWarnings).to.deep.equal([
+            {
+                peerAddress: result.unopenedReceiptPeerAddress,
+                mode: "targeted",
+                attemptCurrent: true,
+                error: "targeted receipt failed while unopened"
+            }
+        ]);
         expect(result.unopenedReceiptPeerBlacklisted).to.equal(false);
         expect(result.unopenedReceiptTargetRetained).to.equal(true);
     });
 
-    it("ordinary derived-ID receipt rejection does not become an observed-open handoff", async function () {
+    it("ordinary derived-ID receipt rejection does not become an observed-open handoff, retries, and leaves no detached rejection", async function () {
         const result = await probeTargetedNegotiationRaces();
 
         expect(result.ordinaryReceiptOutcome).to.equal("retry");
-        expect(result.ordinaryReceiptError).to.contain(
-            "ordinary receipt failure"
-        );
+        // A reverted opening retries; a detached rejection would end the
+        // runtime instead.
+        expect(result.ordinaryReceiptError).to.equal("");
+        expect(result.ordinaryReceiptWarnings).to.deep.equal([
+            {
+                peerAddress: result.ordinaryReceiptPeerAddress,
+                mode: "ordinary",
+                attemptCurrent: true,
+                error: "ordinary receipt failure"
+            }
+        ]);
         // The receipt may have failed on our own chain provider, so the peer
         // keeps its standing: no verdict and no strike.
         expect(result.ordinaryReceiptPeerBlacklisted).to.equal(false);
         expect(result.ordinaryReceiptStrikes).to.equal(0);
         expect(result.ordinaryReceiptChannelCleared).to.equal(true);
+    });
+
+    it("a receipt read that fails without proof keeps the signed attempt observing until ChannelOpened or its payload expiry", async function () {
+        const result = await probeTargetedNegotiationRaces();
+
+        // No mined failed receipt and no decoded revert: the opening may
+        // still land, so nothing ends and no one is struck.
+        expect(result.unprovenError).to.equal("");
+        expect(result.unprovenFailureWarnings).to.deep.equal([]);
+        expect(result.unprovenUnknownWarnings).to.deep.equal([
+            {
+                peerAddress: result.unprovenPeerAddress,
+                mode: "ordinary",
+                attemptCurrent: true,
+                error: "chain read failed: no node answered"
+            }
+        ]);
+        expect(result.unprovenAttemptRetained).to.equal(true);
+        expect(result.unprovenChannelRetained).to.equal(true);
+        expect(result.unprovenTransportClosed).to.equal(false);
+        expect(result.unprovenPeerBlacklisted).to.equal(false);
+        expect(result.unprovenStrikes).to.equal(0);
+        // The retained attempt completes when its channel opens, or ends at
+        // its payload expiry when it never does.
+        expect(result.unprovenOpenedOutcome).to.equal("opened");
+        expect(result.unprovenUnopenedRetained).to.equal(true);
+        expect(result.unprovenUnopenedOutcome).to.equal("retry");
+    });
+
+    it("a participants read with no answer on a channel seen open checks again, and a lagging unopened read before the payload expiry ends nothing", async function () {
+        const result = await probeTargetedNegotiationRaces();
+
+        expect(result.seenOpenRetainedAfterNoAnswer).to.equal(true);
+        expect(result.seenOpenRecheckWarnings).to.equal(1);
+        expect(result.seenOpenRetainedAfterLaggingRead).to.equal(true);
+        expect(result.seenOpenTransportClosed).to.equal(false);
+        expect(result.seenOpenStrikes).to.equal(0);
+        expect(result.seenOpenOutcome).to.equal("opened");
+    });
+
+    it("a participants read with no answer before the local signature arms no observation and keeps the attempt", async function () {
+        const result = await probeTargetedNegotiationRaces();
+
+        expect(result.unsignedObservationArmed).to.equal(false);
+        expect(result.unsignedRetained).to.equal(true);
+    });
+
+    it("an opening expiry check whose read gets no answer keeps the attempt and checks again", async function () {
+        const result = await probeTargetedNegotiationRaces();
+
+        expect(result.unprovenExpiryUnansweredRetained).to.equal(true);
+        expect(result.unprovenExpiryRechecked).to.equal(true);
+        // The answered recheck finds the channel unopened and ends it.
+        expect(result.unprovenUnopenedOutcome).to.equal("retry");
+    });
+
+    it("a receipt that fails after its attempt ended is logged as not current and leaves no detached rejection", async function () {
+        const result = await probeTargetedNegotiationRaces();
+
+        // The payload expiry ended the attempt first; the late failure
+        // changes nothing but is still logged.
+        expect(result.staleReceiptExpiryOutcome).to.equal("retry");
+        expect(result.staleReceiptAttemptCleared).to.equal(true);
+        expect(result.staleReceiptError).to.equal("");
+        expect(result.staleReceiptWarnings).to.deep.equal([
+            {
+                peerAddress: result.staleReceiptPeerAddress,
+                mode: "ordinary",
+                attemptCurrent: false,
+                error: "stale receipt failure"
+            }
+        ]);
+    });
+
+    it("an opening whose simulation reverts is never sent, closes with no strike, and retries", async function () {
+        const result = await probeTargetedNegotiationRaces();
+
+        // A counterparty that cannot fund costs this node no reverted open
+        // transaction.
+        expect(result.unfundedOpeningsSent).to.equal(0);
+        expect(result.unfundedOutcome).to.equal("retry");
+        expect(result.unfundedError).to.equal("");
+        expect(result.unfundedWarnings).to.deep.equal([
+            {
+                peerAddress: result.unfundedPeerAddress,
+                mode: "ordinary",
+                attemptCurrent: true,
+                error: "simulated deposit failure"
+            }
+        ]);
+        expect(result.unfundedPeerBlacklisted).to.equal(false);
+        expect(result.unfundedStrikes).to.equal(0);
+        expect(result.unfundedTransportClosed).to.equal(true);
+    });
+
+    it("a targeted opening whose simulation reverts while the target is unopened is never sent and carries the revert", async function () {
+        const result = await probeTargetedNegotiationRaces();
+
+        expect(result.targetedUnfundedSent).to.equal(0);
+        expect(result.targetedUnfundedOutcome).to.equal("targeted-failed");
+        expect(result.targetedUnfundedOutcomeError).to.contain(
+            "simulated targeted deposit failure"
+        );
+        expect(result.targetedUnfundedError).to.equal("");
+        expect(result.targetedUnfundedPeerBlacklisted).to.equal(false);
+        expect(result.targetedUnfundedStrikes).to.equal(0);
+    });
+
+    it("a simulation reporting the channel already open takes the already-open race branch unsent", async function () {
+        const result = await probeTargetedNegotiationRaces();
+
+        expect(result.simulatedOpenSent).to.equal(0);
+        // As a send rejected as already open: an ordinary peer is excluded and
+        // the signed attempt keeps observing the chain.
+        expect(result.simulatedOpenPeerBlacklisted).to.equal(true);
+        expect(result.simulatedOpenAttemptRetained).to.equal(true);
+    });
+
+    it("a simulation that fails without a revert is a local submission failure: nothing is sent and the signed attempt keeps observing", async function () {
+        const result = await probeTargetedNegotiationRaces();
+
+        expect(result.transientRejection).to.equal(
+            "simulation transport failure"
+        );
+        expect(result.transientSent).to.equal(0);
+        expect(result.transientAttemptRetained).to.equal(true);
+        expect(result.transientTransportClosed).to.equal(false);
+        expect(result.transientPeerBlacklisted).to.equal(false);
+        expect(result.transientStrikes).to.equal(0);
+    });
+
+    it("an attempt that ends while its simulation is in flight sends nothing", async function () {
+        const result = await probeTargetedNegotiationRaces();
+
+        expect(result.inFlightOutcome).to.equal("retry");
+        expect(result.inFlightSent).to.equal(0);
     });
 
     it("clears the selected ID after an unsigned ordinary failure and resumes matching", async function () {

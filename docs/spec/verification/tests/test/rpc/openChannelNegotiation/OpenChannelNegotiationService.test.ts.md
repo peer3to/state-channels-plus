@@ -25,8 +25,18 @@ The worker-hosted component probes cover deferred replay, local channel-ID deriv
 - `targeted open during local signature wait skips transaction submission`: REQ-TJOIN-2-MFWADG.T1.P4
 - `negotiation probe settles at the observed-open handoff boundary`: none
 - `tx wait rejection becomes observed-open handoff when the targeted channel opened`: REQ-TJOIN-2-MFWADG.T1.P5
-- `tx wait rejection remains an error while the target is unopened`: none
-- `ordinary derived-ID receipt rejection does not become an observed-open handoff`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P25, REQ-NEG-4-ZQ0985.T1.P18
+- `tx wait rejection ends a targeted attempt as targeted-failed carrying the error while the target is unopened, with no detached rejection`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P32
+- `ordinary derived-ID receipt rejection does not become an observed-open handoff, retries, and leaves no detached rejection`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P25, REQ-NEG-4-ZQ0985.T1.P18
+- `a receipt read that fails without proof keeps the signed attempt observing until ChannelOpened or its payload expiry`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P38, REQ-NEG-4-ZQ0985.T1.P22
+- `a participants read with no answer on a channel seen open checks again, and a lagging unopened read before the payload expiry ends nothing`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P40, REQ-NEG-4-ZQ0985.T1.P22
+- `a participants read with no answer before the local signature arms no observation and keeps the attempt`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P41
+- `an opening expiry check whose read gets no answer keeps the attempt and checks again`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P39, REQ-NEG-4-ZQ0985.T1.P22
+- `a receipt that fails after its attempt ended is logged as not current and leaves no detached rejection`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P31
+- `an opening whose simulation reverts is never sent, closes with no strike, and retries`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P33
+- `a targeted opening whose simulation reverts while the target is unopened is never sent and carries the revert`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P34
+- `a simulation reporting the channel already open takes the already-open race branch unsent`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P35
+- `a simulation that fails without a revert is a local submission failure: nothing is sent and the signed attempt keeps observing`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P37
+- `an attempt that ends while its simulation is in flight sends nothing`: UNIT-TEST-OPEN-NEGOTIATION-SERVICE-1-G73XX2.P36
 - `clears the selected ID after an unsigned ordinary failure and resumes matching`: none
 - `matched negotiation ignores expired matchmaking timeout`: none
 - `submitted opening transaction ignores expired matchmaking timeout`: none
