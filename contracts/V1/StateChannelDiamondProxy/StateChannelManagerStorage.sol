@@ -87,7 +87,11 @@ contract StateChannelManagerStorage {
     // ================== Modifiers ==================
 
     modifier onlySelf() {
-        require(address(this) == msg.sender, "Only self (facet) can call this (diamond) function");
+        _requireSelf();
         _;
+    }
+
+    function _requireSelf() internal view {
+        require(address(this) == msg.sender, "Only self (facet) can call this (diamond) function");
     }
 }

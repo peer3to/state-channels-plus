@@ -481,6 +481,7 @@ describe("parallel forge task discovery", function () {
             "JoinChannelSnapshotGuardTest",
             "MilestoneFinalityFreezeTest",
             "SameForkSnapshotKillPeriodTest",
+            "StateChannelManagerProxyConsumerHooksTest",
             "StateChannelManagerProxyDepositTest",
             "StateChannelManagerProxyMulticallTest",
             "StateChannelManagerProxyOpenTest",
@@ -712,6 +713,7 @@ describe("parallel forge task discovery", function () {
             "^StateChannelManagerProxy"
         );
         expect(tasks.map((task) => task.fullTitle)).to.have.members([
+            "StateChannelManagerProxyConsumerHooksTest",
             "StateChannelManagerProxyDepositTest",
             "StateChannelManagerProxyMulticallTest",
             "StateChannelManagerProxyOpenTest",

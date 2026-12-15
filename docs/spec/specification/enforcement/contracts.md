@@ -46,9 +46,10 @@ state ([`REQ-CONTRACT-ARCH-5-QT17P1`](contracts.md#req-contract-arch-5-qt17p1)).
 | Composition-internal operations | [execution-and-consumer.md](./execution-and-consumer.md)                                                                                                                                                                                                                                               | [state-machines.md](../protocol-model/state-machines.md) (execution), [cross-layer-messages.md](../settlement/cross-layer-messages.md) (asset custody) | Internal only ([`REQ-CONTRACT-ARCH-3-GEGD78`](contracts.md#req-contract-arch-3-gegd78)) |
 | Atomic batching                 | This document: a caller-composed batch executes sequentially with all-or-nothing failure (e.g. upload-and-reduce); a best-effort-last variant keeps the earlier effects when only the final operation fails and reports that failure as an event; batching MUST NOT relax any per-operation validation | This document                                                                                                                                          | Any caller                                                                              |
 
-Consumer-adapter custom operations (integrator-defined deposits, withdrawals, and application
-functions surfaced through the manager boundary) are integrator-owned: the protocol constrains them
-only through the composition rules here and the state-machine contract.
+Consumer-adapter custom operations (integrator-defined application functions surfaced through the
+manager boundary) are integrator-owned: the protocol constrains them only through the composition
+rules here and the state-machine contract. The adapter's composition hooks (deposit, withdraw,
+genesis derivation) are not surfaced ([`REQ-ENFSM-2-G4HBKG` (Adapter confinement)](execution-and-consumer.md#req-enfsm-2-g4hbkg)).
 
 ## Requirements and invariants
 
@@ -104,10 +105,11 @@ trusted caller set.
 
 Rejections distinguish an invalid argument from a lost ordering race against a competing on-chain action
 (an expired deadline, a moved snapshot, an already-reduced window), so a submitter can tell a retryable race
-from a defect. A composition that forwards operations it does not own to the consumer adapter exposes the
-adapter's asset-moving entry points to direct external calls; adapter confinement
-([`REQ-ENFSM-2-G4HBKG` (Adapter confinement)](execution-and-consumer.md#req-enfsm-2-g4hbkg)) then rests on those entry points
-authorizing their own caller.
+from a defect. A composition that forwards operations it does not own to the consumer adapter would expose the
+adapter's asset-moving composition hooks to direct external calls, so the forwarding refuses an external
+call that names one ([`REQ-ENFSM-2-G4HBKG` (Adapter confinement)](execution-and-consumer.md#req-enfsm-2-g4hbkg)); adapter confinement does not rest on each
+integrator authorizing its own caller. The adapter's own custom operations are still forwarded and
+remain integrator-owned.
 
 ## Verification and test plan
 
