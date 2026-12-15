@@ -462,6 +462,7 @@ describe("parallel forge task discovery", function () {
     it("discovers one task per Foundry test contract in the repository test tree", function () {
         const { tasks } = discoverForgeTasks(REPO_TEST_DIR);
         expect(tasks.map((task) => task.fullTitle)).to.have.members([
+            "AStateMachineManagerOnlyTest",
             "AStateMachineStipendTest",
             "DepartedTimeoutCalldataPostedTest",
             "DecodeOutOfGasVerdictTest",

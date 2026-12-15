@@ -101,9 +101,11 @@ contract AStateMachineStipendTest is TimeoutCalldataPostedStaging {
 
     function test_stateTransition_refusesCheapTransitionBelowStipend() public {
         address[] memory participants = _deploy(false);
+        vm.prank(address(diamond));
         stateMachine.setState(_encodedState(participants));
 
         vm.expectPartialRevert(ErrorInsufficientGasForStateTransition.selector);
+        vm.prank(address(diamond));
         stateMachine.stateTransition{gas: UNDERFUNDED_GAS}(
             _transaction(participants[0], abi.encodeCall(MathStateMachine.add, (1)))
         );
@@ -112,9 +114,12 @@ contract AStateMachineStipendTest is TimeoutCalldataPostedStaging {
 
     function test_stateTransition_runsWithItsGasRequirement() public {
         address[] memory participants = _deploy(false);
+        vm.prank(address(diamond));
         stateMachine.setState(_encodedState(participants));
 
-        (bool success,) = stateMachine.stateTransition{gas: stateMachine.getStateTransitionGasRequirement()}(
+        uint256 requirement = stateMachine.getStateTransitionGasRequirement();
+        vm.prank(address(diamond));
+        (bool success,) = stateMachine.stateTransition{gas: requirement}(
             _transaction(participants[0], abi.encodeCall(MathStateMachine.add, (1)))
         );
         assertTrue(success);
@@ -123,10 +128,12 @@ contract AStateMachineStipendTest is TimeoutCalldataPostedStaging {
 
     function test_stateTransition_refusesTheBareBudget() public {
         address[] memory participants = _deploy(false);
+        vm.prank(address(diamond));
         stateMachine.setState(_encodedState(participants));
 
         // The budget itself is not enough: EIP-150 keeps 1/64 of it in the caller.
         vm.expectPartialRevert(ErrorInsufficientGasForStateTransition.selector);
+        vm.prank(address(diamond));
         stateMachine.stateTransition{gas: SM_GAS_LIMIT}(
             _transaction(participants[0], abi.encodeCall(MathStateMachine.add, (1)))
         );
@@ -134,8 +141,10 @@ contract AStateMachineStipendTest is TimeoutCalldataPostedStaging {
 
     function test_stateTransition_guardedTransitionMatchesAddWhenFunded() public {
         address[] memory participants = _deployGuarded();
+        vm.prank(address(diamond));
         stateMachine.setState(_encodedState(participants));
 
+        vm.prank(address(diamond));
         (bool success,) = stateMachine.stateTransition{gas: GUARDED_FUNDED_GAS}(
             _transaction(participants[0], abi.encodeCall(GasHungryMathStateMachine.guardedAdd, ()))
         );
@@ -145,9 +154,11 @@ contract AStateMachineStipendTest is TimeoutCalldataPostedStaging {
 
     function test_stateTransition_refusesGuardedTransitionBelowStipend() public {
         address[] memory participants = _deployGuarded();
+        vm.prank(address(diamond));
         stateMachine.setState(_encodedState(participants));
 
         vm.expectPartialRevert(ErrorInsufficientGasForStateTransition.selector);
+        vm.prank(address(diamond));
         stateMachine.stateTransition{gas: GUARDED_UNDERFUNDED_GAS}(
             _transaction(participants[0], abi.encodeCall(GasHungryMathStateMachine.guardedAdd, ()))
         );
@@ -155,9 +166,11 @@ contract AStateMachineStipendTest is TimeoutCalldataPostedStaging {
 
     function test_stateTransition_bareRevertIsAVerdictWhenFunded() public {
         address[] memory participants = _deploy(true);
+        vm.prank(address(diamond));
         stateMachine.setState(_encodedState(participants));
 
         vm.expectRevert(bytes("AStateMachine - Call failed - result length 0"));
+        vm.prank(address(diamond));
         stateMachine.stateTransition{gas: FUNDED_GAS}(
             _transaction(participants[0], abi.encodeCall(GasHungryMathStateMachine.bareRevert, ()))
         );
@@ -165,9 +178,11 @@ contract AStateMachineStipendTest is TimeoutCalldataPostedStaging {
 
     function test_stateTransition_preservesTheTransitionsError() public {
         address[] memory participants = _deploy(true);
+        vm.prank(address(diamond));
         stateMachine.setState(_encodedState(participants));
 
         vm.expectRevert(bytes("GasHungryMathStateMachine: rejected"));
+        vm.prank(address(diamond));
         stateMachine.stateTransition{gas: FUNDED_GAS}(
             _transaction(participants[0], abi.encodeCall(GasHungryMathStateMachine.failWithReason, ()))
         );
@@ -175,9 +190,11 @@ contract AStateMachineStipendTest is TimeoutCalldataPostedStaging {
 
     function test_stateTransition_refusesOutOfGasBelowStipend() public {
         address[] memory participants = _deploy(true);
+        vm.prank(address(diamond));
         stateMachine.setState(_encodedState(participants));
 
         vm.expectPartialRevert(ErrorInsufficientGasForStateTransition.selector);
+        vm.prank(address(diamond));
         stateMachine.stateTransition{gas: UNDERFUNDED_GAS}(
             _transaction(participants[0], abi.encodeCall(GasHungryMathStateMachine.burn, ()))
         );
@@ -185,9 +202,11 @@ contract AStateMachineStipendTest is TimeoutCalldataPostedStaging {
 
     function test_stateTransition_reportsBudgetExceededWhenFunded() public {
         address[] memory participants = _deploy(true);
+        vm.prank(address(diamond));
         stateMachine.setState(_encodedState(participants));
 
         vm.expectRevert(bytes("AStateMachine - Call failed - result length 0"));
+        vm.prank(address(diamond));
         stateMachine.stateTransition{gas: FUNDED_GAS}(
             _transaction(participants[0], abi.encodeCall(GasHungryMathStateMachine.burn, ()))
         );
@@ -390,7 +409,9 @@ contract AStateMachineStipendTest is TimeoutCalldataPostedStaging {
     // full budget. Storage is cold, as in a later transaction.
     function test_stateTransition_callerPaysForDeletingManyPreviousOutboundMessages() public {
         address[] memory participants = _deployGuarded();
+        vm.prank(address(diamond));
         stateMachine.setState(_encodedState(participants));
+        vm.prank(address(diamond));
         stateMachine.stateTransition{gas: GUARDED_FUNDED_GAS}(
             _transaction(participants[0], abi.encodeCall(GasHungryMathStateMachine.recordExits, (40)))
         );
@@ -403,12 +424,14 @@ contract AStateMachineStipendTest is TimeoutCalldataPostedStaging {
 
         uint256 snapshot = vm.snapshotState();
         vm.cool(address(stateMachine));
+        vm.prank(address(diamond));
         (bool requirementOnly, bytes memory refusal) = address(stateMachine).call{gas: requirement}(call);
         assertFalse(requirementOnly, "the deletion is not paid from the requirement");
         assertEq(bytes4(refusal), ErrorInsufficientGasForStateTransition.selector);
         vm.revertToState(snapshot);
 
         vm.cool(address(stateMachine));
+        vm.prank(address(diamond));
         (bool ok, bytes memory result) = address(stateMachine).call{gas: requirement + 2_000_000}(call);
         assertTrue(ok, "funded for the deletion too, the transition runs");
         (, Message[] memory messages) = abi.decode(result, (bool, Message[]));
@@ -431,7 +454,9 @@ contract AStateMachineStipendTest is TimeoutCalldataPostedStaging {
         bytes32 firstMessages;
         for (uint256 i = 0; i < 3; i++) {
             uint256 snapshot = vm.snapshotState();
+            vm.prank(address(diamond));
             stateMachine.setState(_encodedState(participants));
+            vm.prank(address(diamond));
             stateMachine.stateTransition{gas: GUARDED_FUNDED_GAS}(
                 _transaction(
                     participants[0],
@@ -439,6 +464,7 @@ contract AStateMachineStipendTest is TimeoutCalldataPostedStaging {
                 )
             );
             vm.cool(address(stateMachine));
+            vm.prank(address(diamond));
             (bool success, Message[] memory messages) = stateMachine.stateTransition{gas: GUARDED_FUNDED_GAS}(measured);
             assertTrue(success);
             uint256 cost = GasHungryMathStateMachine(address(stateMachine)).lastTransitionGas();
@@ -459,7 +485,9 @@ contract AStateMachineStipendTest is TimeoutCalldataPostedStaging {
     function testFuzz_applyFraudProofs_leftoverOutboundMessagesNeverFlipHonestVerdict(uint256 gas) public {
         gas = bound(gas, 100_000, GUARDED_FUNDED_GAS);
         address[] memory participants = _deployGuarded();
+        vm.prank(address(diamond));
         stateMachine.setState(_encodedState(participants));
+        vm.prank(address(diamond));
         stateMachine.stateTransition{gas: GUARDED_FUNDED_GAS}(
             _transaction(participants[0], abi.encodeCall(GasHungryMathStateMachine.recordMessages, (20, 256)))
         );
@@ -472,10 +500,13 @@ contract AStateMachineStipendTest is TimeoutCalldataPostedStaging {
 
     function test_stateTransition_reportsOnlyThisTransitionsMessagesAfterALongerList() public {
         address[] memory participants = _deploy(true);
+        vm.prank(address(diamond));
         stateMachine.setState(_encodedState(participants));
+        vm.prank(address(diamond));
         stateMachine.stateTransition{gas: FUNDED_GAS}(
             _transaction(participants[0], abi.encodeCall(GasHungryMathStateMachine.recordExits, (3)))
         );
+        vm.prank(address(diamond));
         (, Message[] memory messages) = stateMachine.stateTransition{gas: FUNDED_GAS}(
             _transaction(participants[0], abi.encodeCall(GasHungryMathStateMachine.recordExits, (1)))
         );
@@ -490,6 +521,7 @@ contract AStateMachineStipendTest is TimeoutCalldataPostedStaging {
     /// forge-config: default.fuzz.runs = 32
     function testFuzz_stateTransition_grantsFullBudgetForAnyInputSize(uint256 gasOffset, uint256 inputLength) public {
         address[] memory participants = _deploy(true);
+        vm.prank(address(diamond));
         stateMachine.setState(_encodedState(participants));
         inputLength = bound(inputLength, 0, 128 * 1024);
         uint256 requirement = stateMachine.getStateTransitionGasRequirement();
@@ -498,6 +530,7 @@ contract AStateMachineStipendTest is TimeoutCalldataPostedStaging {
             participants[0], abi.encodeCall(GasHungryMathStateMachine.recordEntryGas, (new bytes(inputLength)))
         );
 
+        vm.prank(address(diamond));
         (bool ok,) = address(stateMachine).call{gas: gas}(abi.encodeCall(stateMachine.stateTransition, (transaction)));
         if (ok) {
             uint256 entryGas = GasHungryMathStateMachine(address(stateMachine)).lastEntryGas();

@@ -45,3 +45,18 @@ Deferred executor mutex release
 
 - [x] `UNIT-TEST-CONTRACT-EXECUTOR-3-2FRV62.P1` — Three reads issued successively from the prior read resolution return stored value five in order; a free first call finishes in its issue iteration and each later call finishes in a later event-loop iteration
 - [x] `UNIT-TEST-CONTRACT-EXECUTOR-3-2FRV62.P2` — A reverting simulation preserves the local-EVM failure marker and encoded Error(boom), releases its mutex, and lets a read issued from the rejection finish in a later loop iteration with stored value seven
+
+## UNIT-TEST-CONTRACT-EXECUTOR-4-77QXWA
+
+Each call is one transaction
+
+- Setup: Run canonical calls, simulations and a deploy on one executor; read gas from probe contracts that time one SLOAD, and one BALANCE of the origin and of their own address plus a STATICCALL to sha256, and one STATICCALL to an integrator's custom precompile; on an EVM with a custom precompile that throws on demand, call and simulate a contract that writes a slot and then calls it
+- Oracle: The journal's diff list, touched set and height stay at their post-first-call size; every call pays the cold SLOAD, the warm origin, target and built-in precompile access, and the cold custom precompile access; a thrown call rejects, its write is gone, the journal height is 0, and the next call writes and reads normally
+
+- [x] `UNIT-TEST-CONTRACT-EXECUTOR-4-77QXWA.P1` — many canonical calls and simulations leave the journal bookkeeping at its post-first-call size
+- [x] `UNIT-TEST-CONTRACT-EXECUTOR-4-77QXWA.P2` — a deploy leaves the same journal bookkeeping
+- [x] `UNIT-TEST-CONTRACT-EXECUTOR-4-77QXWA.P3` — a slot read in one call is cold in the next
+- [x] `UNIT-TEST-CONTRACT-EXECUTOR-4-77QXWA.P4` — the call's target and the built-in precompiles are warm in every call
+- [x] `UNIT-TEST-CONTRACT-EXECUTOR-4-77QXWA.P5` — an error thrown out of the EVM drops the call's writes, leaves the journal balanced, and later calls work
+- [x] `UNIT-TEST-CONTRACT-EXECUTOR-4-77QXWA.P6` — an integrator's custom precompile is cold in every call
+- [x] `UNIT-TEST-CONTRACT-EXECUTOR-4-77QXWA.P7` — an error thrown out of the EVM inside a simulation drops its writes and leaves the journal balanced

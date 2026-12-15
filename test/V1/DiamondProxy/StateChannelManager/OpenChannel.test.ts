@@ -8,18 +8,15 @@ import {
     createJoinChannelTestObject,
     createOpenChannelTestObject
 } from "@test/test_utils/testHelpers";
-import {
-    StateChannelManagerInterface,
-    MathStateMachine
-} from "@typechain-types";
+import { StateChannelManagerInterface } from "@typechain-types";
 import { JoinChannelStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 import { expect } from "chai";
 import { EventLog } from "ethers";
 import { ethers } from "hardhat";
+import { DEFAULT_MAX_CHANNEL_PARTICIPANTS } from "scripts/V1/deploy";
 
 describe("StateChannelManagerProxy", function () {
     let mathChannelManager: StateChannelManagerInterface;
-    let mathInstance: MathStateMachine;
     let firstSigner: HardhatEthersSigner;
     let secondSigner: HardhatEthersSigner;
     let thirdSigner: HardhatEthersSigner;
@@ -37,7 +34,6 @@ describe("StateChannelManagerProxy", function () {
     beforeEach(async function () {
         const contracts = await deployMathChannelProxyFixture(ethers);
         mathChannelManager = contracts.mathChannelManager;
-        mathInstance = contracts.mathInstance;
 
         const signers = await getSigners(ethers);
         firstSigner = signers.firstSigner;
@@ -408,11 +404,14 @@ describe("StateChannelManagerProxy", function () {
                 initialDeposits + forcedAmount
             );
 
-            await mathInstance
-                .connect(firstSigner)
-                .setState(genesisState as Bytes);
+            // The manager's machine takes writes only from the manager, so
+            // the forced join is applied to an unbound replica, as a peer does.
+            const replica = await (
+                await ethers.getContractFactory("MathStateMachine")
+            ).deploy(500000, DEFAULT_MAX_CHANNEL_PARTICIPANTS);
+            await replica.connect(firstSigner).setState(genesisState as Bytes);
 
-            await mathInstance.connect(firstSigner).processInboundMessage({
+            await replica.connect(firstSigner).processInboundMessage({
                 messageType: forcedMessage.messageType,
                 participant: forcedMessage.participant,
                 balance: {
@@ -422,7 +421,7 @@ describe("StateChannelManagerProxy", function () {
                 data: forcedMessage.data
             });
 
-            const participants = await mathInstance.getParticipants();
+            const participants = await replica.getParticipants();
             expect(participants).to.have.length(3);
             expect(participants).to.include(thirdSigner.address);
             // Only the JOIN the snapshot has not consumed is pending: the
@@ -435,7 +434,7 @@ describe("StateChannelManagerProxy", function () {
                 )
             ).to.deep.equal([thirdSigner.address]);
 
-            const insertedBalance = await mathInstance.getBalance(
+            const insertedBalance = await replica.getBalance(
                 thirdSigner.address
             );
             expect(insertedBalance).to.equal(forcedAmount);

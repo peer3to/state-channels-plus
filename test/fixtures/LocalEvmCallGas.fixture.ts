@@ -3,7 +3,9 @@ import type { MathPeerTestHarness } from "./MathPeerTestHarness";
 import { EvmStateMachine, type AContractExecutor } from "@/evm";
 import { MathStateMachine__factory } from "@typechain-types";
 import type { TransactionStruct } from "@typechain-types/contracts/V1/types/DataTypes";
+import type { ContractFactory } from "ethers";
 import { ethers } from "hardhat";
+import { deploy } from "scripts/V1/deploy";
 
 const machineInterface = MathStateMachine__factory.createInterface();
 
@@ -164,4 +166,72 @@ export async function startWithTransitionBudget(
         }
     });
     return h.channelManager.getStateTransitionReplayGas();
+}
+
+/**
+ * A machine built by `factory` with a transition budget of `budget`,
+ * deployed into `executor` and holding `encodedState`. Returns its address.
+ */
+export async function deployLocalMachineWithState(
+    executor: AContractExecutor,
+    factory: ContractFactory,
+    budget: bigint,
+    encodedState: string
+): Promise<string> {
+    const deployment = await executor.deploy(
+        (await factory.getDeployTransaction(budget, 8)).data
+    );
+    const address = String(deployment.createdAddress);
+    await executor.executeCall(
+        machineInterface.encodeFunctionData("setState", [encodedState]),
+        address
+    );
+    return address;
+}
+
+/**
+ * The manager's replay of `transaction` on chain (`executeStateTransition`)
+ * over a machine built by `factory` with a transition budget of `budget`,
+ * whose storage already holds `encodedState`; its manager reuses the
+ * deployed `facets`. Returns the replay's verdict and post-state.
+ */
+export async function replayOnChain(
+    factory: ContractFactory,
+    budget: bigint,
+    encodedState: string,
+    transaction: TransactionStruct,
+    facets: string[]
+): Promise<{ success: boolean; postState: string }> {
+    const [signer] = await ethers.getSigners();
+    const machine = await factory.connect(signer).deploy(budget, 8);
+    await (
+        await signer.sendTransaction({
+            to: await machine.getAddress(),
+            data: machineInterface.encodeFunctionData("setState", [
+                encodedState
+            ])
+        })
+    ).wait();
+    const { address, contract } = await deploy(
+        await machine.getAddress(),
+        ethers.ZeroAddress,
+        signer,
+        undefined,
+        undefined,
+        undefined,
+        facets
+    );
+    // The manager calls itself; an eth_call from its own address does too.
+    const [success, postState] = contract.interface.decodeFunctionResult(
+        "executeStateTransition",
+        await ethers.provider.call({
+            from: address,
+            to: address,
+            data: contract.interface.encodeFunctionData(
+                "executeStateTransition",
+                [ethers.ZeroHash, encodedState, transaction]
+            )
+        })
+    );
+    return { success: Boolean(success), postState: String(postState) };
 }

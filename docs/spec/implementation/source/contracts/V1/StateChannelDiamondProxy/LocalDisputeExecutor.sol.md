@@ -9,6 +9,7 @@
 - [`INV-MIRROR-1-VAF778` (Single implementation)](../../../../../specification/enforcement/local-mirror.md#inv-mirror-1-vaf778)
 - [`REQ-MIRROR-1-XCY9CB` (Constrained equivalence)](../../../../../specification/enforcement/local-mirror.md#req-mirror-1-xcy9cb)
 - [`REQ-MIRROR-4-YFM94G` (Local evaluation is funded and fails loudly)](../../../../../specification/enforcement/local-mirror.md#req-mirror-4-yfm94g)
+- [`REQ-ENFSM-1-DKJCY2` (Injected context, bounded gas)](../../../../../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2)
 
 ## UNIT-TEST-LOCAL-DISPUTE-EXECUTOR-1-DQQPHH
 
@@ -41,9 +42,9 @@ Gas-capped dispute computation and plain facet delegation
 Local surface and outbound verification
 
 - Setup: Read the executor's generated ABI; deploy the executor through the production factory into a local VM and call `verifyOutboundMessageBlocks` over empty and one-block runs between factory-built snapshots
-- Oracle: The ABI holds exactly the seven functions that run the state machine and no chain getter; an empty run between equal snapshots is valid, a run whose message balances sum to the upper snapshot's withdrawals is valid through the state machine, and a run that does not reach the upper snapshot's outbound head is invalid
+- Oracle: The ABI holds exactly the eight functions that run the state machine and no chain getter; an empty run between equal snapshots is valid, a run whose message balances sum to the upper snapshot's withdrawals is valid through the state machine, and a run that does not reach the upper snapshot's outbound head is invalid
 
-- [x] `UNIT-TEST-LOCAL-DISPUTE-EXECUTOR-3-RMWJ6M.P1` — the ABI declares exactly the seven functions that run the state machine
+- [x] `UNIT-TEST-LOCAL-DISPUTE-EXECUTOR-3-RMWJ6M.P1` — the ABI declares exactly the eight functions that run the state machine
 - [x] `UNIT-TEST-LOCAL-DISPUTE-EXECUTOR-3-RMWJ6M.P2` — the ABI declares no chain getter such as `getStateSnapshot` or `getParticipants`
 - [x] `UNIT-TEST-LOCAL-DISPUTE-EXECUTOR-3-RMWJ6M.P3` — an empty outbound run between equal snapshots is valid
 - [x] `UNIT-TEST-LOCAL-DISPUTE-EXECUTOR-3-RMWJ6M.P4` — an outbound run whose message balances sum to the upper snapshot's total withdrawals is valid

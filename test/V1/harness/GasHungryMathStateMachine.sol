@@ -19,7 +19,7 @@ contract GasHungryMathStateMachine is MathStateMachine {
         MathStateMachine(_gasLimit, _maxChannelParticipants)
     {}
 
-    function burn() public {
+    function burn() public _onlyTransition {
         require(_tx.header.participant == getNextToWrite(), "GasHungryMathStateMachine: only next player");
         uint256 x = 1;
         while (x != 0) {
@@ -30,7 +30,7 @@ contract GasHungryMathStateMachine is MathStateMachine {
     /// `add(1)` after finite work in a guarded sub-call; if the sub-call fails the turn only
     /// advances. Under the full budget the sub-call always succeeds, so an under-funded replay
     /// would succeed with a different state.
-    function guardedAdd() public {
+    function guardedAdd() public _onlyTransition {
         require(_tx.header.participant == getNextToWrite(), "GasHungryMathStateMachine: only next player");
         try this.work{gas: GUARDED_WORK_GAS}() {
             add(1);
@@ -41,7 +41,7 @@ contract GasHungryMathStateMachine is MathStateMachine {
 
     /// `guardedAdd` with an unused input of any size: the input is copied into memory for the
     /// transition's call, so its size must not change how much gas the transition is granted.
-    function guardedAddWithInput(bytes calldata) public {
+    function guardedAddWithInput(bytes calldata) public _onlyTransition {
         guardedAdd();
     }
 
@@ -49,12 +49,12 @@ contract GasHungryMathStateMachine is MathStateMachine {
     /// transition was granted its full budget.
     uint256 public lastEntryGas;
 
-    function recordEntryGas(bytes calldata) public {
+    function recordEntryGas(bytes calldata) public _onlyTransition {
         lastEntryGas = gasleft();
     }
 
     /// Leaves `count` exit messages for the next transition to clear.
-    function recordExits(uint256 count) public {
+    function recordExits(uint256 count) public _onlyTransition {
         for (uint256 i = 0; i < count; i++) {
             ExitChannel memory exitChannel;
             exitChannel.participant = address(uint160(i + 1));
@@ -64,7 +64,7 @@ contract GasHungryMathStateMachine is MathStateMachine {
     }
 
     /// Leaves `count` messages whose data is `dataLength` nonzero bytes.
-    function recordMessages(uint256 count, uint256 dataLength) public {
+    function recordMessages(uint256 count, uint256 dataLength) public _onlyTransition {
         bytes memory data = new bytes(dataLength);
         for (uint256 i = 0; i < dataLength; i++) {
             data[i] = 0x01;
@@ -82,7 +82,7 @@ contract GasHungryMathStateMachine is MathStateMachine {
     /// transition's own cost after different histories.
     uint256 public lastTransitionGas;
 
-    function recordMessagesMeasured(uint256 count, uint256 dataLength) public {
+    function recordMessagesMeasured(uint256 count, uint256 dataLength) public _onlyTransition {
         uint256 start = gasleft();
         recordMessages(count, dataLength);
         lastTransitionGas = start - gasleft();

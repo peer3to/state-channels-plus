@@ -28,7 +28,7 @@ contract MathStateMachine is AStateMachine {
     // ethers Results must be flattened before crossing the port.
     event Roster(address[] participants, uint256[] balances);
 
-    function add(uint256 _number) public returns (uint256) {
+    function add(uint256 _number) public _onlyTransition returns (uint256) {
         require(_tx.header.participant == getNextToWrite(), "MathStateMachine: add only next player can write");
         emit Addition(state.number, _number, state.number + _number);
         emit Roster(state.participants, state.balances);
@@ -37,7 +37,7 @@ contract MathStateMachine is AStateMachine {
         return state.number;
     }
 
-    function insertParticipantOffChain(address participant, uint256 amount) public {
+    function insertParticipantOffChain(address participant, uint256 amount) public _onlyTransition {
         address author = _tx.header.participant;
         require(author == getNextToWrite(), "MathStateMachine: insert only next player can write");
         require(participant != address(0), "MathStateMachine: insert zero participant");
@@ -131,7 +131,7 @@ contract MathStateMachine is AStateMachine {
     }
 
     // Channel-specific function: participant voluntarily leaves the channel and produces an EXIT outbound message.
-    function leaveChannel() public returns (bool) {
+    function leaveChannel() public _onlyTransition returns (bool) {
         require(_tx.header.participant == getNextToWrite(), "MathStateMachine: leaveChannel only next player can leave");
 
         address leavingPlayer = _tx.header.participant;

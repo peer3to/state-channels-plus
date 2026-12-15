@@ -526,7 +526,7 @@ served reduction was reproduced exhausting it.
 and no valid reduction was demonstrated to exceed an on-chain block gas limit. Local out-of-gas does not
 prove on-chain impossibility: the chain transaction can receive a different gas grant. Conversely, increasing
 the local grant or rethrowing the exception is not proof of successful on-chain replay. Existing
-[local EVM gas tests](../verification/tests/test/evm/InvalidStateTransitionError.test.ts.md) concern transition/call-frame
+[local EVM gas tests](../verification/tests/test/evm/EvmDiamondStateMachineVerdicts.test.ts.md) concern transition/call-frame
 failures, not a complete reduction admission-to-settlement guarantee.
 
 **Engineer disposition (Luka, 2026-10-07).** Address this later, not in PR #520. A valid reduction must be
@@ -2861,6 +2861,51 @@ item on it instead of closing or deleting them.
 - the join candidate rule "promote on the canonical event, roll back on reorg" in
   [`OQ-10-04YNC4` (Spectate/join failure-point details)](../specification/open-questions.md#oq-10-04ync4) has no rollback to call.
 
+<a id="find-enfsm-gas-1-1pbrmh"></a>
+
+### FIND-ENFSM-GAS-1-1PBRMH
+
+**Defect:** Known limit, accepted by Luke on 2026-12-06 and again, on the narrower description
+below, on 2026-12-07 (PR #637). The canonical local transition runs in the replay's shape (set the
+state, then run the transition, in one call), but on the local machine's storage, which already
+holds the pre-state, so setting it leaves every slot unchanged. On chain the shared machine holds
+whatever the last replay stored, in any channel. Only the manager writes that machine's state, so
+once the manager is deployed nobody can write its storage outside a replay, but a participant can
+still steer it through legitimate replays in other channels. Between the machine's deployment and
+the manager's (separate transactions in `scripts/V1/deploy.ts`) the machine is unbound: anyone can
+write storage that its state does not rewrite, which persists, or bind it first, which makes the
+manager's deployment revert. Under EIP-2200 a write inside the budget to a slot that
+setting the state changed costs 100 on chain, against 2,900, or 20,000 from zero, locally: local is
+always the stricter side, by up to about 19,900 gas per written slot. Consequences:
+
+- a Byzantine author who steers that storage can make every honest peer judge a block invalid
+  while the chain's replay passes it; the honest disputer's fraud proof then fails and the disputer
+  is slashed;
+- a transition that caps an inner call's gas can reach a different post-state on chain than locally
+  at any distance from its limit, so a fraud proof replayed over steered storage can slash an honest
+  author.
+
+Storage that setting the state clears costs gas outside the budget only, so it changes how much gas
+a replay must carry, never the verdict
+([`REQ-ENFSM-1-DKJCY2` (Injected context, bounded gas)](../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2),
+[`INV-ENFSM-1-762ACD` (Replay from supplied state only)](../specification/enforcement/execution-and-consumer.md#inv-enfsm-1-762acd),
+[EvmDiamondStateMachine.ts](../implementation/source/src/evm/EvmDiamondStateMachine.ts.md),
+[execution-and-consumer view](../implementation/views/enforcement/execution-and-consumer.md)).
+
+**Proposed direction:** Accepted residual (Luke, 2026-12-07). The replay-shaped evaluation removes
+the gap that applies to every transition (the state's slots being unaccessed), and
+[`REQ-ENFSM-1-DKJCY2.T1.P3`](../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2.t1.p3)
+and [`REQ-ENFSM-1-DKJCY2.T1.P29`](../specification/enforcement/execution-and-consumer.md#req-enfsm-1-dkjcy2.t1.p29)
+check agreement when both machines hold the same storage;
+[`INV-ENFSM-1-762ACD.T2`](../specification/enforcement/execution-and-consumer.md#inv-enfsm-1-762acd.t2)
+checks that only the manager writes the shared machine. Luke rejected running each replay on a
+fresh EIP-1167 clone of the machine on 2026-12-07, so the residual stays accepted:
+
+- a clone starts with empty storage, so a machine configured in storage, such as poker's
+  `PokerDiamond` (its routing, facet addresses and gas limit), cannot run as a clone without a refactor;
+- a replay on a clone cost about 7 times as much: 354k gas against 51.6k for MathStateMachine, and an
+  estimated few million for poker, as every state slot is written from zero.
+
 <a id="find-mirror-1-yecyeq"></a>
 
 ### FIND-MIRROR-1-YECYEQ
@@ -3158,7 +3203,9 @@ join.
 [`AStateMachine`](../implementation/source/contracts/V1/AStateMachine.sol.md) hooks (no ambient
 context, canonical serialization and round-trip, complete mapping enumeration, deterministic
 transitions, balance algebra, admission and top-up, and routing `getNextToWriteOf(bytes)` through a
-state-machine diamond, without which every timeout audit throws) have no generic conformance check.
+state-machine diamond, without which every timeout audit throws, and guarding every transition function
+with `_onlyTransition`, without which anyone can write a bound machine's storage) have no generic
+conformance check.
 The protocol trusts every application contract to meet them.
 
 **Proposed direction:** Ship a reusable conformance suite an integrator runs against its own state

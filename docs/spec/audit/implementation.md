@@ -1632,8 +1632,8 @@ recorded decision text (`max(16.7M, getGasLimit)`): the replay term is required,
 every local replay would be refused by the upfront rule above. A local `stateTransition` that the
 machine refuses, whose call frame runs out of gas outside the transition, or whose executor fails is
 a local failure: [EvmDiamondStateMachine.ts](../implementation/source/src/evm/EvmDiamondStateMachine.ts.md)
-rethrows it (`isInvalidStateTransitionError` in
-[evmErrorHandler.ts](../implementation/source/src/utils/evmErrorHandler.ts.md)) and
+runs the transition through `LocalDisputeExecutor.replayStateTransition`, whose shared replay code returns only a
+failure inside the machine as `success: false` and reverts on the others, so they are thrown, and
 [BlockIngestService.ts](../implementation/source/src/stateManager/ingest/BlockIngestService.ts.md)
 restores the state with no fraud proof and no dispute. The accepted residual (the 16.7M
 floor) is recorded under [`REQ-MIRROR-4-YFM94G` (Local evaluation is funded and fails loudly)](../specification/enforcement/local-mirror.md#req-mirror-4-yfm94g)

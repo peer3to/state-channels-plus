@@ -38,7 +38,9 @@ export const DEFAULT_LOCAL_EVM_CALL_GAS_LIMIT = 0xffffffn;
  * input alone exceeds that limit cannot be replayed on-chain either). The
  * requirement is a funding baseline, not a bound on the surrounding work of a
  * dispute call (proof checks, state restoration); a local out-of-gas there
- * falls back to the chain.
+ * falls back to the chain. A local transition also sets its pre-state in
+ * the same call, as the replay does; that grows with the state and must fit
+ * in what the grant leaves, or the transition fails as a local error.
  */
 export function localEvmCallGasLimit(
     disputeExecutionGasLimit: bigint,
@@ -68,6 +70,11 @@ export default class ContractExecutor extends AContractExecutor {
     // Gas granted to every call (see localEvmCallGasLimit).
     private callGasLimit: bigint = DEFAULT_LOCAL_EVM_CALL_GAS_LIMIT;
 
+    // The hardfork's built-in precompiles, warm from the start of every call
+    // as of every transaction on chain. An integrator's custom precompile has
+    // no counterpart on chain, so it is left out.
+    private readonly builtinPrecompiles: string[];
+
     constructor(
         evm: EVM,
         logger?: Logger,
@@ -76,6 +83,15 @@ export default class ContractExecutor extends AContractExecutor {
         super();
         if (options) this.configure(options);
         this.evm = evm;
+        const custom = new Set(
+            ((evm as any)._customPrecompiles ?? []).map(
+                (precompile: { address: EthjsAddress }) =>
+                    precompile.address.toString().slice(2)
+            )
+        );
+        this.builtinPrecompiles = [...evm.precompiles.keys()].filter(
+            (address) => !custom.has(address)
+        );
         this.logger = logger?.child({
             component: "ContractExecutor"
         });
@@ -111,7 +127,7 @@ export default class ContractExecutor extends AContractExecutor {
             });
             return deployment;
         } finally {
-            this.release();
+            await this.release();
         }
     }
 
@@ -127,7 +143,7 @@ export default class ContractExecutor extends AContractExecutor {
         try {
             return await this.executeCallOn(this.evm, data, contractAddress);
         } finally {
-            this.release();
+            await this.release();
         }
     }
 
@@ -152,7 +168,7 @@ export default class ContractExecutor extends AContractExecutor {
                 await evm.journal.revert();
             }
         } finally {
-            this.release();
+            await this.release();
         }
     }
 
@@ -165,9 +181,31 @@ export default class ContractExecutor extends AContractExecutor {
      * (about 30 calls) then blocks the loop for its whole sum. Holding the
      * mutex until a later timer turn queues those requests, and each one
      * starts in its own loop iteration.
+     *
+     * Each call is one transaction, so its journal ends here. The EVM's
+     * journal adds an entry for every committed call frame and only a VM
+     * transaction clears it; driven through `runCall` alone it kept every
+     * frame of the channel's life, and warm slots carried over between calls.
+     * An error thrown out of the EVM (a custom precompile that rejects) skips
+     * the reverts of the frames it left open; they are reverted first, so the
+     * call's writes are dropped and the state manager is back at its base.
      */
-    private release(): void {
-        setTimeout(() => this.mutex.unlock(), 0);
+    private async release(): Promise<void> {
+        try {
+            const journal = this.evm.journal as unknown as {
+                journalHeight: number;
+            };
+            if (journal.journalHeight > 0) {
+                this.logger?.error("EVM call left open frames; reverting", {
+                    openFrames: journal.journalHeight
+                });
+                while (journal.journalHeight > 0)
+                    await this.evm.journal.revert();
+            }
+            this.evm.journal.cleanJournal();
+        } finally {
+            setTimeout(() => this.mutex.unlock(), 0);
+        }
     }
 
     private deployOn(evm: EVM, data: Bytes): Promise<ContractExecutionResult> {
@@ -189,6 +227,12 @@ export default class ContractExecutor extends AContractExecutor {
         data: Bytes,
         options: Parameters<EVM["runCall"]>[0]
     ): Promise<ContractExecutionResult> {
+        // A transaction starts with its origin, its target and the built-in
+        // precompiles warm (EIP-2929); `runCall` alone warms none of them.
+        evm.journal.addAlwaysWarmAddress(EthjsAddress.zero().toString());
+        if (options.to) evm.journal.addAlwaysWarmAddress(options.to.toString());
+        for (const precompile of this.builtinPrecompiles)
+            evm.journal.addAlwaysWarmAddress(precompile);
         const result = await evm.runCall({
             data: ethers.getBytes(data),
             gasLimit: this.callGasLimit,
