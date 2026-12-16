@@ -18,7 +18,9 @@ exercise atomic spending, independent classes, transport replacement, provisiona
 credit, identity pressure, occupied slots and stale or jittered capacity samples.
 The [network cases](../verification/tests/test/e2e/E2E-RpcRateLimiter.test.ts.md)
 observe each refusal stage, reply continuity, handler release and the complete signer
-set of a real three-peer block. These results do not establish production throughput
+set of a real three-peer block. The [socket cases](../verification/tests/test/rpc/NetworkRpcRouter.test.ts.md)
+check a guard rejection before execution and critical reply accounting through settlement.
+These results do not establish production throughput
 or coverage of pending-call, proof and signaling limits.
 
 Keep [`OQ-6-4JPNE5` (P2P gossip rate limiting)](../specification/open-questions.md#oq-6-4jpne5) open.

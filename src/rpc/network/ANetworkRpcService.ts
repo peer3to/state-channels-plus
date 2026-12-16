@@ -1,4 +1,6 @@
 import ANetworkRpcMethods from "./ANetworkRpcMethods";
+import type { RpcHandleMethods } from "./RpcHandleProxy";
+import type { FireAndForgetRpcHandler } from "./RpcHandler";
 import Rpc, { RPC_GUARD_REJECTION_ERROR } from "../Rpc";
 import type { RpcResponse } from "../Rpc";
 import {
@@ -21,11 +23,11 @@ abstract class ANetworkRpcService<
 > {
     /** Only bounded one-way methods that explicitly tolerate loss may opt in. */
     protected readonly bestEffort?: {
-        [K in keyof R as R[K] extends (...args: infer _Args) => infer Result
-            ? [Awaited<Result>] extends [void]
-                ? K
-                : never
-            : never]?: number;
+        [K in keyof RpcHandleMethods<R>]?: RpcHandleMethods<R>[K] extends (
+            ...args: infer _Args
+        ) => FireAndForgetRpcHandler
+            ? number
+            : never;
     };
     logger: Logger;
     protected guards: AGuard[] = [];

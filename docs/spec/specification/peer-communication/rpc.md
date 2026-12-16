@@ -110,7 +110,10 @@ were released at its close ([`REQ-RPC-2-SZDTTM`](rpc.md#req-rpc-2-szdttm)), and 
 6. **Resolve the method.** Resolve only a declared endpoint from the methods object's application-owned
    surface, stopping before both the RPC methods base and the language object base. An unknown, base-owned,
    accessor, or non-function method is a protocol violation.
-7. **Invoke the endpoint.** The endpoint then owns payload decoding, semantic validation,
+7. **Check the delivery rule and invoke the endpoint.** Apply [`REQ-RPC-5-CV1R1Y`](rpc.md#req-rpc-5-cv1r1y)
+   after resolving the method. Dropping an explicitly disposable one-way call on exhaustion
+   consumes the call without invoking the handler or applying a peer consequence.
+   Otherwise the endpoint owns payload decoding, semantic validation,
    authorization, and resource bounding ([`REQ-RPC-1-FF89Z0`](rpc.md#req-rpc-1-ff89z0), [`REQ-RPC-3-ZM9WR5`](rpc.md#req-rpc-3-zm9wr5)). On the request path, a handler
    failure is reported to the caller as a declared error without terminating the session; on the
    one-way path, a handler failure is a session-terminating fault. A handler that ends after its local

@@ -48,3 +48,4 @@ Dispatch-order tail and consequences
 - [x] `UNIT-TEST-ARPC-SERVICE-1-S4T98Z.P27` — guard-response send fails once and disconnects without unhandled rejection
 - [x] `UNIT-TEST-ARPC-SERVICE-1-S4T98Z.P28` — a held join-signature handler released after its worker runtime's cut answers nobody and surfaces no error in the session drain
 - [x] `UNIT-TEST-ARPC-SERVICE-1-S4T98Z.P29` — A rejected guarded request starts no handler and spends no execution units in either class
+- [x] `UNIT-TEST-ARPC-SERVICE-1-S4T98Z.P30` — A disposable notification declaration accepts a one-way method and rejects including a correlated request

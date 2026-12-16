@@ -72,6 +72,11 @@ export function assertCategoryTypes(
     acceptNetwork: (service: ANetworkRpcService<ANetworkRpcMethods>) => void,
     acceptInternal: (service: AInternalRpcService<object>) => void
 ): void {
+    type NotificationCosts<T extends NonNullable<PingService["bestEffort"]>> =
+        T;
+    type AllowedNotification = NotificationCosts<{ ping: 1 }>;
+    // @ts-expect-error - a request cannot opt into silent drops alongside a notification.
+    type InvalidNotification = NotificationCosts<{ ping: 1; sum: 2 }>;
     // @ts-expect-error - unrelated objects do not own an internal runtime root.
     type Unrelated = RuntimeConnection<{ other: string }>;
     // @ts-expect-error - connect requires an internal root, not an arbitrary object.
