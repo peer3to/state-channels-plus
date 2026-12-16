@@ -206,7 +206,7 @@ Items already known to be missing, ahead of the full review.
 [NetworkRpcRouter](../../../src/rpc/router/NetworkRpcRouter.ts) accounts for individual network
 copies and [RpcRateLimiter](../../../src/rpc/router/RpcRateLimiter.ts) separates critical credit
 from optional credit. Profiles may enable drops for explicitly disposable notifications.
-The default profile observes. Network entries charge shared credit when scheduled, including later stored signature merges. This preserves individual spending balances. Size and misconduct checks remain independent.
+The default profile observes. Network entries charge shared credit when scheduled, including later stored signature merges. This preserves individual spending balances. Distinct shared and participant rates cover the modeled burst. Simultaneous required starts can exceed observed concurrency and still proceed. Size and misconduct checks remain independent.
 
 **Residual gap.** Required calls and signature relays continue over budget. An invocation
 count does not bound a proof, queued work, provider wait, VM execution or transport buffering.

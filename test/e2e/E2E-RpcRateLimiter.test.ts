@@ -1,10 +1,7 @@
 import { observationProfile } from "@/rpc/router/RpcRateLimiter";
 import { serializeRpc } from "@/rpc/Rpc";
 import { sleep } from "@/utils";
-import {
-    recordRpcRound,
-    rpcRoundIntervalMs
-} from "@test/fixtures/node/RpcRound";
+import { recordRpcRound, rpcRoundSettings } from "@test/fixtures/node/RpcRound";
 import { PingPongE2EFixture } from "@test/fixtures/PingPongE2EFixture";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -168,22 +165,23 @@ describe("E2E: RpcRateLimiter", function () {
         const participants = harness.peers.map((peer) => peer.address);
         const durationsMs: number[] = [];
         const startsMs: number[] = [];
-        const intervalMs = rpcRoundIntervalMs();
+        const { intervalMs, rounds } = rpcRoundSettings();
+        const blockCount = participants.length * rounds;
         const base = performance.now();
-        for (const peer of harness.peers) {
+        for (let index = 0; index < blockCount; index++) {
             const remaining = intervalMs - (durationsMs.at(-1) ?? intervalMs);
             if (remaining > 0) await sleep(remaining);
             const start = performance.now();
             startsMs.push(start - base);
             for (const { pingService } of controls)
-                pingService.recordPing(String(peer.index)).broadcast();
+                pingService.recordPing(String(index)).broadcast();
             await harness.transition.advanceState({
                 txFn: (contract) => contract.add(1),
                 waitForFinalization: true
             });
             durationsMs.push(performance.now() - start);
         }
-        const expectedDrops = participants.length * (participants.length - 1);
+        const expectedDrops = blockCount * (participants.length - 1);
         await waitFor(async () =>
             (await snapshots()).every(
                 (value, index) =>
@@ -204,7 +202,7 @@ describe("E2E: RpcRateLimiter", function () {
                 if (height === null || height === undefined)
                     throw new Error("Missing tip");
                 return Promise.all(
-                    participants.map(async (_, offset) => {
+                    Array.from({ length: blockCount }, async (_, offset) => {
                         const block = await query
                             .getBlockByHeight(fork, height - offset)
                             .request();
@@ -238,9 +236,19 @@ describe("E2E: RpcRateLimiter", function () {
             expect(after[index].blockWork.stored.started).to.be.greaterThan(
                 before[index].blockWork.stored.started
             );
-            expect(blocks.map((block) => block.author)).to.have.members(
-                participants
-            );
+            for (
+                let offset = 0;
+                offset < blockCount;
+                offset += participants.length
+            ) {
+                const rotation = blocks.slice(
+                    offset,
+                    offset + participants.length
+                );
+                expect(rotation.map((block) => block.author)).to.have.members(
+                    participants
+                );
+            }
             for (const [offset, block] of blocks.entries()) {
                 expect(block.hash).to.equal(views[0][offset].hash);
                 const signers = new Set([
@@ -250,5 +258,43 @@ describe("E2E: RpcRateLimiter", function () {
                 expect([...signers]).to.have.members(participants);
             }
         }
+    });
+
+    it("resumes disposable traffic on the same session after capacity returns without replaying a drop", async function () {
+        await fixture.setup(2, {
+            ...profile,
+            adaptive: {
+                intervalMs: 1000,
+                maxSampleAgeMs: 10000,
+                recoveryStep: 1
+            }
+        });
+        const { harness } = fixture;
+        const sender = fixture.control(harness.getPeer(0)).pingService;
+        const destination = harness.getPeer(1).address;
+        sender.recordPing("paused").sendOne(destination);
+        expect(
+            (await sender.getRateCounters().request()).optional.send.dropped
+        ).to.equal(1);
+        expect(
+            (await sender.sum(1, 2, "required").request(destination)).sum
+        ).to.equal(3);
+
+        await Promise.all(
+            harness.peers.map((peer) =>
+                harness.execOnHost(peer, (sm) => {
+                    sm.p2pManager.rpcRateLimiter.updateCapacity(
+                        performance.now(),
+                        { cpu: 1, memory: 1, send: 1, receive: 1 }
+                    );
+                })
+            )
+        );
+        // A restored budget starts empty. Wait for the two-unit notification to refill.
+        await sleep(Math.ceil(2000 / profile.optional.execute.refill));
+        sender.recordPing("resumed").sendOne(destination);
+        expect(
+            await sender.getReceivedPingNonces().request(destination)
+        ).to.deep.equal(["resumed"]);
     });
 });

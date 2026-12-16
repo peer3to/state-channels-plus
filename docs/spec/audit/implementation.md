@@ -3,7 +3,7 @@
 > **Agent assessment:** In progress.
 > **Engineer disposition:** Pending.
 
-## Network RPC rate accounting — 2026-12-16
+## Network RPC rate accounting — 2026-12-17
 
 The [network router](../../../src/rpc/router/NetworkRpcRouter.ts) retains the original
 traffic class for a correlated reply and records the frame decision before service
@@ -12,7 +12,7 @@ map, guard queues and peer sanctions retain their owners. The [limiter](../../..
 observes ordinary traffic and only enforces explicitly disposable notifications under an
 enabled profile. It counts excess separately from successful debits. Mandatory work can
 therefore exceed the observed allowances. An active handler owns its slot until settlement.
-The [queue](../../../src/stateManager/ingest/BlockQueueManager.ts) charges a network entry once per scheduled attempt to the same overhead allowance as guests. A task cancelled before start consumes no active slot. The elapsed times include asynchronous waits. They cannot establish CPU cost, total queue residence or a delivery deadline.
+The [queue](../../../src/stateManager/ingest/BlockQueueManager.ts) charges a network entry once per scheduled attempt to the same overhead allowance as guests. The critical execution allowance for shared work can differ from the per-peer allowance. The aggregate covers both. Active overlap is counted at the callback, so a busy handler cannot cause an early scheduling excess. The elapsed times include asynchronous waits. They cannot establish CPU cost, total queue residence or a delivery deadline.
 
 Keep [`OQ-6-4JPNE5` (P2P gossip rate limiting)](../specification/open-questions.md#oq-6-4jpne5) open.
 

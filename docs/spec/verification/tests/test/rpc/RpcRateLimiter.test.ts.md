@@ -5,7 +5,7 @@ Exercises: [RpcRateLimiter](../../../../implementation/source/src/rpc/router/Rpc
 
 ## Overview
 
-Exercises the real limiter with explicit time and two wallet addresses. Checks stage outcomes, live occupancy and aggregate counters, including shared block work through rejection, snapshots and concurrent handler admission. The samples describe spare capacity and do not measure device performance.
+Exercises the real limiter with explicit time and two wallet addresses. Checks stage outcomes, live occupancy and aggregate counters, including shared block work through rejection, snapshots and concurrent handler admission. A synthetic minute exercises independent peer and shared credit with coinciding receive bursts. Admission counts exclude scheduling from concurrency. The samples describe spare capacity and do not measure device performance.
 
 ## Tests
 
@@ -31,5 +31,11 @@ Exercises the real limiter with explicit time and two wallet addresses. Checks s
 - `rejects a sampling deadline that cannot accommodate the growth interval`: UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P20
 - `recovers a disposable handler after a temporary execution deficit`: UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P21
 - `charges scheduled block work to overhead while preserving each participant allowance`: UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P22, REQ-RPC-5-CV1R1Y.T1.P16
-- `observes overlapping required block work through rejection and releases both slots`: UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P23
+- `observes overlapping required block work through rejection and releases both slots`: UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P23, REQ-RPC-5-CV1R1Y.T1.P19
 - `shares critical occupancy with handlers and leaves disposable execution independent`: UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P24
+- `fits a handshake and two coincident confirmation bursts before sustaining four blocks per second`: UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P25, REQ-RPC-5-CV1R1Y.T1.P17
+- `refills shared execution independently while protecting the last participant credit`: UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P26
+- `rejects a shared execution rate with no refill`: UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P27
+- `rejects an unsafe aggregate even when each execution budget is a safe integer`: UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P28
+- `counts overlap only at start when a scheduled merge outlives the receiving handler`: UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P29, REQ-RPC-5-CV1R1Y.T1.P18
+- `reports a guest call larger than the shared burst without spending participant credit`: UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P30

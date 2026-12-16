@@ -4,7 +4,7 @@ Test file: [test/e2e/E2E-RpcRateLimiter.test.ts](../../../../../../test/e2e/E2E-
 
 ## Overview
 
-The custom RPC root declares one disposable notification. Two connected peers exercise exact UTF-8 send cost, receive refusal, execution refusal, self-delivery and continued request settlement. Three peers exchange a real block above both critical byte limits. Every stored signer set must include the author and the two confirming peers. A rejected request must release its slot before a later successful call. A rotation of six authors exercises simultaneous optional overload on every receiver while checking all six signature sets on every peer.
+The custom RPC root declares one disposable notification. Two connected peers exercise exact UTF-8 send cost, receive refusal, execution refusal, self-delivery and continued request settlement. Three peers exchange a real block above both critical byte limits. Every stored signer set must include the author and the two confirming peers. A rejected request must release its slot before a later successful call. A rotation of six authors exercises simultaneous optional overload on every receiver while checking all six signature sets on every peer. The recovery case drives the actual host capacity input on both peers, checks request delivery while optional work is paused and verifies only the fresh notification arrives after refill.
 
 ## Tests
 
@@ -14,3 +14,4 @@ The custom RPC root declares one disposable notification. Two connected peers ex
 - `finalizes with all three signatures despite optional drops and over-budget confirmations`: INTEGRATION-TEST-RPC-7-WNN0CC.P4, REQ-RPC-5-CV1R1Y.T1.P14
 - `releases execution occupancy after a rejected peer request`: INTEGRATION-TEST-RPC-7-WNN0CC.P5
 - `finalizes a six-peer rotation while every participant exceeds optional execution credit`: INTEGRATION-TEST-RPC-7-WNN0CC.P6, REQ-RPC-5-CV1R1Y.T1.P3
+- `resumes disposable traffic on the same session after capacity returns without replaying a drop`: INTEGRATION-TEST-RPC-7-WNN0CC.P7, REQ-RPC-5-CV1R1Y.T1.P4

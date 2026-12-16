@@ -5,14 +5,14 @@
 ## Requirements
 
 - [`REQ-RPC-5-CV1R1Y` (Resource bounds)](../../../../../specification/peer-communication/rpc.md#req-rpc-5-cv1r1y)
-  Partial: `beginExecution` counts invocations. Shared block tasks spend overhead and runtime credit at scheduling. Queued processing and stored merges record separate elapsed times. VM, proof and signature costs have no calibrated bounds ([`OQ-6-4JPNE5` (P2P gossip rate limiting)](../../../../../specification/open-questions.md#oq-6-4jpne5)).
+  Partial: `beginExecution` counts invocations. Shared block tasks spend overhead and runtime credit at scheduling. The runtime adds the independently sized execution allowance to all participant shares. Critical concurrency counts actual starts, including excess required work. Queued processing and stored merges record separate elapsed times. VM, proof and signature costs have no calibrated bounds ([`OQ-6-4JPNE5` (P2P gossip rate limiting)](../../../../../specification/open-questions.md#oq-6-4jpne5)).
 
 ## UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE
 
 Check admission, persistence and resource isolation across identity and capacity changes.
 
-- Setup: Supply monotonic timestamps, opaque connection identities, wallet addresses and fixed or adaptive budgets. Hold a handler across refill. Schedule shared work before spending participant credit and overlap two tasks through rejection.
-- Oracle: Compare each decision, release and aggregate count to the available balances. No refused stage spends credit, and no later refusal refunds a completed stage.
+- Setup: Supply monotonic timestamps, opaque connection identities, wallet addresses and fixed or adaptive budgets. Hold a handler across refill. Schedule shared work before spending participant credit and overlap two tasks through rejection. Include five authenticated addresses, coincident arrivals, sustained refill, a smaller guest burst, invalid shared credit and unsafe totals.
+- Oracle: Compare each decision, release and aggregate count to the available balances. No refused stage spends credit, and no later refusal refunds a completed stage. Cancelled or delayed starts cannot inflate active occupancy. Refilling shared credit leaves participant allowances available.
 
 - [x] `UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P1` — admits an exact burst and recovers only after sufficient elapsed time
 - [x] `UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P2` — reports indivisible oversize demand without spending either balance
@@ -38,3 +38,9 @@ Check admission, persistence and resource isolation across identity and capacity
 - [x] `UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P22` — charges scheduled block work to overhead while preserving each participant allowance
 - [x] `UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P23` — observes overlapping required block work through rejection and releases both slots
 - [x] `UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P24` — shares critical occupancy with handlers and leaves disposable execution independent
+- [x] `UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P25` — fits a handshake and two coincident confirmation bursts before sustaining four blocks per second
+- [x] `UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P26` — refills shared execution independently while protecting the last participant credit
+- [x] `UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P27` — rejects a shared execution rate with no refill
+- [x] `UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P28` — rejects an unsafe aggregate even when each execution budget is a safe integer
+- [x] `UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P29` — counts overlap only at start when a scheduled merge outlives the receiving handler
+- [x] `UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P30` — reports a guest call larger than the shared burst without spending participant credit

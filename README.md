@@ -126,10 +126,12 @@ during construction. Enable `enforceBestEffort` only with measured limits.
 The [custom RPC tests](test/e2e/E2E-RpcRateLimiter.test.ts) exercise both ends.
 
 - Supply per-peer `burst` and `refill` per second for each class and stage.
-  Each runtime allows the configured number of remote participants plus one
-  shared allowance for guests, unverified connections and shared block work.
-  `maxIdentities` caps address records. `maxConcurrent` counts executing handlers
-  by class and includes active network block tasks in critical occupancy.
+  The runtime adds the participant allowances and a shared allowance for guests,
+  unverified connections and scheduled network block work. Shared credit defaults
+  to one peer's allowance. Set `criticalExecutionOverhead` to size its execution
+  burst and refill independently. `maxIdentities` caps address records.
+  `maxConcurrent` counts executing handlers by class and includes active network
+  block tasks in critical occupancy.
 - Omit `adaptive` for fixed budgets. For adaptive budgets the host must call
   `p2pManager.rpcRateLimiter.updateCapacity(performance.now(), sample)` with
   spare fractions for `cpu`, `memory`, `send` and `receive`. A missing sample
@@ -141,6 +143,28 @@ The [custom RPC tests](test/e2e/E2E-RpcRateLimiter.test.ts) exercise both ends.
   undeclared notifications retain their delivery rules. Excess creates no
   new queue, retry or peer penalty. Trusted loopback bypasses these budgets.
 
+### Six-peer observation example
+
+The example models four blocks per second, 250 ms of arrival variation and
+one handshake per connection. One sender contributes up to six 9,280-byte
+frames per block. All five senders together contribute up to 26 copies.
+A receive burst covers two blocks arriving together. The handshake adds
+572 bytes per direction and two handler starts per peer.
+
+| Critical resource | Burst | Refill per second |
+| --- | ---: | ---: |
+| Send bytes per peer | 56,252 | 222,720 |
+| Receive bytes per peer | 111,932 | 222,720 |
+| Handler calls per peer | 14 | 24 |
+| Shared execution units | 62 | 104 |
+| Runtime execution units | 132 | 224 |
+
+The shared burst covers 52 scheduled attempts plus ten handshake calls.
+The runtime covers five individual shares and the shared burst. These
+figures exclude overlapping recovery, extra transports and additional guests.
+The protocol sets no minimum block spacing. This example does not establish
+a production limit.
+
 ### Measuring block work
 
 `snapshot().blockWork` counts one unit per scheduled network block task, separate
@@ -149,7 +173,11 @@ when multiple peers contributed signatures to the same entry. A restored entry
 costs another unit if scheduled again. `queued` tracks queue executions and
 `stored` tracks separately scheduled signature merges. Both record starts, the
 longest scheduling delay and elapsed time including waits. They do not measure
-CPU time. A cancelled timer never starts or occupies a slot.
+CPU time. A cancelled timer never starts or occupies a slot. The
+`criticalConcurrency` snapshot reports the peak combined number of active
+handlers and block tasks and the number of actual starts above `maxConcurrent`.
+A merge scheduled while a handler is busy might start after that handler exits.
+Count concurrency separately from scheduling credit.
 
 Run a paced rotation on one distributed worker hosting all six SDK peers.
 The runner returns task timing and resource metrics.
@@ -167,7 +195,9 @@ BENCH_RPC_FILE="$PWD/rotation.json" BENCH_RPC_INTERVAL_MS=500 \
   yarn test:parallel --cost-cache-read-only --grep 'finalizes a six-peer rotation'
 ```
 
-Use 1000, 500 or 250 ms between attempted starts, or 0 for no pacing. Each
+Use 1000, 500 or 250 ms between attempted starts, or 0 for no pacing.
+Set `BENCH_RPC_ROUNDS=3` for 18 writes across three full rotations. For
+remote runs also pass `--forward-env BENCH_RPC_ROUNDS`. Each
 write waits for finalization before the next. The trace includes actual starts,
 elapsed times, counters before and after the rotation and counts of stored blocks
 with on-chain timestamps. A short run with the math contract cannot establish

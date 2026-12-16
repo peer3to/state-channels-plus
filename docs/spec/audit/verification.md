@@ -11,7 +11,7 @@ scores are what they are** and which lever moves each one.
 
 The simplification coverage uses real pre-deployment ports, authenticated host probes, factory-built blocks, actual provider loading and real logger stores. The full distributed gate passed all 1,987 runnable cases; Node and browser typechecks and both real browser gates passed. The review follow-up passed all 1,987 cases again in run-1653 after the separate import-order cleanup; the focused dependency/storage/manager run passed 125 cases. Existing skipped cases and unassigned specification permutations remain gaps, not evidence. New declarations have exact component permutations; moved declarations retain their existing claims only where the actual oracle still matches.
 
-## Network RPC rate accounting — 2026-12-16
+## Network RPC rate accounting — 2026-12-17
 
 The [component cases](../verification/tests/test/rpc/RpcRateLimiter.test.ts.md)
 exercise atomic spending, independent classes, transport replacement, provisional
@@ -20,7 +20,7 @@ The [network cases](../verification/tests/test/e2e/E2E-RpcRateLimiter.test.ts.md
 observe each refusal stage, reply continuity, handler release and the complete signer
 set of a real three-peer block. Six peers rotate writers under optional overload and agree on each hash and signer set. The [queue cases](../verification/tests/test/unit/BlockQueueManager.test.ts.md) check a single shared charge and slot release when duplicate input returns to the queue. The [socket cases](../verification/tests/test/rpc/NetworkRpcRouter.test.ts.md)
 check a guard rejection before execution and critical reply accounting through settlement.
-These results do not establish production throughput
+A synthetic minute checks critical refill after coincident arrivals. A live pair recovers after optional capacity returns, without replay. These results do not establish production throughput
 or coverage of pending-call, proof and signaling limits.
 
 Keep [`OQ-6-4JPNE5` (P2P gossip rate limiting)](../specification/open-questions.md#oq-6-4jpne5) open.

@@ -843,7 +843,7 @@ Specification cases tested: 1/6. Untested: T1.P1, T1.P2, T1.P3, T1.P4, T1.P6.
 Specification cases tested: 7/8. Untested: T1.P4.
 
 [`REQ-RPC-5-CV1R1Y` (Resource bounds)](../specification/peer-communication/rpc.md#req-rpc-5-cv1r1y)
-Specification cases tested: 11/16. Untested: T1.P4, T1.P6, T1.P7, T1.P8, T1.P9.
+Specification cases tested: 15/19. Untested: T1.P6, T1.P7, T1.P8, T1.P9.
 
 [`REQ-RPC-6-E60S4J` (Ordered ingress verification)](../specification/peer-communication/rpc.md#req-rpc-6-e60s4j)
 Specification cases tested: 12/12.

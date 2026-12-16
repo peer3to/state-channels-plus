@@ -24,6 +24,8 @@ export type RpcRateProfile = {
     maxIdentities: number;
     minimumFrameCharge: number;
     critical: Rates;
+    /** Combined critical execution for guests, handshake and scheduled block work. */
+    criticalExecutionOverhead?: Rate;
     optional: Rates;
     maxConcurrent: number;
     adaptive?: {
@@ -34,17 +36,19 @@ export type RpcRateProfile = {
     enforceBestEffort: boolean;
 };
 
-// Six-player observation trace. Execution counts invocations, not CPU time.
-// One additional peer allowance covers guest, handshake and shared block work.
+// Six peers, four blocks/s, 250 ms receive jitter and one handshake.
+// Per block: six 9,280-byte copies from one sender, up to 26 across five.
+// Execution measures calls and scheduled attempts, not CPU time.
 export const observationProfile: RpcRateProfile = {
     participants: 5,
     maxIdentities: 256,
     minimumFrameCharge: 1,
     critical: {
-        send: { burst: 55680, refill: 111360 },
-        receive: { burst: 83520, refill: 111360 },
-        execute: { burst: 6, refill: 12 }
+        send: { burst: 55680 + 572, refill: 4 * 55680 },
+        receive: { burst: 2 * 55680 + 572, refill: 4 * 55680 },
+        execute: { burst: 2 * 6 + 2, refill: 4 * 6 }
     },
+    criticalExecutionOverhead: { burst: 2 * 26 + 5 * 2, refill: 4 * 26 },
     optional: {
         send: { burst: 55680, refill: 111360 },
         receive: { burst: 83520, refill: 111360 },
@@ -87,6 +91,13 @@ function refill(bucket: Bucket, rate: Rate, now: number) {
     bucket.updated += elapsed;
 }
 
+function runtimeRate(rate: Rate, participants: number, overhead: Rate) {
+    return {
+        burst: rate.burst * participants + overhead.burst,
+        refill: rate.refill * participants + overhead.refill
+    };
+}
+
 function scaled(rate: Rate, factor: number) {
     return {
         burst: Math.floor(rate.burst * factor),
@@ -110,6 +121,7 @@ export class RpcRateLimiter {
         queued: taskTimings(),
         stored: taskTimings()
     };
+    private readonly criticalConcurrency = { peak: 0, exceeded: 0 };
     private readonly running = { critical: 0, optional: 0 };
     private readonly profile: RpcRateProfile;
     private readonly rates: Record<Priority, Rates>;
@@ -130,14 +142,20 @@ export class RpcRateLimiter {
             maxConcurrent,
             minimumFrameCharge
         ];
+        this.profile = structuredClone(profile);
         for (const priority of priorities) {
             for (const stage of stages) {
-                const { burst, refill } = profile[priority][stage];
+                const rate = profile[priority][stage];
+                const overhead = this.overheadRate(priority, stage, rate);
+                const aggregate = runtimeRate(rate, participants, overhead);
+                const { burst, refill } = rate;
                 values.push(
                     burst,
                     refill,
-                    burst * (participants + 1),
-                    refill * (participants + 1)
+                    overhead.burst,
+                    overhead.refill,
+                    aggregate.burst,
+                    aggregate.refill
                 );
                 if (stage !== "execute" && burst < minimumFrameCharge)
                     throw new RangeError(
@@ -162,7 +180,6 @@ export class RpcRateLimiter {
             throw new RangeError(
                 "Invalid RPC sampling interval or recovery step"
             );
-        this.profile = structuredClone(profile);
         this.rates = {
             critical: this.profile.critical,
             optional: structuredClone(this.profile.optional)
@@ -186,6 +203,7 @@ export class RpcRateLimiter {
         return {
             ...structuredClone(this.totals),
             running: { ...this.running },
+            criticalConcurrency: { ...this.criticalConcurrency },
             blockWork: structuredClone(this.blockWork),
             identities: this.peers.size
         };
@@ -257,6 +275,7 @@ export class RpcRateLimiter {
         )
             return undefined;
         this.running[priority]++;
+        if (priority === "critical") this.recordCriticalStart();
         return () => {
             this.running[priority]--;
         };
@@ -278,6 +297,7 @@ export class RpcRateLimiter {
             );
             work.started++;
             this.blockWork.active++;
+            this.recordCriticalStart();
             this.blockWork.peak = Math.max(
                 this.blockWork.peak,
                 this.blockWork.active
@@ -291,6 +311,16 @@ export class RpcRateLimiter {
                 work.maxElapsedMs = Math.max(work.maxElapsedMs, elapsed);
             }
         };
+    }
+
+    private recordCriticalStart() {
+        const active = this.running.critical + this.blockWork.active;
+        this.criticalConcurrency.peak = Math.max(
+            this.criticalConcurrency.peak,
+            active
+        );
+        if (active > this.profile.maxConcurrent)
+            this.criticalConcurrency.exceeded++;
     }
 
     private expire(now: number) {
@@ -351,6 +381,12 @@ export class RpcRateLimiter {
         if (canGrow && sample) this.lastGrowth = now;
     }
 
+    private overheadRate(priority: Priority, stage: Stage, rate: Rate) {
+        return priority === "critical" && stage === "execute"
+            ? (this.profile.criticalExecutionOverhead ?? rate)
+            : rate;
+    }
+
     private charge(
         source: Source | undefined,
         priority: Priority,
@@ -368,25 +404,36 @@ export class RpcRateLimiter {
         stats.demand += amount;
         const peer = source && this.lookup(source, now);
         const rate = this.rates[priority][stage];
-        const aggregate = scaled(rate, this.profile.participants + 1);
+        const overhead = this.overheadRate(priority, stage, rate);
+        const aggregate = runtimeRate(
+            rate,
+            this.profile.participants,
+            overhead
+        );
         const balances = [
             this.balance(this.runtime, priority, stage, aggregate, now)
         ];
-        if (!source?.participant || !source.address)
+        const shared = !source?.participant || !source.address;
+        if (shared)
             balances.push(
-                this.balance(this.overhead, priority, stage, rate, now)
+                this.balance(this.overhead, priority, stage, overhead, now)
             );
         // Provisional accounts track actual spending against a fixed rate. The
         // shared guest bucket enforces the tighter adaptive cap before proof.
         const peerRate = source?.address ? rate : this.profile[priority][stage];
         if (peer)
             balances.push(this.balance(peer, priority, stage, peerRate, now));
+        // A queued task spends rate credit now but occupies a slot only when its timer fires.
         const occupied =
+            source !== undefined &&
             stage === "execute" &&
             this.running[priority] +
                 (priority === "critical" ? this.blockWork.active : 0) >=
                 this.profile.maxConcurrent;
-        if (cost > this.profile[priority][stage].burst) {
+        if (
+            cost > this.profile[priority][stage].burst ||
+            (shared && priority === "critical" && cost > overhead.burst)
+        ) {
             stats.tooLarge++;
             return "tooLarge" as const;
         }
