@@ -3,6 +3,19 @@
 > **Agent assessment:** In progress.
 > **Engineer disposition:** Pending.
 
+## Network RPC rate accounting — 2026-12-16
+
+The [network router](../../../src/rpc/router/NetworkRpcRouter.ts) retains the original
+traffic class for a correlated reply and records the frame decision before service
+dispatch. Guards and endpoint resolution precede execution admission. The existing pending
+map, guard queues and peer sanctions retain their owners. The [limiter](../../../src/rpc/router/RpcRateLimiter.ts)
+observes ordinary traffic and only enforces explicitly disposable notifications under an
+enabled profile. It counts excess separately from successful debits. Mandatory work can
+therefore exceed the observed allowances. An active handler owns its slot until settlement.
+No derived CPU, queue residence or delivery deadline guarantee is established.
+
+Keep [`OQ-6-4JPNE5` (P2P gossip rate limiting)](../specification/open-questions.md#oq-6-4jpne5) open.
+
 ## LocalDiamond is deleted — 2026-12-01
 
 For [`INV-MIRROR-1-VAF778` (Single implementation)](../specification/enforcement/local-mirror.md#inv-mirror-1-vaf778)

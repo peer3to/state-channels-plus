@@ -10,6 +10,7 @@ import {
 } from "./services";
 import type { ApplicationEventMap, EventBus } from "@/events/EventBus";
 import type P2PManager from "@/P2PManager";
+import type { RpcRateProfile } from "@/rpc/router/RpcRateLimiter";
 import { DebugProxy } from "@/utils";
 
 import { config } from "@/utils/config";
@@ -32,6 +33,8 @@ class MainRpcService<
     /** Type-only: carries `TEvents` to the client; never set at runtime. */
     declare readonly [applicationEventsType]: TEvents;
     p2pManager: P2PManager;
+    /** Custom roots may provide a measured profile at construction time. */
+    readonly rateProfile?: RpcRateProfile;
     // rpcProxy = RpcProxy.createProxy(this);
 
     self = config.DEBUG_RPC ? DebugProxy.createProxy(this) : this;

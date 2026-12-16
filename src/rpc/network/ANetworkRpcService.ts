@@ -19,6 +19,14 @@ abstract class ANetworkRpcService<
     R extends ANetworkRpcMethods<ANetworkRpcService<any, TP2PManager>>,
     TP2PManager extends P2PManager = P2PManager
 > {
+    /** Only bounded one-way methods that explicitly tolerate loss may opt in. */
+    protected readonly bestEffort?: {
+        [K in keyof R as R[K] extends (...args: infer _Args) => infer Result
+            ? [Awaited<Result>] extends [void]
+                ? K
+                : never
+            : never]?: number;
+    };
     logger: Logger;
     protected guards: AGuard[] = [];
 
@@ -33,36 +41,19 @@ abstract class ANetworkRpcService<
         return this.router.p2pManager;
     }
 
-    public abstract createRPCMethods(transport: NetworkTransport): R;
-
-    private sendRpcResponseSafely(
-        rpc: Rpc,
-        response: RpcResponse,
-        transport: NetworkTransport
-    ): void {
-        const responseTransport = transport.peerAddress
-            ? (this.p2pManager.profileManager.getTransportByEvmAddress(
-                  transport.peerAddress
-              ) ?? transport)
-            : transport;
-        sendRpcResponseSafely(
-            response,
-            (prepared) => {
-                responseTransport.sendRpcResponse(prepared);
-            },
-            (e) => {
-                this.logger.error("Failed to send RPC response", {
-                    method: rpc.method,
-                    error: errorMessage(e),
-                    stack: e instanceof Error ? e.stack : undefined
-                });
-                this.p2pManager.disconnectConnection(
-                    responseTransport,
-                    DisconnectPolicy.ALLOW
-                );
-            }
-        );
+    public bestEffortCost(method: string): number | undefined {
+        const prices = this.bestEffort;
+        if (!prices || !Object.prototype.hasOwnProperty.call(prices, method))
+            return undefined;
+        const cost = Reflect.get(prices, method);
+        return typeof cost === "number" &&
+            Number.isSafeInteger(cost) &&
+            cost > 0
+            ? cost
+            : undefined;
     }
+
+    public abstract createRPCMethods(transport: NetworkTransport): R;
 
     async runRPC(rpc: Rpc, transport: NetworkTransport): Promise<boolean> {
         if (this.guards.length && !transport.isTrusted) {
@@ -94,6 +85,15 @@ abstract class ANetworkRpcService<
             ANetworkRpcMethods.prototype
         );
         if (!endpoint) return false;
+
+        const release = transport.isTrusted
+            ? undefined
+            : this.router.beginExecution(
+                  rpc,
+                  transport,
+                  this.bestEffortCost(rpc.method)
+              );
+        if (!transport.isTrusted && !release) return true;
 
         // a runtime disposed while its handler ran answers nobody: its
         // network is cut, so the reply drops
@@ -127,11 +127,40 @@ abstract class ANetworkRpcService<
                     stack: error instanceof Error ? error.stack : undefined
                 });
             }
-        });
+        }).finally(release);
     }
 
     get remoteRpc(): TP2PManager["remoteRpc"] {
         return this.p2pManager.remoteRpc;
+    }
+
+    private sendRpcResponseSafely(
+        rpc: Rpc,
+        response: RpcResponse,
+        transport: NetworkTransport
+    ): void {
+        const responseTransport = transport.peerAddress
+            ? (this.p2pManager.profileManager.getTransportByEvmAddress(
+                  transport.peerAddress
+              ) ?? transport)
+            : transport;
+        sendRpcResponseSafely(
+            response,
+            (prepared) => {
+                responseTransport.sendRpcResponse(prepared, rpc);
+            },
+            (e) => {
+                this.logger.error("Failed to send RPC response", {
+                    method: rpc.method,
+                    error: errorMessage(e),
+                    stack: e instanceof Error ? e.stack : undefined
+                });
+                this.p2pManager.disconnectConnection(
+                    responseTransport,
+                    DisconnectPolicy.ALLOW
+                );
+            }
+        );
     }
 }
 

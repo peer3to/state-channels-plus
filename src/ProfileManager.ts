@@ -134,6 +134,11 @@ class ProfileManager {
         }
 
         transport.peerAddress = normalizedAddress;
+        transport.p2pManager.rpcRateLimiter.authenticate(
+            transport,
+            normalizedAddress,
+            performance.now()
+        );
         if (existingProfile) {
             this.updateTransport(normalizedAddress, transport);
             return existingProfile;

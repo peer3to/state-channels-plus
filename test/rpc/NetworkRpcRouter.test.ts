@@ -1,5 +1,7 @@
 import { assertUnauthenticatedTransportCleanup } from "@test/fixtures/NetworkRpcRouterFixture";
 import {
+    assertGuardRateAccounting,
+    assertHandshakeRateAccounting,
     assertDisposedManagerLateTransport,
     assertInternalClosedAdmission,
     assertNetworkClosedAdmission,
@@ -8,6 +10,12 @@ import {
 } from "@test/fixtures/NetworkRpcRouterFixture";
 
 describe("NetworkRpcRouter", () => {
+    it("charges receipt but no execution when authentication guards refuse a request", async () => {
+        await assertGuardRateAccounting();
+    });
+    it("accounts for a signed challenge and correlated reply in the critical class", async () => {
+        await assertHandshakeRateAccounting();
+    });
     it("closes registered unauthenticated transports when its manager is disposed", async () => {
         await assertUnauthenticatedTransportCleanup();
     });

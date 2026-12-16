@@ -15,6 +15,7 @@ We recommend waiting for the Full Feature Set before using it in production.
     - [Upgrade notes](#upgrade-notes)
   - [Examples](#examples)
   - [Configuration](#configuration)
+    - [Network RPC budgets](#network-rpc-budgets)
   - [Run Tests](#run-tests)
   - [Code Formatting](#code-formatting)
     - [Available Commands](#available-commands)
@@ -106,6 +107,38 @@ Every RPC endpoint the SDK reads from must keep archive state (`--state-pruning 
 When the RPC endpoint serves the light client endpoints, which a peer3 node does with `--light-client`, the SDK answers chain reads at the latest block (`eth_call`, storage, code, balance and transaction count) from state the endpoint proves, instead of trusting the endpoint's answer. A contract call then runs in a local EVM over the proven state. The endpoint's block header is still taken on its word: the light client catches answers that do not match that header, not an endpoint that makes up a consistent header and the state under it. With an endpoint that does not serve the light client endpoints, the reads go to it as before. When a proof fails, the read goes to the endpoint and an error is logged. The light client runs in a worker thread of its own by default; `LIGHT_CLIENT_DEDICATED_THREAD=false` runs it in the runtime's thread.
 
 For the channel the runtime has selected, the endpoint pushes the channel's partition with its proof at every block: every state key the transactions that logged the channel's id touched, reads included. The SDK reads that state without a request and has the endpoint prove only what the partition does not hold. `LightClientRpcProvider` (exported from the package) counts how reads were answered in `lightClientCounters`, the pushed blocks it accepted and refused and the subscriptions it opened again in `pushedStateCounters`, and keeps the stages of the last pushed blocks in `pushedBlockTimings`; a runtime logs its counts once when it is disposed.
+
+### Network RPC budgets
+
+Every runtime observes remote RPC sends, receives and handler starts. Read
+`p2pManager.rpcRateLimiter.snapshot()` inside the runtime for aggregate demand,
+admissions, excess, drops and active handlers by class. Demand counts serialized
+UTF-8 bytes or handler units. `tooLarge` means a charge exceeds the configured
+burst. `exhausted` includes temporary credit, occupancy and identity limits.
+Only `dropped` counts a suppressed operation. Excess that still travels is
+recorded separately and leaves the admission balances unchanged.
+
+To limit a bounded one-way notification that may safely disappear, declare its
+positive integer execution cost on the **service**, for example
+`protected override readonly bestEffort = { updateCursor: 2 };`.
+Set `readonly override rateProfile: RpcRateProfile` on your custom network root
+during construction. Enable `enforceBestEffort` only with measured limits.
+The [custom RPC tests](test/e2e/E2E-RpcRateLimiter.test.ts) exercise both ends.
+
+- Supply per-peer `burst` and `refill` per second for each class and stage.
+  Each runtime allows the configured number of remote participants plus one
+  shared allowance for guests and unverified connections. `maxIdentities` caps
+  address records. `maxConcurrent` counts executing handlers per class.
+- Omit `adaptive` for fixed budgets. For adaptive budgets the host must call
+  `p2pManager.rpcRateLimiter.updateCapacity(performance.now(), sample)` with
+  spare fractions for `cpu`, `memory`, `send` and `receive`. A missing sample
+  pauses optional admission. Set `maxSampleAgeMs` above `intervalMs` to allow
+  for scheduling jitter. Recovery adds at most `recoveryStep` per interval.
+- The default [observation profile](src/rpc/router/RpcRateLimiter.ts) is an
+  example for six participants. It cannot establish a production throughput
+  or CPU guarantee. Requests, responses, built-in calls, block relays and
+  undeclared notifications retain their delivery rules. Excess creates no
+  new queue, retry or peer penalty. Trusted loopback bypasses these budgets.
 
 ## Run Tests
 Install local dependencies

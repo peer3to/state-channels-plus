@@ -4,6 +4,7 @@
 
 ## Requirements
 
+- [`REQ-RPC-5-CV1R1Y` (Resource bounds)](../../../../specification/peer-communication/rpc.md#req-rpc-5-cv1r1y)
 - [`INV-RPC-1-SJS2T6` (Identity-bound dispatch)](../../../../specification/peer-communication/rpc.md#inv-rpc-1-sjs2t6)
 - [`REQ-RPC-2-SZDTTM` (Request lifecycle)](../../../../specification/peer-communication/rpc.md#req-rpc-2-szdttm)
 - [`REQ-RPC-6-E60S4J` (Ordered ingress verification)](../../../../specification/peer-communication/rpc.md#req-rpc-6-e60s4j)
@@ -32,6 +33,7 @@ Identity, delivery, lifecycle, and runtime shape
 - [x] `UNIT-TEST-ATRANSPORT-1-7DGX9R.P11` — serialization and concrete-send errors propagate synchronously
 - [x] `UNIT-TEST-ATRANSPORT-1-7DGX9R.P12` — A fresh network transport constructed through a separate module graph owns an explicit undefined peerAddress slot before authentication and passes structural network recognition
 - [x] `UNIT-TEST-ATRANSPORT-1-7DGX9R.P13` — an unexpected close of a transport whose peer stays connected over another live transport emits no disconnection event; the later unexpected close of the last live transport emits one
+- [x] `UNIT-TEST-ATRANSPORT-1-7DGX9R.P14` — A request and its reply on a live socket pair each pay one send charge
 
 ## UNIT-TEST-ATRANSPORT-32-QF87JK
 

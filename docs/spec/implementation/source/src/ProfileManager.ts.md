@@ -4,6 +4,7 @@
 
 ## Requirements
 
+- [`REQ-RPC-5-CV1R1Y` (Resource bounds)](../../../specification/peer-communication/rpc.md#req-rpc-5-cv1r1y)
 - [`REQ-ID-2-F3Y8J4` (Normalized identity comparison)](../../../specification/protocol-model/identity.md#req-id-2-f3y8j4)
 - [`REQ-UPG-2-WH7BC7` (Re-authentication before cutover)](../../../specification/peer-communication/transport-upgrade.md#req-upg-2-wh7bc7)
 - [`REQ-UPG-4-M2XDBA` (Fallback ban and explicit exclusion)](../../../specification/peer-communication/transport-upgrade.md#req-upg-4-m2xdba)

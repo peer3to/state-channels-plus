@@ -15,6 +15,10 @@ the transport is closed. It then links a second transport after the cut and regi
 local discovery does: the registration closes it and its socket, the socket's `send` is never called,
 an inbound request never reaches the service's `runRPC` and the router has no pending request.
 
+A protected request sent before authentication spends receive bytes without starting a handler.
+A local WebSocket pair with a network transport on each end exercises the real challenge signer,
+the reply path and pending request removal against one runtime's counters.
+
 ## Tests
 
 - `gives the real SDK manager one router shared by services and loopback`: UNIT-TEST-NETWORK-RPC-ROUTER-1-XKT6DT.P1
@@ -23,3 +27,5 @@ an inbound request never reaches the service's `runRPC` and the router has no pe
 - `ignores internal messages after close at both receive entry points`: UNIT-TEST-RUNTIME-RPC-ROUTER-1-C1MH7M.P18
 - `closes registered unauthenticated transports when its manager is disposed`: UNIT-TEST-PROFILE-DISPOSAL-1-HPXAWA.P1
 - `a disposed manager closes a late transport at registration and drops its inbound frames`: REQ-SDK-ARCH-2-QBZAT8.T1.P3
+- `charges receipt but no execution when authentication guards refuse a request`: UNIT-TEST-NETWORK-RPC-ROUTER-1-XKT6DT.P5, UNIT-TEST-ARPC-SERVICE-1-S4T98Z.P29
+- `accounts for a signed challenge and correlated reply in the critical class`: UNIT-TEST-NETWORK-RPC-ROUTER-1-XKT6DT.P6, UNIT-TEST-ARPC-ROUTER-1-459EX2.P29, UNIT-TEST-ATRANSPORT-1-7DGX9R.P14

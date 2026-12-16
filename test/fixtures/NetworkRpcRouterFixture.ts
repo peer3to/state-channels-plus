@@ -6,6 +6,7 @@ import {
 import { waitFor } from "../utils/waitFor";
 import { withWebRTCBridge } from "./node/WebRTCBridgeFixture";
 import { withRuntimeRpc } from "./RpcRouterFixture";
+import Clock from "@/Clock";
 import { P2pRuntimeHostRoot } from "@/rpc/internal/roots/P2pRuntimeHostRoot";
 import type { WebRTCDataChannelLike } from "@/rpc/network/services/WebRTCSetup/connection/WebRTCConnectionTypes";
 import { ARpcRouter } from "@/rpc/router/ARpcRouter";
@@ -101,7 +102,7 @@ export async function assertNetworkByteForwarding(): Promise<void> {
 
 /** Opens a real ws pair and returns the server-side socket. */
 async function withWebSocketPair(
-    operation: (serverSocket: WebSocket) => Promise<void>
+    operation: (serverSocket: WebSocket, client: WebSocket) => Promise<void>
 ): Promise<void> {
     const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
     const accepted = new Promise<WebSocket>((resolve) =>
@@ -115,11 +116,91 @@ async function withWebSocketPair(
             client.once("open", resolve);
             client.once("error", reject);
         });
-        await operation(await accepted);
+        await operation(await accepted, client);
     } finally {
         client.terminate();
         await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+}
+
+export async function assertGuardRateAccounting() {
+    await withRuntimeRpc(async (sdk) => {
+        const host = [...sdk.roots].find(
+            (root) => root instanceof P2pRuntimeHostRoot
+        );
+        if (!host) throw new Error("Expected the real SDK host");
+        const manager = host.hostRpc.requireManager();
+        await withWebSocketPair(async (socket) => {
+            const transport = new LocalTransport(socket, manager.rpcRouter);
+            try {
+                const before = manager.rpcRateLimiter.snapshot();
+                const frame = serializeRpc({
+                    service: "isForkDisputedService",
+                    method: "onDisputeAcknowledgmentRequest",
+                    params: [
+                        manager.stateManager.channelId,
+                        manager.stateManager.forkId
+                    ],
+                    requestId: "before-proof"
+                });
+                await manager.rpcRouter.onRpc(frame, transport);
+                const after = manager.rpcRateLimiter.snapshot();
+                expect(transport.isClosed).to.equal(true);
+                expect(
+                    after.optional.receive.demand -
+                        before.optional.receive.demand
+                ).to.equal(Buffer.byteLength(frame));
+                expect(after.optional.execute).to.deep.equal(
+                    before.optional.execute
+                );
+                expect(after.critical.execute).to.deep.equal(
+                    before.critical.execute
+                );
+            } finally {
+                transport.close(true);
+            }
+        });
+    });
+}
+
+export async function assertHandshakeRateAccounting() {
+    await withRuntimeRpc(async (sdk) => {
+        const host = [...sdk.roots].find(
+            (root) => root instanceof P2pRuntimeHostRoot
+        );
+        if (!host) throw new Error("Expected the real SDK host");
+        const manager = host.hostRpc.requireManager();
+        await withWebSocketPair(async (socket, client) => {
+            const initiating = new LocalTransport(socket, manager.rpcRouter);
+            const responding = new LocalTransport(client, manager.rpcRouter);
+            try {
+                const before = manager.rpcRateLimiter.snapshot();
+                await manager.remoteRpc.initHandshakeService
+                    .onInitHandshakeRequest(
+                        ethers.hexlify(ethers.randomBytes(32)),
+                        Clock.getTimeInSeconds()
+                    )
+                    .request(initiating);
+                const after = manager.rpcRateLimiter.snapshot();
+                expect(manager.rpcRouter.pendingRequestCount).to.equal(0);
+                expect(
+                    after.critical.send.admitted - before.critical.send.admitted
+                ).to.equal(2);
+                expect(
+                    after.critical.receive.admitted -
+                        before.critical.receive.admitted
+                ).to.equal(2);
+                expect(
+                    after.critical.execute.demand -
+                        before.critical.execute.demand
+                ).to.equal(1);
+                expect(after.optional).to.deep.equal(before.optional);
+            } finally {
+                initiating.close(true);
+                responding.close(true);
+            }
+        });
+    });
 }
 
 export async function assertNetworkClosedAdmission(): Promise<void> {
