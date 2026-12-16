@@ -4,7 +4,7 @@ Test file: [test/e2e/E2E-RpcRateLimiter.test.ts](../../../../../../test/e2e/E2E-
 
 ## Overview
 
-The custom RPC root declares one disposable notification. Two connected peers exercise exact UTF-8 send cost, receive refusal, execution refusal, self-delivery and continued request settlement. Three peers exchange a real block above both critical byte limits. Every stored signer set must include the author and the two confirming peers. A rejected request must release its slot before a later successful call.
+The custom RPC root declares one disposable notification. Two connected peers exercise exact UTF-8 send cost, receive refusal, execution refusal, self-delivery and continued request settlement. Three peers exchange a real block above both critical byte limits. Every stored signer set must include the author and the two confirming peers. A rejected request must release its slot before a later successful call. A rotation of six authors exercises simultaneous optional overload on every receiver while checking all six signature sets on every peer.
 
 ## Tests
 
@@ -13,3 +13,4 @@ The custom RPC root declares one disposable notification. Two connected peers ex
 - `skips over-budget execution without blocking loopback or a remote request`: INTEGRATION-TEST-RPC-7-WNN0CC.P3, REQ-RPC-5-CV1R1Y.T1.P13
 - `finalizes with all three signatures despite optional drops and over-budget confirmations`: INTEGRATION-TEST-RPC-7-WNN0CC.P4, REQ-RPC-5-CV1R1Y.T1.P14
 - `releases execution occupancy after a rejected peer request`: INTEGRATION-TEST-RPC-7-WNN0CC.P5
+- `finalizes a six-peer rotation while every participant exceeds optional execution credit`: INTEGRATION-TEST-RPC-7-WNN0CC.P6, REQ-RPC-5-CV1R1Y.T1.P3

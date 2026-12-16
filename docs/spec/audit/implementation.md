@@ -12,7 +12,7 @@ map, guard queues and peer sanctions retain their owners. The [limiter](../../..
 observes ordinary traffic and only enforces explicitly disposable notifications under an
 enabled profile. It counts excess separately from successful debits. Mandatory work can
 therefore exceed the observed allowances. An active handler owns its slot until settlement.
-No derived CPU, queue residence or delivery deadline guarantee is established.
+The [queue](../../../src/stateManager/ingest/BlockQueueManager.ts) charges a network entry once per scheduled attempt to the same overhead allowance as guests. A task cancelled before start consumes no active slot. The elapsed times include asynchronous waits. They cannot establish CPU cost, total queue residence or a delivery deadline.
 
 Keep [`OQ-6-4JPNE5` (P2P gossip rate limiting)](../specification/open-questions.md#oq-6-4jpne5) open.
 

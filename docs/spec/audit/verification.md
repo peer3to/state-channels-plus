@@ -18,7 +18,7 @@ exercise atomic spending, independent classes, transport replacement, provisiona
 credit, identity pressure, occupied slots and stale or jittered capacity samples.
 The [network cases](../verification/tests/test/e2e/E2E-RpcRateLimiter.test.ts.md)
 observe each refusal stage, reply continuity, handler release and the complete signer
-set of a real three-peer block. The [socket cases](../verification/tests/test/rpc/NetworkRpcRouter.test.ts.md)
+set of a real three-peer block. Six peers rotate writers under optional overload and agree on each hash and signer set. The [queue cases](../verification/tests/test/unit/BlockQueueManager.test.ts.md) check a single shared charge and slot release when duplicate input returns to the queue. The [socket cases](../verification/tests/test/rpc/NetworkRpcRouter.test.ts.md)
 check a guard rejection before execution and critical reply accounting through settlement.
 These results do not establish production throughput
 or coverage of pending-call, proof and signaling limits.

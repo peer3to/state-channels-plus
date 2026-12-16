@@ -5,7 +5,7 @@ Exercises: [RpcRateLimiter](../../../../implementation/source/src/rpc/router/Rpc
 
 ## Overview
 
-Exercises the real limiter with explicit time and two wallet addresses. Captures only stage outcomes, live occupancy and aggregate counters. The samples describe spare capacity and do not measure device performance.
+Exercises the real limiter with explicit time and two wallet addresses. Checks stage outcomes, live occupancy and aggregate counters, including shared block work through rejection, snapshots and concurrent handler admission. The samples describe spare capacity and do not measure device performance.
 
 ## Tests
 
@@ -30,3 +30,6 @@ Exercises the real limiter with explicit time and two wallet addresses. Captures
 - `transfers only actual provisional spend when the guest ceiling changes`: UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P19
 - `rejects a sampling deadline that cannot accommodate the growth interval`: UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P20
 - `recovers a disposable handler after a temporary execution deficit`: UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P21
+- `charges scheduled block work to overhead while preserving each participant allowance`: UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P22, REQ-RPC-5-CV1R1Y.T1.P16
+- `observes overlapping required block work through rejection and releases both slots`: UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P23
+- `shares critical occupancy with handlers and leaves disposable execution independent`: UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P24

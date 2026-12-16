@@ -312,6 +312,16 @@ describe("Unit: BlockQueueManager", () => {
         expect(observation.chain.failures).to.have.length(1);
     });
 
+    it("charges one shared attempt for duplicate confirmations and releases it on restore", async () => {
+        const result = await runExecutorWithFailingConfirmation("chain", true);
+        expect(result).to.include({
+            queuedAfter: true,
+            attempts: 1,
+            starts: 1,
+            active: 0
+        });
+    });
+
     it("a disputed-fork check that passes in the queue executor and fails in the block's validation puts the dequeued block back under its queue timeout", async () => {
         const r = await runExecutorWithFailingConfirmation("chain");
         // premise: the drain's check passed, and the validation's check failed

@@ -356,4 +356,76 @@ describe("RpcRateLimiter", () => {
             dropped: 1
         });
     });
+
+    it("charges scheduled block work to overhead while preserving each participant allowance", async () => {
+        const limiter = new RpcRateLimiter(profile);
+        const cost = profile.critical.execute.burst;
+        const first = limiter.beginExecution(
+            guest,
+            "critical",
+            cost - 1,
+            false,
+            0
+        );
+        first!();
+        const scheduled = limiter.observeBlockWork("queued", async () => {}, 0);
+        expect(limiter.snapshot().blockWork).to.include({
+            admitted: 1,
+            active: 0
+        });
+        limiter.beginExecution(guest, "critical", 1, false, 0)!();
+        limiter.beginExecution(peer, "critical", cost, false, 0)!();
+        limiter.beginExecution(other, "critical", cost, false, 0)!();
+        expect(limiter.snapshot().critical.execute).to.include({
+            admitted: 3,
+            exhausted: 1
+        });
+        const pending = limiter.snapshot().blockWork;
+        await scheduled();
+        expect(pending.queued.started).to.equal(0);
+        expect(limiter.snapshot().blockWork.queued.started).to.equal(1);
+        expect(limiter.snapshot().blockWork.active).to.equal(0);
+    });
+
+    it("observes overlapping required block work through rejection and releases both slots", async () => {
+        const limiter = new RpcRateLimiter({ ...profile, maxConcurrent: 1 });
+        const outer = limiter.observeBlockWork("queued", async () => {
+            const inner = limiter.observeBlockWork("stored", async () => {
+                expect(limiter.snapshot().blockWork.active).to.equal(2);
+                throw new Error("interrupted");
+            });
+            await inner();
+        });
+        const result = await outer().catch((error: Error) => error.message);
+        expect(result).to.equal("interrupted");
+        expect(limiter.snapshot().blockWork).to.include({
+            admitted: 1,
+            exhausted: 1,
+            active: 0,
+            peak: 2,
+            dropped: 0
+        });
+        const { blockWork, identities } = limiter.snapshot();
+        expect(blockWork.queued.started).to.equal(1);
+        expect(blockWork.stored.started).to.equal(1);
+        expect(identities).to.equal(0);
+    });
+
+    it("shares critical occupancy with handlers and leaves disposable execution independent", async () => {
+        const limiter = new RpcRateLimiter({ ...profile, maxConcurrent: 1 });
+        await limiter.observeBlockWork(
+            "queued",
+            async () => {
+                limiter.beginExecution(peer, "critical", 1, false, 0)!();
+                limiter.beginExecution(peer, "optional", 1, true, 0)!();
+            },
+            0
+        )();
+        limiter.beginExecution(peer, "critical", 1, false, 0)!();
+        expect(limiter.snapshot().critical.execute).to.include({
+            exhausted: 1,
+            admitted: 1
+        });
+        expect(limiter.snapshot().optional.execute.admitted).to.equal(1);
+    });
 });

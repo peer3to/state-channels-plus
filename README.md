@@ -127,8 +127,9 @@ The [custom RPC tests](test/e2e/E2E-RpcRateLimiter.test.ts) exercise both ends.
 
 - Supply per-peer `burst` and `refill` per second for each class and stage.
   Each runtime allows the configured number of remote participants plus one
-  shared allowance for guests and unverified connections. `maxIdentities` caps
-  address records. `maxConcurrent` counts executing handlers per class.
+  shared allowance for guests, unverified connections and shared block work.
+  `maxIdentities` caps address records. `maxConcurrent` counts executing handlers
+  by class and includes active network block tasks in critical occupancy.
 - Omit `adaptive` for fixed budgets. For adaptive budgets the host must call
   `p2pManager.rpcRateLimiter.updateCapacity(performance.now(), sample)` with
   spare fractions for `cpu`, `memory`, `send` and `receive`. A missing sample
@@ -139,6 +140,38 @@ The [custom RPC tests](test/e2e/E2E-RpcRateLimiter.test.ts) exercise both ends.
   or CPU guarantee. Requests, responses, built-in calls, block relays and
   undeclared notifications retain their delivery rules. Excess creates no
   new queue, retry or peer penalty. Trusted loopback bypasses these budgets.
+
+### Measuring block work
+
+`snapshot().blockWork` counts one unit per scheduled network block task, separate
+from per-copy handler demand. The runtime spends shared critical credit even
+when multiple peers contributed signatures to the same entry. A restored entry
+costs another unit if scheduled again. `queued` tracks queue executions and
+`stored` tracks separately scheduled signature merges. Both record starts, the
+longest scheduling delay and elapsed time including waits. They do not measure
+CPU time. A cancelled timer never starts or occupies a slot.
+
+Run a paced rotation on one distributed worker hosting all six SDK peers.
+The runner returns task timing and resource metrics.
+
+```shell
+BENCH_RPC_INTERVAL_MS=500 yarn test:parallel:distributed --cost-cache-read-only \
+  --forward-env BENCH_RPC_INTERVAL_MS --grep 'finalizes a six-peer rotation'
+```
+
+To retain per-peer measurements on this machine, run the single case locally
+with a fresh output path.
+
+```shell
+BENCH_RPC_FILE="$PWD/rotation.json" BENCH_RPC_INTERVAL_MS=500 \
+  yarn test:parallel --cost-cache-read-only --grep 'finalizes a six-peer rotation'
+```
+
+Use 1000, 500 or 250 ms between attempted starts, or 0 for no pacing. Each
+write waits for finalization before the next. The trace includes actual starts,
+elapsed times, counters before and after the rotation and counts of stored blocks
+with on-chain timestamps. A short run with the math contract cannot establish
+production rates for other workloads or network conditions.
 
 ## Run Tests
 Install local dependencies

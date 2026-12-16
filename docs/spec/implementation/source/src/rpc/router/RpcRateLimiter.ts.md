@@ -5,13 +5,13 @@
 ## Requirements
 
 - [`REQ-RPC-5-CV1R1Y` (Resource bounds)](../../../../../specification/peer-communication/rpc.md#req-rpc-5-cv1r1y)
-  Partial: `beginExecution` observes required work at invocation granularity. Downstream VM, proof and signature costs have no calibrated bounds ([`OQ-6-4JPNE5` (P2P gossip rate limiting)](../../../../../specification/open-questions.md#oq-6-4jpne5)).
+  Partial: `beginExecution` counts invocations. Shared block tasks spend overhead and runtime credit at scheduling. Queued processing and stored merges record separate elapsed times. VM, proof and signature costs have no calibrated bounds ([`OQ-6-4JPNE5` (P2P gossip rate limiting)](../../../../../specification/open-questions.md#oq-6-4jpne5)).
 
 ## UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE
 
 Check admission, persistence and resource isolation across identity and capacity changes.
 
-- Setup: Supply monotonic timestamps, opaque connection identities, wallet addresses and fixed or adaptive budgets. Hold a handler across refill.
+- Setup: Supply monotonic timestamps, opaque connection identities, wallet addresses and fixed or adaptive budgets. Hold a handler across refill. Schedule shared work before spending participant credit and overlap two tasks through rejection.
 - Oracle: Compare each decision, release and aggregate count to the available balances. No refused stage spends credit, and no later refusal refunds a completed stage.
 
 - [x] `UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P1` — admits an exact burst and recovers only after sufficient elapsed time
@@ -35,3 +35,6 @@ Check admission, persistence and resource isolation across identity and capacity
 - [x] `UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P19` — transfers only actual provisional spend when the guest ceiling changes
 - [x] `UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P20` — rejects a sampling deadline that cannot accommodate the growth interval
 - [x] `UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P21` — recovers a disposable handler after a temporary execution deficit
+- [x] `UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P22` — charges scheduled block work to overhead while preserving each participant allowance
+- [x] `UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P23` — observes overlapping required block work through rejection and releases both slots
+- [x] `UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P24` — shares critical occupancy with handlers and leaves disposable execution independent

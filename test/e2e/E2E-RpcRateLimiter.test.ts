@@ -1,6 +1,12 @@
 import { observationProfile } from "@/rpc/router/RpcRateLimiter";
 import { serializeRpc } from "@/rpc/Rpc";
+import { sleep } from "@/utils";
+import {
+    recordRpcRound,
+    rpcRoundIntervalMs
+} from "@test/fixtures/node/RpcRound";
 import { PingPongE2EFixture } from "@test/fixtures/PingPongE2EFixture";
+import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 
 describe("E2E: RpcRateLimiter", function () {
@@ -143,5 +149,106 @@ describe("E2E: RpcRateLimiter", function () {
         expect(
             (await sender.sum(1, 1, "recovered").request(to.address)).sum
         ).to.equal(2);
+    });
+
+    it("finalizes a six-peer rotation while every participant exceeds optional execution credit", async function () {
+        await fixture.setup(6, {
+            ...profile,
+            optional: { ...profile.optional, execute: { burst: 1, refill: 1 } }
+        });
+        const { harness } = fixture;
+        const controls = harness.peers.map((peer) => fixture.control(peer));
+        const snapshots = () =>
+            Promise.all(
+                controls.map(({ pingService }) =>
+                    pingService.getRateCounters().request()
+                )
+            );
+        const before = await snapshots();
+        const participants = harness.peers.map((peer) => peer.address);
+        const durationsMs: number[] = [];
+        const startsMs: number[] = [];
+        const intervalMs = rpcRoundIntervalMs();
+        const base = performance.now();
+        for (const peer of harness.peers) {
+            const remaining = intervalMs - (durationsMs.at(-1) ?? intervalMs);
+            if (remaining > 0) await sleep(remaining);
+            const start = performance.now();
+            startsMs.push(start - base);
+            for (const { pingService } of controls)
+                pingService.recordPing(String(peer.index)).broadcast();
+            await harness.transition.advanceState({
+                txFn: (contract) => contract.add(1),
+                waitForFinalization: true
+            });
+            durationsMs.push(performance.now() - start);
+        }
+        const expectedDrops = participants.length * (participants.length - 1);
+        await waitFor(async () =>
+            (await snapshots()).every(
+                (value, index) =>
+                    value.optional.execute.dropped -
+                        before[index].optional.execute.dropped >=
+                        expectedDrops &&
+                    value.blockWork.active === 0 &&
+                    value.blockWork.queued.started +
+                        value.blockWork.stored.started ===
+                        value.blockWork.demand
+            )
+        );
+        const after = await snapshots();
+        const views = await Promise.all(
+            controls.map(async ({ query }) => {
+                const fork = await query.getForkId().request();
+                const height = await query.getLatestBlockHeight(fork).request();
+                if (height === null || height === undefined)
+                    throw new Error("Missing tip");
+                return Promise.all(
+                    participants.map(async (_, offset) => {
+                        const block = await query
+                            .getBlockByHeight(fork, height - offset)
+                            .request();
+                        if (!block)
+                            throw new Error("Missing block in rotation");
+                        return block;
+                    })
+                );
+            })
+        );
+        recordRpcRound({
+            before,
+            after,
+            intervalMs,
+            startsMs,
+            durationsMs,
+            onChainViews: views.map(
+                (blocks) =>
+                    blocks.filter((block) => block.onChainTimestamp !== null)
+                        .length
+            )
+        });
+        for (const [index, blocks] of views.entries()) {
+            expect(
+                after[index].optional.execute.dropped -
+                    before[index].optional.execute.dropped
+            ).to.equal(expectedDrops);
+            expect(after[index].blockWork.queued.started).to.be.greaterThan(
+                before[index].blockWork.queued.started
+            );
+            expect(after[index].blockWork.stored.started).to.be.greaterThan(
+                before[index].blockWork.stored.started
+            );
+            expect(blocks.map((block) => block.author)).to.have.members(
+                participants
+            );
+            for (const [offset, block] of blocks.entries()) {
+                expect(block.hash).to.equal(views[0][offset].hash);
+                const signers = new Set([
+                    block.author,
+                    ...block.confirmationSignerAddresses
+                ]);
+                expect([...signers]).to.have.members(participants);
+            }
+        }
     });
 });

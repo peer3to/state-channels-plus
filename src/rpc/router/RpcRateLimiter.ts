@@ -1,5 +1,6 @@
 import type { ChecksumAddress } from "@/types/types";
 
+export type BlockWorkKind = "queued" | "stored";
 type Stage = "send" | "receive" | "execute";
 export type Priority = "critical" | "optional";
 type Rate = { burst: number; refill: number };
@@ -34,7 +35,7 @@ export type RpcRateProfile = {
 };
 
 // Six-player observation trace. Execution counts invocations, not CPU time.
-// One additional peer allowance covers all guest and handshake work together.
+// One additional peer allowance covers guest, handshake and shared block work.
 export const observationProfile: RpcRateProfile = {
     participants: 5,
     maxIdentities: 256,
@@ -64,6 +65,15 @@ function counters() {
     return { demand: 0, admitted: 0, exhausted: 0, tooLarge: 0, dropped: 0 };
 }
 
+function taskTimings() {
+    return {
+        started: 0,
+        maxStartDelayMs: 0,
+        totalElapsedMs: 0,
+        maxElapsedMs: 0
+    };
+}
+
 function stageCounters() {
     return { send: counters(), receive: counters(), execute: counters() };
 }
@@ -86,12 +96,19 @@ function scaled(rate: Rate, factor: number) {
 
 export class RpcRateLimiter {
     private readonly runtime = account();
-    private readonly guests = account();
+    private readonly overhead = account();
     private readonly anonymous = new WeakMap<object, Account>();
     private readonly peers = new Map<ChecksumAddress, Account>();
     private readonly totals = {
         critical: stageCounters(),
         optional: stageCounters()
+    };
+    private readonly blockWork = {
+        ...counters(),
+        active: 0,
+        peak: 0,
+        queued: taskTimings(),
+        stored: taskTimings()
     };
     private readonly running = { critical: 0, optional: 0 };
     private readonly profile: RpcRateProfile;
@@ -169,6 +186,7 @@ export class RpcRateLimiter {
         return {
             ...structuredClone(this.totals),
             running: { ...this.running },
+            blockWork: structuredClone(this.blockWork),
             identities: this.peers.size
         };
     }
@@ -244,6 +262,37 @@ export class RpcRateLimiter {
         };
     }
 
+    /** Charge a shared attempt at scheduling. A cancelled timer never occupies a slot. */
+    public observeBlockWork(
+        kind: BlockWorkKind,
+        task: () => Promise<void>,
+        scheduledAt = performance.now()
+    ) {
+        this.charge(undefined, "critical", "execute", 1, scheduledAt);
+        const work = this.blockWork[kind];
+        return async () => {
+            const start = performance.now();
+            work.maxStartDelayMs = Math.max(
+                work.maxStartDelayMs,
+                start - scheduledAt
+            );
+            work.started++;
+            this.blockWork.active++;
+            this.blockWork.peak = Math.max(
+                this.blockWork.peak,
+                this.blockWork.active
+            );
+            try {
+                await task();
+            } finally {
+                this.blockWork.active--;
+                const elapsed = performance.now() - start;
+                work.totalElapsedMs += elapsed;
+                work.maxElapsedMs = Math.max(work.maxElapsedMs, elapsed);
+            }
+        };
+    }
+
     private expire(now: number) {
         const adaptive = this.profile.adaptive;
         if (
@@ -294,7 +343,7 @@ export class RpcRateLimiter {
                 );
             };
             clamp(this.runtime, this.profile.participants + 1);
-            clamp(this.guests, 1);
+            clamp(this.overhead, 1);
             for (const peer of this.peers.values()) clamp(peer, 1);
             this.rates.optional[stage] = next;
             this.fractions[stage] = fraction;
@@ -303,43 +352,46 @@ export class RpcRateLimiter {
     }
 
     private charge(
-        source: Source,
+        source: Source | undefined,
         priority: Priority,
         stage: Stage,
         amount: number,
         now: number
     ) {
         this.expire(now);
-        const stats = this.totals[priority][stage];
+        // Shared block work has no individual sender. It spends only overhead and runtime credit.
+        const stats = source ? this.totals[priority][stage] : this.blockWork;
         const cost =
             stage === "execute"
                 ? amount
                 : Math.max(amount, this.profile.minimumFrameCharge);
         stats.demand += amount;
-        const peer = this.lookup(source, now);
+        const peer = source && this.lookup(source, now);
         const rate = this.rates[priority][stage];
         const aggregate = scaled(rate, this.profile.participants + 1);
         const balances = [
             this.balance(this.runtime, priority, stage, aggregate, now)
         ];
-        if (!source.participant || !source.address)
+        if (!source?.participant || !source.address)
             balances.push(
-                this.balance(this.guests, priority, stage, rate, now)
+                this.balance(this.overhead, priority, stage, rate, now)
             );
         // Provisional accounts track actual spending against a fixed rate. The
         // shared guest bucket enforces the tighter adaptive cap before proof.
-        const peerRate = source.address ? rate : this.profile[priority][stage];
+        const peerRate = source?.address ? rate : this.profile[priority][stage];
         if (peer)
             balances.push(this.balance(peer, priority, stage, peerRate, now));
         const occupied =
             stage === "execute" &&
-            this.running[priority] >= this.profile.maxConcurrent;
+            this.running[priority] +
+                (priority === "critical" ? this.blockWork.active : 0) >=
+                this.profile.maxConcurrent;
         if (cost > this.profile[priority][stage].burst) {
             stats.tooLarge++;
             return "tooLarge" as const;
         }
         if (
-            !peer ||
+            (source && !peer) ||
             occupied ||
             balances.some((bucket) => bucket.available < cost)
         ) {

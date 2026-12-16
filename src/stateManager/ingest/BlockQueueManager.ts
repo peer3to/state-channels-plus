@@ -2,6 +2,7 @@ import type StateManager from "../StateManager";
 import type AValidationStrategy from "../validationStrategy/AValidationStrategy";
 import Clock from "@/Clock";
 import { Block } from "@/models";
+import type { BlockWorkKind } from "@/rpc/router/RpcRateLimiter";
 import { SourceEligibility } from "@/stateManager/membership/MembershipService";
 import {
     BlockOrigin,
@@ -333,7 +334,9 @@ export default class BlockQueueManager {
         strategy: AValidationStrategy
     ): void {
         this.timeoutManager.scheduleTask(
-            () => this.handleStoredBlockConfirmationMerge(entry, strategy),
+            this.observeNetworkWork(entry, "stored", () =>
+                this.handleStoredBlockConfirmationMerge(entry, strategy)
+            ),
             0,
             `BlockQueueManager.handleStoredBlockConfirmationMerge - fork ${entry.block.forkId} - block ${entry.block.height}`
         );
@@ -679,9 +682,24 @@ export default class BlockQueueManager {
         );
     }
 
+    private observeNetworkWork(
+        entry: QueuedBlockEntry,
+        kind: BlockWorkKind,
+        task: () => Promise<void>
+    ) {
+        return entry.sourcesToSignatures.size
+            ? this.stateManager.p2pManager.rpcRateLimiter.observeBlockWork(
+                  kind,
+                  task
+              )
+            : task;
+    }
+
     private scheduleQueuedEntryExecution(entry: QueuedBlockEntry): void {
         this.timeoutManager.scheduleTask(
-            () => this.executeQueuedEntry(entry),
+            this.observeNetworkWork(entry, "queued", () =>
+                this.executeQueuedEntry(entry)
+            ),
             0,
             `BlockQueueManager.executeQueuedEntry - fork ${entry.block.forkId} - block ${entry.block.height}`
         );
