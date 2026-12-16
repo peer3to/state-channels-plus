@@ -722,7 +722,8 @@ export async function stageSyncedThroughParticipation(h: MathPeerTestHarness) {
         maximumBlocks: 20
     });
     const participants = [0, 1, member.index];
-    await h.assert.sync.peersInSyncWait({ peerIndices: participants });
+    // The proof needs the finalized join. Selecting peer indices waits only for tip agreement.
+    await h.assert.sync.peersInSyncWait({ waitForFinalization: true });
     const joinHeight = (
         await h
             .control(member)

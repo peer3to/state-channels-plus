@@ -8,6 +8,8 @@ Synchronizes real peers from compact and overlapping milestone proofs. Checks pe
 
 The E37 pruned-history case keeps the participants authoring while it prunes below the fixed chain anchor and verifies reconstruction. The exact pruning, anchor-start, served-payload, later snapshot, and constructed-dispute assertions remain intact; observer setup no longer resumes a writer window idled by proof checks.
 
+Once the joiner is participating, the E37 fixture waits for all three peers to finalize the tip before reconstructing the proof. Agreement on height and hash alone can precede the last signature needed for the finalized join hop.
+
 The shared E37 fixture also continues ordinary authoring while the snapshot publication reaches every peer, then explicitly finalizes a block after publication. The earlier participating-to-progressed two-block assertion and reconstructed-anchor assertions remain unchanged.
 
 ## Tests
