@@ -7,6 +7,8 @@ Exercises: [RpcRateLimiter](../../../../implementation/source/src/rpc/router/Rpc
 
 Exercises the real limiter with explicit time and two wallet addresses. Checks stage outcomes, live occupancy and aggregate counters, including shared block work through rejection, snapshots and concurrent handler admission. A synthetic minute exercises independent peer and shared credit with coinciding receive bursts. Admission counts exclude scheduling from concurrency. The samples describe spare capacity and do not measure device performance.
 
+During a pause, a fully refilled address yields its slot to a new participant. A depleted address keeps its record.
+
 ## Tests
 
 - `admits an exact burst and recovers only after sufficient elapsed time`: UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P1
@@ -39,3 +41,4 @@ Exercises the real limiter with explicit time and two wallet addresses. Checks s
 - `rejects an unsafe aggregate even when each execution budget is a safe integer`: UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P28
 - `counts overlap only at start when a scheduled merge outlives the receiving handler`: UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P29, REQ-RPC-5-CV1R1Y.T1.P18
 - `reports a guest call larger than the shared burst without spending participant credit`: UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P30
+- `allows a new participant during a pause when the previous identity has fully recovered`: UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P31

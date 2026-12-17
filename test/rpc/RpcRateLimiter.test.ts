@@ -292,6 +292,28 @@ describe("RpcRateLimiter", () => {
         );
     });
 
+    it("allows a new participant during a pause when the previous identity has fully recovered", () => {
+        const limiter = new RpcRateLimiter({
+            ...profile,
+            participants: 1,
+            maxIdentities: 1,
+            adaptive: {
+                intervalMs: 1000,
+                maxSampleAgeMs: 1500,
+                recoveryStep: 1
+            }
+        });
+        limiter.updateCapacity(0, { cpu: 1, memory: 1, send: 1, receive: 1 });
+        expect(limiter.frame(peer, "optional", "send", burst, 500)).to.equal(
+            "admitted"
+        );
+        limiter.updateCapacity(1000);
+        expect(limiter.frame(other, "critical", "send", 1, 1000)).to.equal(
+            "admitted"
+        );
+        expect(limiter.snapshot().identities).to.equal(1);
+    });
+
     it("keeps depleted identities through a paused sampling window", () => {
         const limiter = new RpcRateLimiter({
             ...profile,

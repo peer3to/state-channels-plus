@@ -7,11 +7,12 @@ import { waitFor } from "../utils/waitFor";
 import { withWebRTCBridge } from "./node/WebRTCBridgeFixture";
 import { withRuntimeRpc } from "./RpcRouterFixture";
 import Clock from "@/Clock";
+import type P2PManager from "@/P2PManager";
 import { P2pRuntimeHostRoot } from "@/rpc/internal/roots/P2pRuntimeHostRoot";
 import type { WebRTCDataChannelLike } from "@/rpc/network/services/WebRTCSetup/connection/WebRTCConnectionTypes";
 import { ARpcRouter } from "@/rpc/router/ARpcRouter";
 import { NetworkRpcRouter } from "@/rpc/router/NetworkRpcRouter";
-import { serializeRpc } from "@/rpc/Rpc";
+import { MAX_RPC_FRAME_BYTES, serializeRpc } from "@/rpc/Rpc";
 import LocalPeerInfo from "@/transport/LocalPeerInfo";
 import LocalTransport from "@/transport/LocalTransport";
 import WebRTCTransport from "@/transport/WebRTCTransport";
@@ -123,83 +124,147 @@ async function withWebSocketPair(
     }
 }
 
-export async function assertGuardRateAccounting() {
+async function withRateAccountingSockets(
+    operation: (
+        manager: P2PManager,
+        socket: WebSocket,
+        client: WebSocket
+    ) => Promise<void>
+) {
     await withRuntimeRpc(async (sdk) => {
         const host = [...sdk.roots].find(
             (root) => root instanceof P2pRuntimeHostRoot
         );
         if (!host) throw new Error("Expected the real SDK host");
         const manager = host.hostRpc.requireManager();
-        await withWebSocketPair(async (socket) => {
-            const transport = new LocalTransport(socket, manager.rpcRouter);
-            try {
-                const before = manager.rpcRateLimiter.snapshot();
-                const frame = serializeRpc({
-                    service: "isForkDisputedService",
-                    method: "onDisputeAcknowledgmentRequest",
-                    params: [
-                        manager.stateManager.channelId,
-                        manager.stateManager.forkId
-                    ],
-                    requestId: "before-proof"
-                });
-                await manager.rpcRouter.onRpc(frame, transport);
-                const after = manager.rpcRateLimiter.snapshot();
-                expect(transport.isClosed).to.equal(true);
-                expect(
-                    after.optional.receive.demand -
-                        before.optional.receive.demand
-                ).to.equal(Buffer.byteLength(frame));
-                expect(after.optional.execute).to.deep.equal(
-                    before.optional.execute
-                );
-                expect(after.critical.execute).to.deep.equal(
-                    before.critical.execute
-                );
-            } finally {
-                transport.close(true);
-            }
-        });
+        await withWebSocketPair((socket, client) =>
+            operation(manager, socket, client)
+        );
+    });
+}
+
+export async function assertRejectedFrameAccounting(
+    kind: "malformed" | "oversized"
+) {
+    await withRateAccountingSockets(async (manager, socket, client) => {
+        const transport = new LocalTransport(socket, manager.rpcRouter);
+        const frame =
+            kind === "oversized"
+                ? "x".repeat(MAX_RPC_FRAME_BYTES + 1)
+                : JSON.stringify("é");
+        const before = manager.rpcRateLimiter.snapshot();
+        try {
+            client.send(frame);
+            await waitFor(() => transport.isClosed);
+            const after = manager.rpcRateLimiter.snapshot();
+            expect(
+                after.optional.receive.demand - before.optional.receive.demand
+            ).to.equal(Buffer.byteLength(frame));
+            expect(after.optional.receive.dropped).to.equal(
+                before.optional.receive.dropped
+            );
+            expect(after.optional.execute).to.deep.equal(
+                before.optional.execute
+            );
+            expect(after.critical).to.deep.equal(before.critical);
+        } finally {
+            transport.close(true);
+        }
+    });
+}
+
+export async function assertAcknowledgmentRateAccounting() {
+    await withRateAccountingSockets(async (manager, socket, client) => {
+        const service = manager.localRpc.initHandshakeService;
+        const first = new LocalTransport(socket, manager.rpcRouter);
+        const second = new LocalTransport(client, manager.rpcRouter);
+        try {
+            const before = manager.rpcRateLimiter.snapshot();
+            service.initHandshake(first);
+            await waitFor(() => service.didReceiveAck(second));
+            // The second transport has its peer's ack before its own challenge completes.
+            service.initHandshake(second);
+            await waitFor(() => service.didReceiveAck(first));
+            const after = manager.rpcRateLimiter.snapshot();
+            expect(
+                after.critical.send.admitted - before.critical.send.admitted
+            ).to.equal(6);
+            expect(
+                after.critical.receive.admitted -
+                    before.critical.receive.admitted
+            ).to.equal(6);
+            expect(
+                after.critical.execute.demand - before.critical.execute.demand
+            ).to.equal(4);
+            expect(manager.rpcRouter.pendingRequestCount).to.equal(0);
+        } finally {
+            first.close(true);
+            second.close(true);
+        }
+    });
+}
+
+export async function assertGuardRateAccounting() {
+    await withRateAccountingSockets(async (manager, socket) => {
+        const transport = new LocalTransport(socket, manager.rpcRouter);
+        try {
+            const before = manager.rpcRateLimiter.snapshot();
+            const frame = serializeRpc({
+                service: "isForkDisputedService",
+                method: "onDisputeAcknowledgmentRequest",
+                params: [
+                    manager.stateManager.channelId,
+                    manager.stateManager.forkId
+                ],
+                requestId: "before-proof"
+            });
+            await manager.rpcRouter.onRpc(frame, transport);
+            const after = manager.rpcRateLimiter.snapshot();
+            expect(transport.isClosed).to.equal(true);
+            expect(
+                after.optional.receive.demand - before.optional.receive.demand
+            ).to.equal(Buffer.byteLength(frame));
+            expect(after.optional.execute).to.deep.equal(
+                before.optional.execute
+            );
+            expect(after.critical.execute).to.deep.equal(
+                before.critical.execute
+            );
+        } finally {
+            transport.close(true);
+        }
     });
 }
 
 export async function assertHandshakeRateAccounting() {
-    await withRuntimeRpc(async (sdk) => {
-        const host = [...sdk.roots].find(
-            (root) => root instanceof P2pRuntimeHostRoot
-        );
-        if (!host) throw new Error("Expected the real SDK host");
-        const manager = host.hostRpc.requireManager();
-        await withWebSocketPair(async (socket, client) => {
-            const initiating = new LocalTransport(socket, manager.rpcRouter);
-            const responding = new LocalTransport(client, manager.rpcRouter);
-            try {
-                const before = manager.rpcRateLimiter.snapshot();
-                await manager.remoteRpc.initHandshakeService
-                    .onInitHandshakeRequest(
-                        ethers.hexlify(ethers.randomBytes(32)),
-                        Clock.getTimeInSeconds()
-                    )
-                    .request(initiating);
-                const after = manager.rpcRateLimiter.snapshot();
-                expect(manager.rpcRouter.pendingRequestCount).to.equal(0);
-                expect(
-                    after.critical.send.admitted - before.critical.send.admitted
-                ).to.equal(2);
-                expect(
-                    after.critical.receive.admitted -
-                        before.critical.receive.admitted
-                ).to.equal(2);
-                expect(
-                    after.critical.execute.demand -
-                        before.critical.execute.demand
-                ).to.equal(1);
-                expect(after.optional).to.deep.equal(before.optional);
-            } finally {
-                initiating.close(true);
-                responding.close(true);
-            }
-        });
+    await withRateAccountingSockets(async (manager, socket, client) => {
+        const initiating = new LocalTransport(socket, manager.rpcRouter);
+        const responding = new LocalTransport(client, manager.rpcRouter);
+        try {
+            const before = manager.rpcRateLimiter.snapshot();
+            await manager.remoteRpc.initHandshakeService
+                .onInitHandshakeRequest(
+                    ethers.hexlify(ethers.randomBytes(32)),
+                    Clock.getTimeInSeconds()
+                )
+                .request(initiating);
+            const after = manager.rpcRateLimiter.snapshot();
+            expect(manager.rpcRouter.pendingRequestCount).to.equal(0);
+            expect(
+                after.critical.send.admitted - before.critical.send.admitted
+            ).to.equal(2);
+            expect(
+                after.critical.receive.admitted -
+                    before.critical.receive.admitted
+            ).to.equal(2);
+            expect(
+                after.critical.execute.demand - before.critical.execute.demand
+            ).to.equal(1);
+            expect(after.optional).to.deep.equal(before.optional);
+        } finally {
+            initiating.close(true);
+            responding.close(true);
+        }
     });
 }
 

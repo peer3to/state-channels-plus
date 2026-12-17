@@ -5,7 +5,7 @@
 ## Requirements
 
 - [`REQ-RPC-5-CV1R1Y` (Resource bounds)](../../../../../specification/peer-communication/rpc.md#req-rpc-5-cv1r1y)
-  Partial: `beginExecution` counts invocations. Shared block tasks spend overhead and runtime credit at scheduling. The runtime adds the independently sized execution allowance to all participant shares. Critical concurrency counts actual starts, including excess required work. Queued processing and stored merges record separate elapsed times. VM, proof and signature costs have no calibrated bounds ([`OQ-6-4JPNE5` (P2P gossip rate limiting)](../../../../../specification/open-questions.md#oq-6-4jpne5)).
+  Partial: A pause preserves whether each optional balance was depleted. A recovered identity can still give up its slot while optional admission is paused. `beginExecution` counts invocations. Shared block tasks spend overhead and runtime credit at scheduling. The runtime adds the independently sized execution allowance to all participant shares. Critical concurrency counts actual starts, including excess required work. Queued processing and stored merges record separate elapsed times. VM, proof and signature costs have no calibrated bounds ([`OQ-6-4JPNE5` (P2P gossip rate limiting)](../../../../../specification/open-questions.md#oq-6-4jpne5)).
 
 ## UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE
 
@@ -44,3 +44,4 @@ Check admission, persistence and resource isolation across identity and capacity
 - [x] `UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P28` — rejects an unsafe aggregate even when each execution budget is a safe integer
 - [x] `UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P29` — counts overlap only at start when a scheduled merge outlives the receiving handler
 - [x] `UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P30` — reports a guest call larger than the shared burst without spending participant credit
+- [x] `UNIT-TEST-RPC-RATE-LIMITER-1-3GFTRE.P31` — allows a new participant during a pause when the previous identity has fully recovered

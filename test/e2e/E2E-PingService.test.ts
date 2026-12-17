@@ -180,6 +180,9 @@ describe("E2E: PingPongService (custom RPC)", function () {
         const bystander = harness.getPeer(2);
         const ctl = fixture.control.bind(fixture);
 
+        const before = (
+            await ctl(receiver).pingService.getRateCounters().request()
+        ).optional.receive;
         await ctl(offender)
             .rpcHandlerProbe.sendMultibyteOversizedRpc(receiver.address)
             .request();
@@ -189,6 +192,11 @@ describe("E2E: PingPongService (custom RPC)", function () {
             target: offender,
             expectedStatus: Status.PARTICIPATING
         });
+        const after = (
+            await ctl(receiver).pingService.getRateCounters().request()
+        ).optional.receive;
+        expect(after.tooLarge - before.tooLarge).to.equal(1);
+        expect(after.dropped).to.equal(before.dropped);
         ctl(receiver)
             .pingService.ping("after-oversized-frame")
             .sendOne(bystander.address);

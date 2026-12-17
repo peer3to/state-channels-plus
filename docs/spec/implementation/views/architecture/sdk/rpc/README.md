@@ -13,7 +13,7 @@ Inbound frames reach an endpoint only over an authenticated session, and a rejec
 - [x] `INTEGRATION-TEST-RPC-2-PBZ4QY.P1` — authenticated dispatch
 - [x] `INTEGRATION-TEST-RPC-2-PBZ4QY.P2` — pre-auth rejection
 - [x] `INTEGRATION-TEST-RPC-2-PBZ4QY.P3` — crafted endpoint isolation
-- [x] `INTEGRATION-TEST-RPC-2-PBZ4QY.P4` — multibyte oversized offender isolation
+- [x] `INTEGRATION-TEST-RPC-2-PBZ4QY.P4` — multibyte oversized offender isolation with one oversized receipt and no limiter drop
 
 ## INTEGRATION-TEST-RPC-3-ZKFXGT
 
@@ -81,7 +81,7 @@ Each service authorizes its senders and rejects replayed or concurrent duplicate
 
 Preserve delivery obligations while limiting disposable calls across the network boundary.
 
-- Setup: Use authenticated peers with a bounded custom notification and separate send, receive and execution limits. Include a loopback call and a three-peer block with a one-byte observation budget. Rotate all six writers while every participant broadcasts a disposable notification above its execution allowance. In a separate pair, restore measured capacity after an optional send drops.
+- Setup: Send two individually affordable copies from each of two peers to the same receiver. Use authenticated peers with a bounded custom notification and separate send, receive and execution limits. Include a loopback call and a three-peer block with a one-byte observation budget. Rotate all six writers while every participant broadcasts a disposable notification above its execution allowance. In a separate pair, restore measured capacity after an optional send drops.
 - Oracle: Only excess disposable copies disappear. Counters identify the refusing stage. Replies and the complete set of signatures still arrive. Each view agrees on all six hashes and authors, and both queue attempts and stored merges run to settlement. During pressure, a remote request still resolves. After refill only the new notification arrives.
 - Specification: [`REQ-RPC-5-CV1R1Y` (Resource bounds)](../../../../../specification/peer-communication/rpc.md#req-rpc-5-cv1r1y)
 
@@ -92,6 +92,7 @@ Preserve delivery obligations while limiting disposable calls across the network
 - [x] `INTEGRATION-TEST-RPC-7-WNN0CC.P5` — releases execution occupancy after a rejected peer request
 - [x] `INTEGRATION-TEST-RPC-7-WNN0CC.P6` — finalizes a six-peer rotation while every participant exceeds optional execution credit
 - [x] `INTEGRATION-TEST-RPC-7-WNN0CC.P7` — resumes disposable traffic on the same session after capacity returns without replaying a drop
+- [x] `INTEGRATION-TEST-RPC-7-WNN0CC.P8` — admits each sender at its execution bound and drops the next affordable notification
 
 ## Gaps
 

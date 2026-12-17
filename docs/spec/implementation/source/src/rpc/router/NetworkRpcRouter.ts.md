@@ -9,6 +9,8 @@
 - [`REQ-RPC-6-E60S4J` (Ordered ingress verification)](../../../../../specification/peer-communication/rpc.md#req-rpc-6-e60s4j)
 - [`REQ-RPC-7-9CBSHK` (Guard semantics)](../../../../../specification/peer-communication/rpc.md#req-rpc-7-9cbshk)
 
+Invalid envelopes count as optional receive demand before the existing refusal. Both directions of an active handshake retain critical accounting through the final acknowledgment.
+
 ## UNIT-TEST-NETWORK-RPC-ROUTER-1-XKT6DT
 
 Network router ownership and shared receive forwarding.
@@ -21,3 +23,6 @@ Network router ownership and shared receive forwarding.
 - [x] `UNIT-TEST-NETWORK-RPC-ROUTER-1-XKT6DT.P4` — A request frame emitted by a closing socket after its transport closed reaches `onRpc` once and is dropped: no service dispatch, no verbose or error log line, no pending request
 - [x] `UNIT-TEST-NETWORK-RPC-ROUTER-1-XKT6DT.P5` — Account for unauthenticated bytes before guard refusal, retaining the ordinary close consequence
 - [x] `UNIT-TEST-NETWORK-RPC-ROUTER-1-XKT6DT.P6` — A real challenge and its signed reply each spend one critical send and one critical receipt
+- [x] `UNIT-TEST-NETWORK-RPC-ROUTER-1-XKT6DT.P7` — counts the UTF-8 bytes of a malformed envelope once before closing the connection
+- [x] `UNIT-TEST-NETWORK-RPC-ROUTER-1-XKT6DT.P8` — counts oversized receipts once before closing the connection
+- [x] `UNIT-TEST-NETWORK-RPC-ROUTER-1-XKT6DT.P9` — keeps both acknowledgments critical when one peer authenticates before sending

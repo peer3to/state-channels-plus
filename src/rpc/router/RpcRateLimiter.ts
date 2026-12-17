@@ -11,7 +11,7 @@ type CapacitySample = {
     receive: number;
 };
 type Rates = Record<Stage, Rate>;
-type Bucket = { available: number; updated: number };
+type Bucket = { available: number; updated: number; depletedAtPause?: boolean };
 type Account = Record<Priority, Partial<Record<Stage, Bucket>>>;
 export type Source = {
     connection: object;
@@ -367,6 +367,10 @@ export class RpcRateLimiter {
                     scaled(old, multiple),
                     now
                 );
+                // At a zero ceiling, the balance alone cannot distinguish idle peers from spent ones.
+                if (old.burst && !next.burst)
+                    bucket.depletedAtPause =
+                        bucket.available < old.burst * multiple;
                 bucket.available = Math.min(
                     bucket.available,
                     next.burst * multiple
@@ -488,7 +492,11 @@ export class RpcRateLimiter {
                 if (!bucket) continue;
                 const rate = this.rates[priority][stage];
                 refill(bucket, rate, now);
-                if (!rate.burst || bucket.available < rate.burst) return false;
+                if (
+                    bucket.available < rate.burst ||
+                    (!rate.burst && bucket.depletedAtPause)
+                )
+                    return false;
             }
         }
         return true;

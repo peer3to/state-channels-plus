@@ -47,6 +47,41 @@ describe("E2E: RpcRateLimiter", function () {
         ).to.equal(1);
     });
 
+    it("admits each sender at its execution bound and drops the next affordable notification", async function () {
+        await fixture.setup(3, {
+            ...profile,
+            optional: { ...profile.optional, execute: { burst: 2, refill: 1 } }
+        });
+        const { harness } = fixture;
+        const target = harness.getPeer(2);
+        const receiver = fixture.control(target).pingService;
+        const before = (await receiver.getRateCounters().request()).optional
+            .execute;
+        for (const peer of [harness.getPeer(0), harness.getPeer(1)]) {
+            const sender = fixture.control(peer).pingService;
+            sender.recordPing(peer.address).sendOne(target.address);
+            sender.recordPing("excess").sendOne(target.address);
+        }
+        await waitFor(
+            async () =>
+                (await receiver.getRateCounters().request()).optional.execute
+                    .demand >=
+                before.demand + 8
+        );
+        const after = (await receiver.getRateCounters().request()).optional
+            .execute;
+        expect(after.admitted - before.admitted).to.equal(2);
+        expect(after.exhausted - before.exhausted).to.equal(2);
+        expect(after.tooLarge).to.equal(before.tooLarge);
+        expect(after.dropped - before.dropped).to.equal(2);
+        expect(
+            await receiver.getReceivedPingNonces().request()
+        ).to.have.members([
+            harness.getPeer(0).address,
+            harness.getPeer(1).address
+        ]);
+    });
+
     it("refuses an oversized optional receipt while preserving the next reply on the same connection", async function () {
         await fixture.setup(2, {
             ...profile,

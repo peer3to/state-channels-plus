@@ -54,7 +54,7 @@ export class NetworkRpcRouter<
         const source = this.source(transport);
         const priority =
             (reply && rpc ? this.calls.get(rpc)?.priority : undefined) ??
-            this.priority(transport, source, rpc);
+            this.priority(transport, source, rpc, "send");
         if (rpc?.requestId !== undefined && !reply)
             this.calls.set(rpc, { priority });
         const decision = this.rateLimiter.frame(
@@ -119,7 +119,21 @@ export class NetworkRpcRouter<
             // Reject oversized frames before parsing so a peer can't force
             // unbounded JSON.parse/dispatch work.
             const frameBytes = Buffer.byteLength(serializedRpc, "utf8");
-            if (frameBytes > MAX_RPC_FRAME_BYTES) {
+            const oversized = frameBytes > MAX_RPC_FRAME_BYTES;
+            const frame = oversized
+                ? undefined
+                : deserializeRpcFrame(serializedRpc);
+            if (!frame && !transport.isTrusted) {
+                // An invalid envelope has no critical classification. Its existing rejection still applies.
+                this.rateLimiter.frame(
+                    this.source(transport),
+                    "optional",
+                    "receive",
+                    frameBytes,
+                    performance.now()
+                );
+            }
+            if (oversized) {
                 this.p2pManager.logger.warn(
                     "Oversized RPC frame; rejecting peer",
                     {
@@ -135,7 +149,6 @@ export class NetworkRpcRouter<
                 );
                 return;
             }
-            const frame = deserializeRpcFrame(serializedRpc);
             if (frame?.kind === "response") {
                 if (!transport.isTrusted) {
                     const pending = this.pendingCall(frame.response.requestId);
@@ -264,15 +277,17 @@ export class NetworkRpcRouter<
     private priority(
         transport: NetworkTransport,
         source: Source,
-        rpc?: Rpc
+        rpc: Rpc | undefined,
+        direction: "send" | "receive" = "receive"
     ): Priority {
         if (!rpc) return "optional";
         const { service, method } = rpc;
         if (
-            !source.address &&
             service === "initHandshakeService" &&
-            (method === "onInitHandshakeRequest" ||
+            ((!source.address && method === "onInitHandshakeRequest") ||
+                // An early incoming ack can finish authentication just before we send ours.
                 (method === "onInitHandshakeAck" &&
+                    (direction === "send" || !source.address) &&
                     this.p2pManager.localRpc.initHandshakeService.isNegotiating(
                         transport
                     )))

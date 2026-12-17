@@ -18,6 +18,8 @@ an inbound request never reaches the service's `runRPC` and the router has no pe
 A protected request sent before authentication spends receive bytes without starting a handler.
 A local WebSocket pair with a network transport on each end exercises the real challenge signer,
 the reply path and pending request removal against one runtime's counters.
+The two-way exchange also covers the final acknowledgment sent after one side has authenticated.
+Invalid envelopes and oversized receipts each count once before the ordinary close, with no execution charge.
 
 ## Tests
 
@@ -29,3 +31,6 @@ the reply path and pending request removal against one runtime's counters.
 - `a disposed manager closes a late transport at registration and drops its inbound frames`: REQ-SDK-ARCH-2-QBZAT8.T1.P3
 - `charges receipt but no execution when authentication guards refuse a request`: UNIT-TEST-NETWORK-RPC-ROUTER-1-XKT6DT.P5, UNIT-TEST-ARPC-SERVICE-1-S4T98Z.P29
 - `accounts for a signed challenge and correlated reply in the critical class`: UNIT-TEST-NETWORK-RPC-ROUTER-1-XKT6DT.P6, UNIT-TEST-ARPC-ROUTER-1-459EX2.P29, UNIT-TEST-ATRANSPORT-1-7DGX9R.P14
+- `counts the UTF-8 bytes of a malformed envelope once before closing the connection`: UNIT-TEST-NETWORK-RPC-ROUTER-1-XKT6DT.P7
+- `counts oversized receipts once before closing the connection`: UNIT-TEST-NETWORK-RPC-ROUTER-1-XKT6DT.P8
+- `keeps both acknowledgments critical when one peer authenticates before sending`: UNIT-TEST-NETWORK-RPC-ROUTER-1-XKT6DT.P9

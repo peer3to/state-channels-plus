@@ -1,15 +1,26 @@
-import { assertUnauthenticatedTransportCleanup } from "@test/fixtures/NetworkRpcRouterFixture";
 import {
+    assertAcknowledgmentRateAccounting,
+    assertRejectedFrameAccounting,
     assertGuardRateAccounting,
     assertHandshakeRateAccounting,
     assertDisposedManagerLateTransport,
     assertInternalClosedAdmission,
     assertNetworkClosedAdmission,
     assertNetworkByteForwarding,
-    assertNetworkRouterOwnership
+    assertNetworkRouterOwnership,
+    assertUnauthenticatedTransportCleanup
 } from "@test/fixtures/NetworkRpcRouterFixture";
 
 describe("NetworkRpcRouter", () => {
+    it("counts the UTF-8 bytes of a malformed envelope once before closing the connection", async () => {
+        await assertRejectedFrameAccounting("malformed");
+    });
+    it("counts oversized receipts once before closing the connection", async () => {
+        await assertRejectedFrameAccounting("oversized");
+    });
+    it("keeps both acknowledgments critical when one peer authenticates before sending", async () => {
+        await assertAcknowledgmentRateAccounting();
+    });
     it("charges receipt but no execution when authentication guards refuse a request", async () => {
         await assertGuardRateAccounting();
     });

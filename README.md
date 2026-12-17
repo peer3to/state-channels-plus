@@ -115,8 +115,9 @@ Every runtime observes remote RPC sends, receives and handler starts. Read
 admissions, excess, drops and active handlers by class. Demand counts serialized
 UTF-8 bytes or handler units. `tooLarge` means a charge exceeds the configured
 burst. `exhausted` includes temporary credit, occupancy and identity limits.
-Only `dropped` counts a suppressed operation. Excess that still travels is
-recorded separately and leaves the admission balances unchanged.
+Invalid and oversized incoming frames count once as optional receive demand.
+Only `dropped` counts an operation suppressed by the limiter. Excess that
+still travels is recorded separately and leaves the admission balances unchanged.
 
 To limit a bounded one-way notification that may safely disappear, declare its
 positive integer execution cost on the **service**, for example
@@ -135,8 +136,10 @@ The [custom RPC tests](test/e2e/E2E-RpcRateLimiter.test.ts) exercise both ends.
 - Omit `adaptive` for fixed budgets. For adaptive budgets the host must call
   `p2pManager.rpcRateLimiter.updateCapacity(performance.now(), sample)` with
   spare fractions for `cpu`, `memory`, `send` and `receive`. A missing sample
-  pauses optional admission. Set `maxSampleAgeMs` above `intervalMs` to allow
-  for scheduling jitter. Recovery adds at most `recoveryStep` per interval.
+  pauses optional admission. Scaling rounds burst and refill down to whole
+  units, so a refill below one unit per second pauses replenishment.
+  Set `maxSampleAgeMs` above `intervalMs` to allow for scheduling jitter.
+  Recovery adds at most `recoveryStep` per interval.
 - The default [observation profile](src/rpc/router/RpcRateLimiter.ts) is an
   example for six participants. It cannot establish a production throughput
   or CPU guarantee. Requests, responses, built-in calls, block relays and
