@@ -11,6 +11,7 @@ import { Address } from "@/types";
 import { getChecksumAddress } from "@/utils/address";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import { hasProperty } from "@/utils/ObjectChecks";
+import { Buffer } from "buffer";
 
 abstract class NetworkTransport extends ATransport {
     abstract transportType: TransportType;
@@ -98,17 +99,31 @@ abstract class NetworkTransport extends ATransport {
             rpc: LoggerUtils.getRpcLogMetadata(rpc)
         });
         const serializedRPC = serializeRpc(rpc);
-        this._send(serializedRPC);
+        if (
+            this.router.admitSend(
+                this,
+                Buffer.byteLength(serializedRPC, "utf8"),
+                rpc
+            )
+        )
+            this._send(serializedRPC);
     }
 
-    sendRpcResponse(response: RpcResponse): void {
+    sendRpcResponse(response: RpcResponse, request?: Rpc): void {
         this.p2pManager.logger.verbose("Sending RPC response", {
             transportType: TransportType[this.transportType],
             peerAddress: this.peerAddress,
             requestId: response.requestId,
             ok: response.ok
         });
-        this._send(serializeRpcResponse(response));
+        const serialized = serializeRpcResponse(response);
+        this.router.admitSend(
+            this,
+            Buffer.byteLength(serialized, "utf8"),
+            request,
+            true
+        );
+        this._send(serialized);
     }
 }
 

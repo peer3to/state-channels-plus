@@ -203,13 +203,15 @@ Items already known to be missing, ahead of the full review.
 
 ### 5.1 P2P gossip rate limiting
 
-**Open question:** the P2P layer has no gossip rate-limiting policy. It is not yet designed, and
-it is required for availability, resource control, and griefing resistance.
+[NetworkRpcRouter](../../../src/rpc/router/NetworkRpcRouter.ts) accounts for individual network
+copies and [RpcRateLimiter](../../../src/rpc/router/RpcRateLimiter.ts) separates critical credit
+from optional credit. Profiles may enable drops for explicitly disposable notifications.
+Malformed and oversized receipts contribute to optional demand without changing validation or peer policy. Guests share disposable credit with unverified peers and compete with participants for bounded identity slots. A receiver may silently drop disposable traffic. The default profile observes. Network entries charge shared credit when scheduled, including later stored signature merges. This preserves individual spending balances. Distinct shared and participant rates cover the modeled burst. Simultaneous required starts can exceed observed concurrency and still proceed. Size and misconduct checks remain independent.
 
-**Current:** [NetworkRpcRouter](../../../src/rpc/router/NetworkRpcRouter.ts#L18) broadcasts RPCs to all connected
-peers (full mesh), disconnects a peer that sends an oversized RPC frame, and supports
-disconnect-and-blacklist of misbehaving peers. There is no rate limiting, throttling, queueing
-policy, or backpressure — **gap**.
+**Residual gap.** Required calls and signature relays continue over budget. An invocation
+count does not bound a proof, queued work, provider wait, VM execution or transport buffering.
+No device throughput or deadline guarantee follows from the example rates. Keep
+[`OQ-6-4JPNE5` (P2P gossip rate limiting)](../specification/open-questions.md#oq-6-4jpne5) open.
 
 **<a id="req-sec-5-1jpj3c"></a>`REQ-SEC-5-1JPJ3C`.** Before the P2P security model can be declared complete, a rate-limiting design MUST
 define:

@@ -4,6 +4,7 @@
 
 ## Requirements
 
+- [`REQ-RPC-5-CV1R1Y` (Resource bounds)](../../../specification/peer-communication/rpc.md#req-rpc-5-cv1r1y)
 - [`INV-RPC-1-SJS2T6` (Identity-bound dispatch)](../../../specification/peer-communication/rpc.md#inv-rpc-1-sjs2t6)
 - [`REQ-RPC-1-FF89Z0` (Typed wire contract)](../../../specification/peer-communication/rpc.md#req-rpc-1-ff89z0)
 - [`REQ-RPC-2-SZDTTM` (Request lifecycle)](../../../specification/peer-communication/rpc.md#req-rpc-2-szdttm)

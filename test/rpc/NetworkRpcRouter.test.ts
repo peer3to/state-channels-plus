@@ -1,13 +1,49 @@
-import { assertUnauthenticatedTransportCleanup } from "@test/fixtures/NetworkRpcRouterFixture";
 import {
+    assertParticipantRequestAccounting,
+    assertGuestAccounting,
+    assertAcknowledgmentRateAccounting,
+    assertRejectedFrameAccounting,
+    assertGuardRateAccounting,
+    assertHandshakeRateAccounting,
     assertDisposedManagerLateTransport,
     assertInternalClosedAdmission,
     assertNetworkClosedAdmission,
     assertNetworkByteForwarding,
-    assertNetworkRouterOwnership
+    assertNetworkRouterOwnership,
+    assertUnauthenticatedTransportCleanup
 } from "@test/fixtures/NetworkRpcRouterFixture";
 
 describe("NetworkRpcRouter", () => {
+    it("charges deferred participant dispute execution and its reply as critical after proof", async () => {
+        await assertParticipantRequestAccounting("deferred");
+    });
+    it("charges a participant dispute request and reply as critical", async () => {
+        await assertParticipantRequestAccounting("dispute");
+    });
+    it("charges a participant spectate request and reply as critical", async () => {
+        await assertParticipantRequestAccounting("spectate");
+    });
+    it("charges an authenticated guest block confirmation as optional", async () => {
+        await assertGuestAccounting("block");
+    });
+    it("charges an acknowledgment received from an authenticated guest as optional", async () => {
+        await assertGuestAccounting("ack");
+    });
+    it("counts the UTF-8 bytes of a malformed envelope once before closing the connection", async () => {
+        await assertRejectedFrameAccounting("malformed");
+    });
+    it("counts oversized receipts once before closing the connection", async () => {
+        await assertRejectedFrameAccounting("oversized");
+    });
+    it("keeps both acknowledgments critical when one peer authenticates before sending", async () => {
+        await assertAcknowledgmentRateAccounting();
+    });
+    it("charges receipt but no execution when authentication guards refuse a request", async () => {
+        await assertGuardRateAccounting();
+    });
+    it("accounts for a signed challenge and correlated reply in the critical class", async () => {
+        await assertHandshakeRateAccounting();
+    });
     it("closes registered unauthenticated transports when its manager is disposed", async () => {
         await assertUnauthenticatedTransportCleanup();
     });

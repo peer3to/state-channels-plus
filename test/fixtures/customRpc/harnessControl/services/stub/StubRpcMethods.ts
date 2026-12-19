@@ -4283,6 +4283,16 @@ export class StubRpcMethods extends ANetworkRpcMethods<StubService> {
         return true;
     }
 
+    public stubHoldHandshakeFinalization() {
+        this.service.holdHandshakeFinalization();
+        return true;
+    }
+
+    public async restoreHandshakeFinalization() {
+        await this.service.restoreHandshakeFinalization();
+        return true;
+    }
+
     public holdInitHandshakes(): boolean {
         this.service.holdInitHandshakes();
         return true;

@@ -6,6 +6,7 @@
 
 ## Requirements
 
+- [`REQ-RPC-5-CV1R1Y` (Resource bounds)](../../../../../specification/peer-communication/rpc.md#req-rpc-5-cv1r1y)
 - [`REQ-RPC-2-SZDTTM` (Request lifecycle)](../../../../../specification/peer-communication/rpc.md#req-rpc-2-szdttm)
 - [`REQ-RUNTIME-1-RSM6MZ` (Transfer-safe boundary)](../../../../../specification/runtime/execution.md#req-runtime-1-rsm6mz)
 - [`REQ-RUNTIME-2-KBXKTG` (Ownership and ordering)](../../../../../specification/runtime/execution.md#req-runtime-2-kbxktg)
@@ -46,3 +47,4 @@ Request correlation, deadlines, send failures and settlement-once races.
 - [x] `UNIT-TEST-ARPC-ROUTER-1-459EX2.P26` — Request dispatch remains pending until a held endpoint completes; another RPC releases it and all pending entries settle
 - [x] `UNIT-TEST-ARPC-ROUTER-1-459EX2.P27` — One-way dispatch remains pending until its endpoint completes while another incoming RPC can release it; the send creates no pending request
 - [x] `UNIT-TEST-ARPC-ROUTER-1-459EX2.P28` — registers before synchronous loopback delivery can reply
+- [x] `UNIT-TEST-ARPC-ROUTER-1-459EX2.P29` — Looking up an in-flight challenge for reply classification leaves it available for settlement

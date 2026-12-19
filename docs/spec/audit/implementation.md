@@ -3,6 +3,19 @@
 > **Agent assessment:** In progress.
 > **Engineer disposition:** Pending.
 
+## Network RPC rate accounting — 2026-12-17
+
+The [network router](../../../src/rpc/router/NetworkRpcRouter.ts) uses the execution
+class for a correlated reply and records the frame decision before service
+dispatch. During handshake replay only execution and reply classification change after proof. The public profile uses fixed budgets. Automatic adjustment is deferred until the SDK has a runtime sampler. Invalid envelopes count once as optional receive demand. The outgoing acknowledgment stays critical when authentication completes before the send. Guards and endpoint resolution precede execution admission. The existing pending
+map, guard queues and peer sanctions retain their owners. The [limiter](../../../src/rpc/router/RpcRateLimiter.ts)
+observes ordinary traffic and only enforces explicitly disposable notifications under an
+enabled profile. It counts excess separately from successful debits. Mandatory work can
+therefore exceed the observed allowances. An active handler owns its slot until settlement.
+The [queue](../../../src/stateManager/ingest/BlockQueueManager.ts) charges a network entry once per scheduled attempt to the same overhead allowance as guests. The critical execution allowance for shared work can differ from the per-peer allowance. The aggregate covers both. Active overlap is counted at the callback, so a busy handler cannot cause an early scheduling excess. The elapsed times include asynchronous waits. They cannot establish CPU cost, total queue residence or a delivery deadline.
+
+Keep [`OQ-6-4JPNE5` (P2P gossip rate limiting)](../specification/open-questions.md#oq-6-4jpne5) open.
+
 ## LocalDiamond is deleted — 2026-12-01
 
 For [`INV-MIRROR-1-VAF778` (Single implementation)](../specification/enforcement/local-mirror.md#inv-mirror-1-vaf778)

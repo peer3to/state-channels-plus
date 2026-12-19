@@ -824,6 +824,7 @@ export class StubService extends ANetworkRpcService<
     // reduceAndFinalize calls the node answered with its internal error
     private reductionCallObservation = { failed: 0 };
     private timeoutStoreCalls = 0;
+    private releaseFinalization?: () => Promise<void>;
     private heldHandshakeTransports: NetworkTransport[] = [];
     private releaseHandshakes?: () => void;
     // Confirmation operations admitted since `recordConfirmationOperations`:
@@ -3649,6 +3650,28 @@ export class StubService extends ANetworkRpcService<
     public restoreSyncApplicationStub(): void {
         this.restoreSyncApplication?.();
         this.restoreSyncApplication = undefined;
+    }
+
+    /** Let both proofs travel while this peer delays publishing the verified address. */
+    public holdHandshakeFinalization() {
+        const service = this.p2pManager.localRpc.initHandshakeService;
+        const original = service.maybeFinalizeHandshakeOnceFromTransport;
+        const pending = new Set<NetworkTransport>();
+        service.maybeFinalizeHandshakeOnceFromTransport = async (transport) => {
+            pending.add(transport);
+        };
+        this.releaseFinalization = async () => {
+            service.maybeFinalizeHandshakeOnceFromTransport = original;
+            for (const transport of pending) {
+                if (!transport.isClosed)
+                    await original.call(service, transport);
+            }
+        };
+    }
+
+    public async restoreHandshakeFinalization() {
+        await this.releaseFinalization?.();
+        this.releaseFinalization = undefined;
     }
 
     public holdInitHandshakes(): void {

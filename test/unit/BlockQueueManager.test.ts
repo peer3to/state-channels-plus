@@ -41,6 +41,73 @@ import { id, ZeroHash } from "ethers";
 // deviations. Both tests read that routing off its two observable effects.
 
 describe("Unit: BlockQueueManager", () => {
+    it("applies a sourceless proof block without charging scheduled network work", async () => {
+        const f = new QueueIntakeFixture();
+        const h = f.h;
+        await h.lifecycle.start(2);
+        const { observer, authored, forkId, startHeight } =
+            await h.transition.authorNextBlockOffWireWait();
+        const work = () =>
+            h.execOnHost(
+                observer,
+                (sm) => sm.p2pManager.rpcRateLimiter.snapshot().blockWork
+            );
+        const before = await work();
+        await h.transition.ingestBlockConfirmationWait({
+            peerIndex: observer.index,
+            blockConfirmation: Codec.decode(
+                authored.encodedBlockConfirmation,
+                Type.BlockConfirmation
+            ),
+            ingestOptions: { origin: BlockOrigin.PROOF },
+            keepConnection: true
+        });
+        const stored = await h
+            .control(observer)
+            .query.getBlockByHeight(forkId, startHeight)
+            .request();
+        expect(stored?.hash).to.equal(authored.hash);
+        expect((await work()).demand).to.equal(before.demand);
+    });
+
+    it("charges a late network copy of a stored block once and releases the merge slot", async () => {
+        const f = new QueueIntakeFixture();
+        const h = f.h;
+        await h.lifecycle.start(2, 1);
+        const receiver = h.getPeer(0);
+        const work = () =>
+            h.execOnHost(
+                receiver,
+                (sm) => sm.p2pManager.rpcRateLimiter.snapshot().blockWork
+            );
+        const before = await work();
+        const accepted = await h.execOnHost(
+            receiver,
+            (sm, options) =>
+                sm.blockQueueManager.ingestBlockConfirmation(
+                    sm.storage.blocks.getLatestBlock(sm.forkId)!
+                        .blockConfirmationStruct,
+                    options
+                ),
+            {
+                origin: BlockOrigin.NETWORK as const,
+                senderAddress: h.getPeer(1).address
+            }
+        );
+        expect(accepted).to.equal(true);
+        await waitFor(async () => {
+            const current = await work();
+            return (
+                current.stored.started > before.stored.started &&
+                current.active === 0
+            );
+        });
+        const after = await work();
+        expect(after.demand - before.demand).to.equal(1);
+        expect(after.stored.started - before.stored.started).to.equal(1);
+        expect(after.active).to.equal(0);
+    });
+
     it("a queue timeout firing after the runtime aborted sends its source no probe", async () => {
         const f = new QueueIntakeFixture();
         await f.start();
@@ -310,6 +377,16 @@ describe("Unit: BlockQueueManager", () => {
         // recheck asked again and passed
         expect(observation.chain.reads).to.equal(3);
         expect(observation.chain.failures).to.have.length(1);
+    });
+
+    it("charges one shared attempt for duplicate confirmations and releases it on restore", async () => {
+        const result = await runExecutorWithFailingConfirmation("chain", true);
+        expect(result).to.include({
+            queuedAfter: true,
+            attempts: 1,
+            starts: 1,
+            active: 0
+        });
     });
 
     it("a disputed-fork check that passes in the queue executor and fails in the block's validation puts the dequeued block back under its queue timeout", async () => {

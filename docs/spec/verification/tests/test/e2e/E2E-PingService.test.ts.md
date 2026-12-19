@@ -18,7 +18,7 @@ exactly alongside the responder's recorded nonce. The second case connects three
 peers, sends an Object-prototype method name in a raw frame, and proves the receiver blacklists
 and disconnects only that authenticated sender without invoking service state while the bystander
 session remains usable. Two raw-frame cases prove empty-string request correlation and UTF-8
-oversized-frame isolation, including exclusion of the oversized authenticated sender.
+oversized-frame isolation, including exclusion of the oversized authenticated sender. The receiver counts the oversized copy once without recording a limiter drop.
 
 ## Tests
 

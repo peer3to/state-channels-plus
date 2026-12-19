@@ -16,6 +16,7 @@ import ProfileManager from "@/ProfileManager";
 import MainRpcService from "@/rpc/network/MainRpcService";
 import { SyncResult } from "@/rpc/network/services/spectate/SpectateService";
 import { NetworkRpcRouter } from "@/rpc/router/NetworkRpcRouter";
+import { RpcRateLimiter } from "@/rpc/router/RpcRateLimiter";
 import type StateManager from "@/stateManager";
 import { SourceEligibility } from "@/stateManager/membership/MembershipService";
 import type { BlacklistReason } from "@/storage/BlacklistStorage";
@@ -44,6 +45,7 @@ import { Buffer } from "buffer";
 import { ethers } from "ethers";
 
 class P2PManager<TCustomRpc extends MainRpcService = MainRpcService> {
+    public readonly rpcRateLimiter: RpcRateLimiter;
     public readonly rpcRouter: NetworkRpcRouter<this>;
     stateManager: StateManager<TCustomRpc>;
     logger: Logger;
@@ -129,6 +131,7 @@ class P2PManager<TCustomRpc extends MainRpcService = MainRpcService> {
             }
             this.localRpc = new MainRpcService(this.self) as TCustomRpc;
         }
+        this.rpcRateLimiter = new RpcRateLimiter(this.localRpc.rateProfile);
         this.remoteRpc = RemoteRpcProxy.createProxy(
             this.localRpc
         ) as unknown as RemoteRpcProxyType<TCustomRpc>;

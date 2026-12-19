@@ -153,7 +153,8 @@ export async function receiveWithExplicitStrategy(stored: boolean) {
 // then fails: "chain" fails the validation's chain read (the drain's own
 // read passed), "other" throws an error that is no chain read.
 export async function runExecutorWithFailingConfirmation(
-    failure: "chain" | "other"
+    failure: "chain" | "other",
+    duplicate = false
 ) {
     const f = new QueueIntakeFixture();
     await f.start();
@@ -193,10 +194,15 @@ export async function runExecutorWithFailingConfirmation(
                     [args.blockType],
                     args.encoded
                 )[0];
-                await queue.ingestBlockConfirmation(block, {
-                    origin: args.origin,
-                    senderAddress: args.source
-                });
+                const limiter = sm.p2pManager.rpcRateLimiter;
+                const before = limiter.snapshot().blockWork;
+                const receive = () =>
+                    queue.ingestBlockConfirmation(block, {
+                        origin: args.origin,
+                        senderAddress: args.source
+                    });
+                await receive();
+                if (args.duplicate) await receive();
                 if (args.failure === "chain") {
                     chain.isForkDisputed = (async (...parameters) => {
                         checks += 1;
@@ -220,7 +226,11 @@ export async function runExecutorWithFailingConfirmation(
                 } catch {
                     threw = true;
                 }
+                const after = limiter.snapshot().blockWork;
                 return {
+                    attempts: after.demand - before.demand,
+                    starts: after.queued.started - before.queued.started,
+                    active: after.active,
                     dequeued,
                     checks,
                     threw,
@@ -239,7 +249,8 @@ export async function runExecutorWithFailingConfirmation(
             hash,
             origin: BlockOrigin.NETWORK as const,
             source: f.h.getPeer(1).address,
-            failure
+            failure,
+            duplicate
         }
     );
 }
