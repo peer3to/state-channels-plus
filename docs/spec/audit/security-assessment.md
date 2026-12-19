@@ -206,7 +206,7 @@ Items already known to be missing, ahead of the full review.
 [NetworkRpcRouter](../../../src/rpc/router/NetworkRpcRouter.ts) accounts for individual network
 copies and [RpcRateLimiter](../../../src/rpc/router/RpcRateLimiter.ts) separates critical credit
 from optional credit. Profiles may enable drops for explicitly disposable notifications.
-Malformed and oversized receipts contribute to optional demand without changing validation or peer policy. Pausing optional admission retains depleted balances while allowing fully recovered identities to leave. The default profile observes. Network entries charge shared credit when scheduled, including later stored signature merges. This preserves individual spending balances. Distinct shared and participant rates cover the modeled burst. Simultaneous required starts can exceed observed concurrency and still proceed. Size and misconduct checks remain independent.
+Malformed and oversized receipts contribute to optional demand without changing validation or peer policy. Guests share disposable credit with unverified peers and compete with participants for bounded identity slots. A receiver may silently drop disposable traffic. The default profile observes. Network entries charge shared credit when scheduled, including later stored signature merges. This preserves individual spending balances. Distinct shared and participant rates cover the modeled burst. Simultaneous required starts can exceed observed concurrency and still proceed. Size and misconduct checks remain independent.
 
 **Residual gap.** Required calls and signature relays continue over budget. An invocation
 count does not bound a proof, queued work, provider wait, VM execution or transport buffering.

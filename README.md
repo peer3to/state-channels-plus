@@ -133,13 +133,11 @@ The [custom RPC tests](test/e2e/E2E-RpcRateLimiter.test.ts) exercise both ends.
   burst and refill independently. `maxIdentities` caps address records.
   `maxConcurrent` counts executing handlers by class and includes active network
   block tasks in critical occupancy.
-- Omit `adaptive` for fixed budgets. For adaptive budgets the host must call
-  `p2pManager.rpcRateLimiter.updateCapacity(performance.now(), sample)` with
-  spare fractions for `cpu`, `memory`, `send` and `receive`. A missing sample
-  pauses optional admission. Scaling rounds burst and refill down to whole
-  units, so a refill below one unit per second pauses replenishment.
-  Set `maxSampleAgeMs` above `intervalMs` to allow for scheduling jitter.
-  Recovery adds at most `recoveryStep` per interval.
+- Start with the exported `observationProfile` and use a fixed, measured budget.
+  For a service with a safe-to-drop notification, the custom root can set
+  `readonly override rateProfile = { ...observationProfile, enforceBestEffort: true };`.
+  Only declared disposable notifications can be suppressed. A sender gets no
+  delivery signal when the receiver drops one.
 - The default [observation profile](src/rpc/router/RpcRateLimiter.ts) is an
   example for six participants. It cannot establish a production throughput
   or CPU guarantee. Requests, responses, built-in calls, block relays and

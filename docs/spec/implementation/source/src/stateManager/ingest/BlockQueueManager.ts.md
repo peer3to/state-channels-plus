@@ -80,3 +80,5 @@ Intake gates, lifetime and drain scheduling
 - [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P65` — a queue timeout's stale-fork check fails after its disputed-fork check passed: the block goes back to the queue and the timeout runs again after the recheck delay, whose check passes
 - [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P66` — the queue executor's block confirmation fails with an error that is no failed chain read of the ingest gate: the dequeued block stays out of the queue and the executor throws, as before
 - [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P67` — charges one shared attempt for duplicate confirmations and releases it on restore
+- [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P68` — applies a sourceless proof block without charging scheduled network work
+- [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P69` — charges a late network copy of a stored block once and releases the merge slot

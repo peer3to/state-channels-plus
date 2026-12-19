@@ -1,8 +1,14 @@
-import { observationProfile } from "@/rpc/router/RpcRateLimiter";
+import { observationProfile } from "@/index";
 import { serializeRpc } from "@/rpc/Rpc";
 import { sleep } from "@/utils";
+import {
+    disconnectPair,
+    readRates,
+    reconnectBeforeProof
+} from "@test/fixtures/NetworkRpcRouterFixture";
 import { recordRpcRound, rpcRoundSettings } from "@test/fixtures/node/RpcRound";
 import { PingPongE2EFixture } from "@test/fixtures/PingPongE2EFixture";
+import { MathTestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 
@@ -295,41 +301,115 @@ describe("E2E: RpcRateLimiter", function () {
         }
     });
 
-    it("resumes disposable traffic on the same session after capacity returns without replaying a drop", async function () {
+    it("delivers undeclared notifications and their replies even when all optional budgets run out", async function () {
+        const tiny = { burst: 1, refill: 1 };
         await fixture.setup(2, {
             ...profile,
-            adaptive: {
-                intervalMs: 1000,
-                maxSampleAgeMs: 10000,
-                recoveryStep: 1
-            }
+            optional: { send: tiny, receive: tiny, execute: tiny }
         });
-        const { harness } = fixture;
-        const sender = fixture.control(harness.getPeer(0)).pingService;
-        const destination = harness.getPeer(1).address;
-        sender.recordPing("paused").sendOne(destination);
-        expect(
-            (await sender.getRateCounters().request()).optional.send.dropped
-        ).to.equal(1);
-        expect(
-            (await sender.sum(1, 2, "required").request(destination)).sum
-        ).to.equal(3);
-
-        await Promise.all(
-            harness.peers.map((peer) =>
-                harness.execOnHost(peer, (sm) => {
-                    sm.p2pManager.rpcRateLimiter.updateCapacity(
-                        performance.now(),
-                        { cpu: 1, memory: 1, send: 1, receive: 1 }
-                    );
-                })
-            )
+        const [source, destination] = fixture.harness.peers;
+        const sender = fixture.control(source).pingService;
+        const receiver = fixture.control(destination).pingService;
+        const counters = () =>
+            Promise.all(
+                [sender, receiver].map(
+                    async (service) =>
+                        (await service.getRateCounters().request()).optional
+                )
+            );
+        const before = await counters();
+        const nonces = ["one", "two", "three", "four"];
+        for (const nonce of nonces)
+            sender.ping(nonce).sendOne(destination.address);
+        await waitFor(
+            async () =>
+                (await sender.getReceivedPongNonces().request()).length ===
+                nonces.length
         );
-        // A restored budget starts empty. Wait for the two-unit notification to refill.
-        await sleep(Math.ceil(2000 / profile.optional.execute.refill));
-        sender.recordPing("resumed").sendOne(destination);
+        expect(await receiver.getReceivedPingNonces().request()).to.deep.equal(
+            nonces
+        );
+        expect(await sender.getReceivedPongNonces().request()).to.deep.equal(
+            nonces
+        );
+        for (const [index, current] of (await counters()).entries()) {
+            expect(current.send.tooLarge).to.be.greaterThan(
+                before[index].send.tooLarge
+            );
+            expect(current.receive.tooLarge).to.be.greaterThan(
+                before[index].receive.tooLarge
+            );
+            expect(current.execute.exhausted).to.be.greaterThan(
+                before[index].execute.exhausted
+            );
+            for (const stage of ["receive", "execute", "send"] as const) {
+                expect(current[stage].dropped).to.equal(
+                    before[index][stage].dropped
+                );
+            }
+        }
+    });
+
+    it("resumes disposable delivery after execution credit refills without replaying a drop", async function () {
+        const execute = { burst: 2, refill: 2 };
+        await fixture.setup(2, {
+            ...profile,
+            optional: { ...profile.optional, execute }
+        });
+        const [source, destination] = fixture.harness.peers;
+        const sender = fixture.control(source).pingService;
+        const receiver = fixture.control(destination).pingService;
+        sender.recordPing("first").sendOne(destination.address);
+        sender.recordPing("excess").sendOne(destination.address);
         expect(
-            await sender.getReceivedPingNonces().request(destination)
-        ).to.deep.equal(["resumed"]);
+            (await sender.sum(1, 2, "required").request(destination.address))
+                .sum
+        ).to.equal(3);
+        expect(
+            (await receiver.getRateCounters().request()).optional.execute
+                .dropped
+        ).to.equal(1);
+        // A full refill is the time input for the next two-unit notification.
+        await sleep(Math.ceil((1000 * execute.burst) / execute.refill));
+        sender.recordPing("resumed").sendOne(destination.address);
+        expect(
+            await sender.getReceivedPingNonces().request(destination.address)
+        ).to.deep.equal(["first", "resumed"]);
+    });
+});
+
+describe("E2E: RpcRateLimiter reconnect", () => {
+    it("finalizes a rotation with every signer after a deferred confirmation spends critical execution", async () => {
+        const h = MathTestSession.getHarness();
+        const fork = await h.lifecycle.start(2, 1);
+        const writer = await h.query.getNextPeerToWrite();
+        const receiver = h.getPeer(1 - writer.index);
+        const query = h.control(receiver).query;
+        const height = await query.getNextBlockHeight(fork).request();
+        await disconnectPair(h, writer.index, receiver.index);
+        const { before, replay } = await reconnectBeforeProof(
+            h,
+            writer.index,
+            receiver.index
+        );
+        await Promise.all([
+            h.transition.advanceState({ count: 1, waitForFinalization: true }),
+            replay()
+        ]);
+        const after = await readRates(h, receiver.index);
+        expect(
+            after.critical.execute.demand - before.critical.execute.demand
+        ).to.be.at.least(1);
+        expect(after.optional.execute).to.deep.equal(before.optional.execute);
+        for (const peer of h.peers) {
+            const block = await h
+                .control(peer)
+                .query.getBlockByHeight(fork, height)
+                .request();
+            if (!block) throw new Error("Finalized block missing");
+            expect([
+                ...new Set([block.author, ...block.confirmationSignerAddresses])
+            ]).to.have.members([writer.address, receiver.address]);
+        }
     });
 });

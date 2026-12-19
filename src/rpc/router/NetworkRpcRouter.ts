@@ -1,5 +1,5 @@
 import { ARpcRouter } from "./ARpcRouter";
-import { RpcRateLimiter, Priority, Source } from "./RpcRateLimiter";
+import { RateDecision, Priority, Source } from "./RpcRateLimiter";
 import { DisconnectPolicy } from "@/DisconnectPolicy";
 import type P2PManager from "@/P2PManager";
 import Rpc, { MAX_RPC_FRAME_BYTES, deserializeRpcFrame } from "@/rpc/Rpc";
@@ -18,7 +18,8 @@ export class NetworkRpcRouter<
         Rpc,
         {
             priority: Priority;
-            received?: ReturnType<RpcRateLimiter["frame"]>;
+            received?: RateDecision;
+            beforeAuthentication?: boolean;
         }
     >();
 
@@ -86,6 +87,11 @@ export class NetworkRpcRouter<
     ) {
         const source = this.source(transport);
         const receipt = this.calls.get(rpc);
+        // The handshake guard can replay a pre-proof frame after verifying the sender.
+        if (receipt?.beforeAuthentication && source.address) {
+            receipt.priority = this.priority(transport, source, rpc);
+            receipt.beforeAuthentication = false;
+        }
         const priority =
             receipt?.priority ?? this.priority(transport, source, rpc);
         const bestEffort =
@@ -195,7 +201,11 @@ export class NetworkRpcRouter<
                     frameBytes,
                     performance.now()
                 );
-                this.calls.set(rpc, { priority, received });
+                this.calls.set(rpc, {
+                    priority,
+                    received,
+                    beforeAuthentication: !source.address
+                });
             }
             const success = await this.dispatchRpc(rpc, transport);
             if (!success) {

@@ -5,9 +5,9 @@
 
 ## Network RPC rate accounting — 2026-12-17
 
-The [network router](../../../src/rpc/router/NetworkRpcRouter.ts) retains the original
-traffic class for a correlated reply and records the frame decision before service
-dispatch. Invalid envelopes count once as optional receive demand. The outgoing acknowledgment stays critical when authentication completes before the send. Guards and endpoint resolution precede execution admission. The existing pending
+The [network router](../../../src/rpc/router/NetworkRpcRouter.ts) uses the execution
+class for a correlated reply and records the frame decision before service
+dispatch. During handshake replay only execution and reply classification change after proof. The public profile uses fixed budgets. Automatic adjustment is deferred until the SDK has a runtime sampler. Invalid envelopes count once as optional receive demand. The outgoing acknowledgment stays critical when authentication completes before the send. Guards and endpoint resolution precede execution admission. The existing pending
 map, guard queues and peer sanctions retain their owners. The [limiter](../../../src/rpc/router/RpcRateLimiter.ts)
 observes ordinary traffic and only enforces explicitly disposable notifications under an
 enabled profile. It counts excess separately from successful debits. Mandatory work can

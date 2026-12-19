@@ -115,3 +115,5 @@ the still-absent spectator is blacklisted.
 - `an inbound message block check of the block's validation whose chain read fails puts the dequeued block back under its queue timeout, and the block is judged when the read answers`: REQ-MIRROR-7-W4ADP7.T1.P40
 - `a timestamp check of the block's validation that reverts is an answer: the dequeued block stays out of the queue and the executor throws`: REQ-MIRROR-7-W4ADP7.T1.P8
 - `charges one shared attempt for duplicate confirmations and releases it on restore`: UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P67, REQ-RPC-5-CV1R1Y.T1.P15
+- `applies a sourceless proof block without charging scheduled network work`: UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P68
+- `charges a late network copy of a stored block once and releases the merge slot`: UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P69

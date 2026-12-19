@@ -25,6 +25,7 @@ import {
     getChecksumAddress
 } from "@/utils";
 export * from "@/rpc/network/services";
+export { observationProfile } from "@/rpc/router/RpcRateLimiter";
 export type { RpcRateProfile } from "@/rpc/router/RpcRateLimiter";
 export type { CustomRpcConstructor, CustomRpcContext } from "@/rpc";
 

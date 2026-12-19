@@ -5,7 +5,7 @@ Exercises: [NetworkRpcRouter](../../../../implementation/source/src/rpc/router/N
 
 ## Overview
 
-Uses actual SDK roots and a real WebRTC provider to check one router per manager and shared normalized ingress. Observers delegate to production ingress; they implement no routing.
+Uses actual SDK roots and a real WebRTC provider to check one router per manager and shared normalized ingress. Live sessions exercise dispute and spectate replies, guest accounting and guard replay after a delayed handshake. Observers delegate to production ingress; they implement no routing.
 
 The closed-transport case wraps the real SDK host's router in a real `ws` socket pair through a `LocalTransport`, closes that transport (the server socket is then `CLOSING`), and makes the socket emit a serialized `initHandshakeService` request, as `ws` still does for frames it already received. The oracles: `onRpc` ran once, the service's `runRPC` never ran, the manager logger wrote no verbose or error line, and the router has no pending request.
 
@@ -34,3 +34,8 @@ Invalid envelopes and oversized receipts each count once before the ordinary clo
 - `counts the UTF-8 bytes of a malformed envelope once before closing the connection`: UNIT-TEST-NETWORK-RPC-ROUTER-1-XKT6DT.P7
 - `counts oversized receipts once before closing the connection`: UNIT-TEST-NETWORK-RPC-ROUTER-1-XKT6DT.P8
 - `keeps both acknowledgments critical when one peer authenticates before sending`: UNIT-TEST-NETWORK-RPC-ROUTER-1-XKT6DT.P9
+- `charges deferred participant dispute execution and its reply as critical after proof`: UNIT-TEST-NETWORK-RPC-ROUTER-1-XKT6DT.P10
+- `charges a participant dispute request and reply as critical`: UNIT-TEST-NETWORK-RPC-ROUTER-1-XKT6DT.P11
+- `charges a participant spectate request and reply as critical`: UNIT-TEST-NETWORK-RPC-ROUTER-1-XKT6DT.P12
+- `charges an authenticated guest block confirmation as optional`: UNIT-TEST-NETWORK-RPC-ROUTER-1-XKT6DT.P13
+- `charges an acknowledgment received from an authenticated guest as optional`: UNIT-TEST-NETWORK-RPC-ROUTER-1-XKT6DT.P14

@@ -1,4 +1,6 @@
 import {
+    assertParticipantRequestAccounting,
+    assertGuestAccounting,
     assertAcknowledgmentRateAccounting,
     assertRejectedFrameAccounting,
     assertGuardRateAccounting,
@@ -12,6 +14,21 @@ import {
 } from "@test/fixtures/NetworkRpcRouterFixture";
 
 describe("NetworkRpcRouter", () => {
+    it("charges deferred participant dispute execution and its reply as critical after proof", async () => {
+        await assertParticipantRequestAccounting("deferred");
+    });
+    it("charges a participant dispute request and reply as critical", async () => {
+        await assertParticipantRequestAccounting("dispute");
+    });
+    it("charges a participant spectate request and reply as critical", async () => {
+        await assertParticipantRequestAccounting("spectate");
+    });
+    it("charges an authenticated guest block confirmation as optional", async () => {
+        await assertGuestAccounting("block");
+    });
+    it("charges an acknowledgment received from an authenticated guest as optional", async () => {
+        await assertGuestAccounting("ack");
+    });
     it("counts the UTF-8 bytes of a malformed envelope once before closing the connection", async () => {
         await assertRejectedFrameAccounting("malformed");
     });

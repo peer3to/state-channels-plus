@@ -2,16 +2,11 @@ import type { ChecksumAddress } from "@/types/types";
 
 export type BlockWorkKind = "queued" | "stored";
 type Stage = "send" | "receive" | "execute";
+export type RateDecision = "admitted" | "exhausted" | "tooLarge";
 export type Priority = "critical" | "optional";
 type Rate = { burst: number; refill: number };
-type CapacitySample = {
-    cpu: number;
-    memory: number;
-    send: number;
-    receive: number;
-};
 type Rates = Record<Stage, Rate>;
-type Bucket = { available: number; updated: number; depletedAtPause?: boolean };
+type Bucket = { available: number; updated: number };
 type Account = Record<Priority, Partial<Record<Stage, Bucket>>>;
 export type Source = {
     connection: object;
@@ -28,18 +23,13 @@ export type RpcRateProfile = {
     criticalExecutionOverhead?: Rate;
     optional: Rates;
     maxConcurrent: number;
-    adaptive?: {
-        intervalMs: number;
-        maxSampleAgeMs: number;
-        recoveryStep: number;
-    };
     enforceBestEffort: boolean;
 };
 
 // Six peers, four blocks/s, 250 ms receive jitter and one handshake.
 // Per block: six 9,280-byte copies from one sender, up to 26 across five.
 // Execution measures calls and scheduled attempts, not CPU time.
-export const observationProfile: RpcRateProfile = {
+const defaultProfile: RpcRateProfile = {
     participants: 5,
     maxIdentities: 256,
     minimumFrameCharge: 1,
@@ -57,6 +47,10 @@ export const observationProfile: RpcRateProfile = {
     maxConcurrent: 6,
     enforceBestEffort: false
 };
+
+// Editing the public example must not change the default for subsequent runtimes.
+export const observationProfile: RpcRateProfile =
+    structuredClone(defaultProfile);
 
 const stages: Stage[] = ["send", "receive", "execute"];
 const priorities: Priority[] = ["critical", "optional"];
@@ -98,13 +92,6 @@ function runtimeRate(rate: Rate, participants: number, overhead: Rate) {
     };
 }
 
-function scaled(rate: Rate, factor: number) {
-    return {
-        burst: Math.floor(rate.burst * factor),
-        refill: Math.floor(rate.refill * factor)
-    };
-}
-
 export class RpcRateLimiter {
     private readonly runtime = account();
     private readonly overhead = account();
@@ -124,12 +111,8 @@ export class RpcRateLimiter {
     private readonly criticalConcurrency = { peak: 0, exceeded: 0 };
     private readonly running = { critical: 0, optional: 0 };
     private readonly profile: RpcRateProfile;
-    private readonly rates: Record<Priority, Rates>;
-    private readonly fractions = { send: 1, receive: 1, execute: 1 };
-    private lastSample?: number;
-    private lastGrowth = -Infinity;
 
-    constructor(profile: RpcRateProfile = observationProfile) {
+    constructor(profile: RpcRateProfile = defaultProfile) {
         const {
             participants,
             maxIdentities,
@@ -168,35 +151,6 @@ export class RpcRateLimiter {
             values.some((value) => !Number.isSafeInteger(value) || value <= 0)
         )
             throw new RangeError("Invalid RPC rate profile");
-        const adaptive = profile.adaptive;
-        if (
-            adaptive &&
-            (!Number.isSafeInteger(adaptive.intervalMs) ||
-                adaptive.intervalMs <= 0 ||
-                !Number.isSafeInteger(adaptive.maxSampleAgeMs) ||
-                adaptive.maxSampleAgeMs <= adaptive.intervalMs ||
-                !(adaptive.recoveryStep > 0 && adaptive.recoveryStep <= 1))
-        )
-            throw new RangeError(
-                "Invalid RPC sampling interval or recovery step"
-            );
-        this.rates = {
-            critical: this.profile.critical,
-            optional: structuredClone(this.profile.optional)
-        };
-        if (adaptive) this.resize(0);
-    }
-
-    /** Spare fractions after critical reservations, supplied by the runtime host. */
-    public updateCapacity(now: number, sample?: CapacitySample) {
-        if (
-            !this.profile.adaptive ||
-            (this.lastSample !== undefined && now < this.lastSample)
-        )
-            return;
-        this.expire(now);
-        this.resize(now, sample);
-        this.lastSample = sample ? now : undefined;
     }
 
     public snapshot() {
@@ -214,7 +168,6 @@ export class RpcRateLimiter {
         address: ChecksumAddress,
         now: number
     ) {
-        this.expire(now);
         const previous = this.anonymous.get(connection);
         if (!previous) return;
         const peer = this.identity(address, now);
@@ -223,9 +176,8 @@ export class RpcRateLimiter {
             for (const stage of stages) {
                 const spent = previous[priority][stage];
                 if (!spent) continue;
-                const rate = this.rates[priority][stage];
-                const provisional = this.profile[priority][stage];
-                refill(spent, provisional, now);
+                const rate = this.profile[priority][stage];
+                refill(spent, rate, now);
                 const destination = this.balance(
                     peer,
                     priority,
@@ -234,7 +186,7 @@ export class RpcRateLimiter {
                     now
                 );
                 // Overlapping connections may together owe more than the remaining credit.
-                destination.available -= provisional.burst - spent.available;
+                destination.available -= rate.burst - spent.available;
             }
         }
         this.anonymous.delete(connection);
@@ -246,14 +198,11 @@ export class RpcRateLimiter {
         stage: "receive" | "send",
         bytes: number,
         now: number
-    ) {
+    ): RateDecision {
         return this.charge(source, priority, stage, bytes, now);
     }
 
-    public shouldDrop(
-        stage: Stage,
-        decision: ReturnType<RpcRateLimiter["frame"]>
-    ) {
+    public shouldDrop(stage: Stage, decision: RateDecision) {
         if (!this.profile.enforceBestEffort || decision === "admitted")
             return false;
         this.totals.optional[stage].dropped++;
@@ -323,68 +272,6 @@ export class RpcRateLimiter {
             this.criticalConcurrency.exceeded++;
     }
 
-    private expire(now: number) {
-        const adaptive = this.profile.adaptive;
-        if (
-            adaptive &&
-            this.lastSample !== undefined &&
-            now - this.lastSample > adaptive.maxSampleAgeMs
-        ) {
-            this.resize(this.lastSample + adaptive.maxSampleAgeMs);
-            this.lastSample = undefined;
-        }
-    }
-
-    private resize(now: number, sample?: CapacitySample) {
-        const adaptive = this.profile.adaptive;
-        if (!adaptive) return;
-        const canGrow = now - this.lastGrowth >= adaptive.intervalMs;
-        for (const stage of stages) {
-            const spare = sample
-                ? Math.min(
-                      sample.cpu,
-                      sample.memory,
-                      stage === "execute" ? 1 : sample[stage]
-                  )
-                : 0;
-            const ceiling = Number.isFinite(spare)
-                ? Math.max(0, Math.min(1, spare))
-                : 0;
-            const previous = this.fractions[stage];
-            const fraction = Math.min(
-                ceiling,
-                previous + (canGrow ? adaptive.recoveryStep : 0)
-            );
-            if (fraction === previous) continue;
-            const old = this.rates.optional[stage];
-            const next = scaled(this.profile.optional[stage], fraction);
-            // Settle elapsed time at the old rate. Increasing a ceiling never mints credit.
-            const clamp = (owner: Account, multiple: number) => {
-                const bucket = this.balance(
-                    owner,
-                    "optional",
-                    stage,
-                    scaled(old, multiple),
-                    now
-                );
-                // At a zero ceiling, the balance alone cannot distinguish idle peers from spent ones.
-                if (old.burst && !next.burst)
-                    bucket.depletedAtPause =
-                        bucket.available < old.burst * multiple;
-                bucket.available = Math.min(
-                    bucket.available,
-                    next.burst * multiple
-                );
-            };
-            clamp(this.runtime, this.profile.participants + 1);
-            clamp(this.overhead, 1);
-            for (const peer of this.peers.values()) clamp(peer, 1);
-            this.rates.optional[stage] = next;
-            this.fractions[stage] = fraction;
-        }
-        if (canGrow && sample) this.lastGrowth = now;
-    }
-
     private overheadRate(priority: Priority, stage: Stage, rate: Rate) {
         return priority === "critical" && stage === "execute"
             ? (this.profile.criticalExecutionOverhead ?? rate)
@@ -397,8 +284,7 @@ export class RpcRateLimiter {
         stage: Stage,
         amount: number,
         now: number
-    ) {
-        this.expire(now);
+    ): RateDecision {
         // Shared block work has no individual sender. It spends only overhead and runtime credit.
         const stats = source ? this.totals[priority][stage] : this.blockWork;
         const cost =
@@ -407,7 +293,7 @@ export class RpcRateLimiter {
                 : Math.max(amount, this.profile.minimumFrameCharge);
         stats.demand += amount;
         const peer = source && this.lookup(source, now);
-        const rate = this.rates[priority][stage];
+        const rate = this.profile[priority][stage];
         const overhead = this.overheadRate(priority, stage, rate);
         const aggregate = runtimeRate(
             rate,
@@ -422,11 +308,7 @@ export class RpcRateLimiter {
             balances.push(
                 this.balance(this.overhead, priority, stage, overhead, now)
             );
-        // Provisional accounts track actual spending against a fixed rate. The
-        // shared guest bucket enforces the tighter adaptive cap before proof.
-        const peerRate = source?.address ? rate : this.profile[priority][stage];
-        if (peer)
-            balances.push(this.balance(peer, priority, stage, peerRate, now));
+        if (peer) balances.push(this.balance(peer, priority, stage, rate, now));
         // A queued task spends rate credit now but occupies a slot only when its timer fires.
         const occupied =
             source !== undefined &&
@@ -435,11 +317,11 @@ export class RpcRateLimiter {
                 (priority === "critical" ? this.blockWork.active : 0) >=
                 this.profile.maxConcurrent;
         if (
-            cost > this.profile[priority][stage].burst ||
+            cost > rate.burst ||
             (shared && priority === "critical" && cost > overhead.burst)
         ) {
             stats.tooLarge++;
-            return "tooLarge" as const;
+            return "tooLarge";
         }
         if (
             (source && !peer) ||
@@ -447,11 +329,11 @@ export class RpcRateLimiter {
             balances.some((bucket) => bucket.available < cost)
         ) {
             stats.exhausted++;
-            return "exhausted" as const;
+            return "exhausted";
         }
         for (const bucket of balances) bucket.available -= cost;
         stats.admitted++;
-        return "admitted" as const;
+        return "admitted";
     }
 
     private lookup(source: Source, now: number) {
@@ -490,13 +372,9 @@ export class RpcRateLimiter {
             for (const stage of stages) {
                 const bucket = peer[priority][stage];
                 if (!bucket) continue;
-                const rate = this.rates[priority][stage];
+                const rate = this.profile[priority][stage];
                 refill(bucket, rate, now);
-                if (
-                    bucket.available < rate.burst ||
-                    (!rate.burst && bucket.depletedAtPause)
-                )
-                    return false;
+                if (bucket.available < rate.burst) return false;
             }
         }
         return true;

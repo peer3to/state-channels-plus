@@ -282,6 +282,14 @@ export class RpcStubActions<
         };
     }
 
+    async holdHandshakeFinalization(peerIndex: number) {
+        const stub = this.peerStub(peerIndex);
+        await stub.stubHoldHandshakeFinalization().request();
+        return async () => {
+            await stub.restoreHandshakeFinalization().request();
+        };
+    }
+
     /** Hold the peer's state-manager mutex until released. */
     async holdStateMutex(peerIndex: number): Promise<StateMutexHold> {
         const ctl = () => this.peerStub(peerIndex);

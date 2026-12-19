@@ -277,8 +277,9 @@ MUST NOT borrow critical capacity.
 Only an explicitly disposable one-way call may be dropped on exhaustion. No limit decision
 adds a retry, queue, strike, disconnection or blacklist. Preserve request settlement, guard
 order, required signature delivery and existing responses to protocol violations. Observation
-records excess without refusing work. Under adaptive limits, reduce optional capacity on
-pressure, pause on missing samples and recover gradually without crediting an unearned burst.
+records excess without refusing work. A deferred frame retains its original receive charge.
+When the handshake guard replays it after proof, classify the execution using the verified
+sender and use that class for the reply.
 
 **<a id="req-rpc-6-e60s4j"></a>`REQ-RPC-6-E60S4J` — Ordered ingress verification.** Inbound frames MUST pass the fixed dispatch order of
 [Ingress dispatch algorithm](#ingress-dispatch-algorithm): size bound before parsing, response
@@ -336,6 +337,11 @@ names; the SDK MUST NOT be relied on to detect a mismatched pair.
 
 ## Assumptions and constraints
 
+- The default fixed profile observes excess and refuses nothing. Integrators must measure
+  their budgets and explicitly enable enforcement. They must declare only one-way methods
+  that tolerate silent loss and whose execution cost they can bound. The SDK does not
+  sample device load or adjust budgets automatically.
+
 - Transport confidentiality is optional unless explicitly required; authentication and payload validation are not.
 - Typed local APIs do not make remote data trustworthy.
 - Peers may disconnect, withhold, duplicate, reorder, or send malformed messages at any point.
@@ -376,11 +382,18 @@ service. A peer that tries learns only the unknown-service consequence it would 
 Residual risk: an application that also exposes the same operation as a network service reopens it to
 peers; the SDK does not detect such a duplicate.
 
-Request flooding is unbounded until rate limiting is decided ([`OQ-6-4JPNE5` (P2P gossip rate limiting)](../open-questions.md#oq-6-4jpne5)): every valid call,
-including handshake signing, proof serving, join countersigning, signaling, and ignored responses,
-costs the receiver work. The decided direction is one central limiter on the common dispatch path,
-shared by all services including extensions, with dispute and handshake traffic kept responsive above
-bulk synchronization. Which failure classes are misconduct evidence and which are tolerable is today
+The network router accounts for serialized bytes and authorized handlers. A verified
+participant can use reserved critical credit. Guests and unverified connections share
+an allowance, so a single guest can exhaust disposable delivery for others before or
+after authentication. Guest and participant addresses share the `maxIdentities` table.
+If every entry still owes credit, a new address can lose disposable delivery until
+an entry recovers. Receiver drops are silent to the sender.
+
+Required calls continue above budget. Invocation counts do not bound handshake signing,
+proof generation, synchronization, pending requests, queued work, transport buffering
+or VM cost. Device capacity and general rate bounds remain open
+([`OQ-6-4JPNE5` (P2P gossip rate limiting)](../open-questions.md#oq-6-4jpne5)).
+Which failure classes are misconduct evidence and which are tolerable is today
 decided per service; a uniform policy is open ([`OQ-34-FY08V2` (RPC boundary decisions)](../open-questions.md#oq-34-fy08v2)).
 
 ## Verification and test plan
