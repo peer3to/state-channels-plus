@@ -1,5 +1,6 @@
 import { DisputeFraudProofType } from "@/types/sol-enums";
 import { randomAddress } from "@test/factory";
+import { assertSnapshotBeforeDisputeKeepsListedSlash } from "@test/fixtures/DisputeSlashRecoveryStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 
 describe("E2E: dispute validation / disputeInputFields / onChainSlashes", function () {
@@ -128,5 +129,11 @@ describe("E2E: dispute validation / disputeInputFields / onChainSlashes", functi
             h.getPeer(1).address,
             h.getPeer(2).address
         ]);
+    });
+
+    it("a snapshot that lands before an honest dispute keeps the slash the dispute lists → only the slashed player is removed", async function () {
+        await assertSnapshotBeforeDisputeKeepsListedSlash(
+            TestSession.getHarness()
+        );
     });
 });

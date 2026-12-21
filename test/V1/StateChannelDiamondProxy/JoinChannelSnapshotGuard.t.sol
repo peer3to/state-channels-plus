@@ -68,7 +68,8 @@ contract JoinChannelSnapshotGuardTest is Test {
         confirmation.signedJoinChannel =
             SignedJoinChannel({encodedJoinChannel: encoded, signature: _sign(JOINER_PK, encoded)});
         confirmation.signatures = new bytes[](1);
-        confirmation.signatures[0] = _sign(PARTICIPANT_A_PK, encoded);
+        bytes32 current = keccak256(abi.encode(harness.getStateSnapshot(CHANNEL_ID)));
+        confirmation.signatures[0] = _sign(PARTICIPANT_A_PK, abi.encode(encoded, current));
     }
 
     function _sign(uint256 privateKey, bytes memory encodedData) internal pure returns (bytes memory) {

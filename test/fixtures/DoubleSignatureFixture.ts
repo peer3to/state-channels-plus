@@ -1,4 +1,5 @@
 // @spec-test-coverage-ignore: shared fixture builds real signatures and block copies; executable evidence belongs to its calling test declarations
+import StateSnapshot from "@/models/StateSnapshot";
 import type { P2pRuntimeHostRoot } from "@/rpc/internal/roots/P2pRuntimeHostRoot";
 import { Codec, Type } from "@/utils";
 import type { HarnessControlRpc } from "@test/fixtures/customRpc/harnessControl/HarnessControlRpc";
@@ -42,6 +43,15 @@ export type JoinRequest = {
     encodedSignedJoinChannel: string;
 };
 
+/** The channel's snapshot hash on the chain: the pin a join signature request carries. */
+async function chainSnapshotHash(): Promise<string> {
+    const h = MathTestSession.getHarness();
+    return String(
+        StateSnapshot.from(await h.channelManager.getStateSnapshot(h.channelId))
+            .hash
+    );
+}
+
 export function encodeJoinRequest(
     joinChannel: JoinChannelStruct,
     signature: string
@@ -77,13 +87,20 @@ export async function sendJoinSignatureRequest(
         async (sm, args) => {
             try {
                 await sm.p2pManager.remoteRpc.joinChannelService
-                    .requestJoinSignature(args.encodedSignedJoinChannel)
+                    .requestJoinSignature(
+                        args.encodedSignedJoinChannel,
+                        args.expectedSnapshotHash
+                    )
                     .request(args.toAddress);
                 return undefined;
             } catch (error) {
                 return error instanceof Error ? error.message : String(error);
             }
         },
-        { ...request, toAddress }
+        {
+            ...request,
+            toAddress,
+            expectedSnapshotHash: await chainSnapshotHash()
+        }
     );
 }

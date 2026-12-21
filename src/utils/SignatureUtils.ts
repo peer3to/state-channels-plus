@@ -1,14 +1,21 @@
 import { Codec, Type } from "./Codec";
 import { recoverSigner } from "@/cache";
 import { Block } from "@/models";
-import { Address, Bytes, Signature } from "@/types/types";
+import { Address, Bytes, Hash, Signature } from "@/types/types";
 import {
     JoinChannelStruct,
     OpenChannelStruct,
     TransactionStruct
 } from "@typechain-types/contracts/V1/types/DataTypes";
 import { DisputeStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
-import { Signer, keccak256, getBytes, hexlify, isHexString } from "ethers";
+import {
+    AbiCoder,
+    Signer,
+    keccak256,
+    getBytes,
+    hexlify,
+    isHexString
+} from "ethers";
 
 export class SignatureUtils {
     /** Normalize byte representation without repairing malformed signatures. */
@@ -44,6 +51,55 @@ export class SignatureUtils {
         const encoded = Codec.encode(joinChannel, Type.JoinChannel);
         const signature = await this.signMsg(encoded, signer);
         return { encoded, signature };
+    }
+
+    /**
+     * A threshold member's countersignature for a join or top-up collected
+     * for the snapshot `expectedSnapshotHash`. The joiner itself signs the
+     * encoded join alone (`signJoinChannel`).
+     */
+    public static countersignJoin(
+        encodedJoinChannel: Bytes,
+        expectedSnapshotHash: Hash,
+        signer: Signer
+    ): Promise<Signature> {
+        return this.signMsg(
+            this.encodeCountersignedJoin(
+                encodedJoinChannel,
+                expectedSnapshotHash
+            ),
+            signer
+        );
+    }
+
+    /** Who gave `signature` as a join countersignature for `expectedSnapshotHash`. */
+    public static getJoinCountersigner(
+        encodedJoinChannel: Bytes,
+        expectedSnapshotHash: Hash,
+        signature: Signature
+    ): Address {
+        return this.getSignerAddress(
+            this.encodeCountersignedJoin(
+                encodedJoinChannel,
+                expectedSnapshotHash
+            ),
+            signature
+        );
+    }
+
+    /**
+     * The bytes a threshold member countersigns: the encoded join with the
+     * hash of the snapshot it is collected for, as `JoinChannelFacet` checks
+     * them.
+     */
+    private static encodeCountersignedJoin(
+        encodedJoinChannel: Bytes,
+        expectedSnapshotHash: Hash
+    ): Bytes {
+        return AbiCoder.defaultAbiCoder().encode(
+            ["bytes", "bytes32"],
+            [encodedJoinChannel, expectedSnapshotHash]
+        );
     }
 
     public static async signOpenChannel(

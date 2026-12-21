@@ -1,4 +1,5 @@
 // @spec-test-coverage-ignore: local-clock staging for the exact join deadline boundary
+import StateSnapshot from "@/models/StateSnapshot";
 import { Codec, SignatureUtils, Type } from "@/utils";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
 import { expect } from "chai";
@@ -42,6 +43,9 @@ export async function assertJoinSignatureDeadlineBoundary(
             )
         );
     }
+    const expectedSnapshotHash = StateSnapshot.from(
+        await h.channelManager.getStateSnapshot(h.channelId)
+    ).hash;
     const result = await h.execOnHost(
         responder,
         async (sm, args, m) => {
@@ -54,11 +58,19 @@ export async function assertJoinSignatureDeadlineBoundary(
             const settle = (encoded: string | undefined) => {
                 if (!encoded)
                     throw new Error("No request signed for this second");
-                return service.signJoinRequest(transport, encoded).then(
-                    (response) => String(response.signature),
-                    (error: unknown) =>
-                        error instanceof Error ? error.message : String(error)
-                );
+                return service
+                    .signJoinRequest(
+                        transport,
+                        encoded,
+                        args.expectedSnapshotHash
+                    )
+                    .then(
+                        (response) => String(response.signature),
+                        (error: unknown) =>
+                            error instanceof Error
+                                ? error.message
+                                : String(error)
+                    );
             };
             for (;;) {
                 // signJoinRequest checks the deadline before its first await,
@@ -71,7 +83,7 @@ export async function assertJoinSignatureDeadlineBoundary(
                 if (isSameSecond) return { now, outcomes };
             }
         },
-        { joiner: joiner.address, requests }
+        { joiner: joiner.address, requests, expectedSnapshotHash }
     );
     const {
         now,
@@ -80,8 +92,9 @@ export async function assertJoinSignatureDeadlineBoundary(
     const exactRequest = Codec.decode(requests[now], Type.SignedJoinChannel);
     // the request whose deadline is the responder's current second is signed
     expect(
-        SignatureUtils.getSignerAddress(
+        SignatureUtils.getJoinCountersigner(
             String(exactRequest.encodedJoinChannel),
+            expectedSnapshotHash,
             exact
         )
     ).to.equal(responder.address);

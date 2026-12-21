@@ -130,6 +130,27 @@ async function assertParticipantSubmitterSlashed(
     await h.assert.dispute.slashedOnChainExactly([submitter.address]);
 }
 
+/** The peer submits a proof against another peer's honest block and is slashed for it. */
+export async function slashByRejectedProof(
+    h: MathPeerTestHarness,
+    offenderIndex: number
+): Promise<void> {
+    const offender = h.getPeer(offenderIndex);
+    const proofs = await Promise.all(
+        [0, 1].map((height) => invalidTransitionProof(h, height, false))
+    );
+    const { fraudProof } = proofs.find(
+        ({ author }) => author !== offender.address
+    )!;
+    h.contextApi.markMaliciousPeer({ maliciousPeerIndex: offenderIndex });
+    await applyFraudProof(
+        h,
+        offender.p2pInstance.stateChannelManagerContract,
+        fraudProof
+    );
+    await h.assert.dispute.slashedOnChainExactly([offender.address]);
+}
+
 /** An outsider forges both blocks' predecessors; nobody is slashed. */
 export async function assertOutsiderUnlinkedSnapshotSlashesNobody(
     h: MathPeerTestHarness

@@ -72,7 +72,8 @@ dispute and slashes its disputer ([`REQ-DIS-1-XAJ1VA`](disputes.md#req-dis-1-xaj
 
 **Slash eligibility ([`REQ-DIS-11-WQK8P2`](disputes.md#req-dis-11-wqk8p2)).** A dispute may list an on-chain slash only for a
 participant of the disputed fork's participant state: the participant set of the dispute's latest
-state snapshot. The on-chain slash set is channel-wide and keeps every slash, so it also holds
+state snapshot. The on-chain slash set is channel-wide and a fork adoption drops no slash
+([`REQ-FP-10-P8EG4H`](fraud-proofs.md#req-fp-10-p8eg4h)), so it can also hold
 slashes of participants that an ancestor fork's reduction already removed; such a participant is
 not part of the disputed fork, and a dispute that lists its slash is objectively invalid whatever its
 other reasons. `InvalidDisputeReason` proves it with the dispute's latest state snapshot and slashes

@@ -322,9 +322,38 @@ contract StateChannelCommon is StateChannelManagerStorage, StateChannelManagerEv
         }
     }
 
+    /// Keeps the slashes of `participants`, in their recorded (time) order, and drops the others.
+    function _retainOnChainSlashes(bytes32 channelId, address[] memory participants) internal {
+        OnChainSlash[] storage onChainSlashes = disputeData[channelId].onChainSlashes;
+        uint256 slashCount = onChainSlashes.length;
+        uint256 keptCount = 0;
+        for (uint256 i = 0; i < slashCount; i++) {
+            if (!_isAddressInArray(participants, onChainSlashes[i].participant)) continue;
+            if (keptCount != i) onChainSlashes[keptCount] = onChainSlashes[i];
+            keptCount++;
+        }
+        for (; slashCount > keptCount; slashCount--) {
+            onChainSlashes.pop();
+        }
+    }
+
+    /// Drops the recorded slash of `participant`, the others keep their recorded (time) order.
+    function _dropOnChainSlash(bytes32 channelId, address participant) internal {
+        OnChainSlash[] storage onChainSlashes = disputeData[channelId].onChainSlashes;
+        uint256 slashCount = onChainSlashes.length;
+        bool isFound = false;
+        for (uint256 i = 0; i < slashCount; i++) {
+            if (isFound) onChainSlashes[i - 1] = onChainSlashes[i];
+            else isFound = onChainSlashes[i].participant == participant;
+        }
+        if (isFound) onChainSlashes.pop();
+    }
+
+    /// The stored snapshot is the new one: a dispute in flight may list the slash of a player still in it. A closed
+    /// channel has no participants -> no slash stays.
     function _clearDisputeData(bytes32 channelId) internal {
+        _retainOnChainSlashes(channelId, _getSnapshotParticipants(channelId));
         DisputeData storage disputeData = disputeData[channelId];
-        delete disputeData.onChainSlashes; //TODO! Check should we clear this since things happen in 'parallel' now
         mapping(bytes32 => DisputeWindow) storage disputeWindowMap = disputeData.disputeWindowMap;
         for (uint256 i = 0; i < disputeData.disputedForks.length; i++) {
             delete disputeWindowMap[disputeData.disputedForks[i]];
