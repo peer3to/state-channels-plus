@@ -734,6 +734,10 @@ export async function assertSnapshotBeforeDisputeKeepsListedSlash(
     const disputer = h.getPeer(2);
     await h.dispute.suppressDisputeInitiation(h.peers.map((p) => p.index));
     await slashByRejectedProof(h, offender.index);
+    // the slash handler disputes too: once initiation is restored it would queue
+    // behind the held dispute and keep the snapshot's block unprocessed
+    await h.event.waitForPeers("onChainSlashed", [disputer.index], 1);
+    await h.event.settleContractEvents(disputer.index);
 
     const recording = await h.rpcStub.recordDisputeSubmissions(disputer.index, {
         hold: true,
