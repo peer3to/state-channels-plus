@@ -122,10 +122,11 @@ its node output in the error, and the removal of a dead node's database. Each of
 failed a declaration: topic filter off, unsubscribe kept, endpoint check off, missing-binary check off,
 discovery filter off, flag ignored, socket rejection off, closed-socket check off, dead-node sweep off,
 output tail off, skip-notice wording, `rpc_methods` fallback off, an unreadable or invalid process id swept,
-and the nodes directory ignored; all passed with the code restored. Not covered: a distributed worker, because no
-CI job passes `--lc-tests` and no worker protocol advertises the `lightClient` requirement (the runner image
-carries `zero-fee-node` pinned to peer3-parachain `e5f29f6`, which has no light client), so the orchestrator skips
-these tasks with a warning; a node that leaves a write out of a
+and the nodes directory ignored; all passed with the code restored. Not covered on the current pin: a distributed
+worker, because CI's distributed gate does not pass `--lc-tests` and, on 2026-12-09, no worker host runs protocol 17,
+which advertises `lightClient` for the image pinned to `e1cc583`, so the orchestrator skips these tasks with a warning.
+The 2026-11-28 farm runs above used protocol 16 hosts with hand-built images on a private pool, before protocol 16's
+advertisement was withdrawn. Also not covered: a node that leaves a write out of a
 pushed block; the node's own endpoint, which does not exist yet.
 
 Changed on 2026-11-28, after the review of the `dev` merge: `startPeer3Node` is the one launcher of the
