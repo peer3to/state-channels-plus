@@ -22,6 +22,25 @@ explicit black-box plan and permutation set; the newly added clock-boundary, sep
 and opened-non-participant permutations are planned but not yet covered by executable evidence;
 engineer disposition remains pending.
 
+## 2026-12-09 — Join countersignatures cover the pinned snapshot
+
+Engineer decision (PR #642): [`REQ-JOINSIG-1-D5P6WP` (Pinned-state authorization)](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp)
+now has every countersignature cover the encoded join together with the pinned snapshot hash, and a
+countersigner sign only for the snapshot it reads on the chain. This reverses the decision of 2026-10-10
+below, which had removed the countersigner's pin check. Its two reasons are answered: the check now gives
+consent that enforcement holds, because the snapshot hash is inside the signed bytes
+([`REQ-ENFADM-1-V926CA` (Self-submission with pinned state)](../specification/enforcement/admission-and-funds.md#req-enfadm-1-v926ca)), and a join that races a snapshot post is
+collected once more by the collector, before anything is submitted. The gap it closes was shown by two tests
+on the code before the change: a member had its own join countersigned while seated, was removed (once by a
+dispute, once by its own exit on the same fork), and was admitted again by the old countersignatures after
+the members had blacklisted it. Rejected: a countersigner that caps the join's deadline, because a dispute
+signed by the whole threshold set is final at once; countersignatures that cover the fork only, because a
+member's own exit keeps the fork. [`REQ-JOINSIG-1-D5P6WP.T1.P2`](../specification/peer-communication/join-authorization.md#req-joinsig-1-d5p6wp.t1.p2) is reworded to the race
+that is now collected again, and `.P35`–`.P40` are added. Not covered: a join and a top-up still share the
+signed bytes inside one snapshot, and the joiner's own signature has no domain tag
+([`OQ-29-EFY4NF` (Signature domain separation)](../specification/open-questions.md#oq-29-efy4nf)). Mixed versions are not supported: the request
+carries one more field and the signed bytes differ. Engineer review of the reworded requirement is pending.
+
 ## 2026-11-25 — Watched keys
 
 [`REQ-LC-12-VPAAP0` (Keys a read had proven are kept current on the subscription of the contract…)](../specification/runtime/light-client.md#req-lc-12-vpaap0) is new, on the engineer's decisions of 2026-11-24 and 2026-11-25 (W-1 to W-4, D-W3-1 to

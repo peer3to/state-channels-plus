@@ -60,7 +60,7 @@ The SDK abstracts away most of the complexities of the system and is designed to
 - `inboundMessageBlockMap` now stores a `StoredInboundBlock` (link, height, timestamp, deposit total, JOIN participants) instead of the full `MessageBlock`. Read message data from `InboundMessagesProcessed`. The storage layout changes: deploy a new proxy and redeploy every facet with it. Do not reuse facet addresses from an earlier deployment; the constructor does not detect a facet built for another layout (`FIND-DEPLOY-1-T2XFRK`).
 - `GAS_USAGE_SETTLE_MS` is replaced by `GAS_USAGE_SETTLE_BLOCKS` (default 3): a gas-usage read waits that many blocks at the measured block time, at most half its request timeout. An old `GAS_USAGE_SETTLE_MS` override is ignored.
 - State-machine diamonds MUST route `getNextToWriteOf(bytes)` from `AStateMachine` to the state-machine facet. It sets the given state, so call it only as a simulated call (`eth_call`). The SDK uses it to read the next writer of a given state. An unrouted selector makes every timeout audit throw.
-- The `requestJoinSignature` peer RPC no longer carries the joiner's snapshot and fork pins, and countersigners no longer check them. Mixed SDK versions cannot sign joins: an old countersigner refuses a new collector's request.
+- The `requestJoinSignature` peer RPC carries the joiner's snapshot hash, and a countersigner signs only when it is the hash of the snapshot it reads on the chain. A join or top-up countersignature now covers `abi.encode(encodedJoinChannel, expectedSnapshotHash)` instead of the encoded join alone, and `JoinChannelFacet` checks it for the submitted snapshot hash; the joiner's own signature is unchanged. Use `SignatureUtils.countersignJoin` where a confirmation is built by hand. Redeploy `JoinChannelFacet` together with the SDK upgrade: mixed SDK versions cannot sign joins, and an old confirmation is refused by the new facet.
 - `ContractExecutorInitialization` no longer has a `config` field. A worker root gets its creator's config from the worker bootstrap; a consumer that builds executor roots directly must drop the field.
 - `LocalDiamond.onInboundMessagesProcessed` now takes `(channelId, messageBlock)` only. Rebuild any bundled local-diamond ABI.
 - `LocalDiamond`, `connectLocalDiamond` and `LocalDiamondContract` are removed. The local dispute computations and verifications run on `LocalDisputeExecutor`, and the pure checks on the local `UtilityFacet`. The `LocalDiamondSigner` export is renamed to `LocalContractExecutorSigner`. Rebuild any bundled local ABI.
@@ -414,37 +414,46 @@ state. When no node binary can be found, or against a node that does not list
 the endpoints, a test fails at once with `RPC node doesn't support LC endpoints`.
 
 `LightClientPrecompileStub.test.ts` also needs the node to store the revert
-stub at each chain precompile address: node PR #3 plus the stub change
-(`feat/poker-precompile-stub` in `peer3-parachain`, not merged yet). On a node
-without the stub at `0x…0101`, which is every binary built from PR #3 alone,
-its `getCode` asserts fail.
+stub at each chain precompile address, which `peer3-parachain` does since its
+PR #11. On a node without the stub at `0x…0101` its `getCode` asserts fail.
 
 Three suites, `LightClientChannelFollow.test.ts`,
 `LightClientReplicatedReads.test.ts` and `test/harness/ComparedReadFailure.test.ts`,
-run their peers on the `--parachain` slot nodes, so they need all three of `--lc-tests`, `--parachain` and `--lc-node`
-(which starts each slot node with the light client endpoints, on every
-distributed worker too), with `PEER3_NODE_BIN` naming the node binary; without
+run their peers on the `--parachain` slot nodes, so they need all three of
+`--lc-tests`, `--parachain` and `--lc-node` (which starts each slot node with the
+light client endpoints), with `PEER3_NODE_BIN` naming the node binary; without
 them they fail at once:
 
 ```shell
 PEER3_NODE_BIN=/path/to/zero-fee-node yarn test:parallel --lc-tests --parachain --lc-node --no-forge --mocha-test-pattern "**/@(LightClientChannelFollow|LightClientReplicatedReads|ComparedReadFailure).test.ts"
 ```
 
+`--lc-node` sets `PEER3_NODE_LIGHT_CLIENT=1`, the variable the slot node
+launcher reads, and forwards it to every distributed worker, so no
+`--forward-env` is needed.
+
 A harness session with `LIGHT_CLIENT_COMPARE_READS` on fails a test whose body
 passed when a peer's light client answered a compared read otherwise than its
 node. The failure names each such peer and its count of differing reads; each
 read is also logged as an error on its peer.
 
-`--lc-node` sets `PEER3_NODE_LIGHT_CLIENT=1`, the variable the slot node
-launcher reads, so no `--forward-env` is needed.
+A distributed run hands these tests only to worker hosts on distributed
+protocol 17 or newer, whose runner image carries a node with the light client
+endpoints (`PEER3_NODE_IMAGE` in
+`scripts/e2e-parallel/distributed/runner-image.Dockerfile`), and skips them with
+a warning that lists them when no such host connects. The image puts
+`zero-fee-node` on `PATH`, where the tests find it without `PEER3_NODE_BIN`.
+The three `--parachain` suites run there with `--lc-node`:
 
-These tests run on the local runner only. No distributed worker protocol
-advertises `lightClient`, because the runner image's pinned node
-(`PEER3_NODE_IMAGE` in
-`scripts/e2e-parallel/distributed/runner-image.Dockerfile`) has no light client,
-so a distributed run skips them with a warning that lists them. The remaining
-step is to pin a node with the light client in that image, advertise
-`lightClient` again from the worker protocol, and pass `--lc-tests` in CI.
+```shell
+yarn test:parallel:distributed --lc-tests --parachain --lc-node --no-forge --mocha-test-pattern "**/@(LightClient*|ComparedReadFailure).test.ts"
+```
+
+Such a run starts every slot node with `--light-client`, so the orchestrator
+refuses worker hosts below protocol 17 for the whole run, with a warning naming
+each one. CI's distributed gate does not pass `--lc-tests` yet. A PR that moves the runner image
+runs `LightClientEndpoints.test.ts` and `LightClientPrecompileStub.test.ts` in
+that image on the local runner.
 
 ### Distributed parallel tests
 
@@ -815,7 +824,7 @@ See the [persistent PR review service guide](docs/pr-review-bot.md) for setup, a
 
 Normal parallel runs omit `e2eParallel*.test.*` runner self-tests, browser
 checks (both browser gates and Mocha files marked `@distributed-requires: browser`)
-and light client tests (Mocha files marked `@distributed-requires: lightClient`, local runner only).
+and light client tests (Mocha files marked `@distributed-requires: lightClient`).
 Enable them explicitly, including when using `--grep`:
 
 ```shell

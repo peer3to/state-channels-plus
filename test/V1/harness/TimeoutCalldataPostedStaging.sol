@@ -242,11 +242,12 @@ abstract contract TimeoutCalldataPostedStaging is DiamondHarness {
         JoinChannelConfirmation memory confirmation;
         confirmation.signedJoinChannel =
             SignedJoinChannel({encodedJoinChannel: encodedJoin, signature: _sign(joinerPk, encodedJoin)});
+        StateSnapshot memory current = diamond.getStateSnapshot(channelId);
+        bytes memory countersignedData = abi.encode(encodedJoin, keccak256(abi.encode(current)));
         confirmation.signatures = new bytes[](signerPks.length);
         for (uint256 i = 0; i < signerPks.length; i++) {
-            confirmation.signatures[i] = _sign(signerPks[i], encodedJoin);
+            confirmation.signatures[i] = _sign(signerPks[i], countersignedData);
         }
-        StateSnapshot memory current = diamond.getStateSnapshot(channelId);
         vm.recordLogs();
         vm.prank(vm.addr(joinerPk));
         if (isTopUp) diamond.topUpBalance(confirmation, keccak256(abi.encode(current)), current.forkId);

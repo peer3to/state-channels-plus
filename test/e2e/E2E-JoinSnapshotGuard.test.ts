@@ -6,6 +6,7 @@ import {
     chainBlockPastWait,
     prepareJoinWithAuthorization
 } from "@test/fixtures/BotConnectionFixesStaging";
+import { assertJoinPresignedBeforeEvictionAdmitsNoOne } from "@test/fixtures/DisputeSlashRecoveryStaging";
 import {
     type HeldForceJoinMembershipRead,
     holdForceJoinMembershipRead,
@@ -24,6 +25,7 @@ import {
     remoteThresholdPeerIndices,
     waitForHeldJoins
 } from "@test/fixtures/JoinSnapshotRetryStaging";
+import { assertJoinPresignedBeforeOwnExitAdmitsNoOne } from "@test/fixtures/PresignedJoinStaging";
 import { runtimeIsClosed } from "@test/fixtures/RuntimeRootObservation";
 import { MathTestSession as TestSession } from "@test/harness";
 import { expectDecodedError } from "@test/test_utils/customErrorAssertions";
@@ -2097,6 +2099,18 @@ describe("E2E: join snapshot guard", function () {
         ).to.deep.equal([5n]);
         expect(await h.control(joiner).query.getStatus().request()).to.equal(
             Status.PENDING_PARTICIPANT
+        );
+    });
+
+    it("a join that a member had countersigned for itself before it was slashed and evicted admits no one afterwards: the chain refuses the old countersignatures on the new snapshot and the old pins as stale, and keeps the slash", async function () {
+        await assertJoinPresignedBeforeEvictionAdmitsNoOne(
+            TestSession.getHarness()
+        );
+    });
+
+    it("a join that a member had countersigned for itself before its own exit admits no one after the exit snapshot lands on the same fork: the chain refuses the old countersignatures on the new snapshot and the old pins as stale", async function () {
+        await assertJoinPresignedBeforeOwnExitAdmitsNoOne(
+            TestSession.getHarness()
         );
     });
 });
