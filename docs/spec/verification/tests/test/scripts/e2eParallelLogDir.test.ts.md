@@ -51,3 +51,4 @@ Checks the parallel runner's log directory handling and its `--use-slot` option.
 - `gives every child the light client thread mode of the run`: none
 - `starts the light client endpoints on every distributed worker with --lc-node and no --forward-env`: none
 - `leaves the light client endpoints off without --lc-node unless the variable is forwarded`: none
+- `starts the light client endpoints on the local slot nodes with --parachain and --lc-node, and leaves the variable as it is without either`: none

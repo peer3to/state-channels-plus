@@ -26,6 +26,19 @@ export function isRootDisposedError(error: unknown): boolean {
     return error instanceof Error && error.name === ROOT_DISPOSED_ERROR_NAME;
 }
 
+/**
+ * The failure of a child root its owner declared hung: it did not start, or
+ * did not answer, in its bound. Nothing waits for its worker to end. Node must
+ * not stop a worker from outside (see workerShutdown.ts), so a hung one runs on
+ * until it comes back and finds its connection closed, or the process exits.
+ */
+export class RootHungError extends Error {
+    constructor(message: string) {
+        super(message);
+        this.name = "RootHungError";
+    }
+}
+
 export function childDisposedError(): Error {
     return new RootDisposedError("Runtime child disposed");
 }

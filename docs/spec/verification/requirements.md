@@ -282,7 +282,7 @@ Specification cases tested: 33/33.
 Specification cases tested: 7/7.
 
 [`REQ-CHAINOBS-5-CKK3ZN` (A read pinned to a block number goes to an endpoint whose head reached it)](../specification/runtime/chain-observation.md#req-chainobs-5-ckk3zn)
-Specification cases tested: 14/14.
+Specification cases tested: 17/17.
 
 [`REQ-CHAINOBS-6-ZFK0BR` (A log window's answer counts only when its first block's state is readable)](../specification/runtime/chain-observation.md#req-chainobs-6-zfk0br)
 Specification cases tested: 8/8.
@@ -636,13 +636,13 @@ Specification cases tested: 11/11.
 Specification cases tested: 26/26.
 
 [`REQ-LC-13-A4P3HJ` (The light client runs in a root of its own, one per participant, in the thread…)](../specification/runtime/light-client.md#req-lc-13-a4p3hj)
-Specification cases tested: 19/19.
+Specification cases tested: 20/20.
 
 [`REQ-LC-14-A1TXP1` (What the chain access tells the root is taken in the order it was told)](../specification/runtime/light-client.md#req-lc-14-a1txp1)
 Specification cases tested: 8/8.
 
 [`REQ-LC-15-X13XBD` (A root that ends is made known, reads fall back, and the next read starts a new…)](../specification/runtime/light-client.md#req-lc-15-x13xbd)
-Specification cases tested: 7/7.
+Specification cases tested: 14/14.
 
 [`REQ-LC-16-SH35JZ` (Plain reads do not wait for a call, and do not move its block)](../specification/runtime/light-client.md#req-lc-16-sh35jz)
 Specification cases tested: 2/2.
@@ -660,13 +660,13 @@ Specification cases tested: 48/48.
 Specification cases tested: 17/17.
 
 [`REQ-LC-21-6C48MG` (A call with a gas limit, with value, or that fails without reverting is…)](../specification/runtime/light-client.md#req-lc-21-6c48mg)
-Specification cases tested: 26/26.
+Specification cases tested: 27/27.
 
 [`REQ-LC-22-794TN8` (BLOCKHASH answers as the chain does, from the hashes its state proves)](../specification/runtime/light-client.md#req-lc-22-794tn8)
-Specification cases tested: 12/12.
+Specification cases tested: 13/13.
 
 [`REQ-LC-23-SBA62Q` (What the chain access answers from proven state and what goes to the endpoint…)](../specification/runtime/light-client.md#req-lc-23-sba62q)
-Specification cases tested: 9/9.
+Specification cases tested: 11/11.
 
 [`REQ-LIF-1-A5BN02` (The best-case complete lifecycle needs at least two base-layer transactions)](../specification/settlement/lifecycle.md#req-lif-1-a5bn02)
 Specification cases tested: 2/13. Untested: T1.P2, T1.P3, T1.P4, T1.P5, T1.P6, T1.P8, T1.P9, T1.P10, T1.P11, T1.P12, T1.P13.

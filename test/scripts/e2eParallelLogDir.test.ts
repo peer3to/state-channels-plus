@@ -92,7 +92,8 @@ const {
     buildDistributedBaseEnv,
     main,
     resolveDistributedOrchestratorKeyPair,
-    resolveLocalSlots
+    resolveLocalSlots,
+    setLocalChainEnv
 } = require("../../scripts/test-e2e-parallel.js") as {
     buildBaseEnv: (threadModes: {
         sdkThread: boolean;
@@ -108,6 +109,10 @@ const {
         },
         source: NodeJS.ProcessEnv
     ) => NodeJS.ProcessEnv;
+    setLocalChainEnv: (
+        cli: { parachain: boolean; lcNode: boolean },
+        env?: NodeJS.ProcessEnv
+    ) => void;
     main: (options?: {
         testPattern?: string;
         dryRun?: boolean;
@@ -937,6 +942,26 @@ describe("e2e-parallel child environment", function () {
                 PEER3_NODE_LIGHT_CLIENT: "0"
             }).PEER3_NODE_LIGHT_CLIENT
         ).to.equal("1");
+    });
+
+    it("starts the light client endpoints on the local slot nodes with --parachain and --lc-node, and leaves the variable as it is without either", function () {
+        const envAfter = (cli: { parachain: boolean; lcNode: boolean }) => {
+            const env: NodeJS.ProcessEnv = { PEER3_NODE_LIGHT_CLIENT: "0" };
+            setLocalChainEnv(cli, env);
+            return env;
+        };
+
+        expect(envAfter({ parachain: true, lcNode: true })).to.deep.equal({
+            PARACHAIN: "1",
+            PEER3_NODE_LIGHT_CLIENT: "1"
+        });
+        expect(envAfter({ parachain: true, lcNode: false })).to.deep.equal({
+            PARACHAIN: "1",
+            PEER3_NODE_LIGHT_CLIENT: "0"
+        });
+        expect(envAfter({ parachain: false, lcNode: false })).to.deep.equal({
+            PEER3_NODE_LIGHT_CLIENT: "0"
+        });
     });
 
     it("leaves the light client endpoints off without --lc-node unless the variable is forwarded", function () {

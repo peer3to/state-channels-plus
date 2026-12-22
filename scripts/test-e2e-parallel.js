@@ -285,16 +285,20 @@ function buildDistributedBaseEnv(cli, threadModes, source = process.env) {
     });
 }
 
+/** What the local slot nodes and test processes of a --parachain run inherit through `env`. */
+function setLocalChainEnv(cli, env = process.env) {
+    if (!cli.parachain) return;
+    env.PARACHAIN = "1";
+    // --lc-node: the local slot nodes serve the light client endpoints
+    if (cli.lcNode) env.PEER3_NODE_LIGHT_CLIENT = "1";
+}
+
 async function main(options = {}) {
     const cli = { ...parseCliArgs(process.argv), ...options };
     // local slot nodes and test processes inherit the chain choice; the fee
     // quote preload adds itself to NODE_OPTIONS, which local children inherit
-    if (cli.parachain) {
-        process.env.PARACHAIN = "1";
-        // --lc-node: the local slot nodes serve the light client endpoints
-        if (cli.lcNode) process.env.PEER3_NODE_LIGHT_CLIENT = "1";
-        require("../test/utils/peer3FeeData");
-    }
+    setLocalChainEnv(cli);
+    if (cli.parachain) require("../test/utils/peer3FeeData");
     if (cli.help) {
         console.log(getHelpText());
         return;
@@ -719,6 +723,7 @@ if (require.main === module) {
 module.exports = {
     buildBaseEnv,
     buildDistributedBaseEnv,
+    setLocalChainEnv,
     resolveWarmUps,
     orderTasks,
     discoveryFailureMessage,

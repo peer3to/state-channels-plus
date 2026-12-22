@@ -2279,6 +2279,72 @@ export async function assertStalledHeadStreamReadIsAnsweredFromBlockNumbers(): P
     });
 }
 
+/** The block time of the stalled-head cases that measure waits: far above what an answer takes on a loaded host. */
+const STALLED_HEAD_BLOCK_MS = 1_000;
+
+export async function assertLaterReadIsAnsweredWithTheFirstOverStalledHeads(): Promise<void> {
+    await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
+        const provider = newProvider(nodes, logger, STALLED_HEAD_BLOCK_MS);
+        const funded = (await testAccount(node, 0)).address;
+        await mineBlockEveryNodePushed(node, proxies, provider);
+        const { block, release } = await mineBlockBehindHeldHeads(
+            node,
+            proxies
+        );
+        const first = provider.getBalance(funded, block);
+        await sleep(2 * STALLED_HEAD_BLOCK_MS);
+        const laterFrom = Date.now();
+
+        const later = await provider.getBalance(funded, block);
+
+        // woken by the head the first read raised, not at the end of its own wait
+        expect(Date.now() - laterFrom).to.be.below(4 * STALLED_HEAD_BLOCK_MS);
+        expect(later).to.equal(await node.getBalance(funded, block));
+        expect(await first).to.equal(later);
+        release();
+    });
+}
+
+/** Both heads stall and `stage` keeps the first node from answering its block number: the second node answers the read. */
+async function assertStalledReadAnsweredBySecondNode(
+    stage: (first: RpcNodeProxy) => () => void
+): Promise<void> {
+    await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
+        const provider = newProvider(nodes, logger, STALLED_HEAD_BLOCK_MS);
+        const funded = (await testAccount(node, 0)).address;
+        await mineBlockEveryNodePushed(node, proxies, provider);
+        const { block, release } = await mineBlockBehindHeldHeads(
+            node,
+            proxies
+        );
+        const unstage = stage(proxies[0]);
+        const from = Date.now();
+
+        const balance = await provider.getBalance(funded, block);
+
+        // four block times of waiting, and less than the one a silent node is given
+        expect(Date.now() - from).to.be.below(5 * STALLED_HEAD_BLOCK_MS);
+        expect(balance).to.equal(await node.getBalance(funded, block));
+        expect(proxies[0].forwardedCount("eth_getBalance")).to.equal(0);
+        expect(proxies[1].forwardedCount("eth_getBalance")).to.equal(1);
+        unstage();
+        release();
+    });
+}
+
+export async function assertStalledReadPassesANodeThatRefusesItsBlockNumber(): Promise<void> {
+    await assertStalledReadAnsweredBySecondNode((first) => {
+        first.rejectRequests("eth_blockNumber", INTERNAL_ERROR);
+        return () => undefined;
+    });
+}
+
+export async function assertStalledReadPassesANodeSilentOnItsBlockNumber(): Promise<void> {
+    await assertStalledReadAnsweredBySecondNode((first) =>
+        first.holdRequests("eth_blockNumber")
+    );
+}
+
 export async function assertDestroyRejectsReadWaitingForABlock(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
         const provider = newProvider(nodes, logger, 10_000);

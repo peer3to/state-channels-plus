@@ -221,8 +221,8 @@ export type LocalEstimateOutcome =
 export type ReadSource = "pushedState" | "nodeProof";
 
 /**
- * A read's answer and the block whose state root proved it. `source` is
- * absent when the value does not answer the read: a call that failed locally.
+ * A read's answer, the block whose state root proved it, and where the state
+ * it was read from came from.
  */
 export type ProvenAnswer<T> = {
     value: T;
@@ -499,9 +499,12 @@ export class LightClient {
                     if (error?.error === "insufficient balance")
                         return { kind: "balanceShort" };
                     if (error) return { kind: "failure", message: error.error };
-                    // a pass that found state missing is discarded: the chain's
-                    // prices run once, in the pass that ran to its end
-                    if (this.evmHeld.state.hasMisses())
+                    // a pass that found state missing or a block hash unproven is
+                    // discarded: the chain's prices run once, in the pass that ran to its end
+                    if (
+                        this.evmHeld.state.hasMisses() ||
+                        this.hashPass?.provingHashes.length
+                    )
                         return {
                             kind: "failure",
                             message: "The pass ran on placeholders"

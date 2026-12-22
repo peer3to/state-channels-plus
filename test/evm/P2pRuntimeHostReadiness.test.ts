@@ -1,4 +1,7 @@
-import { checkPreDeploymentRequest } from "@test/fixtures/P2pRuntimeHostReadinessStaging";
+import {
+    assertClockMeasuredBeforeFirstChainRead,
+    checkPreDeploymentRequest
+} from "@test/fixtures/P2pRuntimeHostReadinessStaging";
 import { ethers } from "ethers";
 
 describe("P2pRuntimeHost readiness", function () {
@@ -131,5 +134,8 @@ describe("P2pRuntimeHost readiness", function () {
             (connection) => connection.deploySigner.getAddress().request(),
             true
         );
+    });
+    it("measures the block time before the first contract read and before the light client can start", async function () {
+        await assertClockMeasuredBeforeFirstChainRead();
     });
 });

@@ -13,5 +13,11 @@ The suite builds the SDK's `LightClientRpcProvider` with the light client root i
 - `has the nodes sync a followed channel again when a new root starts after the worker of the light client died`: REQ-LC-15-X13XBD.T1.P2
 - `starts a new root at the next read when the worker dies before the provider has recorded the root`: REQ-LC-15-X13XBD.T1.P4
 - `starts a root again at the next read after one failed start, and after a second failed start in a row leaves reads to the nodes for one block time before starting the next`: REQ-LC-15-X13XBD.T1.P5
-- `answers a call from the node when the worker of the light client hangs, ending its root once it misses a ping after four block times, then starts a new root for the next read`: REQ-LC-15-X13XBD.T1.P6
+- `answers a call from the node when the worker of the light client hangs, ending its root once it misses two pings after four block times, then starts a new root for the next read`: REQ-LC-15-X13XBD.T1.P6
 - `keeps a root whose read waits on the node for longer than four block times, as the root answers each ping`: REQ-LC-15-X13XBD.T1.P7
+- `has the nodes sync a followed channel again when its subscribe was still unanswered as the new root started, and answers from the state pushed to it`: REQ-LC-15-X13XBD.T1.P8
+- `answers every read in flight on a hung root from the node, and lets the root's owner be disposed before the worker comes back`: REQ-LC-15-X13XBD.T1.P9
+- `has the nodes sync a followed channel into the new root after the root hung with a push and a read pending, and answers from the state pushed to it`: REQ-LC-15-X13XBD.T1.P10
+- `answers reads from the node once a root has not started in four block times, says so once, and waits no more for that start`: REQ-LC-15-X13XBD.T1.P11
+- `keeps a root in a worker whose ping goes unread because this thread is busy for longer than a block time`: REQ-LC-15-X13XBD.T1.P12
+- `keeps a root in this thread whose ping goes unread because the thread is busy for longer than a block time`: REQ-LC-15-X13XBD.T1.P13

@@ -160,6 +160,8 @@ export class LightClientSubscriptions {
     private readonly sockets = new Map<NodeSocket, SubscribedSocket>();
     private readonly unwatchNodes: (() => void)[] = [];
     private nextKey = 0;
+    /** How often {@link reopenAll} ran: a subscribe that waited for its id meanwhile is opened again too. */
+    private reopenedAllCount = 0;
     /** Whether the sockets subscribe: what is followed before it is only kept. */
     private hasStarted = false;
 
@@ -283,9 +285,11 @@ export class LightClientSubscriptions {
 
     /**
      * Opens every subscription again, as one the listener refused: the
-     * listener lost what they pushed, and the nodes sync them again.
+     * listener lost what they pushed, and the nodes sync them again. One that
+     * still waits for its id is opened again once it has it.
      */
     reopenAll(): void {
+        this.reopenedAllCount++;
         for (const [socket, subscribed] of this.sockets)
             for (const held of [...subscribed.byId.values()])
                 this.reopen(socket, subscribed, held);
@@ -555,6 +559,7 @@ export class LightClientSubscriptions {
                 await this.unsubscribe(socket, subscribed, held);
             }
             const key = String(this.nextKey++);
+            const reopenedAllBefore = this.reopenedAllCount;
             this.listener.subscribed(key, address, subscribed.node);
             let id: unknown;
             subscribed.isSubscribing = true;
@@ -582,6 +587,12 @@ export class LightClientSubscriptions {
             };
             subscribed.held.set(address, subscription);
             subscribed.byId.set(id, subscription);
+            // the listener was told of it before it lost what it held
+            if (this.reopenedAllCount !== reopenedAllBefore) {
+                subscribed.early.clear();
+                this.reopen(socket, subscribed, subscription);
+                continue;
+            }
             const early = subscribed.early.get(id) ?? [];
             subscribed.early.clear();
             for (const { params, receivedAt } of early)

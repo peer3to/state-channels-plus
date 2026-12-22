@@ -1372,6 +1372,15 @@ export class PeerTestHarness<
                 counts: await this.control(peer)
                     .lightClient.getCounts()
                     .request()
+                    // a peer the test disposed has no light client left to ask
+                    .catch((error: unknown) => {
+                        if (
+                            error instanceof Error &&
+                            error.message.includes("disposed")
+                        )
+                            return undefined;
+                        throw error;
+                    })
             }))
         );
         return counts

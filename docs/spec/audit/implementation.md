@@ -622,8 +622,8 @@ Luka decided these changes in the shared poker client manager plan (poker-contra
    socket still does ([`FIND-RPC-5-G4WNX5`](open-findings.md#find-rpc-5-g4wnx5)). The provider still never throws after its start
    while every endpoint is down ([`FIND-RPC-3-FY8YV3`](open-findings.md#find-rpc-3-fy8yv3)).
    Since 2026-12-03 `forward` classifies a node's answer to a read (`isCannotAnswerNow`, `isExecutionFailure` and the chain's
-   listed messages in `LightClientChain.ts`), makes `CHAIN_READ_PASSES` passes over the nodes one `CHAIN_BLOCK_TIME_MS`
-   apart, routes a read pinned to a block number by each node's own pushed head, waits at most four block times for one, and
+   listed messages in `LightClientChain.ts`), makes `CHAIN_READ_PASSES` passes over the nodes one block time
+   apart (the runtime clock's measured average, one second while it has none), routes a read pinned to a block number by each node's own pushed head, waits at most four block times for one, and
    ends in `ChainReadFailedError`; `RpcNodeProvider.readStateAt` vouches for every numeric log window with one state read.
    [`FIND-RPC-8-59FKS6`](open-findings.md#find-rpc-8-59fks6) is resolved by it.
 3. [JoinChannelService](../implementation/source/src/rpc/network/services/joinChannel/JoinChannelService.ts.md) `signJoinRequest` does only local
@@ -1997,3 +1997,28 @@ The estimate probes wrap the chain provider's `estimateGas`. Mirrors:
 [evmErrorHandler.ts.md](../implementation/source/src/utils/evmErrorHandler.ts.md),
 [P2pRuntimeHostRoot.ts.md](../implementation/source/src/rpc/internal/roots/P2pRuntimeHostRoot.ts.md),
 [config.ts.md](../implementation/source/src/utils/config.ts.md).
+
+## Light client roots that hang, and stalled head streams — 2026-12-22
+
+**What.** The waits of the chain access use the block time the runtime clock measured, read when a wait starts.
+[P2pRuntimeHostRoot](../implementation/source/src/rpc/internal/roots/P2pRuntimeHostRoot.ts.md) runs `Clock.init` before it follows
+the manager contract and before its contract reads, which are no longer made at the same time as the sync.
+[MultiRpcProvider](../implementation/source/src/evm/p2pRuntime/rpcNodes/MultiRpcProvider.ts.md) asks each connected node below a
+read's block its block number once after four block times, goes on as soon as one node has the block, waits at most one block time, and
+wakes the other waiting reads.
+[LightClientRpcProvider](../implementation/source/src/evm/p2pRuntime/rpcNodes/LightClientRpcProvider.ts.md) ends a root that misses two
+pings in a row: it closes the connection first, so every request in flight goes to the nodes and nothing waits for the
+worker. Reads wait four block times for a start; `LightClientHostRoot` ends a start after 32 block times, 60 seconds at least.
+[LightClientSubscriptions](../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/LightClientSubscriptions.ts.md) opens a
+subscription again when its subscribe was still unanswered as a new root started; before, the new root was never told of it and
+refused nothing, so its pushes were dropped. Block-hash proofs are read outside the lock of the local EVM, and an
+estimate runs at the chain's prices only once its hashes are proven.
+
+**Why.** Engineer decisions of 2026-12-22 on the review of PR #647
+([`REQ-LC-13-A4P3HJ` (The light client runs in a root of its own, one per participant, in the thread…)](../specification/runtime/light-client.md#req-lc-13-a4p3hj),
+[`REQ-LC-15-X13XBD` (A root that ends is made known, reads fall back, and the next read starts a new…)](../specification/runtime/light-client.md#req-lc-15-x13xbd),
+[`REQ-CHAINOBS-5-CKK3ZN` (A read pinned to a block number goes to an endpoint whose head reached it)](../specification/runtime/chain-observation.md#req-chainobs-5-ckk3zn)).
+
+**Remaining risk.** On Node a hung worker may keep a core until it comes back or the process exits. A start that hangs can
+hold the disposal of its runtime until the bound of the start. The bound was chosen, not measured. The runtime start
+takes the clock's block reads and the contract reads one after the other. `unprovenBlockHash` has no test, as no call is known to reach it.

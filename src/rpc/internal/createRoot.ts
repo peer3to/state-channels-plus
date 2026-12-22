@@ -4,7 +4,7 @@ import "./rootWorkerGlobals";
 import "./threadName";
 import { AInternalRpcRoot } from "./AInternalRpcRoot";
 import { serializeError } from "./errorWire";
-import { RemoteRoot, childDisposedError } from "./RemoteRoot";
+import { RemoteRoot, RootHungError, childDisposedError } from "./RemoteRoot";
 import type { HostHandlerExecutionContext } from "@/evm/p2pRuntime/HostHandlerExecutionContext";
 import type { WorkerBootstrapMessage } from "@/evm/p2pRuntime/types";
 import type { RuntimePort } from "@/transport/RuntimePort";
@@ -419,7 +419,11 @@ async function createChildRoot<TRoot extends AInternalRpcRoot, TArgs, TLocal>(
                 );
                 await localRoot.dispose();
             }
-            await worker?.shutdown();
+            const stopping = worker?.shutdown();
+            // a hung worker may never end: its owner does not wait for it
+            if (error instanceof RootHungError)
+                void stopping?.catch(() => undefined);
+            else await stopping;
         } finally {
             localRoot?.closeConnections();
             throw error;

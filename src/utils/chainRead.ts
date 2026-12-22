@@ -10,9 +10,15 @@ import { isError } from "ethers";
  */
 export const TIMEOUT_RECHECK_DELAY_MS = 1000;
 
-/** Upper bound of the doubling recheck delay after a failed chain read: four blocks at the clock's measured block time. */
+/**
+ * How many blocks the doubling recheck delay after a failed chain read grows to.
+ * The value was chosen, not measured or derived.
+ */
+const CHAIN_READ_RECHECK_MAX_BLOCKS = 4;
+
+/** Upper bound of the doubling recheck delay after a failed chain read, at the clock's measured block time. */
 export function chainReadRecheckMaxDelayMs(): number {
-    return Clock.getBlockSpanMs(4);
+    return Clock.getBlockSpanMs(CHAIN_READ_RECHECK_MAX_BLOCKS);
 }
 
 /**

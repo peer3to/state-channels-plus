@@ -11,6 +11,7 @@ import { sleep } from "@/utils";
 import { ChainReadFailedError } from "@/utils/chainRead";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import type { Logger } from "@/utils/logging/Logger";
+import { settleBy } from "@/utils/settleBy";
 import {
     type AbstractProvider,
     type EventFilter,
@@ -95,7 +96,7 @@ const BLOCK_TAG_POSITIONS: ReadonlyMap<string, number> = new Map([
     ["eth_getBlockByNumber", 0]
 ]);
 
-/** How many block times a read waits for a node to reach its block. */
+/** How many block times a read waits for a node to reach its block (REQ-CHAINOBS-5-CKK3ZN). */
 const HEAD_WAIT_BLOCK_TIMES = 4;
 
 /**
@@ -285,7 +286,6 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
      * socket pushed one and again once the socket ended.
      */
     private readonly nodeHeads = new Map<RpcNodeProvider, BlockNumber>();
-    /** The pause between two passes over the nodes of a read no node can answer. */
     /** The chain's block time, read each time a read waits: it is measured after the provider is made. */
     protected readonly blockTimeMs: () => number;
     /** Reads waiting for a node's head to move. */
@@ -678,15 +678,24 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
     /**
      * Asks each connected node whose pushed head is below `block` for its
      * block number once, and raises its head to the answer: its head stream
-     * may have stalled while its socket stays open. Whether a node now has
-     * `block`; a node that does not answer keeps its head.
+     * may have stalled while its socket stays open. Whether a node has `block`
+     * now, as soon as one does: a node that does not answer in one block time
+     * is not waited for, and keeps its head until it answers.
      */
     private async raiseHeadsFromBlockNumbers(block: number): Promise<boolean> {
         const behind = this.nodes.filter(
             (node) =>
                 node.isConnected && (this.nodeHeads.get(node) ?? block) < block
         );
-        await Promise.all(
+        const isAtBlock = () =>
+            this.nodes.some(
+                (node) =>
+                    node.isConnected &&
+                    (this.nodeHeads.get(node) ?? block) >= block
+            );
+        let foundBlock!: () => void;
+        const found = new Promise<void>((resolve) => (foundBlock = resolve));
+        const asked = Promise.all(
             behind.map(async (node) => {
                 const sent = await node
                     .trySendOnCurrentSocket("eth_blockNumber", [])
@@ -704,9 +713,15 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
                     }
                 );
                 this.nodeHeads.set(node, answered);
+                this.releaseHeadWaiters();
+                if (answered >= block) foundBlock();
             })
         );
-        return behind.some((node) => (this.nodeHeads.get(node) ?? -1) >= block);
+        await settleBy(
+            Promise.race([found, asked]),
+            Date.now() + this.blockTimeMs()
+        );
+        return isAtBlock();
     }
 
     /** Resolves true once a node's head moves or a node is lost, false after `ms`. */

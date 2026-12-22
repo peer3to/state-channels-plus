@@ -124,7 +124,7 @@ discovery filter off, flag ignored, socket rejection off, closed-socket check of
 output tail off, skip-notice wording, `rpc_methods` fallback off, an unreadable or invalid process id swept,
 and the nodes directory ignored; all passed with the code restored. Not covered on the current pin: a distributed
 worker, because CI's distributed gate does not pass `--lc-tests` and, on 2026-12-09, no worker host runs protocol 17,
-which advertises `lightClient` for the image pinned to `e1cc583`, so the orchestrator skips these tasks with a warning.
+which advertises `lightClient` for the node pinned by `PEER3_NODE_IMAGE` in `runner-image.Dockerfile`, so the orchestrator skips these tasks with a warning.
 The 2026-11-28 farm runs above used protocol 16 hosts with hand-built images on a private pool, before protocol 16's
 advertisement was withdrawn. Also not covered: a node that leaves a write out of a
 pushed block; the node's own endpoint, which does not exist yet.

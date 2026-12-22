@@ -72,7 +72,14 @@ export function registerTestSessionHooks(testSession: TestSessionClass): void {
                 hookTrace("All detached promises settled for passing test.");
                 // a passing test fails when its light client answered a
                 // compared read otherwise than the node
-                comparedReadFailure = await testSession.comparedReadFailure();
+                // a check that fails itself fails the test once the session is cleared
+                comparedReadFailure = await testSession
+                    .comparedReadFailure()
+                    .catch((error: unknown) =>
+                        error instanceof Error
+                            ? error
+                            : new Error(String(error))
+                    );
             }
             DetachedPromises.clear();
             const firstDetachedError = testSession.consumeDetachedFailure();

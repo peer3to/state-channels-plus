@@ -61,7 +61,7 @@ const SUPPORTED_CALL_FIELDS: ReadonlySet<string> = new Set([
  */
 function blockOfTag(tag: unknown): { number?: number } | undefined {
     if (tag === undefined || tag === "latest") return {};
-    // LEFT_TO_NODE.pendingRead for "pending", LEFT_TO_NODE.otherBlock for any other tag or a block hash
+    // LeftToNodeReason pendingRead for "pending", otherBlock for any other tag or a block hash
     if (!isQuantity(tag)) return undefined;
     const number = Number(tag);
     return Number.isSafeInteger(number) ? { number } : undefined;
@@ -112,7 +112,7 @@ function parseCallLimit(
             tx[name] !== undefined &&
             (!isQuantity(tx[name]) || BigInt(tx[name] as string) !== 0n)
         )
-            // LEFT_TO_NODE.feeAboveZero
+            // LeftToNodeReason feeAboveZero
             return undefined;
     if (tx.gas !== undefined && !isQuantity(tx.gas)) return undefined;
     return {
@@ -154,7 +154,7 @@ export function parseCall(
             (name) => SUPPORTED_CALL_FIELDS.has(name) || extraFields.has(name)
         )
     )
-        // LEFT_TO_NODE.unknownField
+        // LeftToNodeReason unknownField
         return undefined;
     const data = fields.data ?? fields.input ?? "0x";
     const { from, to, value } = fields;
@@ -345,7 +345,7 @@ export function paramsAtBlock(
 
 /** The local read for `request`, or undefined when the nodes must answer it. */
 export function parseLocalRead(request: JsonRpcPayload): LocalRead | undefined {
-    // LEFT_TO_NODE.otherMethod
+    // LeftToNodeReason otherMethod
     if (!LOCAL_READ_METHODS.has(request.method)) return undefined;
     const params = paramsOf(request);
     switch (request.method) {

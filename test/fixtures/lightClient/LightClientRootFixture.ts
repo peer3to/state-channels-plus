@@ -63,7 +63,9 @@ export async function startLightClientRoot(
     chain: string = PEER3_LIGHT_CLIENT_CHAIN.name,
     placement: "inline" | "worker" = "inline",
     owner?: AInternalRpcRoot,
-    customPrecompiles: LightClientInitialization["customPrecompiles"] = []
+    customPrecompiles: LightClientInitialization["customPrecompiles"] = [],
+    /** How long the root may take to start; by default as long as a provider gives one. */
+    startMaxMs = 60_000
 ) {
     const { logger } = recordingLogger("error");
     let started: RemoteRoot<LightClientRoot> | undefined;
@@ -71,6 +73,7 @@ export async function startLightClientRoot(
     const options = {
         args: {
             placement,
+            startMaxMs,
             lightClient: {
                 chain,
                 blockTimeMs: ROOT_BLOCK_TIME_MS,

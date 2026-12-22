@@ -17,7 +17,10 @@ import {
     type ContractAddress,
     type SubscriptionKey
 } from "./lightClient/LightClientSubscriptions";
-import { NotLocalError } from "./lightClient/LightClientUnavailableError";
+import {
+    NotLocalError,
+    type LeftToNodeReason
+} from "./lightClient/LightClientUnavailableError";
 import { LIGHT_CLIENT_METHODS } from "./lightClient/lightClientWire";
 import {
     paramsAtBlock,
@@ -40,12 +43,13 @@ import type RpcNodeProvider from "./RpcNodeProvider";
 import type { EvmCustomPrecompileManifest } from "@/evm/EvmCustomPrecompiles";
 import type { AInternalRpcRoot } from "@/rpc/internal/AInternalRpcRoot";
 import { deserializeError } from "@/rpc/internal/errorWire";
-import type { RemoteRoot } from "@/rpc/internal/RemoteRoot";
+import { RootHungError, type RemoteRoot } from "@/rpc/internal/RemoteRoot";
 import type { LightClientRoot } from "@/rpc/internal/roots/LightClientRoot";
 import type { ChannelId } from "@/types/types";
 import { indexedTopic } from "@/utils/bytes32";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import type { Logger } from "@/utils/logging/Logger";
+import { settleBy } from "@/utils/settleBy";
 import {
     isError,
     isHexString,
@@ -76,8 +80,22 @@ const MAX_PUSHED_BLOCK_TIMINGS = 1024;
  */
 const MAX_GAS_ESTIMATE_RECORDS = 4096;
 
-/** The longest wait, in block times, before a root is started again after failed starts in a row. */
+/** The longest wait, in block times, before a root is started again after failed starts in a row (REQ-LC-15-X13XBD). */
 const ROOT_START_MAX_WAIT_BLOCKS = 8;
+
+/**
+ * How many block times from the start of a root reads wait for it; then the
+ * nodes answer while the start goes on. Decided 22 Dec 2026.
+ */
+const ROOT_START_READ_WAIT_BLOCKS = 4;
+
+/**
+ * A root not started in this many block times, and in at least
+ * {@link ROOT_START_MIN_BOUND_MS}, is hung, and its start is ended. Decided
+ * 22 Dec 2026; the values were chosen, not measured.
+ */
+const ROOT_START_BOUND_BLOCKS = 32;
+const ROOT_START_MIN_BOUND_MS = 60_000;
 
 /**
  * A request the light client root has not answered in this many block times
@@ -86,38 +104,23 @@ const ROOT_START_MAX_WAIT_BLOCKS = 8;
  */
 const ROOT_ANSWER_WAIT_BLOCKS = 4;
 
-/**
- * A root that does not answer a ping in this many block times is hung, and
- * ended. Decided 11 Dec 2026.
- */
+/** How many block times a root has to answer a ping. Decided 11 Dec 2026. */
 const ROOT_PING_WAIT_BLOCKS = 1;
 
-/** The light client root did not answer a ping: it is ended, and the nodes answer the request. */
-class RootHungError extends Error {
-    constructor() {
-        super("The light client root did not answer a ping; it was ended");
-        this.name = "RootHungError";
-    }
-}
+/**
+ * A root that misses this many pings in a row is hung, and ended. One missed
+ * ping may be a stall of this thread, whose timer runs before the answer
+ * already waiting is read. Decided 22 Dec 2026.
+ */
+const ROOT_MISSED_PINGS = 2;
 
-/** Whether `settled` settles within `ms`. */
-function settlesWithin(
-    settled: Promise<unknown>,
-    ms: number
-): Promise<boolean> {
-    return new Promise<boolean>((resolve) => {
-        const timer = setTimeout(() => resolve(false), ms);
-        void settled.finally(() => {
-            clearTimeout(timer);
-            resolve(true);
-        });
-    });
-}
-
-/** No root is started now: earlier starts failed in a row, and the nodes answer until the wait ends. */
+/**
+ * No root serves now: earlier starts failed in a row and the next one waits,
+ * or the start under way takes long. The nodes answer meanwhile.
+ */
 class RootStartWaitError extends Error {
     constructor() {
-        super("The light client root waits to start again after failed starts");
+        super("The light client root has not started");
         this.name = "RootStartWaitError";
     }
 }
@@ -149,6 +152,8 @@ type SimulatedEstimate = {
     block?: number;
     source?: ReadSource;
     counted: keyof GasComparisonCounters | "unsupported";
+    /** Why the light client left it to the node, when it did not run it. */
+    reason?: LeftToNodeReason;
 };
 
 /** The node's answer to a compared read, or undefined when it gave none at that block. */
@@ -214,6 +219,8 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         failed: 0,
         unsupported: 0
     };
+    /** The reads counted in `leftToNodes`, by why the light client left them. */
+    readonly leftToNodesFor: Partial<Record<LeftToNodeReason, number>> = {};
     readonly pushedStateCounters: PushedStateCounters = {
         acceptedBlocks: 0,
         refusedBlocks: 0,
@@ -258,6 +265,10 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
     private failedRootStarts = 0;
     /** Until when, in ms since the epoch, no root is started after failed starts in a row. */
     private rootStartWaitUntil = 0;
+    /** Until when, in ms since the epoch, reads wait for the start under way. */
+    private readsWaitForStartUntil = 0;
+    /** Whether the start under way was logged as taking longer than reads wait for it. */
+    private isLongStartLogged = false;
     /** The host root of the light client root, once created; disposed with the provider. */
     private hostRoot?: { dispose(): Promise<void> };
     /** Whether the nodes' sockets are watched for the serving node and the new heads. */
@@ -399,6 +410,7 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         if (!this.destroyed)
             this.logger.info("Light client counts", {
                 ...this.lightClientCounters,
+                leftToNodesFor: this.leftToNodesFor,
                 ...this.pushedStateCounters,
                 ...(this.comparesReads && {
                     comparedReads: this.readComparisons,
@@ -482,7 +494,13 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
                 this.lightClientCounters.failed++;
             else if (simulated?.counted === "unsupported")
                 this.lightClientCounters.unsupported++;
-            else if (simulated) this.lightClientCounters.leftToNodes++;
+            else if (simulated)
+                this.countLeftToNodes(
+                    simulated.reason ??
+                        (simulated.local?.kind === "estimate"
+                            ? "precompilePriceGap"
+                            : "estimateNotRunToItsEnd")
+                );
         } else if (simulated.source === "pushedState")
             this.lightClientCounters.fromPushedState++;
         else if (simulated.source === "nodeProof")
@@ -507,15 +525,20 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         return forwarded;
     }
 
+    private countLeftToNodes(reason: LeftToNodeReason): void {
+        this.lightClientCounters.leftToNodes++;
+        this.leftToNodesFor[reason] = (this.leftToNodesFor[reason] ?? 0) + 1;
+    }
+
     /** What the light client answers for an estimate it simulated, or undefined when the nodes must. */
     private localEstimateAnswer({
         local
     }: SimulatedEstimate): LocalAnswer | undefined {
         // a revert is no answer: the nodes estimate on their pending block, the simulation at the head's timestamp
-        // LEFT_TO_NODE.estimateNotRunToItsEnd
+        // LeftToNodeReason estimateNotRunToItsEnd
         if (local?.kind !== "estimate" || !local.chain) return undefined;
         // a run with a price below the chain's would answer less than the chain uses
-        // LEFT_TO_NODE.precompilePriceGap
+        // LeftToNodeReason precompilePriceGap
         if (local.chain.hasPriceGap) return undefined;
         return { result: toQuantity(local.chain.gas) };
     }
@@ -533,7 +556,7 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
             if (!node || !(await this.hasEndpoints(node)))
                 return { counted: "unsupported" };
             const parsed = parseEstimate(paramsOf(request));
-            // LEFT_TO_NODE.unknownField
+            // LeftToNodeReason unknownField
             if (!parsed)
                 return {
                     local: {
@@ -541,10 +564,11 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
                         message:
                             "The request is not a call the light client simulates"
                     },
-                    counted: "notLocal"
+                    counted: "notLocal",
+                    reason: "unknownField"
                 };
             this.startSubscriptions();
-            const { root, reads } = await this.getLightClient();
+            const { root, reads } = await this.getLightClientForRead();
             this.tellServing();
             const { value, block, source } = await this.askRoot(
                 root,
@@ -561,7 +585,8 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
             if (error instanceof NotLocalError)
                 return {
                     local: { kind: "notLocal", message: error.message },
-                    counted: "notLocal"
+                    counted: "notLocal",
+                    reason: error.reason
                 };
             // the failed start that began the wait was logged
             if (error instanceof RootStartWaitError)
@@ -651,7 +676,7 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
             }
             // a node that serves the endpoints now pushes what is followed
             this.startSubscriptions();
-            const { root, reads } = await this.getLightClient();
+            const { root, reads } = await this.getLightClientForRead();
             // a read sees the serving node and floor this provider holds as it sends the read
             this.tellServing();
             const {
@@ -670,7 +695,7 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
             // closed while the read ran: the read fails as a plain one would
             if (this.isClosed) throw error;
             if (error instanceof NotLocalError) {
-                this.lightClientCounters.leftToNodes++;
+                this.countLeftToNodes(error.reason);
             } else if (error instanceof RootStartWaitError) {
                 // the failed start that began the wait was logged
                 this.lightClientCounters.unsupported++;
@@ -764,6 +789,29 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         return sent?.result !== undefined && sent.result !== null;
     }
 
+    /**
+     * The light client for a read. A start under way is waited for until
+     * {@link ROOT_START_READ_WAIT_BLOCKS} block times after it began; past
+     * that the read rejects with a `RootStartWaitError` and the start goes on.
+     */
+    private async getLightClientForRead(): Promise<StartedLightClient> {
+        const starting = this.getLightClient();
+        if (
+            !this.startedLightClient &&
+            !(await settleBy(starting, this.readsWaitForStartUntil))
+        ) {
+            if (!this.isLongStartLogged) {
+                this.isLongStartLogged = true;
+                this.logger.warn(
+                    "Light client root takes long to start; the nodes answer until it has started",
+                    { waitedBlocks: ROOT_START_READ_WAIT_BLOCKS }
+                );
+            }
+            throw new RootStartWaitError();
+        }
+        return await starting;
+    }
+
     private getLightClient(): Promise<StartedLightClient> {
         if (!this.lightClient && Date.now() < this.rootStartWaitUntil)
             return Promise.reject(new RootStartWaitError());
@@ -792,6 +840,9 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
     }
 
     private async startLightClient(): Promise<StartedLightClient> {
+        this.isLongStartLogged = false;
+        this.readsWaitForStartUntil =
+            Date.now() + ROOT_START_READ_WAIT_BLOCKS * this.blockTimeMs();
         // Loaded here, not at import: the light client brings the EVM's
         // module graph, which only a provider that answers reads pays for.
         const [{ createRoot }, { LightClientHostRoot }] = await Promise.all([
@@ -804,6 +855,10 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
                 placement: this.dedicatedThread
                     ? ("worker" as const)
                     : ("inline" as const),
+                startMaxMs: Math.max(
+                    ROOT_START_BOUND_BLOCKS * this.blockTimeMs(),
+                    ROOT_START_MIN_BOUND_MS
+                ),
                 lightClient: {
                     chain: this.chain.name,
                     blockTimeMs: this.blockTimeMs(),
@@ -889,7 +944,8 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
         root: RemoteRoot<LightClientRoot>,
         error: Error
     ): void {
-        if (this.isClosed) return;
+        // a hung root was logged and is ended by who declared it hung
+        if (this.isClosed || error instanceof RootHungError) return;
         if (!root.isClosed) {
             this.logger.error("Light client root reported an error", {
                 error
@@ -907,9 +963,9 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
      * The answer to `request`, sent to `root`. A request not answered in
      * {@link ROOT_ANSWER_WAIT_BLOCKS} block times has the root pinged, and
      * again after each such wait while the root answers: a read may wait that
-     * long on the nodes. A root that does not answer a ping in
-     * {@link ROOT_PING_WAIT_BLOCKS} block times is hung: it is ended as a
-     * root whose worker died, and the request rejects with a `RootHungError`.
+     * long on the nodes. A root that misses {@link ROOT_MISSED_PINGS} pings in
+     * a row is hung: it is ended as a root whose worker died, and every
+     * request in flight on it rejects with a `RootHungError`.
      */
     private async askRoot<T>(
         root: RemoteRoot<LightClientRoot>,
@@ -920,36 +976,60 @@ export default class LightClientRpcProvider extends MultiRpcProvider {
             () => undefined
         );
         while (
-            !(await settlesWithin(
+            !(await settleBy(
                 settled,
-                ROOT_ANSWER_WAIT_BLOCKS * this.blockTimeMs()
+                Date.now() + ROOT_ANSWER_WAIT_BLOCKS * this.blockTimeMs()
             ))
         ) {
             // a closed root or provider rejects the request itself
             if (this.isClosed || root.isClosed) break;
-            const ping = root.rpc.lightClient
-                .ping()
-                .request()
-                .catch(() => undefined);
-            if (
-                await settlesWithin(
-                    ping,
-                    ROOT_PING_WAIT_BLOCKS * this.blockTimeMs()
-                )
-            )
-                continue;
+            if (await this.answersPing(root)) continue;
             if (this.isClosed || root.isClosed) break;
             this.logger.error(
                 "Light client root did not answer a ping; the nodes answer until a new one starts",
                 {
                     waitedBlocks:
-                        ROOT_ANSWER_WAIT_BLOCKS + ROOT_PING_WAIT_BLOCKS
+                        ROOT_ANSWER_WAIT_BLOCKS +
+                        ROOT_MISSED_PINGS * ROOT_PING_WAIT_BLOCKS
                 }
             );
+            // closed first: every request in flight rejects, and nothing waits for the hung worker's reply
+            root.fail(
+                new RootHungError(
+                    "The light client root did not answer a ping; it was ended"
+                )
+            );
             this.endLightClient(root);
-            throw new RootHungError();
+            // ends the worker where that is safe; on Node this waits, unawaited, until the worker comes back
+            void root.dispose().catch((disposal: unknown) =>
+                this.logger.warn("Light client root disposal failed", {
+                    error: disposal
+                })
+            );
+            break;
         }
         return request;
+    }
+
+    /** Whether `root` answers one of {@link ROOT_MISSED_PINGS} pings, each in {@link ROOT_PING_WAIT_BLOCKS} block times. */
+    private async answersPing(
+        root: RemoteRoot<LightClientRoot>
+    ): Promise<boolean> {
+        for (let ping = 0; ping < ROOT_MISSED_PINGS; ping++) {
+            if (this.isClosed || root.isClosed) return false;
+            const answered = root.rpc.lightClient
+                .ping()
+                .request()
+                .catch(() => undefined);
+            if (
+                await settleBy(
+                    answered,
+                    Date.now() + ROOT_PING_WAIT_BLOCKS * this.blockTimeMs()
+                )
+            )
+                return true;
+        }
+        return false;
     }
 
     /** Ends `root`, if it is the started one: the next read starts a new root. */

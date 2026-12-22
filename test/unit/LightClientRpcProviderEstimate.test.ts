@@ -20,6 +20,9 @@ const ENDPOINTS_LISTED = {
     }
 };
 
+/** Four of them are how long a read waits for the root to start: more than a start on a loaded machine takes. */
+const BLOCK_MS = 5_000;
+
 describe("LightClientRpcProvider routing of a gas estimate over a node that serves a recorded proof", function () {
     let node: ScriptedLightClientNode;
     let nodeProvider: RpcNodeProvider;
@@ -42,7 +45,7 @@ describe("LightClientRpcProvider routing of a gas estimate over a node that serv
             [nodeProvider],
             logger,
             PEER3_LIGHT_CLIENT_CHAIN,
-            { blockTimeMs: () => 20, dedicatedThread: false }
+            { blockTimeMs: () => BLOCK_MS, dedicatedThread: false }
         );
     });
 
@@ -169,5 +172,37 @@ describe("LightClientRpcProvider routing of a gas estimate over a node that serv
             unsupported: 1
         });
         expect(node.requestCount("state_getReadProof")).to.equal(0);
+    });
+
+    it("logs with the counts how many estimates and calls it left to the node for each reason", async function () {
+        const gasCap = {
+            from: sender,
+            to: identity,
+            data: "0x2a",
+            gas: toQuantity(1_000_000)
+        };
+        await provider.send("eth_estimateGas", [gasCap]);
+        await provider.send("eth_estimateGas", [gasCap]);
+        await provider.send("eth_estimateGas", [
+            { from: ZERO_ADDRESS, to: identity, data: "0x", value: "0x1" }
+        ]);
+        await provider.send("eth_call", [
+            { from: sender, to: identity, data: "0x2a", gas: toQuantity(1) },
+            "latest"
+        ]);
+
+        provider.destroy();
+
+        const [counts] = logged().filter(
+            (entry) => entry.message === "Light client counts"
+        );
+        expect(counts.meta[0]).to.deep.include({
+            leftToNodes: 4,
+            leftToNodesFor: {
+                unknownField: 2,
+                unprovenCredit: 1,
+                gasLimitOutOfRange: 1
+            }
+        });
     });
 });

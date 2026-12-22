@@ -58,8 +58,8 @@ Engineer decision of 2026-11-20: accepted for now. The question closes when CI r
 either through a CI job that fetches a pinned `zero-fee-node` and runs them on the local runner, or
 through a runner image that carries the binary (the farm rollout of the Light Clients card).
 
-The runner image (`PEER3_NODE_IMAGE` in `runner-image.Dockerfile`) carries `zero-fee-node` from
-peer3-parachain `e1cc583` on `PATH`. That node serves the light client endpoints (PR #3) and stores the
+The runner image (`PEER3_NODE_IMAGE` in `runner-image.Dockerfile`) carries the pinned `zero-fee-node`
+of peer3-parachain on `PATH`. That node serves the light client endpoints (PR #3) and stores the
 precompile revert stub (PR #11). The light client fixture finds the binary by the same rule as `--parachain`
 (engineer decision of 2026-11-28). Protocol 17 advertises `lightClient`; protocol 16 does not, because its
 image had no light client node (engineer decision of 2026-11-29). A `--parachain` run that forwards
