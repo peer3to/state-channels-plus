@@ -359,11 +359,10 @@ describe("StateChannelManagerProxy", function () {
                         },
                         signatures: await Promise.all(
                             [firstSigner, secondSigner].map((signer) =>
-                                SignatureUtils.countersignJoin(
-                                    signedJoin.encoded,
-                                    snapshot.hash,
+                                SignatureUtils.signJoinChannel(
+                                    join,
                                     signer
-                                ).then(String)
+                                ).then(({ signature }) => String(signature))
                             )
                         )
                     },
@@ -503,11 +502,10 @@ describe("StateChannelManagerProxy", function () {
                         },
                         signatures: await Promise.all(
                             [firstSigner, secondSigner].map((signer) =>
-                                SignatureUtils.countersignJoin(
-                                    signedTopUp.encoded,
-                                    snapshot.hash,
+                                SignatureUtils.signJoinChannel(
+                                    topUp,
                                     signer
-                                ).then(String)
+                                ).then(({ signature }) => String(signature))
                             )
                         )
                     },
