@@ -21,6 +21,7 @@
 - [`REQ-RMSTORE-1-BWKVBG` (Monotone observation progress)](../../../../../specification/storage/progress-markers.md#req-rmstore-1-bwkvbg)
 - [`REQ-MSGSTORE-1-6ME9D7` (Content-addressed store with tip tracking)](../../../../../specification/storage/message-blocks.md#req-msgstore-1-6me9d7)
 - [`REQ-MIRROR-7-W4ADP7` (A chain read that gets no answer is no verdict)](../../../../../specification/enforcement/local-mirror.md#req-mirror-7-w4adp7)
+- [`REQ-FP-10-P8EG4H` (A recorded slash MUST stay recorded while its participant stays in the channel)](../../../../../specification/disputes/fraud-proofs.md#req-fp-10-p8eg4h)
 
 ## UNIT-TEST-EVENT-STREAM-DEDUP-1-HHP9F4
 
@@ -59,7 +60,7 @@ Reconnect catch-up
 Ordering and recovery
 
 - Setup: Deliver logs out of order; drop events; restart mid-stream; exhaust recovery attempts; hold a node's inbound-messages handler and release it in either order; read membership before a live snapshot update; fail the inbound-messages or dispute-committed handler while a recovered log is applied; recover a slash twice; hold a streamed dispute log's handling in flight while the dispute-window recovery runs, and let it succeed, store its dispute then fail, or fail before storing
-- Oracle: Per-channel order preserved; recovery fills gaps within caps; restart resumes without skips; a membership synchronization is idempotent with live logs and log recovery, and makes no chain call its pinned read answers, except the head read that confirms its snapshot; slash recovery diffs the chain's slash set against the slashes this service handled, which replayed slash logs fill and a storage clearing empties; an inbound-messages or snapshot event records its block for the pending-set pin before its handler runs; a failed recovery read or a local handler failure on a log the recovery itself dispatched rejects the recovery for every caller; the dispute-window recovery awaits a dispute log already in flight or already failed and rejects with its failure only while its dispute is still missing, so a log that stored its dispute and then failed leaves the window readable
+- Oracle: Per-channel order preserved; recovery fills gaps within caps; restart resumes without skips; a membership synchronization is idempotent with live logs and log recovery, and makes no chain call its pinned read answers, except the head read that confirms its snapshot; slash recovery diffs the chain's slash set against the slashes this service handled, which replayed slash logs fill, a storage clearing keeps and the participant's later JOIN drops; a slash from before that JOIN has no effect when it arrives late; an inbound-messages or snapshot event records its block for the pending-set pin before its handler runs; a failed recovery read or a local handler failure on a log the recovery itself dispatched rejects the recovery for every caller; the dispute-window recovery awaits a dispute log already in flight or already failed and rejects with its failure only while its dispute is still missing, so a log that stored its dispute and then failed leaves the window readable
 
 - [ ] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P1` — ordering
 - [ ] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P2` — gap recovery within attempts
@@ -83,12 +84,19 @@ Ordering and recovery
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P25` — the dispute-window recovery for a fork the node already left: the handler runs no audit and stores nothing, the recovery stores the chain's copy of each dispute and resolves with the window
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P26` — a handled InboundMessagesProcessed or StateSnapshotUpdated event records its block for the pending-set pin before its handler runs
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P27` — slash recovery diffs the chain's slash set against the slashes this service handled: a recovered slash is dispatched once and a repeated recovery reports no change
-- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P28` — a replayed ChainSlashed or DisputeKilled log fills the handled slashes, and ChannelStorageCleared empties them
+- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P28` — a replayed ChainSlashed or DisputeKilled log fills the handled slashes, and ChannelStorageCleared keeps them: a later recovery reports no change
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P29` — membership synchronization sets the pending-set pin to the pinned read's block before it replays the inbound blocks: the replayed events run at that pin, and the join check they trigger finds a recovered pending JOIN pending
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P30` — membership synchronization that cannot recover the inbound run returns false and leaves the pending-set pin where it was
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P31` — the pinned membership read whose head block read gets no answer rejects with a chain read failure that carries the cause
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P32` — the pinned membership read whose multicall gets no answer rejects with a chain read failure that carries the cause
 - [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P33` — the pinned membership read passes a revert with revert data through unchanged
+- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P34` — a JOIN log drops the joiner's earlier handled slash and its slashed eligibility
+- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P35` — a JOIN log handled after a newer slash of the same participant keeps the slash
+- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P36` — a `ChainSlashed` log from before the participant's latest handled JOIN, handled after it, has no effect: not handled, eligible, no dispute
+- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P37` — a `DisputeKilled` log from before the disputer's latest handled JOIN, handled after it, marks nobody slashed
+- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P38` — a recovery whose search reads a rejoined participant's old slash log dispatches only the slash the chain lists and the node has not handled
+- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P39` — a pinned membership read from before a handled JOIN leaves the joiner's slash dropped, and the membership refresh still succeeds
+- [x] `UNIT-TEST-EVENT-SYNC-SERVICE-1-0FB8Y4.P40` — of two slashes of one participant the newer position is kept: handled newest first with the JOIN between them last, the participant stays slashed
 
 ## UNIT-TEST-EVENT-CHAIN-HEAD-1-8TJAS6
 

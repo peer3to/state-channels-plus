@@ -131,6 +131,16 @@ collection, and the chain logs carry no JOIN. The joiner ends `SYNCED` and the p
 `PARTICIPATING`, both with no abort. With a cap check that allows one more retry it fails: six submissions
 are counted.
 
+The presigned-join cases ([PresignedJoinStaging](../../../../../../test/fixtures/PresignedJoinStaging.ts))
+have a seated member sign its own join with a deadline a day away and get every other member's
+countersignature for the on-chain snapshot. In one the member is then slashed and evicted by a dispute
+([DisputeSlashRecoveryStaging](../../../../../../test/fixtures/DisputeSlashRecoveryStaging.ts)); in the other
+it leaves by its own exit and the exit snapshot lands on the same fork. Afterwards the former member calls
+`joinChannel` with the old countersignatures: with the current snapshot's pins the chain reverts with
+`ErrorJoinChannelConfirmationNotThresholdSigned`, and with the pins the countersignatures were given for it
+reverts as stale (`RaceConditionSnapshotForkMismatch` after the dispute, `RaceConditionJoinChannelSnapshotMismatch`
+after the exit). No pending joiner is listed, and after the dispute the chain still records the slash.
+
 ## Tests
 
 - `E42 control: a join prepared against snapshot S with no snapshot update before execution passes the snapshot guard and the joiner is admitted`: REQ-MSG-10-7JS45Q.T2.P1
@@ -178,3 +188,5 @@ are counted.
 - `a top-up whose mined submission keeps reverting with no revert data while its replay keeps passing stops at the channel's maximum participant count of retries: false after that many retries plus the first submission, one collection, no JOIN on chain, and the participation kept with no abort`: REQ-JOINSIG-1-D5P6WP.T1.P33, UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P116
 - `concurrent topUpBalance calls with one prepared request: the second call reuses the running top-up, so one funded submission credits the amount once and both calls return the same result`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P82
 - `concurrent connect joins on one synced spectator: the second call gets the running join's promise, so one collection and one funded submission land the join and both calls return true`: UNIT-TEST-CHANNEL-JOIN-SERVICE-1-BJKHEB.P103, REQ-JOINSIG-4-3NBKHK.T1.P5
+- `a join that a member had countersigned for itself before it was slashed and evicted admits no one afterwards: the chain refuses the old countersignatures on the new snapshot and the old pins as stale, and keeps the slash`: REQ-JOINSIG-1-D5P6WP.T1.P39
+- `a join that a member had countersigned for itself before its own exit admits no one after the exit snapshot lands on the same fork: the chain refuses the old countersignatures on the new snapshot and the old pins as stale`: REQ-JOINSIG-1-D5P6WP.T1.P40

@@ -8,6 +8,7 @@
 - [`REQ-ENFADM-2-K6K9SP` (Membership-split correctness)](../../../../../specification/enforcement/admission-and-funds.md#req-enfadm-2-k6k9sp)
 - [`REQ-ENFADM-3-6A3BEB` (Custody through the adapter only)](../../../../../specification/enforcement/admission-and-funds.md#req-enfadm-3-6a3beb)
 - [`INV-ENFADM-1-H53AQY` (Inbound append is the only membership/value entry)](../../../../../specification/enforcement/admission-and-funds.md#inv-enfadm-1-h53aqy)
+- [`REQ-FP-10-P8EG4H` (A recorded slash MUST stay recorded while its participant stays in the channel)](../../../../../specification/disputes/fraud-proofs.md#req-fp-10-p8eg4h)
 - [`REQ-MSG-10-7JS45Q` (Joining MUST carry the joiner's signature plus the full threshold set's…)](../../../../../specification/settlement/cross-layer-messages.md#req-msg-10-7js45q)
   Missing: `_processJoinChannel` does not check that the channel is open; on an unopened channel, or one that closed with no pending join, the threshold set is empty, so this requirement is met only vacuously and a join lands with no co-signature ([`FIND-JOIN-UNOPENED-1-BN4QYM`](../../../../../audit/open-findings.md#find-join-unopened-1-bn4qym)).
 
@@ -46,3 +47,13 @@ Admission and atomic deposit
 - [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P26` — disputed-fork top-up revert names the rejected channel and the disputed fork as two distinct operands
 - [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P27` — A join targeting the current snapshot passes its guard and deposits for the authorized joiner
 - [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P28` — A same-fork join targeting a different snapshot reverts with both current and submitted snapshot hashes before any deposit
+- [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P29` — a join drops only the joiner's recorded slash; the others keep their timestamps and order
+- [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P30` — a rejoined participant's new slash is recorded with its own timestamp
+- [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P31` — a joiner without a slash leaves the recorded slashes unchanged
+- [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P32` — a join whose deposit fails keeps the joiner's recorded slash
+- [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P33` — the joiner's slash is the first recorded one: every other slash moves up and keeps its timestamp and order
+- [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P34` — a join whose countersignature was given for the snapshot before a move reverts as not threshold-signed on the moved snapshot, without deposit
+- [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P35` — a join whose countersignature covers the encoded join alone reverts as not threshold-signed, without deposit
+- [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P36` — a top-up countersigned for the current snapshot deposits for the participant
+- [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P37` — a top-up whose countersignature was given for the snapshot before a move reverts as not threshold-signed on the moved snapshot, without deposit
+- [x] `UNIT-TEST-JOIN-CHANNEL-FACET-1-VBJY1A.P38` — a top-up whose countersignature covers the encoded top-up alone reverts as not threshold-signed, without deposit

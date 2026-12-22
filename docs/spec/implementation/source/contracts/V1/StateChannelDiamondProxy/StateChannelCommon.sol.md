@@ -16,6 +16,7 @@
 - [`REQ-FP-3-2AJAZ7` (Slashes are recorded only via addOnChainSlashedParticipant)](../../../../../specification/disputes/fraud-proofs.md#req-fp-3-2ajaz7)
 - [`REQ-FP-4-WHKBXP` (A recorded slash disqualifies the participant from dispute participation and…)](../../../../../specification/disputes/fraud-proofs.md#req-fp-4-whkbxp)
 - [`INV-FP-8-BFNRSY` (Proof application is idempotent per offender)](../../../../../specification/disputes/fraud-proofs.md#inv-fp-8-bfnrsy)
+- [`REQ-FP-10-P8EG4H` (A recorded slash MUST stay recorded while its participant stays in the channel)](../../../../../specification/disputes/fraud-proofs.md#req-fp-10-p8eg4h)
 - [`INV-MSG-2-PQ0T1K` (No replay, no omission)](../../../../../specification/settlement/cross-layer-messages.md#inv-msg-2-pq0t1k)
 - [`REQ-SP-3-SP1JG4` (A membership hop requires signatures from the union of the previous…)](../../../../../specification/disputes/state-proofs.md#req-sp-3-sp1jg4)
 - [`REQ-SP-7-70EMAT` (In the retained region, verification checks consecutive heights, hash links,…)](../../../../../specification/disputes/state-proofs.md#req-sp-7-70emat)
@@ -116,6 +117,10 @@ Shared predicates
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P86` — an undecodable one-block milestone above the anchor is a block fault at index 0
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P87` — an undecodable last block of a multi-block milestone does not place the run below the anchor; the walk fails at that block
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P88` — an empty milestone is not final and has no finalized snapshot hash
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P89` — storage clearing keeps the slashes of the stored snapshot's participants at their timestamps, and a timestamp-bounded read after it stops at the first later slash
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P90` — storage clearing without a recorded slash records none
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P91` — a `DisputeOnChainSlashesNotSubset` proof against a dispute that lists a slash the clearing kept reverts `RaceConditionOnChainSlashes`
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P92` — after a clearing, a dispute that lists a never-slashed participant is still proven invalid
 
 ## UNIT-TEST-OPEN-CHANNEL-REGISTRY-1-KFDPM7
 
