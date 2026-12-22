@@ -122,6 +122,7 @@ export function createRootWorker(
             worker.postMessage(value, transfer as readonly MessagePort[]);
             connected = true;
         },
+        unref: () => worker.unref(),
         shutdown: async () => {
             expectShutdown();
             // A failed transfer leaves the worker waiting for its first port.

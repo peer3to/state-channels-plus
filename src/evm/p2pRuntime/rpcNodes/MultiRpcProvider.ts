@@ -11,7 +11,6 @@ import { sleep } from "@/utils";
 import { ChainReadFailedError } from "@/utils/chainRead";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import type { Logger } from "@/utils/logging/Logger";
-import { settleBy } from "@/utils/settleBy";
 import {
     type AbstractProvider,
     type EventFilter,
@@ -693,9 +692,8 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
                     node.isConnected &&
                     (this.nodeHeads.get(node) ?? block) >= block
             );
-        let foundBlock!: () => void;
-        const found = new Promise<void>((resolve) => (foundBlock = resolve));
-        const asked = Promise.all(
+        let isEveryNodeAsked = false;
+        void Promise.all(
             behind.map(async (node) => {
                 const sent = await node
                     .trySendOnCurrentSocket("eth_blockNumber", [])
@@ -714,12 +712,17 @@ export default class MultiRpcProvider extends JsonRpcApiProvider {
                 );
                 this.nodeHeads.set(node, answered);
                 this.releaseHeadWaiters();
-                if (answered >= block) foundBlock();
             })
-        );
-        await settleBy(
-            Promise.race([found, asked]),
-            Date.now() + this.blockTimeMs()
+        ).then(() => {
+            isEveryNodeAsked = true;
+            this.releaseHeadWaiters();
+        });
+        // a head may be raised by another read's question or a push: every move is looked at
+        const deadline = Date.now() + this.blockTimeMs();
+        while (
+            !isAtBlock() &&
+            !isEveryNodeAsked &&
+            (await this.waitForHead(deadline - Date.now()))
         );
         return isAtBlock();
     }

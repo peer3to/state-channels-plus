@@ -87,6 +87,7 @@ export async function startLightClientRoot(
                 repeatedKeys: async () => [],
                 chainId: async () => RECORDED_CHAIN_ID
             },
+            blockTimeMs: () => ROOT_BLOCK_TIME_MS,
             lightClientStarted: (root: RemoteRoot<LightClientRoot>) => {
                 started = root;
             },

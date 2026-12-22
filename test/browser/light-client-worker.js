@@ -6,6 +6,53 @@ import { createLogger } from "@platform/createLogger";
 const IDENTITY = "0x0000000000000000000000000000000000000004";
 /** Where the page registers its worker precompile; the chain holds no account there. */
 const CUSTOM_ADDRESS = "0x00000000000000000000000000000000000000bb";
+/** Where the page registers a worker precompile that never returns. */
+const HANGING_ADDRESS = "0x00000000000000000000000000000000000000cc";
+/** What the page's worker precompiles take. */
+const CUSTOM_DATA = "0x1234";
+const PRECOMPILE_MODULE = new URL("./worker-precompile.js", import.meta.url)
+    .href;
+const LIGHT_CLIENT_ENTRY = "LightClientRootEntry";
+
+/** Records the workers the page starts, and when each is terminated, until `stop`. */
+function recordWorkers() {
+    const started = [];
+    const NativeWorker = globalThis.Worker;
+    globalThis.Worker = class extends NativeWorker {
+        constructor(url, options) {
+            super(url, options);
+            this.record = { url: String(url), name: options?.name };
+            started.push(this.record);
+        }
+
+        // Overrides Worker.terminate: also records when it was called.
+        terminate() {
+            this.record.terminatedAt ??= Date.now();
+            super.terminate();
+        }
+    };
+    return {
+        started,
+        stop: () => {
+            globalThis.Worker = NativeWorker;
+        }
+    };
+}
+
+/** The SDK's chain access over the node at `nodeUrl`, its light client in a worker that runs `customPrecompiles`. */
+function createProvider(nodeUrl, customPrecompiles) {
+    return createRpcNodesProvider(
+        {
+            PROVIDER_URL: nodeUrl,
+            PROVIDER_URLS: [nodeUrl],
+            LIGHT_CLIENT_COMPARE_READS: false,
+            LIGHT_CLIENT_DEDICATED_THREAD: true
+        },
+        createLogger({}, { component: "light-client-gate" }),
+        undefined,
+        customPrecompiles
+    );
+}
 
 /**
  * Reads and calls through the SDK's provider, with its light client in a
@@ -14,32 +61,14 @@ const CUSTOM_ADDRESS = "0x00000000000000000000000000000000000000bb";
  * what the provider answered and how, and which workers the page started.
  */
 globalThis.runLightClientWorkerBrowserSmoke = async (nodeUrl, account) => {
-    const started = [];
-    const NativeWorker = globalThis.Worker;
-    globalThis.Worker = class extends NativeWorker {
-        constructor(url, options) {
-            super(url, options);
-            started.push({ url: String(url), name: options?.name });
-        }
-    };
-    const logger = createLogger({}, { component: "light-client-gate" });
-    const provider = await createRpcNodesProvider(
+    const workers = recordWorkers();
+    const provider = await createProvider(nodeUrl, [
         {
-            PROVIDER_URL: nodeUrl,
-            PROVIDER_URLS: [nodeUrl],
-            LIGHT_CLIENT_COMPARE_READS: false,
-            LIGHT_CLIENT_DEDICATED_THREAD: true
-        },
-        logger,
-        undefined,
-        [
-            {
-                address: CUSTOM_ADDRESS,
-                module: new URL("./worker-precompile.js", import.meta.url).href,
-                options: { expectedData: "0x1234", value: "42" }
-            }
-        ]
-    );
+            address: CUSTOM_ADDRESS,
+            module: PRECOMPILE_MODULE,
+            options: { expectedData: CUSTOM_DATA, value: "42" }
+        }
+    ]);
     try {
         const balance = await provider.send("eth_getBalance", [
             account,
@@ -50,7 +79,7 @@ globalThis.runLightClientWorkerBrowserSmoke = async (nodeUrl, account) => {
             "latest"
         ]);
         const precompile = await provider.send("eth_call", [
-            { to: CUSTOM_ADDRESS, data: "0x1234" },
+            { to: CUSTOM_ADDRESS, data: CUSTOM_DATA },
             "latest"
         ]);
         return {
@@ -58,10 +87,52 @@ globalThis.runLightClientWorkerBrowserSmoke = async (nodeUrl, account) => {
             call,
             precompile,
             counters: { ...provider.lightClientCounters },
-            workers: started
+            workers: workers.started
         };
     } finally {
         provider.destroy();
-        globalThis.Worker = NativeWorker;
+        workers.stop();
+    }
+};
+
+/**
+ * Hangs the light client's worker for good in a call, through the SDK's
+ * provider against the peer3 node at `nodeUrl`, then reads again. Reports the
+ * answers, the counts, and the light client's workers with whether each was
+ * terminated as each answer came.
+ */
+globalThis.runHungLightClientWorkerBrowserSmoke = async (nodeUrl, account) => {
+    const workers = recordWorkers();
+    const provider = await createProvider(nodeUrl, [
+        {
+            address: HANGING_ADDRESS,
+            module: PRECOMPILE_MODULE,
+            options: { expectedData: CUSTOM_DATA, value: "42", hangs: true }
+        }
+    ]);
+    const lightClientWorkers = () =>
+        workers.started
+            .filter(({ url }) => url.includes(LIGHT_CLIENT_ENTRY))
+            .map(({ terminatedAt }) => terminatedAt !== undefined);
+    const balance = () => provider.send("eth_getBalance", [account, "latest"]);
+    try {
+        const before = await balance();
+        const call = await provider.send("eth_call", [
+            { to: HANGING_ADDRESS, data: CUSTOM_DATA },
+            "latest"
+        ]);
+        const workersAfterCall = lightClientWorkers();
+        const after = await balance();
+        return {
+            before,
+            call,
+            workersAfterCall,
+            after,
+            workersAfterRead: lightClientWorkers(),
+            counters: { ...provider.lightClientCounters }
+        };
+    } finally {
+        provider.destroy();
+        workers.stop();
     }
 };

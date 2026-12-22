@@ -99,94 +99,136 @@ if (skip)
 
 const { chromium } = await loadBrowserTestDependency("playwright");
 
+/**
+ * Runs the page's `scenario` against the node in a browser of its own. Answers
+ * what it reports, with the page's uncaught errors and its console errors.
+ */
+async function runInPage(scenario) {
+    const { origin, server } = await startBrowserGateServer({
+        cacheName: "run-worker-light-client",
+        page: "test/browser/light-client-worker.html"
+    });
+    let browser;
+    try {
+        browser = await launchChromium(chromium);
+        const page = await browser.newPage();
+        page.setDefaultTimeout(PAGE_TIMEOUT_MS);
+        const pageErrors = [];
+        const consoleErrors = [];
+        page.on("pageerror", (error) => pageErrors.push(error));
+        page.on("console", (message) => {
+            if (message.type() === "error") consoleErrors.push(message.text());
+        });
+        await page.goto(`${origin}/test/browser/light-client-worker.html`, {
+            waitUntil: "networkidle"
+        });
+        await page.waitForFunction(
+            (name) => Boolean(globalThis[name]),
+            scenario
+        );
+        const result = await page.evaluate(
+            async ([name, url, account, timeoutMs]) => {
+                let timer;
+                try {
+                    return await Promise.race([
+                        globalThis[name](url, account),
+                        new Promise((_, reject) => {
+                            timer = setTimeout(
+                                () => reject(new Error("smoke timed out")),
+                                timeoutMs
+                            );
+                        })
+                    ]);
+                } finally {
+                    clearTimeout(timer);
+                }
+            },
+            [
+                scenario,
+                node.url.replace(/^http/, "ws"),
+                ACCOUNT,
+                SMOKE_TIMEOUT_MS
+            ]
+        );
+        return { result, pageErrors, consoleErrors };
+    } finally {
+        await browser?.close();
+        await server.close();
+    }
+}
+
+/** The node's own answer to the balance the page reads. */
+async function balanceFromTheNode() {
+    const answer = await fetch(node.url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "eth_getBalance",
+            params: [ACCOUNT, "latest"]
+        })
+    });
+    return (await answer.json()).result;
+}
+
 await test(
     "browser light client in a worker answers a proven read, a call and a call to a registered worker precompile",
     { skip },
     async () => {
-        const { origin, server } = await startBrowserGateServer({
-            cacheName: "run-worker-light-client",
-            page: "test/browser/light-client-worker.html"
-        });
-        let browser;
-        try {
-            browser = await launchChromium(chromium);
-            const page = await browser.newPage();
-            page.setDefaultTimeout(PAGE_TIMEOUT_MS);
-            const browserErrors = [];
-            page.on("pageerror", (error) => browserErrors.push(error));
-            page.on("console", (message) => {
-                if (message.type() === "error")
-                    browserErrors.push(new Error(message.text()));
-            });
-            await page.goto(`${origin}/test/browser/light-client-worker.html`, {
-                waitUntil: "networkidle"
-            });
-            await page.waitForFunction(() =>
-                Boolean(globalThis.runLightClientWorkerBrowserSmoke)
-            );
+        const { result, pageErrors, consoleErrors } = await runInPage(
+            "runLightClientWorkerBrowserSmoke"
+        );
 
-            const result = await page.evaluate(
-                async ([url, account, timeoutMs]) => {
-                    let timer;
-                    try {
-                        return await Promise.race([
-                            globalThis.runLightClientWorkerBrowserSmoke(
-                                url,
-                                account
-                            ),
-                            new Promise((_, reject) => {
-                                timer = setTimeout(
-                                    () => reject(new Error("smoke timed out")),
-                                    timeoutMs
-                                );
-                            })
-                        ]);
-                    } finally {
-                        clearTimeout(timer);
-                    }
-                },
-                [node.url.replace(/^http/, "ws"), ACCOUNT, SMOKE_TIMEOUT_MS]
-            );
+        // all answered from proven state, none by the node: the light client
+        // ran. Checked first, so a read the node answered fails here and
+        // not on the node's answer to it.
+        assert.equal(result.counters.failed, 0);
+        assert.equal(result.counters.withFallbackRead, 3);
+        assert.equal(result.counters.unsupported, 0);
+        assert.equal(result.balance, await balanceFromTheNode());
+        assert.equal(result.call, "0x2a");
+        // the precompile of the page ran in the worker of the light client's EVM
+        assert.deepEqual(
+            AbiCoder.defaultAbiCoder()
+                .decode(["uint256", "bool"], result.precompile)
+                .map(String),
+            ["42", "true"]
+        );
+        // one worker for it, the light client root's
+        assert.equal(
+            result.workers.filter(({ url }) =>
+                url.includes("LightClientRootEntry")
+            ).length,
+            1,
+            JSON.stringify(result.workers)
+        );
+        assert.equal(pageErrors.length, 0, pageErrors[0]?.stack);
+        assert.deepEqual(consoleErrors, []);
+    }
+);
 
-            // the node's own answer to the same read
-            const direct = await fetch(node.url, {
-                method: "POST",
-                headers: { "content-type": "application/json" },
-                body: JSON.stringify({
-                    jsonrpc: "2.0",
-                    id: 1,
-                    method: "eth_getBalance",
-                    params: [ACCOUNT, "latest"]
-                })
-            }).then((response) => response.json());
-            // all answered from proven state, none by the node: the light client
-            // ran. Checked first, so a read the node answered fails here and
-            // not on the node's answer to it.
-            assert.equal(result.counters.failed, 0);
-            assert.equal(result.counters.withFallbackRead, 3);
-            assert.equal(result.counters.unsupported, 0);
-            assert.equal(result.balance, direct.result);
-            assert.equal(result.call, "0x2a");
-            // the precompile of the page ran in the worker of the light client's EVM
-            assert.deepEqual(
-                AbiCoder.defaultAbiCoder()
-                    .decode(["uint256", "bool"], result.precompile)
-                    .map(String),
-                ["42", "true"]
-            );
-            // one worker for it, the light client root's
-            assert.equal(
-                result.workers.filter(({ url }) =>
-                    url.includes("LightClientRootEntry")
-                ).length,
-                1,
-                JSON.stringify(result.workers)
-            );
-            assert.equal(browserErrors.length, 0, browserErrors[0]?.stack);
-        } finally {
-            await browser?.close();
-            await server.close();
-        }
+await test(
+    "browser light client whose worker hangs in a call has the node answer it, terminates that worker and starts another for the next read",
+    { skip },
+    async () => {
+        const { result, pageErrors } = await runInPage(
+            "runHungLightClientWorkerBrowserSmoke"
+        );
+
+        const balance = await balanceFromTheNode();
+        assert.equal(result.before, balance);
+        // the chain holds no code at the precompile's address
+        assert.equal(result.call, "0x");
+        assert.equal(result.after, balance);
+        // whether each worker was terminated as the call was answered, and as the next read was
+        assert.deepEqual(result.workersAfterCall, [true]);
+        assert.deepEqual(result.workersAfterRead, [true, false]);
+        // the two reads are proven, by the first worker and by the second
+        assert.equal(result.counters.withFallbackRead, 2);
+        assert.equal(result.counters.failed, 1);
+        assert.equal(result.counters.unsupported, 0);
+        assert.equal(pageErrors.length, 0, pageErrors[0]?.stack);
     }
 );
 

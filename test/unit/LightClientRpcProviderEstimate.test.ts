@@ -2,6 +2,10 @@ import { PEER3_LIGHT_CLIENT_CHAIN } from "@/evm/p2pRuntime/rpcNodes/lightClient/
 import { LIGHT_CLIENT_METHODS } from "@/evm/p2pRuntime/rpcNodes/lightClient/lightClientWire";
 import LightClientRpcProvider from "@/evm/p2pRuntime/rpcNodes/LightClientRpcProvider";
 import RpcNodeProvider from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
+import {
+    answerPrecompileManifest,
+    PRECOMPILE_ADDRESS
+} from "@test/fixtures/lightClient/LightClientPrecompileManifests";
 import { ScriptedLightClientNode } from "@test/fixtures/lightClient/node/ScriptedLightClientNode";
 import { peer3CallProof } from "@test/fixtures/lightClient/peer3CallProof";
 import { recordingLogger } from "@test/fixtures/node/RpcNodesFixture";
@@ -172,6 +176,40 @@ describe("LightClientRpcProvider routing of a gas estimate over a node that serv
             unsupported: 1
         });
         expect(node.requestCount("state_getReadProof")).to.equal(0);
+    });
+
+    it("counts an estimate that runs out of gas only at the chain's prices as one that did not run to its end", async function () {
+        provider.destroy();
+        const { logger } = recordingLogger("error");
+        const ownedNode = new RpcNodeProvider(node.url, logger);
+        await ownedNode.firstAttempt;
+        provider = new LightClientRpcProvider(
+            [ownedNode],
+            logger,
+            PEER3_LIGHT_CLIENT_CHAIN,
+            {
+                blockTimeMs: () => BLOCK_MS,
+                dedicatedThread: false,
+                // a pass that finds state missing calls it first, the pass at
+                // Ethereum's prices second and the one at the chain's third
+                customPrecompiles: [
+                    answerPrecompileManifest({ outOfGasFromCall: 3 })
+                ]
+            }
+        );
+
+        const answer = await provider.send("eth_estimateGas", [
+            { from: sender, to: PRECOMPILE_ADDRESS, data: peer3CallProof.data }
+        ]);
+
+        expect(answer).to.equal(NODE_ANSWER);
+        expect(provider.lightClientCounters).to.deep.include({
+            leftToNodes: 1,
+            failed: 0
+        });
+        expect(provider.leftToNodesFor).to.deep.equal({
+            estimateNotRunToItsEnd: 1
+        });
     });
 
     it("logs with the counts how many estimates and calls it left to the node for each reason", async function () {

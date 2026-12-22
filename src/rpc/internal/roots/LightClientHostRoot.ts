@@ -3,6 +3,7 @@ import { RootHungError, type RemoteRoot } from "../RemoteRoot";
 import { LightClientRoot } from "./LightClientRoot";
 import type { LightClientInitialization } from "../services/lightClient/LightClientService";
 import { LightClientHostService } from "../services/lightClientHost/LightClientHostService";
+import { endHungRoot } from "@/evm/p2pRuntime/rpcNodes/lightClient/endHungRoot";
 import type { LightClientNodeAccess } from "@/evm/p2pRuntime/rpcNodes/lightClient/LightClientBoundary";
 import { AInternalRpcRoot } from "@/rpc/internal/AInternalRpcRoot";
 import workerUrl from "@platform/lightClientRootUrl";
@@ -10,6 +11,8 @@ import workerUrl from "@platform/lightClientRootUrl";
 /** What a provider hands its host root; it never leaves the provider's thread. */
 export type LightClientHostLocal = {
     access: LightClientNodeAccess;
+    /** The chain's block time, which bounds how long the light client root may take to answer its disposal. */
+    blockTimeMs(): number;
     /** Called once with the light client root this host root created as its child. */
     lightClientStarted(lightClient: RemoteRoot<LightClientRoot>): void;
     /**
@@ -109,6 +112,14 @@ export class LightClientHostRoot extends AInternalRpcRoot {
         } finally {
             clearTimeout(startBound);
         }
+        // a hung root cannot answer its disposal, which would wait for it without a bound
+        lightClient.onDisposalRequested(
+            (request) =>
+                void endHungRoot(lightClient, request, {
+                    blockTimeMs: () => this.provider.blockTimeMs(),
+                    logger: this.rootLogger
+                })
+        );
         // an error of the root, a worker's death included, is the provider's to handle
         lightClient.onError((error) =>
             this.provider.lightClientFailed(lightClient, error)

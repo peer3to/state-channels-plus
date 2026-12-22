@@ -2345,6 +2345,32 @@ export async function assertStalledReadPassesANodeSilentOnItsBlockNumber(): Prom
     );
 }
 
+export async function assertSimultaneousStalledReadsPassASilentNode(): Promise<void> {
+    await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
+        const provider = newProvider(nodes, logger, STALLED_HEAD_BLOCK_MS);
+        const funded = (await testAccount(node, 0)).address;
+        await mineBlockEveryNodePushed(node, proxies, provider);
+        const { block, release } = await mineBlockBehindHeldHeads(
+            node,
+            proxies
+        );
+        const answerFirst = proxies[0].holdRequests("eth_blockNumber");
+        const from = Date.now();
+
+        const [balance, nonce] = await Promise.all([
+            provider.getBalance(funded, block),
+            provider.getTransactionCount(funded, block)
+        ]);
+
+        // neither waits out the block time the silent node is given
+        expect(Date.now() - from).to.be.below(5 * STALLED_HEAD_BLOCK_MS);
+        expect(balance).to.equal(await node.getBalance(funded, block));
+        expect(nonce).to.equal(await node.getTransactionCount(funded, block));
+        answerFirst();
+        release();
+    });
+}
+
 export async function assertDestroyRejectsReadWaitingForABlock(): Promise<void> {
     await withProxiedNodes(2, async ({ node, proxies, nodes, logger }) => {
         const provider = newProvider(nodes, logger, 10_000);

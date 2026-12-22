@@ -17,6 +17,7 @@ import { ScriptedLightClientNode } from "@test/fixtures/lightClient/node/Scripte
 import { peer3CallProof } from "@test/fixtures/lightClient/peer3CallProof";
 import { peer3PartitionPushes } from "@test/fixtures/lightClient/peer3PartitionPushes";
 import { watchedLogger } from "@test/fixtures/lightClient/WatchedLogger";
+import { HANG_AFTER_ANSWER_MS } from "@test/fixtures/workerAnswerPrecompile";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 import { toBeHex } from "ethers";
@@ -42,6 +43,11 @@ const START_TAKES_LONG =
     "Light client root takes long to start; the nodes answer until it has started";
 /** The block time of the case whose root never starts. */
 const HELD_START_BLOCK_MS = 250;
+const START_HUNG = "Light client root did not start in its bound; it was ended";
+/** The block time as a start that never ends begins: 32 of them are less than {@link START_MIN_BOUND_MS}. */
+const HUNG_START_BLOCK_MS = 50;
+/** The least time of the case's starts, in place of the 60 s a provider gives one. */
+const START_MIN_BOUND_MS = 2_000;
 /** A call the hung worker hangs in. */
 const HANGING_CALL = [
     {
@@ -304,7 +310,7 @@ describe("LightClientRpcProvider when the worker of its light client dies", func
         });
     }
 
-    it("answers a call from the node when the worker of the light client hangs, ending its root once it misses two pings after four block times, then starts a new root for the next read", async function () {
+    it("answers a call from the node when the worker of the light client hangs, ending its root once it misses two pings after four block times, then starts a new root for a read once that worker has ended", async function () {
         proveTheRecordedBlock();
         provider = await pingingProvider({
             customPrecompiles: [answerPrecompileManifest({ hangMs: HANG_MS })]
@@ -321,8 +327,139 @@ describe("LightClientRpcProvider when the worker of its light client dies", func
         expect(loggedErrors()).to.not.include(ROOT_ENDED);
         expect(provider.lightClientCounters.failed).to.equal(failedBefore + 1);
         const workersBefore = captured.workers.length;
+        await waitFor(() => captured.workers.at(-1)!.threadId === -1);
         await provider.send("eth_getStorageAt", STORAGE_READ);
         expect(captured.workers.length).to.equal(workersBefore + 1);
+    });
+
+    it("starts no second worker while a hung one runs: a call that hangs its worker, sent three times, leaves one hung worker, and the nodes answer", async function () {
+        proveTheRecordedBlock();
+        provider = await pingingProvider({
+            customPrecompiles: [answerPrecompileManifest({ hangMs: HANG_MS })]
+        });
+        const hung = captured.workers.at(-1)!;
+        const workersBefore = captured.workers.length;
+        const { failed, unsupported } = provider.lightClientCounters;
+
+        for (let call = 0; call < 3; call++)
+            expect(await provider.send("eth_call", HANGING_CALL)).to.equal(
+                NODE_ANSWER
+            );
+
+        expect(hung.threadId).to.not.equal(-1);
+        expect(captured.workers.length).to.equal(workersBefore);
+        expect(provider.lightClientCounters).to.deep.include({
+            failed: failed + 1,
+            unsupported: unsupported + 2
+        });
+        expect(
+            loggedErrors().filter((message) => message === ROOT_HUNG)
+        ).to.have.length(1);
+    });
+
+    it("lets the root's owner be disposed while a call hangs the worker and the root is not yet declared hung, and answers the call from the node", async function () {
+        proveTheRecordedBlock();
+        const owner = await startOwnerRoot(logger);
+        provider = await pingingProvider({
+            customPrecompiles: [answerPrecompileManifest({ hangMs: HANG_MS })],
+            owner
+        });
+        const hung = captured.workers.at(-1)!;
+        const startedAt = Date.now();
+        const inFlight = provider.send("eth_call", HANGING_CALL);
+        await sleep(PING_BLOCK_MS);
+        expect(loggedErrors()).to.not.include(ROOT_HUNG);
+
+        await owner.dispose();
+
+        expect(await inFlight).to.equal(NODE_ANSWER);
+        expect(Date.now() - startedAt).to.be.below(HANG_MS);
+        expect(hung.threadId).to.not.equal(-1);
+        expect(
+            loggedErrors().filter((message) => message === ROOT_HUNG)
+        ).to.have.length(1);
+        await waitFor(() => hung.threadId === -1);
+    });
+
+    it("lets the root's owner be disposed when the worker hangs with no request in flight", async function () {
+        proveTheRecordedBlock();
+        const owner = await startOwnerRoot(logger);
+        provider = await pingingProvider({
+            customPrecompiles: [
+                answerPrecompileManifest({ hangAfterAnswerMs: HANG_MS })
+            ],
+            owner
+        });
+        const hung = captured.workers.at(-1)!;
+        const failedBefore = provider.lightClientCounters.failed;
+        await provider.send("eth_call", HANGING_CALL);
+        expect(provider.lightClientCounters.failed).to.equal(failedBefore);
+        // the hang begins once the answer has left the worker
+        await sleep(2 * HANG_AFTER_ANSWER_MS);
+        const disposedFrom = Date.now();
+
+        await owner.dispose();
+
+        expect(Date.now() - disposedFrom).to.be.below(
+            HANG_MS - 2 * HANG_AFTER_ANSWER_MS
+        );
+        expect(hung.threadId).to.not.equal(-1);
+        expect(loggedErrors()).to.include(ROOT_HUNG);
+        await waitFor(() => hung.threadId === -1);
+    });
+
+    it("ends a start that takes longer than its bound with one error, takes it as a failed start, and starts a new root once starts are no longer held", async function () {
+        provider.destroy();
+        const ownedNode = new RpcNodeProvider(node.url, logger);
+        await ownedNode.firstAttempt;
+        let blockTimeMs = HUNG_START_BLOCK_MS;
+        provider = new LightClientRpcProvider(
+            [ownedNode],
+            logger,
+            PEER3_LIGHT_CLIENT_CHAIN,
+            {
+                blockTimeMs: () => blockTimeMs,
+                dedicatedThread: true,
+                rootStartMinBoundMs: START_MIN_BOUND_MS
+            }
+        );
+        captured.holdsStarts = true;
+        const hungStarts = () =>
+            loggedErrors().filter((message) => message === START_HUNG).length;
+        const readsFromTheNode = async () =>
+            expect(
+                await provider.send("eth_getStorageAt", STORAGE_READ)
+            ).to.equal(NODE_ANSWER);
+
+        for (const start of [1, 2]) {
+            blockTimeMs = HUNG_START_BLOCK_MS;
+            const startedAt = Date.now();
+            await readsFromTheNode();
+            expect(captured.workers).to.have.length(start);
+            // a failed start is measured in the block time of the moment it fails
+            blockTimeMs = WAIT_BLOCK_MS;
+            await waitFor(() => hungStarts() === start);
+            expect(Date.now() - startedAt).to.be.at.least(
+                START_MIN_BOUND_MS - 1
+            );
+            // its worker still runs: no other start
+            await readsFromTheNode();
+            expect(captured.workers).to.have.length(start);
+            await captured.workers[start - 1].terminate();
+        }
+        // the second failed start in a row: no third for one block time
+        await readsFromTheNode();
+        expect(captured.workers).to.have.length(2);
+
+        captured.holdsStarts = false;
+        blockTimeMs = START_BLOCK_MS;
+        await sleep(WAIT_BLOCK_MS);
+        await readsFromTheNode();
+
+        expect(captured.workers).to.have.length(3);
+        expect(hungStarts()).to.equal(2);
+        // the new root took the read; the node proves nothing here
+        expect(provider.lightClientCounters.failed).to.equal(1);
     });
 
     it("answers every read in flight on a hung root from the node, and lets the root's owner be disposed before the worker comes back", async function () {
@@ -365,6 +502,7 @@ describe("LightClientRpcProvider when the worker of its light client dies", func
         expect(await hanging).to.equal(NODE_ANSWER);
         expect(loggedErrors()).to.include(ROOT_HUNG);
 
+        await waitFor(() => captured.workers.at(-1)!.threadId === -1);
         // starts the new root; the refused push and the root's start each open
         // the subscription again, so every subscribe is served as it comes
         await provider.send("eth_getStorageAt", STORAGE_READ);

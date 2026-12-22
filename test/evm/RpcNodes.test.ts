@@ -71,6 +71,7 @@ import {
     assertDestroyRejectsReadWaitingForABlock,
     assertHeadWaitIsFourBlockTimesWhenItStarts,
     assertPassesWaitTheBlockTimeOfEachWait,
+    assertSimultaneousStalledReadsPassASilentNode,
     assertStalledHeadStreamReadIsAnsweredFromBlockNumbers,
     assertEveryLogWindowChecksItsFirstBlockState,
     assertLogPageOverPrunedStateIsNotHandedOverWithItsLogs,
@@ -309,6 +310,10 @@ describe("MultiRpcProvider", () => {
 
     it("answers a read over stalled head streams from the second node without waiting for a first that is silent on its block number", async () => {
         await assertStalledReadPassesANodeSilentOnItsBlockNumber();
+    });
+
+    it("answers two reads sent together over stalled head streams from the second node, neither waiting for a first that is silent on its block number", async () => {
+        await assertSimultaneousStalledReadsPassASilentNode();
     });
 
     it("ends a read pinned to a block no node reaches after four of the block times given when its wait starts", async () => {

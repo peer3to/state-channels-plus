@@ -86,6 +86,7 @@ Request routing and failover
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P73` — a head raised by a node's block number wakes the other reads waiting for that block
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P74` — a first node that refuses its block number does not keep a read from the second node, whose block number reached the block
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P75` — a first node silent on its block number is not waited for once the second node reached the block
+- [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P76` — two reads sent together: a head the first read's question raised also ends the second read's wait for a silent node
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P67` — a transaction answered with a -32000 message by the first node rejects after one request, and the second node is not sent it
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P65` — a read answered with -32005 "limit exceeded" by the first node is asked of the second node, and the first node is asked once
 - [x] `UNIT-TEST-MULTI-RPC-1-SVGGZ5.P66` — a read answered with -32002 "resource unavailable" by the first node is asked of the second node, and the first node is asked once

@@ -182,3 +182,4 @@ socket's own detection.
 - `answers a later read pinned to the same block with the first one's answer over stalled head streams, before its own wait ends`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P73, REQ-CHAINOBS-5-CKK3ZN.T1.P15
 - `answers a read over stalled head streams from the second node when the first refuses its block number`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P74, REQ-CHAINOBS-5-CKK3ZN.T1.P16
 - `answers a read over stalled head streams from the second node without waiting for a first that is silent on its block number`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P75, REQ-CHAINOBS-5-CKK3ZN.T1.P17
+- `answers two reads sent together over stalled head streams from the second node, neither waiting for a first that is silent on its block number`: UNIT-TEST-MULTI-RPC-1-SVGGZ5.P76, REQ-CHAINOBS-5-CKK3ZN.T1.P18
