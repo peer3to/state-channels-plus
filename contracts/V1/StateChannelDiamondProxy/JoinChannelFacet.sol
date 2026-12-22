@@ -8,8 +8,7 @@ contract JoinChannelFacet is StateChannelCommon {
     /**
      * @notice Joins participants to the channel by submitting a complete join channel request
      *
-     * @param joinChannelConfirmation Join channel confirmation to process. The joiner signs the encoded join;
-     *        every threshold member signs `abi.encode(encodedJoinChannel, expectedSnapshotHash)`
+     * @param joinChannelConfirmation Join channel confirmation to process
      * @param expectedSnapshotHash Latest snapshot the submitter is comfortable joining
      * @param expectedForkId Latest fork the submitter is comfortable joining
      */
@@ -88,13 +87,10 @@ contract JoinChannelFacet is StateChannelCommon {
             ErrorJoinChannelInvalidSignature(jc.participant, retrievedAddress)
         );
 
-        // Check threshold from the current eligibility set. The members sign the
-        // join together with the snapshot they read, so a confirmation collected
-        // for an earlier snapshot admits no one once the snapshot has moved.
-        bytes memory countersignedData = abi.encode(sjc.encodedJoinChannel, expectedSnapshotHash);
+        // Check threshold from the current eligibility set
         address[] memory thresholdParticipants = _getOnChainThresholdSet(channelId);
         (bool isValid,) = UtilityFacet(utilityFacetAddress)
-            .verifyThresholdSigned(thresholdParticipants, countersignedData, joinChannelConfirmation.signatures);
+            .verifyThresholdSigned(thresholdParticipants, sjc.encodedJoinChannel, joinChannelConfirmation.signatures);
         // `if (!isValid) revert` so the signer set is only recovered on the
         // failure path - `require` would recover on every successful join.
         if (!isValid) {
@@ -102,12 +98,9 @@ contract JoinChannelFacet is StateChannelCommon {
                 jc.participant,
                 thresholdParticipants,
                 UtilityFacet(utilityFacetAddress)
-                    .retrieveSignerAddresses(countersignedData, joinChannelConfirmation.signatures)
+                    .retrieveSignerAddresses(sjc.encodedJoinChannel, joinChannelConfirmation.signatures)
             );
         }
-
-        // The joiner is not in the snapshot -> a slash it still has is from an earlier membership
-        if (!isTopUp) _dropOnChainSlash(channelId, jc.participant);
 
         // Deposit funds
         JoinChannel[] memory jcs = new JoinChannel[](1);

@@ -270,9 +270,8 @@ contract StateSnapshotProofTargetTest is DiamondHarness {
         confirmation.signedJoinChannel =
             SignedJoinChannel({encodedJoinChannel: encodedJoin, signature: _sign(DAVE_PK, encodedJoin)});
         confirmation.signatures = new bytes[](2);
-        bytes memory countersignedData = abi.encode(encodedJoin, keccak256(abi.encode(current)));
-        confirmation.signatures[0] = _sign(ALICE_PK, countersignedData);
-        confirmation.signatures[1] = _sign(BOB_PK, countersignedData);
+        confirmation.signatures[0] = _sign(ALICE_PK, encodedJoin);
+        confirmation.signatures[1] = _sign(BOB_PK, encodedJoin);
         vm.prank(vm.addr(DAVE_PK));
         diamond.joinChannel(confirmation, keccak256(abi.encode(current)), current.forkId);
     }
