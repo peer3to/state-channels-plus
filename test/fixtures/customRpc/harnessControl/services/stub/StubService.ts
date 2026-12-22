@@ -2269,18 +2269,6 @@ export class StubService extends ANetworkRpcService<
         );
     }
 
-    /** Fail this runtime's next chain snapshot read once; later reads are real. */
-    public failNextChainSnapshotRead(): void {
-        const contract = this.sm.stateChannelManagerContract;
-        const originalRead = contract.getStateSnapshot;
-        contract.getStateSnapshot = new Proxy(originalRead, {
-            apply: async () => {
-                contract.getStateSnapshot = originalRead;
-                throw new Error("stubbed chain snapshot read failure");
-            }
-        });
-    }
-
     public getJoinRetryEligibilityReadEntered(): number {
         return this.joinRetryEligibilityReadHold?.entered ?? 0;
     }

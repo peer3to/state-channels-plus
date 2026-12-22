@@ -785,9 +785,8 @@ contract SameForkSnapshotKillPeriodTest is DiamondHarness {
         joinConfirmation.signedJoinChannel =
             SignedJoinChannel({encodedJoinChannel: encodedJoin, signature: _sign(PK_D, encodedJoin)});
         joinConfirmation.signatures = new bytes[](2);
-        bytes memory countersignedData = abi.encode(encodedJoin, keccak256(abi.encode(current)));
-        joinConfirmation.signatures[0] = _sign(PK_A, countersignedData);
-        joinConfirmation.signatures[1] = _sign(PK_B, countersignedData);
+        joinConfirmation.signatures[0] = _sign(PK_A, encodedJoin);
+        joinConfirmation.signatures[1] = _sign(PK_B, encodedJoin);
         vm.prank(dave);
         diamond.joinChannel(joinConfirmation, keccak256(abi.encode(current)), current.forkId);
     }
