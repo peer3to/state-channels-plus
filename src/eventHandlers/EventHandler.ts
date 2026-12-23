@@ -217,6 +217,7 @@ export class EventHandler {
         if (inFlight) return inFlight;
 
         const handling = this.handleDisputeCommitted(
+            disputeHash,
             channelId,
             disputeConfirmation,
             disputeCreationTimestamp,
@@ -556,6 +557,7 @@ export class EventHandler {
     }
 
     private async handleDisputeCommitted(
+        disputeHash: Hash,
         channelId: ChannelId,
         disputeConfirmation: DisputeConfirmationStruct,
         disputeCreationTimestamp: Timestamp,
@@ -570,8 +572,11 @@ export class EventHandler {
         );
         const forkId = dispute.input.forkId;
 
-        const disputeMeta = LoggerUtils.getDisputeMetadata(dispute);
-        const formattedHash = LoggerUtils.formatHash(disputeMeta.disputeHash);
+        const disputeMeta = LoggerUtils.getDisputeMetadata(
+            dispute,
+            disputeHash
+        );
+        const formattedHash = LoggerUtils.formatHash(disputeHash);
         this.logger.info(`✅ Dispute received: ${formattedHash}`, {
             dispute: disputeMeta,
             isFinal: isFinal,
@@ -616,7 +621,7 @@ export class EventHandler {
             );
             if (!genesis) {
                 this.failOnMissingReductionData(
-                    `the final dispute ${disputeMeta.disputeHash} of fork ${forkId}: its latest state or inbound run is not held`
+                    `the final dispute ${disputeHash} of fork ${forkId}: its latest state or inbound run is not held`
                 );
                 return;
             }
@@ -673,7 +678,7 @@ export class EventHandler {
                 );
             if (!disputeFraudProof) {
                 throw new Error(
-                    `Dispute audit failed without fraud proof: ${disputeMeta.disputeHash}`
+                    `Dispute audit failed without fraud proof: ${disputeHash}`
                 );
             }
             this.logger.warn(
@@ -700,11 +705,7 @@ export class EventHandler {
                 channelId,
                 forkId
             );
-        if (
-            disputeCommitments.includes(
-                hash(disputeConfirmation.signedDispute.encodedDispute)
-            )
-        ) {
+        if (disputeCommitments.includes(disputeHash)) {
             this.persistDisputeAndNotify(
                 channelId,
                 forkId,

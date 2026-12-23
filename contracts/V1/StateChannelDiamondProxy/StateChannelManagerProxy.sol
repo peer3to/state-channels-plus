@@ -390,8 +390,8 @@ contract StateChannelManagerProxy is StateChannelCommon {
     // ********** private/internal functions **********
 
     /// @dev Bubbles up a call failure caused by too little gas: the call ran out of gas (empty returndata, or the
-    /// reasonless revert `_delegatecall` turns it into), or a state-transition replay or an outbound balance sum
-    /// refused to run without its full budget.
+    /// reasonless revert `_delegatecall` turns it into), or a state-transition replay, an outbound balance sum or a
+    /// block decode refused to run without its full budget.
     function _requireFundedCall(bytes memory result) internal pure {
         bytes4 selector;
         if (result.length >= 4) {
@@ -404,7 +404,7 @@ contract StateChannelManagerProxy is StateChannelCommon {
                 || keccak256(result) == keccak256(abi.encodeWithSignature("Error(string)", DELEGATECALL_FAILED))
                 || selector == ErrorStateTransitionFrameOutOfGas.selector
                 || selector == ErrorInsufficientGasForStateTransition.selector
-                || selector == ErrorOutboundBalanceSumOutOfGas.selector
+                || selector == ErrorOutboundBalanceSumOutOfGas.selector || selector == ErrorBlockDecodeOutOfGas.selector
         ) {
             assembly ("memory-safe") {
                 revert(add(result, 32), mload(result))

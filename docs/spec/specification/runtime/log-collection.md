@@ -11,7 +11,6 @@
 - [Assumptions and constraints](#assumptions-and-constraints)
 - [Security considerations](#security-considerations)
 - [Verification and test plan](#verification-and-test-plan)
-- [Future Work](#future-work)
 
 ## Purpose and observable model
 

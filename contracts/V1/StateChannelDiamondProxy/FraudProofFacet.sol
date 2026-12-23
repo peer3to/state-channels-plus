@@ -43,8 +43,8 @@ contract FraudProofFacet is StateChannelCommon {
         if (proof.historyA.length == 0 || proof.historyB.length == 0) return signers;
         bytes memory encodedA = proof.historyA[0].signedBlock.encodedBlock;
         bytes memory encodedB = proof.historyB[0].signedBlock.encodedBlock;
-        (bool decodedA, Block memory firstA) = UtilityFacet(utilityFacetAddress).tryDecodeBlock(encodedA);
-        (bool decodedB, Block memory firstB) = UtilityFacet(utilityFacetAddress).tryDecodeBlock(encodedB);
+        (bool decodedA, Block memory firstA) = _tryDecodeBlock(UtilityFacetInterface(utilityFacetAddress), encodedA);
+        (bool decodedB, Block memory firstB) = _tryDecodeBlock(UtilityFacetInterface(utilityFacetAddress), encodedB);
         if (
             !decodedA || !decodedB || !_areBlocksSameChannel(firstA, firstB) || !_areBlocksSameFork(firstA, firstB)
                 || _getBlockHeight(firstA) != _getBlockHeight(firstB) || keccak256(encodedA) == keccak256(encodedB)
@@ -53,9 +53,9 @@ contract FraudProofFacet is StateChannelCommon {
         bytes32 channelId = _getBlockChannel(firstA);
         bytes32 forkId = _getBlockFork(firstA);
         (bool isLinkedA,,,) =
-            _walkMilestoneBlocks(channelId, forkId, MilestoneProof(proof.historyA), 0, false, new address[](0));
+            _walkMilestoneBlocks(channelId, forkId, MilestoneProof(proof.historyA), 0, firstA, false, new address[](0));
         (bool isLinkedB,,,) =
-            _walkMilestoneBlocks(channelId, forkId, MilestoneProof(proof.historyB), 0, false, new address[](0));
+            _walkMilestoneBlocks(channelId, forkId, MilestoneProof(proof.historyB), 0, firstB, false, new address[](0));
         if (!isLinkedA || !isLinkedB) return signers;
         address[] memory supportersA = _getRunSigners(proof.historyA);
         address[] memory supportersB = _getRunSigners(proof.historyB);
@@ -75,7 +75,7 @@ contract FraudProofFacet is StateChannelCommon {
                 .insertBytesInByteArray(run[i].signedBlock.signature, run[i].signatures);
             address[] memory blockSigners =
                 UtilityFacet(utilityFacetAddress).retrieveSignerAddresses(encodedBlock, signatures);
-            signers = UtilityFacet(utilityFacetAddress).concatAddressArraysNoDuplicates(signers, blockSigners);
+            signers = _concatAddressArraysNoDuplicates(signers, blockSigners);
         }
     }
 
@@ -203,7 +203,7 @@ contract FraudProofFacet is StateChannelCommon {
         ConflictingHistoriesProof memory proof = abi.decode(fraudProof.encodedProof, (ConflictingHistoriesProof));
         if (proof.historyA.length == 0) return _invalid();
         (bool decoded, Block memory firstBlock) =
-            UtilityFacet(utilityFacetAddress).tryDecodeBlock(proof.historyA[0].signedBlock.encodedBlock);
+            _tryDecodeBlock(UtilityFacetInterface(utilityFacetAddress), proof.historyA[0].signedBlock.encodedBlock);
         if (!decoded || _getBlockChannel(firstBlock) != fraudProofVerificationContext.channelId) return _invalid();
         return getConflictingHistoriesSigners(proof);
     }
@@ -231,10 +231,12 @@ contract FraudProofFacet is StateChannelCommon {
             return _invalid();
         }
 
-        (address signer1,) = UtilityFacet(utilityFacetAddress)
-            .retrieveSignerAddress(blockDoubleSignProof.block1.encodedBlock, blockDoubleSignProof.block1.signature);
-        (address signer2,) = UtilityFacet(utilityFacetAddress)
-            .retrieveSignerAddress(blockDoubleSignProof.block2.encodedBlock, blockDoubleSignProof.block2.signature);
+        (address signer1,) = _recoverSigner(
+            _eip191SignedHash(blockDoubleSignProof.block1.encodedBlock), blockDoubleSignProof.block1.signature
+        );
+        (address signer2,) = _recoverSigner(
+            _eip191SignedHash(blockDoubleSignProof.block2.encodedBlock), blockDoubleSignProof.block2.signature
+        );
         if (signer1 != signer2) {
             return _invalid();
         }
@@ -251,10 +253,9 @@ contract FraudProofFacet is StateChannelCommon {
         StateSnapshot memory previousStateSnapshot = blockInvalidSTProof.previousBlockStateSnapshot;
         bytes memory previousStateStateMachineState = blockInvalidSTProof.previousStateStateMachineState;
 
-        (address signer,) = UtilityFacet(utilityFacetAddress)
-            .retrieveSignerAddress(
-                blockInvalidSTProof.invalidBlock.encodedBlock, blockInvalidSTProof.invalidBlock.signature
-            );
+        (address signer,) = _recoverSigner(
+            _eip191SignedHash(blockInvalidSTProof.invalidBlock.encodedBlock), blockInvalidSTProof.invalidBlock.signature
+        );
 
         if (fraudProofVerificationContext.channelId != fraudBlock.transaction.header.channelId) {
             return _invalid();
@@ -319,8 +320,8 @@ contract FraudProofFacet is StateChannelCommon {
         // forfeit-of-extra-time: if author signed the previous block, they can't claim extra p2p time
         bool hasForfeited = false;
         if (proof.participantSignatureOnPreviousBlock.length > 0) {
-            (address signerAddr, bool isValid) = UtilityFacet(utilityFacetAddress)
-                .retrieveSignerAddress(abi.encode(previousBlock), proof.participantSignatureOnPreviousBlock);
+            (address signerAddr, bool isValid) =
+                _recoverSigner(_eip191SignedHash(abi.encode(previousBlock)), proof.participantSignatureOnPreviousBlock);
             hasForfeited = isValid && signerAddr == fraudBlock.transaction.header.participant;
         }
 
@@ -373,7 +374,7 @@ contract FraudProofFacet is StateChannelCommon {
             // past genesis on its fork the chain no longer holds the genesis to judge block one against -> revert,
             // never slash the prover
             require(
-                UtilityFacet(utilityFacetAddress).isGenesisSnapshotWithoutTimeCheck(onChainSnapshot),
+                _isGenesisSnapshotWithoutTimeCheck(onChainSnapshot),
                 RaceConditionBlockHeightTooOld(onChainSnapshot.blockHeight, _block.transaction.header.transactionCnt)
             );
             if (_block.previousBlockHash != _getBlockHash(_getGenesisBlock(channelId, onChainSnapshot))) {
@@ -395,7 +396,7 @@ contract FraudProofFacet is StateChannelCommon {
         (bool isAvailable, uint256 timestamp) = _getGenesisTimestamp(channelId, originForkId, forkId);
         require(isAvailable, RaceConditionGenesisTimestampNotAvailable(channelId, originForkId, forkId));
         if (timestamp != correctGenesisSnapshot.timestamp) return _invalid();
-        if (!UtilityFacet(utilityFacetAddress).isGenesisSnapshotWithoutTimeCheck(correctGenesisSnapshot)) {
+        if (!_isGenesisSnapshotWithoutTimeCheck(correctGenesisSnapshot)) {
             return _invalid();
         }
         if (_block.previousBlockHash != _getBlockHash(_getGenesisBlock(channelId, correctGenesisSnapshot))) {

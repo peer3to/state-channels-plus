@@ -18,18 +18,18 @@
 - [`INV-FP-8-BFNRSY` (Proof application is idempotent)](../../../../../specification/disputes/fraud-proofs.md#inv-fp-8-bfnrsy)
 - [`INV-MSG-2-PQ0T1K` (No replay, no omission)](../../../../../specification/settlement/cross-layer-messages.md#inv-msg-2-pq0t1k)
 - [`REQ-SP-3-SP1JG4` (A membership hop requires signatures from the union of the previous…)](../../../../../specification/disputes/state-proofs.md#req-sp-3-sp1jg4)
+- [`REQ-SP-7-70EMAT` (In the retained region, verification checks consecutive heights, hash links,…)](../../../../../specification/disputes/state-proofs.md#req-sp-7-70emat)
 - [`REQ-DIS-12-AXY60R` (Posted auditing data MUST carry an outbound run that, cut at the current…)](../../../../../specification/disputes/disputes.md#req-dis-12-axy60r)
 - [`REQ-SP-1-9YABY1` (Every milestone starts with a final block)](../../../../../specification/disputes/state-proofs.md#req-sp-1-9yaby1)
 - [`REQ-SP-4-NCSEX4` (Every fork has one deterministic genesis block at height zero)](../../../../../specification/disputes/state-proofs.md#req-sp-4-ncsex4)
-- [`REQ-SP-7-70EMAT` (In the retained region, verification checks consecutive heights, hash links,…)](../../../../../specification/disputes/state-proofs.md#req-sp-7-70emat)
 - [`REQ-ENFSNAP-6-6DZKKE` (Dispute-data cleanup on a same-fork advance)](../../../../../specification/enforcement/snapshot-adoption.md#req-enfsnap-6-6dzkke)
 
 ## UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK
 
 Shared predicates
 
-- Setup: Drive each shared predicate/derivation through two different facet paths; a real join through the deployed diamond
-- Oracle: Identical classification per path; pending derivation matches unconsumed JOINs; slash queries respect timestamps; a join stores its inbound record under the full emitted block's hash and writes exactly the five record slots as fresh (zero-to-nonzero) slots
+- Setup: Drive each shared predicate/derivation through two different facet paths; sweep the gas limit of walk decodes; a real join through the deployed diamond
+- Oracle: Identical classification per path; pending derivation matches unconsumed JOINs; slash queries respect timestamps; an under-funded walk decode reverts or reaches the full-gas verdict; a join stores its inbound record under the full emitted block's hash and writes exactly the five record slots as fresh (zero-to-nonzero) slots
 
 - [ ] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P1` — linkage predicates cross-path agreement
 - [ ] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P2` — pending-participant derivation
@@ -121,6 +121,13 @@ Shared predicates
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P90` — a join and an exit of different participants in one hop verify with every required signature
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P91` — several exits in one hop verify with every required signature
 - [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P92` — an exit and a rejoin of one participant in one hop verify with every required signature
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P93` — an under-funded walk decode reverts or reaches the full-gas verdict, never another one
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P94` — a one-block milestone above the anchor finalizes
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P95` — a pointer challenge at block 1 kills the dispute
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P96` — an anchor-run first block on another channel is a block fault at index 0
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P97` — an undecodable one-block milestone above the anchor is a block fault at index 0
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P98` — an undecodable last block of a multi-block milestone does not place the run below the anchor; the walk fails at that block
+- [x] `UNIT-TEST-STATE-CHANNEL-COMMON-1-WJ73FK.P99` — an empty milestone is not final and has no finalized snapshot hash
 
 ## UNIT-TEST-OPEN-CHANNEL-REGISTRY-1-KFDPM7
 

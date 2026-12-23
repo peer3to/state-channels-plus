@@ -1,7 +1,7 @@
 # LightClientBlockHash.test.ts
 
-Test file: [test/unit/LightClientBlockHash.test.ts](../../../../../test/unit/LightClientBlockHash.test.ts)
-Exercises: [LightClient.ts](../../../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/LightClient.ts.md)
+Test file: [test/unit/LightClientBlockHash.test.ts](../../../../../../test/unit/LightClientBlockHash.test.ts)
+Exercises: [LightClient.ts](../../../../implementation/source/src/evm/p2pRuntime/rpcNodes/lightClient/LightClient.ts.md)
 
 ## Overview
 

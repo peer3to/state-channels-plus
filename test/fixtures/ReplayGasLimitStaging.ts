@@ -20,6 +20,7 @@ import { Codec, Type, hash, sleep, tryDecodeCustomError } from "@/utils";
 import { waitFor } from "@test/utils/waitFor";
 import type { DisputeStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import { expect } from "chai";
+import { isError } from "ethers";
 
 /**
  * Estimate scale as a fraction of the chain's real estimate, without
@@ -331,48 +332,71 @@ function sendDelta(before: SendOutcomes, after: SendOutcomes): SendOutcomes {
     };
 }
 
-/** One mined `applyDisputeFraudProofs` send: its gas limit and why it failed. */
+/** One mined kill send, alone or in a bundle: its gas limit and why it failed. */
 export type MinedFraudProofSend = {
     gasLimit: bigint;
+    /** Sent in a `multicallIndependent` bundle with another call. */
+    isBundled: boolean;
     /**
      * Null when it landed; else the custom error of its replay as a call
-     * with the same gas on the state it was mined on, or "outOfGas" when
-     * that replay carries no error and the send used its whole limit.
+     * with the same gas on the state it was mined on, "replayPassed" when
+     * that replay does not fail, "outOfGas" when the send used its whole
+     * limit and the replay ran out of gas too, or "undecoded" for another
+     * revert without a custom error. A replay the node cannot run throws.
      */
     failure: string | null;
 };
 
+/** Why a replay failed; an error that is no execution failure is rethrown. */
+function readReplayFailure(error: unknown, usedWholeLimit: boolean): string {
+    const customError = tryDecodeCustomError(error);
+    if (customError) return customError.name;
+    // ethers makes every node answer to a call a CALL_EXCEPTION: the node's own message tells them apart
+    const answer = isError(error, "CALL_EXCEPTION")
+        ? String(error.info?.error?.message)
+        : "";
+    if (usedWholeLimit && /out of gas/i.test(answer)) return "outOfGas";
+    if (/revert/i.test(answer)) return "undecoded";
+    throw error;
+}
+
 /**
- * The `applyDisputeFraudProofs` sends of `sender` mined after `fromBlock`,
- * resends included, in mined order, read from the chain.
+ * The kill sends of `sender` mined after `fromBlock`, sent alone
+ * (`applyDisputeFraudProofs`) or in a bundle (`multicallIndependent`), resends
+ * included, in mined order, read from the chain.
  */
-async function minedFraudProofSends(
+export async function minedFraudProofSends(
     h: MathPeerTestHarness,
     sender: string,
     fromBlock: number
 ): Promise<MinedFraudProofSend[]> {
     const provider = h.provider;
     const manager = await h.channelManager.getAddress();
-    const selector = h.channelManager.interface.getFunction(
+    const { interface: managerInterface } = h.channelManager;
+    const killSelector = managerInterface.getFunction(
         "applyDisputeFraudProofs"
     ).selector;
+    const readCalls = (data: string): string[] => {
+        const call = managerInterface.parseTransaction({ data });
+        return call?.name === "multicallIndependent"
+            ? [...(call.args[0] as string[])]
+            : [data];
+    };
     const latest = await provider.getBlockNumber();
     const sends: MinedFraudProofSend[] = [];
     for (let number = fromBlock + 1; number <= latest; number++) {
         const block = await provider.getBlock(number, true);
         for (const tx of block!.prefetchedTransactions) {
-            if (
-                tx.from !== sender ||
-                tx.to !== manager ||
-                !tx.data.startsWith(selector)
-            )
-                continue;
+            if (tx.from !== sender || tx.to !== manager) continue;
+            const calls = readCalls(tx.data);
+            if (!calls.some((call) => call.startsWith(killSelector))) continue;
+            const isBundled = calls.length > 1;
             const receipt = (await provider.getTransactionReceipt(tx.hash))!;
             if (receipt.status === 1) {
-                sends.push({ gasLimit: tx.gasLimit, failure: null });
+                sends.push({ gasLimit: tx.gasLimit, isBundled, failure: null });
                 continue;
             }
-            let replayed: unknown;
+            let failure = "replayPassed";
             try {
                 await provider.call({
                     from: tx.from,
@@ -382,17 +406,12 @@ async function minedFraudProofSends(
                     blockTag: receipt.blockNumber - 1
                 });
             } catch (error) {
-                replayed = error;
+                failure = readReplayFailure(
+                    error,
+                    receipt.gasUsed === tx.gasLimit
+                );
             }
-            const decoded = replayed ? tryDecodeCustomError(replayed) : null;
-            sends.push({
-                gasLimit: tx.gasLimit,
-                failure: decoded
-                    ? decoded.name
-                    : receipt.gasUsed === tx.gasLimit
-                      ? "outOfGas"
-                      : "undecoded"
-            });
+            sends.push({ gasLimit: tx.gasLimit, isBundled, failure });
         }
     }
     return sends;

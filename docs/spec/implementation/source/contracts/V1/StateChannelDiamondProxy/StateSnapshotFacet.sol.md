@@ -79,6 +79,7 @@ Advance paths
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P56` — the successor's first same-fork post deletes the slash record of a departed participant and keeps the records of the seated ones in time order
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P57` — the post that seats a slashed joiner keeps its record and deletes the record of a leaver
 - [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P58` — closing the channel deletes every slash record
+- [x] `UNIT-TEST-STATE-SNAPSHOT-FACET-1-VJARBB.P59` — a same-fork update with a one-block removal hop is accepted
 
 ## INTEGRATION-TEST-OPEN-CHANNEL-REGISTRY-1-A8M2KP
 

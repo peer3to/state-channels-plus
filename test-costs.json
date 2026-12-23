@@ -55,6 +55,12 @@
       "peakRssGb": 0.248,
       "measurementReason": null
     },
+    "forge|test/V1/StateChannelDiamondProxy/DecodeOutOfGasVerdict.t.sol|DecodeOutOfGasVerdictTest": {
+      "durationMs": 8967,
+      "avgCores": 0.781,
+      "peakRssGb": 0.28,
+      "measurementReason": null
+    },
     "forge|test/V1/StateChannelDiamondProxy/DepartedTimeoutCalldataPosted.t.sol|DepartedTimeoutCalldataPostedTest": {
       "durationMs": 1653,
       "avgCores": 0.865,
@@ -5045,6 +5051,12 @@
       "durationMs": 27673,
       "avgCores": 0.842,
       "peakRssGb": 1.63,
+      "measurementReason": null
+    },
+    "hardhat|test/e2e/disputeValidation/E2E-MilestoneProofStart.test.ts|E2E: dispute validation / milestone proof start E36: malformed retained input through the full audit path E36: omitted data, a heavy middle block followed by a block that does not link to it in an earlier milestone, every auditor's first kill sent with 35/64 of its estimate → an under-funded kill is mined and reverts with no verdict, an auditor's kill lands, the submitter is slashed and no auditor is": {
+      "durationMs": 33093,
+      "avgCores": 1.162,
+      "peakRssGb": 1.525,
       "measurementReason": null
     },
     "hardhat|test/e2e/disputeValidation/E2E-MilestoneProofStart.test.ts|E2E: dispute validation / milestone proof start E36: malformed retained input through the full audit path E36: omitted data, an unrecoverable confirmation signature on the unfinalized block after the anchor → DisputeInvalidStateProof kills the dispute and slashes its submitter": {
@@ -29119,6 +29131,12 @@
       "peakRssGb": 0.116,
       "measurementReason": null
     },
+    "hardhat|test/utils/LoggerUtils.test.ts|LoggerUtils carries the dispute hash only when the caller passes it": {
+      "durationMs": 711,
+      "avgCores": 1.21,
+      "peakRssGb": 0.082,
+      "measurementReason": null
+    },
     "hardhat|test/utils/LoggerUtils.test.ts|LoggerUtils formats known and unknown numeric enum members without changing strings": {
       "durationMs": 2073,
       "avgCores": 0.753,
@@ -29195,6 +29213,12 @@
       "durationMs": 2502,
       "avgCores": 0.624,
       "peakRssGb": 0.091,
+      "measurementReason": null
+    },
+    "hardhat|test/utils/LoggerUtils.test.ts|LoggerUtils names each state-proof block of a dispute by its bytes' hash and length, an undecodable one included": {
+      "durationMs": 520,
+      "avgCores": 0.692,
+      "peakRssGb": 0.107,
       "measurementReason": null
     },
     "hardhat|test/utils/LoggerUtils.test.ts|LoggerUtils names every RPC node of a list by scheme and host": {

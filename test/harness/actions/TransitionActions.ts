@@ -153,19 +153,21 @@ export class TransitionActions<
                 continue;
             }
             if (blocksAuthored + waitingWindows >= options.maximumBlocks) {
-                const forkId = this.harness.activeForkId;
                 const states = await Promise.all(
                     this.harness.peers.map(async (peer) => {
                         const control = this.harness.control(peer);
                         const status = await control.query
                             .getStatus()
                             .request();
+                        const forkId = await control.query
+                            .getForkId()
+                            .request();
                         const height = forkId
                             ? await control.query
                                   .getLatestBlockHeight(forkId)
                                   .request()
                             : null;
-                        return `peer ${peer.index}: ${Status[status]} at height ${String(height)}`;
+                        return `peer ${peer.index}: ${Status[status]} at height ${String(height)} of fork ${String(forkId)}`;
                     })
                 );
                 throw new Error(
@@ -551,13 +553,12 @@ export class TransitionActions<
         waitForPeers: number[] | undefined,
         until: () => boolean | Promise<boolean>
     ): Promise<void> {
-        const forkId = this.harness.activeForkId;
+        const { query } = this.harness.control(writer);
+        // the writer's own fork: another peer can still be on the fork before it
+        const forkId = await query.getForkId().request();
         if (!forkId)
-            throw new Error("No active fork ID - cannot wait for sync");
-        const height = await this.harness
-            .control(writer)
-            .query.getLatestBlockHeight(forkId)
-            .request();
+            throw new Error("The writer has no fork - cannot wait for sync");
+        const height = await query.getLatestBlockHeight(forkId).request();
         const peers =
             waitForPeers !== undefined
                 ? this.harness.getFilteredPeers(waitForPeers)

@@ -14,7 +14,9 @@ opens no channel. When every call succeeds, each result is returned in order, an
 `multicallIndependent` keeps every other call. The cases read the opened channels and check the recorded
 `MulticallCallFailed` logs for the index and the exact revert data. A failed leg that opened a channel before its
 revert leaves nothing behind. A sole failed call does not revert the transaction, and an empty list emits nothing. A
-gas sweep below the cost of the calls reverts every call and emits no failure report.
+gas sweep below the cost of the calls reverts every call and emits no failure report. A second sweep over a channel
+open followed by a call that decodes a heavy block meets `ErrorBlockDecodeOutOfGas`: the whole bundle reverts, the
+channel stays closed, and no failure is reported. With enough gas the channel is open.
 
 One case reads the channel status and `getBlockTimestamp` in one `multicall` before and after the open.
 
@@ -31,4 +33,5 @@ One case reads the channel status and `getBlockTimestamp` in one `multicall` bef
 - `test_multicallIndependent_soleCallFails_transactionSucceedsWithItsReport`: REQ-CONTRACT-ARCH-5-QT17P1.T1.P8, UNIT-TEST-MANAGER-PROXY-4-4H4FFY.P10
 - `test_multicallIndependent_emptyList_succeedsAndEmitsNothing`: REQ-CONTRACT-ARCH-5-QT17P1.T1.P9, UNIT-TEST-MANAGER-PROXY-4-4H4FFY.P11
 - `test_multicallIndependent_lackOfGas_revertsEveryCall`: REQ-CONTRACT-ARCH-5-QT17P1.T1.P6, UNIT-TEST-MANAGER-PROXY-4-4H4FFY.P12
+- `test_multicallIndependent_underfundedBlockDecode_revertsTheBundle`: UNIT-TEST-MANAGER-PROXY-4-4H4FFY.P13
 - `test_multicall_blockTimestampDatesTheChannelStatus`: UNIT-TEST-UTILITY-FACET-2-89EC3Q.P13

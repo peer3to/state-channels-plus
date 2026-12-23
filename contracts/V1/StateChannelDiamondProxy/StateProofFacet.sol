@@ -1,7 +1,6 @@
 pragma solidity ^0.8.8;
 
 import "./StateChannelCommon.sol";
-import "./UtilityFacet.sol";
 import "./Errors.sol";
 import "../types/DisputeFraudProofTypes.sol";
 
@@ -12,7 +11,7 @@ contract StateProofFacet is StateChannelCommon {
         (bool hasBlock, SignedBlock memory latestSignedBlock) = _getLatestSignedBlock(dispute.input.stateProof);
         if (!hasBlock) return false;
         (bool decoded, Block memory latestBlock) =
-            UtilityFacet(utilityFacetAddress).tryDecodeBlock(latestSignedBlock.encodedBlock);
+            _tryDecodeBlock(UtilityFacetInterface(utilityFacetAddress), latestSignedBlock.encodedBlock);
         return decoded && latestBlock.stateSnapshotHash == dispute.input.latestStateSnapshotHash;
     }
 
@@ -107,8 +106,9 @@ contract StateProofFacet is StateChannelCommon {
         if (milestones.length == 0 || data.milestoneSnapshots.length != milestones.length) return false;
         MilestoneProof memory lastRun = milestones[milestones.length - 1];
         if (lastRun.blockConfirmations.length == 0) return false;
-        (bool decoded, Block memory firstBlock) =
-            UtilityFacet(utilityFacetAddress).tryDecodeBlock(lastRun.blockConfirmations[0].signedBlock.encodedBlock);
+        (bool decoded, Block memory firstBlock) = _tryDecodeBlock(
+            UtilityFacetInterface(utilityFacetAddress), lastRun.blockConfirmations[0].signedBlock.encodedBlock
+        );
         if (!decoded) return false;
 
         bytes32 postedStateHash = keccak256(data.latestFinalizedStateStateMachineState);
@@ -174,7 +174,7 @@ contract StateProofFacet is StateChannelCommon {
         (bool hasBlock, SignedBlock memory latestSignedBlock) = _getLatestSignedBlock(dispute.input.stateProof);
         if (!hasBlock) return false;
         (bool decoded, Block memory latestBlock) =
-            UtilityFacet(utilityFacetAddress).tryDecodeBlock(latestSignedBlock.encodedBlock);
+            _tryDecodeBlock(UtilityFacetInterface(utilityFacetAddress), latestSignedBlock.encodedBlock);
         return decoded && latestBlock.transaction.header.transactionCnt < onChainSnapshot.blockHeight;
     }
 
@@ -192,7 +192,7 @@ contract StateProofFacet is StateChannelCommon {
         (bool hasBlock, SignedBlock memory latestSignedBlock) = _getLatestSignedBlock(dispute.input.stateProof);
         if (!hasBlock) return false;
         (bool decoded, Block memory latestBlock) =
-            UtilityFacet(utilityFacetAddress).tryDecodeBlock(latestSignedBlock.encodedBlock);
+            _tryDecodeBlock(UtilityFacetInterface(utilityFacetAddress), latestSignedBlock.encodedBlock);
         if (!decoded) return false;
         uint256 timeoutInboundHeight = _getBlockInboundHeight(latestBlock);
         (bool canUseOnChainSnapshot, StateSnapshot memory anchor) =
@@ -241,9 +241,9 @@ contract StateProofFacet is StateChannelCommon {
         BlockConfirmation[] memory lastRun = milestones[milestones.length - 1].blockConfirmations;
         if (blockIndex >= lastRun.length) return false;
         (bool firstDecoded, Block memory firstBlock) =
-            UtilityFacet(utilityFacetAddress).tryDecodeBlock(lastRun[0].signedBlock.encodedBlock);
+            _tryDecodeBlock(UtilityFacetInterface(utilityFacetAddress), lastRun[0].signedBlock.encodedBlock);
         (bool decoded, Block memory challengedBlock) =
-            UtilityFacet(utilityFacetAddress).tryDecodeBlock(lastRun[blockIndex].signedBlock.encodedBlock);
+            _tryDecodeBlock(UtilityFacetInterface(utilityFacetAddress), lastRun[blockIndex].signedBlock.encodedBlock);
         if (!firstDecoded || !decoded) return false;
 
         (bool canUseOnChainSnapshot, StateSnapshot memory anchor) =
@@ -284,13 +284,13 @@ contract StateProofFacet is StateChannelCommon {
         if (blockIndex == 0) return false;
 
         (bool currentDecoded, Block memory currentBlock) =
-            UtilityFacet(utilityFacetAddress).tryDecodeBlock(currentSignedBlock.encodedBlock);
+            _tryDecodeBlock(UtilityFacetInterface(utilityFacetAddress), currentSignedBlock.encodedBlock);
         if (!currentDecoded) return true;
 
         SignedBlock memory previousSignedBlock = milestone.blockConfirmations[blockIndex - 1].signedBlock;
 
         (bool previousDecoded, Block memory previousBlock) =
-            UtilityFacet(utilityFacetAddress).tryDecodeBlock(previousSignedBlock.encodedBlock);
+            _tryDecodeBlock(UtilityFacetInterface(utilityFacetAddress), previousSignedBlock.encodedBlock);
         if (!previousDecoded) return true;
 
         return currentBlock.previousBlockHash != keccak256(previousSignedBlock.encodedBlock)
@@ -302,8 +302,12 @@ contract StateProofFacet is StateChannelCommon {
         SnapshotData memory thresholdSnapshotData,
         MilestoneProof memory milestone
     ) public virtual returns (bool isFinal, bytes32 finalizedSnapshotHash) {
-        (bool isLinked, uint256 thresholdCount, bytes32 fromBlockSnapshotHash,) =
-            _walkMilestoneBlocks(bytes32(0), forkId, milestone, 0, false, thresholdSnapshotData.participants);
+        if (milestone.blockConfirmations.length == 0) return (false, bytes32(0));
+        (bool firstDecoded, Block memory firstBlock) = _decodeMilestoneBlock(milestone, 0);
+        if (!firstDecoded) return (false, bytes32(0));
+        (bool isLinked, uint256 thresholdCount, bytes32 fromBlockSnapshotHash,) = _walkMilestoneBlocks(
+            bytes32(0), forkId, milestone, 0, firstBlock, false, thresholdSnapshotData.participants
+        );
         if (!isLinked) return (false, bytes32(0));
         return (thresholdCount == thresholdSnapshotData.participants.length, fromBlockSnapshotHash);
     }

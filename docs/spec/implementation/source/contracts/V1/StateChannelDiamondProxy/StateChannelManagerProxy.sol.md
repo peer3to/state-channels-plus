@@ -139,6 +139,7 @@ Independent calls
 - [x] `UNIT-TEST-MANAGER-PROXY-4-4H4FFY.P10` — a sole failed call does not revert the transaction and is reported
 - [x] `UNIT-TEST-MANAGER-PROXY-4-4H4FFY.P11` — an empty call list succeeds and emits no report
 - [x] `UNIT-TEST-MANAGER-PROXY-4-4H4FFY.P12` — a lack of gas reverts every call and is never reported as a failed call
+- [x] `UNIT-TEST-MANAGER-PROXY-4-4H4FFY.P13` — a block decode that ran out of gas reverts the bundle and is never reported as a failed call
 
 ## UNIT-TEST-SM-MANAGER-PROXY-1-8GBCH7
 

@@ -686,9 +686,13 @@ class DisputeManager {
                 throw this.stateManager.toFatal(error);
             });
         this.assertWithinSizeCap(dispute, disputeConfirmation);
+        const disputeHash = hash(
+            disputeConfirmation.signedDispute.encodedDispute
+        );
         LoggerUtils.logDisputeInitiated(
             this.logger,
             dispute,
+            disputeHash,
             fraudProofsToApply
         );
         const { interface: manager } =
@@ -713,7 +717,7 @@ class DisputeManager {
             uploadCall,
             refusedCalls
         });
-        if (sent.tx) this.notifyInitiatingDispute(dispute);
+        if (sent.tx) this.notifyInitiatingDispute(disputeHash, dispute);
         const outcome = await this.bundleSender.readOutcome(sent);
         const refusal =
             outcome.uploadRefusal &&
@@ -752,10 +756,13 @@ class DisputeManager {
     }
 
     /** The application hook of our sent upload; its failure is internal and fatal. */
-    private notifyInitiatingDispute(dispute: DisputeStruct): void {
+    private notifyInitiatingDispute(
+        disputeHash: Hash,
+        dispute: DisputeStruct
+    ): void {
         try {
             this.stateManager.p2pEventHooks.onInitiatingDispute?.(
-                hash(Codec.encode(dispute, Type.Dispute)),
+                disputeHash,
                 dispute
             );
         } catch (error) {

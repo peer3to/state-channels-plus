@@ -1059,7 +1059,7 @@ Specification cases tested: 15/18. Untested: T2.P2, T2.P8, T2.P11.
 Specification cases tested: 0/2.
 
 [`REQ-SP-7-70EMAT` (In the retained region, verification checks consecutive heights, hash links,…)](../specification/disputes/state-proofs.md#req-sp-7-70emat)
-Specification cases tested: 27/30. Untested: T1.P4, T1.P9, T1.P15.
+Specification cases tested: 41/44. Untested: T1.P4, T1.P9, T1.P15.
 
 [`REQ-SP-8-FBJVPV` (Each peer maintains one minimal proof per fork while the fork progresses)](../specification/disputes/state-proofs.md#req-sp-8-fbjvpv)
 Specification cases tested: 24/24.

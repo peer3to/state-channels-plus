@@ -551,6 +551,7 @@ describe("parallel forge task discovery", function () {
             "ReplayedBlockInboundHeightValidityTest",
             "ConflictingHistoriesProofTest",
             "DepartedTimeoutCalldataPostedTest",
+            "DecodeOutOfGasVerdictTest",
             "DisputeBalanceAtCommittedHeadTest",
             "DisputeConflictsWithFinalStateTest",
             "DisputeFinalPointRegressionTest",
@@ -592,7 +593,7 @@ describe("parallel forge task discovery", function () {
             "UtilityFacetChannelViewTest",
             "UtilityFacetTest"
         ]);
-        expect(tasks).to.have.lengthOf(45);
+        expect(tasks).to.have.lengthOf(46);
     });
 
     it("includes a test contract declared in a .test.sol file", function () {

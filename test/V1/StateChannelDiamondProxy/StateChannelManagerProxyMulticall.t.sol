@@ -2,10 +2,15 @@ pragma solidity ^0.8.8;
 
 import {Vm} from "forge-std/Vm.sol";
 import {DiamondHarness} from "../harness/DiamondHarness.sol";
+import {_emptyMessageBlocks} from "../harness/StateProofStaging.sol";
 import {StateChannelManagerInterface} from "../../../contracts/V1/StateChannelManagerInterface.sol";
 import {StateChannelManagerEvents} from "../../../contracts/V1/StateChannelManagerEvents.sol";
-import {RaceConditionChannelAlreadyOpen} from "../../../contracts/V1/StateChannelDiamondProxy/Errors.sol";
+import {
+    ErrorBlockDecodeOutOfGas,
+    RaceConditionChannelAlreadyOpen
+} from "../../../contracts/V1/StateChannelDiamondProxy/Errors.sol";
 import "../../../contracts/V1/types/DataTypes.sol";
+import "../../../contracts/V1/types/DisputeTypes.sol";
 
 /// `multicall` is atomic: a revert of any call, the last one included, reverts every earlier effect with the failing
 /// call's revert data. `multicallIndependent` keeps each call that succeeded (the fraud proofs and the dispute upload
@@ -20,6 +25,8 @@ contract StateChannelManagerProxyMulticallTest is DiamondHarness {
     bytes32 internal constant SECOND_CHANNEL_ID = keccak256("atomic-multicall-second");
     // fine enough to stop inside every stage of an `open`
     uint256 internal constant GAS_SWEEP_STEP = 5_000;
+    // a small share of the heavy block's decode cost
+    uint256 internal constant DECODE_SWEEP_STEP = 100_000;
 
     function setUp() public {
         diamond = deployDiamond();
@@ -165,13 +172,32 @@ contract StateChannelManagerProxyMulticallTest is DiamondHarness {
         assertGt(refusals, 0, "the sweep starts below the bundle's cost");
         assertEq(diamond.getParticipants(CHANNEL_ID).length, 2);
         assertEq(diamond.getParticipants(SECOND_CHANNEL_ID).length, 2);
-        Vm.Log[] memory logs = vm.getRecordedLogs();
-        for (uint256 i = 0; i < logs.length; i++) {
-            assertTrue(
-                logs[i].topics[0] != StateChannelManagerEvents.MulticallCallFailed.selector,
-                "lack of gas is no answer of a call"
-            );
+        _assertNoFailureReport(vm.getRecordedLogs());
+    }
+
+    /// A block decode that ran out of gas is lack of gas too: the bundle reverts with the earlier call undone.
+    function test_multicallIndependent_underfundedBlockDecode_revertsTheBundle() public {
+        Block memory heavy;
+        heavy.messageBlocks = _emptyMessageBlocks(50, 10);
+        bytes[] memory calls = new bytes[](2);
+        calls[0] = _openCall(CHANNEL_ID);
+        calls[1] = abi.encodeCall(StateChannelManagerInterface.isCorrectLatestState, (_disputeEndingAt(heavy)));
+        bytes memory bundle = abi.encodeCall(StateChannelManagerInterface.multicallIndependent, (calls));
+
+        uint256 decodeRefusals;
+        bool isFunded;
+        vm.recordLogs();
+        for (uint256 gasLimit = DECODE_SWEEP_STEP; !isFunded; gasLimit += DECODE_SWEEP_STEP) {
+            bytes memory result;
+            (isFunded, result) = address(diamond).call{gas: gasLimit}(bundle);
+            if (isFunded) break;
+            if (bytes4(result) == ErrorBlockDecodeOutOfGas.selector) decodeRefusals++;
+            assertEq(diamond.getParticipants(CHANNEL_ID).length, 0, "an unfunded bundle keeps no call");
         }
+
+        assertGt(decodeRefusals, 0, "the sweep crosses the decode guard");
+        assertEq(diamond.getParticipants(CHANNEL_ID).length, 2);
+        _assertNoFailureReport(vm.getRecordedLogs());
     }
 
     /// Read in one `multicall`, the block time dates the channel status of the same block.
@@ -194,8 +220,23 @@ contract StateChannelManagerProxyMulticallTest is DiamondHarness {
         assertEq(abi.decode(afterOpening[1], (uint256)), 1_001);
     }
 
+    function _disputeEndingAt(Block memory latestBlock) internal pure returns (Dispute memory dispute) {
+        dispute.input.stateProof.milestones = new MilestoneProof[](1);
+        dispute.input.stateProof.milestones[0].blockConfirmations = new BlockConfirmation[](1);
+        dispute.input.stateProof.milestones[0].blockConfirmations[0].signedBlock.encodedBlock = abi.encode(latestBlock);
+    }
+
     function _alreadyOpen(bytes32 channelId) internal pure returns (bytes memory) {
         return abi.encodeWithSelector(RaceConditionChannelAlreadyOpen.selector, channelId);
+    }
+
+    function _assertNoFailureReport(Vm.Log[] memory logs) internal pure {
+        for (uint256 i = 0; i < logs.length; i++) {
+            assertTrue(
+                logs[i].topics[0] != StateChannelManagerEvents.MulticallCallFailed.selector,
+                "lack of gas is no answer of a call"
+            );
+        }
     }
 
     function _assertFailureReport(Vm.Log memory log, uint256 failedIndex, bytes memory failure) internal view {

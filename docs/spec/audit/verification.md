@@ -543,6 +543,24 @@ Stage B, on the node binary that stores the stub at `0x…0800` and `0x…0101` 
 
 Limits: the real verifier's local run is not covered here; it is the farm's poker flows. A plain read of storage at an address that holds the stub is answered from proof, as the node would answer it, because the code is not read for it.
 
+## Under-funded kill end to end — 2026-12-23
+
+The E36 case "every auditor's first kill sent with 35/64 of its estimate" in `E2E-MilestoneProofStart.test.ts`
+uses a heavy block of 12 message blocks, because a dispute is limited to 50,016 bytes, and divides the 30 percent
+send headroom out. In a sweep of eight shares from 27/64 to 55/64, the kill reached the decode guard on Hardhat at
+31, 35 and 39/64; on the parachain it ran out of gas before the guard at every share. The case therefore requires
+`ErrorBlockDecodeOutOfGas` on Hardhat and a plain out-of-gas on the parachain. The parachain run does not exercise the
+guard end to end; the Forge sweeps in `DecodeOutOfGasVerdict.t.sol` do, one of them with a dispute the upload accepts.
+
+## Test timing inputs — 2026-11-23
+
+Approved by Luke 2026-11-23: the E36 case "omitted data,
+a heavy middle block followed by a block that does not link to it in an earlier milestone, every
+auditor's first kill sent with 13/32 of its estimate" (now 35/64, see the entry of 2026-12-23) in `E2E-MilestoneProofStart.test.ts` stages its
+chain anchor with `evidenceTime` 30 instead of the default 12. Every auditor's first kill is mined
+and reverts by design, and the mined revert plus the resend took about 15 s on the farm, which
+overran 12 s. No oracle changed.
+
 ## Test timing inputs — 2026-11-21
 
 Engineer decision (Luke, 2026-11-21, PR #606), standing: a parachain test whose `evidenceTime` is
