@@ -10,6 +10,7 @@ import { RpcHandlerProbeService } from "./rpcHandlerProbe/RpcHandlerProbeService
 import type P2PManager from "@/P2PManager";
 import ANetworkRpcMethods from "@/rpc/network/ANetworkRpcMethods";
 import ANetworkRpcService from "@/rpc/network/ANetworkRpcService";
+import type { RpcRateProfile } from "@/rpc/router/RpcRateLimiter";
 import type NetworkTransport from "@/transport/NetworkTransport";
 import { Codec, Type } from "@/utils";
 import { ethers } from "ethers";
@@ -34,6 +35,8 @@ export type SumResponse = {
 };
 
 export class PingPongRpc extends HarnessControlRpc {
+    // Overrides MainRpcService.rateProfile for explicit limit scenarios.
+    public override readonly rateProfile?: RpcRateProfile;
     aRpcServiceProbe: ARpcServiceProbeService;
     aTransportProbe: ATransportProbeService;
     pingService: PingService;
@@ -43,8 +46,12 @@ export class PingPongRpc extends HarnessControlRpc {
     handshakeCompletedGuardProbe: HandshakeCompletedGuardProbeService;
     loopbackGuardProbe: LoopbackGuardProbeService;
 
-    constructor(p2pManager: P2PManager<PingPongRpc>) {
+    constructor(
+        p2pManager: P2PManager<PingPongRpc>,
+        options?: { rateProfile?: RpcRateProfile }
+    ) {
         super(p2pManager as unknown as P2PManager<HarnessControlRpc>);
+        this.rateProfile = options?.rateProfile;
         this.aRpcServiceProbe = new ARpcServiceProbeService(p2pManager);
         this.aTransportProbe = new ATransportProbeService(p2pManager);
         this.pingService = new PingService(p2pManager);
@@ -61,6 +68,8 @@ class PingService extends ANetworkRpcService<
     PingRpcMethods,
     P2PManager<PingPongRpc>
 > {
+    // Overrides ANetworkRpcService.bestEffort for a bounded one-way recording.
+    protected override readonly bestEffort = { recordPing: 2 };
     public receivedPingNonces: string[] = [];
     public receivedPongNonces: string[] = [];
     public receivedSumNonces: string[] = [];
@@ -136,6 +145,10 @@ class PingRpcMethods extends ANetworkRpcMethods<PingService> {
     }
 
     // ===== State reads (driven over hostRpc, loopback to self) =====
+
+    public getRateCounters() {
+        return this.p2pManager.rpcRateLimiter.snapshot();
+    }
 
     public getReceivedPingNonces(): string[] {
         return this.service.receivedPingNonces;

@@ -4,6 +4,7 @@
 
 ## Requirements
 
+- [`REQ-RPC-5-CV1R1Y` (Resource bounds)](../../../../specification/peer-communication/rpc.md#req-rpc-5-cv1r1y)
 - [`REQ-RPC-6-E60S4J` (Ordered ingress verification)](../../../../specification/peer-communication/rpc.md#req-rpc-6-e60s4j)
 - [`REQ-RPC-2-SZDTTM` (Request lifecycle)](../../../../specification/peer-communication/rpc.md#req-rpc-2-szdttm)
 - [`REQ-RUNTIME-2-KBXKTG` (Ownership and ordering)](../../../../specification/runtime/execution.md#req-runtime-2-kbxktg)

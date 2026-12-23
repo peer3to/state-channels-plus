@@ -52,6 +52,11 @@ export abstract class ARpcRouter<TTransport extends ATransport = ATransport> {
             .map(({ rpc, startedAtMs }) => ({ rpc, startedAtMs }));
     }
 
+    protected pendingCall(requestId: RpcRequestId) {
+        const pending = this.pendingRpcRequests.get(requestId);
+        if (pending) return { rpc: pending.rpc, transport: pending.transport };
+    }
+
     protected abstract get rpcRoot(): object;
 
     protected async dispatchRpc(

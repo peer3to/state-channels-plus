@@ -4,6 +4,8 @@
 
 ## Requirements
 
+- [`REQ-RPC-5-CV1R1Y` (Resource bounds)](../../../../../specification/peer-communication/rpc.md#req-rpc-5-cv1r1y)
+  Partial: `runRPC` limits execution only for explicitly disposable one-way methods. Required operations continue on exhaustion ([`OQ-6-4JPNE5` (P2P gossip rate limiting)](../../../../../specification/open-questions.md#oq-6-4jpne5)).
 - [`INV-RPC-1-SJS2T6` (Identity-bound dispatch)](../../../../../specification/peer-communication/rpc.md#inv-rpc-1-sjs2t6)
 - [`REQ-RPC-2-SZDTTM` (Request lifecycle)](../../../../../specification/peer-communication/rpc.md#req-rpc-2-szdttm)
 - [`REQ-RPC-6-E60S4J` (Ordered ingress verification)](../../../../../specification/peer-communication/rpc.md#req-rpc-6-e60s4j)
@@ -45,3 +47,5 @@ Dispatch-order tail and consequences
 - [x] `UNIT-TEST-ARPC-SERVICE-1-S4T98Z.P26` — handler-response send fails once and disconnects without unhandled rejection
 - [x] `UNIT-TEST-ARPC-SERVICE-1-S4T98Z.P27` — guard-response send fails once and disconnects without unhandled rejection
 - [x] `UNIT-TEST-ARPC-SERVICE-1-S4T98Z.P28` — a held join-signature handler released after its worker runtime's cut answers nobody and surfaces no error in the session drain
+- [x] `UNIT-TEST-ARPC-SERVICE-1-S4T98Z.P29` — A rejected guarded request starts no handler and spends no execution units in either class
+- [x] `UNIT-TEST-ARPC-SERVICE-1-S4T98Z.P30` — A disposable notification declaration accepts a one-way method and rejects including a correlated request

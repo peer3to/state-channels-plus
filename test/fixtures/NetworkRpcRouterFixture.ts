@@ -6,14 +6,18 @@ import {
 import { waitFor } from "../utils/waitFor";
 import { withWebRTCBridge } from "./node/WebRTCBridgeFixture";
 import { withRuntimeRpc } from "./RpcRouterFixture";
+import Clock from "@/Clock";
+import type P2PManager from "@/P2PManager";
 import { P2pRuntimeHostRoot } from "@/rpc/internal/roots/P2pRuntimeHostRoot";
 import type { WebRTCDataChannelLike } from "@/rpc/network/services/WebRTCSetup/connection/WebRTCConnectionTypes";
 import { ARpcRouter } from "@/rpc/router/ARpcRouter";
 import { NetworkRpcRouter } from "@/rpc/router/NetworkRpcRouter";
-import { serializeRpc } from "@/rpc/Rpc";
+import { MAX_RPC_FRAME_BYTES, serializeRpc } from "@/rpc/Rpc";
+import { SourceEligibility } from "@/stateManager/membership/MembershipService";
 import LocalPeerInfo from "@/transport/LocalPeerInfo";
 import LocalTransport from "@/transport/LocalTransport";
 import WebRTCTransport from "@/transport/WebRTCTransport";
+import { MathTestSession, type MathPeerTestHarness } from "@test/harness";
 import { Buffer } from "buffer";
 import { expect } from "chai";
 import { ethers } from "ethers";
@@ -101,7 +105,7 @@ export async function assertNetworkByteForwarding(): Promise<void> {
 
 /** Opens a real ws pair and returns the server-side socket. */
 async function withWebSocketPair(
-    operation: (serverSocket: WebSocket) => Promise<void>
+    operation: (serverSocket: WebSocket, client: WebSocket) => Promise<void>
 ): Promise<void> {
     const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
     const accepted = new Promise<WebSocket>((resolve) =>
@@ -115,11 +119,155 @@ async function withWebSocketPair(
             client.once("open", resolve);
             client.once("error", reject);
         });
-        await operation(await accepted);
+        await operation(await accepted, client);
     } finally {
         client.terminate();
         await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+}
+
+async function withRateAccountingSockets(
+    operation: (
+        manager: P2PManager,
+        socket: WebSocket,
+        client: WebSocket
+    ) => Promise<void>
+) {
+    await withRuntimeRpc(async (sdk) => {
+        const host = [...sdk.roots].find(
+            (root) => root instanceof P2pRuntimeHostRoot
+        );
+        if (!host) throw new Error("Expected the real SDK host");
+        const manager = host.hostRpc.requireManager();
+        await withWebSocketPair((socket, client) =>
+            operation(manager, socket, client)
+        );
+    });
+}
+
+export async function assertRejectedFrameAccounting(
+    kind: "malformed" | "oversized"
+) {
+    await withRateAccountingSockets(async (manager, socket, client) => {
+        const transport = new LocalTransport(socket, manager.rpcRouter);
+        const frame =
+            kind === "oversized"
+                ? "x".repeat(MAX_RPC_FRAME_BYTES + 1)
+                : JSON.stringify("é");
+        const before = manager.rpcRateLimiter.snapshot();
+        try {
+            client.send(frame);
+            await waitFor(() => transport.isClosed);
+            const after = manager.rpcRateLimiter.snapshot();
+            expect(
+                after.optional.receive.demand - before.optional.receive.demand
+            ).to.equal(Buffer.byteLength(frame));
+            expect(after.optional.receive.dropped).to.equal(
+                before.optional.receive.dropped
+            );
+            expect(after.optional.execute).to.deep.equal(
+                before.optional.execute
+            );
+            expect(after.critical).to.deep.equal(before.critical);
+        } finally {
+            transport.close(true);
+        }
+    });
+}
+
+export async function assertAcknowledgmentRateAccounting() {
+    await withRateAccountingSockets(async (manager, socket, client) => {
+        const service = manager.localRpc.initHandshakeService;
+        const first = new LocalTransport(socket, manager.rpcRouter);
+        const second = new LocalTransport(client, manager.rpcRouter);
+        try {
+            const before = manager.rpcRateLimiter.snapshot();
+            service.initHandshake(first);
+            await waitFor(() => service.didReceiveAck(second));
+            // The second transport has its peer's ack before its own challenge completes.
+            service.initHandshake(second);
+            await waitFor(() => service.didReceiveAck(first));
+            const after = manager.rpcRateLimiter.snapshot();
+            expect(
+                after.critical.send.admitted - before.critical.send.admitted
+            ).to.equal(6);
+            expect(
+                after.critical.receive.admitted -
+                    before.critical.receive.admitted
+            ).to.equal(6);
+            expect(
+                after.critical.execute.demand - before.critical.execute.demand
+            ).to.equal(4);
+            expect(manager.rpcRouter.pendingRequestCount).to.equal(0);
+        } finally {
+            first.close(true);
+            second.close(true);
+        }
+    });
+}
+
+export async function assertGuardRateAccounting() {
+    await withRateAccountingSockets(async (manager, socket) => {
+        const transport = new LocalTransport(socket, manager.rpcRouter);
+        try {
+            const before = manager.rpcRateLimiter.snapshot();
+            const frame = serializeRpc({
+                service: "isForkDisputedService",
+                method: "onDisputeAcknowledgmentRequest",
+                params: [
+                    manager.stateManager.channelId,
+                    manager.stateManager.forkId
+                ],
+                requestId: "before-proof"
+            });
+            await manager.rpcRouter.onRpc(frame, transport);
+            const after = manager.rpcRateLimiter.snapshot();
+            expect(transport.isClosed).to.equal(true);
+            expect(
+                after.optional.receive.demand - before.optional.receive.demand
+            ).to.equal(Buffer.byteLength(frame));
+            expect(after.optional.execute).to.deep.equal(
+                before.optional.execute
+            );
+            expect(after.critical.execute).to.deep.equal(
+                before.critical.execute
+            );
+        } finally {
+            transport.close(true);
+        }
+    });
+}
+
+export async function assertHandshakeRateAccounting() {
+    await withRateAccountingSockets(async (manager, socket, client) => {
+        const initiating = new LocalTransport(socket, manager.rpcRouter);
+        const responding = new LocalTransport(client, manager.rpcRouter);
+        try {
+            const before = manager.rpcRateLimiter.snapshot();
+            await manager.remoteRpc.initHandshakeService
+                .onInitHandshakeRequest(
+                    ethers.hexlify(ethers.randomBytes(32)),
+                    Clock.getTimeInSeconds()
+                )
+                .request(initiating);
+            const after = manager.rpcRateLimiter.snapshot();
+            expect(manager.rpcRouter.pendingRequestCount).to.equal(0);
+            expect(
+                after.critical.send.admitted - before.critical.send.admitted
+            ).to.equal(2);
+            expect(
+                after.critical.receive.admitted -
+                    before.critical.receive.admitted
+            ).to.equal(2);
+            expect(
+                after.critical.execute.demand - before.critical.execute.demand
+            ).to.equal(1);
+            expect(after.optional).to.deep.equal(before.optional);
+        } finally {
+            initiating.close(true);
+            responding.close(true);
+        }
+    });
 }
 
 export async function assertNetworkClosedAdmission(): Promise<void> {
@@ -433,4 +581,218 @@ export async function assertDisposedManagerLateTransport(): Promise<void> {
             }
         });
     });
+}
+
+export function readRates(h: MathPeerTestHarness, index: number) {
+    return h.execOnHost(h.getPeer(index), (sm) =>
+        sm.p2pManager.rpcRateLimiter.snapshot()
+    );
+}
+
+export async function disconnectPair(
+    h: MathPeerTestHarness,
+    from: number,
+    to: number
+) {
+    const sender = h.getPeer(from);
+    const receiver = h.getPeer(to);
+    await Promise.all([
+        h
+            .control(sender)
+            .network.blacklistAndDisconnectPeerByAddress(receiver.address)
+            .request(),
+        h
+            .control(receiver)
+            .network.blacklistAndDisconnectPeerByAddress(sender.address)
+            .request()
+    ]);
+}
+
+async function restoreParticipantPair(
+    h: MathPeerTestHarness,
+    from: number,
+    to: number
+) {
+    await h.network.restorePairDiscovery(from, to);
+    // Harness discovery reselects the channel, clearing both membership caches.
+    await Promise.all(
+        [from, to].map(async (index) => {
+            const other = h.getPeer(index === from ? to : from);
+            const eligibility = await h.execOnHost(
+                h.getPeer(index),
+                (sm, args) =>
+                    sm.membershipService.resolveSourceEligibility(args.address),
+                { address: other.address }
+            );
+            expect(eligibility).to.equal(SourceEligibility.ELIGIBLE);
+        })
+    );
+}
+
+/** Stop just before one side publishes its peer address, with the other side ready to send. */
+export async function reconnectBeforeProof(
+    h: MathPeerTestHarness,
+    from: number,
+    to: number
+) {
+    const sender = h.getPeer(from);
+    const receiver = h.getPeer(to);
+    const release = await h.rpcStub.holdHandshakeFinalization(to);
+    const initial = await readRates(h, to);
+    await restoreParticipantPair(h, from, to);
+    await h.rpc.waitForHandshakeCompleted(from, receiver.address);
+    await waitFor(async () => {
+        const current = await readRates(h, to);
+        return (
+            current.critical.execute.demand >=
+                initial.critical.execute.demand + 2 &&
+            current.running.critical === 0
+        );
+    }, h.event.protocolEventTimeoutMs());
+    const before = await readRates(h, to);
+    return {
+        before,
+        async replay() {
+            try {
+                await waitFor(
+                    async () =>
+                        (await readRates(h, to)).optional.receive.demand >
+                        before.optional.receive.demand,
+                    h.event.protocolEventTimeoutMs()
+                );
+                const held = await readRates(h, to);
+                expect(held.critical.execute).to.deep.equal(
+                    before.critical.execute
+                );
+                expect(held.optional.execute).to.deep.equal(
+                    before.optional.execute
+                );
+                expect(
+                    held.optional.receive.admitted -
+                        before.optional.receive.admitted
+                ).to.equal(1);
+            } finally {
+                await release();
+            }
+            await h.rpc.waitForHandshakeCompleted(to, sender.address);
+        }
+    };
+}
+
+export async function assertParticipantRequestAccounting(
+    kind: "dispute" | "spectate" | "deferred"
+) {
+    const h = MathTestSession.getHarness();
+    if (kind === "spectate") await h.lifecycle.start(2, 1);
+    else {
+        await h.lifecycle.start(3, 2);
+        // The automatic dispute broadcast must not consume the first request for this pair.
+        await disconnectPair(h, 2, 0);
+        await h.byzantine.submitDoubleSignBlock(1);
+        await h.assert.dispute.committedWait();
+        if (kind === "dispute") {
+            await restoreParticipantPair(h, 2, 0);
+            await Promise.all([
+                h.rpc.waitForHandshakeCompleted(2, h.getPeer(0).address),
+                h.rpc.waitForHandshakeCompleted(0, h.getPeer(2).address)
+            ]);
+        }
+    }
+    const sender = h.getPeer(kind === "spectate" ? 1 : 2);
+    const receiver = h.getPeer(0);
+    const window =
+        kind === "deferred"
+            ? await reconnectBeforeProof(h, sender.index, receiver.index)
+            : undefined;
+    const before = window?.before ?? (await readRates(h, receiver.index));
+    const result = h.execOnHost(
+        sender,
+        async (sm, args) => {
+            const rpc = sm.p2pManager.remoteRpc;
+            if (args.kind === "spectate") {
+                const proof = await rpc.spectateService
+                    .onSpectateRequest({ channelId: sm.channelId })
+                    .request(args.address);
+                return "encodedSyncPayload" in proof;
+            }
+            return rpc.isForkDisputedService
+                .onDisputeAcknowledgmentRequest(sm.channelId, sm.forkId)
+                .request(args.address);
+        },
+        { kind, address: receiver.address }
+    );
+    const [accepted] = await Promise.all([result, window?.replay()]);
+    expect(accepted).to.equal(true);
+    const after = await readRates(h, receiver.index);
+    expect(
+        after.critical.execute.demand - before.critical.execute.demand
+    ).to.equal(1);
+    expect(
+        after.critical.send.admitted - before.critical.send.admitted
+    ).to.equal(1);
+    expect(after.critical.send.demand).to.be.greaterThan(
+        before.critical.send.demand
+    );
+    expect(
+        after.critical.receive.admitted - before.critical.receive.admitted
+    ).to.equal(window ? 0 : 1);
+    expect(after.optional.send).to.deep.equal(before.optional.send);
+    expect(after.optional.execute).to.deep.equal(before.optional.execute);
+    if (window)
+        expect(
+            after.optional.receive.admitted - before.optional.receive.admitted
+        ).to.equal(1);
+    else expect(after.optional.receive).to.deep.equal(before.optional.receive);
+    expect(after.running).to.deep.equal({ critical: 0, optional: 0 });
+}
+
+export async function assertGuestAccounting(kind: "block" | "ack") {
+    const h = MathTestSession.getHarness();
+    await h.lifecycle.start(2, 1);
+    const guest = await h.join.addSpectatorWait();
+    await h.assert.sync.peersInSyncWait();
+    // An unknown source also starts a sync. Separate that response from the tested receipt.
+    const release =
+        kind === "block"
+            ? await h.rpcStub.holdSpectateResponses(guest.index)
+            : undefined;
+    try {
+        const before = await readRates(h, 0);
+        await h.execOnHost(
+            h.getPeer(guest.index),
+            (sm, args) => {
+                const rpc = sm.p2pManager.remoteRpc;
+                if (args.kind === "ack")
+                    rpc.initHandshakeService
+                        .onInitHandshakeAck()
+                        .sendOne(args.address);
+                else
+                    rpc.stateTransitionService
+                        .onBlockConfirmation(
+                            sm.storage.blocks.getLatestBlock(sm.forkId)!
+                                .blockConfirmationStruct
+                        )
+                        .sendOne(args.address);
+            },
+            { kind, address: h.getPeer(0).address }
+        );
+        await waitFor(async () => {
+            const current = await readRates(h, 0);
+            return (
+                current.optional.execute.demand >
+                    before.optional.execute.demand &&
+                current.running.optional === 0
+            );
+        }, h.event.protocolEventTimeoutMs());
+        const after = await readRates(h, 0);
+        expect(
+            after.optional.receive.admitted - before.optional.receive.admitted
+        ).to.equal(1);
+        expect(
+            after.optional.execute.demand - before.optional.execute.demand
+        ).to.equal(1);
+        expect(after.critical).to.deep.equal(before.critical);
+    } finally {
+        await release?.();
+    }
 }

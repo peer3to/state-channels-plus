@@ -128,12 +128,10 @@ histories.
 
 ## OQ-6-4JPNE5 — P2P gossip rate limiting
 
-No gossip rate-limiting policy is designed yet. Needed: the unit of limiting, identity/peer scope,
-burst behavior, queue and backpressure rules, prioritization of protocol-critical messages,
-consequences of exceeding limits, and interaction with retries, offline peers, and transport
-differences — without preventing honest recovery, block confirmation, or dispute escalation. The
-thresholds and enforcement mechanism are unresolved engineering work, required before the P2P
-security model is complete.
+[`REQ-RPC-5-CV1R1Y` (Resource bounds)](peer-communication/rpc.md#req-rpc-5-cv1r1y) separates observational accounting
+from refusal of explicitly disposable traffic. The supported device and workload profiles,
+safe limits for mandatory work, recovery across outages and a compatible feedback signal
+remain open. A bound on intake alone cannot bound retained work without a proven residence time.
 
 **Engineer direction (2026-08-10):** enforcement lives in a **single, central rate limiter at
 the RPC level**, shared across all RPC services (possibly scoped per peer) — deliberately not
@@ -141,8 +139,8 @@ per-service limits — so one clean mechanism protects everything. This limiter 
 bounds the pre-execution block queue: a finite admission rate times the fixed entry lifetime
 gives a bounded queue, so the queue needs no cap of its own
 ([`REQ-BLOCK-PIPE-5-WJ31RG` (Pre-execution merge layer)](block-progression/block-processing.md#req-block-pipe-5-wj31rg)). Still open:
-the thresholds, burst/backpressure behavior, prioritization, and whether an additional fixed
-per-peer limit is wanted. Implementation is required before production.
+the thresholds and proof that recovery and honest delivery fit within them. The production
+policy must cover work continuing after dispatch.
 
 <a id="oq-7-m5g9m3"></a>
 

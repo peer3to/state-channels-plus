@@ -3,6 +3,7 @@ import type { RpcResponse } from "./Rpc";
 
 export interface RpcServiceContract<TTransport = any> {
     readonly router: object;
+    bestEffortCost?(method: string): number | undefined;
     createRPCMethods(transport: TTransport): object;
     runRPC(rpc: Rpc, transport: TTransport): Promise<boolean>;
 }

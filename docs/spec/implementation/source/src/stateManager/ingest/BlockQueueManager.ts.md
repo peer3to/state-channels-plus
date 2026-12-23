@@ -4,6 +4,8 @@
 
 ## Requirements
 
+- [`REQ-RPC-5-CV1R1Y` (Resource bounds)](../../../../../specification/peer-communication/rpc.md#req-rpc-5-cv1r1y)
+  Partial: entries with network sources charge one shared attempt at scheduling. Execution and stored signature merges remain mandatory even when credit runs out ([`OQ-6-4JPNE5` (P2P gossip rate limiting)](../../../../../specification/open-questions.md#oq-6-4jpne5)).
 - [`REQ-BLOCK-PIPE-1-SS24D1` (Unified work item)](../../../../../specification/block-progression/block-processing.md#req-block-pipe-1-ss24d1)
 - [`REQ-BLOCK-PIPE-4-CF52J6` (Recovery without bypass)](../../../../../specification/block-progression/block-processing.md#req-block-pipe-4-cf52j6)
 - [`REQ-BLOCK-PIPE-5-WJ31RG` (Pre-execution merge layer)](../../../../../specification/block-progression/block-processing.md#req-block-pipe-5-wj31rg)
@@ -25,8 +27,8 @@
 
 Intake gates, lifetime and drain scheduling
 
-- Setup: Ingest across channel/fork/dup/dead-fork cases and past blocks at empty or stored heights below the next height; expire entries in each state; hold a sync while queued copies wait on the unsynced fork, queue timeouts suppressed
-- Oracle: Gates apply in order; after a dequeued entry runs, the next eligible height applies without its queue timeout; lifetime fixed under duplicates/restores; a probed source is kept when its same-fork proof carries the block or a verified successor makes the old-fork absence inconclusive; admitted-source expiry probes remain separate from ordinary unknown-source sync; a block at an empty height below the next height is dropped with no effect while a stored one still merges
+- Setup: Ingest across channel/fork/dup/dead-fork cases and past blocks at empty or stored heights below the next height; expire entries in each state; hold a sync while queued copies wait on the unsynced fork, queue timeouts suppressed. Deliver duplicate network copies before a failing validation read.
+- Oracle: Gates apply in order; after a dequeued entry runs, the next eligible height applies without its queue timeout; lifetime fixed under duplicates/restores; a probed source is kept when its same-fork proof carries the block or a verified successor makes the old-fork absence inconclusive; admitted-source expiry probes remain separate from ordinary unknown-source sync; a block at an empty height below the next height is dropped with no effect while a stored one still merges. A merged attempt releases its slot on restore.
 
 - [ ] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P1` — gate order
 - [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P2` — lifetime never extends
@@ -77,3 +79,6 @@ Intake gates, lifetime and drain scheduling
 - [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P64` — the queue executor's drain check passes and the block validation's disputed-fork check fails: the dequeued block goes back to the queue under its queue timeout, and the executor does not throw
 - [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P65` — a queue timeout's stale-fork check fails after its disputed-fork check passed: the block goes back to the queue and the timeout runs again after the recheck delay, whose check passes
 - [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P66` — the queue executor's block confirmation fails with an error that is no failed chain read of the ingest gate: the dequeued block stays out of the queue and the executor throws, as before
+- [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P67` — charges one shared attempt for duplicate confirmations and releases it on restore
+- [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P68` — applies a sourceless proof block without charging scheduled network work
+- [x] `UNIT-TEST-BLOCK-QUEUE-MANAGER-1-YWS2D2.P69` — charges a late network copy of a stored block once and releases the merge slot

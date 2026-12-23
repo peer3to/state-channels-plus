@@ -13,7 +13,7 @@ Inbound frames reach an endpoint only over an authenticated session, and a rejec
 - [x] `INTEGRATION-TEST-RPC-2-PBZ4QY.P1` — authenticated dispatch
 - [x] `INTEGRATION-TEST-RPC-2-PBZ4QY.P2` — pre-auth rejection
 - [x] `INTEGRATION-TEST-RPC-2-PBZ4QY.P3` — crafted endpoint isolation
-- [x] `INTEGRATION-TEST-RPC-2-PBZ4QY.P4` — multibyte oversized offender isolation
+- [x] `INTEGRATION-TEST-RPC-2-PBZ4QY.P4` — multibyte oversized offender isolation with one oversized receipt and no limiter drop
 
 ## INTEGRATION-TEST-RPC-3-ZKFXGT
 
@@ -77,9 +77,28 @@ Each service authorizes its senders and rejects replayed or concurrent duplicate
 - [x] `INTEGRATION-TEST-RPC-6-009EGG.P8` — block merge
 - [x] `INTEGRATION-TEST-RPC-6-009EGG.P9` — sync concurrency
 
+## INTEGRATION-TEST-RPC-7-WNN0CC
+
+Preserve delivery obligations while limiting disposable calls across the network boundary.
+
+- Setup: Send two individually affordable copies from each of two peers to the same receiver. Use authenticated peers with a bounded custom notification and separate send, receive and execution limits. Include a loopback call and a three-peer block with a one-byte observation budget. Rotate all six writers while every participant broadcasts a disposable notification above its execution allowance. Exhaust fixed execution credit and wait for refill. Send undeclared notifications over one-unit budgets. Delay authentication on one side during a rotation.
+- Oracle: Only excess disposable copies disappear. Counters identify the refusing stage. Replies and the complete set of signatures still arrive. Each view agrees on all six hashes and authors, and both queue attempts and stored merges run to settlement. During pressure, a remote request still resolves. After refill only the new notification arrives.
+- Specification: [`REQ-RPC-5-CV1R1Y` (Resource bounds)](../../../../../specification/peer-communication/rpc.md#req-rpc-5-cv1r1y)
+
+- [x] `INTEGRATION-TEST-RPC-7-WNN0CC.P1` — delivers a best-effort frame exactly at the UTF-8 send bound and drops the larger copy
+- [x] `INTEGRATION-TEST-RPC-7-WNN0CC.P2` — refuses an oversized optional receipt while preserving the next reply on the same connection
+- [x] `INTEGRATION-TEST-RPC-7-WNN0CC.P3` — skips over-budget execution without blocking loopback or a remote request
+- [x] `INTEGRATION-TEST-RPC-7-WNN0CC.P4` — finalizes with all three signatures despite optional drops and over-budget confirmations
+- [x] `INTEGRATION-TEST-RPC-7-WNN0CC.P5` — releases execution occupancy after a rejected peer request
+- [x] `INTEGRATION-TEST-RPC-7-WNN0CC.P6` — finalizes a six-peer rotation while every participant exceeds optional execution credit
+- [x] `INTEGRATION-TEST-RPC-7-WNN0CC.P7` — resumes disposable delivery after execution credit refills without replaying a drop
+- [x] `INTEGRATION-TEST-RPC-7-WNN0CC.P8` — admits each sender at its execution bound and drops the next affordable notification
+- [x] `INTEGRATION-TEST-RPC-7-WNN0CC.P9` — delivers undeclared notifications and their replies even when all optional budgets run out
+- [x] `INTEGRATION-TEST-RPC-7-WNN0CC.P10` — finalizes a rotation with every signer after a deferred confirmation spends critical execution
+
 ## Gaps
 
 - [`REQ-RPC-1-FF89Z0` (Typed wire contract)](../../../../../specification/peer-communication/rpc.md#req-rpc-1-ff89z0)
   Partial: neither the `Rpc` envelope nor `InitHandshakeService` carries a protocol version, so an incompatible peer's messages fail through downstream decode or validation errors rather than one deterministic refusal ([`OQ-34-FY08V2` (RPC boundary decisions)](../../../../../specification/open-questions.md#oq-34-fy08v2)).
 - [`REQ-RPC-5-CV1R1Y` (Resource bounds)](../../../../../specification/peer-communication/rpc.md#req-rpc-5-cv1r1y)
-  Missing: `ANetworkRpcService` dispatches every authorized request with no central pending-count, aggregate, per-peer, proof-work or signaling-work bound ([`OQ-6-4JPNE5` (P2P gossip rate limiting)](../../../../../specification/open-questions.md#oq-6-4jpne5)).
+  Partial: `ANetworkRpcService.runRPC` limits explicitly disposable notifications. Pending requests, proof construction, signaling work and required delivery remain without a hard rate bound ([`OQ-6-4JPNE5` (P2P gossip rate limiting)](../../../../../specification/open-questions.md#oq-6-4jpne5)).
