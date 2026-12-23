@@ -151,7 +151,8 @@ describe("E2E: lobby matching", function () {
         );
 
         await h.transition.advanceState({ count: 1 });
-        await h.assert.sync.blockHeight({ expectedHeight: 0 });
+        // block one, the first produced block after genesis block zero
+        await h.assert.sync.blockHeight({ expectedHeight: 1 });
     });
 
     it("keeps two caller-supplied lobby topics isolated", async function () {
@@ -919,7 +920,7 @@ describe("E2E: lobby matching", function () {
         }
     });
 
-    it("delivers block #0 of a lobby-opened channel over P2P before the lobby session ends", async function () {
+    it("delivers block #1 of a lobby-opened channel over P2P before the lobby session ends", async function () {
         const h = TestSession.getHarness();
         await h.setup(2, { autoConnect: false });
         const topic = ethers.id("e2e-lobby-first-block-over-p2p");
@@ -960,7 +961,8 @@ describe("E2E: lobby matching", function () {
             ).to.equal(true);
 
             await h.transition.advanceState({ count: 1 });
-            await h.assert.sync.blockHeight({ expectedHeight: 0 });
+            // block one, the first produced block after genesis block zero
+            await h.assert.sync.blockHeight({ expectedHeight: 1 });
             // A block that only reached the peer through the chain fallback
             // had its author post calldata first.
             expect(
@@ -1041,8 +1043,7 @@ describe("E2E: lobby matching", function () {
                 async (stateManager, args) =>
                     stateManager.eventHandler.onStateSnapshotUpdated(
                         args.channelId,
-                        args.snapshot,
-                        { blockNumber: 1, logIndex: 1 }
+                        args.snapshot
                     ),
                 {
                     channelId: ethers.id("stale-closed-channel"),

@@ -689,7 +689,7 @@ async function withBlockNumberFailingProxy<T>(
     }
 }
 
-export async function assertIsolatedRecoveryOutlivesFailedBlockNumberRead(): Promise<void> {
+export async function assertIsolatedSendFailsOnFailedBlockNumberRead(): Promise<void> {
     await withIsolatedHardhatNode(async (nodeProvider) => {
         const funded = await fundedWallet(nodeProvider);
         const gasPrice = (await nodeProvider.getFeeData()).gasPrice!;
@@ -709,38 +709,37 @@ export async function assertIsolatedRecoveryOutlivesFailedBlockNumberRead(): Pro
                     gasLimit: EXPLICIT_GAS_LIMIT
                 };
 
-                // The broadcast's own block-number read fails while the node
-                // accepts the raw transaction sent with it, so the broadcast
-                // rejects and the manager must recover what the node holds.
+                // The block-number read fails while the node accepts the raw
+                // transaction sent with it.
                 proxy.failNextBlockNumber();
-                const recovered = await manager.sendTransaction(call);
+                await expect(manager.sendTransaction(call)).to.be.rejectedWith(
+                    "injected eth_blockNumber failure"
+                );
 
                 expect(
                     proxy.injectedFailures(),
-                    "the broadcast's block-number read was failed"
+                    "the block-number read was failed"
                 ).to.equal(1);
-                const held = await nodeProvider.getTransaction(recovered.hash);
-                expect(held, "the node holds the recovered transaction").to.not
-                    .be.null;
-                expect(held!.from).to.equal(sender.address);
+                expect(
+                    await nodeProvider.getTransactionCount(
+                        sender.address,
+                        "pending"
+                    ),
+                    "the node holds the transaction"
+                ).to.equal(1);
                 // ethers caches the failed read for 250ms; wait past it so the
-                // caller's own wait reads a fresh block number.
+                // next send reads a fresh block number.
                 await new Promise((resolve) =>
                     setTimeout(resolve, BACKGROUND_MINE_INTERVAL_MS)
                 );
-                const receipt = await recovered.wait();
-                expect(
-                    receipt!.status,
-                    "the recovered transaction mined"
-                ).to.equal(1);
                 const next = await manager.sendTransaction({
                     ...call,
-                    data: ethers.id("sentAfterTheRecovery()").slice(0, 10)
+                    data: ethers.id("sentAfterTheFailedRead()").slice(0, 10)
                 });
                 expect(
                     next.nonce,
-                    "the manager kept the nonce after the recovery"
-                ).to.equal(recovered.nonce + 1);
+                    "the held transaction's nonce is kept"
+                ).to.equal(1);
                 await next.wait();
             }
         );

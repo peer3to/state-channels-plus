@@ -2,6 +2,7 @@
 import StateSnapshot from "@/models/StateSnapshot";
 import { Codec, Type } from "@/utils";
 import type { MathPeerTestHarness } from "@test/fixtures/MathPeerTestHarness";
+import { suppressTimeoutChecks } from "@test/fixtures/OlderDisputeStaging";
 import { waitFor } from "@test/utils/waitFor";
 import { id } from "ethers";
 
@@ -194,6 +195,12 @@ export async function raceJoinPastTwoLandingJoins(
     const first = await addSpectator();
     const second = await addSpectator();
     await h.assert.sync.peersInSyncWait();
+    // nobody authors while the joins land: that idle time must open no
+    // participant timeout
+    await suppressTimeoutChecks(
+        h,
+        h.peers.map(({ index }) => index)
+    );
     const releaseJoiner = await h.rpcStub.holdMembershipSubmission(
         joiner.index,
         "joinChannel"

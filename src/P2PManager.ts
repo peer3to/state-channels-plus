@@ -5,7 +5,7 @@ import type {
 import RemoteRpcProxy, {
     RemoteRpcProxyType
 } from "./rpc/network/RemoteRpcProxy";
-import { Address, ChecksumAddress, PeerKey } from "./types/types";
+import { Address, PeerKey } from "./types/types";
 import { runCleanup, runCleanupSync } from "./utils/runCleanup";
 import { DoubleSignatureReport, onDoubleSignature } from "@/cache";
 import { DisconnectPolicy, DisconnectTier } from "@/DisconnectPolicy";
@@ -14,7 +14,7 @@ import Holepunch from "@/Holepunch";
 import type PeerProfile from "@/PeerProfile";
 import ProfileManager from "@/ProfileManager";
 import MainRpcService from "@/rpc/network/MainRpcService";
-import { SyncResult } from "@/rpc/network/services/spectate/SpectateService";
+import InitialSync from "@/rpc/network/services/spectate/InitialSync";
 import { NetworkRpcRouter } from "@/rpc/router/NetworkRpcRouter";
 import type StateManager from "@/stateManager";
 import { SourceEligibility } from "@/stateManager/membership/MembershipService";
@@ -27,7 +27,6 @@ import {
 } from "@/transport";
 import { isNetworkTransport } from "@/transport/NetworkTransport";
 import { Status } from "@/types";
-import { isEngagedStatus } from "@/types/flags";
 import {
     DebugProxy,
     DetachedPromises,
@@ -63,29 +62,7 @@ class P2PManager<TCustomRpc extends MainRpcService = MainRpcService> {
     // Removes this manager's double-signature handler from the thread-wide
     // signer recovery cache on dispose.
     private readonly unsubscribeDoubleSignature: () => void;
-    private initialSyncStarted = false;
-    private initialSyncSettled = false;
-    // Remembered so a wait created after settlement (the status left OPENED
-    // before the discovery join) resolves at once instead of never.
-    private initialSyncOutcome = false;
-    private initialSyncPromise?: Promise<boolean>;
-    private resolveInitialSync?: (success: boolean) => void;
-    // Bounds the wait for the first cooperating participant handshake. An
-    // observer that never reaches a sync request must not wait forever.
-    private initialSyncDeadline?: ReturnType<typeof setTimeout>;
-    // Completed handshakes still in their participant check or the sync it
-    // starts. One running holds an elapsed initial-sync deadline.
-    private participantChecksInFlight = 0;
-    private isInitialSyncDeadlineHeld = false;
-    // Participants that answered they are still in their own initial sync,
-    // each with its pending re-ask (undefined once it fired).
-    private readonly syncingPeerRetries = new Map<
-        ChecksumAddress,
-        ReturnType<typeof setTimeout> | undefined
-    >();
-    // Participants checked while another initial sync request ran: the ones
-    // to sync from when that request's peer answers it is still syncing.
-    private readonly waitingParticipants = new Set<ChecksumAddress>();
+    private readonly initialSync: InitialSync;
 
     /**
      * `signer` must be deterministic (RFC 6979, as ethers wallets are): one
@@ -135,22 +112,7 @@ class P2PManager<TCustomRpc extends MainRpcService = MainRpcService> {
         this.loopbackTransport = new LoopbackTransport(this.self.rpcRouter);
         this.holepunch = new Holepunch(this.self);
 
-        // Settle the initial-sync wait when the runtime leaves OPENED for any
-        // reason other than the sync request itself: chain genesis moves the
-        // status.
-        this.stateManager.events.on(
-            "p2pEventHooks",
-            "onStatusChanged",
-            (oldStatus, newStatus) => {
-                if (
-                    oldStatus !== Status.OPENED ||
-                    newStatus === Status.OPENED
-                ) {
-                    return;
-                }
-                this.settleInitialSync(isEngagedStatus(newStatus));
-            }
-        );
+        this.initialSync = new InitialSync(this.self);
         this.stateManager.events.on(
             "p2pEventHooks",
             "handshakeCompleted",
@@ -162,6 +124,7 @@ class P2PManager<TCustomRpc extends MainRpcService = MainRpcService> {
         );
         return this.self;
     }
+
     // Cuts the network: every transport closes in this call, and only the
     // discovery teardown runs after it.
     public dispose(): Promise<void> {
@@ -182,231 +145,6 @@ class P2PManager<TCustomRpc extends MainRpcService = MainRpcService> {
         return this.disposalPromise !== undefined;
     }
 
-    /**
-     * Blacklists the signer of a detected double signature. The signer is the
-     * offender, never the peer that relayed it; this node never blacklists
-     * itself. Only signers the membership cache currently knows as eligible
-     * are blacklisted, so throwaway keys cannot grow the blacklist. Runs
-     * inside signer recovery, so it never throws.
-     */
-    private onDoubleSignature(report: DoubleSignatureReport): void {
-        try {
-            if (
-                addressesEqual(report.signer, this.stateManager.signerAddress)
-            ) {
-                this.logger.error(
-                    "Double signature under this node's own key; the signer is non-deterministic or the key is used elsewhere",
-                    LoggerUtils.getDoubleSignatureMetadata(report, true)
-                );
-                return;
-            }
-            const eligibility =
-                this.stateManager.membershipService.getCachedSourceEligibility(
-                    report.signer
-                );
-            if (eligibility !== SourceEligibility.ELIGIBLE) {
-                this.logger.debug(
-                    "Double signature by a non-eligible signer; ignoring",
-                    {
-                        ...LoggerUtils.getDoubleSignatureMetadata(report),
-                        eligibility: SourceEligibility[eligibility]
-                    }
-                );
-                return;
-            }
-            this.logger.warn(
-                "Double signature detected; blacklisting the signer",
-                LoggerUtils.getDoubleSignatureMetadata(report, true)
-            );
-            this.disconnectAndBlacklistPeerByEvmAddress(
-                report.signer,
-                "double signature"
-            );
-        } catch (error) {
-            this.logger.error("Failed to handle a double signature", {
-                ...LoggerUtils.getDoubleSignatureMetadata(report),
-                error: errorMessage(error)
-            });
-        }
-    }
-
-    private async onHandshakeCompleted(peerAddress: Address): Promise<void> {
-        const stateManager = this.stateManager;
-        const transport =
-            this.profileManager.getTransportByEvmAddress(peerAddress);
-        if (!transport || transport.isClosed) return;
-
-        const status = stateManager.status;
-        const isChannelOpened = status === Status.OPENED;
-        if (this.localRpc.lobbyMatchingService.rendezvousTopic) {
-            // Lobby transports stay outside the ordinary connection set until
-            // matching commits one peer. The lobby service owns their complete
-            // lifecycle and promotes only the selected profile.
-            const profile =
-                this.profileManager.getProfileByEvmAddress(peerAddress);
-            for (const lobbyTransport of profile?.getLiveTransports() ?? [
-                transport
-            ]) {
-                if (
-                    this.localRpc.lobbyMatchingService.isHandedOffTransport(
-                        lobbyTransport
-                    )
-                ) {
-                    continue;
-                }
-                this.localRpc.lobbyMatchingService.onAuthenticatedTransport(
-                    lobbyTransport
-                );
-            }
-            return;
-        }
-
-        this.addConnection(transport);
-
-        if (isChannelOpened) {
-            await this.syncIfParticipant(peerAddress, transport);
-            // a check cut by teardown reports no connection
-            if (transport.isClosed) return;
-        }
-
-        stateManager.p2pEventHooks.onConnection?.(peerAddress, isChannelOpened);
-    }
-
-    private async syncIfParticipant(
-        peerAddress: Address,
-        transport: NetworkTransport
-    ): Promise<void> {
-        const stateManager = this.stateManager;
-        this.participantChecksInFlight += 1;
-        try {
-            // read the chain: it excludes slashed peers, and a stale answer
-            // would let the peer's own slash recovery cut the initial sync
-            // it depends on
-            const isPeerParticipant =
-                await stateManager.stateChannelManagerContract.canParticipateInDisputes(
-                    stateManager.channelId,
-                    peerAddress
-                );
-            if (transport.isClosed) return;
-            if (isPeerParticipant) {
-                await this.syncConnectedParticipant(peerAddress);
-            } else {
-                this.logger.debug(
-                    `Skipping sync after handshake with peer ${peerAddress} - not a participant`
-                );
-            }
-        } catch (error) {
-            // a read or sync cut by teardown is no failure; any other is
-            // fatal: the protocol assumes a working RPC connection
-            if (transport.isClosed) return;
-            this.logger.error(
-                "Participant read or sync after handshake failed",
-                {
-                    peerAddress,
-                    error: errorMessage(error)
-                }
-            );
-            throw error;
-        } finally {
-            this.participantChecksInFlight -= 1;
-            // An elapsed deadline this check held fires once no check or sync runs.
-            if (this.isInitialSyncDeadlineHeld)
-                this.expireInitialSyncDeadline();
-        }
-    }
-
-    private async syncConnectedParticipant(
-        peerAddress: Address
-    ): Promise<void> {
-        if (this.initialSyncStarted) {
-            this.waitingParticipants.add(getChecksumAddress(peerAddress));
-            return;
-        }
-        this.initialSyncStarted = true;
-        const stateManager = this.stateManager;
-        const result = await this.localRpc.spectateService.requestSync(
-            peerAddress,
-            stateManager.channelId
-        );
-        if (result === SyncResult.ResponderSyncing) {
-            this.onResponderSyncing(peerAddress);
-            return;
-        }
-        const success = result === SyncResult.Synced;
-        // A result that lands after the chain already supplied the state is
-        // stale: the wait settled through the status hook and a late false
-        // must not abort an already synced runtime.
-        if (this.initialSyncSettled || stateManager.status !== Status.OPENED) {
-            this.settleInitialSync(success);
-            return;
-        }
-        if (!success) stateManager.abort();
-        this.settleInitialSync(success);
-    }
-
-    /**
-     * The participant has no state to prove yet: no failure. Sync from a
-     * participant checked meanwhile now, and ask this one again after half a
-     * window (twice within the deadline). A participant answering this for the
-     * first time re-arms the deadline, so the wait stays bounded and a table
-     * with no usable participant aborts.
-     */
-    private onResponderSyncing(peerAddress: Address): void {
-        this.initialSyncStarted = false;
-        const stateManager = this.stateManager;
-        if (this.initialSyncSettled || stateManager.status !== Status.OPENED)
-            return;
-        const syncingPeer = getChecksumAddress(peerAddress);
-        if (!this.syncingPeerRetries.has(syncingPeer)) {
-            this.armInitialSyncDeadline();
-        }
-        const pendingRetry = this.syncingPeerRetries.get(syncingPeer);
-        if (pendingRetry) stateManager.timeoutManager.cancelTask(pendingRetry);
-        this.syncingPeerRetries.set(
-            syncingPeer,
-            stateManager.timeoutManager.scheduleTask(
-                () => this.askSyncingPeerAgain(syncingPeer),
-                (stateManager.timeConfig.agreementTime * 1000) / 2,
-                "P2PManager - ask a syncing participant again"
-            )
-        );
-        const waiting = [...this.waitingParticipants];
-        this.waitingParticipants.clear();
-        for (const participant of waiting) {
-            if (participant === syncingPeer) continue;
-            const transport =
-                this.profileManager.getTransportByEvmAddress(participant);
-            if (transport)
-                DetachedPromises.collect(
-                    this.syncIfParticipant(participant, transport)
-                );
-        }
-    }
-
-    private askSyncingPeerAgain(syncingPeer: ChecksumAddress): void {
-        if (this.initialSyncSettled) return;
-        this.syncingPeerRetries.set(syncingPeer, undefined);
-        const transport =
-            this.profileManager.getTransportByEvmAddress(syncingPeer);
-        if (!transport || transport.isClosed) return;
-        DetachedPromises.collect(
-            this.syncIfParticipant(syncingPeer, transport)
-        );
-    }
-
-    private settleInitialSync(success: boolean): void {
-        this.cancelInitialSyncDeadline();
-        for (const retry of this.syncingPeerRetries.values()) {
-            if (retry) this.stateManager.timeoutManager.cancelTask(retry);
-        }
-        this.syncingPeerRetries.clear();
-        this.waitingParticipants.clear();
-        if (this.initialSyncSettled) return;
-        this.initialSyncSettled = true;
-        this.initialSyncOutcome = success;
-        this.resolveInitialSync?.(success);
-    }
-
     /** Promotes the committed lobby profile into the normal connection set. */
     public promoteLobbyConnections(
         transports: Iterable<NetworkTransport>,
@@ -422,13 +160,16 @@ class P2PManager<TCustomRpc extends MainRpcService = MainRpcService> {
             this.stateManager.p2pEventHooks.onConnection?.(peerAddress, false);
         }
     }
+
     public async joinDiscoveryKey(discoveryKey: string): Promise<void> {
         requireBytes32(discoveryKey, "Discovery key must be exactly 32 bytes");
         const normalizedKey = ethers.hexlify(discoveryKey);
-        const waitForInitialSync = this.stateManager.status === Status.OPENED;
-        const initialSync = waitForInitialSync
-            ? this.isInitialSyncSuccessfulWait()
-            : undefined;
+        // this node observed the channel open: its initial sync starts, a
+        // handshake during the join included
+        const initialSync =
+            this.stateManager.status === Status.OPENED
+                ? this.initialSync.start()
+                : undefined;
         // TODO: Give Holepunch and LocalDiscoveryServer the same lifecycle API
         // and inject the selected backend so P2PManager does not know which
         // discovery implementation it is using.
@@ -450,85 +191,16 @@ class P2PManager<TCustomRpc extends MainRpcService = MainRpcService> {
 
         await join;
         if (!initialSync) return;
-        // The status may have left OPENED during the discovery join (chain
-        // genesis). Nothing later would settle the wait, so settle now.
-        if (this.stateManager.status !== Status.OPENED) {
-            this.settleInitialSync(isEngagedStatus(this.stateManager.status));
-            return;
-        }
-        for (const transport of [...this.openConnections]) {
-            if (transport.peerAddress && !transport.isClosed) {
-                DetachedPromises.collect(
-                    this.onHandshakeCompleted(transport.peerAddress)
-                );
+        // chain genesis can move the status during the discovery join
+        if (this.stateManager.status === Status.OPENED) {
+            for (const { peerAddress, isClosed } of [...this.openConnections]) {
+                if (peerAddress && !isClosed)
+                    DetachedPromises.collect(
+                        this.onHandshakeCompleted(peerAddress)
+                    );
             }
         }
-        this.armInitialSyncDeadline();
         await initialSync;
-    }
-
-    /**
-     * The outcome of this runtime's initial sync: resolves once it settles
-     * (success, failure, or the status leaving OPENED).
-     */
-    public isInitialSyncSuccessfulWait(): Promise<boolean> {
-        if (this.initialSyncSettled) {
-            return Promise.resolve(this.initialSyncOutcome);
-        }
-        if (!this.initialSyncPromise) {
-            this.initialSyncPromise = new Promise<boolean>((resolve) => {
-                this.resolveInitialSync = resolve;
-            });
-        }
-        return this.initialSyncPromise;
-    }
-
-    /**
-     * The initial sync request uses the sync service's two-window default
-     * timeout. This bound covers the time without a usable participant: if
-     * none completes a handshake, or every one asked is still syncing, within
-     * two windows, the observer stops waiting and aborts, exactly as a
-     * timed-out sync request would. A participant check or sync still running
-     * holds the deadline until it answers; a running sync keeps the deadline
-     * it has.
-     */
-    private armInitialSyncDeadline(): void {
-        if (this.initialSyncStarted) return;
-        this.cancelInitialSyncDeadline();
-        const stateManager = this.stateManager;
-        this.initialSyncDeadline = stateManager.timeoutManager.scheduleTask(
-            () => {
-                this.initialSyncDeadline = undefined;
-                this.expireInitialSyncDeadline();
-            },
-            stateManager.timeConfig.agreementTime * 2 * 1000,
-            "P2PManager - initial sync participant deadline"
-        );
-    }
-
-    private expireInitialSyncDeadline(): void {
-        const stateManager = this.stateManager;
-        this.isInitialSyncDeadlineHeld = false;
-        if (stateManager.status !== Status.OPENED) {
-            this.settleInitialSync(isEngagedStatus(this.stateManager.status));
-            return;
-        }
-        if (this.participantChecksInFlight > 0) {
-            this.isInitialSyncDeadlineHeld = true;
-            return;
-        }
-        this.logger.warn(
-            "No participant could serve the initial sync within its window; aborting"
-        );
-        stateManager.abort();
-        this.settleInitialSync(false);
-    }
-
-    private cancelInitialSyncDeadline(): void {
-        this.isInitialSyncDeadlineHeld = false;
-        if (!this.initialSyncDeadline) return;
-        this.stateManager.timeoutManager.cancelTask(this.initialSyncDeadline);
-        this.initialSyncDeadline = undefined;
     }
 
     public async leaveDiscoveryKey(discoveryKey: string): Promise<void> {
@@ -541,6 +213,7 @@ class P2PManager<TCustomRpc extends MainRpcService = MainRpcService> {
         const topic = Buffer.from(normalizedKey.slice(2), "hex");
         await this.holepunch.leave(topic);
     }
+
     public addConnection(transport: NetworkTransport) {
         // Do not revive a transport that closed while handshake work was pending.
         if (transport.isClosed) return;
@@ -612,37 +285,6 @@ class P2PManager<TCustomRpc extends MainRpcService = MainRpcService> {
         for (const transport of transports) this.closeConnection(transport);
     }
 
-    /**
-     * Collapses the bounded tier onto a constant one. Each `ALLOW_RETRY` close
-     * counts against the peer's single session counter, keyed by its EVM
-     * address once proven and by its Hyperswarm key before; the close that
-     * reaches the bound is applied as `SUSPEND`, every earlier one as
-     * `ALLOW`. A transport with no key at all stays `ALLOW`, and so does a
-     * transport this node already closed: that close stated its own policy,
-     * and the request it rejected on the way out is not a second event.
-     */
-    private resolveDisconnectTier(
-        peer: NetworkTransport | Address,
-        profile: PeerProfile | undefined,
-        policy: DisconnectPolicy
-    ): DisconnectTier {
-        if (policy.tier !== DisconnectTier.ALLOW_RETRY) return policy.tier;
-        if (isNetworkTransport(peer) && peer.isClosed) {
-            return DisconnectTier.ALLOW;
-        }
-        const key = profile
-            ? this.profileManager.profileKey(profile)
-            : isNetworkTransport(peer)
-              ? undefined
-              : peer;
-        if (!key) return DisconnectTier.ALLOW;
-        const boundReached = this.profileManager.countRetryDisconnect(
-            key,
-            policy.maxRetries
-        );
-        return boundReached ? DisconnectTier.SUSPEND : DisconnectTier.ALLOW;
-    }
-
     public disconnectAndBlacklistPeerByEvmAddress(
         evmAddress: Address,
         reason?: BlacklistReason
@@ -660,50 +302,6 @@ class P2PManager<TCustomRpc extends MainRpcService = MainRpcService> {
     ) {
         for (const peer of peers) {
             this.disconnectAndBlacklistPeerByEvmAddress(peer, reason);
-        }
-    }
-
-    /** The close itself, shared by every policy. Never punitive. */
-    private closeConnection(transport: NetworkTransport) {
-        const profile = this.profileManager.getProfileByTransport(transport);
-
-        // A reply matches its request by peer address, so a request pending on
-        // this transport stays pending on another live transport of the same
-        // peer (the replacement after a transport upgrade). Only a peer with no
-        // other live transport rejects it.
-        const peerProfile =
-            profile ??
-            (transport.peerAddress
-                ? this.profileManager.getProfileByEvmAddress(
-                      transport.peerAddress as Address
-                  )
-                : undefined);
-        const replacement = peerProfile
-            ?.getLiveTransports()
-            .find((live) => live !== transport);
-        if (replacement)
-            this.rpcRouter.movePendingRpcRequests(transport, replacement);
-        else
-            this.rpcRouter.rejectPendingRpcRequestsForTransport(
-                transport,
-                new Error("Peer disconnected before RPC response arrived")
-            );
-
-        const wasOpen = this.openConnections.includes(transport);
-        this.openConnections = this.openConnections.filter(
-            (t) => t !== transport
-        );
-        if (wasOpen) this.notifyConnectionsChanged();
-        this.profileManager.releaseHolepunchBanOnWebRtcClose(transport);
-
-        try {
-            if (profile) {
-                this.profileManager.removeTransport(transport);
-            } else {
-                transport.close();
-            }
-        } catch {
-            // ignore
         }
     }
 
@@ -755,10 +353,175 @@ class P2PManager<TCustomRpc extends MainRpcService = MainRpcService> {
         return connections;
     }
 
+    private async onHandshakeCompleted(peerAddress: Address): Promise<void> {
+        const stateManager = this.stateManager;
+        const transport =
+            this.profileManager.getTransportByEvmAddress(peerAddress);
+        if (!transport || transport.isClosed) return;
+
+        const status = stateManager.status;
+        const isChannelOpened = status === Status.OPENED;
+        if (this.localRpc.lobbyMatchingService.rendezvousTopic) {
+            // Lobby transports stay outside the ordinary connection set until
+            // matching commits one peer. The lobby service owns their complete
+            // lifecycle and promotes only the selected profile.
+            const profile =
+                this.profileManager.getProfileByEvmAddress(peerAddress);
+            for (const lobbyTransport of profile?.getLiveTransports() ?? [
+                transport
+            ]) {
+                if (
+                    this.localRpc.lobbyMatchingService.isHandedOffTransport(
+                        lobbyTransport
+                    )
+                ) {
+                    continue;
+                }
+                this.localRpc.lobbyMatchingService.onAuthenticatedTransport(
+                    lobbyTransport
+                );
+            }
+            return;
+        }
+
+        this.addConnection(transport);
+
+        if (isChannelOpened) {
+            await this.initialSync.onPeerConnected(peerAddress);
+            // a transport that closed during the ask reports no connection
+            if (transport.isClosed) return;
+        }
+
+        stateManager.p2pEventHooks.onConnection?.(peerAddress, isChannelOpened);
+    }
+
+    /**
+     * Blacklists the signer of a detected double signature. The signer is the
+     * offender, never the peer that relayed it; this node never blacklists
+     * itself. Only signers the membership cache currently knows as eligible
+     * are blacklisted, so throwaway keys cannot grow the blacklist. Runs
+     * inside signer recovery, so it never throws.
+     */
+    private onDoubleSignature(report: DoubleSignatureReport): void {
+        try {
+            if (
+                addressesEqual(report.signer, this.stateManager.signerAddress)
+            ) {
+                this.logger.error(
+                    "Double signature under this node's own key; the signer is non-deterministic or the key is used elsewhere",
+                    LoggerUtils.getDoubleSignatureMetadata(report, true)
+                );
+                return;
+            }
+            const eligibility =
+                this.stateManager.membershipService.getCachedSourceEligibility(
+                    report.signer
+                );
+            if (eligibility !== SourceEligibility.ELIGIBLE) {
+                this.logger.debug(
+                    "Double signature by a non-eligible signer; ignoring",
+                    {
+                        ...LoggerUtils.getDoubleSignatureMetadata(report),
+                        eligibility: SourceEligibility[eligibility]
+                    }
+                );
+                return;
+            }
+            this.logger.warn(
+                "Double signature detected; blacklisting the signer",
+                LoggerUtils.getDoubleSignatureMetadata(report, true)
+            );
+            this.disconnectAndBlacklistPeerByEvmAddress(
+                report.signer,
+                "double signature"
+            );
+        } catch (error) {
+            this.logger.error("Failed to handle a double signature", {
+                ...LoggerUtils.getDoubleSignatureMetadata(report),
+                error: errorMessage(error)
+            });
+        }
+    }
+
     private notifyConnectionsChanged(): void {
         this.stateManager.p2pEventHooks.onConnectionsChanged?.(
             this.getOpenConnections()
         );
+    }
+
+    /**
+     * Collapses the bounded tier onto a constant one. Each `ALLOW_RETRY` close
+     * counts against the peer's single session counter, keyed by its EVM
+     * address once proven and by its Hyperswarm key before; the close that
+     * reaches the bound is applied as `SUSPEND`, every earlier one as
+     * `ALLOW`. A transport with no key at all stays `ALLOW`, and so does a
+     * transport this node already closed: that close stated its own policy,
+     * and the request it rejected on the way out is not a second event.
+     */
+    private resolveDisconnectTier(
+        peer: NetworkTransport | Address,
+        profile: PeerProfile | undefined,
+        policy: DisconnectPolicy
+    ): DisconnectTier {
+        if (policy.tier !== DisconnectTier.ALLOW_RETRY) return policy.tier;
+        if (isNetworkTransport(peer) && peer.isClosed) {
+            return DisconnectTier.ALLOW;
+        }
+        const key = profile
+            ? this.profileManager.profileKey(profile)
+            : isNetworkTransport(peer)
+              ? undefined
+              : peer;
+        if (!key) return DisconnectTier.ALLOW;
+        const boundReached = this.profileManager.countRetryDisconnect(
+            key,
+            policy.maxRetries
+        );
+        return boundReached ? DisconnectTier.SUSPEND : DisconnectTier.ALLOW;
+    }
+
+    /** The close itself, shared by every policy. Never punitive. */
+    private closeConnection(transport: NetworkTransport) {
+        const profile = this.profileManager.getProfileByTransport(transport);
+
+        // A reply matches its request by peer address, so a request pending on
+        // this transport stays pending on another live transport of the same
+        // peer (the replacement after a transport upgrade). Only a peer with no
+        // other live transport rejects it.
+        const peerProfile =
+            profile ??
+            (transport.peerAddress
+                ? this.profileManager.getProfileByEvmAddress(
+                      transport.peerAddress as Address
+                  )
+                : undefined);
+        const replacement = peerProfile
+            ?.getLiveTransports()
+            .find((live) => live !== transport);
+        if (replacement)
+            this.rpcRouter.movePendingRpcRequests(transport, replacement);
+        else
+            this.rpcRouter.rejectPendingRpcRequestsForTransport(
+                transport,
+                new Error("Peer disconnected before RPC response arrived")
+            );
+
+        const wasOpen = this.openConnections.includes(transport);
+        this.openConnections = this.openConnections.filter(
+            (t) => t !== transport
+        );
+        if (wasOpen) this.notifyConnectionsChanged();
+        this.profileManager.releaseHolepunchBanOnWebRtcClose(transport);
+
+        try {
+            if (profile) {
+                this.profileManager.removeTransport(transport);
+            } else {
+                transport.close();
+            }
+        } catch {
+            // ignore
+        }
     }
 }
 

@@ -112,16 +112,17 @@ export async function assertSecondDeployCompleteRejects(
         probeHostRootManifest(),
         async (instance, deployStateMachine) => {
             const signerAddress = await instance.p2pSigner.getAddress();
-            // Two fresh local state machines, deployed like the setup's own.
+            // Three fresh local state machines, deployed like the setup's own.
             const deployer = new DeploymentBridgeSigner(
                 instance.host,
                 signerAddress
             );
             const localAddress = await deployStateMachine(deployer);
             const diamondAddress = await deployStateMachine(deployer);
+            const dryRunAddress = await deployStateMachine(deployer);
             const failure = await errorRejectionOf(
                 instance.host.sdkSetup
-                    .deployComplete(localAddress, diamondAddress)
+                    .deployComplete(localAddress, diamondAddress, dryRunAddress)
                     .request()
             );
             expect(failure.message).to.equal("Runtime already built");

@@ -31,6 +31,9 @@ struct Block {
     Transaction transaction;
     bytes32 stateSnapshotHash;
     bytes32 previousBlockHash;
+    /// @dev the inbound message height of the snapshot the block commits to (`latestInboundMessageBlockHeight`).
+    /// Block progress is ordered by `(inboundHeight, height)`, inbound first.
+    uint256 inboundHeight;
     MessageBlock[] messageBlocks;
 }
 

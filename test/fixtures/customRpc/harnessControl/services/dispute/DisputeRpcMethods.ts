@@ -1,5 +1,9 @@
 // @spec-test-coverage-ignore: fixture support; executable evidence belongs to its calling test declarations.
-import type { DisputeService, DisputeValidationRun } from "./DisputeService";
+import type {
+    DisputeService,
+    DisputeValidationRun,
+    FraudProofCall
+} from "./DisputeService";
 import {
     DISPUTE_TAMPER_STRATEGIES,
     type DisputeTamperStrategy
@@ -8,13 +12,9 @@ import Clock from "@/Clock";
 import ANetworkRpcMethods from "@/rpc/network/ANetworkRpcMethods";
 
 import type NetworkTransport from "@/transport/NetworkTransport";
-import type { ForkId, Hash } from "@/types/types";
+import type { Bytes, ForkId, Hash } from "@/types/types";
 import { Codec, Type } from "@/utils";
-import type {
-    DisputeStruct,
-    DisputeConfirmationStruct,
-    DisputeAuditingDataStruct
-} from "@typechain-types/contracts/V1/types/DisputeTypes";
+import type { DisputeStruct } from "@typechain-types/contracts/V1/types/DisputeTypes";
 import { ZeroAddress } from "ethers";
 
 /** Spec for installing a `constructDispute` tamper (named strategy or shipped body). */
@@ -69,31 +69,32 @@ export class DisputeRpcMethods extends ANetworkRpcMethods<DisputeService> {
      * serialization over the port flattens ethers `Result`s and nulls fields, so
      * we encode (`Codec.encode`) and let the harness `Codec.decode` them back to
      * plain mutable structs (the spectate sync-payload pattern).
+     * `fraudProofCalls` are the manager calls of the fraud proofs our own
+     * upload sends before the dispute, each with the slashes it makes.
      */
     public async constructDispute(forkId: ForkId): Promise<{
         encodedDispute: string;
         encodedDisputeConfirmation: string;
         encodedAuditingData: string;
+        fraudProofCalls: FraudProofCall[];
     }> {
-        const result =
-            await this.service.disputeManager.constructDispute(forkId);
-        if (!result)
-            throw new Error(
-                `constructDispute: fork ${forkId} is below its anchor`
-            );
+        const { dispute, auditingData, fraudProofsToApply } =
+            await this.service.buildDispute(forkId);
+        const disputeConfirmation =
+            await this.service.disputeBuilder.sign(dispute);
         return {
-            encodedDispute: Codec.encode(
-                result.dispute,
-                Type.Dispute
-            ) as string,
+            encodedDispute: Codec.encode(dispute, Type.Dispute) as string,
             encodedDisputeConfirmation: Codec.encode(
-                result.disputeConfirmation,
+                disputeConfirmation,
                 Type.DisputeConfirmation
             ) as string,
             encodedAuditingData: Codec.encode(
-                result.auditingData,
+                auditingData,
                 Type.DisputeAuditingData
-            ) as string
+            ) as string,
+            fraudProofCalls: fraudProofsToApply.map((fraudProof) =>
+                this.service.toFraudProofCall(fraudProof)
+            )
         };
     }
 
@@ -105,9 +106,22 @@ export class DisputeRpcMethods extends ANetworkRpcMethods<DisputeService> {
         return this.service.runDisputeValidation(encodedDispute, options);
     }
 
+    /** Run the real checks on a supplied latest state of the dispute. */
+    public runLatestStateChecks(
+        encodedDispute: string,
+        encodedLatestStateSnapshot: string,
+        encodedState: Bytes
+    ) {
+        return this.service.runLatestStateChecks(
+            encodedDispute,
+            encodedLatestStateSnapshot,
+            encodedState
+        );
+    }
+
     /**
-     * This peer's own proof through `blockHeight` (-1: the empty genesis
-     * proof) and the auditing data DisputeManager builds for it, ABI-encoded.
+     * This peer's own proof through `blockHeight` (0: block zero alone at
+     * the fork genesis) and the auditing data DisputeManager builds for it, ABI-encoded.
      * `disputeLatestInboundMessageBlockHash` is the bound an auditor recomputes
      * the inbound range with (default: the inbound head not behind that state).
      */
@@ -156,11 +170,11 @@ export class DisputeRpcMethods extends ANetworkRpcMethods<DisputeService> {
     }
 
     /** Genesis state-snapshot for `forkId`, encoded (`Type.StateSnapshot`), or null. */
-    public getGenesisSnapshotStruct(
+    public async getGenesisSnapshotStruct(
         forkId: ForkId
-    ): { encodedSnapshot: string } | null {
-        const struct = this.service.storage.stateSnapshots
-            .getGenesisSnapshotByForkId(forkId)
+    ): Promise<{ encodedSnapshot: string } | null> {
+        const struct = this.service.sm.stateProof
+            .getGenesis(forkId)
             ?.toStruct();
         return struct
             ? {
@@ -179,11 +193,7 @@ export class DisputeRpcMethods extends ANetworkRpcMethods<DisputeService> {
      * closure-free `(dispute, args) => void` body shipped from the harness.
      */
     public stubConstructDispute(spec: ConstructDisputeStubSpec): boolean {
-        let tamper: (
-            dispute: DisputeStruct,
-            disputeConfirmation: DisputeConfirmationStruct,
-            auditingData: DisputeAuditingDataStruct
-        ) => void | Promise<void>;
+        let tamper: (dispute: DisputeStruct) => void | Promise<void>;
         if (spec.strategy) {
             const strategy = DISPUTE_TAMPER_STRATEGIES[spec.strategy];
             tamper = (dispute) => strategy(dispute);
@@ -238,18 +248,50 @@ export class DisputeRpcMethods extends ANetworkRpcMethods<DisputeService> {
         return this.service.storage.disputes.didIDispute(forkId);
     }
 
-    /** Plant a fresh timeout for `participant` at head+1 height on `forkId` (0 on a fork with no block). */
-    public plantFreshTimeout(forkId: ForkId, participant: string): boolean {
-        const latestBlock = this.service.storage.blocks.getLatestBlock(forkId);
+    /** `DisputeBuilder.isViewMissing` on ABI-encoded disputes. */
+    public async isViewMissing(
+        encodedDispute: string,
+        encodedStanding: string[]
+    ): Promise<boolean> {
+        const decode = (encoded: string) => Codec.decode(encoded, Type.Dispute);
+        return this.service.disputeManager["disputeBuilder"].isViewMissing(
+            decode(encodedDispute),
+            encodedStanding.map(decode)
+        );
+    }
+
+    /**
+     * Plant a fresh timeout for `participant` at head+1 height on `forkId`,
+     * with the preceding block's author and its post as the chain holds it.
+     */
+    public async plantFreshTimeout(
+        forkId: ForkId,
+        participant: string
+    ): Promise<boolean> {
+        const sm = this.service.sm;
+        const nextHeight = sm.stateProof.getNextBlockHeight(forkId);
+        const previousBlock = sm.stateProof.getPrevious({
+            forkId,
+            height: nextHeight
+        }).block;
+        const hasPostedPreviousBlock =
+            !!previousBlock &&
+            !previousBlock.isGenesis &&
+            (
+                await sm.stateChannelManagerContract.getBlockCallDataCommitment(
+                    sm.channelId,
+                    forkId,
+                    previousBlock.height,
+                    previousBlock.author
+                )
+            ).found;
         this.service.storage.timeout.storeTimeout(forkId, {
             participant,
-            blockHeight: latestBlock
-                ? BigInt(Number(latestBlock.height) + 1)
-                : 0n,
+            blockHeight: BigInt(nextHeight),
             minTimeStamp: BigInt(Clock.getTimeInSeconds()),
             isForced: false,
-            previousBlockProducer: ZeroAddress,
-            previousBlockProducerPostedCalldata: false,
+            previousBlockProducer: previousBlock?.author ?? ZeroAddress,
+            previousBlockProducerPostedCalldata: hasPostedPreviousBlock,
             participantSignatureOnPreviousBlock: "0x"
         });
         return true;

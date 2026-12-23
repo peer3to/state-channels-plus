@@ -1,4 +1,4 @@
-import { ChainReadFailedError } from "@/utils/chainRead";
+import { ChainReadFailedError } from "@/evm/p2pRuntime/rpcNodes/ChainReadFailedError";
 import {
     failureOfDestroyedProvider,
     failureOfFixedNodeAnswer,

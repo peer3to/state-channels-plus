@@ -262,15 +262,8 @@ contract UtilityFacet is UtilityFacetInterface, StateChannelCommon {
         pure
         returns (bool)
     {
-        if (newSnapshot.blockHeight > currentSnapshot.blockHeight) return true;
-        // block 0's snapshot may replace the genesis, but never one that still looks like a genesis -> the chain
-        // would keep judging the fork as at genesis and slash block 0's honest author
-        if (
-            newSnapshot.blockHeight == 0 && currentSnapshot.blockHeight == 0
-                && isGenesisSnapshotWithoutTimeCheck(currentSnapshot) && !isGenesisSnapshotWithoutTimeCheck(newSnapshot)
-                && keccak256(abi.encode(newSnapshot)) != keccak256(abi.encode(currentSnapshot))
-        ) return true;
-        return false;
+        // block zero commits the genesis at height 0: every produced block's snapshot is above it
+        return newSnapshot.blockHeight > currentSnapshot.blockHeight;
     }
 
     // ********** proxy storage views - delegatecalled through the proxy's selector routing **********
@@ -317,6 +310,14 @@ contract UtilityFacet is UtilityFacetInterface, StateChannelCommon {
 
     function getMaxChannelParticipants() public view returns (uint256) {
         return _getMaxChannelParticipants();
+    }
+
+    function getMaxEncodedDisputeBytes() public pure returns (uint256) {
+        return MAX_ENCODED_DISPUTE_BYTES;
+    }
+
+    function getMaxMilestoneBlocks() public pure returns (uint256) {
+        return MAX_MILESTONE_BLOCKS;
     }
 
     function getBlockCallDataCommitment(bytes32 channelId, bytes32 forkId, uint256 blockHeight, address participant)
@@ -399,8 +400,23 @@ contract UtilityFacet is UtilityFacetInterface, StateChannelCommon {
         return _isChannelOpen(channelId);
     }
 
+    /// The time of the block the call runs at: read in one `multicall` with a view, it dates that view's answer
+    function getBlockTimestamp() public view returns (uint256) {
+        return block.timestamp;
+    }
+
     function isForkDisputed(bytes32 channelId, bytes32 forkId) public view returns (bool) {
         return _isForkDisputed(channelId, forkId);
+    }
+
+    /// The channel's snapshot and whether the snapshot's own fork is disputed
+    function getStateSnapshotAndForkDispute(bytes32 channelId)
+        public
+        view
+        returns (StateSnapshot memory snapshot, bool isDisputed)
+    {
+        snapshot = stateSnapshots[channelId];
+        return (snapshot, _isForkDisputed(channelId, snapshot.forkId));
     }
 
     function getWindowCommitments(bytes32 channelId, bytes32 forkId)

@@ -30,17 +30,20 @@ describe("E2E: dispute validation / DisputeInvalidStateProof genesis linkage", f
         const dispute = h.getPeer(honestDisputerIndex).eventSpies
             .onInitiatingDispute!.lastCall.args[1] as DisputeStruct;
 
+        // a proof is never empty: at the genesis it is block zero alone
         expect(
-            dispute.input.stateProof.milestones.length === 0 &&
+            dispute.input.stateProof.milestones.length === 1 &&
+                dispute.input.stateProof.milestones[0].blockConfirmations
+                    .length === 1 &&
                 dispute.postedAuditingData === false,
-            "expected a non-posted genesis dispute (empty stateProof)"
+            "expected a non-posted genesis dispute (block zero alone)"
         ).to.equal(true);
 
-        // real auditing data for the empty genesis stateProof (correct genesis), then
+        // real auditing data for the genesis stateProof (correct genesis), then
         // corrupt the genesis so keccak256(genesisStateSnapshotData) != forkId -> unlinked
         const { encodedAuditingData } = await h
             .control(h.getPeer(byzantineIndex))
-            .dispute.buildOwnAuditingData(h.activeForkId!, -1, {
+            .dispute.buildOwnAuditingData(h.activeForkId!, 0, {
                 disputeLatestInboundMessageBlockHash: dispute.input
                     .latestInboundMessageBlockHash as Hash
             })
@@ -58,7 +61,7 @@ describe("E2E: dispute validation / DisputeInvalidStateProof genesis linkage", f
             proofType: toSolidityDisputeFraudProofType(
                 DisputeFraudProofType.DisputeInvalidStateProof
             ),
-            participant: dispute.input.disputer,
+            slashes: [dispute.input.disputer],
             dispute,
             encodedProof: Codec.encode(
                 {

@@ -1,5 +1,9 @@
 import { StateSnapshot } from "@/models";
-import { handleDisputeEventWithFailingWindowRead } from "@test/fixtures/DisputeEventReadFailureStaging";
+import { CHAIN_READ_FAILED_MESSAGE } from "@test/fixtures/customRpc/harnessControl/services/chainReads/ChainReadsService";
+import {
+    handleDisputeEventWithFailingWindowRead,
+    persistDisputeWithFailingWindowsRead
+} from "@test/fixtures/DisputeEventReadFailureStaging";
 import {
     handleSnapshotEvent,
     handleSnapshotEventWithFailingRead,
@@ -11,137 +15,83 @@ import { expect } from "chai";
 describe("Unit: EventHandler snapshot event membership publish", function () {
     it("a snapshot event whose snapshot the chain still holds is published to membership", async function () {
         const h = TestSession.getHarness();
-        const staged = await stageSnapshots(h);
-        const published = await handleSnapshotEvent(h, staged.latestBlock, {
-            blockNumber: staged.latestBlock,
-            logIndex: staged.latestLogIndex
-        });
-        expect(published).to.equal(await h.query.getOnChainSnapshotHash());
+        const { latest } = await stageSnapshots(h);
+        expect(await handleSnapshotEvent(h, latest)).to.equal(latest.hash);
     });
 
-    it("a snapshot event announced after a newer snapshot landed is not published to membership", async function () {
+    it("a snapshot event handled after a newer snapshot landed publishes the chain's latest snapshot, never the event's older one", async function () {
         const h = TestSession.getHarness();
-        const staged = await stageSnapshots(h);
-        const published = await handleSnapshotEvent(h, staged.openedBlock, {
-            blockNumber: staged.latestBlock,
-            logIndex: staged.latestLogIndex
-        });
-        expect(published).to.equal(null);
-    });
-
-    it("an older snapshot event handled after a newer one is not published to membership", async function () {
-        const h = TestSession.getHarness();
-        const staged = await stageSnapshots(h);
-        expect(staged.openedBlock).to.be.lessThan(staged.latestBlock);
-        const published = await handleSnapshotEvent(h, staged.openedBlock, {
-            blockNumber: staged.openedBlock,
-            logIndex: staged.openedLogIndex
-        });
-        expect(published).to.equal(null);
+        const { opened, latest } = await stageSnapshots(h);
+        expect(opened.hash).to.not.equal(latest.hash);
+        expect(await handleSnapshotEvent(h, opened)).to.equal(latest.hash);
     });
 
     it("a closing snapshot, which has no participants, is published to membership although the chain holds a different snapshot", async function () {
         const h = TestSession.getHarness();
-        const staged = await stageSnapshots(h);
-        const held = StateSnapshot.from(
-            await h.channelManager.getStateSnapshot(h.channelId)
-        );
+        const { latest } = await stageSnapshots(h);
         const closing = StateSnapshot.from({
-            forkId: held.toStruct().forkId,
-            blockHeight: held.toStruct().blockHeight,
-            timestamp: held.toStruct().timestamp,
-            snapshotData: { ...held.snapshotData, participants: [] }
+            ...latest.toStruct(),
+            snapshotData: { ...latest.snapshotData, participants: [] }
         });
-        const published = await handleSnapshotEvent(
-            h,
-            staged.latestBlock,
-            {
-                blockNumber: staged.latestBlock,
-                logIndex: staged.latestLogIndex
-            },
-            true
-        );
-        expect(closing.hash).to.not.equal(held.hash);
-        expect(published).to.equal(closing.hash);
+        expect(closing.hash).to.not.equal(latest.hash);
+        expect(await handleSnapshotEvent(h, closing)).to.equal(closing.hash);
     });
 
-    it("a snapshot event of a block the read node has not reached waits for the node, then publishes the snapshot the chain holds", async function () {
+    it("a snapshot event ahead of the read node publishes the event's snapshot, not the older one the node still holds", async function () {
         const h = TestSession.getHarness();
-        const staged = await stageSnapshots(h);
-        const published = await handleSnapshotEvent(
-            h,
-            staged.latestBlock,
-            {
-                blockNumber: staged.latestBlock,
-                logIndex: staged.latestLogIndex
-            },
-            false,
-            staged.latestBlock - 1
-        );
-        expect(published).to.equal(await h.query.getOnChainSnapshotHash());
+        const { latest, latestBlock } = await stageSnapshots(h);
+        expect(
+            await handleSnapshotEvent(h, latest, {
+                lagAtBlock: latestBlock - 1
+            })
+        ).to.equal(latest.hash);
     });
 
-    it("a snapshot event whose read gets no answer three times waits one, two and four seconds, reads again and publishes the snapshot the chain holds", async function () {
+    it("a snapshot event whose read no RPC provider answers fails the event, which is fatal: it throws the chain read failure, reads once and publishes nothing", async function () {
         const h = TestSession.getHarness();
-        const staged = await stageSnapshots(h);
-        const r = await handleSnapshotEventWithFailingRead(h, staged, {
-            kind: "failsThenAnswers",
-            failures: 3
-        });
-        expect(r.ended).to.equal("returned");
-        expect(r.failedReads).to.equal(3);
-        expect(r.waits).to.deep.equal([1000, 2000, 4000]);
-        // one warning per wait: the later attempts are debug lines
-        expect(r.warnedWaits).to.deep.equal([1000]);
-        expect(r.published).to.equal(r.heldHash);
-    });
-
-    it("a snapshot event whose read gets no answer ends without publishing when the handler is disposed during the wait", async function () {
-        const h = TestSession.getHarness();
-        const staged = await stageSnapshots(h);
-        const r = await handleSnapshotEventWithFailingRead(h, staged, {
-            kind: "disposedWhileWaiting"
-        });
-        expect(r.ended).to.equal("returned");
-        expect(r.waits).to.deep.equal([1000]);
+        await stageSnapshots(h);
+        const r = await handleSnapshotEventWithFailingRead(h, "fails");
+        expect(r.ended).to.include(CHAIN_READ_FAILED_MESSAGE);
+        expect(r.failedReads).to.equal(1);
         expect(r.published).to.equal(null);
+        await TestSession.settleDetached({
+            expectedErrorIncludes: CHAIN_READ_FAILED_MESSAGE
+        });
     });
-
     it("a snapshot event whose read reverts is an answer: the handler throws and publishes nothing", async function () {
         const h = TestSession.getHarness();
-        const staged = await stageSnapshots(h);
-        const r = await handleSnapshotEventWithFailingRead(h, staged, {
-            kind: "reverts"
-        });
-        expect(r.ended).to.equal("threw");
+        await stageSnapshots(h);
+        const r = await handleSnapshotEventWithFailingRead(h, "reverts");
+        expect(r.ended).to.include("CALL_EXCEPTION");
         expect(r.failedReads).to.equal(1);
-        expect(r.waits).to.deep.equal([]);
         expect(r.published).to.equal(null);
     });
-
-    it("a snapshot event whose wait for the chain head gets no answer waits one second, reads the head again and publishes the snapshot the chain holds", async function () {
+    it("a dispute event whose window read no RPC provider answers fails the event, which is fatal: it throws the chain read failure, reads once and does not act on the window", async function () {
         const h = TestSession.getHarness();
-        const staged = await stageSnapshots(h);
-        const r = await handleSnapshotEventWithFailingRead(h, staged, {
-            kind: "headReadFails"
+        const r = await handleDisputeEventWithFailingWindowRead(h);
+        expect(r.ended).to.include(CHAIN_READ_FAILED_MESSAGE);
+        expect(r.read).to.deep.equal({ failed: 1, passed: 0 });
+        // acting on the window asks for the dispute's acknowledgment first
+        expect(r.acknowledgmentRequests).to.equal(0);
+        await TestSession.settleDetached({
+            expectedErrorIncludes: CHAIN_READ_FAILED_MESSAGE
         });
-        expect(r.ended).to.equal("returned");
-        // the handler's own read of the snapshot never failed
-        expect(r.failedReads).to.equal(0);
-        expect(r.waits).to.deep.equal([1000]);
-        expect(r.warnedWaits).to.deep.equal([1000]);
-        expect(r.published).to.equal(r.heldHash);
     });
-
-    it("a dispute event whose window read gets no answer twice waits one and two seconds, reads again and acts on the window without failing the event", async function () {
+    it("a dispute event whose surviving-commitments read no RPC provider answers fails the event, which is fatal: it throws the chain read failure", async function () {
         const h = TestSession.getHarness();
-        const r = await handleDisputeEventWithFailingWindowRead(h, 2);
-        expect(r.ended).to.equal("returned");
-        expect(r.read.failed).to.equal(2);
-        expect(r.read.passed).to.be.greaterThan(0);
-        expect(r.waits).to.deep.equal([1000, 2000]);
-        // one warning per wait: the later attempts are debug lines
-        expect(r.warnedWaits).to.deep.equal([1000]);
-        expect(r.clearedForks).to.equal(1);
+        const r = await persistDisputeWithFailingWindowsRead(h, false);
+        expect(r.ended).to.include(CHAIN_READ_FAILED_MESSAGE);
+        expect(r.read).to.deep.equal({ failed: 1, passed: 0 });
+        await TestSession.settleDetached({
+            expectedErrorIncludes: CHAIN_READ_FAILED_MESSAGE
+        });
+    });
+    it("a dispute event whose surviving-commitments read fails with any other error fails the event with that error", async function () {
+        const h = TestSession.getHarness();
+        const r = await persistDisputeWithFailingWindowsRead(h, true);
+        expect(r.ended).to.include(
+            "stubbed local read failure: getDisputeWindows"
+        );
+        expect(r.read).to.deep.equal({ failed: 1, passed: 0 });
     });
 });

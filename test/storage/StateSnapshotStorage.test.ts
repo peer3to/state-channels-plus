@@ -19,6 +19,7 @@ describe("StateSnapshotStorage", () => {
         const genesisSnapshot = stateSnapshotFactory();
         const genesisSnapshotStruct = genesisSnapshot.toStruct();
         genesisSnapshotStruct.forkId = genesisSnapshot.snapshotDataHash;
+        genesisSnapshotStruct.blockHeight = 0n;
         genesisStateSnapshot = StateSnapshot.from(genesisSnapshotStruct);
     });
 
@@ -40,43 +41,6 @@ describe("StateSnapshotStorage", () => {
 
                 // Should be stored in regular snapshot storage
                 const stored = storage.getStateSnapshotByHash(hash);
-                expect(stored?.toStruct()).to.deep.equal(
-                    genesisStateSnapshot.toStruct()
-                );
-
-                // Should be  added to genesis mapping
-                const genesisStored = storage.getGenesisSnapshotByForkId(
-                    genesisStateSnapshot.forkID
-                );
-                expect(genesisStored?.toStruct()).to.deep.equal(
-                    genesisStateSnapshot.toStruct()
-                );
-            });
-        });
-
-        describe("Provided hash", () => {
-            it("should store snapshot with provided hash", () => {
-                const customHash = ethers.hexlify(ethers.randomBytes(32));
-                const hash = storage.storeStateSnapshot(stateSnapshot, {
-                    hash: customHash
-                });
-                expect(hash).to.equal(customHash);
-
-                const stored = storage.getStateSnapshotByHash(customHash);
-                expect(stored?.toStruct()).to.deep.equal(
-                    stateSnapshot.toStruct()
-                );
-            });
-
-            it("should store genesis snapshot with provided hash and auto-add to genesis mapping", () => {
-                const customHash = ethers.hexlify(ethers.randomBytes(32));
-                const hash = storage.storeStateSnapshot(genesisStateSnapshot, {
-                    hash: customHash
-                });
-                expect(hash).to.equal(customHash);
-
-                // Should be stored with custom hash
-                const stored = storage.getStateSnapshotByHash(customHash);
                 expect(stored?.toStruct()).to.deep.equal(
                     genesisStateSnapshot.toStruct()
                 );
@@ -121,6 +85,44 @@ describe("StateSnapshotStorage", () => {
         it("should return undefined for non-existent genesis forkId", () => {
             const nonExistentForkId = ethers.hexlify(ethers.randomBytes(32));
             expect(storage.getGenesisSnapshotByForkId(nonExistentForkId)).to.be
+                .undefined;
+        });
+    });
+
+    describe("DELETE operations", () => {
+        beforeEach(() => {
+            storage.storeStateSnapshot(stateSnapshot);
+            storage.storeStateSnapshot(genesisStateSnapshot);
+        });
+
+        it("deleteStateSnapshot removes a non-genesis snapshot", () => {
+            storage.deleteStateSnapshot(stateSnapshot.hash);
+            expect(storage.getStateSnapshotByHash(stateSnapshot.hash)).to.be
+                .undefined;
+        });
+
+        it("deleteStateSnapshot keeps a fork's genesis", () => {
+            storage.deleteStateSnapshot(genesisStateSnapshot.hash);
+            expect(storage.getStateSnapshotByHash(genesisStateSnapshot.hash)).to
+                .not.be.undefined;
+            expect(
+                storage.getGenesisSnapshotByForkId(genesisStateSnapshot.forkID)
+            ).to.not.be.undefined;
+        });
+
+        it("deleteGenesis removes the genesis snapshot and its fork mapping", () => {
+            storage.deleteGenesis(genesisStateSnapshot.forkID);
+            expect(storage.getStateSnapshotByHash(genesisStateSnapshot.hash)).to
+                .be.undefined;
+            expect(
+                storage.getGenesisSnapshotByForkId(genesisStateSnapshot.forkID)
+            ).to.be.undefined;
+        });
+
+        it("deleting an unknown snapshot or genesis is a no-op", () => {
+            storage.deleteStateSnapshot(ethers.hexlify(ethers.randomBytes(32)));
+            storage.deleteGenesis(ethers.hexlify(ethers.randomBytes(32)));
+            expect(storage.getStateSnapshotByHash(stateSnapshot.hash)).to.not.be
                 .undefined;
         });
     });

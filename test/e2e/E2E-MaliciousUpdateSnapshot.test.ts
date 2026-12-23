@@ -1,4 +1,5 @@
 import { Codec, Type, hash } from "@/utils";
+import { fetchServedSyncPayload } from "@test/fixtures/PinnedSyncStaging";
 import { clientRootFor } from "@test/fixtures/RuntimeRootObservation";
 import { MathTestSession as TestSession } from "@test/harness";
 import { expectDecodedError } from "@test/test_utils/customErrorAssertions";
@@ -195,19 +196,10 @@ describe("E2E: Malicious updateSnapshot", function () {
         // snapshot → its state-machine state).
         const encodedStatemachineState = await h.execOnHost(
             h.getPeer(0),
-            (sm, args) => {
-                const block = sm.storage.blocks.getLatestBlock(args.forkId);
-                if (!block) throw new Error("no latest block");
-                const snapshot =
-                    sm.storage.stateSnapshots.getStateSnapshotByHash(
-                        block.stateSnapshotHash
-                    );
-                if (!snapshot) throw new Error("seed snapshot not found");
-                const encoded =
-                    sm.storage.stateMachineStates.getStateMachineState(
-                        snapshot.stateMachineStateHash
-                    );
-                return encoded === undefined ? null : String(encoded);
+            async (sm, args) => {
+                const tip = sm.stateProof.getTip(args.forkId);
+                if (!tip) throw new Error("no latest block");
+                return String(tip.state);
             },
             { forkId: h.activeForkId! }
         );
@@ -231,7 +223,7 @@ describe("E2E: Malicious updateSnapshot", function () {
         const inflatedHash = hash(inflatedEncodedState);
 
         await h.transition.advanceState();
-        await h.byzantine.postFraudulentSnapshot({
+        const colluded = await h.byzantine.postFraudulentSnapshot({
             poster: 0,
             mutate: ({ originalSnapshotData }) => {
                 const newSnapshotData: SnapshotDataStruct = {
@@ -254,34 +246,65 @@ describe("E2E: Malicious updateSnapshot", function () {
             "on-chain snapshot must commit to the inflated stateMachineStateHash"
         );
 
-        // The spectator fetches stateMachine bytes via p2p, keyed by on-chain
-        // hash; every peer must serve the inflated bytes for the spectator to
-        // reach the balance-invariant check.
-        // Every peer must serve the inflated bytes for the spectator to reach
-        // the balance-invariant check — store them host-side on each peer.
-        await Promise.all(
-            h.peers.map((p) =>
-                h.execOnHost(
-                    p,
-                    (sm, args) => {
-                        sm.storage.stateMachineStates.storeStateMachineState(
-                            args.encoded,
-                            { hash: args.hash }
-                        );
-                    },
-                    { encoded: inflatedEncodedState, hash: inflatedHash }
-                )
-            )
+        // The colluders serve the history the chain holds: the forged block,
+        // signed by every participant, as the run holding the chain's anchor,
+        // and the inflated state as its final state. The walk from the anchor
+        // and the replay base accept it, so the balance invariant judges it.
+        // An honest participant's own proof carries its own block at the
+        // anchor height instead and fails the walk before that check.
+        const honest = await fetchServedSyncPayload(
+            h,
+            h.getPeer(1),
+            h.getPeer(0),
+            undefined
         );
+        const colludedPayload = Codec.encode(
+            {
+                ...honest,
+                stateProof: {
+                    milestones: [
+                        {
+                            blockConfirmations: [
+                                colluded.forgedBlock.blockConfirmationStruct
+                            ]
+                        }
+                    ]
+                },
+                milestoneSnapshots: [colluded.forgedSnapshot.toStruct()],
+                latestFinalizedEncodedState: inflatedEncodedState,
+                outboundMessageBlocksOfTheLatestFork: []
+            },
+            Type.SyncPayload
+        ) as string;
+        for (const peer of h.peers)
+            await h
+                .control(peer)
+                .stub.stubSpectatePayload(colludedPayload)
+                .request();
 
         // Spawn-only, classified: the participants no longer agree with the
         // chain after the colluded snapshot, so no block may be authored
         // here. Retain the created spectator's root handle before its first
         // sync so abort cleanup remains observable after its port closes.
+        // Its abort is held until the rejection reasons are read.
         const added = await h.join.createSpectatorPeer();
         const host = clientRootFor(added.p2pInstance).p2pRuntimeHostRemoteRoot!;
+        const spectatorStub = h.control(added).stub;
+        await spectatorStub.recordSyncRejections().request();
+        await spectatorStub.stubHoldNextAbort().request();
         await h.join.connectSpectator(added);
         const spectator = h.getPeer(added.index);
+
+        await waitFor(() => spectatorStub.isAbortHeld().request());
+        const rejections = await spectatorStub
+            .restoreRecordedSyncRejections()
+            .request();
+        expect(rejections).to.not.be.empty;
+        expect(
+            rejections.every((reason) => reason === "balance invariant failed"),
+            `every rejection is the balance invariant: ${rejections.join(", ")}`
+        ).to.equal(true);
+        await spectatorStub.releaseHeldAbort().request();
 
         await h.event.waitForPeers("onAbort", [spectator.index], 1);
         await waitFor(() => host.isClosed, h.event.protocolEventTimeoutMs());

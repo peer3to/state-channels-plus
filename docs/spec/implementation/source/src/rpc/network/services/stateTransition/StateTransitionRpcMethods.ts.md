@@ -15,9 +15,9 @@
 Attribution and penalty mapping
 
 - Setup: Deliver valid/duplicate/junk confirmations; inject a local ingest failure
-- Oracle: Payload reaches ingest byte-identical with sender attribution; peer-fault verdicts punish; a local ingest failure is logged, keeps the sender's session and never punishes it
+- Oracle: Payload reaches ingest byte-identical with sender attribution; peer-fault verdicts punish; a local ingest failure is fatal and never blacklists the sender
 
 - [ ] `UNIT-TEST-STATE-TRANSITION-METHODS-1-AVMVVT.P1` — payload fidelity + attribution
 - [ ] `UNIT-TEST-STATE-TRANSITION-METHODS-1-AVMVVT.P2` — acceptable-knowledge no penalty
 - [x] `UNIT-TEST-STATE-TRANSITION-METHODS-1-AVMVVT.P3` — attributable violation punishes
-- [x] `UNIT-TEST-STATE-TRANSITION-METHODS-1-AVMVVT.P4` — local failure logged, session kept, sender unpunished
+- [x] `UNIT-TEST-STATE-TRANSITION-METHODS-1-AVMVVT.P4` — local intake failure is fatal, sender not blacklisted

@@ -6,9 +6,14 @@ import type { P2pRuntimeHostRoot } from "@/rpc/internal/roots/P2pRuntimeHostRoot
 import { Status } from "@/types";
 import { sleep } from "@/utils";
 import type { HarnessControlRpcShape } from "@test/fixtures/customRpc/harnessControl/HarnessControlRpc";
-import type { ParticipantCheckAnswer } from "@test/fixtures/customRpc/harnessControl/services/stub/StubService";
+import {
+    INITIAL_SYNC_CONNECTION_TASK,
+    INITIAL_SYNC_DEADLINE_TASK,
+    type ParticipantCheckAnswer
+} from "@test/fixtures/customRpc/harnessControl/services/stub/StubService";
 import type { PeerTestHarness } from "@test/fixtures/PeerTestHarness";
 
+import type { HeldScheduledTasks } from "@test/harness/actions/rpcStubActions";
 import { slotAccountIndex } from "@test/harness/core/slotAccounts";
 import type { TestPeer } from "@test/harness/core/types";
 import { rejectionOf } from "@test/utils/rejectionOf";
@@ -48,68 +53,186 @@ export async function withFreshInitialSyncObserver<
     }
 }
 
-/** The observer's pre-request bound on its first participant handshake. */
-export const INITIAL_SYNC_DEADLINE_TASK =
-    "P2PManager - initial sync participant deadline";
+/**
+ * A two-participant channel whose participants are in no discovery yet, and
+ * an observer of it: whoever joins the channel's key next is its first peer.
+ * No peer times a participant out. The observer's connection and initial-sync
+ * deadlines are held and recorded with their delays; an abort's disposal is
+ * held until `run` ends.
+ */
+export async function withPeerlessInitialSyncObserver<
+    THost extends P2pRuntimeHostRoot<HarnessControlRpcShape>
+>(
+    h: PeerTestHarness<THost, MathStateMachine>,
+    run: (staged: {
+        observer: TestPeer<THost, MathStateMachine>;
+        /** connects `peerIndex` to the observer and waits for the handshake */
+        connectPeer: (peerIndex: number) => Promise<void>;
+        connectionDeadline: HeldScheduledTasks;
+        connectionDelaysMs: () => Promise<number[]>;
+        deadline: HeldScheduledTasks;
+        deadlineDelaysMs: () => Promise<number[]>;
+    }) => Promise<void>
+): Promise<void> {
+    await h.lifecycle.openChannelForParticipants([0, 1]);
+    for (const index of [0, 1]) await h.rpcStub.suppressTimeoutCheck(index);
+    const index = h.peers.length;
+    await h.createPeer(index, h.signerFor(slotAccountIndex(index)));
+    const observer = h.getPeer(index);
+    const deadline = await h.rpcStub.holdScheduledTasks(
+        index,
+        INITIAL_SYNC_DEADLINE_TASK
+    );
+    const connectionDeadline = await h.rpcStub.holdScheduledTasks(
+        index,
+        INITIAL_SYNC_CONNECTION_TASK
+    );
+    const schedules = await h.rpcStub.recordScheduledTasks(index);
+    const delaysMs = async (name: string) =>
+        (await schedules.tasks())
+            .filter(({ taskName }) => taskName === name)
+            .map(({ delayMs }) => delayMs);
+    const releaseDisposal = await h.rpcStub.holdRuntimeDisposal(index);
+    try {
+        await run({
+            observer,
+            connectPeer: async (peerIndex) => {
+                await h.network.joinSelectedKey(
+                    [peerIndex],
+                    String(h.channelId)
+                );
+                await waitFor(
+                    () =>
+                        h
+                            .control(observer)
+                            .query.isConnectedTo(h.getPeer(peerIndex).address)
+                            .request(),
+                    h.event.protocolEventTimeoutMs()
+                );
+            },
+            connectionDeadline,
+            connectionDelaysMs: () => delaysMs(INITIAL_SYNC_CONNECTION_TASK),
+            deadline,
+            deadlineDelaysMs: () => delaysMs(INITIAL_SYNC_DEADLINE_TASK)
+        });
+    } finally {
+        await releaseDisposal();
+    }
+}
+
+/** The observer's next ask of a participant that gave no verdict. */
+export const INITIAL_SYNC_RETRY_TASK = "InitialSync - ask a participant again";
 
 /**
- * Hold the observer's handshake participant checks and its initial-sync
- * deadline, start its connect, wait until a check is held (exactly
- * `heldChecks` when given) and the deadline is held, then run the deadline
- * while the checks stay held. `run` gets the connect and a release of every
- * held check. Checks still held when `run` ends are released with "chain".
+ * Hold the observer's participant checks and its initial-sync deadline,
+ * start its connect and wait until the first check and the deadline are
+ * held. `run` gets the connect, a run of the deadline, the count of checks
+ * that started and a release of every held check (later checks are not held
+ * any more). Checks still held when `run` ends are released with "chain".
  */
-export async function withInitialDeadlineElapsedDuringHeldChecks<
+export async function withHeldParticipantCheck<
     THost extends P2pRuntimeHostRoot<HarnessControlRpcShape>
 >(
     h: PeerTestHarness<THost, MathStateMachine>,
     observer: TestPeer<THost, MathStateMachine>,
-    options: { heldChecks?: number },
     run: (staged: {
         connect: Promise<boolean>;
+        elapseDeadline: () => Promise<void>;
+        checkCount: () => Promise<number>;
         releaseChecks: (answer: ParticipantCheckAnswer) => Promise<number>;
     }) => Promise<void>
 ): Promise<void> {
-    const stub = h.control(observer).stub;
+    const { stub } = h.control(observer);
+    // an abort's disposal is held: the observer is still read after it
+    const releaseDisposal = await h.rpcStub.holdRuntimeDisposal(observer.index);
     await stub.holdParticipantCheck().request();
     const deadline = await h.rpcStub.holdScheduledTasks(
         observer.index,
         INITIAL_SYNC_DEADLINE_TASK
     );
+    const checkCount = () => stub.getHeldParticipantCheckCount().request();
     let isReleased = false;
     let isDeadlineRun = false;
     try {
         const connect = observer.p2pInstance.p2pSigner.connectToChannel(
             h.channelId
         );
-        await waitFor(async () => {
-            const held = await stub.getHeldParticipantCheckCount().request();
-            const isCheckHeld =
-                options.heldChecks === undefined
-                    ? held > 0
-                    : held === options.heldChecks;
-            return isCheckHeld && (await deadline.heldCount()) === 1;
-        }, h.event.protocolEventTimeoutMs());
-        // The pre-request deadline elapses while the checks are held.
-        isDeadlineRun = true;
-        expect(await deadline.runHeld()).to.deep.equal({
-            ran: 1,
-            errors: []
-        });
+        await waitFor(
+            async () =>
+                (await checkCount()) === 1 &&
+                (await deadline.heldCount()) === 1,
+            h.event.protocolEventTimeoutMs()
+        );
         await run({
             connect,
+            elapseDeadline: async () => {
+                isDeadlineRun = true;
+                expect(await deadline.runHeld()).to.deep.equal({
+                    ran: 1,
+                    errors: []
+                });
+            },
+            checkCount,
             releaseChecks: async (answer) => {
-                const released = await stub
-                    .releaseParticipantCheck(answer)
-                    .request();
                 isReleased = true;
-                return released;
+                return await stub.releaseParticipantCheck(answer).request();
             }
         });
     } finally {
         if (!isDeadlineRun) await deadline.release(false);
         if (!isReleased) await stub.releaseParticipantCheck("chain").request();
+        await releaseDisposal();
     }
+}
+
+/**
+ * Start the observer's connect, run its initial-sync deadline while its sync
+ * is held, then release the sync. The observer must not abort before the
+ * release. Returns how the initial sync ended; an abort's disposal is held
+ * until that is read.
+ */
+export async function passInitialSyncDeadline<
+    THost extends P2pRuntimeHostRoot<HarnessControlRpcShape>
+>(
+    h: PeerTestHarness<THost, MathStateMachine>,
+    observer: TestPeer<THost, MathStateMachine>,
+    sync: {
+        isSyncHeld: () => Promise<boolean>;
+        releaseSync: () => Promise<unknown>;
+    }
+) {
+    const isAborted = () => observer.eventSpies.onAbort?.called ?? false;
+    const releaseDisposal = await h.rpcStub.holdRuntimeDisposal(observer.index);
+    await h.rpcStub.recordSpectateSync(observer.index, { forward: true });
+    const deadline = await h.rpcStub.holdScheduledTasks(
+        observer.index,
+        INITIAL_SYNC_DEADLINE_TASK
+    );
+    let connect: Promise<boolean>;
+    let ended: { status: Status; isAborted: boolean; syncCount: number };
+    try {
+        connect = observer.p2pInstance.p2pSigner.connectToChannel(h.channelId);
+        await waitFor(sync.isSyncHeld, h.event.protocolEventTimeoutMs());
+        expect(await deadline.runHeld()).to.deep.equal({ ran: 1, errors: [] });
+        expect(isAborted(), "the running sync ends first").to.equal(false);
+        await sync.releaseSync();
+        const { query } = h.control(observer);
+        await waitFor(
+            async () =>
+                isAborted() ||
+                (await query.getStatus().request()) !== Status.OPENED,
+            h.event.protocolEventTimeoutMs()
+        );
+        ended = {
+            status: await query.getStatus().request(),
+            isAborted: isAborted(),
+            syncCount: await h.rpcStub.spectateSyncCallCount(observer.index)
+        };
+    } finally {
+        await sync.releaseSync();
+        await releaseDisposal();
+    }
+    return { connected: await connect, ...ended };
 }
 
 /**

@@ -5,8 +5,7 @@ Exercises: [UtilityFacet.sol](../../../../../implementation/source/contracts/V1/
 
 ## Overview
 
-A stateless Foundry fuzz suite over the pure array helpers of `UtilityFacet`, deployed standalone
-(plain `new UtilityFacet()`, no diamond, no storage). Each test states an algebraic property and
+A Foundry suite over `UtilityFacet`, deployed standalone. The fuzz cases cover its pure array helpers. Each test states an algebraic property and
 checks it against a local reference (`_contains` loop): `subtractAddressArrays` yields a subset of
 the minuend with nothing from the subtrahend, is the identity for an empty subtrahend, and empties
 on self-subtraction; `concatBytesArrays` preserves total length and element order;
@@ -21,13 +20,17 @@ decode is covered directly: a canonical block with a nonempty dynamic body and a
 round-trips byte-identically through `decodeBlock`, decodable noncanonical encodings (trailing
 byte/word, dirty padding) revert with `ErrorNonCanonicalEncoding`, malformed bytes revert ordinarily,
 and `tryDecodeBlock` reports canonical bytes true with exact fields and every other input false
-with the default block. The obsolete trailing-word-acceptance permutation is deleted and its number
-left gapped, so the gap at `P11` (between `P10` and `P12`) is intentional rather than a missing case. Of the planned
-permutations `UNIT-TEST-UTILITY-FACET-1-ER4P0V.P1`–`P8`, the decode pair is now covered (`P4` valid,
-`P7` invalid); the threshold/predicate permutations stay unassigned.
+with the default block. Five cases seed a snapshot and dispute windows in the facet's storage and read `getStateSnapshotAndForkDispute`: the
+flag is true only when the channel's own snapshot fork has a window. The threshold and ordering predicates stay
+unassigned.
 
 ## Tests
 
+- `test_getStateSnapshotAndForkDispute_undisputedFork`: UNIT-TEST-UTILITY-FACET-2-89EC3Q.P15
+- `test_getStateSnapshotAndForkDispute_disputedSnapshotFork`: UNIT-TEST-UTILITY-FACET-2-89EC3Q.P16
+- `test_getStateSnapshotAndForkDispute_onlyAnotherForkDisputed`: UNIT-TEST-UTILITY-FACET-2-89EC3Q.P17
+- `test_getStateSnapshotAndForkDispute_sameForkOfAnotherChannelDisputed`: UNIT-TEST-UTILITY-FACET-2-89EC3Q.P18
+- `test_getStateSnapshotAndForkDispute_unopenedChannel`: UNIT-TEST-UTILITY-FACET-2-89EC3Q.P19
 - `testFuzz_subtractAddressArrays_excludesSubtracted`: none
 - `testFuzz_subtractAddressArrays_emptyIsIdentity`: none
 - `testFuzz_subtractAddressArrays_selfIsEmpty`: none

@@ -4,3 +4,6 @@
  * chain access.
  */
 export const CHAIN_BLOCK_TIME_MS = 2_000;
+
+/** The delay of a fixed recheck of a participant timeout. */
+export const TIMEOUT_RECHECK_DELAY_MS = 1000;

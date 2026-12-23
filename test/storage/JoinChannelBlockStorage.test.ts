@@ -209,8 +209,10 @@ describe("MessageBlockStorage - inbound blocks", () => {
             // block 2 never arrives, so block 3 sits above a gap
             storage.store(chain[3]);
 
-            expect(storage.getLatestBlockHash()).to.equal(chainHashes[3]);
-            expect(storage.getLatestBlockHeight()).to.equal(3);
+            expect(storage.headNotBehind(ethers.ZeroHash, 0)).to.deep.equal({
+                hash: chainHashes[3],
+                height: 3
+            });
             const run = storage.tryGetMessageBlocksInRange();
             expect(run.blocks).to.deep.equal([chain[3]]);
             expect(run.missingBlockHash).to.equal(chainHashes[2]);
@@ -228,7 +230,10 @@ describe("MessageBlockStorage - inbound blocks", () => {
             const competingHash = storage.store(competingBlock);
 
             expect(competingHash).to.not.equal(chainHashes[0]);
-            expect(storage.getLatestBlockHash()).to.equal(competingHash);
+            expect(storage.headNotBehind(ethers.ZeroHash, 0)).to.deep.equal({
+                hash: competingHash,
+                height: 0
+            });
         });
 
         it("a justPersist store of a higher block leaves the tip", () => {
@@ -239,96 +244,23 @@ describe("MessageBlockStorage - inbound blocks", () => {
             expect(storage.getMessageBlock(chainHashes[1])).to.deep.equal(
                 chain[1]
             );
-            expect(storage.getLatestBlockHash()).to.equal(chainHashes[0]);
-            expect(storage.getLatestBlockHeight()).to.equal(0);
-        });
-
-        it("a verified run that extends the tip moves the tip to its last block", () => {
-            storage.store(chain[0]);
-
-            storage.storeVerifiedRun([chain[1], chain[2]], chainHashes[0]);
-
-            expect(storage.getLatestBlockHash()).to.equal(chainHashes[2]);
-            expect(storage.getLatestBlockHeight()).to.equal(2);
-        });
-
-        it("a verified run that does not extend the tip is persisted and leaves the tip", () => {
-            storage.store(chain[0]);
-            storage.store(chain[1]);
-
-            // its predecessor (block 2) is neither the tip nor held
-            storage.storeVerifiedRun([chain[3]], chainHashes[2]);
-
-            expect(storage.getMessageBlock(chainHashes[3])).to.deep.equal(
-                chain[3]
-            );
-            expect(storage.getLatestBlockHash()).to.equal(chainHashes[1]);
-            expect(storage.getLatestBlockHeight()).to.equal(1);
-        });
-
-        it("a verified run whose predecessor is held but is not the tip is persisted and leaves the tip", () => {
-            storage.store(chain[0]);
-            // block 1 is held, but the tip stays at block 0
-            storage.store(chain[1], { justPersist: true });
-
-            storage.storeVerifiedRun([chain[2]], chainHashes[1]);
-
-            expect(storage.getMessageBlock(chainHashes[2])).to.deep.equal(
-                chain[2]
-            );
-            expect(storage.getLatestBlockHash()).to.equal(chainHashes[0]);
-            expect(storage.getLatestBlockHeight()).to.equal(0);
-        });
-
-        it("a verified run from the zero hash into an empty store moves the tip to its last block", () => {
-            storage.storeVerifiedRun([chain[0], chain[1]], ethers.ZeroHash);
-
-            expect(storage.getLatestBlockHash()).to.equal(chainHashes[1]);
-            expect(storage.getLatestBlockHeight()).to.equal(1);
-        });
-
-        it("a verified run with a nonzero predecessor into an empty store is persisted and sets no tip", () => {
-            // its predecessor (block 1) is not held, and no tip is held
-            storage.storeVerifiedRun([chain[2], chain[3]], chainHashes[1]);
-
-            expect(storage.getMessageBlock(chainHashes[2])).to.deep.equal(
-                chain[2]
-            );
-            expect(storage.getMessageBlock(chainHashes[3])).to.deep.equal(
-                chain[3]
-            );
-            expect(storage.getLatestBlockHash()).to.be.undefined;
-            expect(storage.getLatestBlockHeight()).to.be.undefined;
+            expect(storage.headNotBehind(ethers.ZeroHash, 0)).to.deep.equal({
+                hash: chainHashes[0],
+                height: 0
+            });
         });
 
         it("a block whose predecessor is not held, stored into an empty store, becomes the tip", () => {
             // blocks 0 and 1 never arrive
             storage.store(chain[2]);
 
-            expect(storage.getLatestBlockHash()).to.equal(chainHashes[2]);
-            expect(storage.getLatestBlockHeight()).to.equal(2);
+            expect(storage.headNotBehind(ethers.ZeroHash, 0)).to.deep.equal({
+                hash: chainHashes[2],
+                height: 2
+            });
             const run = storage.tryGetMessageBlocksInRange();
             expect(run.blocks).to.deep.equal([chain[2]]);
             expect(run.missingBlockHash).to.equal(chainHashes[1]);
-        });
-
-        it("a verified run from the zero hash while a tip is held is persisted and leaves the tip", () => {
-            // block 0 is not held, so the tip at block 1 sits above a gap
-            storage.store(chain[1]);
-
-            storage.storeVerifiedRun(
-                [chain[0], chain[1], chain[2]],
-                ethers.ZeroHash
-            );
-
-            expect(storage.getMessageBlock(chainHashes[0])).to.deep.equal(
-                chain[0]
-            );
-            expect(storage.getMessageBlock(chainHashes[2])).to.deep.equal(
-                chain[2]
-            );
-            expect(storage.getLatestBlockHash()).to.equal(chainHashes[1]);
-            expect(storage.getLatestBlockHeight()).to.equal(1);
         });
 
         it("a later direct store of a held block keeps its first content and moves the tip", () => {
@@ -350,8 +282,10 @@ describe("MessageBlockStorage - inbound blocks", () => {
             expect(storage.getMessageBlock(chainHashes[1])).to.deep.equal(
                 chain[1]
             );
-            expect(storage.getLatestBlockHash()).to.equal(chainHashes[1]);
-            expect(storage.getLatestBlockHeight()).to.equal(1);
+            expect(storage.headNotBehind(ethers.ZeroHash, 0)).to.deep.equal({
+                hash: chainHashes[1],
+                height: 1
+            });
         });
 
         describe("headNotBehind", () => {
@@ -395,11 +329,6 @@ describe("MessageBlockStorage - inbound blocks", () => {
     });
 
     describe("latest block helpers", () => {
-        it("returns undefined when storage is empty", () => {
-            expect(storage.getLatestMessageBlock()).to.be.undefined;
-            expect(storage.getLatestBlockHeight()).to.be.undefined;
-        });
-
         it("tracks the highest block height even when stored out of order", () => {
             const genesisHash = storage.store(mockMessageBlock);
 
@@ -423,10 +352,13 @@ describe("MessageBlockStorage - inbound blocks", () => {
 
             storage.store(middleBlock);
 
-            const latest = storage.getLatestMessageBlock();
-            expect(latest).to.deep.equal(highestBlock);
-            expect(storage.getLatestBlockHash()).to.equal(highestHash);
-            expect(storage.getLatestBlockHeight()).to.equal(5);
+            expect(storage.getMessageBlock(highestHash)).to.deep.equal(
+                highestBlock
+            );
+            expect(storage.headNotBehind(ethers.ZeroHash, 0)).to.deep.equal({
+                hash: highestHash,
+                height: 5
+            });
         });
     });
 });

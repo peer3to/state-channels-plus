@@ -203,11 +203,18 @@ async function startProtocolWorker(options: {
             for (;;) {
                 const id = `${options.name}-${++requestId}`;
                 await peer.send("TASK_REQUEST", { requestId: id });
+                // another host's last result can complete the run before the
+                // orchestrator answers this request
                 const reply = await waitForEither(peer, [
                     "TASK_ASSIGNMENT",
-                    "NO_TASK_AVAILABLE"
+                    "NO_TASK_AVAILABLE",
+                    "RUN_COMPLETE"
                 ]);
-                if (reply.kind === "NO_TASK_AVAILABLE") break;
+                if (reply.kind === "NO_TASK_AVAILABLE") {
+                    await waitForMessage(peer, "RUN_COMPLETE", 60_000);
+                    break;
+                }
+                if (reply.kind === "RUN_COMPLETE") break;
                 const { assignment } = reply.header;
                 record.runners.push(assignment.task.runner);
                 record.labels.push(assignment.task.label);
@@ -253,7 +260,6 @@ async function startProtocolWorker(options: {
                     return;
                 }
             }
-            await waitForMessage(peer, "RUN_COMPLETE", 60_000);
             options.afterRunComplete?.();
             if (options.workerStats)
                 await peer.send("WORKER_STATS", { stats: options.workerStats });

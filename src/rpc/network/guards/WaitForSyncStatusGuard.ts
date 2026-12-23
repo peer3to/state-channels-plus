@@ -5,6 +5,7 @@ import type Rpc from "@/rpc/Rpc";
 import type NetworkTransport from "@/transport/NetworkTransport";
 import { isEngagedStatus } from "@/types/flags";
 import { DetachedPromises } from "@/utils/DetachedPromises";
+import { ZeroHash } from "ethers";
 
 /**
  * Retains live RPCs until the runtime is synced (SYNCED or a later active
@@ -14,6 +15,11 @@ import { DetachedPromises } from "@/utils/DetachedPromises";
  * through normal validation, so the peer never resends it. The initial
  * sync applies its own blocks through the ingest service, not this RPC
  * path. An abort drops what is retained.
+ *
+ * Without a selected channel an RPC is dropped with no verdict: this node
+ * signs an opening only after it selected the channel, so no honest block of
+ * a channel it takes part in comes earlier. While the opening of the selected
+ * channel is pending, `BlockQueueManager` holds the blocks instead.
  */
 export class WaitForSyncStatusGuard extends AGuard<
     ANetworkRpcService<ANetworkRpcMethods>
@@ -23,10 +29,16 @@ export class WaitForSyncStatusGuard extends AGuard<
     private unsubscribers: (() => void)[] = [];
 
     check(): boolean {
-        return isEngagedStatus(this.service.p2pManager.stateManager.status);
+        const { status, blockQueueManager } =
+            this.service.p2pManager.stateManager;
+        return (
+            isEngagedStatus(status) ||
+            blockQueueManager.isOpeningAttemptPending()
+        );
     }
 
     onFailure(rpc: Rpc, transport: NetworkTransport): void {
+        if (this.service.p2pManager.stateManager.channelId === ZeroHash) return;
         this.retained.push({ rpc, transport });
         this.retainedRpcs.add(rpc);
         if (this.unsubscribers.length) return;
@@ -47,12 +59,7 @@ export class WaitForSyncStatusGuard extends AGuard<
 
     private release(): void {
         for (const { rpc, transport } of this.drop())
-            DetachedPromises.observe(
-                this.service.runRPC(rpc, transport),
-                (error) => {
-                    throw error;
-                }
-            );
+            DetachedPromises.observeFatal(this.service.runRPC(rpc, transport));
     }
 
     private drop(): { rpc: Rpc; transport: NetworkTransport }[] {

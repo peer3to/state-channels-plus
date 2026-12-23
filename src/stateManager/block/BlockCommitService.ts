@@ -1,21 +1,22 @@
-import type { ParticipantChanges } from "./SnapshotAssemblyService";
 import type StateManager from "../StateManager";
-import type AValidationStrategy from "../validationStrategy/AValidationStrategy";
-import DisputeValidationStrategy from "../validationStrategy/DisputeValidationStrategy";
+import type { AssembledTransition } from "./SnapshotAssemblyService";
 import Clock from "@/Clock";
-import { Block, StateSnapshot } from "@/models";
+import { Block } from "@/models";
+import type {
+    AcceptedBlock,
+    StateProofModule
+} from "@/stateProof/StateProofModule";
 import { Status, timeoutWaitTime } from "@/types";
-import { Bytes } from "@/types/types";
+import { Address } from "@/types/types";
 import { Logger } from "@/utils";
 import { LoggerUtils } from "@/utils/LoggerUtils";
 import P2pEventHooksUtils from "@/utils/P2pEventHooksUtils";
 
-import type { MessageBlockStruct } from "@typechain-types/contracts/V1/types/DataTypes";
-
 /**
  * Commits a validated block: persists the snapshot, state and block, signs and
  * gossips it, then fires the follow-up side effects (exit, calldata posting,
- * next participant timeout). Shared by the authoring and ingest paths.
+ * next participant timeout). Shared by the authoring and ingest paths. A dry
+ * run commits into its detached proof alone, with no live effect.
  */
 export default class BlockCommitService {
     private readonly logger: Logger;
@@ -28,45 +29,51 @@ export default class BlockCommitService {
     }
 
     // ─────────────────────── ACTION HANDLERS ───────────────────────
+    /**
+     * Commits `block`, with its assembled transition, into
+     * `options.stateProof` (default the canonical proof).
+     */
     public async success(
         block: Block,
-        stateSnapshot: StateSnapshot,
-        encodedStateMachineState: Bytes,
-        successCallback: () => void,
-        participantChanges: ParticipantChanges,
+        {
+            stateSnapshot,
+            stateAfterInbound,
+            successCallback,
+            participantChanges,
+            union,
+            outboundMessageBlock
+        }: AssembledTransition,
         options?: {
-            outboundMessageBlock?: MessageBlockStruct;
-            strategy?: AValidationStrategy;
+            /** a dry run's detached proof */
+            stateProof?: StateProofModule;
             onBlockCommitted?: () => void;
         }
     ): Promise<void> {
         const sm = this.stateManager;
-        const isDisputeReplay =
-            options?.strategy instanceof DisputeValidationStrategy;
-        // step 1 - potentially change status: SYNCED | PENDING_PARTICIPANT → PARTICIPATING.
+        const stateProof = options?.stateProof ?? sm.stateProof;
+        const isDryRun = stateProof !== sm.stateProof;
+        // step 1 - whether the block seats this node: SYNCED | PENDING_PARTICIPANT → PARTICIPATING.
         // Never from a dispute replay: its block is on the dispute's chain,
-        // not this node's live history.
-        if (
-            !isDisputeReplay &&
+        // not this node's live history. The status changes only once the
+        // block is committed (step 4).
+        const isSeated =
+            !isDryRun &&
             (sm.status === Status.SYNCED ||
-                sm.status === Status.PENDING_PARTICIPANT)
+                sm.status === Status.PENDING_PARTICIPANT) &&
+            stateSnapshot.snapshotData.participants.includes(sm.signerAddress);
+        // the next writer of the block's resulting state, read once for a
+        // live block (the signing rule and the turn below); a dry run reads
+        // it only to record the block
+        const nextToWrite = isDryRun
+            ? undefined
+            : await sm.diamondStateMachine.getNextToWrite();
+        // step 2 - add my signature if appropriate (a dry run signs
+        // nothing): the participant union of the block decides
+        if (
+            nextToWrite !== undefined &&
+            (sm.status === Status.PARTICIPATING || isSeated) &&
+            this.shouldSignBlock(block, union, nextToWrite)
         ) {
-            const participants = await sm.diamondStateMachine.getParticipants();
-            const isParticipant = participants.includes(sm.signerAddress);
-            // a seated pending joiner's join ends on this status change:
-            // ChannelJoinService subscribes to onStatusChanged
-            if (isParticipant) sm.setStatus(Status.PARTICIPATING);
-        }
-        // step 2 - persist the state snapshot + state machine state first:
-        // shouldSignBlock reads the resulting participants from storage
-        sm.storage.stateSnapshots.storeStateSnapshot(stateSnapshot);
-        sm.storage.stateMachineStates.storeStateMachineState(
-            encodedStateMachineState,
-            { hash: stateSnapshot.stateMachineStateHash }
-        );
-
-        // step 3 - add my signature if appropriate
-        if ((await this.shouldSignBlock(block)) && !isDisputeReplay) {
             // Sign the block and add our signature to confirmation signatures
             const signature = await block.sign(sm.signer);
             this.logger.debug("Signing block", {
@@ -75,74 +82,63 @@ export default class BlockCommitService {
             block.expandSignatures([signature]);
         }
 
-        // step 4 - persist the block // TODO - quick hack - cleaner code later
-        sm.storage.blocks.storeBlock(block, {
-            justPersist: isDisputeReplay
-        });
-        if (!isDisputeReplay) {
-            sm.membershipService.publishOffChainEligibility(
-                sm.storage.getParticipantsUnion(
-                    block.coordinates,
-                    block.stateSnapshotHash
-                )
+        // step 3 - append the block to the fork's state proof; ingest has
+        // already brought the consumed inbound run into the shared store as
+        // far as the chain establishes it. A live block's own exit is
+        // recorded first, with no await to the append: the append reports
+        // a finality advance, which posts a committed exit
+        if (!isDryRun)
+            sm.leaveChannelService.onBlockCommitted(
+                participantChanges,
+                block.forkId
             );
+        stateProof.append(block, stateSnapshot, stateAfterInbound);
+        // the outbound message block is stored with no await to the append:
+        // a post the append started reads it
+        if (outboundMessageBlock)
+            stateProof.storeOutboundMessageBlock(outboundMessageBlock);
+        // a dry run keeps the block and its outbound message block in its
+        // detached proof; the live effects below are the canonical proof's
+        if (nextToWrite === undefined) {
+            // a sync's dry run records the block for its merge; the dry
+            // run's state machine holds the block's resulting state
+            if (stateProof.isRecordingAccepted())
+                stateProof.recordAccepted({
+                    block,
+                    union,
+                    nextToWrite: await sm
+                        .getStateMachine({ stateProof })
+                        .getNextToWrite(),
+                    participantChanges,
+                    publishEvents: successCallback
+                });
+            return;
         }
         // The block is canonical from here: a failure in the remaining side
-        // effects must not roll the VM back behind stored state.
+        // effects (a status hook included) must not roll the VM back behind
+        // the proof.
         options?.onBlockCommitted?.();
-        if (!isDisputeReplay) {
-            // counts toward the force-join bound while this signer's join is
-            // observed and not seated; the join service ignores it otherwise
-            sm.channelJoinService.onBlockCommitted(block.height);
-            sm.leaveChannelService.onBlockCommitted(participantChanges);
+        // step 4 - a seated pending joiner's join ends on this status
+        // change: ChannelJoinService subscribes to onStatusChanged
+        // the append checked its growth before the seat: the seat may now
+        // post or dispute what the append could not
+        if (isSeated) {
+            sm.setStatus(Status.PARTICIPATING);
+            stateProof.recheckGrowth(block.forkId);
         }
-        P2pEventHooksUtils.maybeNotifyBlockFinalized({
-            block,
-            storage: sm.storage,
-            p2pEventHooks: sm.p2pEventHooks,
-            logger: this.logger
-        });
+        sm.membershipService.publishOffChainEligibility(union);
+        // counts toward the force-join bound while this signer's join is
+        // observed and not seated; the join service ignores it otherwise
+        sm.channelJoinService.onBlocksCommitted(block.height, block.height);
 
-        // step 5 - persist the outbound message blocks if any
-        if (options?.outboundMessageBlock) {
-            sm.storage.outboundMessages.store(options.outboundMessageBlock);
-        }
-
-        // TODO - quick hack - cleaner code later
-        if (isDisputeReplay) return;
-
-        // step 6 - persist participant change points
-        if (
-            participantChanges.left.size > 0 ||
-            participantChanges.joined.size > 0
-        ) {
-            sm.storage.participantSetChanges.storeChangePoint(
-                block.forkId,
-                block.height
-            );
-        }
-
-        // step 7 - gossip after local persistence, so echoed confirmations are
+        // step 5 - gossip after local persistence, so echoed confirmations are
         // recognized as duplicates/signature updates instead of being replayed.
-        // Relay only blocks whose participant union contains us: a leaver is
-        // still PARTICIPATING until its exit snapshot lands, and a relay of a
-        // later block would reach peers that already applied that exit as a
-        // copy from a source they no longer admit.
-        if (
-            sm.status === Status.PARTICIPATING &&
-            !isDisputeReplay &&
-            sm.membershipService.isSignerInBlockUnion(block)
-        ) {
-            sm.p2pManager.remoteRpc.stateTransitionService
-                .onBlockConfirmation(block.blockConfirmationStruct)
-                .broadcast();
-        }
+        if (this.shouldRelayBlock(union)) this.relay(block);
 
-        // step 9 - success callback
+        // step 6 - success callback
         successCallback();
 
-        // step 10 - notify any event hooks
-        const nextToWrite = await sm.diamondStateMachine.getNextToWrite();
+        // step 7 - notify any event hooks
         const relevantTimestamp = block.getRelevantTimestamp(nextToWrite);
         P2pEventHooksUtils.notifyTurn({
             nextToWrite,
@@ -155,18 +151,17 @@ export default class BlockCommitService {
             leaveChannelService: sm.leaveChannelService
         });
 
-        // step 11 - maybe post block on chain
+        // step 8 - maybe post block on chain
         if (block.author === sm.signerAddress) {
             sm.timeoutManager.scheduleTask(
-                () => {
-                    sm.calldataPostingService.maybePostBlockOnChain(block.hash);
-                },
+                () =>
+                    sm.calldataPostingService.maybePostBlockOnChain(block.hash),
                 sm.timeConfig.agreementTime * 1000,
                 `maybePostBlockOnChain - block ${block.height} - fork ${block.forkId}`
             );
         }
 
-        // step 12 - schedule a timeout check for the next participant
+        // step 9 - schedule a timeout check for the next participant
 
         sm.participantTimeoutService.scheduleCheck(
             block.forkId,
@@ -178,27 +173,80 @@ export default class BlockCommitService {
         // tryExecuteFromQueue is universally scheduled on mutex release
     }
 
-    private async shouldSignBlock(block: Block): Promise<boolean> {
+    /**
+     * Signs and relays a block a sync newly accepted into the canonical
+     * proof, by the rules of a committed block: its dry run signed and
+     * relayed nothing. The block is judged by its own participant union
+     * and next writer (`accepted`, from its dry-run commit), whoever
+     * authored it and whatever this node's status is now: a node outside
+     * the union signs and relays nothing. A block the canonical proof no
+     * longer holds (compacted) is relayed as signed here. The proof
+     * reports the finality advance our signature causes. The caller
+     * confirms the blocks in order, each once, and holds the validation
+     * mutex.
+     */
+    public async confirmSyncedBlock(accepted: AcceptedBlock): Promise<void> {
         const sm = this.stateManager;
-        // Never counter-sign on a fork we are disputing: the signature would
-        // postdate our dispute and make it stale.
-        if (sm.storage.disputes.didIDispute(block.forkId)) return false;
-        if (sm.p2pManager.isBlacklisted(block.author)) return false;
-        if (sm.status !== Status.PARTICIPATING) return false;
-        // Sign only blocks whose previous/resulting participant union contains
-        // us (e.g. never after leaving the channel). The resulting snapshot is
-        // persisted before signing, so a missing union means "don't sign".
-        if (!sm.membershipService.isSignerInBlockUnion(block)) {
-            return false;
+        const union = accepted.union;
+        // the canonical copy holds the signatures merged since the dry run
+        const block =
+            sm.stateProof.getBlock(accepted.block.hash) ?? accepted.block;
+        let signed = block;
+        if (this.shouldSignBlock(block, union, accepted.nextToWrite)) {
+            signed = block
+                .authorSignedCopy()
+                .expandSignatures([
+                    ...block.confirmationSignatures,
+                    await block.sign(sm.signer)
+                ]);
+            sm.stateProof.mergeSignatures(signed);
         }
-        // Check if the block is posted on-chain and I am the next to write
-        if (block.onChainTimestamp !== undefined) {
-            const nextToWrite = await sm.diamondStateMachine.getNextToWrite();
-            if (nextToWrite === sm.signerAddress) {
-                return false;
-            }
-        }
+        if (union.includes(sm.signerAddress))
+            this.relay(sm.stateProof.getBlock(block.hash) ?? signed);
+    }
 
-        return true;
+    /**
+     * Relay only blocks whose participant union contains us: a leaver is
+     * still PARTICIPATING until its exit snapshot lands, and a relay of a
+     * later block would reach peers that already applied that exit as a
+     * copy from a source they no longer admit. A spectator never relays.
+     */
+    public shouldRelayBlock(union: readonly Address[]): boolean {
+        const sm = this.stateManager;
+        return (
+            sm.status === Status.PARTICIPATING &&
+            union.includes(sm.signerAddress)
+        );
+    }
+
+    public relay(block: Block): void {
+        this.stateManager.p2pManager.remoteRpc.stateTransitionService
+            .onBlockConfirmation(block.blockConfirmationStruct)
+            .broadcast();
+    }
+
+    /**
+     * The signing rule both commit paths share; the live path also requires
+     * this node to take part (participating, or seated by the block).
+     * `nextToWrite` is the next writer of the block's resulting state.
+     */
+    private shouldSignBlock(
+        block: Block,
+        union: Address[],
+        nextToWrite: Address
+    ): boolean {
+        const sm = this.stateManager;
+        // one signature per signer: the author's own signature counts, and
+        // a block is never signed twice
+        if (block.didSign(sm.signerAddress)) return false;
+        if (sm.p2pManager.isBlacklisted(block.author)) return false;
+        // Sign only blocks whose previous/resulting participant union contains
+        // us (e.g. never after leaving the channel).
+        if (!union.includes(sm.signerAddress)) return false;
+        // a block posted on-chain is not signed by its next writer
+        return (
+            block.onChainTimestamp === undefined ||
+            nextToWrite !== sm.signerAddress
+        );
     }
 }

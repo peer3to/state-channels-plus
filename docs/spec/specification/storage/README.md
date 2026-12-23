@@ -5,34 +5,36 @@
 > **Engineer verification:** Pending.
 
 Storage is its own protocol system because nearly every other system reads and writes through it: it
-holds the node's canonical local knowledge — blocks, snapshots, states, streams, evidence, queues,
-and progress markers — behind module boundaries with defined keys, merge rules, and consistency
+holds the node's canonical local knowledge — one maintained state proof per fork, snapshots, states,
+streams, evidence, queues, and progress markers — behind module boundaries with defined keys, merge rules, and consistency
 guarantees. The current realization is in-memory; disk persistence is a planned change of *medium*,
 not of contract: every rule in this system is stated so that swapping the medium changes durability
-strength, never observable semantics.
+strength, never observable semantics. Pruning also belongs to the contract, not to the medium: the node
+prunes in memory as each fork progresses.
 
 ## System contract
 
 - **Owned state.** All locally stored protocol data, organized as modules with disjoint key spaces:
-  the block store, the pre-execution queue, message-block stores (one inbound, one outbound),
-  snapshot and state-machine-state stores, participant-set change points, dispute and fraud-proof
-  evidence, block-calldata records, timeout candidates, and progress/intent markers.
+  the fork state-proof store, the pre-execution queue, message-block stores (one inbound, one outbound),
+  snapshot and state-machine-state stores, dispute and fraud-proof
+  evidence, audit results, block-calldata records, timeout candidates, progress/intent markers, and the blacklist
+  verdicts.
 - **Public inputs.** Store, merge, and update operations from every producing system; every write
   carries data already validated by its producer to the degree the module's contract states —
   storage itself validates keys and merge rules, never protocol semantics.
 - **Public outputs.** Reads: by content hash, by coordinates (fork, height, author), by linkage
-  range, by index, and by tip pointer. Reads return what was stored or nothing; storage never
+  range (message blocks), by index, and by tip. Reads return what was stored or nothing; storage never
   fabricates, reorders, or reinterprets.
 - **Calls.** Nothing — storage is a leaf. It performs no chain reads, no peer communication, and no
   state-machine execution.
-- **Called by.** Block progression (blocks, queue, snapshots, states); settlement (message blocks,
-  progress markers); disputes (dispute/fraud-proof evidence, timeouts, calldata); peer communication
+- **Called by.** Block progression (state proof, queue, snapshots, states); settlement (message blocks,
+  progress markers); disputes (frozen state proof, audit results, dispute/fraud-proof evidence, timeouts, calldata); peer communication
   (attribution written through queue intake, sync served from stores); runtime (recovery reads
   everything back at restart).
 - **Trust and availability assumptions.** Stored data is only as trustworthy as its producer's
   validation; read-back re-enters validation per [`REQ-STOR-3-4RJGER` (Restart recovery without trust)](durability.md#req-stor-3-4rjger). The medium is
   currently process-lifetime memory: durability across restart is **not yet provided**, and every
-  consumer obligation that presumes it (watchtower duties, restart recovery) is limited accordingly
+  consumer obligation that presumes it (restart recovery) is limited accordingly
   until the disk medium lands — see [durability.md](./durability.md), which specifies the target
   durability contract the medium change must satisfy.
 - **Ordering and concurrency.** Module operations are atomic at the single-operation level; merge
@@ -63,15 +65,14 @@ what is specific to that module: its key space, data model, merge/update rules, 
 
 | Document | Module(s) | Defines |
 | --- | --- | --- |
-| [durability.md](./durability.md) | shared | Durable data classes, commit-aligned durability, restart recovery without trust, obligation-bounded retention, integrity and versioning. |
-| [blocks.md](./blocks.md) | Block store | Dual keying (hash and fork/height), signature merge, tip tracking, deletion consistency, bounded traversal. |
+| [durability.md](./durability.md) | shared | Durable data classes, commit-aligned durability, restart recovery without trust, pruning independent of persistence, integrity and versioning. |
+| [blocks.md](./blocks.md) | Fork state-proof store | One maintained proof per fork, dual keying (hash and fork/height), signature merge, tip, reads of pruned blocks. |
 | [queue.md](./queue.md) | Pre-execution queue | Queued-entry model, monotone signature/source attribution with structural caps, coordinate index, dequeue rules, fork clearing. |
 | [message-blocks.md](./message-blocks.md) | Inbound & outbound message-block stores | Hash-linked stream storage, tip pointers, backward range reads. |
-| [snapshots-and-states.md](./snapshots-and-states.md) | Snapshot store, state-machine-state store | Content-addressed snapshots and encoded states, genesis-by-fork index, the derived snapshot/state read paths. |
-| [participant-changes.md](./participant-changes.md) | Participant-set change points | Membership-change heights per fork and ordered range reads for milestone-hop construction. |
-| [dispute-evidence.md](./dispute-evidence.md) | Dispute store, fraud-proof store, dispute-fraud-proof store | Dispute confirmations with signature merge, disputed-fork and own-dispute flags, content-addressed proofs and their indexes. |
+| [snapshots-and-states.md](./snapshots-and-states.md) | Snapshot store, state-machine-state store | Content-addressed snapshots and encoded states, genesis-by-fork index, genesis retention, the derived snapshot/state read paths. |
+| [dispute-evidence.md](./dispute-evidence.md) | Dispute store, fraud-proof store, dispute-fraud-proof store, audit-result store | Dispute confirmations with signature merge, own-dispute guard, content-addressed proofs and their indexes, audit results across proof replacement. |
 | [calldata-and-timeouts.md](./calldata-and-timeouts.md) | Block-calldata store, timeout store | Calldata records keyed by fork/height/author with exact-hash matching; newest timeout candidate per fork. |
-| [progress-markers.md](./progress-markers.md) | Event-sync and force-exit markers, force-join record | Monotone chain-observation progress and local intent flags that survive across protocol phases. |
+| [progress-markers.md](./progress-markers.md) | Event-sync and force-exit markers, force-join record, blacklist store | Monotone chain-observation progress, local intent flags that survive across protocol phases, and recorded blacklist verdicts. |
 
 ## Interaction contracts
 

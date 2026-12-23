@@ -6,30 +6,32 @@ import {
 import type { ForkId } from "@/types/types";
 import { Codec, hash, Type } from "@/utils";
 import { hash as randomHash, hexString } from "@test/factory";
-import {
-    assertColludersKilledByConflict,
-    stageBlindPendingAuditor
-} from "@test/fixtures/DisputeAuditStaging";
+import { stageBlindPendingAuditor } from "@test/fixtures/DisputeAuditStaging";
 import {
     assertEarlierStartAuditorKills,
     assertKilledOnChain,
     assertCounterKills,
     assertSelfRemovalAccepted,
     buildBelowAnchorJunkMilestone,
-    buildOwnProof,
     buildTeleportedTail,
     expectAnchorRunProof,
     expectFinalHeadProof,
     expectHeadAndTailProof,
-    getBlockConfirmation,
     otherPeers,
     postSelfRemovalDispute,
     stageChainAnchor,
     stageOffWireTailOverBlindPendingAuditor,
     stageSplitStartAuditors,
+    stageChainAnchorWithEarlierHead,
+    craftBlockConfirmationAt,
     undecodableConfirmation
 } from "@test/fixtures/MilestoneProofStartStaging";
 import { readDisputeKill } from "@test/fixtures/OmittedInboundJoinerStaging";
+import {
+    assertAuditorAloneGoesOn,
+    expectReducedHeadMissing,
+    expectSlashedSignerRefused
+} from "@test/fixtures/SlashedSignerRefusal";
 import { MathTestSession as TestSession } from "@test/harness";
 import { expect } from "chai";
 
@@ -41,12 +43,7 @@ describe("E2E: dispute validation / milestone proof start", function () {
         it("E10: omitted data, an inserted hop above the chain anchor lacks the required signatures → the earlier-start auditor kills it on chain from its own snapshots; newer-start auditors accept", async function () {
             const h = TestSession.getHarness();
             const staging = await stageSplitStartAuditors(h);
-            const hop = await getBlockConfirmation(
-                h,
-                staging.submitter,
-                staging.forkId,
-                staging.hopHeight
-            );
+            const hop = staging.hop;
 
             const posted = await postSelfRemovalDispute(
                 h,
@@ -70,20 +67,7 @@ describe("E2E: dispute validation / milestone proof start", function () {
         it("E10 ext: omitted data, an inserted milestone above the chain anchor skips a height (broken retained link) → the earlier-start auditor kills it on chain from its own snapshots; newer-start auditors accept", async function () {
             const h = TestSession.getHarness();
             const staging = await stageSplitStartAuditors(h);
-            const [first, second] = await Promise.all([
-                getBlockConfirmation(
-                    h,
-                    staging.submitter,
-                    staging.forkId,
-                    staging.hopHeight - 2
-                ),
-                getBlockConfirmation(
-                    h,
-                    staging.submitter,
-                    staging.forkId,
-                    staging.hopHeight
-                )
-            ]);
+            const [first, second] = [staging.belowHop, staging.hop];
 
             const posted = await postSelfRemovalDispute(
                 h,
@@ -105,12 +89,7 @@ describe("E2E: dispute validation / milestone proof start", function () {
         it("E10: posted data, the row of an earlier milestone above the chain anchor is the head's snapshot → the earlier-start auditor kills it on chain from the posted data; newer-start auditors accept", async function () {
             const h = TestSession.getHarness();
             const staging = await stageSplitStartAuditors(h);
-            const hop = await getBlockConfirmation(
-                h,
-                staging.submitter,
-                staging.forkId,
-                staging.hopHeight
-            );
+            const hop = staging.hop;
 
             const posted = await postSelfRemovalDispute(
                 h,
@@ -138,7 +117,8 @@ describe("E2E: dispute validation / milestone proof start", function () {
 
         it("E10 ext: a challenger's forged milestone snapshot against an honest omitted-data dispute → the challenge fails on chain, the challenger is slashed, the disputer is not and its dispute stays committed", async function () {
             const h = TestSession.getHarness();
-            const { forkId, latestHeight } = await stageChainAnchor(h, 2);
+            const { forkId, latestHeight, earlierHead } =
+                await stageChainAnchorWithEarlierHead(h);
             const leaver = 1;
             const challenger = h.getPeer(2);
 
@@ -152,16 +132,12 @@ describe("E2E: dispute validation / milestone proof start", function () {
             expectFinalHeadProof(dispute, latestHeight);
 
             const control = h.control(challenger);
-            const [genesisResult, latestResult, substitutedResult] =
-                await Promise.all([
-                    control.dispute.getGenesisSnapshotStruct(forkId).request(),
-                    control.query
-                        .getStateSnapshotStructAt(forkId, latestHeight)
-                        .request(),
-                    control.query
-                        .getStateSnapshotStructAt(forkId, latestHeight - 1)
-                        .request()
-                ]);
+            const [genesisResult, latestResult] = await Promise.all([
+                control.dispute.getGenesisSnapshotStruct(forkId).request(),
+                control.query
+                    .getStateSnapshotStructAt(forkId, latestHeight)
+                    .request()
+            ]);
             const genesis = Codec.decode(
                 genesisResult!.encodedSnapshot,
                 Type.StateSnapshot
@@ -179,10 +155,7 @@ describe("E2E: dispute validation / milestone proof start", function () {
                 dispute.input.latestStateSnapshotHash
             );
             // the only change: a real snapshot the head block does not commit to
-            const substituted = Codec.decode(
-                substitutedResult!.encodedSnapshot,
-                Type.StateSnapshot
-            );
+            const substituted = earlierHead.snapshot;
             h.contextApi.markMaliciousPeer({
                 maliciousPeerIndex: challenger.index
             });
@@ -193,7 +166,7 @@ describe("E2E: dispute validation / milestone proof start", function () {
                             proofType: toSolidityDisputeFraudProofType(
                                 DisputeFraudProofType.DisputeInvalidStateProof
                             ),
-                            participant: dispute.input.disputer,
+                            slashes: [dispute.input.disputer],
                             dispute,
                             encodedProof: Codec.encode(
                                 {
@@ -287,8 +260,8 @@ describe("E2E: dispute validation / milestone proof start", function () {
                     await query
                         .getBlockHashAt(forkId, anchorHeight - 1)
                         .request(),
-                    `auditor ${index} keeps its own block below the anchor`
-                ).to.equal(below.originalBlockHash);
+                    `auditor ${index} keeps no block below the anchor (pruned)`
+                ).to.equal(null);
                 expect(
                     await query.getBlockByHash(below.forgedBlockHash).request(),
                     `auditor ${index} stores none of the skipped prefix`
@@ -312,7 +285,7 @@ describe("E2E: dispute validation / milestone proof start", function () {
             });
         });
 
-        it("E32: the same skipped malformed prefix with a latest state that breaks the balance invariant, audited by a pending auditor without a final block at the forged head → the balance counter still kills the dispute, then DisputeConflictsWithFinalState kills the colluders' real-head disputes", async function () {
+        it("E32: the same skipped malformed prefix with a latest state that breaks the balance invariant, audited by a pending auditor without a final block at the forged head → the balance counter still kills the dispute", async function () {
             const h = TestSession.getHarness();
             const { forkId, anchorHeight } = await stageChainAnchor(h, 2);
             const submitter = 2;
@@ -330,6 +303,10 @@ describe("E2E: dispute validation / milestone proof start", function () {
                     h.rpcStub.suppressDisputeKill(index)
                 )
             );
+            // they also hold both signed heads: their ConflictingHistories
+            // proof would slash all four, and an auditor upload after it is
+            // threshold-final, which deletes the window's commitments
+            await h.dispute.suppressDisputeInitiation(participants);
             const below = await buildBelowAnchorJunkMilestone(
                 h,
                 submitter,
@@ -407,15 +384,35 @@ describe("E2E: dispute validation / milestone proof start", function () {
                         .control(h.getPeer(index))
                         .query.getBlockHashAt(forkId, anchorHeight - 1)
                         .request(),
-                    `auditor ${index} keeps its own block below the anchor`
-                ).to.equal(below.originalBlockHash);
+                    `auditor ${index} keeps no block below the anchor (pruned)`
+                ).to.equal(null);
 
-            await assertColludersKilledByConflict(h, {
+            // the window holds the auditor's own dispute alone: its view is
+            // reduced, with the submitter removed
+            await h.dispute.resolveDisputeWait({
                 forkId,
-                auditorIndex,
-                submitterIndex: submitter,
-                colluderIndices: participants
+                honestPeerIndices: [auditorIndex],
+                assertMaliciousRemoved: false
             });
+            await h.assert.dispute.slashedOnChainExactly([
+                h.getPeer(submitter).address
+            ]);
+            expect(
+                [
+                    ...(await h
+                        .control(h.getPeer(auditorIndex))
+                        .query.getParticipants()
+                        .request())
+                ].sort(),
+                "the successor keeps the unslashed participants and seats the auditor"
+            ).to.deep.equal(
+                [...participants, auditorIndex]
+                    .map((index) => h.getPeer(index).address)
+                    .sort()
+            );
+            // the participants hold the real head above the reduced one and
+            // uploaded no dispute of their own
+            await expectReducedHeadMissing(h);
         });
     });
 
@@ -714,15 +711,14 @@ describe("E2E: dispute validation / milestone proof start", function () {
 
         it("U116: omitted data, an older dispute with an undecodable block in skipped history below the anchor → the newer-signed-state check reads only decodable blocks, DisputeNotLatestState kills the dispute", async function () {
             const h = TestSession.getHarness();
-            const { forkId, anchorHeight, latestHeight } =
-                await stageChainAnchor(h, 2);
             const submitter = 1;
-            const older = await buildOwnProof(
-                h,
-                submitter,
-                forkId,
-                latestHeight - 1
-            );
+            // the proof through the block below the head, built while it was
+            // the head: once the head is final every peer prunes it
+            const { forkId, anchorHeight, latestHeight, earlierHead } =
+                await stageChainAnchorWithEarlierHead(h, {
+                    proofOf: submitter
+                });
+            const older = earlierHead.proof!;
             const below = await buildBelowAnchorJunkMilestone(
                 h,
                 submitter,
@@ -759,15 +755,14 @@ describe("E2E: dispute validation / milestone proof start", function () {
 
         it("U116: posted data, an older dispute with an undecodable block in skipped history below the anchor → the newer-signed-state check reads only decodable blocks, DisputeNotLatestState kills the dispute", async function () {
             const h = TestSession.getHarness();
-            const { forkId, anchorHeight, latestHeight } =
-                await stageChainAnchor(h, 2);
             const submitter = 1;
-            const older = await buildOwnProof(
-                h,
-                submitter,
-                forkId,
-                latestHeight - 1
-            );
+            // the proof through the block below the head, built while it was
+            // the head: once the head is final every peer prunes it
+            const { forkId, anchorHeight, latestHeight, earlierHead } =
+                await stageChainAnchorWithEarlierHead(h, {
+                    proofOf: submitter
+                });
+            const older = earlierHead.proof!;
             const below = await buildBelowAnchorJunkMilestone(
                 h,
                 submitter,
@@ -818,7 +813,8 @@ describe("E2E: dispute validation / milestone proof start", function () {
             });
             const { leader } = await h.transition.authorNextBlockOffWireWait();
             const leaver = leader.index;
-            const first = await getBlockConfirmation(
+            // skipped history: every peer pruned its own block there
+            const { confirmation: first } = await craftBlockConfirmationAt(
                 h,
                 leaver,
                 forkId,
@@ -855,10 +851,10 @@ describe("E2E: dispute validation / milestone proof start", function () {
     // against the chain, and the tail built on it makes correct transitions,
     // so only the balance counter on the latest state catches it.
     describe("E15: balance judged on the unfinalized latest state", function () {
-        it("E15: a forged final head breaks the balance invariant and a correct tail replays on it, posted data, audited by a pending auditor that never finalized that head → the replay succeeds, DisputeInvalidBalanceInvariant judges the latest state and kills the dispute, then DisputeConflictsWithFinalState kills the colluders' real-head disputes", async function () {
+        it("E15: a forged final head breaks the balance invariant and a correct tail replays on it, posted data, audited by a pending auditor that never finalized that head → the replay succeeds, DisputeInvalidBalanceInvariant judges the latest state and kills the dispute", async function () {
             const h = TestSession.getHarness();
             const staging = await stageOffWireTailOverBlindPendingAuditor(h);
-            const { forkId, submitter, auditors, headHeight } = staging;
+            const { submitter, auditors, headHeight } = staging;
             // the participants (the submitter's own node too) hold the real
             // head final: only the auditor's balance counter may land
             await Promise.all(
@@ -866,6 +862,10 @@ describe("E2E: dispute validation / milestone proof start", function () {
                     h.rpcStub.suppressDisputeKill(index)
                 )
             );
+            // only the auditor reduces: a slashed participant cannot reproduce
+            // the auditor's head, from its own timer or the auditor's reduction
+            for (const index of [0, 1, 2, 3])
+                await h.rpcStub.holdReductionRace(index);
             const teleported = await buildTeleportedTail(h, staging);
 
             const { dispute } = await postSelfRemovalDispute(
@@ -940,14 +940,14 @@ describe("E2E: dispute validation / milestone proof start", function () {
                     `auditor ${index} stores no transition counter`
                 ).to.not.include(transitionCounter);
             await staging.restoreGossip();
-            await assertColludersKilledByConflict(h, {
-                forkId,
+            // every participant signed both heads: their conflicting-histories
+            // proof slashes all four, and the auditor alone goes on
+            await assertAuditorAloneGoesOn(h, {
+                forkId: staging.forkId,
                 auditorIndex: auditors[0]!,
-                submitterIndex: submitter,
-                colluderIndices: [0, 1, 2, 3].filter(
-                    (index) => index !== submitter
-                )
+                slashedIndices: [0, 1, 2, 3]
             });
+            await expectSlashedSignerRefused(h);
         });
 
         it("E15 control: the same blind pending auditor with the real final head and its correct tail (a good balance invariant), posted data → the tail replays on the head and every auditor accepts the dispute", async function () {

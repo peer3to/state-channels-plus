@@ -2,9 +2,68 @@ pragma solidity ^0.8.8;
 
 import {Test} from "forge-std/Test.sol";
 import {UtilityFacet} from "../../../contracts/V1/StateChannelDiamondProxy/UtilityFacet.sol";
+import {DisputeWindowSeeding} from "../harness/DisputeWindowSeeding.sol";
 import {CanonicalMutations} from "../harness/CanonicalMutations.sol";
 import {ErrorNonCanonicalEncoding} from "../../../contracts/V1/StateChannelDiamondProxy/Errors.sol";
-import {Balance, Block, Message, MessageBlock} from "../../../contracts/V1/types/DataTypes.sol";
+import {Balance, Block, Message, MessageBlock, StateSnapshot} from "../../../contracts/V1/types/DataTypes.sol";
+
+contract ChannelViewHarness is UtilityFacet, DisputeWindowSeeding {
+    function seedSnapshot(bytes32 channelId, bytes32 forkId, uint256 blockHeight) external {
+        stateSnapshots[channelId].forkId = forkId;
+        stateSnapshots[channelId].blockHeight = blockHeight;
+    }
+
+    function seedWindow(bytes32 channelId, bytes32 forkId) external {
+        _seedDisputeWindow(channelId, forkId, block.timestamp, block.timestamp);
+    }
+}
+
+/// `getStateSnapshotAndForkDispute`: the channel id alone gives the anchor and the dispute status of the anchor's fork.
+contract UtilityFacetChannelViewTest is Test {
+    ChannelViewHarness internal target;
+    bytes32 internal constant CHANNEL = keccak256("channel");
+    bytes32 internal constant OLD_FORK = keccak256("old fork");
+    bytes32 internal constant FORK = keccak256("fork");
+    uint256 internal constant HEIGHT = 7;
+
+    function setUp() public {
+        target = new ChannelViewHarness();
+        target.seedSnapshot(CHANNEL, FORK, HEIGHT);
+    }
+
+    function _assertAnchor(bool expectedDisputed) internal view {
+        (StateSnapshot memory snapshot, bool isDisputed) = target.getStateSnapshotAndForkDispute(CHANNEL);
+        assertEq(snapshot.forkId, FORK);
+        assertEq(snapshot.blockHeight, HEIGHT);
+        assertEq(isDisputed, expectedDisputed);
+    }
+
+    function test_getStateSnapshotAndForkDispute_undisputedFork() public view {
+        _assertAnchor(false);
+    }
+
+    function test_getStateSnapshotAndForkDispute_disputedSnapshotFork() public {
+        target.seedWindow(CHANNEL, FORK);
+        _assertAnchor(true);
+    }
+
+    function test_getStateSnapshotAndForkDispute_onlyAnotherForkDisputed() public {
+        target.seedWindow(CHANNEL, OLD_FORK);
+        _assertAnchor(false);
+    }
+
+    function test_getStateSnapshotAndForkDispute_sameForkOfAnotherChannelDisputed() public {
+        target.seedWindow(keccak256("other channel"), FORK);
+        _assertAnchor(false);
+    }
+
+    function test_getStateSnapshotAndForkDispute_unopenedChannel() public view {
+        (StateSnapshot memory snapshot, bool isDisputed) =
+            target.getStateSnapshotAndForkDispute(keccak256("unopened channel"));
+        assertEq(snapshot.forkId, bytes32(0));
+        assertFalse(isDisputed);
+    }
+}
 
 // stateless property fuzz of the pure array helpers of UtilityFacet.sol, plus
 // direct cases for the signer-set report the join rejection payload is built from

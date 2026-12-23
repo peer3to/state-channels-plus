@@ -6,6 +6,7 @@ import {
 } from "../factory";
 import { DisputeFraudProofStorage } from "@/storage/DisputeFraudProofStorage";
 import { FraudProofStorage } from "@/storage/FraudProofStorage";
+import type { Address } from "@/types/types";
 import { expect } from "chai";
 
 describe("Unit: FraudProofStorage", function () {
@@ -17,7 +18,25 @@ describe("Unit: FraudProofStorage", function () {
 
         expect(storage.getFraudProofByHash(proofHash)).to.deep.equal(proof);
         expect(
-            storage.getFraudProofsForParticipant(proof.participant as string)
+            storage.getFraudProofsForParticipant(
+                (proof.slashes as Address[])[0]
+            )
+        ).to.deep.equal([proof]);
+    });
+
+    it("indexes a proof under every address it slashes", function () {
+        const storage = new FraudProofStorage();
+        const participantA = randomAddress();
+        const participantB = randomAddress();
+        const proof = fraudProof({ slashes: [participantA, participantB] });
+
+        storage.storeFraudProof(proof);
+
+        expect(
+            storage.getFraudProofsForParticipant(participantA)
+        ).to.deep.equal([proof]);
+        expect(
+            storage.getFraudProofsForParticipant(participantB)
         ).to.deep.equal([proof]);
     });
 
@@ -36,10 +55,10 @@ describe("Unit: FraudProofStorage", function () {
         const storage = new FraudProofStorage();
         const participantA = randomAddress();
         const participantB = randomAddress();
-        const original = fraudProof({ participant: participantA });
+        const original = fraudProof({ slashes: [participantA] });
         const collidingRestore = {
             ...original,
-            participant: participantB
+            slashes: [participantB]
         };
 
         const proofHash = storage.storeFraudProof(original);
@@ -52,16 +71,16 @@ describe("Unit: FraudProofStorage", function () {
         expect(
             storage.getFraudProofsForParticipant(participantB)
         ).to.deep.equal([]);
-        expect(storage.getFraudProofByHash(proofHash)!.participant).to.equal(
+        expect(storage.getFraudProofByHash(proofHash)!.slashes).to.deep.equal([
             participantA
-        );
+        ]);
     });
 
     it("indexes multiple distinct proofs for one participant", function () {
         const storage = new FraudProofStorage();
         const participant = randomAddress();
-        const proofOne = fraudProof({ participant });
-        const proofTwo = fraudProof({ participant });
+        const proofOne = fraudProof({ slashes: [participant] });
+        const proofTwo = fraudProof({ slashes: [participant] });
 
         const hashOne = storage.storeFraudProof(proofOne);
         const hashTwo = storage.storeFraudProof(proofTwo);
@@ -87,7 +106,7 @@ describe("Unit: FraudProofStorage", function () {
         const theDispute = dispute();
         const firstProof = disputeFraudProof(theDispute);
         const secondProof = disputeFraudProof(theDispute, {
-            participant: randomAddress()
+            slashes: [randomAddress()]
         });
 
         storage.storeFraudProof(firstProof);

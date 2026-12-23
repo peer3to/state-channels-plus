@@ -17,6 +17,7 @@
 - [`REQ-LC-8-BBYC51` (A participant follows the channel it has selected)](../../../../../../specification/runtime/light-client.md#req-lc-8-bbyc51)
 - [`REQ-LC-13-A4P3HJ` (The light client runs in a root of its own, one per participant, in the thread…)](../../../../../../specification/runtime/light-client.md#req-lc-13-a4p3hj)
 - [`REQ-LC-17-A7Y32V` (The application's precompiles run locally)](../../../../../../specification/runtime/light-client.md#req-lc-17-a7y32v)
+- [`REQ-SDK-ARCH-4-GTN7QN` (Execution isolation)](../../../../../../specification/runtime/sdk.md#req-sdk-arch-4-gtn7qn)
 
 ## UNIT-TEST-P2P-RUNTIME-HOST-1-TJYWGM
 

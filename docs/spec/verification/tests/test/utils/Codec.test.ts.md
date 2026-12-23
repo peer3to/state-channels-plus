@@ -53,6 +53,7 @@ by the wrapper declaration here and owns `UNIT-TEST-BLOCK-MODEL-1-037DM6.P30`.
 - `round-trips InvalidTimestamp fraud proof`: UNIT-TEST-CODEC-1-HFAA3B.P27
 - `round-trips WrongGenesis fraud proof`: UNIT-TEST-CODEC-1-HFAA3B.P28
 - `round-trips ForgedInboundMessageBlock fraud proof`: UNIT-TEST-CODEC-1-HFAA3B.P29
+- `round-trips ConflictingHistories fraud proof`: UNIT-TEST-CODEC-1-HFAA3B.P62
 - `round-trips DisputeNotLatestState fraud proof`: UNIT-TEST-CODEC-1-HFAA3B.P30
 - `round-trips DisputeInvalidOutputState fraud proof`: UNIT-TEST-CODEC-1-HFAA3B.P31
 - `round-trips DisputeInvalidStateProof fraud proof`: UNIT-TEST-CODEC-1-HFAA3B.P32
@@ -73,8 +74,8 @@ by the wrapper declaration here and owns `UNIT-TEST-BLOCK-MODEL-1-037DM6.P30`.
 - `round-trips DisputeInboundAnchorBehindLatestState fraud proof`: UNIT-TEST-CODEC-1-HFAA3B.P57
 - `round-trips DisputeStateProofBelowOnChainAnchor fraud proof`: UNIT-TEST-CODEC-1-HFAA3B.P58
 - `round-trips TimeoutSupersededByFinalState fraud proof`: UNIT-TEST-CODEC-1-HFAA3B.P59
-- `round-trips DisputeConflictsWithFinalState fraud proof`: UNIT-TEST-CODEC-1-HFAA3B.P60
 - `round-trips DisputeInvalidOutboundRun fraud proof`: UNIT-TEST-CODEC-1-HFAA3B.P61
+- `round-trips DisputeInvalidFinalizedState fraud proof`: UNIT-TEST-CODEC-1-HFAA3B.P63
 - `decodes a primitive EVM return value without object conversion`: UNIT-TEST-CODEC-1-HFAA3B.P47
 - `decodes a dynamic EVM array without object conversion`: UNIT-TEST-CODEC-1-HFAA3B.P48
 - `decodes a named EVM tuple to an object by default`: UNIT-TEST-CODEC-1-HFAA3B.P49

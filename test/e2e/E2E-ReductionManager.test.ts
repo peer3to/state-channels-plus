@@ -1,5 +1,7 @@
 import { Status } from "@/types";
 import type { ForkId } from "@/types/types";
+import { observeLeftFork } from "@test/fixtures/LeftForkCleanupObservation";
+import { stageUninstalledFinalReducedFork } from "@test/fixtures/ProofOwnerStaging";
 import { clientRootFor } from "@test/fixtures/RuntimeRootObservation";
 import {
     MathTestSession as TestSession,
@@ -186,6 +188,17 @@ describe("E2E: ReductionManager", function () {
             originalForkId: forkId,
             honestPeerIndices: [laggingIndex, ...healthyIndices]
         });
+
+        // the lagging peer audits the honest disputes after the chain paid
+        // out the reduction's exits: those later withdrawals accuse nobody
+        await TestSession.settleDetached();
+        const slashed = await h.query.onChainSlashedParticipants();
+        expect(
+            [laggingIndex, ...healthyIndices].filter((index) =>
+                slashed.includes(h.getPeer(index).address)
+            ),
+            "an honest disputer was slashed"
+        ).to.deep.equal([]);
     });
 
     it("an empty dispute set posts replacement evidence and resumes the same reduction", async function () {
@@ -208,14 +221,17 @@ describe("E2E: ReductionManager", function () {
         await h.event.waitForPeers("onDisputeKilled", [targetPeer.index], 1, {
             mode: "atLeast"
         });
+        // a killed commitment stays in the window, marked killed
+        const survivingCommitmentCount = async () => {
+            const [window] = await h.channelManager.getDisputeWindows(
+                h.channelId,
+                [sourceForkId]
+            );
+            return window.evidence.isKilled.filter((isKilled) => !isKilled)
+                .length;
+        };
         await waitFor(
-            async () =>
-                (
-                    await h.channelManager.getWindowCommitments(
-                        h.channelId,
-                        sourceForkId
-                    )
-                ).length === 0,
+            async () => (await survivingCommitmentCount()) === 0,
             h.event.protocolEventTimeoutMs(),
             50
         );
@@ -247,13 +263,7 @@ describe("E2E: ReductionManager", function () {
             .request();
 
         await waitFor(
-            async () =>
-                (
-                    await h.channelManager.getWindowCommitments(
-                        h.channelId,
-                        sourceForkId
-                    )
-                ).length > 0,
+            async () => (await survivingCommitmentCount()) > 0,
             h.event.protocolEventTimeoutMs(),
             50
         );
@@ -272,5 +282,127 @@ describe("E2E: ReductionManager", function () {
                 .query.getCompletedReductionForkId(sourceForkId)
                 .request()
         ).to.equal(await h.control(targetPeer).query.getForkId().request());
+    });
+
+    describe("left-fork cleanup", function () {
+        it("reduced fork installed before its reduction is committed on chain → the left fork is kept until the commit (final on chain at once), then deleted with no sync and no snapshot post", async function () {
+            const h = TestSession.getHarness();
+            const honestIndices = [0, 2, 3];
+            await h.scenario.preDisputeSetup({ peerCount: 4 });
+            for (const index of [0, 1, 2, 3])
+                await h
+                    .control(h.getPeer(index))
+                    .stub.failStateSnapshotPost()
+                    .request();
+            for (const index of honestIndices)
+                await h.rpcStub.recordSpectateSync(index, { forward: true });
+            const forkId = h.activeForkId! as ForkId;
+            // every peer installs, then holds its reduction submit: the commit
+            // waits until the installed views are read
+            const submitHolds = [];
+            for (const index of [0, 1, 2, 3])
+                submitHolds.push(
+                    await h.rpcStub.holdReductionAttempt(index, "submit")
+                );
+
+            await h.byzantine.submitInvalidStateTransitionBlock(1);
+            await h.dispute.resolveDisputeWait({
+                forkId,
+                maliciousPeerIndices: [1],
+                honestPeerIndices: honestIndices
+            });
+
+            for (const index of honestIndices) {
+                const installed = await observeLeftFork(h, index, forkId);
+                expect(
+                    installed.isReductionFinal,
+                    `premise: peer ${index} installed before finality`
+                ).to.equal(false);
+                expect(installed.holdsFork, `peer ${index} holds the proof`).to
+                    .be.true;
+                expect(installed.isDeleted, `peer ${index} not deleted`).to.be
+                    .false;
+                expect(
+                    installed.storedDisputeCount,
+                    `peer ${index} keeps the fork's disputes`
+                ).to.be.greaterThan(0);
+            }
+            for (const hold of submitHolds) await hold.release();
+
+            await waitFor(
+                async () =>
+                    await h.channelManager.isReduceChallengePeriodExpired(
+                        h.channelId,
+                        forkId
+                    ),
+                h.event.protocolEventTimeoutMs()
+            );
+            for (const index of honestIndices)
+                await waitFor(
+                    async () =>
+                        (await observeLeftFork(h, index, forkId)).isDeleted,
+                    h.event.protocolEventTimeoutMs()
+                );
+
+            for (const index of honestIndices) {
+                const final = await observeLeftFork(h, index, forkId);
+                expect(final.holdsFork, `peer ${index} proof deleted`).to.be
+                    .false;
+                expect(
+                    final.storedDisputeCount,
+                    `peer ${index} disputes deleted`
+                ).to.equal(0);
+                expect(final.hasTimeout, `peer ${index} timeout deleted`).to.be
+                    .false;
+                expect(
+                    await h.rpcStub.spectateSyncCallCount(index),
+                    `peer ${index} ran no sync`
+                ).to.equal(0);
+            }
+        });
+
+        it("reduction final on chain before this node installs it → the left fork is kept until the install, then deleted with no sync", async function () {
+            const h = TestSession.getHarness();
+            const laggingIndex = 0;
+            const { forkId, release, installedWait } =
+                await stageUninstalledFinalReducedFork(h);
+            try {
+                await h.rpcStub.recordSpectateSync(laggingIndex, {
+                    forward: true
+                });
+                const uninstalled = await observeLeftFork(
+                    h,
+                    laggingIndex,
+                    forkId
+                );
+                expect(
+                    uninstalled.isReductionFinal,
+                    "premise: the reduction is final"
+                ).to.equal(true);
+                expect(uninstalled.holdsFork, "the proof is kept").to.be.true;
+                expect(uninstalled.isDeleted, "not deleted").to.be.false;
+                expect(
+                    uninstalled.storedDisputeCount,
+                    "the fork's disputes are kept"
+                ).to.be.greaterThan(0);
+            } finally {
+                await release();
+            }
+
+            await installedWait();
+            await waitFor(
+                async () =>
+                    (await observeLeftFork(h, laggingIndex, forkId)).isDeleted,
+                h.event.protocolEventTimeoutMs()
+            );
+            const final = await observeLeftFork(h, laggingIndex, forkId);
+            expect(final.holdsFork, "proof deleted").to.be.false;
+            expect(final.storedDisputeCount, "disputes deleted").to.equal(0);
+            expect(final.hasTimeout, "timeout deleted").to.be.false;
+            expect(
+                await h.rpcStub.spectateSyncCallCount(laggingIndex),
+                "no sync ran"
+            ).to.equal(0);
+        });
     });
 });

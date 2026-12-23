@@ -12,14 +12,19 @@ import {
     stageLaggingParticipantBehindTail,
     stagePendingAuditorBehindJoin
 } from "@test/fixtures/DisputeAuditStaging";
+import {
+    isDisputeProvenLosing,
+    readFinalSnapshot
+} from "@test/fixtures/ProgressOrderStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { expect } from "chai";
 
-// A dispute replay persists the blocks, snapshots and states it verifies so
-// reduction can read them, without moving the auditor's own view.
+// A dispute replay keeps the accepted dispute's latest snapshot and state so
+// reduction can read them. Auditing leaves the auditor's proof unchanged: the
+// replayed blocks are not stored and its own view does not move.
 describe("Unit: DisputeValidationService replay persistence", function () {
     describe("replayed tail", function () {
-        it("U40: a participant auditor that missed the unfinalized tail replays it from its finalized state -> it holds the latest block, snapshot and state, true", async function () {
+        it("U40: a participant auditor that missed the unfinalized tail replays it from its finalized state -> it holds the latest snapshot and state, not the replayed blocks, true", async function () {
             const h = TestSession.getHarness();
             const staged = await stageFrozenViewBehindDisputeTail(h);
             const tail =
@@ -49,13 +54,13 @@ describe("Unit: DisputeValidationService replay persistence", function () {
                 .control(h.getPeer(staged.frozenIndex))
                 .query.getBlockByHash(head.hash)
                 .request();
-            expect(stored, "the replayed head is stored").to.not.be.null;
+            expect(stored, "auditing leaves the proof unchanged").to.be.null;
             expect(await holdsState(h, staged.frozenIndex, latest)).to.equal(
                 true
             );
         });
 
-        it("U40: a pending-participant auditor that missed the unfinalized tail replays it from its finalized state -> it holds the latest block, snapshot and state, true", async function () {
+        it("U40: a pending-participant auditor that missed the unfinalized tail replays it from its finalized state -> it holds the latest snapshot and state, not the replayed blocks, true", async function () {
             const h = TestSession.getHarness();
             const staged = await stagePendingAuditorBehindJoin(h, {
                 consumeJoin: true
@@ -91,8 +96,8 @@ describe("Unit: DisputeValidationService replay persistence", function () {
             expect(run.disputeFraudProofCount).to.equal(0);
             expect(
                 await pending.getBlockByHash(head.hash).request(),
-                "the replayed head is stored"
-            ).to.not.be.null;
+                "auditing leaves the proof unchanged"
+            ).to.be.null;
             expect(
                 await pending
                     .getStateSnapshotStructByHash(latest.hash as Hash)
@@ -104,7 +109,7 @@ describe("Unit: DisputeValidationService replay persistence", function () {
             );
         });
 
-        it("U64: the replay reaches a state newer than the auditor's view -> the data is stored for reduction, the view stays where it was, and the auditor signs none of the replayed blocks", async function () {
+        it("U64: the replay reaches a state newer than the auditor's view -> the latest state is kept for reduction, the view stays where it was, and the auditor neither stores nor signs any replayed block", async function () {
             const h = TestSession.getHarness();
             const staged = await stageFrozenViewBehindDisputeTail(h);
             const frozen = h.getPeer(staged.frozenIndex);
@@ -128,18 +133,25 @@ describe("Unit: DisputeValidationService replay persistence", function () {
                 )
                 .filter((block) => block.height > staged.frozenHeight);
             expect(replayed).to.have.length.greaterThan(0);
+            // a block it does not store carries no signature of the auditor
             for (const block of replayed) {
                 const stored = await h
                     .control(frozen)
                     .query.getBlockByHash(block.hash)
                     .request();
-                expect(stored, `replayed block ${block.height} is stored`).to
-                    .not.be.null;
-                expect(stored!.author).to.not.equal(frozen.address);
-                expect(stored!.confirmationSignerAddresses).to.not.include(
-                    frozen.address
-                );
+                expect(stored, `replayed block ${block.height} is not stored`)
+                    .to.be.null;
+                expect(block.author).to.not.equal(frozen.address);
             }
+            const head = replayed.at(-1)!;
+            expect(
+                await holdsState(
+                    h,
+                    staged.frozenIndex,
+                    await snapshotAt(h, staged.disputerIndex, head.height)
+                ),
+                "the latest state is kept for reduction"
+            ).to.equal(true);
         });
 
         it("U119: after the persistence-only replay the auditor's own dispute still ends at its view and the replayed state stays available; a live peer's own dispute ends at its latest state", async function () {
@@ -182,17 +194,15 @@ describe("Unit: DisputeValidationService replay persistence", function () {
             expect(
                 await holdsState(h, staged.frozenIndex, headSnapshot)
             ).to.equal(true);
-            // the replay added no signature of the cut-off peer
+            // the replay stored no block, so no signature of the cut-off peer
             const frozen = h.getPeer(staged.frozenIndex);
             const storedHead = await h
                 .control(frozen)
                 .query.getBlockByHash(head.hash)
                 .request();
-            expect(storedHead, "the replayed head is stored").to.not.be.null;
-            expect(storedHead!.author).to.not.equal(frozen.address);
-            expect(storedHead!.confirmationSignerAddresses).to.not.include(
-                frozen.address
-            );
+            expect(storedHead, "auditing leaves the proof unchanged").to.be
+                .null;
+            expect(head.author).to.not.equal(frozen.address);
             // live progress: the disputer's own dispute ends at its latest state
             expect(staged.dispute.input.latestStateSnapshotHash).to.equal(
                 headSnapshot.hash
@@ -320,7 +330,7 @@ describe("Unit: DisputeValidationService replay persistence", function () {
             expect(second.disputeFraudProofCount).to.equal(1);
         });
 
-        it("U63: the failing tail block also appears in an earlier milestone of the proof -> its replay still runs and fails at its last-milestone position, nothing of it is stored", async function () {
+        it("U63: the failing tail block also appears in an earlier milestone of the proof -> the walk rejects the repeated milestone start before any replay (DisputeInvalidStateProof), nothing of it is stored", async function () {
             const h = TestSession.getHarness();
             const staged = await stageFrozenViewBehindDisputeTail(h);
             const forged = await h.tamper.buildForgedSnapshot(
@@ -364,15 +374,12 @@ describe("Unit: DisputeValidationService replay persistence", function () {
                 auditingData
             );
 
+            // milestones start at strictly increasing heights: the repeated
+            // run is an invalid state proof, judged before any replay
             expect(run).to.include({ outcome: "returned", isValid: false });
             expect(run.storedProof?.disputeFraudProofType).to.equal(
-                DisputeFraudProofType.DisputeInvalidBlockInStateProofApplyFraudProof
+                DisputeFraudProofType.DisputeInvalidStateProof
             );
-            const evidence = Codec.decode(
-                run.storedProof!.encodedProof,
-                DisputeFraudProofType.DisputeInvalidBlockInStateProofApplyFraudProof
-            );
-            expect(Number(evidence.blockIndex)).to.equal(tail.length - 1);
             expect(
                 await h
                     .control(h.getPeer(staged.frozenIndex))
@@ -385,7 +392,7 @@ describe("Unit: DisputeValidationService replay persistence", function () {
 
     // An internal failure while replaying is no verdict on the peer's data.
     describe("internal replay failure", function () {
-        it("U91: dispute replay fails internally at the second tail block after the first replayed -> the audit throws, no counter; the failed block is not stored, the first stays persisted", async function () {
+        it("U91: dispute replay fails internally at the second tail block after the first replayed -> the audit throws, no counter; no replayed block is stored and no state is kept", async function () {
             const h = TestSession.getHarness();
             const staged = await stageFrozenViewBehindDisputeTail(h);
             const frozen = h.getPeer(staged.frozenIndex);
@@ -424,22 +431,23 @@ describe("Unit: DisputeValidationService replay persistence", function () {
                     .request(),
                 "the failed block is not stored as replayed"
             ).to.be.null;
-            // each replayed block commits before the next one runs, without
-            // moving the view: the earlier success stays persisted
+            // auditing leaves the proof unchanged, and only an accepted
+            // dispute's latest state is kept: the failed audit keeps nothing
             expect(
                 await h
                     .control(frozen)
                     .query.getBlockByHash(first.hash)
                     .request(),
-                "the first replayed block is persisted"
-            ).to.not.be.null;
+                "the first replayed block is not stored"
+            ).to.be.null;
             expect(
                 await holdsState(
                     h,
                     staged.frozenIndex,
-                    await snapshotAt(h, staged.disputerIndex, first.height)
-                )
-            ).to.equal(true);
+                    await snapshotAt(h, staged.disputerIndex, second.height)
+                ),
+                "no latest state is kept"
+            ).to.equal(false);
         });
 
         it("U91: sync replay fails internally at the second tail block after the first replayed -> the sync throws, the responder is not blacklisted, the failed block is not stored", async function () {
@@ -474,7 +482,8 @@ describe("Unit: DisputeValidationService replay persistence", function () {
             }
 
             expect(threw).to.contain(BLOCK_REPLAY_FAULT_MESSAGE);
-            // premise: the first tail block replayed before the fault
+            // the replay runs on a detached proof: nothing of it is kept, also
+            // not the first tail block, replayed before the fault
             expect(
                 await holdsState(
                     h,
@@ -485,8 +494,8 @@ describe("Unit: DisputeValidationService replay persistence", function () {
                         staged.laggingHeight + 1
                     )
                 ),
-                "the first tail block replayed before the fault"
-            ).to.equal(true);
+                "the first tail block of the failed replay is not kept"
+            ).to.equal(false);
             expect(
                 await h
                     .control(lagging)
@@ -509,8 +518,41 @@ describe("Unit: DisputeValidationService replay persistence", function () {
         });
     });
 
+    describe("a dispute's final block against this peer's final point", function () {
+        it("more consumed inbound decides before block height: a higher final block with less inbound cannot win, a lower one with more inbound still can", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 2);
+            await h.assert.sync.peersInSyncWait({ waitForFinalization: true });
+            const { height, inboundHeight } = (await readFinalSnapshot(h, 0))
+                .channelHeight;
+            expect(
+                inboundHeight,
+                "premise - consumed inbound"
+            ).to.be.greaterThan(0);
+
+            expect(
+                await isDisputeProvenLosing(h, 0, {
+                    height: height + 1,
+                    inboundHeight: inboundHeight - 1
+                })
+            ).to.equal(true);
+            expect(
+                await isDisputeProvenLosing(h, 0, {
+                    height: height - 1,
+                    inboundHeight: inboundHeight + 1
+                })
+            ).to.equal(false);
+            expect(
+                await isDisputeProvenLosing(h, 0, {
+                    height: height - 1,
+                    inboundHeight
+                })
+            ).to.equal(true);
+        });
+    });
+
     describe("pending auditor", function () {
-        it("U87: the replayed tail consumes the pending auditor's JOIN and seats it -> the replay is persisted, the auditor stays PENDING_PARTICIPANT with its view and force-join state unchanged, and signs nothing", async function () {
+        it("U87: the replayed tail consumes the pending auditor's JOIN and seats it -> the latest state is kept, the auditor stays PENDING_PARTICIPANT with its view and force-join state unchanged, and stores and signs no replayed block", async function () {
             const h = TestSession.getHarness();
             const staged = await stagePendingAuditorBehindJoin(h, {
                 consumeJoin: true
@@ -544,13 +586,19 @@ describe("Unit: DisputeValidationService replay persistence", function () {
                 .control(pending)
                 .query.getBlockByHash(head.hash)
                 .request();
-            expect(stored, "the replayed head is stored").to.not.be.null;
-            expect(stored!.confirmationSignerAddresses).to.not.include(
-                pending.address
-            );
+            // a block it does not store carries no signature of it
+            expect(stored, "auditing leaves the proof unchanged").to.be.null;
+            expect(
+                await holdsState(
+                    h,
+                    staged.pendingIndex,
+                    await snapshotAt(h, 0, head.height)
+                ),
+                "the dispute's latest state is available for reduction"
+            ).to.equal(true);
         });
 
-        it("U87: the dispute's blocks leave the pending auditor's JOIN unconsumed -> the audit persists them, the auditor stays PENDING_PARTICIPANT with its view and force-join state unchanged", async function () {
+        it("U87: the dispute's blocks leave the pending auditor's JOIN unconsumed -> the audit keeps their latest state for the reduction, the auditor stays PENDING_PARTICIPANT with its view and force-join state unchanged", async function () {
             const h = TestSession.getHarness();
             const staged = await stagePendingAuditorBehindJoin(h, {
                 consumeJoin: false

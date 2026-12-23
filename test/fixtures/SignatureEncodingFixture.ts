@@ -97,10 +97,10 @@ export function reencodeSignature(
     }
 }
 
-/** Records every double-signature report until `stop` is called. */
-export function recordDoubleSignatureReports() {
+/** Records every double-signature report of a cache instance (the thread's own by default) until `stop` is called. */
+export function recordDoubleSignatureReports(listen = onDoubleSignature) {
     const reports: DoubleSignatureReport[] = [];
-    const stop = onDoubleSignature((report) => reports.push(report));
+    const stop = listen((report) => reports.push(report));
     return { reports, stop };
 }
 

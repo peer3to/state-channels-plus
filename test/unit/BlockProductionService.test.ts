@@ -3,11 +3,16 @@ import { isRootDisposedError } from "@/rpc/internal/RemoteRoot";
 import { Status } from "@/types";
 import { Codec, Type } from "@/utils";
 import { sleep } from "@/utils";
+import {
+    holdNextBlockApply,
+    holdNextPlayTransaction
+} from "@test/fixtures/BlockApplyHoldStaging";
 import { disposeAndRelease } from "@test/fixtures/DisposeCutOffStaging";
 import { clientRootFor } from "@test/fixtures/RuntimeRootObservation";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
+import { ethers } from "ethers";
 
 // authoring is driven through the real client entry point
 // (p2pContractInstance.add), which builds the transaction exactly as
@@ -75,7 +80,18 @@ describe("Unit: BlockProductionService", function () {
                 maximumBlocks: 20
             });
             await h.assert.sync.peersInSyncWait();
+            const previousLatestHash =
+                (await h
+                    .control(h.getPeer(0))
+                    .query.getLatestInboundMessageHash()
+                    .request()) ?? undefined;
             await h.join.joinChannelWait({ joiner });
+            // the join tx is mined before peer 0's event stream delivers the
+            // JOIN log -> wait until peer 0 has stored it
+            await h.assert.storage.honestPeersObserveInboundMessageWait({
+                previousLatestHash,
+                peerIndices: [0]
+            });
 
             const pendingCount = await h
                 .control(h.getPeer(0))
@@ -265,54 +281,47 @@ describe("Unit: BlockProductionService", function () {
                 .request();
 
             // One writer per {forkId, height}: the slot is the writer's, and
-            // every peer derives that from the same state. Holding the
-            // follower's mutex parks the writer's block at its execution
-            // boundary, so the follower is behind by one block and stamps its
-            // own submission with the height that block is about to take: a
-            // slot that was never the follower's. The candidate must be
-            // dropped, not moved.
-            const scheduled = await h.rpcStub.recordScheduledTasks(
-                follower.index
-            );
-            await h.execOnHost(follower, async (sm) => {
-                await sm.mutex.lock({ taskName: "holdFollowerApply" });
-            });
+            // every peer derives that from the same state. The follower
+            // stamps its submission before the writer's block arrives, so
+            // with the height that block is about to take: a slot that was
+            // never the follower's. The candidate is parked after its stamp;
+            // the writer's block then parks at the follower's execution
+            // boundary, and the candidate queues behind it. The candidate
+            // must be dropped, not moved.
+            const candidate = await holdNextPlayTransaction(h, follower);
+            const apply = await holdNextBlockApply(h, follower);
             const mutexWaiters = () =>
                 h.execOnHost(follower, (sm) => {
                     const mutex = sm.mutex as unknown as { queue: unknown[] };
                     return mutex.queue.length;
                 });
-            let mutexReleased = false;
             let submission: Promise<unknown> | undefined;
             try {
+                submission = follower.p2pInstance.p2pContractInstance.add(1);
+                await waitFor(
+                    async () => (await candidate.heldHeight()) !== null
+                );
+                // premise - stamped with the writer's slot
+                expect(await candidate.heldHeight()).to.equal(heightBefore);
                 await h.transition.peerWrite({
                     peer: writer.index,
                     waitForPeers: others
                 });
-                // The block's execution task is scheduled once it leaves the
-                // queue; it then waits on the held mutex.
-                await waitFor(async () =>
-                    (await scheduled.tasks()).some((task) =>
-                        task.taskName.startsWith(
-                            "BlockQueueManager.executeQueuedEntry"
-                        )
-                    )
-                );
+                // The block left the queue; its pipeline waits on the held
+                // mutex.
+                await waitFor(() => apply.isHeld());
                 await waitFor(async () => (await mutexWaiters()) >= 1);
-                const waitersBeforeSubmission = await mutexWaiters();
-                submission = follower.p2pInstance.p2pContractInstance.add(1);
+                const waitersBeforeCandidate = await mutexWaiters();
+                await candidate.release();
                 await waitFor(
-                    async () => (await mutexWaiters()) > waitersBeforeSubmission
+                    async () => (await mutexWaiters()) > waitersBeforeCandidate
                 );
-                await h.execOnHost(follower, (sm) => sm.mutex.unlock());
-                mutexReleased = true;
+                await apply.release();
                 await submission;
             } finally {
-                if (!mutexReleased) {
-                    await h.execOnHost(follower, (sm) => sm.mutex.unlock());
-                    await submission?.catch(() => undefined);
-                }
-                await scheduled.restore();
+                await candidate.release();
+                await apply.release();
+                await submission?.catch(() => undefined);
             }
 
             await h.assert.sync.peersInSyncWait({
@@ -358,19 +367,27 @@ describe("Unit: BlockProductionService", function () {
                 .query.getNextBlockHeight(sourceForkId)
                 .request();
             // The reduced genesis install holds the state mutex; a candidate
-            // stamped on the old fork waits behind it.
+            // stamped on the old fork waits behind it. The stamp reads the
+            // proof after the install's lock, so the candidate is stamped
+            // first and parked before it takes the state mutex.
             const hold = await h.rpcStub.holdReductionGenesisApplication(0, {
                 outcome: "hold",
                 at: "setState"
             });
+            const authoring = await h.rpcStub.holdBlockWork(
+                target.index,
+                "authoringStart"
+            );
             let submission: Promise<unknown> | undefined;
             try {
+                submission = target.p2pInstance.p2pContractInstance.add(1);
+                await authoring.waitUntilEntered();
                 await h
                     .control(target)
                     .stub.startTryReduce(sourceForkId)
                     .request();
                 await waitFor(async () => (await hold.entered()) === 1);
-                submission = target.p2pInstance.p2pContractInstance.add(1);
+                await authoring.release();
                 await waitFor(
                     async () =>
                         (await h.execOnHost(target, (sm) => {
@@ -381,6 +398,7 @@ describe("Unit: BlockProductionService", function () {
                         })) >= 1
                 );
             } finally {
+                await authoring.release();
                 await hold.release();
             }
             // A stale candidate is dropped silently, never thrown.
@@ -399,10 +417,12 @@ describe("Unit: BlockProductionService", function () {
                     .query.getBlockByHeight(sourceForkId, staleHeight)
                     .request()
             ).to.be.null;
+            // block zero is the reduced fork's derived genesis block; the
+            // first authored height is one
             expect(
                 await h
                     .control(target)
-                    .query.getBlockByHeight(reducedForkId, 0)
+                    .query.getBlockByHeight(reducedForkId, 1)
                     .request()
             ).to.be.null;
         });
@@ -433,6 +453,61 @@ describe("Unit: BlockProductionService", function () {
                     .query.getNextBlockHeight(forkId)
                     .request()
             ).to.equal(heightBefore);
+        });
+
+        it("a transaction that changes nothing → throws, nothing authored, and the same writer authors its next change", async function () {
+            const h = TestSession.getHarness();
+            await h.lifecycle.start(3, 1);
+            const forkId = h.activeForkId!;
+            const writer = await h.query.getNextPeerToWrite();
+            const readHeight = () =>
+                h.control(writer).query.getNextBlockHeight(forkId).request();
+            const heightBefore = await readHeight();
+            const contract = h.getPeer(writer.index).p2pInstance
+                .p2pContractInstance;
+
+            let message = "no throw";
+            try {
+                // `send` authors a block even for a view
+                await contract.getSum.send();
+            } catch (e) {
+                message = e instanceof Error ? e.message : String(e);
+            }
+
+            expect(message).to.contain("Transaction not successful");
+            expect(await readHeight()).to.equal(heightBefore);
+            await contract.add(1);
+            expect(await readHeight()).to.equal(heightBefore + 1);
+        });
+
+        it("a block above MAX_BLOCK_BYTES → throws, nothing authored and the state is unchanged", async function () {
+            const h = TestSession.getHarness();
+            // no block fits in one byte
+            await h.lifecycle.start(3, 0, {
+                configOverrides: { MAX_BLOCK_BYTES: 1 }
+            });
+            const forkId = h.activeForkId!;
+            const writer = h.peers[(await h.query.getNextPeerToWrite()).index];
+            const observe = async () => ({
+                height: await h
+                    .control(writer)
+                    .query.getNextBlockHeight(forkId)
+                    .request(),
+                state: await h.execOnHost(writer, (sm) =>
+                    sm.diamondStateMachine.getState()
+                )
+            });
+            const before = await observe();
+
+            const failure = await writer.p2pInstance.p2pContractInstance
+                .add(1)
+                .then(
+                    () => undefined,
+                    (error: unknown) => error
+                );
+
+            expect(String(failure)).to.match(/the block is \d+ bytes, above 1/);
+            expect(await observe()).to.deep.equal(before);
         });
 
         it("connected but never synced → throws Channel not open", async function () {
@@ -839,9 +914,13 @@ describe("Unit: BlockProductionService", function () {
     });
 
     describe("createBlock", function () {
-        it("height 0 links to the fork genesis snapshot; height 1 links to block 0", async function () {
+        it("block zero commits to the fork genesis snapshot; block one links to block zero, block two to block one", async function () {
             const h = TestSession.getHarness();
-            await h.lifecycle.start(3, 2); // blocks 0..1
+            await h.lifecycle.start(3, 0);
+            // peer 2 signs nothing: blocks zero to two stay in the proof
+            // (blocks below the final point are pruned)
+            await h.network.blacklistAndDisconnectPeer(2);
+            await h.transition.advanceState({ count: 2, waitForPeers: [0, 1] });
             const forkId = h.activeForkId!;
             const observer = h.getPeer(0);
 
@@ -850,7 +929,7 @@ describe("Unit: BlockProductionService", function () {
                 .query.getGenesisSnapshotHash(forkId)
                 .request();
 
-            const readPrevious = async (height: number) => {
+            const readLinks = async (height: number) => {
                 const bundle = await h
                     .control(observer)
                     .query.getBlockByHeight(forkId, height)
@@ -860,15 +939,19 @@ describe("Unit: BlockProductionService", function () {
                 );
                 return {
                     previousBlockHash: String(block.previousBlockHash),
+                    stateSnapshotHash: String(block.stateSnapshotHash),
                     hash: bundle!.hash
                 };
             };
 
-            const zero = await readPrevious(0);
-            const one = await readPrevious(1);
+            const zero = await readLinks(0);
+            const one = await readLinks(1);
+            const two = await readLinks(2);
 
-            expect(zero.previousBlockHash).to.equal(genesisHash);
+            expect(zero.stateSnapshotHash).to.equal(genesisHash);
+            expect(zero.previousBlockHash).to.equal(ethers.ZeroHash);
             expect(one.previousBlockHash).to.equal(zero.hash);
+            expect(two.previousBlockHash).to.equal(one.hash);
         });
     });
 });

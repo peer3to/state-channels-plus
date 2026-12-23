@@ -28,3 +28,52 @@ describe("DetachedPromises.observe", function () {
         expect(DetachedPromises.size()).to.equal(0);
     });
 });
+
+describe("DetachedPromises.observeFatal", function () {
+    // the runner's own listeners would fail the test on the staged rejection
+    let restoreListeners: () => void;
+    let unhandled: unknown[];
+
+    beforeEach(function () {
+        const listeners = process.listeners("unhandledRejection");
+        process.removeAllListeners("unhandledRejection");
+        unhandled = [];
+        process.on("unhandledRejection", (error) => unhandled.push(error));
+        restoreListeners = () => {
+            process.removeAllListeners("unhandledRejection");
+            for (const listener of listeners)
+                process.on("unhandledRejection", listener);
+        };
+    });
+
+    afterEach(async function () {
+        await DetachedPromises.awaitAllAndClear();
+        restoreListeners();
+    });
+
+    // unhandled rejections are reported between two turns of the event loop
+    const nextTurn = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    it("a failure of the work is an unhandled rejection", async function () {
+        const failure = new Error("fatal work failed");
+        DetachedPromises.observeFatal(Promise.reject(failure));
+        await nextTurn();
+        expect(unhandled).to.deep.equal([failure]);
+    });
+
+    it("work a disposing root adopted before it failed → its failure goes to the disposal only", async function () {
+        const failure = new Error("read cut by the disposal");
+        let fail!: (error: Error) => void;
+        DetachedPromises.observeFatal(
+            new Promise<void>((_resolve, reject) => {
+                fail = reject;
+            })
+        );
+        const settled: unknown[] = [];
+        DetachedPromises.adoptPending((error) => settled.push(error));
+        fail(failure);
+        await nextTurn();
+        expect(settled).to.deep.equal([failure]);
+        expect(unhandled).to.deep.equal([]);
+    });
+});

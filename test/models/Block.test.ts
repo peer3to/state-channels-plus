@@ -1,13 +1,10 @@
 import { block as blockFactory } from "../factory";
 import { QueueAdmissionFixture } from "../fixtures/QueueAdmissionFixture";
-import {
-    __resetSignerRecoveryCache,
-    __signerRecoveryCacheSize
-} from "@/cache/SignerRecoveryCache";
 import Block from "@/models/Block";
 import { Timestamp, Signature } from "@/types/types";
 import { HardhatEthersSigner } from "@nomicfoundation/hardhat-ethers/signers";
 
+import { recordSignerRecoveries } from "@test/fixtures/RecoveryCacheFixture";
 import { contractRejectedEncodings } from "@test/fixtures/SignatureEncodingFixture";
 import { BlockStruct } from "@typechain-types/contracts/V1/types/DataTypes";
 import { expect } from "chai";
@@ -145,7 +142,8 @@ describe("Block Model", () => {
         });
 
         it("should find participant signature", async () => {
-            const testBlock = blockFactory();
+            // block one: block zero (genesis) carries no author signature
+            const testBlock = blockFactory({ header: { transactionCnt: 1 } });
             const message = ethers.getBytes(testBlock.hash);
             const signature = await signer.signMessage(message);
 
@@ -224,7 +222,8 @@ describe("Block Model", () => {
         });
 
         it("should return all signer addresses", async () => {
-            const testBlock = blockFactory();
+            // block one: block zero (genesis) carries no author signature
+            const testBlock = blockFactory({ header: { transactionCnt: 1 } });
 
             const signedBlockStruct = await testBlock.signBlock(signer);
             const realSignedBlock = Block.fromSignedBlock(signedBlockStruct);
@@ -329,7 +328,8 @@ describe("Block Model", () => {
         });
 
         it("should keep the author's original signature when removing", async () => {
-            const testBlock = blockFactory();
+            // block one: block zero (genesis) carries no author signature
+            const testBlock = blockFactory({ header: { transactionCnt: 1 } });
             const signedBlockStruct = await testBlock.signBlock(signer);
             const realSignedBlock = Block.fromSignedBlock(signedBlockStruct);
 
@@ -555,31 +555,72 @@ describe("Block Model", () => {
 });
 
 describe("Block Model canonical signature bytes", () => {
-    it("equivalent byte representations share one recovery-cache entry", () => {
+    it("equivalent byte representations share one signer recovery", () => {
         const f = new QueueAdmissionFixture();
         const signature = f.signature();
-        const first = f.copy([signature]);
-        const second = Block.fromBlockConfirmation({
-            signedBlock: f.block.signedBlock,
-            signatures: [
-                "0x" + signature.slice(2).toUpperCase(),
-                ethers.getBytes(signature)
-            ]
-        });
-        __resetSignerRecoveryCache();
-        expect([...first.confirmationSignerAddresses]).to.deep.equal([
-            f.wallets[1].address
-        ]);
-        expect(__signerRecoveryCacheSize()).to.equal(1);
-        expect([...second.confirmationSignerAddresses]).to.deep.equal([
-            f.wallets[1].address
-        ]);
-        expect(__signerRecoveryCacheSize()).to.equal(1);
-        first.expandSignatures([f.signature(1, 1)]);
-        expect([...first.confirmationSignerAddresses]).to.deep.equal([
-            f.wallets[1].address
-        ]);
-        expect(__signerRecoveryCacheSize()).to.equal(2);
+        const observed = recordSignerRecoveries();
+        try {
+            const first = f.copy([signature]);
+            expect([...first.confirmationSignerAddresses]).to.deep.equal([
+                f.wallets[1].address
+            ]);
+            const recovered = observed.recoveries.length;
+            expect(recovered).to.be.greaterThan(0);
+
+            const second = Block.fromBlockConfirmation({
+                signedBlock: f.block.signedBlock,
+                signatures: [
+                    "0x" + signature.slice(2).toUpperCase(),
+                    ethers.getBytes(signature)
+                ]
+            });
+            expect([...second.confirmationSignerAddresses]).to.deep.equal([
+                f.wallets[1].address
+            ]);
+            expect(observed.recoveries).to.have.length(recovered);
+
+            // another signature of the signer is recovered once
+            first.expandSignatures([f.signature(1, 1)]);
+            expect([...first.confirmationSignerAddresses]).to.deep.equal([
+                f.wallets[1].address
+            ]);
+            expect(observed.recoveries).to.have.length(recovered + 1);
+        } finally {
+            observed.restore();
+        }
+    });
+    it("a bounded copy keeps and recovers only its first distinct confirmation signatures", () => {
+        const f = new QueueAdmissionFixture();
+        const [first, second, beyond] = [1, 2, 3].map((index) =>
+            f.signature(index)
+        );
+        const observed = recordSignerRecoveries();
+        try {
+            // the author signature and two confirmations are recovered; the
+            // repeated author signature and an equivalent encoding of the
+            // first confirmation take no place
+            const copy = Block.fromBlockConfirmation(
+                {
+                    signedBlock: f.block.signedBlock,
+                    signatures: [
+                        f.block.signedBlock.signature,
+                        first,
+                        "0x" + first.slice(2).toUpperCase(),
+                        second,
+                        beyond
+                    ]
+                },
+                undefined,
+                2
+            );
+            expect([...copy.confirmationSignatures]).to.deep.equal([
+                first,
+                second
+            ]);
+            expect(observed.recoveries.length).to.be.at.most(3);
+        } finally {
+            observed.restore();
+        }
     });
     it("merge uses canonical equality and keeps its original author envelope", () => {
         const f = new QueueAdmissionFixture();

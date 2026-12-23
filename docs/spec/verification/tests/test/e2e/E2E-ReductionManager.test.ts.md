@@ -18,6 +18,8 @@ same reduction to completion. Oracles are completed-reduction and status queries
 commitments, event spies, and quiesced host errors. Real concurrent multi-reducer races and
 `ReductionManager`'s completion-mismatch fatal path are not exercised (simulation errors stand in
 for the races), so those permutations stay unassigned.
+Two cases check when the left fork is deleted: after both the local install and the finality of the
+reduction on chain, in either order, with no sync.
 The empty-dispute-window case runs at the harness evidence floor (`MIN_TEST_TIME_CONFIG.evidenceTime`): the automatic kill and replacement evidence must both land inside one evidence period, and a kill under farm load needs the floor's room.
 
 ## Tests
@@ -25,5 +27,7 @@ The empty-dispute-window case runs at the harness evidence floor (`MIN_TEST_TIME
 - `RaceConditionDisputeAlreadyReduced completes the installed reduction as success`: REQ-DISPUTE-PIPE-4-3YVDSA.T1.P2
 - `RaceConditionBlockHeightTooOld completes the installed reduction as success`: REQ-DISPUTE-PIPE-4-3YVDSA.T1.P5
 - `RaceConditionReductionExpectationDoesntMatch aborts and rejects the operation`: INTEGRATION-TEST-DISPUTE-PIPE-1-BPTFY9.P4
-- `an empty dispute set posts replacement evidence and resumes the same reduction`: UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P3
 - `dispute-window recovery defeated → the reduction defers, the peer is not evicted`: none
+- `an empty dispute set posts replacement evidence and resumes the same reduction`: UNIT-TEST-REDUCTION-EXECUTOR-1-DGAD37.P3
+- `reduced fork installed before its reduction is committed on chain → the left fork is kept until the commit (final on chain at once), then deleted with no sync and no snapshot post`: REQ-DISPUTE-PIPE-4-3YVDSA.T1.P21, UNIT-TEST-REDUCTION-MANAGER-1-V1Y4BM.P17
+- `reduction final on chain before this node installs it → the left fork is kept until the install, then deleted with no sync`: UNIT-TEST-REDUCTION-MANAGER-1-V1Y4BM.P18

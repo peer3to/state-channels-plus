@@ -6,6 +6,7 @@ import {
     latestBlockCopy,
     sendJoinSignatureRequest
 } from "@test/fixtures/DoubleSignatureFixture";
+import { gossipToStoredBlock } from "@test/fixtures/LateFinalSignatureStaging";
 import { signBlockVariant } from "@test/fixtures/QueueAdmissionFixture";
 import { stageQueueSlash } from "@test/fixtures/QueueSlashFixture";
 import { MathTestSession as TestSession } from "@test/harness";
@@ -19,7 +20,7 @@ import { ethers } from "ethers";
 // that is not a channel member.
 
 describe("E2E: Double signature", function () {
-    it("a participant gossiping a second valid signature for a stored block is blacklisted by the receiver", async () => {
+    it("a participant gossiping a second valid signature for a stored block is blacklisted by the receiver, which never stores that signature", async () => {
         const h = TestSession.getHarness();
         await h.lifecycle.start(3, 1);
         const observer = h.getPeer(0);
@@ -35,19 +36,34 @@ describe("E2E: Double signature", function () {
             .request();
         await h.control(observer).stub.observeDoubleSignatureLogs().request();
 
-        await h
-            .control(signer)
-            .byzantine.sendBlockConfirmation(
-                copy.encodedBlockConfirmation,
-                observer.address
-            )
-            .request();
+        // the signer is blacklisted when the copy decodes, before its
+        // stored merge: wait for that merge
+        const { merges } = await gossipToStoredBlock(
+            h,
+            observer,
+            signer,
+            copy.encodedBlockConfirmation,
+            copy.hash
+        );
 
         await h.assert.rpc.peerBlacklistedAndDisconnected({
             observer,
             target: signer,
             expectedStatus
         });
+        expect(merges).to.deep.equal([
+            { blockHash: copy.hash, result: "DUPLICATE" }
+        ]);
+        // The block keeps one signature per signer: the second one is
+        // evidence only, never stored.
+        const stored = (await h
+            .control(observer)
+            .query.getBlockByHeight(h.activeForkId!, copy.height)
+            .request())!;
+        expect(stored.hash).to.equal(copy.hash);
+        expect(stored.confirmationSignatures).to.not.include(
+            copy.signatures[1]
+        );
         // The blacklisting log keeps the full evidence: the digest and the
         // whole conflicting signature, which recovers to the blacklisted key.
         const warnings = (
@@ -276,7 +292,7 @@ describe("E2E: Double signature", function () {
         ).to.deep.equal([[spammer.address, "SLASHED"]]);
     });
 
-    it("a failing blacklist write is logged once and never fails the recovery that found the double signature", async () => {
+    it("a failing blacklist write is logged once and never fails the recovery that found the double signature; the second signature is not stored", async () => {
         const h = TestSession.getHarness();
         await h.lifecycle.start(3, 1);
         const node = h.getPeer(0);
@@ -298,9 +314,12 @@ describe("E2E: Double signature", function () {
                 }
             });
 
-            // The merge only persists the second signature after recovering
-            // it to the member's address.
-            expect(merge.persistedSignatures).to.include(copy.signatures[1]);
+            // The second signature is double-signing evidence only: the
+            // block keeps one signature per signer, the one it holds.
+            expect(merge.persistedSignatures).to.include(copy.signatures[0]);
+            expect(merge.persistedSignatures).to.not.include(
+                copy.signatures[1]
+            );
             const errors = (await stub.getDoubleSignatureLogs().request())
                 .filter((entry) => entry.level === "error")
                 .map((entry) => entry.message);
@@ -342,7 +361,8 @@ describe("E2E: Double signature", function () {
             member.address
         ]);
         expect(result.blacklisted).to.deep.equal([false, false]);
-        expect(result.removedListeners).to.equal(1);
+        expect(result.managerReports).to.equal(0);
+        expect(result.otherListenerReports).to.equal(1);
     });
 
     it("ordinary block traffic blacklists no peer", async () => {

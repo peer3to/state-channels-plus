@@ -5,7 +5,8 @@ export enum FraudProofType {
     BlockInvalidStateTransition,
     WrongGenesis,
     InvalidTimestamp,
-    ForgedInboundMessageBlock
+    ForgedInboundMessageBlock,
+    ConflictingHistories
 }
 
 export enum DisputeFraudProofType {
@@ -29,8 +30,8 @@ export enum DisputeFraudProofType {
     DisputeInboundAnchorBehindLatestState,
     DisputeStateProofBelowOnChainAnchor,
     TimeoutSupersededByFinalState,
-    DisputeConflictsWithFinalState,
-    DisputeInvalidOutboundRun
+    DisputeInvalidOutboundRun,
+    DisputeInvalidFinalizedState
 }
 
 export const toSolidityFraudProofType = (value: FraudProofType) => value % 100;

@@ -66,8 +66,8 @@ contract DisputeVerificationFacet is StateChannelCommon {
         );
     }
 
-    /// Folds the committed disputes of one fork. `slashedParticipants` holds the slash candidates: the on-chain
-    /// slashes up to the dispute window end and the disputes' listed slashes, deduplicated. The fold reads no
+    /// Folds the surviving disputes of one fork. `slashedParticipants` holds the slash candidates: the on-chain
+    /// slashes strictly before the kill-period end and the disputes' listed slashes, deduplicated. The fold reads no
     /// participant set, so early, late, local and on-chain reducers fold the same candidates; only candidates that
     /// are participants of the reduced latest state take effect (_generateDisputeOutputState).
     function reduce(Dispute[] memory disputes) public view returns (ReduceOutput memory reducedOutput) {
@@ -78,8 +78,9 @@ contract DisputeVerificationFacet is StateChannelCommon {
             disputeWindow.evidence.lastEvidenceSubmissionTimestamp + _getEvidenceTime();
 
         // ***** on-chain slash candidates (recorded in time order, unique) *****
+        // a record at or after the kill-period end applies to a future dispute
         address[] memory onChainSlashes =
-            _getOnChainSlashedParticipantsUpToTimestamp(channelId, disputeWindowExpirationTimestamp);
+            _getOnChainSlashedParticipantsBeforeTimestamp(channelId, disputeWindowExpirationTimestamp);
         uint256 slashCount = onChainSlashes.length;
         for (uint256 i = 0; i < disputes.length; i++) {
             slashCount += disputes[i].input.onChainSlashes.length;
@@ -103,37 +104,17 @@ contract DisputeVerificationFacet is StateChannelCommon {
             ? snapshotData.latestInboundMessageBlockHeight
             : inboundBlock.blockHeight;
 
+        // ***** reducedOutput.latestBlock *****
+        // every valid proof holds a block (at the fork genesis, block zero)
+        bool[] memory isExtendingFinal;
+        Block[] memory tips;
+        (reducedOutput.latestBlock, isExtendingFinal, tips) = _reduceLatestBlock(disputes);
+
         uint256 selfRemovalCount;
-        bool latestBlockInitialized;
+        uint256 timeoutInboundHeight;
         address[] memory selfRemovalParticipants = new address[](disputes.length);
         for (uint256 i = 0; i < disputes.length; i++) {
             Dispute memory dispute = disputes[i];
-
-            // ***** reducedOutput.latestBlock *****
-            // Extract the latest block from the state proof - it's either the last signed block or the last one in milestones
-            StateProof memory stateProof = dispute.input.stateProof;
-            (bool hasBlock, Block memory disputeLatestBlock) = _getLatestBlock(stateProof);
-
-            // Take the latest block possible
-            if (hasBlock) {
-                uint256 candidateTxCount = disputeLatestBlock.transaction.header.transactionCnt;
-                if (!latestBlockInitialized) {
-                    reducedOutput.latestBlock = disputeLatestBlock;
-                    latestBlockInitialized = true;
-                } else {
-                    uint256 currentTxCount = reducedOutput.latestBlock.transaction.header.transactionCnt;
-                    if (candidateTxCount > currentTxCount) {
-                        reducedOutput.latestBlock = disputeLatestBlock;
-                    } else if (
-                        candidateTxCount == currentTxCount
-                            && _getBlockHash(disputeLatestBlock) < _getBlockHash(reducedOutput.latestBlock)
-                    ) {
-                        reducedOutput.latestBlock = disputeLatestBlock;
-                    }
-                }
-            }
-            // Note: If no disputes have blocks (genesis case), latestBlock remains uninitialized.
-            // This is handled properly in reduceOutputToSnapshotData() and getReduceData() functions.
 
             // ***** reducedOutput.slashedParticipants *****
             for (uint256 j = 0; j < dispute.input.onChainSlashes.length; j++) {
@@ -150,11 +131,19 @@ contract DisputeVerificationFacet is StateChannelCommon {
             }
 
             // ***** reducedOutput.timeout *****
-            if (
-                reducedOutput.timeout.participant == address(0)
-                    || dispute.input.timeout.blockHeight < reducedOutput.timeout.blockHeight
-            ) {
-                reducedOutput.timeout = dispute.input.timeout;
+            // the lowest (inboundHeight, height) among the histories that extend the winning final block; the inbound
+            // height is the dispute's latest block's
+            if (isExtendingFinal[i] && dispute.input.timeout.participant != address(0)) {
+                uint256 inboundHeight = _getBlockInboundHeight(tips[i]);
+                if (
+                    reducedOutput.timeout.participant == address(0)
+                        || _isTimeoutBelow(
+                            inboundHeight, dispute.input.timeout, timeoutInboundHeight, reducedOutput.timeout
+                        )
+                ) {
+                    reducedOutput.timeout = dispute.input.timeout;
+                    timeoutInboundHeight = inboundHeight;
+                }
             }
 
             // ***** reducedOutput.selfRemovals *****
@@ -165,6 +154,82 @@ contract DisputeVerificationFacet is StateChannelCommon {
         // allocate correct size arrays
         reducedOutput.slashedParticipants = _shrinkAddressArray(slashParticipants, slashCount);
         reducedOutput.selfRemovals = _shrinkAddressArray(selfRemovalParticipants, selfRemovalCount);
+    }
+
+    /**
+     * The reduced latest block. A dispute's final block is the first block of its last milestone (block zero when that
+     * run starts at the fork genesis), or the anchor block when that run holds the same-fork anchor: only blocks the
+     * walk authenticates are read. The highest final
+     * block by `(inboundHeight, height)` fixes finality; several disputes can hold different final blocks at that
+     * pair. Every dispute whose authenticated last run contains one of them supplies its latest block as a tip. The
+     * highest tip wins, ties to the lower block hash. The final block under it is the winning one: `isExtendingFinal`
+     * marks the disputes whose authenticated last run contains it, and `tips` holds their latest blocks. Proof size has
+     * no weight and input order does not matter. None when no dispute has a block.
+     */
+    function _reduceLatestBlock(Dispute[] memory disputes)
+        internal
+        view
+        returns (Block memory latestBlock, bool[] memory isExtendingFinal, Block[] memory tips)
+    {
+        uint256 count = disputes.length;
+        isExtendingFinal = new bool[](count);
+        tips = new Block[](count);
+        (bool useAnchor, StateSnapshot memory anchor) =
+            _getAnchorSnapshot(disputes[0].input.channelId, disputes[0].input.forkId);
+        BlockConfirmation[][] memory runs = new BlockConfirmation[][](count);
+        uint256[] memory fromIndexes = new uint256[](count);
+        Block[] memory finalBlocks = new Block[](count);
+        bytes32[] memory finalHashes = new bytes32[](count);
+        bool[] memory hasFinal = new bool[](count);
+        uint256 highest = count;
+        for (uint256 i = 0; i < count; i++) {
+            (hasFinal[i], runs[i], fromIndexes[i]) =
+                _getCheckedLastRun(disputes[i].input.stateProof, useAnchor, anchor.blockHeight);
+            if (!hasFinal[i]) continue;
+            bytes memory finalEncodedBlock = runs[i][fromIndexes[i]].signedBlock.encodedBlock;
+            finalBlocks[i] = abi.decode(finalEncodedBlock, (Block));
+            finalHashes[i] = keccak256(finalEncodedBlock);
+            if (highest == count || _isBlockAbove(finalBlocks[i], finalBlocks[highest])) highest = i;
+        }
+        if (highest == count) return (latestBlock, isExtendingFinal, tips);
+
+        // the final block at the highest pair in each proof's authenticated last run: one at most, a run holds one
+        // block per height
+        bytes32[] memory extendedFinals = new bytes32[](count);
+        bytes32 winningFinal;
+        for (uint256 i = 0; i < count; i++) {
+            if (!hasFinal[i]) continue;
+            for (uint256 j = 0; j < count && extendedFinals[i] == bytes32(0); j++) {
+                if (
+                    hasFinal[j] && !_isBlockAbove(finalBlocks[highest], finalBlocks[j])
+                        && _hasRunBlock(runs[i], fromIndexes[i], finalHashes[j])
+                ) extendedFinals[i] = finalHashes[j];
+            }
+            if (extendedFinals[i] == bytes32(0)) continue;
+            Block memory tip = abi.decode(runs[i][runs[i].length - 1].signedBlock.encodedBlock, (Block));
+            tips[i] = tip;
+            if (
+                winningFinal == bytes32(0) || _isBlockAbove(tip, latestBlock)
+                    || (!_isBlockAbove(latestBlock, tip) && _getBlockHash(tip) < _getBlockHash(latestBlock))
+            ) {
+                latestBlock = tip;
+                winningFinal = extendedFinals[i];
+            }
+        }
+        for (uint256 i = 0; i < count; i++) {
+            isExtendingFinal[i] = extendedFinals[i] != bytes32(0) && extendedFinals[i] == winningFinal;
+        }
+    }
+
+    /// Timeout A at `(inboundA, a.blockHeight)` is below timeout B; an equal pair is ordered by the timeout's hash.
+    function _isTimeoutBelow(uint256 inboundA, Timeout memory a, uint256 inboundB, Timeout memory b)
+        internal
+        pure
+        returns (bool)
+    {
+        if (_isPairAbove(inboundB, b.blockHeight, inboundA, a.blockHeight)) return true;
+        if (_isPairAbove(inboundA, a.blockHeight, inboundB, b.blockHeight)) return false;
+        return keccak256(abi.encode(a)) < keccak256(abi.encode(b));
     }
 
     /**
@@ -193,7 +258,7 @@ contract DisputeVerificationFacet is StateChannelCommon {
         // only worth computing once the comparison has already failed (P4).
         if (!areDisputesCommitted(disputeWindow, disputes)) {
             revert ErrorDisputeCommitmentNotAvailable(
-                channelId, forkId, disputeWindow.evidence.disputeCommitments, _disputeCommitmentHashes(disputes)
+                channelId, forkId, _getSurvivingDisputeCommitments(disputeWindow), _disputeCommitmentHashes(disputes)
             );
         }
         //require reduce challenge period is not expired - this also assures it's committed
@@ -257,7 +322,7 @@ contract DisputeVerificationFacet is StateChannelCommon {
         // only worth computing once the comparison has already failed (P4).
         if (!areDisputesCommitted(disputeWindow, disputes)) {
             revert ErrorDisputeCommitmentNotAvailable(
-                channelId, forkId, disputeWindow.evidence.disputeCommitments, _disputeCommitmentHashes(disputes)
+                channelId, forkId, _getSurvivingDisputeCommitments(disputeWindow), _disputeCommitmentHashes(disputes)
             );
         }
 
@@ -291,20 +356,13 @@ contract DisputeVerificationFacet is StateChannelCommon {
         MessageBlock[] memory inboundMessageBlocks
     ) public returns (SnapshotData memory outputSnapshotData, bytes memory, MessageBlock memory) {
         //verify snapshot linked to reducedOutput.latestBlock
+        // the reduced latest block commits the snapshot (at the fork genesis, block zero commits the genesis)
         Block memory latestBlock = reducedOutput.latestBlock;
-        if (latestBlock.transaction.header.forkId == bytes32(0)) {
-            //no blocks in reducedOutput - must be genesis
-            // TODO - think - this ensures that snapshotData is correct, not the snapshot, which means someone can lie about the time, but it shouldn't matter here - we just care to perform the correct State Transition
-            bytes32 actualForkId = keccak256(abi.encode(latestStateSnapshot.snapshotData));
-            require(actualForkId == forkId, ErrorSnapshotDataForkMismatch(forkId, actualForkId));
-        } else {
-            // reducedOutput.latestBlock is a defined block - verify it links to the snapshot
-            bytes32 actualStateSnapshotHash = keccak256(abi.encode(latestStateSnapshot));
-            require(
-                latestBlock.stateSnapshotHash == actualStateSnapshotHash,
-                ErrorInvalidStateSnapshotHash(latestBlock.stateSnapshotHash, actualStateSnapshotHash)
-            );
-        }
+        bytes32 actualStateSnapshotHash = keccak256(abi.encode(latestStateSnapshot));
+        require(
+            latestBlock.stateSnapshotHash == actualStateSnapshotHash,
+            ErrorInvalidStateSnapshotHash(latestBlock.stateSnapshotHash, actualStateSnapshotHash)
+        );
         //verify encodedStateMachineState linked to snapshot
         bytes32 actualStateMachineStateHash = keccak256(encodedStateMachineState);
         require(
@@ -454,12 +512,7 @@ contract DisputeVerificationFacet is StateChannelCommon {
      * Exits and Joins happen over their respective blockchain data structures (Outbound MessageBlocks & inbound MessageBlocks) which are also not checked here.
      * Snapshot commits to the head of both of these blockchains and this function assumes that the caller verified those blockchains and that the totalDeposits & totalWithdrawals that the snapshot commits to are correct
      *
-     * Updating the snapshot on-chain will always apply the above check, so the onChainSnapshot can always be used as an objective single source of truth from which you start verifying everything else.
-     *
-     * Essentially we don't have to impose any of these checks when updating the snapshot and let it be 'poisonous' since spectating peers can easily check is it correct
-     * onChainDeposits == onChainSnapshot.totalDeposits
-     * onChainWithdrawals == onChainSnapshot.totalWithdrawals
-     * but since this check is so trivial we'll add as the last check onSnapshotUpdate
+     * Updating the snapshot on-chain does not apply this check, so colluding participants can post a 'poisonous' snapshot. A spectating peer runs the check on the onChainSnapshot before it trusts that snapshot.
      *
      * The spectating peer can also request the state at the onChainSnapshot, but it's not needed - only the latestState balance is relevant and only that needs to be checked
      *
@@ -469,10 +522,49 @@ contract DisputeVerificationFacet is StateChannelCommon {
         SnapshotData memory snapshotData,
         bytes memory encodedStateMachineState
     ) public returns (bool) {
+        return _isBalanceInvariantValid(
+            channelId, snapshotData, encodedStateMachineState, channelBalances[channelId].totalWithdrawals
+        );
+    }
+
+    /// The snapshot provably breaks the balance invariant, judged at the outbound head it commits to. Unless the chain's
+    /// outbound head is lower, `laterOutboundMessageBlocks` (none at an equal head) must link the snapshot's head to
+    /// exactly the chain's: their withdrawals are taken off the chain's total. With a run that does not link, the chain's
+    /// total says nothing about the snapshot's withdrawals: only its deposits and the sum of its state are judged.
+    function isBalanceInvariantBroken(
+        bytes32 channelId,
+        SnapshotData memory snapshotData,
+        bytes memory encodedStateMachineState,
+        MessageBlock[] memory laterOutboundMessageBlocks
+    ) public returns (bool) {
         ChannelBalance storage channelBalance = channelBalances[channelId];
+        Balance memory withdrawals = channelBalance.totalWithdrawals;
+        if (channelBalance.latestOutboundMessageBlockHeight >= snapshotData.latestOutboundMessageBlockHeight) {
+            SnapshotData memory chainHead = stateSnapshots[channelId].snapshotData;
+            if (!_isOutboundRunLinked(laterOutboundMessageBlocks, snapshotData, chainHead)) {
+                return !_isBalanceInvariantValid(
+                    channelId, snapshotData, encodedStateMachineState, snapshotData.totalWithdrawals
+                );
+            }
+            for (uint256 i = 0; i < laterOutboundMessageBlocks.length; i++) {
+                Message[] memory messages = laterOutboundMessageBlocks[i].messages;
+                for (uint256 j = 0; j < messages.length; j++) {
+                    withdrawals = stateMachineImplementation.subtractBalance(withdrawals, messages[j].balance);
+                }
+            }
+        }
+        return !_isBalanceInvariantValid(channelId, snapshotData, encodedStateMachineState, withdrawals);
+    }
+
+    /// The invariant of `verifyBalanceInvariantCheckSnapshot` against the withdrawals `onChainWithdrawals`.
+    function _isBalanceInvariantValid(
+        bytes32 channelId,
+        SnapshotData memory snapshotData,
+        bytes memory encodedStateMachineState,
+        Balance memory onChainWithdrawals
+    ) internal returns (bool) {
         console.log("BALANCE 1");
         Balance memory onChainDeposits = _resolveTotalDeposits(channelId, snapshotData.latestInboundMessageBlockHash);
-        Balance memory onChainWithdrawals = channelBalance.totalWithdrawals;
         if (snapshotData.stateMachineStateHash != keccak256(encodedStateMachineState)) return false;
         console.log("BALANCE 2");
         //on-chain deposits have to match latestState deposits since deposits only happen on-chain
@@ -497,34 +589,17 @@ contract DisputeVerificationFacet is StateChannelCommon {
         return true;
     }
 
+    /// Marks the dispute's commitment killed and keeps it; the disputer is not slashed here. A killed commitment
+    /// stays killed (no-op), so a duplicate kill does not break the rest of a multicall.
     function _killDispute(Dispute memory dispute) internal {
-        DisputeData storage disputeData = disputeData[dispute.input.channelId];
         bytes32 forkId = _getDisputeFork(dispute);
-        DisputeWindow storage disputeWindow = disputeData.disputeWindowMap[forkId];
-
-        // require that the dispute window exists and is not expired
-        (bool isExpired, uint256 killPeriodEnd) = _isKillPeriodExpired(disputeWindow, _getEvidenceTime());
-        require(!isExpired, RaceConditionDisputeKillPeriodExpired(killPeriodEnd, block.timestamp));
+        DisputeWindow storage disputeWindow = disputeData[dispute.input.channelId].disputeWindowMap[forkId];
         bytes32 commitment = _disputeCommitmentHash(dispute);
-        bool isFound = false;
-        uint256 foundIndex;
-        for (uint256 i = 0; i < disputeWindow.evidence.disputeCommitments.length; i++) {
-            if (disputeWindow.evidence.disputeCommitments[i] == commitment) {
-                isFound = true;
-                foundIndex = i;
-                break;
-            }
-        }
+        (bool isFound, uint256 index) = _findDisputeCommitment(disputeWindow, commitment);
         // require that the dispute commitment exists
         require(isFound, ErrorDisputeCommitmentNotFound(dispute.input.channelId, forkId, commitment));
-
-        // add the disputer to on-chain slashes
-        addOnChainSlashedParticipant(dispute.input.channelId, dispute.input.disputer);
-
-        // remove the dispute commitment
-        disputeWindow.evidence.disputeCommitments[foundIndex] =
-            disputeWindow.evidence.disputeCommitments[disputeWindow.evidence.disputeCommitments.length - 1];
-        disputeWindow.evidence.disputeCommitments.pop();
+        if (disputeWindow.evidence.isKilled[index]) return;
+        disputeWindow.evidence.isKilled[index] = true;
 
         emit DisputeKilled(dispute.input.channelId, forkId, dispute.input.disputer, commitment);
     }

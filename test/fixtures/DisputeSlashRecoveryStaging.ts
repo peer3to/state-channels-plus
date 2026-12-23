@@ -5,6 +5,8 @@ import {
     toSolidityDisputeFraudProofType
 } from "@/types/sol-enums";
 import { Codec, Type, hash } from "@/utils";
+import { killSpamDispute } from "@test/fixtures/EvidenceComparisonStaging";
+import { MathTestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 
@@ -59,21 +61,7 @@ export async function assertKilledOpenerSubmissionRace(
             await recording.release();
             await attempt;
         }
-        await h.execOnHost(
-            killer,
-            async (sm, args) => {
-                const dispute = sm.storage.disputeFraudProofs
-                    .getDisputeFraudProofs()
-                    .find(
-                        (proof) =>
-                            proof.dispute.input.disputer === args.spammer &&
-                            proof.dispute.input.forkId === args.forkId
-                    )?.dispute;
-                if (!dispute) throw new Error("The opener dispute is missing");
-                await sm.disputeManager.killDispute(dispute);
-            },
-            { spammer: spammer.address, forkId }
-        );
+        await killSpamDispute(h, killer.index, spammer.address, forkId);
         await dropped?.waitUntilDropped();
         expect(
             await h.query.onChainSlashedParticipants(killer.index)
@@ -178,7 +166,7 @@ export async function assertKilledOpenerSubmissionRace(
                 proofType: toSolidityDisputeFraudProofType(
                     DisputeFraudProofType.InvalidDisputeReason
                 ),
-                participant: target.address,
+                slashes: [target.address],
                 dispute: last,
                 encodedProof: Codec.encode(
                     {
@@ -289,22 +277,7 @@ async function killSpammerWhileTargetLosesSlashLogs(h: MathPeerTestHarness) {
     const target = h.getPeer(0);
     const dropped = await h.rpcStub.dropSlashLogs(0);
     try {
-        await h.execOnHost(
-            killer,
-            async (sm, args) => {
-                const proof = sm.storage.disputeFraudProofs
-                    .getDisputeFraudProofs()
-                    .find(
-                        (candidate) =>
-                            candidate.dispute.input.disputer === args.spammer &&
-                            candidate.dispute.input.forkId === args.forkId
-                    );
-                if (!proof)
-                    throw new Error("The invalid opener proof is missing");
-                await sm.disputeManager.killDispute(proof.dispute);
-            },
-            { spammer: spammer.address, forkId }
-        );
+        await killSpamDispute(h, killer.index, spammer.address, forkId);
         await dropped.waitUntilDropped();
     } catch (error) {
         await dropped.release();
@@ -327,6 +300,9 @@ export async function assertRecoveredSlashQueriesExhausted(
                     sm.eventSyncService.recoverOnChainSlashes(sm.channelId)
                 )
             ).to.be.rejectedWith("did not recover the authoritative set");
+            await MathTestSession.settleDetached({
+                expectedErrorIncludes: "did not recover the authoritative set"
+            });
             expect(
                 await h.control(target).stub.getChainLogQueryCount().request()
             ).to.equal(3);
@@ -335,8 +311,10 @@ export async function assertRecoveredSlashQueriesExhausted(
         }
     } finally {
         await dropped.release();
+        // every dispute is killed and ours are suppressed: a reduction run here
+        // would wait for a dispute that never comes
         for (const peer of h.getActiveHonestPeers())
-            await h.control(peer).stub.restoreReductionTasks(true).request();
+            await h.control(peer).stub.dropHeldReductionTasks().request();
     }
 }
 
@@ -399,8 +377,10 @@ export async function assertRecoveredSlashTimestampAndDedup(
         ).to.have.length(1);
     } finally {
         await dropped.release();
+        // every dispute is killed and ours are suppressed: a reduction run here
+        // would wait for a dispute that never comes
         for (const peer of h.getActiveHonestPeers())
-            await h.control(peer).stub.restoreReductionTasks(true).request();
+            await h.control(peer).stub.dropHeldReductionTasks().request();
     }
 }
 

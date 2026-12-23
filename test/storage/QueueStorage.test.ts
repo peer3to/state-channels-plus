@@ -36,7 +36,7 @@ describe("QueueStorage", () => {
 
     it("admits exact values below the source signature boundary", () => {
         const f = new QueueAdmissionFixture(3);
-        const offered = Array.from({ length: 1 }, (_, i) => f.signature(1, i));
+        const offered = Array.from({ length: 1 }, (_, i) => f.signature(i + 1));
         f.offer(1, offered);
         expect([...f.entry().block.confirmationSignatures]).to.deep.equal(
             offered.slice(0, 2)
@@ -48,7 +48,7 @@ describe("QueueStorage", () => {
 
     it("admits exact values at the source signature boundary", () => {
         const f = new QueueAdmissionFixture(3);
-        const offered = Array.from({ length: 2 }, (_, i) => f.signature(1, i));
+        const offered = Array.from({ length: 2 }, (_, i) => f.signature(i + 1));
         f.offer(1, offered);
         expect([...f.entry().block.confirmationSignatures]).to.deep.equal(
             offered.slice(0, 2)
@@ -60,7 +60,7 @@ describe("QueueStorage", () => {
 
     it("admits exact values above the source signature boundary", () => {
         const f = new QueueAdmissionFixture(3);
-        const offered = Array.from({ length: 3 }, (_, i) => f.signature(1, i));
+        const offered = Array.from({ length: 3 }, (_, i) => f.signature(i + 1));
         f.offer(1, offered);
         expect([...f.entry().block.confirmationSignatures]).to.deep.equal(
             offered.slice(0, 2)
@@ -120,7 +120,7 @@ describe("QueueStorage", () => {
         ).to.deep.equal([2, 2]);
     });
 
-    it("distinct signatures from the same signer consume distinct slots", () => {
+    it("another signature by a held signer in one copy takes no slot", () => {
         const f = new QueueAdmissionFixture(3);
         const values = [
             f.signature(1, 0),
@@ -132,9 +132,18 @@ describe("QueueStorage", () => {
             Array(3).fill(f.wallets[1].address)
         );
         f.offer(1, values);
-        expect([...f.entry().block.confirmationSignatures]).to.deep.equal(
-            values.slice(0, 2)
-        );
+        expect([...f.entry().block.confirmationSignatures]).to.deep.equal([
+            values[0]
+        ]);
+        expect([
+            ...f.entry().sourcesToSignatures.get(f.wallets[1].address)!
+        ]).to.deep.equal([f.block.originalSignature, values[0]]);
+        const other = f.signature(2);
+        f.offer(1, [other]);
+        expect([...f.entry().block.confirmationSignatures]).to.deep.equal([
+            values[0],
+            other
+        ]);
     });
 
     it("shared signatures charge each actual supplier independently", () => {
@@ -274,16 +283,17 @@ describe("QueueStorage", () => {
     it("restore merges concurrent copies within each source allowance", () => {
         const f = new QueueAdmissionFixture(2);
         const a = f.signature(1),
-            b = f.signature(2);
+            b = f.signature(2),
+            c = f.signature(3);
         f.offer(1, [a]);
         const work = f.take();
-        f.offer(1, [f.signature(1, 1)]);
+        f.offer(1, [c]);
         f.offer(2, [b]);
         expect(f.entry().sourcesToSignatures.size).to.equal(2);
         f.queue.restoreEntry(work);
         const restored = f.take();
         expect([...restored.block.confirmationSignatures]).to.have.members([
-            f.signature(1, 1),
+            c,
             b
         ]);
         expect(
@@ -293,7 +303,7 @@ describe("QueueStorage", () => {
         ).to.deep.equal([2, 2]);
         expect([
             ...restored.sourcesToSignatures.get(f.wallets[1].address)!
-        ]).to.deep.equal([f.block.originalSignature, f.signature(1, 1)]);
+        ]).to.deep.equal([f.block.originalSignature, c]);
         expect([
             ...restored.sourcesToSignatures.get(f.wallets[2].address)!
         ]).to.deep.equal([f.block.originalSignature, b]);
@@ -320,13 +330,13 @@ describe("QueueStorage", () => {
             origin: BlockOrigin.NETWORK,
             senderAddress: f.wallets[1].address
         });
-        const entry = storage.queues.tryDequeueAt(
+        const entry = storage.queues.tryDequeuePriority(
             f.block.forkId,
             f.block.height
         )[0];
         expect(storage.queues.getQueuedEntry(f.block.hash)).to.equal(undefined);
         storage.queues.restoreEntry(entry);
-        const restored = storage.queues.tryDequeueAt(
+        const restored = storage.queues.tryDequeuePriority(
             f.block.forkId,
             f.block.height
         )[0];
@@ -395,11 +405,11 @@ describe("QueueStorage", () => {
         expect(f.entry().block.onChainTimestamp).to.equal(17);
     });
 
-    it("exact dequeue removes the entry and returns its attribution", () => {
+    it("a dequeue removes the entry and returns its attribution", () => {
         const f = new QueueAdmissionFixture();
         f.offer(1, [f.signature(1)]);
         const entry = f.take();
-        expect(f.queue.isBlockQueued(f.block)).to.equal(false);
+        expect(f.queue.getQueuedEntry(f.block.hash)).to.equal(undefined);
         expect(f.take()).to.equal(undefined);
         expect([...entry.sourcesToSignatures.keys()]).to.deep.equal([
             f.wallets[1].address
@@ -443,7 +453,7 @@ describe("QueueStorage", () => {
         });
         expect(
             first.queue
-                .tryDequeueAt(first.block.forkId, 0)
+                .tryDequeuePriority(first.block.forkId, 0)
                 .map((x) => x.block.hash)
         ).to.have.members([first.block.hash, second.block.hash]);
     });
@@ -479,7 +489,7 @@ describe("QueueStorage", () => {
         f.queue.clear();
         expect(f.queue.getQueuedEntry(f.block.hash)).to.equal(undefined);
         expect(
-            f.queue.tryDequeueAt(f.block.forkId, f.block.height)
+            f.queue.tryDequeuePriority(f.block.forkId, f.block.height)
         ).to.deep.equal([]);
     });
 
@@ -538,11 +548,12 @@ describe("QueueStorage", () => {
     });
 
     it("retains exactly N squared values when N sources supply disjoint envelopes and confirmations", () => {
-        const f = new QueueAdmissionFixture(3);
+        // block zero holds no author signature, so stage a later block
+        const f = new QueueAdmissionFixture(3, 1);
         const supplied = [0, 1, 2].map((source) =>
             f.alternateEnvelope(source, [
-                f.signature(source + 1, 10),
-                f.signature(source + 1, 11)
+                f.signature(2 * source + 1),
+                f.signature(2 * source + 2)
             ])
         );
         supplied.forEach((copy, source) =>
@@ -563,7 +574,19 @@ describe("QueueStorage", () => {
                 ])
             ).size
         ).to.equal(9);
-        expect(entry.block.allSignatures.size).to.equal(9);
+        // one signature per signer: the first envelope and six confirmations;
+        // the other envelopes are attributed to their suppliers only
+        expect(entry.block.originalSignature).to.equal(
+            supplied[0].originalSignature
+        );
+        expect(entry.block.allSignatures.size).to.equal(7);
+        expect(
+            supplied
+                .slice(1)
+                .some((copy) =>
+                    entry.block.allSignatures.has(copy.originalSignature)
+                )
+        ).to.equal(false);
     });
 
     it("reversing below-limit copies preserves the union and exact supplier attribution", () => {
@@ -621,7 +644,10 @@ describe("QueueStorage", () => {
             undefined
         );
         expect(
-            first.queue.tryDequeueAt(first.block.forkId, first.block.height)
+            first.queue.tryDequeuePriority(
+                first.block.forkId,
+                first.block.height
+            )
         ).to.deep.equal([]);
         expect(
             first.queue.getQueuedEntry(other.block.hash)?.block.hash

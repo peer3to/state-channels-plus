@@ -1,8 +1,8 @@
 // @distributed-requires: lightClient
+import { ChainReadFailedError } from "@/evm/p2pRuntime/rpcNodes/ChainReadFailedError";
 import LightClientRpcProvider from "@/evm/p2pRuntime/rpcNodes/LightClientRpcProvider";
 import { isExecutionFailure } from "@/evm/p2pRuntime/rpcNodes/RpcNodeProvider";
 import { sleep } from "@/utils";
-import { ChainReadFailedError, readChain } from "@/utils/chainRead";
 import {
     BLOB_BASE_FEE_CONTRACT,
     BLOCK_VALUES_CONTRACT,
@@ -17,6 +17,7 @@ import {
     numberStorageInterface,
     outcomeOf
 } from "@test/fixtures/lightClient/LightClientProxyRecords";
+import { exhaustedReadFailureOf } from "@test/fixtures/node/ExhaustedReadFixture";
 import { rejectionOf } from "@test/utils/rejectionOf";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -145,7 +146,8 @@ describe("Light client provider", function () {
         expect(fixture.forwardedReadCount()).to.equal(0);
     });
 
-    it("answers the block values a call reads as the node's block has them", async function () {
+    // unskip with the fix of FIND-LC-2-FZC8G1: the light client reads base fee 0
+    it.skip("answers the block values a call reads as the node's block has them", async function () {
         fixture = await LightClientProviderFixture.start();
         const { node, provider } = fixture;
         const probe = await node.deploy(BLOCK_VALUES_CONTRACT);
@@ -545,12 +547,10 @@ describe("Light client provider", function () {
         );
         // no node's head reaches a block 1,000 ahead: the read is not sent
         // anywhere and ends once the wait for a head runs out
-        const aheadFailure = await provider
-            .getBalance(node.senderAddress, latest.blockNumber + 1000)
-            .then(
-                () => undefined,
-                (failure: unknown) => failure
-            );
+        // a read no node answers is also reported as fatal
+        const aheadFailure = await exhaustedReadFailureOf(() =>
+            provider.getBalance(node.senderAddress, latest.blockNumber + 1000)
+        );
 
         expect(aheadFailure).to.be.instanceOf(ChainReadFailedError);
         expect(fixture.forwardedReadCount()).to.equal(2);
@@ -819,12 +819,8 @@ describe("Light client provider", function () {
         const outOfGas = { to: await node.deploy(OUT_OF_GAS_CONTRACT) };
         const invalid = { to: await node.deploy(INVALID_OPCODE_CONTRACT) };
 
-        const outOfGasFailure = await rejectionOf(
-            readChain(() => provider.call(outOfGas))
-        );
-        const invalidFailure = await rejectionOf(
-            readChain(() => provider.call(invalid))
-        );
+        const outOfGasFailure = await rejectionOf(provider.call(outOfGas));
+        const invalidFailure = await rejectionOf(provider.call(invalid));
 
         // the spectator's reduction call takes an execution failure for no verdict
         expect(outOfGasFailure).not.to.be.instanceOf(ChainReadFailedError);

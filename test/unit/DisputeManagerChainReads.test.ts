@@ -1,4 +1,5 @@
 import { Codec, hash, Type } from "@/utils";
+import { CHAIN_READ_FAILED_MESSAGE } from "@test/fixtures/customRpc/harnessControl/services/chainReads/ChainReadsService";
 import { MathTestSession as TestSession } from "@test/harness";
 import { expect } from "chai";
 
@@ -7,7 +8,7 @@ import { expect } from "chai";
 // which participants the chain slashed. The local diamond is not read. A thrown read
 // is fatal: no other source answers instead. Reads are observed record-only on
 // the constructing peer.
-describe("Unit: DisputeManager.constructDispute chain reads", function () {
+describe("Unit: own dispute construction chain reads", function () {
     it("chain not final (a late joiner's signature is missing) -> one chain read, no local diamond read, the auditing data is posted", async function () {
         const h = TestSession.getHarness();
         // peer 3 joins late: the head milestone waits for its signature
@@ -86,5 +87,8 @@ describe("Unit: DisputeManager.constructDispute chain reads", function () {
         expect(local.reads).to.equal(0);
         expect(chain.failures).to.have.length(1);
         expect(chain.failureCodes).to.not.include("CALL_EXCEPTION");
+        await TestSession.settleDetached({
+            expectedErrorIncludes: CHAIN_READ_FAILED_MESSAGE
+        });
     });
 });

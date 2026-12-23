@@ -4,11 +4,11 @@ import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
 
 // only participants and pending participants audit a committed dispute
-// (data availability is guaranteed to them alone). A spectator persists the
-// window and schedules its reduction without auditing.
+// (data availability is guaranteed to them alone). A spectator aborts on an
+// active dispute of its fork, without auditing.
 
 describe("Unit: EventHandler committed dispute on a spectator", function () {
-    it("a spectator does not audit a committed dispute: no audit read, no dispute fraud proof, and it later reduces; a participant audits the same dispute", async function () {
+    it("a spectator does not audit a committed dispute: no audit read, no dispute fraud proof, and it aborts at once; a participant audits the same dispute", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(3, 1);
         const participants = [0, 1, 2];
@@ -36,14 +36,15 @@ describe("Unit: EventHandler committed dispute on a spectator", function () {
             "isDisputeInboundHashValid"
         );
 
+        // the abort's disposal is held: the spectator is still read after it
+        const releaseDisposal =
+            await h.rpcStub.holdRuntimeDisposal(spectatorIndex);
+
         await h.byzantine.submitInvalidStateTransitionBlock(offenderIndex);
-        await h.assert.dispute.committedWait({
-            peersIndices: [spectatorIndex, observerIndex],
-            expectedCount: 1
-        });
+        await h.event.waitForPeers("onAbort", [spectatorIndex], 1);
         await h.assert.sync.forkChangedWait({
             originalForkId: forkId,
-            honestPeerIndices: [spectatorIndex, observerIndex]
+            honestPeerIndices: [observerIndex]
         });
         const spectatorReads = await spectatorAudit.observation();
         const observerReads = await observerAudit.observation();
@@ -58,6 +59,7 @@ describe("Unit: EventHandler committed dispute on a spectator", function () {
                 .query.getDisputeFraudProofTypes()
                 .request()
         ).to.deep.equal([]);
+        await releaseDisposal();
         // control: the participant audited the same dispute
         expect(
             observerReads.local.reads + observerReads.chain.reads
@@ -71,10 +73,6 @@ describe("Unit: EventHandler committed dispute on a spectator", function () {
             timeConfig: { evidenceTime: 3 }
         });
         const participants = h.peers.map((peer) => peer.index);
-        const maliciousPeerIndex = 1;
-        const honest = participants.filter(
-            (index) => index !== maliciousPeerIndex
-        );
         const spectatorIndex = (
             await h.join.addSpectatorAuthoring({
                 authoringPeerIndices: participants,
@@ -92,6 +90,19 @@ describe("Unit: EventHandler committed dispute on a spectator", function () {
             waitForFinalization: true
         });
         const forkId = h.activeForkId!;
+        // the double signer re-signs the latest block it authored; pruning
+        // keeps only the proof from the final point on, so it is the tip's
+        // author
+        const tip = await h
+            .control(h.getPeer(participants[0]!))
+            .query.getLatestBlockInfo(forkId)
+            .request();
+        const maliciousPeerIndex = h.peers.find(
+            (peer) => peer.address.toLowerCase() === tip!.author.toLowerCase()
+        )!.index;
+        const honest = participants.filter(
+            (index) => index !== maliciousPeerIndex
+        );
         const heightOn = async (index: number) =>
             Number(
                 (await h

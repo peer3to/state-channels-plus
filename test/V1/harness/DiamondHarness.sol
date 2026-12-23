@@ -157,14 +157,15 @@ abstract contract DiamondHarness is Test {
         return SignedBlock({encodedBlock: enc, signature: _sign(pk, enc)});
     }
 
-    function _makeSignedGenesisBlock(
+    /// the first produced block of a fork: block one, after the fork's unsigned block zero
+    function _makeSignedFirstBlock(
         uint256 pk,
         bytes32 channelId,
         bytes32 forkId,
         uint256 timestamp,
         bytes32 previousBlockHash
     ) internal pure returns (SignedBlock memory) {
-        return _makeSignedBlock(pk, channelId, forkId, 0, timestamp, previousBlockHash);
+        return _makeSignedBlock(pk, channelId, forkId, 1, timestamp, previousBlockHash);
     }
 
     /// An open-channel request signed by every listed participant. `isAtomic`
@@ -241,6 +242,7 @@ abstract contract DiamondHarness is Test {
         nextBlock.transaction.header.transactionCnt = nextSnapshot.blockHeight;
         nextBlock.transaction.header.timestamp = nextSnapshot.timestamp;
         nextBlock.stateSnapshotHash = keccak256(abi.encode(nextSnapshot));
+        nextBlock.inboundHeight = nextSnapshot.snapshotData.latestInboundMessageBlockHeight;
 
         proofs = new MilestoneProof[](1);
         proofs[0].blockConfirmations = new BlockConfirmation[](1);

@@ -53,7 +53,8 @@ Options:
       --lc-thread                Run the light client in a worker thread
       --no-lc-thread             Run the light client in the host thread
       --dry-run                  Print resolved scheduling configuration only
-      --parachain                Run the slot nodes and tests on the parachain dev node
+      --parachain                Use the Peer3 dev node (default, light client enabled)
+      --hardhat                  Use Hardhat for legacy slot tests
       --distributed              Run tasks on authenticated remote workers
       --discovery-timeout <ms>   Time to wait for the first worker
       --forward-env <name>       Environment variable to forward (repeatable)
@@ -97,8 +98,8 @@ function parseCliArgs(argv) {
         browserTestPattern: undefined,
         help: false,
         e2eOnly: false,
-        // --parachain runs on the parachain dev node instead of hardhat
-        parachain: false,
+        // Keep Hardhat available for legacy slot tests.
+        parachain: true,
         // Foundry test contracts are discovered alongside Mocha tests by
         // default; --no-forge drops them, --forge-only drops the Mocha tier.
         forge: true,
@@ -265,8 +266,8 @@ function parseCliArgs(argv) {
             );
             continue;
         }
-        if (arg === "--parachain") {
-            options.parachain = true;
+        if (arg === "--parachain" || arg === "--hardhat") {
+            options.parachain = arg === "--parachain";
             continue;
         }
         if (arg === "--e2e-only") {

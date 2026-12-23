@@ -1,5 +1,6 @@
 import { Codec, Type } from "../utils/Codec";
 
+import { isHigher, type ChannelHeight } from "@/types/channelHeight";
 import { BlockHeight, Bytes, ForkId, Hash, Timestamp } from "@/types/types";
 import {
     StateSnapshotStruct,
@@ -103,7 +104,27 @@ export default class StateSnapshot {
         return this.snapshot.snapshotData.stateMachineStateHash;
     }
 
+    /**
+     * Whether this snapshot is lower than `other` on the same fork (`isHigher`):
+     * the chain posts a fork's snapshots in that order, so it is the older one.
+     */
+    isLower(other: StateSnapshot): boolean {
+        return (
+            this.forkID === other.forkID &&
+            isHigher(other.channelHeight, this.channelHeight)
+        );
+    }
+
+    /** This snapshot's height on its fork: inbound height, then block height. */
+    get channelHeight(): ChannelHeight {
+        return {
+            inboundHeight: Number(this.latestInboundMessageBlockHeight),
+            height: this.blockHeight
+        };
+    }
+
+    /** The fork genesis: block zero's snapshot, at height 0, whose data hashes to the fork ID. */
     get isGenesis(): boolean {
-        return this.forkID === this.snapshotDataHash;
+        return this.blockHeight === 0 && this.forkID === this.snapshotDataHash;
     }
 }

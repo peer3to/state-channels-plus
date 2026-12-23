@@ -16,7 +16,6 @@ import type {
 import type {
     BlockWorkHoldPoint,
     DisputeSubmissionFailureSpec,
-    RecordedBestEffortEstimate,
     RecordedChainFollow,
     RecordedDisputeSubmission,
     RecordedFraudProofApply,
@@ -116,9 +115,7 @@ export type DisputeSubmissionRecording = {
 export type ConstructDisputeHold = {
     waitUntilParked: (timeoutMs?: number) => Promise<void>;
     parkedCount: () => Promise<number>;
-    /** Constructions `dispute()` started for `forkId`, held or not. */
-    uploadConstructions: () => Promise<number>;
-    /** Let held and later constructions run; counting goes on. */
+    /** Let held and later constructions run. */
     resume: () => Promise<void>;
     release: () => Promise<void>;
 };
@@ -772,13 +769,13 @@ export class RpcStubActions<
     }
 
     /**
-     * Make this peer's next `leaveChannelService.onBlockCommitted` throw once:
-     * a post-commit step fails after the block is stored. One-shot by design.
+     * Make this peer's next `membershipService.publishOffChainEligibility` throw
+     * once: a post-commit step fails after the block is stored. One-shot by design.
      */
     async throwOnceAfterBlockCommit(peerIndex: number): Promise<void> {
         await this.harness
             .control(this.harness.getPeer(peerIndex))
-            .stub.stubThrowOnceFromLeaveOnBlockCommitted()
+            .stub.stubThrowOnceAfterBlockCommit()
             .request();
     }
 
@@ -1237,8 +1234,8 @@ export class RpcStubActions<
      * Record what `dispute()` uploads on a peer without sending it. With
      * `hold: true` every recorded send parks until `release`, so a second
      * `dispute()` can be observed queueing behind the dispute mutex. With
-     * `forward`, `refuseUpload` rewrites a best-effort multicall's upload so
-     * the chain refuses it (see RefusedUploadKind).
+     * `forward`, the recorded sends go to the chain; `refuseUpload` then
+     * rewrites a forwarded upload so the chain refuses it.
      */
     async recordDisputeSubmissions(
         peerIndex: number,
@@ -1276,7 +1273,7 @@ export class RpcStubActions<
     }
 
     /**
-     * Record `killDispute`'s on-chain apply on a peer (the real transaction
+     * Record each kill a peer sends without its own dispute (the real transaction
      * still runs). With `hold: true` every send parks until `release`, so
      * several kills can be staged inside one live kill window.
      */
@@ -1352,25 +1349,6 @@ export class RpcStubActions<
             estimates: () => ctl().getRecordedReplayGasEstimates().request(),
             restore: async () => {
                 await ctl().restoreScaleReplayGasEstimates().request();
-            }
-        };
-    }
-
-    /**
-     * Answer a peer's best-effort dispute multicall estimate so its gas limit
-     * is the least at which the call succeeds; the all-or-nothing estimate
-     * before it is recorded with its refusal.
-     */
-    async answerMinimumBestEffortEstimate(peerIndex: number): Promise<{
-        estimates: () => Promise<RecordedBestEffortEstimate[]>;
-        restore: () => Promise<void>;
-    }> {
-        const ctl = () => this.peerStub(peerIndex);
-        await ctl().stubMinimumBestEffortEstimate().request();
-        return {
-            estimates: () => ctl().getRecordedBestEffortEstimates().request(),
-            restore: async () => {
-                await ctl().restoreMinimumBestEffortEstimate().request();
             }
         };
     }
@@ -1717,9 +1695,6 @@ export class RpcStubActions<
             (await ctl().getPausedConstructDisputeStatus().request()).entered;
         return {
             parkedCount,
-            uploadConstructions: async () =>
-                (await ctl().getPausedConstructDisputeStatus().request())
-                    .uploadConstructions,
             waitUntilParked: (
                 timeoutMs = this.harness.event.protocolEventTimeoutMs()
             ) => waitFor(async () => (await parkedCount()) > 0, timeoutMs),

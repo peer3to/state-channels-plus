@@ -1,3 +1,4 @@
+import { Block } from "@/models";
 import { Status } from "@/types";
 import {
     BELOW_ANCHOR_AUDITOR,
@@ -11,13 +12,12 @@ import {
     forgeRepeatedTailTransition,
     freshSpectatorStopsOnPayload,
     freshSpectatorSyncedFrom,
-    keepOnlyAuthorSignatures,
+    finalPointHeight,
     latestHeight,
     milestoneStarts,
     missingBlockHeights,
     nextWriters,
     proofHeights,
-    pruneBelowAnchor,
     reconstructedProof,
     reconstructionFromChainAnchor,
     restartPeerRuntime,
@@ -26,6 +26,7 @@ import {
     stageReducedWithoutAdoption,
     stagePromotedChannel,
     stageSyncedThroughParticipation,
+    stageLaterJoinerSyncedPastJoin,
     stageUnpostedLeave,
     syncSpectatorOnServedPayload,
     syncFromResponder,
@@ -33,6 +34,11 @@ import {
     waitForMutualConnection
 } from "@test/fixtures/MilestoneSyncStaging";
 import { readMathPeer } from "@test/fixtures/OffChainPromotionFixture";
+import {
+    addFreshSpectator,
+    joinAsPendingParticipant,
+    waitForChainInboundHead
+} from "@test/fixtures/OlderDisputeStaging";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
 import { expect } from "chai";
@@ -44,13 +50,13 @@ import { ethers } from "ethers";
  * that every synced peer rebuilds a proof the chain accepts.
  */
 describe("E2E: Milestone sync and reconstruction", function () {
-    it("E01: a participant that missed the unfinalized genesis-linked block-0 run syncs it, replays block 0 from genesis and authors the next block", async function () {
+    it("E01: a participant that missed the unfinalized run of block 1 on the genesis block zero syncs it, replays block 1 from genesis and authors the next block", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(2, 0);
         const forkId = h.activeForkId!;
         const author = await h.query.getNextPeerToWrite();
         const receiver = h.getPeer(author.index === 0 ? 1 : 0);
-        // The receiver neither sees nor signs block 0, so block 0 stays below
+        // The receiver neither sees nor signs block 1, so block 1 stays below
         // the two-party threshold; its own writer timeout stays quiet.
         const restoreDrop = await h.rpcStub.dropNetworkConfirmations(
             receiver.index
@@ -65,19 +71,21 @@ describe("E2E: Milestone sync and reconstruction", function () {
             waitForFinalization: false
         });
 
+        // the run from the implicitly final genesis block zero: block 1 replays
         const served = await reconstructedProof(h, author.index, forkId);
-        expect(served.milestoneConfirmationHeights).to.deep.equal([[0]]);
-        expect(served.chainReplayBlockIndex).to.equal(0);
+        expect(served.milestoneConfirmationHeights).to.deep.equal([[0, 1]]);
+        expect(served.chainReplayBlockIndex).to.equal(1);
         expect(served.finalizedSnapshotHash).to.equal(
             served.genesisSnapshotHash
         );
         expect(served.verified).to.equal(true);
+        // the receiver holds only the genesis block zero
         expect(
             await h
                 .control(receiver)
                 .query.getLatestBlockHeight(forkId)
                 .request()
-        ).to.equal(null);
+        ).to.equal(0);
 
         expect(
             await syncFromResponder(
@@ -85,20 +93,20 @@ describe("E2E: Milestone sync and reconstruction", function () {
                 receiver,
                 h.getPeer(author.index),
                 forkId,
-                0
+                1
             )
         ).to.deep.equal({
             synced: true,
             rejections: [],
             blacklisted: false,
-            latestHeight: 0
+            latestHeight: 1
         });
         expect(
-            await h.control(receiver).query.getBlockHashAt(forkId, 0).request()
+            await h.control(receiver).query.getBlockHashAt(forkId, 1).request()
         ).to.equal(
             await h
                 .control(h.getPeer(author.index))
-                .query.getBlockHashAt(forkId, 0)
+                .query.getBlockHashAt(forkId, 1)
                 .request()
         );
         expect(
@@ -127,37 +135,13 @@ describe("E2E: Milestone sync and reconstruction", function () {
         await h.assert.sync.peersInSyncWait({ peerIndices: [0, 1] });
         const rebuilt = await reconstructedProof(h, receiver.index, forkId);
         expect(rebuilt.verified).to.equal(true);
-        expect(rebuilt.latestProofHeight).to.equal(2);
+        expect(rebuilt.latestProofHeight).to.equal(3);
     });
 
     it("E03: a later joiner that synced past a finalized join reconstructs the join hop and constructs a dispute the chain verifies", async function () {
         const h = TestSession.getHarness();
-        const { forkId, participants, changeHeight } =
-            await stagePromotedChannel(h, { postPromotionBlocks: 2 });
-        const { peer } = await h.join.addSpectatorAuthoring({
-            authoringPeerIndices: participants,
-            minimumBlocks: 2,
-            maximumBlocks: 20,
-            waitForFinalization: true
-        });
-        const laterJoiner = h.getPeer(peer.index);
-        await h.assert.sync.peersInSyncWait({
-            peerIndices: [...participants, laterJoiner.index]
-        });
-        await h.join.joinChannelWait({ joiner: laterJoiner });
-        await h.transition.keepAuthoringUntilPeersStatus({
-            peerIndices: [laterJoiner.index],
-            status: Status.PARTICIPATING,
-            waitForPeers: participants,
-            maximumBlocks: 20
-        });
-        const members = [...participants, laterJoiner.index];
-        await h.transition.advanceState({
-            count: 2,
-            waitForPeers: members,
-            waitForFinalization: true
-        });
-        await h.assert.sync.peersInSyncWait({ peerIndices: members });
+        const { forkId, changeHeight, laterJoiner } =
+            await stageLaterJoinerSyncedPastJoin(h);
 
         expect(
             await h
@@ -176,7 +160,41 @@ describe("E2E: Milestone sync and reconstruction", function () {
             forkId
         );
         expect(dispute.verified).to.equal(true);
+        // every participant signed the last milestone, so the dispute omits
+        // its auditing data and carries only that milestone
+        expect(dispute.postedAuditingData).to.equal(false);
+        expect(dispute.milestoneStarts).to.deep.equal(
+            milestoneStarts(rebuilt).slice(-1)
+        );
+    });
+
+    it("E03 (posted data): a later joiner that synced past a finalized join disputes while a pending participant never signed its last milestone → its dispute posts the auditing data, carries every milestone from genesis with the join hop, and the chain verifies it", async function () {
+        const h = TestSession.getHarness();
+        const { forkId, changeHeight, members, laterJoiner } =
+            await stageLaterJoinerSyncedPastJoin(h);
+        // the channel idles while the pending participant joins
+        for (const index of members)
+            await h.rpcStub.suppressTimeoutCheck(index);
+        const pendingIndex = await addFreshSpectator(h, {
+            authoringPeerIndices: members
+        });
+        await joinAsPendingParticipant(h, pendingIndex, members);
+        await waitForChainInboundHead(h, [laterJoiner.index]);
+
+        const rebuilt = await reconstructedProof(h, laterJoiner.index, forkId);
+        expect(rebuilt.verified).to.equal(true);
+        expect(rebuilt.startSnapshotHash).to.equal(rebuilt.genesisSnapshotHash);
+        expect(milestoneStarts(rebuilt)).to.include(changeHeight);
+
+        const dispute = await constructedDisputeOnChain(
+            h,
+            laterJoiner.index,
+            forkId
+        );
+        expect(dispute.postedAuditingData).to.equal(true);
+        expect(dispute.milestoneStarts).to.deep.equal(milestoneStarts(rebuilt));
         expect(dispute.milestoneStarts).to.include(changeHeight);
+        expect(dispute.verified).to.equal(true);
     });
 
     it("E04: a peer synced across a departure and a join serves its reconstructed proof to a participant and posts a snapshot through the union hops", async function () {
@@ -492,7 +510,7 @@ describe("E2E: Milestone sync and reconstruction", function () {
         );
     });
 
-    it("E08: a spectator blacklists a responder whose valid proof ends below its finalized point and keeps its state", async function () {
+    it("E08 (missed request target): a spectator that asks for its finalized height blacklists a participant whose valid proof ends below that target, takes nothing of it and aborts", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(3, 0);
         await h.transition.advanceState({ count: 2 });
@@ -509,11 +527,16 @@ describe("E2E: Milestone sync and reconstruction", function () {
         await h.assert.sync.peersInSyncWait({
             peerIndices: [0, 1, 2, spectator.index]
         });
-        const finalHeight = await latestHeight(h, spectator, forkId);
+        const finalHeight = await finalPointHeight(h, spectator, forkId);
+        const tip = await latestHeight(h, spectator, forkId);
         const stateBefore = await h
             .control(spectator)
             .query.getLatestStateMachineStateHash(forkId)
             .request();
+        // the abort's disposal is held: the spectator is still read after it
+        const releaseDisposal = await h.rpcStub.holdRuntimeDisposal(
+            spectator.index
+        );
 
         expect(
             await syncFromServedPayload(
@@ -526,9 +549,9 @@ describe("E2E: Milestone sync and reconstruction", function () {
             )
         ).to.deep.equal({
             synced: false,
-            rejections: ["proof ends below the finalized state"],
+            rejections: ["proved height is below request"],
             blacklisted: true,
-            latestHeight: finalHeight
+            latestHeight: tip
         });
         expect(
             await h
@@ -536,9 +559,11 @@ describe("E2E: Milestone sync and reconstruction", function () {
                 .query.getLatestStateMachineStateHash(forkId)
                 .request()
         ).to.equal(stateBefore);
+        await h.event.waitForPeers("onAbort", [spectator.index], 1);
+        await releaseDisposal();
     });
 
-    it("E08 (honest lagging responder): a spectator blacklists an honest isolated spectator whose own valid proof ends below the requester's finalized point", async function () {
+    it("E08 (honest lagging responder): an honest isolated spectator serves its own valid proof ending below the requester's finalized point for the height it was asked → no fault: the requester keeps its newer view and state, nobody blacklisted", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(3, 0);
         await h.transition.advanceState({ count: 2 });
@@ -570,12 +595,29 @@ describe("E2E: Milestone sync and reconstruction", function () {
             peerIndices: [0, 1, 2, requester.index]
         });
         const laggingHeight = await latestHeight(h, lagging, forkId);
-        const finalHeight = await latestHeight(h, requester, forkId);
-        expect(laggingHeight).to.be.lessThan(finalHeight);
+        const headHeight = await latestHeight(h, requester, forkId);
+        const finalHeight = await finalPointHeight(h, requester, forkId);
+        expect(
+            laggingHeight,
+            "premise: the responder ends below the requester's final point"
+        ).to.be.lessThan(finalHeight);
+        const finalHash = await h
+            .control(requester)
+            .query.getBlockHashAt(forkId, finalHeight)
+            .request();
+        const headHash = await h
+            .control(requester)
+            .query.getBlockHashAt(forkId, headHeight)
+            .request();
+        const stateBefore = await h
+            .control(requester)
+            .query.getLatestStateMachineStateHash(forkId)
+            .request();
         await h.network.reconnectPeers([lagging.index]);
         expect(await latestHeight(h, lagging, forkId)).to.equal(laggingHeight);
 
-        // The lagging responder serves its own honest head.
+        // The lagging responder serves its own honest head, which meets the
+        // requested height: an older proof is no fault, the newer view stays.
         expect(
             await syncFromResponder(
                 h,
@@ -585,14 +627,39 @@ describe("E2E: Milestone sync and reconstruction", function () {
                 laggingHeight
             )
         ).to.deep.equal({
-            synced: false,
-            rejections: ["proof ends below the finalized state"],
-            blacklisted: true,
-            latestHeight: finalHeight
+            synced: true,
+            rejections: [],
+            blacklisted: false,
+            latestHeight: headHeight
         });
+        expect(
+            await h
+                .control(lagging)
+                .query.isBlacklisted(requester.address)
+                .request(),
+            "the responder did not blacklist the requester"
+        ).to.equal(false);
+        expect(
+            await h
+                .control(requester)
+                .query.getBlockHashAt(forkId, finalHeight)
+                .request()
+        ).to.equal(finalHash);
+        expect(
+            await h
+                .control(requester)
+                .query.getBlockHashAt(forkId, headHeight)
+                .request()
+        ).to.equal(headHash);
+        expect(
+            await h
+                .control(requester)
+                .query.getLatestStateMachineStateHash(forkId)
+                .request()
+        ).to.equal(stateBefore);
     });
 
-    it("E08 (honest restarted responder): a spectator blacklists an honest spectator that restarted, came back older than the requester's finalized point and serves its own valid proof; the requester keeps its newer state", async function () {
+    it("E08 (honest restarted responder): an honest spectator that restarted and came back older than the requester's finalized point serves its own valid proof for the height it was asked → no fault: the requester keeps its newer view and state, nobody blacklisted", async function () {
         const h = TestSession.getHarness();
         await h.lifecycle.start(3, 0);
         await h.transition.advanceState({ count: 2 });
@@ -653,11 +720,19 @@ describe("E2E: Milestone sync and reconstruction", function () {
             peerIndices: [...participants, requester.index]
         });
         const responderHeight = await latestHeight(h, responder, forkId);
-        const finalHeight = await latestHeight(h, requester, forkId);
-        expect(responderHeight).to.be.lessThan(finalHeight);
+        const headHeight = await latestHeight(h, requester, forkId);
+        const finalHeight = await finalPointHeight(h, requester, forkId);
+        expect(
+            responderHeight,
+            "premise: the responder ends below the requester's final point"
+        ).to.be.lessThan(finalHeight);
         const finalHash = await h
             .control(requester)
             .query.getBlockHashAt(forkId, finalHeight)
+            .request();
+        const headHash = await h
+            .control(requester)
+            .query.getBlockHashAt(forkId, headHeight)
             .request();
         const stateBefore = await h
             .control(requester)
@@ -665,7 +740,8 @@ describe("E2E: Milestone sync and reconstruction", function () {
             .request();
         await waitForMutualConnection(h, requester, responder);
 
-        // The restarted responder serves its own honest, older head.
+        // The restarted responder serves its own honest, older head, which
+        // meets the requested height: no fault, the newer view stays.
         expect(
             await syncFromResponder(
                 h,
@@ -675,17 +751,30 @@ describe("E2E: Milestone sync and reconstruction", function () {
                 responderHeight
             )
         ).to.deep.equal({
-            synced: false,
-            rejections: ["proof ends below the finalized state"],
-            blacklisted: true,
-            latestHeight: finalHeight
+            synced: true,
+            rejections: [],
+            blacklisted: false,
+            latestHeight: headHeight
         });
+        expect(
+            await h
+                .control(responder)
+                .query.isBlacklisted(requester.address)
+                .request(),
+            "the responder did not blacklist the requester"
+        ).to.equal(false);
         expect(
             await h
                 .control(requester)
                 .query.getBlockHashAt(forkId, finalHeight)
                 .request()
         ).to.equal(finalHash);
+        expect(
+            await h
+                .control(requester)
+                .query.getBlockHashAt(forkId, headHeight)
+                .request()
+        ).to.equal(headHash);
         expect(
             await h
                 .control(requester)
@@ -723,8 +812,10 @@ describe("E2E: Milestone sync and reconstruction", function () {
             async () => (await application.entered()) > 0,
             h.event.protocolEventTimeoutMs()
         );
-        // The anchor moves into the proof's range before it is verified.
-        const anchor = await h.transition.postSnapshotWait({
+        // The anchor moves into the proof's range before it is verified, and
+        // before its event: a spectator whose event finds it ahead aborts.
+        const releaseLogs = await h.rpcStub.holdContractLogs(observer.index);
+        const anchor = await h.transition.postSnapshot({
             peerIndex: 1,
             forkId: String(forkId)
         });
@@ -736,6 +827,7 @@ describe("E2E: Milestone sync and reconstruction", function () {
             async () => (await latestHeight(h, observer, forkId)) === tip,
             h.event.protocolEventTimeoutMs()
         );
+        expect(await releaseLogs()).to.deep.equal([]);
         expect(
             await h
                 .control(observer)
@@ -866,7 +958,7 @@ describe("E2E: Milestone sync and reconstruction", function () {
         expect(adopted.verified).to.equal(true);
     });
 
-    it("E30 (pruned): after adopting the exit snapshot the synced spectator prunes history below it and still reconstructs, serves, posts a snapshot and constructs a dispute the chain verifies", async function () {
+    it("E30 (pruned): after adopting the exit snapshot the synced spectator has pruned history below it and still reconstructs, serves, posts a snapshot and constructs a dispute the chain verifies", async function () {
         const h = TestSession.getHarness();
         const { forkId, remaining } = await stageUnpostedLeave(h);
         const { peer } = await h.join.addSpectatorAuthoring({
@@ -894,14 +986,7 @@ describe("E2E: Milestone sync and reconstruction", function () {
         });
         await reconstructionFromChainAnchor(h, spectator.index, forkId);
 
-        const pruned = await pruneBelowAnchor(
-            h,
-            spectator,
-            forkId,
-            anchor!.blockHeight
-        );
-        expect(pruned.prunedHeights.length).to.be.greaterThan(0);
-        expect(pruned.prunedSnapshotHashes.length).to.be.greaterThan(0);
+        // the adopted anchor pruned the history below it
         expect(
             await missingBlockHeights(
                 h,
@@ -968,14 +1053,14 @@ describe("E2E: Milestone sync and reconstruction", function () {
         const { forkId, observer, tip, participants } =
             await stagePromotedChannel(h, {
                 postPromotionBlocks: 6,
-                syncOnlyObserver: true
+                syncOnlyObserver: true,
+                // the head's finality comes from the authors of three blocks
+                authorSigned: { headBlocks: 3 }
             });
         // the channel idles while the observer syncs and is inspected
         for (const index of participants)
             await h.rpcStub.suppressTimeoutCheck(index);
         const responder = h.getPeer(0);
-        // The head's finality now comes from the authors of three blocks.
-        await keepOnlyAuthorSignatures(h, 0, forkId, [tip - 2, tip - 1, tip]);
         const served = await reconstructedProof(h, 0, forkId);
         const runs = served.milestoneConfirmationHeights;
         expect(runs.at(-1)).to.deep.equal([tip - 2, tip - 1, tip]);
@@ -1196,26 +1281,57 @@ describe("E2E: Milestone sync and reconstruction", function () {
         );
     });
 
-    it("E34 (invalid repeated tail): a forged transition in a tail block that also supports the change hop is replayed, not pre-stored, and stops a fresh spectator", async function () {
+    it("E34 (invalid repeated tail): a forged transition in a tail block that also supports the change hop passes the walk, fails the dry run of the sync, reaches no canonical storage and stops a fresh spectator before SYNCED", async function () {
         const h = TestSession.getHarness();
         const { forkId, responder, participants } =
             await stageOverlappingSupport(h, { syncOnlyObserver: false });
-        const forged = await forgeRepeatedTailTransition(
-            h,
-            await servedPayload(h, responder, forkId)
-        );
+        const served = await servedPayload(h, responder, forkId);
+        const forged = await forgeRepeatedTailTransition(h, served);
+        // the blocks above the final point: the tail the receiver replays
+        const tailHeights = proofHeights(forged).at(-1)!.slice(1);
+        expect(tailHeights.length).to.be.greaterThan(0);
         const stopped = await freshSpectatorStopsOnPayload(
             h,
             encodePayload(forged),
-            participants
+            participants,
+            tailHeights
         );
+        // The forged block (the first tail block, repeated in the change
+        // run) passed the walk and reached the dry run, absent from its
+        // detached proof right before its pipeline call, and the pipeline
+        // refused its transition: the dry run stopped there. Its transaction assembled the honest block's snapshot,
+        // which the forged block does not commit to: the state snapshot
+        // hash mismatch rejected it.
+        const forgedBlock = Block.fromBlockConfirmation(
+            forged.stateProof.milestones.at(-1)!.blockConfirmations[1]
+        );
+        const honestBlock = Block.fromBlockConfirmation(
+            served.stateProof.milestones.at(-1)!.blockConfirmations[1]
+        );
+        expect(forgedBlock.height).to.equal(tailHeights[0]);
+        expect(
+            forgedBlock.stateSnapshotHash,
+            "premise - the forged block commits to another snapshot than the honest one"
+        ).to.not.equal(honestBlock.stateSnapshotHash);
+        expect(stopped.replay).to.deep.equal([
+            {
+                blockHash: String(forgedBlock.hash),
+                height: tailHeights[0],
+                storedHashBefore: null,
+                assembledSnapshotHash: String(honestBlock.stateSnapshotHash),
+                isAccepted: false
+            }
+        ]);
+        // nothing of the payload is canonical, its verified final point
+        // included
+        expect(stopped.tipHash).to.equal(null);
+        expect(stopped.heldAfterAbort).to.deep.equal(
+            tailHeights.map(() => null)
+        );
+        // never announced SYNCED: the rejected sync aborted the spectator, so
+        // the initial connect failed
         expect(stopped.closed).to.equal(true);
-        // The walk accepted the proof and the sync persisted it (SYNCED);
-        // only then the tail replay met the forged transition and the
-        // spectating strategy aborted (back to OPENED), not the walk.
-        const synced = stopped.statuses.indexOf(Status.SYNCED);
-        expect(synced).to.be.at.least(0);
-        expect(stopped.statuses[synced + 1]).to.equal(Status.OPENED);
+        expect(stopped.statuses).to.not.include(Status.SYNCED);
         // the honest peers keep their history
         expect(
             (await reconstructedProof(h, responder.index, forkId)).verified
@@ -1249,7 +1365,7 @@ describe("E2E: Milestone sync and reconstruction", function () {
         ).to.equal(true);
     });
 
-    it("E37 (pruned): after the anchor moves the participant prunes history below it and still reconstructs, serves, posts a snapshot and constructs a dispute the chain verifies", async function () {
+    it("E37 (pruned): after the anchor moves the participant has pruned history below it and still reconstructs, serves, posts a snapshot and constructs a dispute the chain verifies", async function () {
         const h = TestSession.getHarness();
         const { forkId, member, participants, anchor } =
             await stageSyncedThroughParticipation(h);
@@ -1257,14 +1373,21 @@ describe("E2E: Milestone sync and reconstruction", function () {
         // this case still has later blocks to author.
         let inspected = false;
         const inspecting = (async () => {
-            const pruned = await pruneBelowAnchor(
-                h,
-                member,
-                forkId,
-                anchor.blockHeight
+            // the moved anchor pruned the history below it
+            expect(
+                await missingBlockHeights(
+                    h,
+                    member,
+                    forkId,
+                    0,
+                    anchor.blockHeight - 1
+                )
+            ).to.deep.equal(
+                Array.from(
+                    { length: anchor.blockHeight },
+                    (_, height) => height
+                )
             );
-            expect(pruned.prunedHeights.length).to.be.greaterThan(0);
-            expect(pruned.prunedSnapshotHashes.length).to.be.greaterThan(0);
             const rebuilt = await reconstructedProof(h, member.index, forkId);
             expect(rebuilt.startSnapshotHash).to.equal(anchor.hash);
             expect(rebuilt.verified).to.equal(true);

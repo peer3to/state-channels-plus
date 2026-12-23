@@ -8,7 +8,7 @@ import { MathTestSession as TestSession } from "@test/harness";
 import { expect } from "chai";
 
 describe("E2E: stale-membership dispute", function () {
-    it("departed author + stale resulting snapshot in a stateProof → DisputeBlockAuthorNotParticipant only, then killed on-chain", async function () {
+    it("departed author + stale resulting snapshot in a stateProof → the pruned stale snapshot cannot prove the author offense, so the replay counter (DisputeInvalidBlockInStateProofApplyFraudProof) kills it on-chain", async function () {
         const h = TestSession.getHarness();
 
         // peer 2 will leave; 0/1/3 retain the membership history for auditing.
@@ -32,7 +32,7 @@ describe("E2E: stale-membership dispute", function () {
 
         // the stale-era set still lists the future leaver: a naive membership
         // check against this snapshot would admit the author, so only the
-        // coordinate binding can reject it later.
+        // coordinates or the replay can reject it later.
         const preLeaveParticipants = await h
             .control(h.getPeer(0))
             .query.getParticipants()
@@ -100,7 +100,7 @@ describe("E2E: stale-membership dispute", function () {
                     }
                 );
                 // the proof's latest block is the dispute's latest state, so
-                // the state proof stays valid and only the author check fails
+                // the state proof stays valid; only the attack block is at fault
                 dispute.input.latestStateSnapshotHash =
                     args.staleSnapshotHash as string;
             },
@@ -124,18 +124,22 @@ describe("E2E: stale-membership dispute", function () {
         await h.event.waitForPeers("onDisputeKilled", [0], 1, {
             mode: "atLeast"
         });
+        // the author counter needs the stale (pre-leave) snapshot, which the
+        // auditors pruned with the history below their final point; the plan
+        // accepts that pruned evidence cannot prove an old offense, so the
+        // replay of the attack block is the counter that kills it
         await h.assert.storage.honestPeersStoredDisputeFraudProofWait({
             disputeFraudProofType:
-                DisputeFraudProofType.DisputeBlockAuthorNotParticipant,
+                DisputeFraudProofType.DisputeInvalidBlockInStateProofApplyFraudProof,
             peerIndices: [0, 1, 3]
         });
 
-        // exclusivity: the coordinate-binding proof fired, not a structural /
-        // state-proof / apply fallback.
+        // exclusivity: the replay counter fired, not a structural /
+        // state-proof / author fallback.
         const overlappingProofTypes = [
             DisputeFraudProofType.DisputeInvalidBlockStructure,
             DisputeFraudProofType.DisputeInvalidStateProof,
-            DisputeFraudProofType.DisputeInvalidBlockInStateProofApplyFraudProof
+            DisputeFraudProofType.DisputeBlockAuthorNotParticipant
         ].map((type) => String(toSolidityDisputeFraudProofType(type)));
         for (const peer of h.getFilteredPeers([0, 1, 3])) {
             const proofTypes = await h
@@ -145,7 +149,7 @@ describe("E2E: stale-membership dispute", function () {
             expect(proofTypes).to.include(
                 String(
                     toSolidityDisputeFraudProofType(
-                        DisputeFraudProofType.DisputeBlockAuthorNotParticipant
+                        DisputeFraudProofType.DisputeInvalidBlockInStateProofApplyFraudProof
                     )
                 )
             );

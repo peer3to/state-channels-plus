@@ -5,7 +5,7 @@ import {
     assertIsolatedBroadcastSharesStartBlockRead,
     assertIsolatedRecoveredBroadcastRecorded,
     assertIsolatedRecoveredReplacementDetected,
-    assertIsolatedRecoveryOutlivesFailedBlockNumberRead,
+    assertIsolatedSendFailsOnFailedBlockNumberRead,
     assertIsolatedReplacedTransactionAbsent,
     assertIsolatedRevertedGasRecorded,
     assertIsolatedSettleIgnoresLaterObservation
@@ -213,8 +213,8 @@ describe("HostNonceManager", () => {
         await assertIsolatedBroadcastSharesStartBlockRead();
     });
 
-    it("recovers a transaction the node accepted when the broadcast's block-number read failed", async () => {
-        await assertIsolatedRecoveryOutlivesFailedBlockNumberRead();
+    it("fails a send with the error of its block-number read although the node accepted the transaction; the next send takes the nonce after it", async () => {
+        await assertIsolatedSendFailsOnFailedBlockNumberRead();
     });
 
     it("records nothing for a broadcast the node rejected", async () => {
@@ -444,7 +444,7 @@ describe("HostNonceManager", () => {
         provider.destroy();
     });
 
-    it("recovers an indeterminate nonce lazily on the next send", async () => {
+    it("fails a send with the error of its nonce read after a refused broadcast; a later send reads the nonce again", async () => {
         await withIsolatedHardhatNode(async (provider) => {
             const funder = await testAccount(provider, 0);
             const recipient = await testAccount(provider, 1);
@@ -474,7 +474,7 @@ describe("HostNonceManager", () => {
                         to: recipient.address,
                         value: ethers.parseEther("2")
                     }),
-                    /account nonce state could not be reconciled/
+                    /transient nonce query failure/
                 );
                 expect(nonceQueries).to.equal(2);
 

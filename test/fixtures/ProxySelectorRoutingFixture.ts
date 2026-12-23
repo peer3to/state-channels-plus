@@ -77,6 +77,8 @@ const notRoutedByFacet: Record<
             "local pure check: the SDK calls it on its local UtilityFacet; no chain caller",
         isDisputeInboundAnchorBehindLatestState:
             "local pure check: the SDK calls it on its local UtilityFacet; no chain caller",
+        isProgressAbove:
+            "local pure check: the SDK calls it on its local UtilityFacet; no chain caller",
         retrieveSignerAddress: "stateless helper called on the facet directly",
         retrieveSignerAddresses:
             "stateless helper called on the facet directly",

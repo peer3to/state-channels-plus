@@ -215,20 +215,22 @@ contract AStateMachineStipendTest is TimeoutCalldataPostedStaging {
         resultingState.currentTurnIndex = 1;
         // Deep copy: a memory struct assignment would alias the previous snapshot's data.
         StateSnapshot memory resultingSnapshot = abi.decode(abi.encode(previousSnapshot), (StateSnapshot));
-        // a first block keeps the genesis snapshot height
-        resultingSnapshot.blockHeight = 0;
+        // the first produced block is block one, after the genesis's block zero
+        resultingSnapshot.blockHeight = 1;
         resultingSnapshot.timestamp = 1;
         resultingSnapshot.snapshotData.stateMachineStateHash = keccak256(abi.encode(resultingState));
+        bytes memory encodedGenesisBlock = _encodedGenesisBlock(CHANNEL_ID, previousSnapshot);
 
         Block memory blk;
         blk.transaction = _transaction(participants[0], data);
-        blk.previousBlockHash = keccak256(abi.encode(previousSnapshot));
+        blk.transaction.header.transactionCnt = 1;
+        blk.previousBlockHash = keccak256(encodedGenesisBlock);
         blk.stateSnapshotHash = keccak256(abi.encode(resultingSnapshot));
         bytes memory encodedBlock = abi.encode(blk);
 
         BlockInvalidStateTransitionProof memory proof = BlockInvalidStateTransitionProof({
             invalidBlock: SignedBlock({encodedBlock: encodedBlock, signature: _sign(1, encodedBlock)}),
-            previousBlock: SignedBlock({encodedBlock: "", signature: ""}),
+            previousBlock: SignedBlock({encodedBlock: encodedGenesisBlock, signature: ""}),
             previousBlockStateSnapshot: previousSnapshot,
             previousStateStateMachineState: encodedPreviousState
         });
@@ -236,7 +238,7 @@ contract AStateMachineStipendTest is TimeoutCalldataPostedStaging {
         proofs[0] = FraudProof({
             proofType: FraudProofType.BlockInvalidStateTransition,
             encodedProof: abi.encode(proof),
-            participant: participants[0]
+            slashes: _toSet(participants[0])
         });
         context = FraudProofVerificationContext({channelId: CHANNEL_ID});
     }
@@ -578,13 +580,13 @@ contract AStateMachineStipendTest is TimeoutCalldataPostedStaging {
     }
 
     function _assertNoVerdict(Dispute memory dispute, address[] memory participants) internal view {
-        assertTrue(_isDisputeCommitted(diamond, dispute), "the timeout dispute stays committed");
+        assertTrue(_isDisputeSurviving(diamond, dispute), "the timeout dispute stays committed");
         assertFalse(diamond.isParticipantSlashedOnChain(CHANNEL_ID, participants[1]), "disputer kept standing");
         assertFalse(diamond.isParticipantSlashedOnChain(CHANNEL_ID, participants[0]), "submitter kept standing");
     }
 
     function _assertTimeoutKilled(Dispute memory dispute, address[] memory participants) internal view {
-        assertFalse(_isDisputeCommitted(diamond, dispute), "the timeout dispute is killed");
+        assertFalse(_isDisputeSurviving(diamond, dispute), "the timeout dispute is killed");
         assertTrue(diamond.isParticipantSlashedOnChain(CHANNEL_ID, participants[1]), "the disputer is slashed");
         assertFalse(diamond.isParticipantSlashedOnChain(CHANNEL_ID, participants[0]), "submitter kept standing");
     }
@@ -650,7 +652,7 @@ contract AStateMachineStipendTest is TimeoutCalldataPostedStaging {
 
         (bool ok,) = _submitRefutation(call, FUNDED_GAS);
         assertTrue(ok);
-        assertTrue(_isDisputeCommitted(diamond, dispute), "the timeout dispute stays committed");
+        assertTrue(_isDisputeSurviving(diamond, dispute), "the timeout dispute stays committed");
         assertFalse(diamond.isParticipantSlashedOnChain(CHANNEL_ID, participants[1]), "disputer kept standing");
         assertTrue(
             diamond.isParticipantSlashedOnChain(CHANNEL_ID, participants[0]),
@@ -696,7 +698,7 @@ contract AStateMachineStipendTest is TimeoutCalldataPostedStaging {
     }
 
     function _assertRefutationRejected(Dispute memory dispute, address[] memory participants) internal view {
-        assertTrue(_isDisputeCommitted(diamond, dispute), "the timeout dispute stays committed");
+        assertTrue(_isDisputeSurviving(diamond, dispute), "the timeout dispute stays committed");
         assertFalse(diamond.isParticipantSlashedOnChain(CHANNEL_ID, participants[1]), "disputer kept standing");
         assertTrue(
             diamond.isParticipantSlashedOnChain(CHANNEL_ID, participants[0]),
@@ -709,7 +711,7 @@ contract AStateMachineStipendTest is TimeoutCalldataPostedStaging {
         bytes memory forgedState = _forgedState(participants);
         StateSnapshot memory forgedSnapshot = _forgedSnapshot(forgedState);
         (Dispute memory dispute, bytes memory call) =
-            _stageRefutationOn(PostedBlockBase(forgedSnapshot, forgedState, keccak256(abi.encode(forgedSnapshot))));
+            _stageRefutationOn(_genesisBase(CHANNEL_ID, forgedSnapshot, forgedState));
 
         (bool ok,) = _submitRefutation(call, GUARDED_FUNDED_GAS);
         assertTrue(ok);
@@ -720,7 +722,7 @@ contract AStateMachineStipendTest is TimeoutCalldataPostedStaging {
         address[] memory participants = _deployGuarded();
         StateSnapshot memory genesis = diamond.getStateSnapshot(CHANNEL_ID);
         (Dispute memory dispute, bytes memory call) =
-            _stageRefutationOn(PostedBlockBase(genesis, _forgedState(participants), keccak256(abi.encode(genesis))));
+            _stageRefutationOn(_genesisBase(CHANNEL_ID, genesis, _forgedState(participants)));
 
         (bool ok,) = _submitRefutation(call, GUARDED_FUNDED_GAS);
         assertTrue(ok);
@@ -748,16 +750,19 @@ contract AStateMachineStipendTest is TimeoutCalldataPostedStaging {
 
         // Deep copy: a memory struct assignment would alias the genesis snapshot.
         StateSnapshot memory latestSnapshot = abi.decode(abi.encode(genesis), (StateSnapshot));
-        latestSnapshot.blockHeight = 0;
+        latestSnapshot.blockHeight = 1;
         latestSnapshot.timestamp = block.timestamp;
+        StateProof memory stateProof = _genesisProof(CHANNEL_ID, genesis);
 
         Block memory latestBlock;
         latestBlock.transaction.header.channelId = CHANNEL_ID;
         latestBlock.transaction.header.forkId = genesis.forkId;
         latestBlock.transaction.header.participant = participants[1];
-        latestBlock.transaction.header.transactionCnt = 0;
+        latestBlock.transaction.header.transactionCnt = 1;
         latestBlock.transaction.header.timestamp = block.timestamp;
-        latestBlock.previousBlockHash = keccak256(abi.encode(genesis));
+        latestBlock.previousBlockHash =
+            keccak256(stateProof.milestones[0].blockConfirmations[0].signedBlock.encodedBlock);
+        latestBlock.inboundHeight = genesis.snapshotData.latestInboundMessageBlockHeight;
         latestBlock.stateSnapshotHash = keccak256(abi.encode(latestSnapshot));
         bytes memory nonCanonical = bytes.concat(abi.encode(latestBlock), bytes32(0));
         assertEq(
@@ -767,11 +772,11 @@ contract AStateMachineStipendTest is TimeoutCalldataPostedStaging {
         );
         assertTrue(keccak256(nonCanonical) != keccak256(abi.encode(latestBlock)), "the signed bytes differ");
 
-        StateProof memory stateProof;
-        stateProof.milestones = new MilestoneProof[](1);
-        stateProof.milestones[0].blockConfirmations = new BlockConfirmation[](1);
-        stateProof.milestones[0].blockConfirmations[0].signedBlock =
-            SignedBlock({encodedBlock: nonCanonical, signature: _sign(DISPUTER_PK, nonCanonical)});
+        // block zero, then the latest block one signed as its non-canonical bytes
+        BlockConfirmation[] memory run = new BlockConfirmation[](2);
+        run[0] = stateProof.milestones[0].blockConfirmations[0];
+        run[1].signedBlock = SignedBlock({encodedBlock: nonCanonical, signature: _sign(DISPUTER_PK, nonCanonical)});
+        stateProof.milestones[0].blockConfirmations = run;
 
         DisputeFraudProof[] memory proofs;
         Dispute memory dispute;
@@ -968,7 +973,7 @@ contract AStateMachineStipendTest is TimeoutCalldataPostedStaging {
             _stageTimeoutRefutation(participants, abi.encodeCall(GasHungryMathStateMachine.burn, ()));
 
         (bool ok,) = _submitRefutation(call, gas);
-        assertTrue(_isDisputeCommitted(diamond, dispute), "the timeout dispute stays committed");
+        assertTrue(_isDisputeSurviving(diamond, dispute), "the timeout dispute stays committed");
         assertFalse(diamond.isParticipantSlashedOnChain(CHANNEL_ID, participants[1]), "disputer kept standing");
         assertEq(diamond.isParticipantSlashedOnChain(CHANNEL_ID, participants[0]), ok);
     }
@@ -1031,7 +1036,7 @@ contract AStateMachineStipendTest is TimeoutCalldataPostedStaging {
     }
 
     function _overBudgetRefutationNeverKills(bool ok) internal view {
-        assertTrue(_isDisputeCommitted(diamond, sweepDispute), "the timeout dispute stays committed");
+        assertTrue(_isDisputeSurviving(diamond, sweepDispute), "the timeout dispute stays committed");
         assertFalse(diamond.isParticipantSlashedOnChain(CHANNEL_ID, sweepParticipants[1]), "disputer kept standing");
         assertEq(diamond.isParticipantSlashedOnChain(CHANNEL_ID, sweepParticipants[0]), ok);
     }

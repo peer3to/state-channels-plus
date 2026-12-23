@@ -65,6 +65,10 @@ import type {
     NegotiationFailureProbe,
     NegotiationFailureScenario,
     SignedAttemptObservationProbe,
+    ChainTimeAtOpeningDeadline,
+    DeadlineObservationFailingRead,
+    DeadlineObservationReadFailureProbe,
+    OpeningDeadlineProbe,
     TargetedNegotiationRaceProbe,
     LobbyBootstrapValidationProbe,
     LobbyRoleTimerProbe,
@@ -532,6 +536,13 @@ export class P2PManagerProbeRpcMethods extends ANetworkRpcMethods<P2PManagerProb
         return true;
     }
 
+    public failNextParticipantRead(
+        moment: "at once" | "after the initial sync's deadline"
+    ): boolean {
+        this.service.failNextParticipantRead(moment);
+        return true;
+    }
+
     public abortOnNextHandshake(): boolean {
         this.service.abortOnNextHandshake();
         return true;
@@ -650,6 +661,22 @@ export class P2PManagerProbeRpcMethods extends ANetworkRpcMethods<P2PManagerProb
 
     public probeLobbySessionRestart(): Promise<LobbySessionRestartProbe> {
         return this.service.probeLobbySessionRestart();
+    }
+
+    public probeDeadlineObservationReadFailure(
+        read: DeadlineObservationFailingRead,
+        isLocalFailure: boolean
+    ): Promise<DeadlineObservationReadFailureProbe> {
+        return this.service.probeDeadlineObservationReadFailure(
+            read,
+            isLocalFailure
+        );
+    }
+
+    public probeOpeningDeadlineAgainstChainTime(
+        chainTime: ChainTimeAtOpeningDeadline
+    ): Promise<OpeningDeadlineProbe> {
+        return this.service.probeOpeningDeadlineAgainstChainTime(chainTime);
     }
 
     public probeSignedAttemptObservation(): Promise<SignedAttemptObservationProbe> {

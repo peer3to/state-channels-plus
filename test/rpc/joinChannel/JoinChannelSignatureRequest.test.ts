@@ -8,6 +8,7 @@ import { prepareFirstJoinDeadline } from "@test/fixtures/JoinDeadlineStaging";
 import { collectAcrossSnapshotMove } from "@test/fixtures/JoinPinRaceStaging";
 import { remoteThresholdPeerIndices } from "@test/fixtures/JoinSnapshotRetryStaging";
 import { assertJoinSignatureDeadlineBoundary } from "@test/fixtures/node/JoinSignatureDeadlineStaging";
+import { killStoredDisputeOnHost } from "@test/fixtures/ReplayGasLimitStaging";
 import { runtimeIsClosed } from "@test/fixtures/RuntimeRootObservation";
 import { MathTestSession as TestSession } from "@test/harness";
 import { waitFor } from "@test/utils/waitFor";
@@ -100,18 +101,7 @@ describe("JoinChannel signature requests", function () {
             throw new Error("Expected a spectator joiner");
         }
 
-        await h.execOnHost(
-            killer,
-            async (sm) => {
-                const proofs =
-                    sm.storage.disputeFraudProofs.getDisputeFraudProofs();
-                await sm.disputeManager.killDispute(proofs[0].dispute);
-            },
-            {},
-            {
-                timeoutMs: h.event.hostExecTimeoutMs()
-            }
-        );
+        await killStoredDisputeOnHost(h, killer.index);
         expect(await h.query.onChainSlashedParticipants()).to.include(
             spammer.address
         );

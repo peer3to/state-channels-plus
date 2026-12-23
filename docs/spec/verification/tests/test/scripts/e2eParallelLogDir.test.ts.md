@@ -11,6 +11,7 @@ Checks the parallel runner's log directory handling and its `--use-slot` option.
 - `does not count interrupted tasks as passing`: none
 - `exports the runner entry point for package consumers`: none
 - `reads the stable identity seed only at the distributed runner entry point`: none
+- `uses Peer3 by default and accepts an explicit legacy Hardhat slot`: none
 - `supports standard help flags and documents every option`: none
 - `runs the packed tools with production dependencies only`: none
 - `parses distributed options and rejects them in local mode`: none

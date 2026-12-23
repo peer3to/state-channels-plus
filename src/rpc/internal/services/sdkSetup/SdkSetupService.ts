@@ -13,7 +13,8 @@ export class SdkSetupService extends AInternalRpcService<SdkSetupRpcMethods> {
         router: InternalRpcRouter,
         private readonly buildRuntime: (
             localAddress: string,
-            diamondAddress: string
+            diamondAddress: string,
+            dryRunAddress: string
         ) => Promise<void>,
         private readonly logger: Logger
     ) {
@@ -27,13 +28,18 @@ export class SdkSetupService extends AInternalRpcService<SdkSetupRpcMethods> {
     public async deployComplete(
         localAddress: string,
         diamondAddress: string,
+        dryRunAddress: string,
         sender: InternalTransport
     ) {
         // Before the try: its cleanup would dispose the live runtime.
         if (this.isDeployStarted) throw new Error("Runtime already built");
         this.isDeployStarted = true;
         try {
-            await this.buildRuntime(localAddress, diamondAddress);
+            await this.buildRuntime(
+                localAddress,
+                diamondAddress,
+                dryRunAddress
+            );
         } catch (error) {
             try {
                 await this.router.rpcRoot.lifecycle.disposeFromParent(sender);
